@@ -8,6 +8,7 @@
 import { existsSync, lstatSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
+import { desktopJsonPath, readDesktopSettings } from './app-managed.ts'
 import type { CliIO } from './cli-main.ts'
 import { realClock } from './clock.ts'
 import { type BridgeEnv, paths } from './config.ts'
@@ -290,15 +291,17 @@ export async function collectFacts(env: BridgeEnv, deps: FactsDeps = {}): Promis
   // ---- updates
   const appAuto = await guarded(() => {
     if (platform !== 'darwin') return no('this computer has no app auto-update setting')
-    const file = join(env.userHome, 'Library', 'Application Support', 'Talos', 'desktop.json')
+    const file = desktopJsonPath(env.userHome)
     if (!existsSync(file)) return no('no desktop.json: the Talos app has not been set up here')
     if (!plainFile(file)) return no(NOT_REGULAR('desktop.json'))
-    const o = readJsonFile(file) as Record<string, unknown> | undefined
-    if (typeof o !== 'object' || o === null || Array.isArray(o)) return no('desktop.json cannot be read')
-    if (o.auto_update === undefined)
+    let problem: string | undefined
+    const settings = readDesktopSettings(file, (message, key) => {
+      if (!key || key === 'auto_update') problem = message
+    })
+    if (problem || !settings) return no(problem ?? 'desktop.json cannot be read')
+    if (settings.autoUpdate === undefined)
       return ok(false, 'desktop.json', iso, { note: 'no auto_update key: the app reads that as off' })
-    if (typeof o.auto_update !== 'boolean') return no('desktop.json auto_update is not true or false')
-    return ok(o.auto_update, 'desktop.json')
+    return ok(settings.autoUpdate, 'desktop.json')
   }, 'desktop.json cannot be read')
 
   // ---- cards

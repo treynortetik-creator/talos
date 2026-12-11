@@ -72,14 +72,25 @@ struct NewInstallControllerGuiTests {
     #expect(w.runtime == .cli)
   }
 
-  @Test func aHomeWithASupervisorFileIsAnUpgradeEvenOnANewLaunch() throws {
+  @Test func aLeftoverSupervisorFileInTheChosenHomeStillGetsTheSwitch() throws {
     let w = try World(newInstall: true)
     defer { w.close() }
     try FileManager.default.createDirectory(atPath: w.extra, withIntermediateDirectories: true)
-    try Data("{}".utf8).write(to: URL(fileURLWithPath: w.extra + "/supervisor.json"))
+    try Data("{}".utf8).write(to: URL(fileURLWithPath: w.extra + "/supervisor.json"))  // no stamp of this app: an old install's leftover
     #expect(w.model.importCommand("TALOS_APP_HOME=\(w.extra) claude --one") == nil)
     let o = try #require(w.file)
     #expect((o["env"] as? [String: Any])?["TALOS_APP_HOME"] as? String == w.extra, "the import chose that home: \(o)")
+    #expect(o["sdk_default"] as? Bool == true, "\(o)")
+    #expect(w.runtime == .sdk)
+  }
+
+  @Test func aSupervisorFileThisAppStampedKeepsTheRuntime() throws {
+    let w = try World(newInstall: true)
+    defer { w.close() }
+    try FileManager.default.createDirectory(atPath: w.extra, withIntermediateDirectories: true)
+    try Data(#"{"setup_by": {"app_version": "0.1.19", "at": "2026-12-10T12:00:00Z"}}"#.utf8).write(to: URL(fileURLWithPath: w.extra + "/supervisor.json"))
+    #expect(w.model.importCommand("TALOS_APP_HOME=\(w.extra) claude --one") == nil)
+    let o = try #require(w.file)
     #expect(o["sdk_default"] == nil, "\(o)")
     #expect(w.runtime == .cli)
   }

@@ -180,6 +180,8 @@ describe('buildApnsBody (WP-I5)', () => {
       'interruption-level': 'time-sensitive', // D25: a card breaks through Focus; nothing else does
     })
     expect(b.talos).toMatchObject({ v: 1, kind: 'card', card_id: CARD, navigate: `/card/${CARD}` })
+    expect(b.talos.actions).toEqual(['TALOS_ACT_APPROVE', 'TALOS_ACT_REPLY'])
+    expect(buildApnsBody(p, { openOnly: true }).talos.actions).toEqual(['TALOS_ACT_REPLY'])
     expect(JSON.stringify(b).length).toBeLessThan(4096)
   })
 

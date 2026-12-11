@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseArgs, promisify } from 'node:util'
-import { CLAUDE_CODE_MIN_VERSION } from '@talos-app/protocol'
+import { CLAUDE_CODE_MIN_VERSION, type MainStatus } from '@talos-app/protocol'
 import { readInstallStatus } from './claude-install-status.ts'
 import type { CliIO } from './cli-main.ts'
 import type { BridgeEnv } from './config.ts'
@@ -12,7 +12,9 @@ import { olderVersion } from './sdk-thread/checks.ts'
 import { readSdkDefault, sdkDesktopPath } from './sdk-thread/default-runtime.ts'
 import { resolveOnPath } from './supervisor/cli.ts'
 import { superviseHost } from './supervisor/host-platform.ts'
+import { SUPERVISOR_FILES } from './supervisor/lock.ts'
 import { isMacAppHome, readSupervisorConfig } from './supervisor/main-config.ts'
+import { MAIN_CONNECTION_WARNING } from './supervisor/main-mcp-scope.ts'
 
 async function installedVersion(path: string, env: NodeJS.ProcessEnv) {
   try {
@@ -78,11 +80,15 @@ export async function readLaunchReadiness(
 ) {
   const { path, main, launchEnv, lookup } = launch
   const claude = await versionFacts(launch)
+  const status = readJsonFile<MainStatus>(join(env.home, SUPERVISOR_FILES.status))
   const account = path ? await probeAccount(path, launchEnv, query, main?.agentDir) : accountReport()
   return {
     // `install` is the last `talos-app claude install` (null when there is none, or it is older than 30 minutes)
     claude: { ...claude, install: readInstallStatus(env.home) },
     account,
+    ...(main?.runtime === 'sdk' && status?.phase === 'running' && status.note === MAIN_CONNECTION_WARNING
+      ? { connectionWarning: MAIN_CONNECTION_WARNING }
+      : {}),
     mainRuntime: main?.runtime ?? runtimeBeforeSupervisorFile(env),
     tmux: { found: resolveOnPath('tmux', lookup) !== null, optional: true },
   }

@@ -658,7 +658,7 @@ describe('updates', () => {
     desktop(w, '{oops')
     expect(unknown((await run(w)).updates.app_auto_update).reason).toMatch(/cannot be read/)
     desktop(w, { v: 1, auto_update: 'yes' })
-    expect(unknown((await run(w)).updates.app_auto_update).reason).toMatch(/not true or false/)
+    expect(unknown((await run(w)).updates.app_auto_update).reason).toMatch(/true or false/)
   })
 
   test('off a Mac there is no app switch: unknown, said', async () => {

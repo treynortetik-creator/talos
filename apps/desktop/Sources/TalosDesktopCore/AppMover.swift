@@ -25,7 +25,18 @@ public enum AppMoveCopy {
   public static let keptTitle = "Talos is already in your Applications folder"
   public static let keptTalos = "There's already a Talos in your Applications folder. Talos will keep using that one."
   public static let keptOther = "There's already an app called Talos in your Applications folder that isn't this one, so Talos did not move. It keeps running from here."
-  public static let all = [title, bodyElsewhere, bodyTemporary, bodySystemFolder, move, doNotMove, failedTitle, keptTitle, keptTalos, keptOther]
+  public static let keptOlder = "An older Talos is still in your Applications folder, and Talos left it alone. It keeps running from here."
+  public static let replaceTitle = "An older Talos is in the way"
+  public static let replaceBody = "Replace it? The older Talos goes to the Trash and this one takes its place."
+  public static let replace = "Replace"
+  public static let keepOlder = "Keep the Older One"
+  public static func wontQuit(_ dir: String) -> String {
+    "An older Talos is running from \(dir) and wouldn't quit, so Talos didn't replace it. Quit it yourself, then open this Talos again."
+  }
+  public static let all = [
+    title, bodyElsewhere, bodyTemporary, bodySystemFolder, move, doNotMove, failedTitle, keptTitle, keptTalos, keptOther, keptOlder,
+    replaceTitle, replaceBody, replace, keepOlder, wontQuit("x"),
+  ]
 }
 
 /// What the mover needs to know about an app bundle to decide whether it may be replaced.
@@ -74,11 +85,13 @@ public enum AppVersion {
     return 0
   }
 
-  /// `existing` is OLDER than `mine`: by the short version and the build number, neither newer and at least one older.
+  /// `existing` is OLDER than `mine`: the short version decides; the build number only breaks a tie between equal short versions
+  /// (builds are not comparable across releases: 0.1.11 shipped build 5217.88, 0.1.18 shipped 412). A short version or a tie-break
+  /// build that is missing or not a number means we cannot tell, so the answer is false (never replace).
   public static func isOlder(_ existing: BundleFacts, than mine: BundleFacts) -> Bool {
     guard let s = compare(existing.shortVersion, mine.shortVersion) else { return false }
-    let results = [s] + [compare(existing.buildVersion, mine.buildVersion)].compactMap { $0 }
-    return !results.contains { $0 > 0 } && results.contains { $0 < 0 }
+    if s != 0 { return s < 0 }
+    return compare(existing.buildVersion, mine.buildVersion) == -1
   }
 }
 
@@ -102,12 +115,17 @@ public enum AppMover {
     public var remove: (String) -> Void
     /// What is known about a bundle at a path (nil: it can't be read). `running` is whether it is running now.
     public var facts: (String) -> BundleFacts?
+    /// Quits the app at a path and waits a bounded time for it to be gone; false: it is still running.
+    public var terminate: (String) -> Bool
+    /// Asks once whether an older Talos that is not the same signer's may be replaced. false: leave it.
+    public var confirmReplace: () -> Bool
 
     public init(
       isWritableDir: @escaping (String) -> Bool, exists: @escaping (String) -> Bool, makeDir: @escaping (String) -> Bool,
       copy: @escaping (String, String) throws -> Void, stripQuarantine: @escaping (String) -> Bool, trash: @escaping (String) -> String?,
       restore: @escaping (String, String) -> Bool, rename: @escaping (String, String) throws -> Void, remove: @escaping (String) -> Void,
-      facts: @escaping (String) -> BundleFacts?
+      facts: @escaping (String) -> BundleFacts?, terminate: @escaping (String) -> Bool = { _ in false },
+      confirmReplace: @escaping () -> Bool = { false }
     ) {
       self.isWritableDir = isWritableDir
       self.exists = exists
@@ -119,6 +137,8 @@ public enum AppMover {
       self.rename = rename
       self.remove = remove
       self.facts = facts
+      self.terminate = terminate
+      self.confirmReplace = confirmReplace
     }
   }
 
@@ -127,19 +147,26 @@ public enum AppMover {
     case moved(to: String, originalTrashed: Bool)
     /// Something is at the destination that must not be replaced; nothing was changed. `isTalos`: it is a Talos (so it can be used).
     case kept(at: String, isTalos: Bool)
+    /// An older Talos sits at the destination and was left alone (not the same signer and the owner said no, or a source build). It is
+    /// never opened: this copy keeps running.
+    case keptOlder(at: String)
+    /// The older Talos at the destination is running and did not quit in time; nothing was changed. Carries the folder.
+    case wontQuit(dir: String)
     case failed(String)
   }
 
   public static func destination(home: String, name: String) -> String { AppLocation.destinationFolder(home: home) + "/" + name }
 
-  /// The destination's old Talos may go to the Trash only when ALL hold: it is this app (same bundle id), older, not running, not a
-  /// source or development build (the owner's own install.sh copy is never touched), and signed by the same team as this app.
-  public static func mayReplace(existing: BundleFacts, mine: BundleFacts) -> Bool {
-    guard existing.bundleID == bundleID, mine.bundleID == bundleID else { return false }
-    guard AppVersion.isOlder(existing, than: mine) else { return false }
-    guard !existing.running, !existing.hasCheckoutStamp else { return false }
-    guard let a = existing.team, let b = mine.team, !a.isEmpty, a == b else { return false }
-    return true
+  /// What to do with a Talos at the destination.
+  enum Verdict: Equatable { case leave, replace, askFirst }
+
+  /// Only an older copy of this app (same bundle id, a known older version) is ever replaced. A source or development build (the owner's
+  /// own install.sh copy) is never touched. The same signer's copy is replaced; any other signer, or none, is asked about first.
+  static func verdict(existing: BundleFacts, mine: BundleFacts) -> Verdict {
+    guard existing.bundleID == bundleID, mine.bundleID == bundleID else { return .leave }
+    guard AppVersion.isOlder(existing, than: mine), !existing.hasCheckoutStamp else { return .leave }
+    if let a = existing.team, let b = mine.team, !a.isEmpty, a == b { return .replace }
+    return .askFirst
   }
 
   /// Whether a path is the owner's Downloads folder or inside it (a folder that only starts with the same letters is not).
@@ -161,9 +188,18 @@ public enum AppMover {
     var oldTrashed: String?
     if seam.exists(dest) {
       let there = seam.facts(dest)
-      guard let there, let mine = seam.facts(source), mayReplace(existing: there, mine: mine) else {
-        return .kept(at: dest, isTalos: there?.bundleID == bundleID)
+      guard let there, let mine = seam.facts(source) else { return .kept(at: dest, isTalos: there?.bundleID == bundleID) }
+      switch verdict(existing: there, mine: mine) {
+      case .leave:
+        // an older Talos is never the one that opens; a newer or same one, or one we can't date, is
+        let older = there.bundleID == bundleID && mine.bundleID == bundleID && AppVersion.isOlder(there, than: mine)
+        return older ? .keptOlder(at: dest) : .kept(at: dest, isTalos: there.bundleID == bundleID)
+      case .askFirst:
+        guard seam.confirmReplace() else { return .keptOlder(at: dest) }
+      case .replace: break
       }
+      // the older copy must not be running when it is trashed
+      if there.running, !seam.terminate(dest) { return .wontQuit(dir: dir) }
     }
 
     // copy beside the final place under a hidden name, so the Applications folder never holds a half copy under Talos's own name
@@ -215,7 +251,7 @@ public enum AppMover {
   /// The real disk. `trash` and `running`/`team` are given so a test can keep the real Trash out of it.
   public static func liveSeam(
     runTool: @escaping (_ args: [String]) -> Bool, team: @escaping (String) -> String?, isRunning: @escaping (String) -> Bool,
-    trash: ((String) -> String?)? = nil
+    trash: ((String) -> String?)? = nil, terminate: @escaping (String) -> Bool = { _ in false }, confirmReplace: @escaping () -> Bool = { false }
   ) -> Seam {
     let fm = FileManager.default
     return Seam(
@@ -242,7 +278,8 @@ public enum AppMover {
       restore: { (try? fm.moveItem(atPath: $0, toPath: $1)) != nil },
       rename: { try fm.moveItem(atPath: $0, toPath: $1) },
       remove: { try? fm.removeItem(atPath: $0) },
-      facts: { BundleFacts.read(path: $0, team: team($0), running: isRunning($0)) })
+      facts: { BundleFacts.read(path: $0, team: team($0), running: isRunning($0)) },
+      terminate: terminate, confirmReplace: confirmReplace)
   }
 }
 
@@ -274,22 +311,40 @@ public enum AppMoveOffer {
     case failed(String)
   }
 
+  /// The other running Talos is the copy at the destination, and the move would replace it (the same rule `AppMover.move` uses: an
+  /// older copy of this app, not a source build; an unknown version never).
+  static func moveReplacesCopyAtDestination(_ otherPath: String?, bundlePath: String, home: String, facts: (String) -> BundleFacts?) -> Bool {
+    guard let otherPath else { return false }
+    func resolved(_ p: String) -> String { URL(fileURLWithPath: p).resolvingSymlinksInPath().path }
+    let dest = AppMover.destination(home: home, name: (bundlePath as NSString).lastPathComponent)
+    guard resolved(otherPath) == resolved(dest), let there = facts(otherPath), let mine = facts(bundlePath) else { return false }
+    return AppMover.verdict(existing: there, mine: mine) != .leave
+  }
+
   public static func run(
     bundlePath: String, home: String, isRelease: Bool, declinedBefore: Bool, otherInstanceRunning: Bool,
     ask: (_ reason: AppLocation.Reason) -> Bool, move: (String) -> AppMover.Outcome, relaunch: (String) -> Void, activateOther: () -> Void,
-    rememberDecline: () -> Void, report: (_ title: String, _ message: String) -> Void
+    rememberDecline: () -> Void, report: (_ title: String, _ message: String) -> Void, otherPath: String? = nil,
+    facts: (String) -> BundleFacts? = { _ in nil }
   ) -> Result {
     guard let reason = AppLocation.moveReason(bundlePath: bundlePath, home: home, isRelease: isRelease) else { return .notNeeded }
-    // a second copy is never started beside the first, and never asks a question the running one already settled
-    if otherInstanceRunning {
+    // a second copy is never started beside the first, and never asks a question the running one already settled; except a copy sitting
+    // at the place this one is moving to that the move would replace: the move quits it and replaces it
+    let replacing = otherInstanceRunning && moveReplacesCopyAtDestination(otherPath, bundlePath: bundlePath, home: home, facts: facts)
+    if otherInstanceRunning, !replacing {
       activateOther()
       return .otherRunning
     }
+    // when nothing gets replaced, the other copy is still running: bring it forward and quit this one, so two never run side by side
+    func result(_ r: Result) -> Result {
+      if replacing { activateOther() }
+      return r
+    }
     // a copy that is not temporary, already declined: not asked again. A temporary copy is asked every time: it cannot update.
-    if reason != .temporary, declinedBefore { return .declined }
+    if reason != .temporary, declinedBefore { return result(.declined) }
     guard ask(reason) else {
       if reason != .temporary { rememberDecline() }
-      return .declined
+      return result(.declined)
     }
     switch move(bundlePath) {
     case .moved(let to, _):
@@ -297,11 +352,42 @@ public enum AppMoveOffer {
       return .moved(to)
     case .kept(let at, let isTalos):
       report(AppMoveCopy.keptTitle, isTalos ? AppMoveCopy.keptTalos : AppMoveCopy.keptOther)
-      if isTalos { relaunch(at) }
-      return .kept(at)
+      if isTalos, !replacing { relaunch(at) }
+      return result(.kept(at))
+    case .keptOlder(let at):
+      report(AppMoveCopy.keptTitle, AppMoveCopy.keptOlder)
+      return result(.kept(at))
+    case .wontQuit(let dir):
+      // said in its own words: the "drag Talos in yourself" advice does not fit a copy that is merely still running
+      let why = AppMoveCopy.wontQuit(dir)
+      report(AppMoveCopy.failedTitle, why)
+      return result(.failed(why))
     case .failed(let why):
       report(AppMoveCopy.failedTitle, AppMoveCopy.failed(why))
-      return .failed(why)
+      return result(.failed(why))
     }
   }
+}
+
+/// Waits, a bounded time, for processes to be gone. The check and the pause are handed in so a test needs no clock and no process.
+public enum AppQuitWait {
+  /// How long the older copy gets to quit: its own held quit (`QuitPlan.stopLimit`) plus a margin.
+  public static let limit: Double = QuitPlan.stopLimit + 5
+  public static let interval: Double = 0.2
+
+  /// true once none of `pids` is alive; false when `limit` seconds of polling pass first.
+  public static func untilGone(
+    _ pids: [Int32], limit: Double = AppQuitWait.limit, interval: Double = AppQuitWait.interval, alive: (Int32) -> Bool,
+    pause: (Double) -> Void
+  ) -> Bool {
+    let polls = Int((limit / interval).rounded(.up))
+    for _ in 0..<polls {
+      if !pids.contains(where: alive) { return true }
+      pause(interval)
+    }
+    return !pids.contains(where: alive)
+  }
+
+  /// A process is alive unless the system says there is no such process (a process we may not signal still counts as alive).
+  public static func pidAlive(_ pid: Int32) -> Bool { kill(pid, 0) == 0 || errno != ESRCH }
 }

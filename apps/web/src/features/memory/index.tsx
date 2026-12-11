@@ -11,6 +11,7 @@ import type { MemoryScreenProps } from '../contracts.ts'
 import { useWriteBlock } from '../settings/offline.ts'
 import { NyxAgents } from './NyxAgents.tsx'
 import { NyxForm } from './NyxForm.tsx'
+import { NyxSearch } from './NyxSearch.tsx'
 import { NYX_TEXT } from './nyxText.ts'
 
 const link = `${buttonVariants()} no-underline`
@@ -99,7 +100,8 @@ function NyxScreen() {
             {NYX_TEXT.change}
           </Button>
         </div>
-        <NyxAgents />
+        <NyxSearch saved={saved as string} />
+        <NyxAgents saved={saved as string} />
       </>
     )
 

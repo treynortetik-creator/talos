@@ -64,6 +64,8 @@ export function buildWorkersFile(o: {
       subthreads_folderless_parent: true,
       // this supervisor's reader takes `control` before `wake` (wake-reader.ts): the bridge may write the owner's taps there (BSUP-5)
       reads_control: true,
+      // and it adds Talos's Nyx entry for the agents the owner approved (nyx-agents/entry.ts)
+      nyx_agents: true,
       main_pane_pid: o.mainPanePid,
     },
     threads,

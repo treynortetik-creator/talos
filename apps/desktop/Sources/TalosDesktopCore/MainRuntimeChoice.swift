@@ -22,8 +22,6 @@ public enum MainRuntimeChoice {
   public enum Outcome: Equatable, Sendable {
     /// `sdkRefusedForFleetLead`: the owner wrote `main.runtime: "sdk"`, and the fleet-lead rule kept Main on `cli`.
     case runtime(MainRuntime, sdkRefusedForFleetLead: Bool)
-    /// A value that is not `cli` or `sdk` (or a `main` that is not an object): nothing starts. The text names the field.
-    case invalid(String)
 
     public var runtime: MainRuntime? {
       if case .runtime(let r, _) = self { return r }
@@ -31,19 +29,28 @@ public enum MainRuntimeChoice {
     }
   }
 
-  public static let invalidLine = "desktop.json: \"\(field)\" must be \"cli\" or \"sdk\""
+  /// Main would go to the SDK, but a tmux window of this app from before still runs: nothing starts beside it. The next start, once it is gone, goes on.
+  public static let earlierAgentLine = "An earlier Talos agent is still running; restart your Mac or quit it to continue"
+
+  /// The bridge's wording (`readDesktopSettings`, apps/bridge/src/app-managed.ts), said by the app. It names the field, never the value.
+  static let skippedRuntimeLine = "The app skipped \"\(field)\" in desktop.json. Use cli or sdk."
+  static let skippedMainLine = "The app skipped \"main\" in desktop.json. Use a group of settings for Main."
+
+  /// What a mistyped `main` or `main.runtime` costs: only that field, which then reads as unset (the default decides, like the bridge).
+  /// nil when nothing is mistyped. An unreadable file says nothing here: it reads as no file, as before.
+  public static func warning(desktop: Data?) -> String? {
+    guard let root = desktop.flatMap({ (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }), let main = root["main"] else { return nil }
+    guard let obj = main as? [String: Any] else { return skippedMainLine }
+    guard let raw = obj["runtime"] else { return nil }
+    return (raw as? String).flatMap(MainRuntime.init(rawValue:)) == nil ? skippedRuntimeLine : nil
+  }
 
   /// `desktop`: the bytes of desktop.json (nil: no file). `bridgeConfig`: the bytes of the bridge's config.json (nil: none).
   public static func read(desktop: Data?, bridgeConfig: Data?) -> Outcome {
     let root = desktop.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] } ?? [:]
     var chosen: MainRuntime?
-    if let main = root["main"] {
-      guard let obj = main as? [String: Any] else { return .invalid(invalidLine) }
-      if let raw = obj["runtime"] {
-        guard let word = raw as? String, let r = MainRuntime(rawValue: word) else { return .invalid(invalidLine) }
-        chosen = r
-      }
-    }
+    // a `main` or `main.runtime` of the wrong kind is skipped, as if unset (`warning` says so)
+    if let obj = root["main"] as? [String: Any], let word = obj["runtime"] as? String { chosen = MainRuntime(rawValue: word) }
     let explicit = chosen != nil
     let wanted = chosen ?? (SdkDefault.read(desktop) ? .sdk : .cli)
     // like the bridge, the config is only looked at when the answer would be sdk

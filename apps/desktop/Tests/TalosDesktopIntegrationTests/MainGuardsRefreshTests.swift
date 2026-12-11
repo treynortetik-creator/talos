@@ -96,7 +96,7 @@ struct MainGuardsRefreshTests {
     startMain(r)
     #expect(calls(r) == ["\(fakeCli) guards refresh | PATH=/usr/bin:/bin:/usr/sbin:/sbin | FAKE=0"], "no desktop.json env: \(calls(r))")
     // Main started under what the refresh wrote: it ran first
-    #expect(launchDeny(r) == ["Bash(new:*)"], "\(String(describing: launchDeny(r)))")
+    #expect(launchDeny(r) == ["Bash(new:*)", NyxEntry.deny], "\(String(describing: launchDeny(r)))")
     #expect(rows(r).count == 1 && rows(r)[0].hasSuffix("guards_refreshed changed=rules"), "\(rows(r))")
     #expect(!r.audit.contains("Bash(new"), "no rule in the audit log")
     #expect(r.phonePosts.isEmpty, "a rules change alone is said in the log: \(r.phonePosts)")
@@ -143,7 +143,7 @@ struct MainGuardsRefreshTests {
     startMain(r)
     #expect(calls(r).count == 1)
     #expect(rows(r).isEmpty, "\(r.audit)")
-    #expect(launchDeny(r) == ["Bash(old:*)"])
+    #expect(launchDeny(r) == ["Bash(old:*)", NyxEntry.deny])
   }
 
   @Test func aFailureIsSaidInTheLogAndOnThePhoneOnceAndMainStillStartsUnderTheGuardsAsTheyWere() throws {
@@ -154,7 +154,7 @@ struct MainGuardsRefreshTests {
     startMain(r)
     #expect(rows(r).last?.hasSuffix("guards_refresh_failed why=damaged") == true, "\(rows(r))")
     #expect(r.wait(10) { r.phonePosts.contains { $0.contains("couldn't refresh the guards before starting Main (damaged)") } }, "\(r.posts)")
-    #expect(launchDeny(r) == ["Bash(old:*)"])
+    #expect(launchDeny(r) == ["Bash(old:*)", NyxEntry.deny])
     restartMain(r, starts: 2)
     usleep(300_000)
     #expect(r.phonePosts.filter { $0.contains("couldn't refresh the guards") }.count == 1, "once per run: \(r.phonePosts)")

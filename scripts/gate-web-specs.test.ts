@@ -1,6 +1,6 @@
 // A change's own web browser specs (apps/web/test/**/*.spec.ts) run in the gate on every Playwright project they belong to
 // (apps/web/playwright.config.ts): the fast gate runs the changed spec files themselves, the planned gate also runs its own specs
-// on pixel. The plan prints the projects on stderr ("web projects: <spec> -> <projects>"); stdout stays the plan the other
+// on iphone too. The plan prints the projects on stderr ("web projects: <spec> -> <projects>"); stdout stays the plan the other
 // tests pin. Every --plan here goes through both counts (bash and node), which must agree or the gate refuses.
 import { spawnSync } from 'node:child_process'
 import {
@@ -101,7 +101,7 @@ function repo() {
 }
 
 describe('the fast gate runs the change’s own browser specs on every project that takes them', () => {
-  it('a changed spec: web-specs and web-specs-webkit, on desktop, iphone and pixel', () => {
+  it('a changed spec: web-specs and web-specs-webkit, on the one project that owns it', () => {
     const r = repo()
     r.commit({ [SPEC]: 'y\n' })
     const p = r.plan('--fast')
@@ -115,13 +115,13 @@ describe('the fast gate runs the change’s own browser specs on every project t
       'web-specs-webkit',
       '\ttest/threads/x.spec.ts',
     ])
-    expect(p.projects).toEqual(['test/threads/x.spec.ts -> desktop iphone pixel'])
+    expect(p.projects).toEqual(['test/threads/x.spec.ts -> iphone'])
   })
 
-  it('the permission sheet spec also runs on iphone-se, the one project whose testMatch names it', () => {
+  it('the permission sheet spec runs on iphone-se only, the one project whose testMatch names it', () => {
     const r = repo()
     r.commit({ 'apps/web/test/cards/permission-sheet.spec.ts': 'y\n' })
-    expect(r.plan('--fast').projects).toEqual(['test/cards/permission-sheet.spec.ts -> desktop iphone iphone-se pixel'])
+    expect(r.plan('--fast').projects).toEqual(['test/cards/permission-sheet.spec.ts -> iphone-se'])
   })
 
   it('a changed source file, a support file or a helper brings no spec into the fast gate', () => {
@@ -187,16 +187,17 @@ describe('the fast gate runs the change’s own browser specs on every project t
   })
 })
 
-describe('the planned gate runs the change’s own specs on pixel too', () => {
-  it('the own specs: iphone and pixel; the smoke set and the rest: Chromium desktop only', () => {
+describe('the planned gate runs the change’s own specs on WebKit too', () => {
+  it('each spec is planned on its owner: the smoke threads spec on iphone', () => {
     const r = repo()
     r.commit({ [SPEC]: 'y\n' })
     const p = r.plan()
     expect(p.lines).toContain('web-specs-webkit') // the plan's key keeps its name
-    expect(p.projects).toEqual(['test/threads/x.spec.ts -> desktop iphone pixel'])
+    expect(p.projects).toEqual(['test/threads/x.spec.ts -> iphone'])
     const s = repo()
     s.commit({ 'apps/web/src/a.ts': 'y\n' }) // shared code: the smoke set
-    expect(s.plan().projects).toEqual(['test/threads/threads.spec.ts -> desktop'])
+    const smoke = s.plan().projects
+    expect(smoke).toContain('test/threads/threads.spec.ts -> iphone') // a phone spec: not on desktop
   })
 })
 
@@ -342,7 +343,7 @@ describe('gate.sh run: the browser step, its checks and the heavy lock', () => {
     scaled(120_000),
   )
 
-  it('the real run (a lock that passes through): desktop for every spec, iphone, iphone-se and pixel for the rest', () => {
+  it('the real run (a lock that passes through): one run: desktop, iphone and iphone-se, every named spec', () => {
     const r = runnable({ chromium: true, webkit: true }, { passThrough: true })
     r.commit({
       'apps/web/src/a.ts': 'y\n', // shared code: the planned gate would add the smoke set; the fast gate inside the lock must not
@@ -356,8 +357,7 @@ describe('gate.sh run: the browser step, its checks and the heavy lock', () => {
     expect(p.stderr).toContain('tests (web browser specs, Chromium)')
     const files = 'test/cards/permission-sheet.spec.ts test/threads/x.spec.ts'
     expect(playwrightCalls(r.pnpmLog)).toEqual([
-      `pnpm exec playwright test --project=desktop --forbid-only --workers=2 ${files}`,
-      `pnpm exec playwright test --project=iphone --project=iphone-se --project=pixel --forbid-only --workers=2 ${files}`,
+      `pnpm exec playwright test --project=desktop --project=iphone --project=iphone-se --forbid-only --workers=2 ${files}`,
     ])
     // the plan said the same projects the run used (the same change, in a repo without the stand-in tools)
     const same = repo()
@@ -367,42 +367,100 @@ describe('gate.sh run: the browser step, its checks and the heavy lock', () => {
       'apps/web/test/cards/permission-sheet.spec.ts': 'y\n',
     })
     expect(same.plan('--fast').projects).toEqual([
-      'test/cards/permission-sheet.spec.ts -> desktop iphone iphone-se pixel',
-      'test/threads/x.spec.ts -> desktop iphone pixel',
+      'test/cards/permission-sheet.spec.ts -> iphone-se',
+      'test/threads/x.spec.ts -> iphone',
     ])
   })
 
-  it('without the permission sheet there is no iphone-se', () => {
+  it('one run names all three projects, each spec landing on its owner', () => {
     const r = runnable({ chromium: true, webkit: true }, { passThrough: true })
     r.commit({ [SPEC]: 'y\n' })
     expect(r.gate().status).toBe(0)
     expect(playwrightCalls(r.pnpmLog)).toEqual([
-      'pnpm exec playwright test --project=desktop --forbid-only --workers=2 test/threads/x.spec.ts',
-      'pnpm exec playwright test --project=iphone --project=pixel --forbid-only --workers=2 test/threads/x.spec.ts',
+      'pnpm exec playwright test --project=desktop --project=iphone --project=iphone-se --forbid-only --workers=2 test/threads/x.spec.ts',
     ])
   })
 
-  it('a failing pixel run fails the outer gate, which never says passed', () => {
-    const pnpm = '#!/bin/sh\necho "pnpm $*" >> "$0.log"\ncase "$*" in *--project=pixel*) exit 1 ;; esac\nexit 0\n'
+  it('a failing WebKit run fails the outer gate, which never says passed', () => {
+    const pnpm = '#!/bin/sh\necho "pnpm $*" >> "$0.log"\ncase "$*" in *--project=iphone*) exit 1 ;; esac\nexit 0\n'
     const r = runnable({ chromium: true, webkit: true }, { passThrough: true, pnpm })
     r.commit({ [SPEC]: 'y\n' })
     const p = r.gate()
     expect(p.status).not.toBe(0)
     expect(p.stderr).toContain('REFUSED')
     expect(p.stderr).not.toContain('gate: passed')
-    expect(playwrightCalls(r.pnpmLog)).toHaveLength(2) // the pixel run was reached, and failed
+    expect(playwrightCalls(r.pnpmLog)).toHaveLength(1) // the one run was reached, and failed
   })
 
-  it('the run steps name the projects: Chromium step desktop, the own specs iphone, pixel and iphone-se', () => {
+  it('no web step can pass having run zero tests: one run, all three projects, no --pass-with-no-tests', () => {
     const src = readFileSync(join(here, 'gate.sh'), 'utf8')
-    expect(src).toContain('web_specs_run "$WEB_LIMIT" desktop --')
-    expect(src).toContain('web_specs_run "$WEB_LIMIT" "${WK_PROJECTS[@]}" -- "${WEBKIT[@]}"')
-    expect(readFileSync(join(here, 'gate/plan.sh'), 'utf8')).toContain('p="iphone iphone-se pixel"')
+    expect(src).toContain('web_specs_run "$WEB_LIMIT" desktop iphone iphone-se --')
+    expect(src).not.toContain('--pass-with-no-tests') // a spec no project owns, or a lane with nothing in it, is an error
+    expect(src).not.toContain('WK_PROJECTS') // no second step that could be left empty
+  })
+
+  it('--full and a change over the cap run every project in full: no file list, or every touched spec, three projects', () => {
+    const files = {
+      [SPEC]: 'y\n',
+      'apps/web/test/threads/y.spec.ts': 'y\n',
+      'apps/web/test/threads/z.spec.ts': 'y\n',
+    }
+    const over = runnable({ chromium: true, webkit: true }, { passThrough: true })
+    over.commit(files)
+    expect(over.full({ WEB_SPECS_MAX: '2' }).status).toBe(0) // 3 specs: over the cap
+    expect(playwrightCalls(over.pnpmLog)).toEqual([
+      'pnpm exec playwright test --project=desktop --project=iphone --project=iphone-se --forbid-only --workers=2 test/threads/x.spec.ts test/threads/y.spec.ts test/threads/z.spec.ts',
+    ])
+    const all = readFileSync(join(here, 'gate.sh'), 'utf8')
+    expect(all).toContain('[ "$WEB_ALL" = 1 ] || uniq_into WEB_RUN') // --full: WEB_RUN stays empty, so no file argument
+  })
+
+  it('web_spec_project (plan.sh) names, for every spec in the tree, the project the config gives it', () => {
+    const cfg = readFileSync(join(here, '../apps/web/playwright.config.ts'), 'utf8')
+    const list = /const DESKTOP_SPECS = \[([\s\S]*?)\n\]/.exec(cfg)?.[1] ?? ''
+    const globs = [...list.matchAll(/'([^']+)'/g)].map((m) => m[1] as string)
+    expect(globs.length).toBeGreaterThan(5)
+    const toRe = (g: string) =>
+      new RegExp(
+        `${g
+          .replace(/[.+^$()|[\]\\]/g, '\\$&')
+          .replace(/\*\*\//g, '(?:.*/)?')
+          .replace(/\*/g, '[^/]*')
+          .replace(/\{([^}]*)\}/g, (_, a: string) => `(?:${a.split(',').join('|')})`)}$`,
+      )
+    const res = globs.map(toRe)
+    const fn = spawnSync('sed', ['-n', '/^web_spec_project()/,/^}/p', join(here, 'gate/plan.sh')], {
+      encoding: 'utf8',
+    }).stdout
+    expect(fn).toContain('web_spec_project()')
+    const webTest = join(here, '../apps/web/test')
+    const specs: string[] = []
+    const walk = (d: string) => {
+      for (const e of readdirSync(d, { withFileTypes: true })) {
+        if (e.isDirectory()) walk(join(d, e.name))
+        else if (e.name.endsWith('.spec.ts')) specs.push(`test/${join(d, e.name).slice(webTest.length + 1)}`)
+      }
+    }
+    walk(webTest)
+    expect(specs.length).toBeGreaterThan(50)
+    const script = `${fn}\nfor s in "$@"; do web_spec_project "$s"; done`
+    const got = spawnSync('bash', ['-c', script, 'x', ...specs], { encoding: 'utf8' })
+      .stdout.trim()
+      .split('\n')
+    const want = specs.map((sp) =>
+      sp.endsWith('cards/permission-sheet.spec.ts')
+        ? 'iphone-se'
+        : res.some((re) => re.test(sp))
+          ? 'desktop'
+          : 'iphone',
+    )
+    expect(got).toEqual(want)
   })
 
   it("the project names and match rules the gate uses are the playwright config's: iphone-se's one spec", () => {
     const cfg = readFileSync(join(here, '../apps/web/playwright.config.ts'), 'utf8')
-    for (const name of ['iphone', 'iphone-se', 'pixel', 'desktop']) expect(cfg).toContain(`name: '${name}'`)
+    for (const name of ['iphone', 'iphone-se', 'desktop']) expect(cfg).toContain(`name: '${name}'`)
+    expect(cfg).not.toContain("name: 'pixel'") // the Pixel project is gone; a gate step naming it would fail
     expect(cfg).toContain("testMatch: '**/cards/permission-sheet.spec.ts'") // iphone-se takes only this one
   })
 })

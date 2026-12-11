@@ -2,6 +2,7 @@
 // notifications, one owner-signed config.patch on Create. An existing thread is edited on its Overview page
 // (../overview/ThreadOverview.tsx), which draws the same fields (ThreadFields.tsx).
 
+import type { ThreadT } from '@talos-app/protocol'
 import { useLayoutEffect, useRef } from 'react'
 import { cn } from '../../../ui/cn.ts'
 import { Button, keepEscapeInBox, Sheet, SheetContent, SheetDescription, SheetTitle } from '../../../ui/index.ts'
@@ -16,7 +17,9 @@ export function ThreadEditor({
   onCreated,
   onCloseAutoFocus,
   defaultName,
+  parent,
 }: {
+  parent?: ThreadT
   /** What the name field starts as (the caller knows what the thread is for). */
   defaultName?: string
   open: boolean
@@ -37,6 +40,7 @@ export function ThreadEditor({
       >
         {open && (
           <EditorBody
+            {...(parent ? { parent } : {})}
             close={() => onOpenChange(false)}
             {...(onCreated ? { onCreated } : {})}
             {...(defaultName ? { defaultName } : {})}
@@ -51,12 +55,14 @@ function EditorBody({
   close,
   onCreated,
   defaultName,
+  parent,
 }: {
   close: () => void
   onCreated?: (id: string) => void
+  parent?: ThreadT
   defaultName?: string
 }) {
-  const form = useThreadForm(undefined, defaultName)
+  const form = useThreadForm(undefined, parent ? 'Side chat' : defaultName, parent?.id)
   const { macOnline, rich, err, busy, full, nameOk, trimmed } = form
 
   // The write can finish after Cancel, even while a new editor is open.
@@ -68,7 +74,9 @@ function EditorBody({
     }
   }, [])
 
+  const createDisabled = !macOnline || busy || full || !nameOk
   const create = async () => {
+    if (createDisabled) return
     const id = await form.save()
     if (!id || !mounted.current) return
     onCreated?.(id)
@@ -80,15 +88,21 @@ function EditorBody({
       <div className="flex items-center gap-3">
         <ThreadIcon id="general" icon={form.icon || undefined} color={form.color || undefined} size={48} framed />
         <div className="min-w-0 flex-1">
-          <SheetTitle className="m-0 truncate font-display text-xl font-semibold">New thread</SheetTitle>
+          <SheetTitle className="m-0 truncate font-display text-xl font-semibold">
+            {parent ? 'New side chat' : 'New thread'}
+          </SheetTitle>
           <SheetDescription className="m-0 truncate text-sm text-text-2" data-testid="thread-preview-name">
-            {trimmed || 'Untitled'}
+            {parent ? `Under ${parent.name}` : trimmed || 'Untitled'}
           </SheetDescription>
         </div>
       </div>
 
       <NameField form={form} autoFocus onEnter={() => void create()} />
-      {rich ? (
+      {parent ? (
+        <p className="m-0 text-sm text-text-2">
+          This starts a fresh conversation. Both chats can work on the same files and use your plan limits.
+        </p>
+      ) : rich ? (
         <>
           <ColorField form={form} />
           <IconField form={form} previewId="general" onClose={close} />
@@ -97,7 +111,7 @@ function EditorBody({
       ) : (
         <UpdateMacNote form={form} />
       )}
-      <NotifyField form={form} />
+      {!parent && <NotifyField form={form} />}
 
       {!macOnline && <p className="m-0 text-xs text-text-2">Changes need your Mac online.</p>}
       {full && <p className="m-0 text-xs text-text-2">You have the maximum of {MAX_THREADS} threads.</p>}
@@ -112,8 +126,8 @@ function EditorBody({
         <Button variant="ghost" onClick={close}>
           Cancel
         </Button>
-        <Button disabled={!macOnline || busy || full || !nameOk} onClick={() => void create()}>
-          Create thread
+        <Button disabled={createDisabled} onClick={() => void create()}>
+          {parent ? 'Start side chat' : 'Create thread'}
         </Button>
       </div>
     </>

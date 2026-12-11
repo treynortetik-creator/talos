@@ -1,0 +1,20 @@
+# Local-only additions for working with the Railway-shaped stack from this machine (never part of a deploy):
+#   db published on loopback, so the admin command and the seed can reach it
+#   a stand-in for Google (scripts/stub-google.ts), so the Google sign-in can be exercised without a real client
+services:
+  db:
+    networks: [private, front] # a container only on an internal network cannot publish a port
+    ports: ["127.0.0.1:55462:5432"]
+  stub-google:
+    image: node:26.13.0-bookworm-slim@sha256:add5c17c14752c54d2f3d519ec46a3815684d41c33f198bcb09fb998f7dcbf68
+    command: ["node", "/app/stub-google.ts"]
+    volumes: ["./scripts/stub-google.ts:/app/stub-google.ts:ro"]
+    networks: [private, front]
+    ports: ["127.0.0.1:43961:43961"]
+  core:
+    depends_on:
+      stub-google: { condition: service_started }
+    environment:
+      NYX_GOOGLE_CLIENT_ID: stub-client-id
+      NYX_GOOGLE_CLIENT_SECRET: stub-client-secret
+      NYX_GOOGLE_DISCOVERY_URL: http://stub-google:43961/.well-known/openid-configuration

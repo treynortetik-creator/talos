@@ -178,6 +178,7 @@ describe('hub entry points, app socket', () => {
         'memory.search',
         'memory.tree',
         'message',
+        'nyx.read',
         'plugin.add.request',
         'readiness.request',
         'schedule.control',

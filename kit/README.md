@@ -360,6 +360,8 @@ Everything here is opt-in; none of it is needed for the memory, the wiki, the ho
 | **YouTube transcripts** | `python3 scripts/yt-fetch.py --install` once, then `python3 scripts/yt-fetch.py <url>`; for "I watched X and it said Y": read X first |
 | **A daily STATE check** | the `talos-state-sweep` job (read-only): size, rows that look finished, stale rows, dates coming up. `python3 scripts/state-sweep.py` runs it by hand |
 | **A decision council** | the `talos-agora` skill: five adversarial seats, two rounds, a short memo (about ten sub-agent runs; on demand only) |
+| **Idea Miner** | Ask “What should I build next?” for a ranked list based on today’s and yesterday’s notes. |
+| **Social drafts** | Ask “Draft a post about this” or paste a post and ask for a reply. Copy and share the draft when you’re ready. |
 | **Meeting prep and transcript ingest** | the `talos-meeting-prep` and `talos-transcript-ingest` skills (the second reports the delta against the wiki) |
 | **A pre-ship gate** | the `qa-gate` sub-agent: defaults to BLOCKED, runs read-only checks, says SHIP only on evidence |
 

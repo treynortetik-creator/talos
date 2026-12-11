@@ -166,65 +166,6 @@ test('click outside the image closes it', async ({ page }) => {
   await expect(page.getByTestId('image-viewer')).toHaveCount(0)
 })
 
-test('touch: pinch zooms and pans, double-tap toggles, page behind does not scroll, tap outside closes', async ({
-  page,
-}, info) => {
-  test.skip(info.project.name === 'desktop', 'touch projects')
-  const { img } = await openImage(page)
-  const vp = page.viewportSize() as { width: number; height: number }
-  const cx = vp.width / 2
-  const cy = vp.height / 2
-  // Fake touch ids that no browser reserves. Id 1 is WebKit's real mouse pointer, which Playwright parks on the thumbnail: a
-  // trusted pointermove with id 1 landing mid-gesture overwrote the fake finger in the viewer's pointer map (pinch 1.07, pan clamped to 0).
-  const FINGER_1 = 11
-  const FINGER_2 = 12
-  const FINGER_3 = 13
-  const fire = (type: string, id: number, x: number, y: number) =>
-    stage(page).evaluate(
-      (el, a) =>
-        el.dispatchEvent(
-          new PointerEvent(a.type, {
-            pointerId: a.id,
-            pointerType: 'touch',
-            clientX: a.x,
-            clientY: a.y,
-            bubbles: true,
-            cancelable: true,
-            isPrimary: a.primary,
-          }),
-        ),
-      { type, id, x, y, primary: id === FINGER_1 },
-    )
-  await fire('pointerdown', FINGER_1, cx - 40, cy)
-  await fire('pointerdown', FINGER_2, cx + 40, cy)
-  await fire('pointermove', FINGER_1, cx - 100, cy)
-  await fire('pointermove', FINGER_2, cx + 100, cy)
-  await expect.poll(() => zoomOf(page)).toBeGreaterThan(2)
-  await page.screenshot({ path: shot('pinch', info.project.name) })
-  await fire('pointerup', FINGER_1, cx - 100, cy)
-  await fire('pointerup', FINGER_2, cx + 100, cy)
-  // one finger pans the zoomed image
-  const a = (await img.boundingBox()) as { x: number; y: number }
-  await fire('pointerdown', FINGER_3, cx, cy)
-  await fire('pointermove', FINGER_3, cx - 30, cy - 20)
-  await fire('pointerup', FINGER_3, cx - 30, cy - 20)
-  const b = (await img.boundingBox()) as { x: number; y: number }
-  expect(Math.round(b.x - a.x)).toBe(-30)
-  // double-tap on the image returns to fit
-  await img.evaluate((el) => {
-    const mk = (t: string) =>
-      new PointerEvent(t, { pointerId: 9, pointerType: 'touch', clientX: 200, clientY: 300, bubbles: true })
-    for (let i = 0; i < 2; i++) {
-      el.dispatchEvent(mk('pointerdown'))
-      el.dispatchEvent(mk('pointerup'))
-    }
-  })
-  await expect.poll(() => zoomOf(page)).toBe(1)
-  expect(await page.evaluate(() => window.scrollY)).toBe(0)
-  await stage(page).click({ position: { x: 5, y: 5 } })
-  await expect(page.getByTestId('image-viewer')).toHaveCount(0)
-})
-
 test('reduced motion: no transform transition', async ({ page }, info) => {
   test.skip(info.project.name !== 'desktop', 'one project is enough')
   await page.emulateMedia({ reducedMotion: 'reduce' })

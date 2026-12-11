@@ -10,7 +10,7 @@
 #        and mobile jobs run on it without any flag, on a push, a dispatch or a hand run)
 #        CI_SLOTS=3 runs at once · CI_MAX_LOAD=14: a new run waits while the 5-min load average is above it (0 = off)
 #        TALOS_CI_CACHE: this dir instead of ~/.cache/talos-ci · TALOS_CI_IMAGE_PORT, TALOS_CI_PW_PORT: slot 1's ports · CI_WORKERS
-#   options: --jobs check,mod,browser,image,desktop,mobile (default all) · --latest (also the advisory latest-CLI mod run)
+#   options: --jobs check,mod,browser,image,desktop,mobile,nyx (default: the six, and nyx when the change is under apps/nyx and NYX_TEST_ADMIN_URL is set) · --latest (also the advisory latest-CLI mod run)
 #            --full (no job is skipped for lack of affected files; a run with --jobs or --no-status never skips either)
 #            --no-status (don't post to GitHub) · --keep (keep the scratch worktree) · --reap (stop what dead runs left, then exit)
 #   env for a run on a shared runner (all optional; docs/CI-LOCAL.md, "On the self-hosted runner"): CI_REPO=owner/name (skip `gh repo view`),
@@ -33,7 +33,7 @@ umask 022
 # The parts of this script live in scripts/ci-local/ beside it and are sourced below (the jobs' before any wait). All of them are checked here,
 # first: a copy of ci-local.sh without them stops before it does anything (it never half-runs).
 CI_LOCAL_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/ci-local"
-for _ci_part in locks turn machine settle jobs-check jobs-mod-browser jobs-image jobs-swift; do
+for _ci_part in locks turn machine settle jobs-check jobs-mod-browser jobs-image jobs-nyx jobs-swift; do
   [ -r "$CI_LOCAL_LIB/$_ci_part.sh" ] || { echo "ci-local: $CI_LOCAL_LIB/$_ci_part.sh is missing: ci-local.sh needs the scripts/ci-local/ folder beside it" >&2; exit 64; }
   # a part that does not parse would stop the run half-way through, where it is sourced: stop here instead
   bash -n "$CI_LOCAL_LIB/$_ci_part.sh" || { echo "ci-local: $CI_LOCAL_LIB/$_ci_part.sh does not parse" >&2; exit 64; }
@@ -97,7 +97,7 @@ if (return 0 2>/dev/null); then return 0; fi
 # here, not where the jobs are started, changes nothing else.
 . "$CI_LOCAL_LIB/jobs-check.sh"
 . "$CI_LOCAL_LIB/jobs-mod-browser.sh"
-. "$CI_LOCAL_LIB/jobs-image.sh"
+. "$CI_LOCAL_LIB/jobs-image.sh"; . "$CI_LOCAL_LIB/jobs-nyx.sh"
 . "$CI_LOCAL_LIB/jobs-swift.sh"
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -145,8 +145,7 @@ case "${CI_HOSTILE:-}" in '' | 1) ;; *) echo "ci-local: CI_HOSTILE is 1 or empty
 # skips are planned as before (a --jobs list would turn them off). If that machine does not answer, ci-runner.sh fallback takes
 # the job over in a run of its own.
 for _j in $(printf '%s' "${CI_REMOTE_JOBS:-}" | tr ',' ' '); do
-  case "$_j" in check | mod | browser | image | desktop | mobile) ;;
-    *) echo "ci-local: CI_REMOTE_JOBS holds the six jobs only, not '$_j'" >&2; exit 64 ;; esac
+  case "$_j" in check | mod | browser | image | desktop | mobile) ;; *) echo "ci-local: CI_REMOTE_JOBS holds the six jobs only (nyx has no remote dispatch yet), not '$_j'" >&2; exit 64 ;; esac
 done
 # CI_FALLBACK_NOTES: why this run answers a job for another machine (ci-runner.sh fallback), "job=note;job=note" with notes like
 # "titan did not answer"; each one ends that job's final status as " (fallback: <note>)".
@@ -442,8 +441,8 @@ plan_skips() { local out affected j b keep=() skip=() whys=() f attempt
   out="$(cat "$f")"
   rm -f "$f"
   affected="$(printf '%s\n' "$out" | sed -n 1p)"
-  case " $affected " in *" check "*) ;; *) echo "ci-local: could not tell which jobs the change affects; running every job"; return 0 ;; esac
-  echo "ci-local: $(printf '%s\n' "$out" | sed -n 2p)"
+  case " $affected " in *" check "* | *" nyx "*) ;; *) echo "ci-local: could not tell which jobs the change affects; running every job"; return 0 ;; esac
+  echo "ci-local: $(printf '%s\n' "$out" | sed -n 2p)"; NYX_PLANNED=1
   # The install and kit tests in the check job: left out only on an explicit skip, compared with check's own last pass.
   FAST_BASE="$(printf '%s\n' "$out" | awk '$1 == "base" && $2 == "check" { print $3 }')" # report-ci/fast: --changed from here
   if [ "$(printf '%s\n' "$out" | sed -n 3p)" = "kit-tests: skip" ]; then
@@ -458,12 +457,13 @@ plan_skips() { local out affected j b keep=() skip=() whys=() f attempt
       *) if [ -n "$b" ]; then skip+=("$j"); whys+=("no $j inputs changed since ${b:0:7}"); else keep+=("$j"); fi ;;
     esac
   done
+  case " $affected " in *" nyx "*) case ",${CI_REMOTE_JOBS:-}," in *,nyx,*) ;; *) ! nyx_here || keep+=(nyx) ;; esac ;; esac # nyx: outside the default list; the plan adds it for an apps/nyx change, only where nyx_here
   [ ${#keep[@]} -gt 0 ] || return 0 # nothing left to run (the first run of this commit did it): leave the list alone
   WANT=("${keep[@]}")
   SKIP_JOBS=(${skip[@]+"${skip[@]}"})
   SKIP_WHYS=(${whys[@]+"${whys[@]}"})
 }
-plan_skips; reuse_prepare # (jobs-check.sh: reuse_gate_step answers a step from the gate only for the first run of a commit here)
+plan_skips; nyx_default; reuse_prepare # (jobs-check.sh: reuse_gate_step answers a step from the gate only for the first run of a commit here)
 
 # The fast lane (job_fast): a run that tests check and posts its answers also posts report-ci/fast, about 3 minutes in. Not check
 # as a part (ci-part/, report-ci/: Titan's check-titan): the run that owns check posts the fast lane, once.

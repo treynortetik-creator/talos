@@ -6,6 +6,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { sleep, t, waitFor } from '@talos-app/testkit'
+import { paths } from '../../src/config.ts'
+import { newStoredKey, writeKeyFile } from '../../src/keys.ts'
 import { mcpEntry } from '../../src/mcp-config.ts'
 import { releaseLock, takeLock } from '../../src/supervisor/lock.ts'
 import { MainBridge } from '../../src/supervisor/main-bridge.ts'
@@ -58,6 +60,46 @@ test(
     }
   },
   t(30_000),
+)
+
+// #1415: a join --replace changes bridge.key and bridge.env while the hosted bridge runs; the next attach must not reuse it.
+test(
+  'a changed key or relay address replaces the hosted bridge; the same key and address keep it',
+  async () => {
+    const phone = await startHarness({ startBridge: false })
+    const { home } = phone
+    const entry = mcpEntry(join(import.meta.dir, '../..'), home, home)
+    const options = (): Options => ({
+      cwd: home,
+      env: { HOME: home, PATH: process.env.PATH, TALOS_APP_BRIDGE: '1', TALOS_APP_MAIN_RUNTIME: 'sdk' },
+      mcpServers: { 'talos-app': entry },
+    })
+    writeFileSync(join(home, 'bridge.env'), `TALOS_APP_RELAY_URL=${phone.relay.httpUrl}\n`)
+    const bridge = new MainBridge(() => 'build')
+    const holder = () => readBridgePid(join(home, 'bridge.pid'))?.record
+    expect(takeLock(home)).toBe(true)
+    try {
+      await bridge.attach(options(), home)
+      const first = holder()!
+      await bridge.attach(options(), home)
+      expect(holder()).toEqual(first) // same key, same address: reused
+      writeKeyFile(paths(home).bridgeKey, await newStoredKey()) // what join's swap does
+      await bridge.attach(options(), home)
+      const second = holder()!
+      expect(second.instance).not.toBe(first.instance)
+      expect(bridge.owns(second.pid)).toBe(true)
+      await bridge.attach(options(), home)
+      expect(holder()).toEqual(second) // the new bridge is reused in turn
+      writeFileSync(join(home, 'bridge.env'), 'TALOS_APP_RELAY_URL=http://127.0.0.1:9\n') // only the address changed
+      await bridge.attach(options(), home)
+      expect(holder()!.instance).not.toBe(second.instance)
+    } finally {
+      await bridge.close()
+      releaseLock(home)
+      await phone.stop()
+    }
+  },
+  t(60_000),
 )
 
 // #733 part B: a bridge that dies (or is stopped by another one taking over) is relaunched by the supervisor itself.

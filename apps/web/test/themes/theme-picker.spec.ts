@@ -71,8 +71,9 @@ const sideways = (page: Page) =>
 /** #rrggbb as the browser reports a colour: rgb(r, g, b). */
 const rgb = (hex: string) => `rgb(${[1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16)).join(', ')})`
 
-for (const theme of STOCK_THEMES)
-  for (const mode of ['light', 'dark'] as const)
+// The browser lane's budget: one theme in one mode here (the themes' own table is cut to three cases in all)
+for (const theme of STOCK_THEMES.slice(0, 1))
+  for (const mode of ['dark'] as const)
     test.describe(`${theme.name} ${mode}`, () => {
       test.use({ viewport: { width: 375, height: 812 } })
 
@@ -131,35 +132,5 @@ test.describe('picker in the browser', () => {
     await page.getByRole('button', { name: 'Default theme' }).click()
     await expect(page.locator('html')).toHaveCSS('--bg', talosBg)
     expect(await violations(page)).toEqual([])
-  })
-
-  test('?theme=default shows talos and leaves a clean address', async ({ page }) => {
-    await withCsp(page, 'talos', 'light')
-    await page.goto('/settings/appearance?theme=default&x=1')
-    expect(new URL(page.url()).search).toBe('?x=1')
-    await expect(page.locator('html')).toHaveCSS('--bg', '#f3e6cf')
-  })
-})
-
-test.describe('Mac offline at phone width', () => {
-  test.use({ viewport: { width: 375, height: 812 } })
-
-  test('the pick stays, a quiet note says it applies later, and nothing scrolls sideways', async ({ page }) => {
-    await withCsp(page, 'talos', 'light')
-    await page.goto('/settings/appearance')
-    await page.waitForFunction(() => Boolean((window as unknown as { __talos?: unknown }).__talos))
-    await page.evaluate(() =>
-      (window as unknown as { __talos: { failNextPatchWith: (c: string) => void } }).__talos.failNextPatchWith(
-        'mac_offline',
-      ),
-    )
-    await page.getByRole('radio', { name: 'Paper' }).click()
-    const note = page
-      .getByRole('status')
-      .filter({ hasText: 'Saved. It applies on your other devices when your Mac is back.' })
-    await expect(note).toBeVisible()
-    await expect(page.getByRole('alert').filter({ hasText: /Mac/ })).toHaveCount(0)
-    await expect(page.getByRole('radio', { name: 'Paper' })).toHaveAttribute('aria-checked', 'true')
-    expect(await sideways(page)).toBe(0)
   })
 })

@@ -28,19 +28,10 @@ import {
   SearchScreen,
   ShareScreen,
 } from './features/registry.ts'
-import {
-  HeartbeatSetupScreen,
-  NewScheduleScreen,
-  ScheduleDetailScreen,
-  SchedulesScreen,
-} from './features/schedules/index.tsx'
 import { useSessionController } from './features/session/store.ts'
-import { SettingsScreen } from './features/settings/SettingsScreen.tsx'
 import { ThemeSync } from './features/settings/ThemeSync.tsx'
-import { TerminalScreen } from './features/terminal/TerminalScreen.tsx'
 import { useThreadSessionsController } from './features/thread-sessions/store.ts'
 import { AudioOnLeave } from './features/threads/AudioOnLeave.tsx'
-import { ThreadList } from './features/threads/ThreadList.tsx'
 import { ThreadScreen, ThreadView } from './features/threads/ThreadScreen.tsx'
 import { ClientProvider, type TalosClient, useTalos, useTalosClient } from './lib/client.ts'
 import { type ConnectionMeta, createMetaStore, MetaProvider } from './lib/connectionMeta.ts'
@@ -53,7 +44,27 @@ import { Shell } from './Shell.tsx'
 import { AppErrorBoundary } from './ui/ErrorBoundary.tsx'
 import { Button } from './ui/index.ts'
 import { Mascot } from './ui/Mascot.tsx'
+import { PotteryFrieze } from './ui/Meander.tsx'
 
+const SettingsScreen = lazy(() =>
+  import('./features/settings/SettingsScreen.tsx').then((m) => ({ default: m.SettingsScreen })),
+)
+const HeartbeatSetupScreen = lazy(() =>
+  import('./features/schedules/heartbeat/Setup.tsx').then((m) => ({ default: m.HeartbeatSetupScreen })),
+)
+const NewScheduleScreen = lazy(() =>
+  import('./features/schedules/ScheduleForm.tsx').then((m) => ({ default: m.NewScheduleScreen })),
+)
+const ScheduleDetailScreen = lazy(() =>
+  import('./features/schedules/ScheduleDetail.tsx').then((m) => ({ default: m.ScheduleDetailScreen })),
+)
+const SchedulesScreen = lazy(() =>
+  import('./features/schedules/SchedulesScreen.tsx').then((m) => ({ default: m.SchedulesScreen })),
+)
+const TerminalScreen = lazy(() =>
+  import('./features/terminal/TerminalScreen.tsx').then((m) => ({ default: m.TerminalScreen })),
+)
+const ThreadList = lazy(() => import('./features/threads/ThreadList.tsx').then((m) => ({ default: m.ThreadList })))
 const WelcomeScreen = lazy(() =>
   import('./features/onboarding/WelcomeScreen.tsx').then((m) => ({ default: m.WelcomeScreen })),
 )
@@ -79,6 +90,10 @@ function Splash({ onTrouble }: { onTrouble?: () => void }) {
     <main className="grid min-h-dvh place-items-center bg-bg">
       <div className="flex flex-col items-center gap-6">
         <Mascot state="working" size={120} name="Talos" />
+        <PotteryFrieze />
+        <p role="status" className="m-0 text-text-2">
+          Loading…
+        </p>
         {onTrouble && (
           <Button variant="ghost" onClick={onTrouble}>
             Taking too long?

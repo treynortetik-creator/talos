@@ -5,7 +5,7 @@
 //    fired, or the turn ended, the session parked, stopped or died: `withdrawAll`), which answers it as "User cancelled tool execution.";
 //  - nobody listening (no `toolAsks` on the port): denied at once, as a session with no callback did.
 // AskUserQuestion is an ask of its own kind (a question card, ask-line.ts): the owner's answers become the tool's `answers`, as T3 returns them.
-// ExitPlanMode is still refused. The card that shows an ask and brings the answer back is not here (owner-card.ts): the port's `toolAsks.ask` gets each ask, and the answer comes in
+// ExitPlanMode uses the ordinary one-call approval. The card that shows an ask and brings the answer back is not here (owner-card.ts): the port's `toolAsks.ask` gets each ask, and the answer comes in
 // through `answer` with the owner's decision, which becomes the SDK's result through `permissionResultFromDecision` (permissions.ts).
 import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
@@ -174,7 +174,6 @@ export type ToolAsks = {
 
 export const NO_TURN_MESSAGE = 'Claude V2 adapter has no active turn for this tool request.'
 export const CANCELLED_MESSAGE = 'User cancelled tool execution.'
-export const NO_ANSWER_CARD_MESSAGE = 'Plan approval comes as its own card; not yet on this thread.'
 export const NO_QUESTIONS_MESSAGE = 'The question had nothing the owner could be asked.'
 const NOT_LISTENED = 'No one is there to approve this tool request.'
 
@@ -264,8 +263,6 @@ export function createToolAsks(
     const toolUseID = options.toolUseID
     if (!hasTurn()) return Promise.resolve({ behavior: 'deny', message: NO_TURN_MESSAGE, toolUseID })
     if (toolName === 'AskUserQuestion') return askQuestion(toolInput, options)
-    if (toolName === 'ExitPlanMode')
-      return Promise.resolve({ behavior: 'deny', message: NO_ANSWER_CARD_MESSAGE, toolUseID })
     // T3's removal guard: under bypassPermissions the CLI's own removal check denies; this says so, and the owner is not asked
     const reason = stripVTControlCharacters(options.decisionReason ?? '').trim()
     if (
@@ -288,7 +285,7 @@ export function createToolAsks(
     return new Promise<PermissionResult>((resolve) => {
       const onAbort = () => void withdraw(toolUseID)
       options.signal.addEventListener('abort', onAbort, { once: true })
-      const updates = toSessionPermissionUpdates(toolName, options.suggestions)
+      const updates = toolName === 'ExitPlanMode' ? [] : toSessionPermissionUpdates(toolName, options.suggestions)
       const matched = (options as { matchedAskRule?: ToolAsk['matchedAskRule'] }).matchedAskRule
       const ask: ToolAsk = {
         thread,

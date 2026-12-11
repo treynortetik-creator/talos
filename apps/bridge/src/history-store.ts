@@ -236,10 +236,13 @@ export class HistoryStore {
 
   /** One stored message by id, or undefined (never stored, or aged out). */
   getMessage(id: string): MessageT | undefined {
-    const row = this.db.query('SELECT json FROM messages WHERE id = ?').get(id) as { json: string } | null
+    const row = this.db.query('SELECT json, seq FROM messages WHERE id = ?').get(id) as {
+      json: string
+      seq: number | null
+    } | null
     if (!row) return undefined
     try {
-      return JSON.parse(row.json) as MessageT
+      return rowMessage(row)
     } catch {
       return undefined
     }

@@ -8,7 +8,6 @@ import { t } from '@talos-app/testkit'
 import { Bridge } from '../src/bridge.ts'
 import { runCli } from '../src/cli.ts'
 import { callBridge } from '../src/cli-link.ts'
-import { keyRefusedHint } from '../src/cli-main.ts'
 import { loadEnv, paths } from '../src/config.ts'
 import { loadKeyFile, newStoredKey, readKeyPublic } from '../src/keys.ts'
 import { BridgeNotRunningError } from '../src/transport.ts'
@@ -47,18 +46,13 @@ describe('reading only the public half of bridge.key', () => {
     expect(out.join('\n')).toContain(`bridge key id: ${k.key_id}`)
   })
 
-  test('the refused-key hint names the public key without building the private key', async () => {
-    const { home, k } = await homeWithUnimportableKey()
-    const hint = await keyRefusedHint(loadEnv({ TALOS_APP_HOME: home }))
-    expect(hint).toContain(`BRIDGE_PUBKEY=${k.public}`)
-  })
-
   test('doctor shows the key id without building the private key', async () => {
     const { home, k } = await homeWithUnimportableKey()
     const { out, io } = cliIO()
-    await runCli(['doctor'], io, { TALOS_APP_HOME: home }, { wsl: { isWsl: false } as never })
+    await runCli(['doctor', '--key-details'], io, { TALOS_APP_HOME: home }, { wsl: { isWsl: false } as never })
     const text = out.join('\n')
     expect(text).toContain(`id ${k.key_id}`)
+    expect(text).toContain(`BRIDGE_PUBKEY=${k.public}`)
     expect(readFileSync(paths(home).bridgeKey, 'utf8')).toContain('AAAA')
   })
 })

@@ -50,3 +50,12 @@ extension Supervisor.Phase {
     }
   }
 }
+
+/// What pairing asks "is Talos running here?": the pane's phase, or Main up on the SDK (no pane ever runs there and the phase stays idle).
+/// The SDK host's own word (`sdkMainUp`, the source the menu's "Main: on the SDK" and the setup wait read) counts as running.
+extension Supervisor.Status {
+  public var pairingState: PairingBlock.AgentState {
+    if mainRuntime == .sdk && sdkMainUp { return .running }
+    return phase.pairingState
+  }
+}

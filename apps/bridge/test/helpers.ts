@@ -27,6 +27,10 @@ const START_SYNCED_MS = 10_000
 /** The longest startHarness can wait for a bridge it starts (9 + 30 + 30 s at x3): a test that starts one has this on top of its own waits. */
 export const HARNESS_START_MS = (START_READY_MS + START_AUTHED_MS + START_SYNCED_MS) * waitScale()
 
+/** A real `bun run src/server.ts` start, up to its first `ready` (scaled by waitScale like every wait). The 3 s default lost the
+ * race under the gate's own parallel bridge workers; the start itself is not slower (main and this change both take about 48 s alone). */
+export const BRIDGE_UP_MS = 15_000
+
 /** The poll and the apps tick of a harness with no watch and no fake clock: an hour, so neither fires in a test. */
 const QUIET_TICK_MS = 3_600_000
 

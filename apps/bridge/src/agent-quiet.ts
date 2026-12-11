@@ -73,20 +73,27 @@ function ownerWordsInThread(store: HistoryStore, thread: string, now: number): n
   return 0
 }
 
+/** How recently the owner must have spoken (in any thread) for a per-thread outside-text refusal to become a warning: "asked just now", not "asked at some point". */
+export const OWNER_RECENT_MS = 5 * 60_000
+
+/** The CLI verdict: `refusal` stops the command; `warning` is printed and the command goes on (the owner spoke a moment ago). */
+export type OutsideVerdict = {
+  refusal?: string
+  warning?: string /** With a warning: the thread whose outside text was let through. */
+  overridden?: string
+}
+
 /**
- * The `talos-app` commands the agent runs: the caller's label (env variables, the `.talos-lead` marker) is the session's own and
- * proves nothing, so the rule can't depend on it. Refused when Main's rule refuses (outside text in any thread since his latest words
- * anywhere, a lead spoke, the peer taint), OR when a thread that has a session (dedicated and not archived in the config, or still running by workers.json) had outside text at or
- * after his latest words in THAT thread: only such a session can call with a taint Main's rule misses, so threads Main serves add
- * nothing. The refusal names that thread by its id. `sessions` is 'all' when the status could not be read (fail closed).
+ * Main's rule (outside text in any thread, a lead's hand-off, the peer taint, each since his latest words anywhere), then outside
+ * text in a thread that has a session since his latest words IN THAT THREAD. Every session thread is checked: the caller's own label
+ * (env, the lead marker) is the session's own and proves nothing, so it never narrows the check. `sessions` is 'all' when the status
+ * could not be read (fail closed). The refusal names a thread by its id.
  */
-export function outsideRefusalForCli(
+function threadRefusal(
   store: HistoryStore,
   now: number,
   sessions: ReadonlyArray<string> | 'all',
-): string | undefined {
-  const main = outsideRefusal(store, now)
-  if (main) return main
+): { id: string; why: string } | undefined {
   const ids =
     sessions === 'all'
       ? store.kvKeys(OUTSIDE_PREFIX).map((k) => k.slice(OUTSIDE_PREFIX.length))
@@ -95,7 +102,40 @@ export function outsideRefusalForCli(
     const at = outsideTextAt({ store }, id)
     // the thread id (validated), never its name: a name is only length-checked and this text is read by the agent
     if (at !== undefined && at >= ownerWordsInThread(store, id, now))
-      return `outside text reached thread ${id} since you last spoke there, so it is not run for the agent now. Say so in that thread, or run it in a terminal.`
+      return {
+        id,
+        why: `outside text reached thread ${id} since you last spoke there, so it is not run for the agent now. Say so in that thread, or run it in a terminal.`,
+      }
   }
   return undefined
+}
+
+export function outsideRefusalForCli(
+  store: HistoryStore,
+  now: number,
+  sessions: ReadonlyArray<string> | 'all',
+): string | undefined {
+  return outsideRefusal(store, now) ?? threadRefusal(store, now, sessions)?.why
+}
+
+/**
+ * `outsideRefusalForCli`, except that one refusal may become a warning: outside text in a session's thread that is OLDER than his
+ * latest words (anywhere), when he spoke within OWNER_RECENT_MS. Main's rule passing is what proves that: it refuses outside text at
+ * or after his latest words, a hand-off or the taint after them, and those are never downgraded. The recency is the bridge's own
+ * record of his latest message (the one `outsideRefusal` trusts), never the text or the env.
+ */
+export function outsideVerdictForCli(
+  store: HistoryStore,
+  now: number,
+  sessions: ReadonlyArray<string> | 'all',
+): OutsideVerdict {
+  const main = outsideRefusal(store, now)
+  if (main) return { refusal: main }
+  const found = threadRefusal(store, now, sessions)
+  if (!found) return {}
+  const at = ownerWordsAt(store, now)
+  // a clock stepped back (his words dated after now) must not stretch the window
+  if (at > 0 && now - at >= 0 && now - at <= OWNER_RECENT_MS)
+    return { warning: `you spoke a moment ago, so this goes ahead, but note: ${found.why}`, overridden: found.id }
+  return { refusal: found.why }
 }

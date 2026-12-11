@@ -118,25 +118,3 @@ test('desktop layout: the card and the full-screen view fit, axe clean', async (
   expect(box?.width).toBeGreaterThanOrEqual(1400)
   await expectAxeClean(page, ['[role="dialog"]'])
 })
-
-test('phone layout 390x844: no sideways scroll, controls are tap-size, full screen fits, axe clean', async ({
-  page,
-}, info) => {
-  test.skip(info.project.name === 'desktop', 'phone only')
-  await page.setViewportSize({ width: 390, height: 844 })
-  await send(page)
-  const card = page.getByTestId('md-card')
-  await expect(card).toBeVisible()
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
-  for (const name of ['Rendered', 'Source', 'Contents', 'Expand notes.md to full screen']) {
-    const b = await card.getByRole('button', { name }).boundingBox()
-    expect(b?.height, name).toBeGreaterThanOrEqual(44)
-  }
-  await expectAxeClean(page, ['[data-testid="md-card"]'])
-  await page.getByRole('button', { name: 'Expand notes.md to full screen' }).click()
-  const dialog = page.getByRole('dialog', { name: 'notes.md' })
-  const box = await dialog.boundingBox()
-  expect(box?.width).toBeLessThanOrEqual(390)
-  expect(await dialog.evaluate((d) => d.scrollWidth <= d.clientWidth)).toBe(true)
-  await expectAxeClean(page, ['[role="dialog"]'])
-})

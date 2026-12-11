@@ -5,8 +5,7 @@
 //            key pair; read `relay.bridgeKey`). Turn it off only with `bridgeAuth: 'off'`.
 //   /ws      hello (app) -> ready; routes message -> bridge, reply/card.* -> apps, assigns seq, acks. Optional session
 //            header and Origin checks (`appAuth`, `origin`) like the real upgrade guard.
-//   HTTP     the bridge-signed routes (/bridge/post, /bridge/media/:id, ...), checked with the real signature scheme,
-//            and /api/media for uploads.
+//   HTTP     the bridge-signed routes (/bridge/post, /bridge/media/:id) under the real signature scheme, and /api/media.
 // Step-up: none since 2026-11-14. `mintStepup(purpose)` still hands out a token for tests that model an older app; it is never checked.
 // Two-stage ack: a bridge-bound consumable frame stays in the replay buffer until the bridge acks it with stage
 // 'consumed'. On every bridge `hello` the relay re-sends all unconsumed frames in `relay.seq` order (delivered or not),
@@ -35,7 +34,7 @@ import {
 } from '@talos-app/protocol'
 import { WebSocket, WebSocketServer } from 'ws'
 import { FakeBrowserViews } from './fake-relay-browser.ts'
-import { CARD_CLOSED_ON_MAC, cardProblem, RelayCards } from './fake-relay-cards.ts'
+import { bridgeFrameRefusal, CARD_CLOSED_ON_MAC, cardProblem, RelayCards } from './fake-relay-cards.ts'
 import { RelayHttp } from './fake-relay-http.ts'
 import { FakePeers } from './fake-relay-peers.ts'
 import {
@@ -525,6 +524,7 @@ export class FakeRelay {
       case 'files.put_result':
       case 'voice.local_result':
       case 'files.sent_list':
+      case 'nyx.read_result':
       case 'readiness.response':
       case 'thread.trace.response': {
         const p = this.readReqs.get(frame.request_id)
@@ -591,7 +591,7 @@ export class FakeRelay {
         if (!this.alreadyStored(frame)) {
           const bad = frame.type === 'card.create' ? cardProblem(frame.card) : null
           if (bad) return this.error(ws, 'to_bridge', 'bad_frame', `card rejected: ${bad}`, frame.id)
-          const refused = this.opts.rejectBridgeFrame?.(raw)
+          const refused = this.opts.rejectBridgeFrame?.(raw) ?? bridgeFrameRefusal(frame, this.bridgeFeatures)
           if (refused) return this.error(ws, 'to_bridge', refused.code, refused.message, frame.id)
         }
         this.forwardBridgeFrame(ws, frame, raw)

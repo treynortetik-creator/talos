@@ -2,10 +2,12 @@
 // only checks and passes it on as a wake file (session-control.ts, shared with the main session's `thread_session` tool);
 // the desktop supervisor does the work. The result is recorded like a session.control result (same frame, same replay
 // rule), so a relay replay never runs it twice.
-import type { Frame } from '@talos-app/protocol'
-import type { BridgeContext } from '../context.ts'
+import { setTimeout as wait } from 'node:timers/promises'
+import { type Frame, REWIND_WAKE_MS, supervisorFresh } from '@talos-app/protocol'
+import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
 import { RESET_REFUSAL, signedBeforeReset } from '../history-recover.ts'
-import { WorkersReader } from '../worker/files.ts'
+import { readRewindResult } from '../sdk-thread/store.ts'
+import { WorkersReader, writeControl } from '../worker/files.ts'
 import { controlThreadSession } from './session-control.ts'
 
 type Of<T extends Frame['type']> = Extract<Frame, { type: T }>
@@ -18,9 +20,11 @@ export function onThreadSessionControl(
   f: Of<'thread.session.control'>,
   finish: () => void,
   workers: WorkersReader = new WorkersReader(ctx.paths.home),
-): void {
+): void | Promise<void> {
   if (ctx.session.hasResult(f.control_id)) ctx.session.resend(f.control_id)
-  else if (f.action === 'cancel_wake') {
+  else if (f.action === 'rewind') {
+    return rewindChat(ctx, f, workers).finally(finish)
+  } else if (f.action === 'cancel_wake') {
     if (signedBeforeReset(ctx.store, f.ts)) ctx.session.recordResult(f.control_id, RESET_REFUSAL)
     else {
       // a replay while the first is still at the scheduler: the first records the result
@@ -60,5 +64,55 @@ async function cancelWake(ctx: BridgeContext, f: Of<'thread.session.control'>) {
     })
   } finally {
     cancelling.delete(f.control_id)
+  }
+}
+
+async function rewindChat(ctx: BridgeContext, f: Of<'thread.session.control'>, workers: WorkersReader) {
+  const fail = (text: string) => ctx.session.recordResult(f.control_id, { ok: false, text })
+  try {
+    if (signedBeforeReset(ctx.store, f.ts)) return ctx.session.recordResult(f.control_id, RESET_REFUSAL)
+    const message = f.message_id && ctx.store.getMessage(f.message_id)
+    if (!message || message.thread_id !== f.thread_id || message.author !== 'owner' || !message.seq)
+      return fail('This message has no saved point to go back to.')
+    const file = workers.read()
+    const entry = file?.threads[f.thread_id]
+    if (!supervisorFresh(file, ctx.clock.now()) || entry?.runtime !== 'sdk')
+      return fail('This chat must have its own saved conversation to rewind.')
+    if (readRewindResult(ctx.paths.home, f.thread_id)?.id !== f.control_id) {
+      writeControl(ctx.paths.home, {
+        v: 1,
+        action: 'rewind',
+        reason: 'control',
+        by: 'owner',
+        at: new Date(ctx.clock.now()).toISOString(),
+        thread_id: f.thread_id,
+        message_ids: [message.id],
+        control_id: f.control_id,
+      })
+    }
+
+    const deadline = performance.now() + REWIND_WAKE_MS + 5_000
+    do {
+      const result = readRewindResult(ctx.paths.home, f.thread_id)
+      if (result?.id === f.control_id) {
+        if (result.ok) {
+          const id = `m_${f.control_id}`
+          if (!ctx.store.getMessage(id))
+            await postSystemNotice(ctx, result.text, {
+              id,
+              thread: threadRef(ctx, f.thread_id),
+              rewindAfterSeq: message.seq,
+              silent: true,
+              throwIfUnsent: true,
+            })
+        }
+        return ctx.session.recordResult(f.control_id, { ok: result.ok, text: result.text })
+      }
+      await wait(250)
+    } while (performance.now() < deadline)
+    return fail('The computer has not confirmed the rewind. Check the chat before trying again.')
+  } catch (e) {
+    ctx.log.warn('chat rewind result not recorded', { error: (e as Error).message })
+    return fail('The rewind could not be confirmed. Check the chat before trying again.')
   }
 }

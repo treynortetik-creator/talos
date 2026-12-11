@@ -1,7 +1,9 @@
 // The Settings tab: the fields the thread sheet used to hold for an existing thread (name, color, icon, notifications, parent,
 // its own agent, archive), the same components and the same save path (useThreadForm -> useThreadPatch -> config.patch).
-import type { ThreadT } from '@talos-app/protocol'
+import { LINKED_THREADS_FEATURE, type ThreadT } from '@talos-app/protocol'
+import { useId } from 'react'
 import { useNavigate } from 'react-router'
+import { useFeature } from '../../../lib/v2Client.ts'
 import { IconSearch } from '../../../ui/icons.tsx'
 import { Button } from '../../../ui/index.ts'
 import { useAwaitingOwner } from '../../cards/useAwaitingOwner.ts'
@@ -41,6 +43,7 @@ export function SettingsTab({ thread, form }: { thread: ThreadT; form: ThreadFor
       <SaveRow form={form} />
 
       <NotifyField form={form} />
+      <LinkedThreadPicker thread={live} form={form} />
 
       {/* Sub-threads: hidden unless this Mac takes them (subthreads/1); the Mac judges the rules again and its refusal shows */}
       <UnderPicker
@@ -82,6 +85,51 @@ export function SettingsTab({ thread, form }: { thread: ThreadT; form: ThreadFor
           </span>
         </div>
       )}
+    </div>
+  )
+}
+
+function LinkedThreadPicker({ thread, form }: { thread: ThreadT; form: ThreadForm }) {
+  const id = useId()
+  const feature = useFeature(LINKED_THREADS_FEATURE)
+  if (feature === 'off' || thread.archived || thread.kind === 'system') return null
+  const { threads, busy, apply } = form
+  const choices = threads.filter((t) => t.id !== thread.id && !t.archived && t.kind !== 'system')
+  const current = thread.handoff_to ?? ''
+  const unavailable = current && !choices.some((t) => t.id === current)
+  if (!choices.length && !unavailable) return null
+
+  return (
+    <div className="flex flex-col gap-1">
+      <label htmlFor={id} className="text-sm font-medium">
+        Pass tasks to
+      </label>
+      <select
+        id={id}
+        aria-describedby={`${id}-hint`}
+        className="min-h-11 rounded-button border border-line bg-surface px-2 text-sm text-text disabled:opacity-50"
+        disabled={feature !== 'on' || busy}
+        value={current}
+        onChange={(e) => {
+          const destination = e.target.value || null
+          void apply((latest) => latest, {}, { always: new Map([[thread.id, { handoff_to: destination }]]) })
+        }}
+      >
+        <option value="">No linked thread</option>
+        {unavailable && (
+          <option value={current} disabled>
+            Linked thread is unavailable
+          </option>
+        )}
+        {choices.map((t) => (
+          <option key={t.id} value={t.id}>
+            {t.name}
+          </option>
+        ))}
+      </select>
+      <p id={`${id}-hint`} className="m-0 text-xs text-text-2">
+        This lets the agent share short tasks with the linked thread. Answers stay in that thread.
+      </p>
     </div>
   )
 }

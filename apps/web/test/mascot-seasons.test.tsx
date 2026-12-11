@@ -34,6 +34,21 @@ it.each([
   expect(pickClip('idle', new Date(2026, month - 1, day, 23, 59), true, allArt).name).toBe(pose)
 })
 
+it.each([
+  [10, 1, 'pumpkin'],
+  [10, 28, 'laurel'],
+  [10, 29, 'pumpkin'],
+  [1, 1, 'toga'],
+] as const)('dresses the resting mascot on %i/%i and respects Seasonal looks', (month, day, accessory) => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date(2026, month - 1, day))
+  const { container } = render(<Mascot animate={false} />)
+  const overlay = () => container.querySelector(`img[src$="/${accessory}.svg"]`)
+  expect(overlay()).toBeTruthy()
+  act(() => setSeasonalLooks(false))
+  expect(overlay()).toBeNull()
+})
+
 it('plays both transitions to completion and then follows the latest state', () => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date(2026, 5, 1)) // out of season: the plain clips

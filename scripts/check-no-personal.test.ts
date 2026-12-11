@@ -61,6 +61,14 @@ describe('check-no-personal.sh', () => {
   // Violation samples are assembled at run time so this file itself contains nothing the scan would flag.
   const j = (...parts: string[]) => parts.join('')
   it.each([
+    ['a Nyx address', 'apps/nyx/test/a.ts', j('person', '@', 'demo.test')],
+    ['a Nyx phone number', 'apps/nyx/data/list.txt', ['555', '555', '0101'].join('-')],
+    ['a Nyx zone', 'apps/nyx/test/a.ts', j('America', '/Denver')],
+    ['a vault path', 'apps/nyx/docs/import.md', j('~/Documents/', 'Obsidian Vault/', 'Notes.md')],
+    ['a wiki link in fixture data', 'apps/nyx/test/fixtures/a.md', j('[', '[Example page|label]', ']')],
+    ['a wiki link in a fixture module', 'apps/nyx/web/test/mock/fixtures.ts', j('[', '[Sample]', ']')],
+    ['a vault metadata file', 'apps/nyx/data/.obsidian/workspace.json', '{}'],
+    ['a dated journal heading', 'apps/nyx/test/fixtures/a.md', '# Daily note — 2031-03-04'],
     ['a real-looking email', 'a.md', `mail me at ${j('jo.smith', '@', 'gmail.com')}\n`],
     ['a phone number', 'a.md', `call ${['555', '555', '0100'].join('-')} now\n`],
     ['a home path', 'a.md', `see ${j('/Users', '/jsmith')}/project\n`],
@@ -288,6 +296,15 @@ describe('check-no-personal.sh', () => {
 
   it('does not apply the test-zone list to app source (the zone a person picks is data there)', () => {
     expect(run({ 'apps/web/src/lib/zones.ts': `export const Z = ['${j('Australia', '/Perth')}']\n` }).code).toBe(0)
+  })
+
+  it('rejects a private note excerpt in a Nyx seed without printing it', () => {
+    const excerpt = 'The example studio counted seven blue test tiles'
+    const file = 'apps/nyx/scripts/seed.ts'
+    const r = run({ [file]: `const body = "${excerpt}"` }, `^apps/nyx/\t-\t${excerpt}\n`)
+    expect(r.code).toBe(1)
+    expect(r.out).toContain(file)
+    expect(r.out).not.toContain(excerpt)
   })
 
   it('applies the private list when present and skips the list file itself', () => {

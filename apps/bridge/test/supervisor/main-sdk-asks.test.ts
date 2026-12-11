@@ -1,5 +1,6 @@
 // Main on the SDK (#236): its approvals and questions reach the owner as cards, through the real MainSdkHost, the real owner-card sink and a
 // REAL live bridge's hub (the proof for a thread-less SDK line), with the fake SDK query standing in for Claude Code.
+
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { createConnection } from 'node:net'
@@ -8,6 +9,7 @@ import type { CardT } from '@talos-app/protocol'
 import { expectAllow, expectDeny, fakeSdkQuery, t } from '@talos-app/testkit'
 import { openHistory } from '../../src/history-store.ts'
 import { raiseMainWake } from '../../src/main-wake.ts'
+import { seenAll, setApproved } from '../../src/nyx-agents/files.ts'
 import { NO_TURN_MESSAGE } from '../../src/sdk-thread/can-use-tool.ts'
 import { readSupervisorConfig } from '../../src/supervisor/main-config.ts'
 import type { MainDeps } from '../../src/supervisor/main-deps.ts'
@@ -277,6 +279,27 @@ describe("Main's permission mode reaches its asks", () => {
     } as never)
     await flush()
     expectDeny(await askRm(w.opts.canUseTool), { message: "Claude Code's removal safety check denied this command" })
+  })
+})
+
+describe('Nyx readback from Main’s start message', () => {
+  test('the init message’s tools and servers are kept for an approved Main and say on, or failed', async () => {
+    const w = await world()
+    setApproved(w.x.home, 'main', 1)
+    const init = (servers: unknown[]) =>
+      w.child.say({
+        type: 'system',
+        subtype: 'init',
+        session_id: SESSION_ID,
+        tools: ['mcp__talos-nyx__nyx_search', 'mcp__talos-nyx__nyx_open'],
+        mcp_servers: servers,
+      } as never)
+    init([{ name: 'talos-nyx', status: 'failed' }])
+    await flush()
+    expect(seenAll(w.x.home).main).toMatchObject({ state: 'failed' })
+    init([{ name: 'talos-nyx', status: 'connected' }])
+    await flush()
+    expect(seenAll(w.x.home).main).toEqual({ state: 'on', tools: ['nyx_search', 'nyx_open'] })
   })
 })
 

@@ -67,7 +67,10 @@ struct ScreenCaptureRealTests {
   }
 
   // skip: needs the screen recording grant and an unlocked screen (a locked one shows only the lock screen)
-  @Test(.enabled(if: granted() && !ScreenLockState.liveIsLocked()), .timeLimit(.minutes(1)))
+  // skip: QUARANTINED 2026-12-10, failed in the nightly with a live macOS notification prompt on screen (environment); FOLLOWUPS Q-SCR, fixer Cyclops
+  @Test(
+    .disabled("quarantined 2026-12-10: a live notification prompt covered the capture; FOLLOWUPS Q-SCR"),
+    .enabled(if: granted() && !ScreenLockState.liveIsLocked()), .timeLimit(.minutes(1)))
   func anUngrantedAppsWindowNeverAppearsInAnAgentCapture() async throws {
     let (helper, windowID, dir) = try Self.showMagentaWindow()
     defer {

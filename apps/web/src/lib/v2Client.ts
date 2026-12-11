@@ -15,6 +15,7 @@ import {
   type MemoryRootInfoT,
   type MessageT,
   type PresenceT,
+  REWIND_FEATURE,
   type SearchFiltersT,
   type SearchHitT,
   type SentFileT,
@@ -249,6 +250,39 @@ export interface MemoryFoldersClient {
   set(names: readonly string[]): Promise<MemoryFolders>
 }
 
+/** What the Mac says about Nyx (`nyx.read` -> `nyx.read_result`, frames-nyx-read.ts). The Mac holds the sign-in; this only asks. */
+export type NyxReadResult = {
+  state: 'ok' | 'signed_in' | 'signed_out' | 'expired' | 'timeout' | 'unavailable' | 'gone'
+  /** Where the owner signs in, for `signIn`. */
+  url?: string
+  items?: NyxHit[]
+  page?: NyxHit & { body: string; source: string | null; version: number }
+  /** The answer to `agents`, `agentAdd` and `agentRemove`. A `state` this app does not know reads as unavailable. */
+  agents?: NyxAgentRow[]
+}
+export type NyxAgentRow = { id: string; state: string; tools?: string[]; why?: string }
+export type NyxHit = {
+  id: string
+  title: string
+  scope: 'mine' | 'team' | 'company'
+  team_name: string | null
+  citation: string
+  snippet?: string
+}
+/** Each call rejects with `TalosClientError` (`mac_offline`, ...) when the Mac cannot be asked at all. */
+export interface NyxReadClient {
+  status(): Promise<NyxReadResult>
+  signIn(): Promise<NyxReadResult>
+  search(q: string): Promise<NyxReadResult>
+  /** Always a live open at Nyx, so a page that stopped being visible says so. */
+  open(pageId: string): Promise<NyxReadResult>
+  signOut(): Promise<NyxReadResult>
+  /** Add Nyx to agents (the Mac must list `nyx-agents/1`): every agent's row; add and remove carry the address the owner sees. */
+  agents(): Promise<NyxReadResult>
+  agentAdd(agent: string, nyxUrl: string): Promise<NyxReadResult>
+  agentRemove(agent: string, nyxUrl: string): Promise<NyxReadResult>
+}
+
 export interface AgentsMdClient {
   /** `agents_md.read` -> `agents_md.file`. */
   read(threadId: string): Promise<AgentsMdFile>
@@ -280,7 +314,7 @@ export interface BugReportClient {
 export type FeatureState = 'on' | 'needs_mac' | 'off'
 
 /** Features the relay itself provides: usable with the Mac offline (undo/1 is the relay's: its item also needs the message's undo point). */
-export const RELAY_FEATURES: readonly string[] = [HEALTH_FEATURE, SHARE_FEATURE, UNDO_FEATURE]
+export const RELAY_FEATURES: readonly string[] = [HEALTH_FEATURE, SHARE_FEATURE, UNDO_FEATURE, REWIND_FEATURE]
 
 /**
  * Relay features ('health/1', 'share/1'): 'on' when the relay lists them, whatever the bridge does.

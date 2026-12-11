@@ -7,8 +7,8 @@ struct MainRuntimeState {
   var active: MainRuntime = .cli
   /// What the config names now (desktop.json, read again every `Supervisor.mainRuntimeReadEvery` seconds and at every start).
   var desired: MainRuntime = .cli
-  /// A `main.runtime` that is not `cli` or `sdk`: nothing starts, and the line names the field.
-  var invalid: String?
+  /// The warning for a mistyped `main` or `main.runtime` (it names the field, not the value), so it is audited once per change.
+  var skippedWarning: String?
   /// A start or an attach has asked for the runtime: before that the tick decides nothing.
   var decided = false
   var lastReadAt: Double = -.infinity
@@ -38,6 +38,8 @@ struct MainRuntimeState {
   var lastLook: Double = -.infinity
   /// Main runs on the SDK and the live file says its child is up (published as `Status.sdkMainUp`).
   var sdkUp = false
+  /// When (the supervisor's clock) `heldByLiveServer` last looked for a tmux server of ours.
+  var heldLookAt: Double = -.infinity
 }
 
 extension Supervisor {
@@ -71,25 +73,33 @@ extension Supervisor {
 
   // MARK: reading
 
-  /// Reads the two files again. A runtime the file does not allow keeps what runs and starts nothing (`mainRuntime.invalid`).
+  /// Reads the two files again. A mistyped runtime is skipped with a warning (field only), and the default decides.
   func readMainRuntime() {
     guard options.readsMainRuntime else { return }
     mainRuntime.lastReadAt = clock.now()
-    let outcome = MainRuntimeChoice.read(desktop: probe.readFile(options.configPath), bridgeConfig: probe.readFile(talosAppHome + "/config.json"))
-    switch outcome {
-    case .invalid(let why):
-      if mainRuntime.invalid != why { audit("main_runtime_invalid", [:]) }
-      mainRuntime.invalid = why
-    case .runtime(let r, let refused):
-      mainRuntime.invalid = nil
-      if r != mainRuntime.desired { audit("main_runtime_read", ["runtime": r.rawValue]) }
-      mainRuntime.desired = r
-      if refused, !mainRuntime.fleetRefusalTold { audit("main_sdk_fleet_lead_refused", [:]) }
-      mainRuntime.fleetRefusalTold = refused
-    }
+    let desktop = probe.readFile(options.configPath)
+    let outcome = MainRuntimeChoice.read(desktop: desktop, bridgeConfig: probe.readFile(talosAppHome + "/config.json"))
+    let warning = MainRuntimeChoice.warning(desktop: desktop)
+    if warning != mainRuntime.skippedWarning, let warning { audit("main_runtime_skipped", ["field": warning.contains("\"main.runtime\"") ? MainRuntimeChoice.field : "main"]) }
+    mainRuntime.skippedWarning = warning
+    guard case .runtime(let r, let refused) = outcome else { return }
+    if r != mainRuntime.desired { audit("main_runtime_read", ["runtime": r.rawValue]) }
+    mainRuntime.desired = r
+    if refused, !mainRuntime.fleetRefusalTold { audit("main_sdk_fleet_lead_refused", [:]) }
+    mainRuntime.fleetRefusalTold = refused
   }
 
   // MARK: starts
+
+  /// A relaunch reads Main's runtime BEFORE it asks tmux (#1386): with Main on the SDK and no tmux server of ours running there is nothing to
+  /// attach to, and asking would run tmux on every launch (a tmux that crashes, like the bundled 3.8, then left "can't reach its background
+  /// window"). True when it settled on the SDK. A server that runs keeps today's attach, so two Mains never share one conversation.
+  func settledOnSdkBeforeAttach() -> Bool {
+    let serverRuns = options.ownTmuxSocket.map { options.serverCheck($0) } ?? host.tmuxServerRuns
+    guard options.readsMainRuntime, !configUnreadable, !serverRuns else { return false }
+    readMainRuntime()
+    return mainRuntime.desired == .sdk && mainRuntimeBlocksPane()
+  }
 
   /// Asked by every way a pane is launched (the cold start, the restart after a crash, Restart, a new conversation): true when the
   /// runtime says there is no pane to start, and the start is over. It reads the file now, so a start never acts on a stale answer.
@@ -97,16 +107,13 @@ extension Supervisor {
     guard options.readsMainRuntime else { return false }
     mainRuntime.decided = true
     readMainRuntime()
-    if let why = mainRuntime.invalid {
-      fail(.startFailed(why))
-      return true
-    }
     guard mainRuntime.desired == .sdk else {
       // a pane beside a live SDK Main would be two Mains on one conversation: wait, say why, and let the tick start it
       guard sdkMainRunning() else { mainRuntime.waitsOnSdk = false; return false }
       waitOnSdkHost()
       return true
     }
+    mainRuntime.heldLookAt = -.infinity  // a start looks again, whatever the tick saw a moment ago
     mainRuntime.waitsOnSdk = false
     settleOnSdk()
     return true
@@ -140,8 +147,27 @@ extension Supervisor {
     publish()
   }
 
+  /// The one place Main settles on the SDK, so every way there (a relaunch's attach, a cold start, a restart, the tick's switch) passes it. A host
+  /// that is not tmux answers "nothing runs" without asking anything, which is no proof when a tmux server of ours is alive: a pane Main from
+  /// before may still run on it, and an SDK Main beside it would be two Mains on one conversation. Then Main is held, plainly, with no SDK
+  /// pane file, and the look is repeated (every 10 s from the tick, at once from a start) until the server is gone.
+  private func heldByLiveServer() -> Bool {
+    guard host.kind != .tmux, let socket = options.ownTmuxSocket else { return false }
+    let now = clock.now()
+    let held = phase == .stopped(.startFailed(MainRuntimeChoice.earlierAgentLine))
+    if held, now >= mainRuntime.heldLookAt, now - mainRuntime.heldLookAt < 10 { return true }
+    mainRuntime.heldLookAt = now
+    guard options.serverCheck(socket) else { return false }
+    if !held {
+      audit("sdk_held_server_alive", [:])
+      fail(.startFailed(MainRuntimeChoice.earlierAgentLine))
+    }
+    return true
+  }
+
   /// Main runs on the SDK through the bridge: no pane, nothing launched, nothing adopted; the status says so.
   func settleOnSdk() {
+    if heldByLiveServer() { return }
     let wasSwitching = mainRuntime.switching
     mainRuntime.active = .sdk
     mainRuntime.switching = false
@@ -220,12 +246,12 @@ extension Supervisor {
       if mainRuntime.desired == .sdk || mainRuntime.active == .sdk { mainRuntime.waitsOnSdk = false } else if !sdkMainRunning() { startColdLocked(); return }
     }
     // the file is held only for a stop that is in flight, or while Main is waiting to be idle for it
-    let waiting = mainRuntime.active == .cli && mainRuntime.desired == .sdk && mainRuntime.invalid == nil && phase == .running
+    let waiting = mainRuntime.active == .cli && mainRuntime.desired == .sdk && phase == .running
     if !waiting, !mainRuntime.switching {
       mainRuntime.since = nil
       releaseSwitchHold()
     }
-    guard mainRuntime.invalid == nil, !mainRuntime.switching, mainRuntime.desired != mainRuntime.active else {
+    guard !mainRuntime.switching, mainRuntime.desired != mainRuntime.active else {
       if mainRuntime.desired == mainRuntime.active { mainRuntime.since = nil; mainRuntime.quietLooks = 0 }
       return
     }
@@ -238,7 +264,7 @@ extension Supervisor {
   /// Main is up on the SDK when it runs there and the SDK host's live file says its child passed init and the account check (`MainSdkLive.Look.up`). Looked at every tick, and only
   /// then: a pane runtime never reads the file for this. A change is published at once, so setup and the hello see it without a start.
   private func sdkUpLook() {
-    setSdkUp(mainRuntime.active == .sdk && !mainRuntime.switching && mainRuntime.invalid == nil && sdkLook().up)
+    setSdkUp(mainRuntime.active == .sdk && !mainRuntime.switching && sdkLook().up)
   }
 
   private func setSdkUp(_ up: Bool) {

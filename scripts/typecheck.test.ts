@@ -125,6 +125,7 @@ describe('every workspace package that has a typecheck goes through typecheck.mj
         ).scripts
       } catch {}
       if (!scripts?.typecheck) continue
+      if (p === 'apps/nyx') continue // its own npm project, kept out of the workspace (pnpm-workspace.yaml); ci-local's nyx job typechecks it
       seen.push(p)
       const up = p
         .split('/')

@@ -10,7 +10,7 @@
 # A handoff branch (refs/heads/handoff/<machine>/<name>) gets part 1 only: a machine that cannot gate hands its work to one
 # that can, which lands it with `scripts/gate.sh --push --from` (the whole gate, then main). No other branch is spared part 2,
 # but a plain cloud/* branch built on sdk is measured from sdk and gets the fast gate on that range (see the plain-branch block).
-# A push of refs/heads/burn (that exact ref, the integration branch) gets part 1 and then gate.sh --checks-only, outside the heavy lock; burn lands on main through `gate.sh --push`, the whole gate.
+# A push of refs/heads/burn (that exact ref, the integration branch) gets part 1 and then gate.sh --checks-only, outside the heavy lock; burn lands on main through `gate.sh --push`, which gates with --fast, and the fast gate runs the whole gate itself when the change needs it (scripts/gate-fast.sh).
 # A push of refs/heads/sdk and nothing else gets the light gate (gate.sh --light: the checks, the related Vitest files and the affected bridge bun files; see the end).
 # The gate reads files on disk, so they must be the ones being pushed: uncommitted edits, or another branch checked out, refuse
 # the push. Git gives the hook one line per ref on stdin: <local ref> <local sha> <remote ref> <remote sha>.
@@ -449,6 +449,17 @@ while read -r _lref lsha rref rsha; do
   fi
 done <<<"$REFS_IN"
 [ "$ANY" = 1 ] || [ "$HANDOFF" = 1 ] || [ "$BURN" = 1 ] || exit 0
+# Fleet machines can push each other's commits, so look for a name on each commit.
+if [ -n "${TALOS_MACHINE:-}" ]; then
+  while read -r tip base; do
+    [ -n "$tip" ] || continue
+    range="$tip"
+    [ "$base" = none ] || range="$base..$tip"
+    git log --format='%h %(trailers:key=Machine,valueonly,separator= )' "$range" ${REMOTE_MAIN:+"^$REMOTE_MAIN"} -- |
+      awk 'NF == 1 { print "pre-push: commit " $1 " is missing its machine name (Machine: trailer)" }' >&2 ||
+      echo "pre-push: could not check the machine names on these commits" >&2
+  done <<<"$PUSHES"
+fi
 # The "Verified:" trailer (scripts/verified-trailer.sh, the verify skill): each commit says what was driven and where the evidence is,
 # or "none - <reason>". TALOS_VERIFIED_TRAILER=off|observe|enforce (default observe: one line to stderr and to the log for each
 # commit without it, never a refusal, whatever goes wrong inside the check). Only enforce can refuse, and nothing turns it on yet.
@@ -476,7 +487,7 @@ if [ "$ANY" = 0 ]; then # handoff and burn branches only: the personal-data chec
     echo "pre-push: REFUSED: the files on disk aren't what you are pushing (uncommitted edits, or another branch checked out). Commit or stash them, or push from that branch's checkout." >&2
     exit 1
   }
-  echo "pre-push: a push of refs/heads/burn: the personal-data check passed; gate.sh --checks-only runs now, outside the heavy lock (the whole gate runs when burn lands on main)" >&2
+  echo "pre-push: a push of refs/heads/burn: the personal-data check passed; gate.sh --checks-only runs now, outside the heavy lock (the fast gate runs when burn lands on main through gate.sh --push, and it runs the whole gate itself when the change needs it)" >&2
   bash scripts/gate.sh --checks-only # no exec: the exit trap still removes the temp files
   exit $?
 fi

@@ -35,12 +35,22 @@ enum AppMovePrompt {
     return NSWorkspace.shared.runningApplications.contains { $0.bundleURL?.resolvingSymlinksInPath() == url }
   }
 
+  /// Asks the copy at this path to quit, then waits for it to be gone (a bit longer than its own held quit). false: it is still running.
+  /// Gone is read from the process itself: `isTerminated` only changes when the run loop turns, and this waits on the main thread.
+  nonisolated static func quit(path: String) -> Bool {
+    let url = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+    let apps = NSWorkspace.shared.runningApplications.filter { $0.bundleURL?.resolvingSymlinksInPath() == url }
+    for a in apps { a.terminate() }
+    return AppQuitWait.untilGone(apps.map { $0.processIdentifier }, alive: AppQuitWait.pidAlive, pause: { Thread.sleep(forTimeInterval: $0) })
+  }
+
   @discardableResult
   static func runIfNeeded(
     bundlePath: String = Bundle.main.bundlePath, home: String = NSHomeDirectory(),
     isRelease: Bool = (Bundle.main.object(forInfoDictionaryKey: "TalosSourceCommit") as? String).map { !$0.isEmpty } ?? false,
     defaults: UserDefaults = .standard, otherRunning: (() -> NSRunningApplication?)? = nil,
-    ask: ((AppLocation.Reason) -> Bool)? = nil, move: ((String) -> AppMover.Outcome)? = nil, relaunch: ((String) -> Void)? = nil,
+    ask: ((AppLocation.Reason) -> Bool)? = nil, confirmReplace: (() -> Bool)? = nil, terminate: ((String) -> Bool)? = nil,
+    move: ((String) -> AppMover.Outcome)? = nil, relaunch: ((String) -> Void)? = nil,
     report: ((String, String) -> Void)? = nil
   ) -> AppMoveOffer.Result {
     defaults.removeObject(forKey: retiredMarkerKey)
@@ -52,12 +62,15 @@ enum AppMovePrompt {
       move: move ?? {
         AppMover.move(
           from: $0, home: home,
-          seam: AppMover.liveSeam(runTool: { ProcessRunner.run($0, timeout: 120).ok }, team: { team(of: $0) }, isRunning: { isRunning(path: $0) }))
+          seam: AppMover.liveSeam(
+            runTool: { ProcessRunner.run($0, timeout: 120).ok }, team: { team(of: $0) }, isRunning: { isRunning(path: $0) },
+            terminate: terminate ?? { quit(path: $0) }, confirmReplace: confirmReplace ?? { askReplace() }))
       },
       relaunch: relaunch ?? { openAndQuit($0) },
       activateOther: { _ = other?.activate(options: [.activateAllWindows]); if otherRunning == nil { quitNow() } },
       rememberDecline: { defaults.set(true, forKey: declinedKey) },
-      report: report ?? { showAlert(title: $0, message: $1) })
+      report: report ?? { showAlert(title: $0, message: $1) },
+      otherPath: other?.bundleURL?.path, facts: { BundleFacts.read(path: $0, team: nil, running: false) })
   }
 
   private static func askUser(_ reason: AppLocation.Reason) -> Bool {
@@ -67,6 +80,16 @@ enum AppMovePrompt {
     a.informativeText = AppMoveCopy.body(reason)
     a.addButton(withTitle: AppMoveCopy.move)
     a.addButton(withTitle: AppMoveCopy.doNotMove)
+    return a.runModal() == .alertFirstButtonReturn
+  }
+
+  private static func askReplace() -> Bool {
+    NSApplication.shared.activate(ignoringOtherApps: true)
+    let a = NSAlert()
+    a.messageText = AppMoveCopy.replaceTitle
+    a.informativeText = AppMoveCopy.replaceBody
+    a.addButton(withTitle: AppMoveCopy.replace)
+    a.addButton(withTitle: AppMoveCopy.keepOlder)
     return a.runModal() == .alertFirstButtonReturn
   }
 

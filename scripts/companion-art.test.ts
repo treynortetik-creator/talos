@@ -97,6 +97,20 @@ describe('companion art (assets/mascot/3d/tools)', () => {
     expect(r.status).toBe(0)
   })
 
+  runIf(
+    'check_atlas.py passes on the committed Christmas set (Resources/companion/christmas)',
+    { timeout: SLOW_MACHINE_MS },
+    async () => {
+      const r = await pyAsync(
+        join(tools, 'check_atlas.py'),
+        '--quiet',
+        join(root, 'apps/desktop/Resources/companion/christmas'),
+      )
+      expect(r.stdout).toMatch(/\d+ passed, 0 failed/)
+      expect(r.status).toBe(0)
+    },
+  )
+
   runIf('check_atlas.py fails (exit 1) on a directory with no manifest', { timeout: SLOW_MACHINE_MS }, async () => {
     const r = await pyAsync(join(tools, 'check_atlas.py'), '--quiet', join(root, 'assets/mascot'))
     expect(r.status).not.toBe(0)

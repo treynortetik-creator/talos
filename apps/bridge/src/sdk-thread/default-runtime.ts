@@ -1,9 +1,7 @@
-import { statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { resolve } from 'node:path'
 import { threadSessionMode } from '@talos-app/protocol'
-import { desktopJsonPath, macAppHome } from '../app-managed.ts'
-import { readJsonFile } from '../fsutil.ts'
+import { desktopJsonPath, macAppHome, readDesktopSettings } from '../app-managed.ts'
 
 export type Runtime = 'cli' | 'sdk'
 type Thread = { runtime?: unknown; session_opts?: unknown }
@@ -23,11 +21,7 @@ export function sdkDesktopPath(
 
 export function readSdkDefault(config: unknown, desktop?: string): boolean {
   if (!desktop) return (config as { sdk_default?: unknown } | null)?.sdk_default === true
-  try {
-    return statSync(desktop).isFile() && readJsonFile<{ sdk_default?: unknown }>(desktop)?.sdk_default === true
-  } catch {
-    return false
-  }
+  return readDesktopSettings(desktop)?.sdkDefault === true
 }
 
 export function effectiveRuntime(config: unknown, thread: Thread, sdkDefault = readSdkDefault(config)): Runtime {

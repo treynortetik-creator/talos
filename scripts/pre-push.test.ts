@@ -40,6 +40,7 @@ function setup() {
     ...process.env,
     PATH: `${bin}:${process.env.PATH}`,
     CALLS: log,
+    TALOS_MACHINE: '',
     TALOS_CI_CACHE: join(T, 'cache'), // the log of fast-gate fallbacks goes here, never to the real ~/.cache/talos-ci
     TALOS_CI_NESTED: '0',
     TALOS_NO_HOOKS: '0',
@@ -142,6 +143,29 @@ const RETRIES = 'pnpm exec vitest run --project scripts scripts/ci-no-retries.te
 const TIMING = 'pnpm -s timing-lint --changed <base>'
 
 describe('pre-push hook', () => {
+  it('adds the fleet name once and only warns about unnamed commits on fleet pushes', () => {
+    const r = setup()
+    r.install()
+    r.ok(r.clone, 'commit', '--allow-empty', '-qm', 'Human change')
+    const human = r.ok(r.clone, 'rev-parse', '--short', 'HEAD')
+    expect(r.ok(r.clone, 'log', '-1', '--format=%B')).toBe('Human change')
+
+    r.env.TALOS_MACHINE = 'titan'
+    r.ok(r.clone, 'commit', '--allow-empty', '-qm', 'Fleet change', '-m', 'Verified: hook test')
+    r.ok(r.clone, 'commit', '--amend', '--allow-empty', '--no-edit')
+    expect(r.ok(r.clone, 'log', '-1', '--format=%(trailers:only)')).toBe('Verified: hook test\nMachine: titan')
+
+    const fleet = r.push({ TALOS_MACHINE: 'delphi' })
+    expect(fleet.code, fleet.err).toBe(0)
+    expect(fleet.err.match(/commit \w+ is missing its machine name/g)).toEqual([
+      `commit ${human} is missing its machine name`,
+    ])
+
+    const personal = r.push({ TALOS_MACHINE: '' }, 'HEAD:refs/heads/personal')
+    expect(personal.code, personal.err).toBe(0)
+    expect(personal.err).not.toContain('missing its machine name')
+  })
+
   it('`pnpm install` turns it on, and a failing check stops the push', () => {
     const r = setup()
     r.change({ 'apps/web/src/b.ts': 'y\n' })

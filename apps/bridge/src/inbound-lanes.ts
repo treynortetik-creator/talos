@@ -41,7 +41,7 @@ export function lanePlan(ctx: BridgeContext, it: Item): LanePlan {
       return { keys, always: false }
     }
     case 'thread.session.control':
-      return { keys: [sessionLane(ctx, f.thread_id)], always: false }
+      return { keys: [sessionLane(ctx, f.thread_id)], always: f.action === 'rewind' }
     case 'undo.request':
       // reads the thread's folder to make the card: behind that session's queued turn, never ahead of it, and always on
       // the lane, so the git calls of a large folder never hold up the other threads' messages

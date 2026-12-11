@@ -1,0 +1,38 @@
+{
+  "name": "nyx",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=26.13.0"
+  },
+  "scripts": {
+    "start": "node src/server.ts",
+    "migrate": "node src/migrate-cli.ts",
+    "seed": "node scripts/seed.ts",
+    "demo": "node scripts/demo.ts",
+    "admin": "node scripts/admin.ts",
+    "load": "node scripts/load.ts",
+    "import": "node scripts/import.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "e2e:seed": "node scripts/e2e-seed.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "busboy": "1.6.0",
+    "pg": "8.23.1",
+    "yauzl": "3.4.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/busboy": "1.5.4",
+    "@types/express": "5.0.6",
+    "@types/node": "26.6.6",
+    "@types/pg": "8.23.1",
+    "@types/yauzl": "2.10.3",
+    "playwright-core": "1.64.1",
+    "typescript": "6.0.3",
+    "vitest": "4.1.12"
+  }
+}

@@ -57,6 +57,7 @@ import { installMemory } from './memory/install.ts'
 import { memoryRootsFor } from './memory/roots.ts'
 import { fileKeyStore, ModLink } from './mod/link.ts'
 import { type Notification, systemNotification, withDrivingMeta } from './notify.ts'
+import { nyxHook } from './nyx-signin.ts'
 import { tellAgentOfDrop } from './outbox-drop.ts'
 import { withPaneRun } from './pane-run.ts'
 import { notePeers } from './peer/service.ts'
@@ -596,6 +597,7 @@ export class Bridge {
     if (!this.ctx.env.relayUrl)
       return startLocalOnly(this.statusWriter, this.hub, this.router, this.log, this.ctx, this.watchers, this.inbound)
     assertSecureRelayUrl(this.ctx.env.relayUrl)
+    this.client.onNyxCallback ??= nyxHook(this.ctx, this.client) // Memory > Nyx: nyx-read/1 is listed once memory.nyx_url is saved
     this.client.onAttest ??= attestHandler(() => this.keyRef, this.ctx.env.relayUrl, this.paths, this.clock)
     this.prune()
     backfillCardRows(this.ctx)

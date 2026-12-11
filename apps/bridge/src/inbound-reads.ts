@@ -43,10 +43,13 @@ export const readsFrames = {
         if (!owner.ok) return this.ownerFailed(it, owner)
         if (this.refuseReplay(id, 'read')) return
         ctx.store.markSeen(id, ctx.clock.now(), 'ok')
-        // Slow reads run beside the queue after verification. The upload and voice services bound their own work.
+        // Slow reads run beside the queue after verification (the reads behind them are not held). An upload fetches up to
+        // 50 MB and a Nyx call waits up to 10 s; the upload and voice services bound their own work, and an upload's cap of
+        // two at once (src/files/put.ts) limits it.
         if (
           it.frame.type === 'files.put' ||
           it.frame.type === 'readiness.request' ||
+          it.frame.type === 'nyx.read' ||
           (it.frame.type === 'voice.local' && it.frame.action === 'sample')
         )
           void this.answerRead(it.frame)
@@ -337,6 +340,28 @@ export const readsFrames = {
           if (!mr?.available) return fail('internal', MEMORY_ROOTS_WORDING.notSetUp)
           const body = f.type === 'memory.folders' ? mr.list() : await mr.set(f.names)
           out = readAnswerFrame(now(), 'memory.folders_result', f.request_id, body)
+          break
+        }
+        case 'nyx.read': {
+          // Nyx for the Memory view (src/nyx-signin.ts): the grant stays on this Mac; only the answer goes back
+          const nx = ctx.nyxRead
+          if (!nx?.available)
+            return fail(
+              'internal',
+              say({ mac: 'Nyx is not set up on this Mac.', linux: 'Nyx is not set up on this computer.' }),
+            )
+          if (f.op === 'agents' || f.op === 'agent_add' || f.op === 'agent_remove') {
+            const na = ctx.nyxAgents
+            if (!na)
+              return fail(
+                'internal',
+                say({ mac: 'Nyx is not set up on this Mac.', linux: 'Nyx is not set up on this computer.' }),
+              )
+            out = readAnswerFrame(now(), 'nyx.read_result', f.request_id, await na.handle(f))
+            break
+          }
+          if (f.op === 'signout') await ctx.nyxAgents?.signOut() // the agents' grant goes with Memory's
+          out = readAnswerFrame(now(), 'nyx.read_result', f.request_id, await nx.handle(f))
           break
         }
         case 'bug.context': {

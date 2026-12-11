@@ -52,6 +52,25 @@ describe('compareLaunch', () => {
   })
 })
 
+describe('memory in the launch', () => {
+  const rec = { cwd: '/home/alex/trip', model: 'inherit' }
+  it('turning memory off after a launch with it on is a change, named, so a running session restarts', () => {
+    expect(compareLaunch(rec, { ...SIG, memory: false })).toMatchObject({ kind: 'restart', changed: ['memory'] })
+    expect(compareLaunch({ ...rec, memory: false }, { ...SIG, memory: true })).toMatchObject({ changed: ['memory'] })
+  })
+  it('the same setting, or no setting against an older record, is none', () => {
+    expect(compareLaunch({ ...rec, memory: false }, { ...SIG, memory: false })).toEqual({ kind: 'none' })
+    expect(compareLaunch(rec, SIG)).toEqual({ kind: 'none' })
+  })
+  it('wantedLaunch and launchedRecord carry it, and the record matches the thread it was made from', () => {
+    const t: WorkerThread = { ...TRIP, memory: false }
+    expect(wantedLaunch(t, () => '/home/alex/trip').memory).toBe(false)
+    expect(wantedLaunch(TRIP, () => '/home/alex/trip').memory).toBe(true)
+    expect(launchedRecord(t, '/home/alex/trip')?.memory).toBe(false)
+    expect(launchedRecord(TRIP, '/home/alex/trip')).not.toHaveProperty('memory')
+  })
+})
+
 describe('compact_window in the launch', () => {
   const rec = { cwd: '/home/alex/trip', model: 'inherit' }
   it('a set value against a record without one is a change, named; the same value is none', () => {

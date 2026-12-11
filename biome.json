@@ -11,6 +11,7 @@
       "!third_party",
       "!kit",
       "!apps/chronos",
+      "!apps/nyx",
       "!pnpm-lock.yaml",
       "!assets",
       "!apps/mobile/ios",

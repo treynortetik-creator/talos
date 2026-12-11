@@ -36,6 +36,16 @@ a key the client left out keeps its current value (`resolveThreadsPatch`, packag
 older app or tab that doesn't know `color` or `topic` can rename, archive or reorder without wiping them. A key sent
 as `null` is cleared; the app sends `null` for a cleared icon, color or topic to a `threads/2` Mac.
 
+## Linked threads
+
+In a thread's Settings, use **Pass tasks to** to choose a destination. The link goes one way. Choose **No linked
+thread** to remove it. A task shows as a link in both threads, and the agent answers in the thread that received it.
+Existing task links stay in the history when the owner changes the destination.
+
+Agents find the destination in the sending thread's handoff_to from list_threads. Call handoff with type TASK,
+thread_id set to the sending thread and to_thread_id set to the destination. The receiving agent uses reply in the
+thread named in the notification. An agent's task carries no owner approval.
+
 ## Reordering
 
 Drag a row by its handle (mouse, finger or pen: pointer events, no long-press needed because the handle is dedicated).

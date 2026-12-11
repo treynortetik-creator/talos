@@ -1,7 +1,7 @@
 // A decided or expired card sits where it happened, not pinned under everything; a card still waiting stays last.
 import type { CardT, MessageT } from '@talos-app/protocol'
 import { describe, expect, it } from 'vitest'
-import { oldestStoredKey, orderTimelineRows } from '../../src/features/threads/Timeline.tsx'
+import { oldestStoredKey, orderTimelineRows, rewoundMessages } from '../../src/features/threads/Timeline.tsx'
 
 const at = (min: number) => new Date(Date.UTC(2026, 9, 31, 12, min)).toISOString()
 const msg = (seq: number, min: number): MessageT => ({
@@ -211,4 +211,19 @@ describe('timeline card placement', () => {
     const row = { ...msg(7, 15), id: 'm_card', kind: 'card', card_id: 'c_x' } as MessageT
     expect(keys([...stored, row], [card('c_x', 15, 'done')]).filter((k) => k === 'c_x')).toEqual([])
   })
+})
+
+it('keeps messages between each rewind point and its notice grey after the chat continues', () => {
+  const messages = [
+    msg(1, 0),
+    msg(2, 1),
+    msg(3, 2),
+    { ...msg(4, 3), author: 'system', rewind_after_seq: 1 },
+    msg(5, 4),
+    msg(6, 5),
+    { ...msg(7, 6), author: 'system', rewind_after_seq: 5 },
+    msg(8, 7),
+  ] as MessageT[]
+  expect([...rewoundMessages(messages)]).toEqual(['m_2', 'm_3', 'm_6'])
+  expect(messages).toHaveLength(8)
 })

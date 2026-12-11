@@ -12,7 +12,7 @@
 //     the rows for what it sees change: peer/changes.ts).
 import { existsSync, readFileSync } from 'node:fs'
 import { type AgentConfigT, DeviceId, PeerName, readWorkersFile, threadSessionMode } from '@talos-app/protocol'
-import { LAST_OWNER_DEVICE_KEY, outsideRefusalForCli } from './agent-quiet.ts'
+import { LAST_OWNER_DEVICE_KEY, outsideVerdictForCli } from './agent-quiet.ts'
 import { LAST_DEVICE } from './cli-ops.ts'
 import { type BridgeEnv, paths } from './config.ts'
 import { ConfigFile } from './config-file.ts'
@@ -28,7 +28,14 @@ import { workersJsonPath } from './worker/files.ts'
 export function agentCliRefusal(
   env: BridgeEnv,
   argv: readonly string[],
-  opts: { terminal: boolean; raw?: Record<string, string | undefined>; cwd?: string; now?: number },
+  opts: {
+    terminal: boolean
+    raw?: Record<string, string | undefined>
+    cwd?: string
+    now?: number
+    /** Where a notice goes when the command runs anyway (default: stderr). */
+    warn?: (line: string) => void
+  },
 ): string | undefined {
   const name = agentUnlessLocked(argv)
   if (!name) return undefined
@@ -38,14 +45,19 @@ export function agentCliRefusal(
   const target = [argv[2]].find(
     (t) => t !== undefined && (PeerName.safeParse(t).success || DeviceId.safeParse(t).success),
   )
-  const verdict = judge(env, name, argv, opts.terminal, opts.now ?? Date.now())
+  let warned = false
+  const warn = (l: string) => {
+    warned = true
+    ;(opts.warn ?? ((x: string) => process.stderr.write(`${x}\n`)))(l)
+  }
+  const verdict = judge(env, name, argv, opts.terminal, opts.now ?? Date.now(), warn)
   if (!opts.terminal) {
     try {
       createLogger(env.home, 'info').info('agent cli', {
         session,
         command: name,
         ...(target ? { target } : {}),
-        outcome: verdict ? 'refused' : 'allowed',
+        outcome: verdict ? 'refused' : warned ? 'warned' : 'allowed',
       })
     } catch {
       // an audit line that cannot be written never stops the command; the bridge log is best effort
@@ -60,6 +72,7 @@ function judge(
   argv: readonly string[],
   terminal: boolean,
   now: number,
+  warn: (line: string) => void,
 ): string | undefined {
   // turning the relay's auto-update off only ever does less: always allowed
   if (name === 'relay auto' && argv[2] === 'off') return undefined
@@ -95,8 +108,9 @@ function judge(
   let store: HistoryStore | undefined
   try {
     store = openHistory(p.historyDb)
-    const outside = outsideRefusalForCli(store, now, sessionThreads(env.home, file.config))
-    if (outside) return `talos-app ${name}: ${outside}`
+    const outside = outsideVerdictForCli(store, now, sessionThreads(env.home, file.config))
+    if (outside.refusal) return `talos-app ${name}: ${outside.refusal}`
+    if (outside.warning) warn(`talos-app ${name}: ${outside.warning}`)
     if (name !== 'devices revoke') return undefined
     return revokeRefusal(p.devicesJson, argv[2], store)
   } catch (e) {
@@ -112,7 +126,7 @@ export function revokeRefusal(
   id: string | undefined,
   store: HistoryStore | undefined,
   /** `marked`: the device is already marked revoked here (the command marks it before it asks the bridge): judge it as if it were not. */
-  opts: { marked?: boolean } = {},
+  opts: { marked?: boolean; hub?: boolean } = {},
 ): string | undefined {
   if (!id || !DeviceId.safeParse(id).success) return undefined // the command's own usage error
   const devices = new DeviceStore(devicesJson)
@@ -129,10 +143,12 @@ export function revokeRefusal(
   } catch {
     latest = undefined
   }
+  // a terminal skips these rules in the CLI, but the hub applies them to every request, so only the CLI's own text may point to one
+  const way = opts.hub ? '' : 'He can do it in a terminal. '
   if (typeof latest !== 'string')
-    return "talos-app devices revoke: I can't tell which device the owner's latest message came from, so no approved device is revoked for the agent. He can do it in a terminal. Use the app, or revoke it from another device."
+    return `talos-app devices revoke: I can't tell which device the owner's latest message came from, so no approved device is revoked for the agent. ${way}Use the app, or revoke it from another device.`
   if (latest === id)
-    return "talos-app devices revoke: that is the device the owner's latest message came from; revoking it would lock him out. He can do it in a terminal. Use the app, or revoke it from another device."
+    return `talos-app devices revoke: that is the device the owner's latest message came from; revoking it would lock him out. ${way}Use the app, or revoke it from another device.`
   return undefined
 }
 

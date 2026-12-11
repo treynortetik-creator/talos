@@ -234,6 +234,7 @@ type ReadAnswer =
   | 'files.put_result'
   | 'files.sent_list'
   | 'memory.folders_result'
+  | 'nyx.read_result'
   | 'voice.local_result'
 export const readAnswerFrame = <T extends ReadAnswer>(
   now: number,

@@ -40,9 +40,7 @@ describe('placeWords', () => {
 describe("hostSteps: commands and controls in each host's words", () => {
   it("a Mac's sentences are the app's sentences as they were, byte for byte", () => {
     const m = hostSteps('mac')
-    expect(m.keyFix).toBe(
-      'Your server turned away this Mac’s key. An Advanced step for whoever runs your server: on this Mac, run talos-app doctor, copy the key line it prints into your server settings, and deploy again. The setup guide has the steps.',
-    )
+    expect(m.keyFix).toBe("Your server turned away this Mac's key. Ask whoever runs your server to check the key.")
     expect(m.superseded).toBe(
       'Talos on the older computer reconnects on its own within a minute or two. If it does not, this Mac’s key is probably in use elsewhere, so it needs a new one. An Advanced step for whoever runs your server: on this Mac, run talos-app rotate.',
     )
@@ -78,9 +76,7 @@ describe("hostSteps: commands and controls in each host's words", () => {
   it('Windows names the tray, never a terminal command', () => {
     const w = hostSteps('windows')
     for (const v of Object.values(w)) expect(typeof v === 'function' ? v('1 day') : v).not.toMatch(/talos-app /)
-    expect(w.keyFix).toBe(
-      "On the PC, click the Talos icon by the clock, choose Check Talos..., then Copy the relay key, and set it as BRIDGE_PUBKEY in your server's settings.",
-    )
+    expect(w.keyFix).toBe("Your server turned away this PC's key. Ask whoever runs your server to check the key.")
   })
 })
 
@@ -125,7 +121,7 @@ describe('health', () => {
     )
     expect(bannerFor(refused, false, undefined, 'windows')).toMatchObject({
       text: "Your PC is offline: the server turned away its key, so it can't connect.",
-      next: "On the PC, click the Talos icon by the clock, choose Check Talos..., then Copy the relay key, and set it as BRIDGE_PUBKEY in your server's settings.",
+      next: "Your server turned away this PC's key. Ask whoever runs your server to check the key.",
     })
   })
 })

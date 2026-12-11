@@ -6,6 +6,7 @@ const fixtures = loadFixtures()
 
 // Every row of spec 3.8, expanded (method + path).
 const SPEC_ROUTES = [
+  'GET /oauth/nyx',
   'GET /healthz',
   'GET /ws',
   'GET /bridge',

@@ -154,6 +154,18 @@ struct CompactWindowTests {
     #expect(LaunchChange.compare(launched: launched(400_000), wanted: wanted(nil)) == .restart(wanted: wanted(nil), changed: ["compact_window"]))
   }
 
+  @Test func turningMemoryOffRestartsAndAnOlderRecordReadsAsOn() {
+    let on = launched(nil)
+    var off = wanted(nil)
+    off.memory = false
+    #expect(LaunchChange.compare(launched: on, wanted: off) == .restart(wanted: off, changed: ["memory"]))
+    var recordedOff = launched(nil)
+    recordedOff.memory = false
+    #expect(LaunchChange.compare(launched: recordedOff, wanted: wanted(nil)) == .restart(wanted: wanted(nil), changed: ["memory"]))
+    #expect(LaunchChange.compare(launched: recordedOff, wanted: off) == .none)
+    #expect(LaunchChange.compare(launched: on, wanted: wanted(nil)) == .none)
+  }
+
   @Test func theSameValueOrNeitherIsNoChange() {
     #expect(LaunchChange.compare(launched: launched(400_000), wanted: wanted(400_000)) == .none)
     #expect(LaunchChange.compare(launched: launched(nil), wanted: wanted(nil)) == .none)

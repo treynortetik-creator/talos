@@ -24,7 +24,14 @@ export class BridgeRefusedError extends Error {
 /** A thread session's own proof, as its hooks give it; with it the bridge lets the caller post only into that thread. */
 export type ThreadProof = { thread_id: string; pid: number; nonce: string }
 
-export type CallOptions = { timeoutMs?: number; proof?: ThreadProof }
+export type CallOptions = {
+  timeoutMs?: number
+  proof?: ThreadProof
+  /** Run from a real terminal (the flag agent-cli.ts judges by); sent so the hub's outside-text rule treats it the same way. */
+  terminal?: boolean
+  /** Where the bridge's notice goes when it let the command through with a warning (default: stderr). */
+  onWarning?: (line: string) => void
+}
 
 /** The proof a command run inside a thread session carries (the session's own env); none for Main or the owner's terminal. */
 export function proofFromEnv(env: { workerThread?: string; workerNonce?: string }): ThreadProof | undefined {
@@ -62,7 +69,9 @@ export async function callBridge(
     const timer = setTimeout(() => finish(undefined), o.timeoutMs ?? ANSWER_WAIT_MS)
     sock.setEncoding('utf8')
     sock.on('connect', () => {
-      sock.write(`${JSON.stringify({ t: 'cli', id, op, args, ...o.proof })}\n`)
+      sock.write(
+        `${JSON.stringify({ t: 'cli', id, op, args, ...o.proof, ...(o.terminal ? { terminal: true } : {}) })}\n`,
+      )
       written = true
     })
     sock.on('data', (chunk: string) => {
@@ -80,7 +89,10 @@ export async function callBridge(
     sock.on('close', () => finish(undefined))
   })
   if (!result) throw written ? new AnswerLostError() : new BridgeNotRunningError()
-  if (result.ok) return result.data
+  if (result.warning) (o.onWarning ?? ((l: string) => process.stderr.write(`${l}\n`)))(result.warning)
+  if (result.ok) {
+    return result.data
+  }
   if (result.code === 'not_live') throw new BridgeNotRunningError()
   if (result.relay)
     throw new RelayHttpError(result.relay.status, result.relay.message, result.relay.detail, result.relay.server_date)

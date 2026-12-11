@@ -1,10 +1,10 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
 import type { AgentConfigT, MainLaunchConfig } from '@talos-app/protocol'
-import { desktopJsonPath, macAppHome } from '../app-managed.ts'
+import { desktopJsonPath, macAppHome, readDesktopSettings } from '../app-managed.ts'
 import { readJsonFile } from '../fsutil.ts'
 import { fleetLeadThread } from '../peer/fleet.ts'
-import { readSdkDefault, sdkDesktopPath } from '../sdk-thread/default-runtime.ts'
+import { readSdkDefault } from '../sdk-thread/default-runtime.ts'
 import { superviseHost } from './host-platform.ts'
 import { isSessionId } from './launch-approval.ts'
 import { modeOf } from './worker-policy.ts'
@@ -27,33 +27,15 @@ export function isMacAppHome(home: string, userHome: string, platform: string = 
 
 /**
  * Main's runtime. Linux: `main.runtime` of supervisor.json. A Mac: `main.runtime` of the app's desktop.json (the file the app's Supervisor
- * reads the same way, MainRuntimeChoice.swift), never supervisor.json. Either way a value that is not cli or sdk is an error, and unset
- * means the owner's `sdk_default` (readSdkDefault) says.
+ * also reads). An invalid Mac setting is ignored. An invalid supervisor.json setting is reported to its caller.
  */
-function mainRuntime(
-  main: unknown,
-  bridgeHome: string,
-  macDesktop: string | undefined,
-  path: string,
-  desktop: string | undefined,
-): RuntimeRead {
-  // desktop.json speaks only for the app's own home: a second install on the Mac (a fleet home) keeps its supervisor.json, as on Linux
-  let where = main
-  let from = path
-  if (macDesktop) {
-    from = macDesktop
-    const file = readJsonFile<{ main?: unknown }>(from)
-    where = file !== null && typeof file === 'object' && !Array.isArray(file) ? file.main : undefined
-    // a desktop.json that is there and is not an object has no say; the field named is the one the owner can fix
-  }
+function mainRuntime(where: unknown, from: string, sdkDefault: () => boolean): RuntimeRead {
   const bad = { error: `${from}: "main.runtime" must be cli or sdk` }
   if (where !== undefined && (!where || typeof where !== 'object' || Array.isArray(where))) return bad
   const runtime = (where as { runtime?: unknown } | undefined)?.runtime
   if (runtime !== undefined) return runtime === 'cli' || runtime === 'sdk' ? { runtime, explicit: true } : bad
   return {
-    runtime: readSdkDefault(desktop ? undefined : readJsonFile(join(bridgeHome, 'config.json')), desktop)
-      ? 'sdk'
-      : 'cli',
+    runtime: sdkDefault() ? 'sdk' : 'cli',
     explicit: false,
   }
 }
@@ -66,9 +48,7 @@ export function readSupervisorConfig(
   userHome: string,
   // The Mac's desktop.json speaks only for the app's own home (isMacAppHome), so that is the only home it defaults for: it feeds
   // `sdk_default` and the permission-mode carry-over. A caller that passes a path (a test seam) is believed over isMacAppHome.
-  desktop = isMacAppHome(home, userHome)
-    ? sdkDesktopPath(home, userHome, superviseHost.platform as NodeJS.Platform)
-    : undefined,
+  desktop?: string,
   warn: (message: string) => void = (m) => console.error(`[supervisor] ${m}`),
 ): MainLaunchConfig | { error: string } {
   const path = join(home, 'supervisor.json')
@@ -118,7 +98,12 @@ export function readSupervisorConfig(
   if (!isAbsolute(tilde(agentDir))) return bad('agent_dir', 'an absolute path (or one starting with ~/)')
   const bridgeHome = resolve(tilde(agentDir), (o.env as Record<string, string> | undefined)?.TALOS_APP_HOME ?? home)
   const macDesktop = isMacAppHome(home, userHome) ? desktopJsonPath(userHome) : undefined
-  const read = mainRuntime(o.main, bridgeHome, macDesktop, path, desktop)
+  desktop ??= macDesktop
+  const mac = desktop ? readDesktopSettings(desktop, warn) : undefined
+  const app = macDesktop === desktop ? mac : macDesktop ? readDesktopSettings(macDesktop, warn) : undefined
+  const read = mainRuntime(macDesktop ? app : o.main, path, () =>
+    desktop ? mac?.sdkDefault === true : readSdkDefault(readJsonFile(join(bridgeHome, 'config.json'))),
+  )
   if ('error' in read) return read
   const { runtime, explicit } = read
   const config = runtime === 'sdk' ? readJsonFile<AgentConfigT>(join(bridgeHome, 'config.json')) : undefined
@@ -130,26 +115,17 @@ export function readSupervisorConfig(
   const args = (o.args as string[] | undefined) ?? ['--dangerously-load-development-channels', 'server:talos-app']
   // The Mac owns its launch settings in desktop.json. An independent supervisor with its own
   // launch arguments or agent folder keeps that choice. Only the explicit permission mode crosses over.
-  if (runtime === 'sdk' && !fleetMain && desktop && existsSync(desktop) && o.args === undefined) {
-    const mac = readJsonFile<{ agent_dir?: unknown; args?: unknown }>(desktop)
-    // A Mac file we cannot read must not stop Main: carry no mode and say why.
-    if (!mac) warn(`${desktop} is unreadable; starting Main with no permission mode from it`)
-    else if (
-      typeof mac.agent_dir === 'string' &&
-      isAbsolute(tilde(mac.agent_dir)) &&
-      resolve(tilde(mac.agent_dir)) === resolve(tilde(agentDir)) &&
-      mac.args !== undefined
-    ) {
-      if (!isStrs(mac.args))
-        warn(`${desktop}: "args" must be a list of strings; starting Main with no permission mode from it`)
-      else {
-        const picked = modeOf(mac.args as string[], null).name
-        if (picked)
-          args.unshift(
-            picked === 'bypassPermissions' ? '--dangerously-skip-permissions' : `--permission-mode=${picked}`,
-          )
-      }
-    }
+  if (
+    runtime === 'sdk' &&
+    !fleetMain &&
+    o.args === undefined &&
+    mac?.args &&
+    mac.agentDir &&
+    resolve(tilde(mac.agentDir)) === resolve(tilde(agentDir))
+  ) {
+    const picked = modeOf(mac.args, null).name
+    if (picked)
+      args.unshift(picked === 'bypassPermissions' ? '--dangerously-skip-permissions' : `--permission-mode=${picked}`)
   }
   return {
     runtime: fleetMain ? 'cli' : runtime,
@@ -163,29 +139,10 @@ export function readSupervisorConfig(
     autoConfirmRestart: (o.auto_confirm_restart as boolean | undefined) ?? true,
     startOnLaunch: (o.start_on_launch as boolean | undefined) ?? true,
     workers: o.workers !== false,
-    session: appSession(macDesktop) ?? {
+    session: app?.session ?? {
       id: (session.id as string | null | undefined) ?? null,
       previousIds: (session.previous_ids as string[] | undefined) ?? [],
       conversationSeen: session.conversation_seen === true || session.had_turn === true,
     },
-  }
-}
-
-/**
- * Main's session on the Mac app's own home: the app keeps it in desktop.json (DesktopConfig.Session), and supervisor.json can be stale.
- * Used only when desktop.json has a valid session id; anything else falls back to supervisor.json. The app's `conversation_seen` is the
- * id whose conversation file it has seen (a string, not a flag), so this session has had a turn exactly when it names this id.
- */
-function appSession(macDesktop: string | undefined): MainLaunchConfig['session'] | undefined {
-  if (!macDesktop) return undefined
-  const file = readJsonFile<{ session?: unknown }>(macDesktop)
-  const s = file !== null && typeof file === 'object' && !Array.isArray(file) ? file.session : undefined
-  if (s === null || typeof s !== 'object' || Array.isArray(s)) return undefined
-  const { id, previous_ids, conversation_seen } = s as Record<string, unknown>
-  if (!isSessionId(id)) return undefined
-  return {
-    id,
-    previousIds: Array.isArray(previous_ids) ? previous_ids.filter(isSessionId) : [],
-    conversationSeen: conversation_seen === id,
   }
 }

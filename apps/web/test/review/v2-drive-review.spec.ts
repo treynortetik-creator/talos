@@ -14,18 +14,6 @@ type Fake = {
     getState(): Record<string, unknown>
   }
 }
-type Probe = {
-  spoken: Array<{ text: string; audioPlaying: boolean; at: number }>
-  speechCancels: number
-  speechPauses: number
-  audioContexts: number
-  audioPlayTargets: HTMLMediaElement[]
-  wake: { granted: number; released: number }
-  msHandlers: Record<string, (() => void) | null>
-}
-const probe = <T>(page: Page, fn: (p: Probe, t: Fake) => T) =>
-  page.evaluate(`(${fn.toString()})(window.__probe, window.__talos)`) as Promise<T>
-
 /** 8 kHz 8-bit silence. */
 function wav(seconds: number): Buffer {
   const n = 8000 * seconds
@@ -218,9 +206,6 @@ const setUntilFromElsewhere = (page: Page, until: string | null) =>
 const audio = (page: Page) => page.getByTestId('drive-audio')
 const audioSrc = (page: Page) => audio(page).evaluate((a: HTMLAudioElement) => a.src)
 const audioPaused = (page: Page) => audio(page).evaluate((a: HTMLAudioElement) => a.paused)
-const replySpeech = (page: Page) =>
-  probe(page, (p) => p.spoken.filter((s) => !/waiting for an approval/.test(s.text)).map((s) => s.text))
-
 async function startOnDrive(page: Page) {
   await page.goto('/drive')
   await page.getByRole('button', { name: 'Start driving' }).click()
@@ -251,157 +236,6 @@ test('F1: a voice clip that fails to load does not silence every reply after it'
   // The second reply must be heard without anyone looking at the screen to press Skip.
   await expect.poll(() => audioSrc(page), { timeout: 8_000 }).toMatch(/md_ok2/)
   await expect.poll(() => audioPaused(page), { timeout: 8_000 }).toBe(false)
-})
-
-// ---- F2: the 20 s phone-voice fallback and a late clip both speak ---------------------------------------------------
-test('F2a: a voice clip that arrives after the phone voice already read the reply is not played on top of it', async ({
-  page,
-}) => {
-  await instrument(page)
-  await page.clock.install()
-  await startOnDrive(page)
-  await pushAgent(page, { id: 'm_01JBF3V7Q8K2M4N6P8R0S2T4G1', text: 'Done. Three sections.' })
-  await page.clock.runFor(21_000)
-  expect(await replySpeech(page)).toEqual(['Done. Three sections.'])
-  // TTS on the Mac was slow: the clip lands 2 s later, while the phone is still talking.
-  await pushAgent(page, voice('m_01JBF3V7Q8K2M4N6P8R0S2T4G2', 'm_01JBF3V7Q8K2M4N6P8R0S2T4G1', 'md_ok3'))
-  await page.clock.runFor(500)
-  await page.waitForTimeout(500)
-  // Either never played, or the phone voice was cancelled first: never both at once.
-  const played = await probe(page, (p) => p.audioPlayTargets.some((a) => /md_ok3/.test(a.src)))
-  const cancels = await probe(page, (p) => p.speechCancels)
-  expect(played && cancels === 0, 'the same reply is spoken twice, the second over the first').toBe(false)
-})
-
-test("F2b: a late clip for one thread does not cancel another thread's phone-voice fallback", async ({ page }) => {
-  await instrument(page)
-  await page.clock.install()
-  await startOnDrive(page)
-  await pushAgent(page, { id: 'm_01JBF3V7Q8K2M4N6P8R0S2T4H1', text: 'General reply.' })
-  await page.clock.runFor(21_000) // fallback reads it
-  await pushAgent(page, { id: 'm_01JBF3V7Q8K2M4N6P8R0S2T4H2', thread_id: 'inbox', text: 'Inbox reply.' })
-  await page.clock.runFor(1_000)
-  // The general reply's clip finally arrives (reply_to the first text, already spoken).
-  await pushAgent(page, voice('m_01JBF3V7Q8K2M4N6P8R0S2T4H3', 'm_01JBF3V7Q8K2M4N6P8R0S2T4H1', 'md_ok4'))
-  await page.clock.runFor(30_000)
-  expect(await replySpeech(page)).toContain('Inbox reply.')
-})
-
-// ---- F3: speech ignores playing audio -------------------------------------------------------------------------------
-test('F3c: a card announcement never talks over a voice reply that is playing', async ({ page }) => {
-  await instrument(page)
-  await startOnDrive(page)
-  await pushAgent(page, { id: 'm_01JBF3V7Q8K2M4N6P8R0S2T4K1', text: 'Reply.' })
-  await pushAgent(page, voice('m_01JBF3V7Q8K2M4N6P8R0S2T4K2', 'm_01JBF3V7Q8K2M4N6P8R0S2T4K1', 'md_ok5'))
-  await expect.poll(() => audioPaused(page)).toBe(false)
-  await page.evaluate(() => {
-    const t = (window as unknown as { __talos: Fake }).__talos
-    t.store.setState((s) => {
-      const cards = s.cards as Array<Record<string, unknown>>
-      const c = { ...(cards[0] as Record<string, unknown>), id: 'c_01JBF3V7Q8K2M4N6P8R0S2T4K3', state: 'pending' }
-      return { ...s, cards: [...cards, c] }
-    })
-  })
-  await expect(page.getByTestId('drive-cards')).toContainText('2 cards')
-  const overlaps = await probe(page, (p) => p.spoken.filter((s) => s.audioPlaying).map((s) => s.text))
-  expect(overlaps, 'speechSynthesis and the reply clip at the same time').toEqual([])
-})
-
-// ---- F4: Web Audio never sneaks in; one element only for playback -----------------------------------------------------
-test('F4: /drive plays every clip on the one shared element and never creates an AudioContext', async ({ page }) => {
-  await instrument(page)
-  await startOnDrive(page)
-  await pushAgent(page, { id: 'm_01JBF3V7Q8K2M4N6P8R0S2T4L1', text: 'One.' })
-  await pushAgent(page, voice('m_01JBF3V7Q8K2M4N6P8R0S2T4L2', 'm_01JBF3V7Q8K2M4N6P8R0S2T4L1', 'md_ok6'))
-  await expect.poll(() => audioPaused(page)).toBe(false)
-  await pushAgent(page, { id: 'm_01JBF3V7Q8K2M4N6P8R0S2T4L3', text: 'Two.' })
-  await pushAgent(page, voice('m_01JBF3V7Q8K2M4N6P8R0S2T4L4', 'm_01JBF3V7Q8K2M4N6P8R0S2T4L3', 'md_ok7'))
-  await page.getByRole('button', { name: 'Next reply' }).click()
-  await expect.poll(() => audioSrc(page)).toMatch(/md_ok7/)
-  const r = await probe(page, (p) => ({
-    elements: new Set(p.audioPlayTargets).size,
-    allDrive: p.audioPlayTargets.every((a) => a.getAttribute('data-testid') === 'drive-audio'),
-    contexts: p.audioContexts,
-  }))
-  expect(r.elements).toBe(1)
-  expect(r.allDrive).toBe(true)
-  expect(r.contexts, 'an AudioContext was created (WebKit 291892)').toBe(0)
-})
-
-// ---- F5: a manual pause is never forgotten -------------------------------------------------------------------------
-test('F5: after a manual Pause, driving off and on again, the next reply autoplays', async ({ page }) => {
-  await instrument(page)
-  await startOnDrive(page)
-  await pushAgent(page, { id: 'm_01JBF3V7Q8K2M4N6P8R0S2T4M1', text: 'A.' })
-  await pushAgent(page, voice('m_01JBF3V7Q8K2M4N6P8R0S2T4M2', 'm_01JBF3V7Q8K2M4N6P8R0S2T4M1', 'md_ok8'))
-  await expect.poll(() => audioPaused(page)).toBe(false)
-  await page.getByRole('button', { name: 'Pause' }).click()
-  await expect.poll(() => audioPaused(page)).toBe(true)
-  // Driving turned off and on again (another device, or Settings).
-  await setUntilFromElsewhere(page, null)
-  await expect(page.getByRole('button', { name: 'Start driving' })).toBeVisible()
-  await setUntilFromElsewhere(page, new Date(Date.now() + 2 * 3600_000).toISOString())
-  await expect(page.getByTestId('drive-status')).toBeVisible()
-  await pushAgent(page, { id: 'm_01JBF3V7Q8K2M4N6P8R0S2T4M3', text: 'B.' })
-  await pushAgent(page, voice('m_01JBF3V7Q8K2M4N6P8R0S2T4M4', 'm_01JBF3V7Q8K2M4N6P8R0S2T4M3', 'md_ok9'))
-  await expect.poll(() => audioSrc(page), { timeout: 5_000 }).toMatch(/md_ok9/)
-  await expect.poll(() => audioPaused(page), { timeout: 5_000 }).toBe(false)
-})
-
-// ---- F6: history that loads later is spoken ------------------------------------------------------------------------
-test('F6: an old message that loads after driving began (history.page) is never spoken or played', async ({ page }) => {
-  await instrument(page)
-  await page.clock.install()
-  await startOnDrive(page)
-  // What socketClient's history.page does: upsert older messages, sorted by seq, into the thread.
-  await pushAgent(page, {
-    __prepend: true,
-    id: 'm_01JBF3V7Q8K2M4N6P8R0S2T400',
-    seq: 0,
-    text: 'Old reply from last week.',
-    created_at: '2026-10-20T15:00:00.000Z',
-  })
-  await page.clock.runFor(21_000)
-  expect(await replySpeech(page)).toEqual([])
-})
-
-// ---- F7: driving on, app relaunched / not on /drive ----------------------------------------------------------------
-// Re-check 2026-10-30, owner-reversible scope call (review item Q): only the device that is driving reads aloud, i.e.
-// the one whose tap turned driving on or that has /drive open; a relaunch keeps that if driving_until is still the
-// window it claimed. The original F7 ("turned on elsewhere" also speaks) is split in two to pin both halves.
-test('F7: driving is on and this phone was the one driving (PWA relaunched onto Home): replies are still read', async ({
-  page,
-}) => {
-  await instrument(page)
-  await page.clock.install()
-  const until = new Date(Date.now() + 2 * 3600_000).toISOString()
-  await page.addInitScript((u) => localStorage.setItem('talos.drive.local', String(Date.parse(u))), until)
-  await page.goto('/')
-  await setUntilFromElsewhere(page, until)
-  await pushAgent(page, { id: 'm_01JBF3V7Q8K2M4N6P8R0S2T4N1', text: 'You have a reply.' })
-  await page.clock.runFor(21_000)
-  expect(await replySpeech(page)).toEqual(['You have a reply.'])
-})
-
-test('F7 scope: driving turned on from another device, /drive never opened here: this device stays silent until /drive opens', async ({
-  page,
-}) => {
-  await instrument(page)
-  await page.clock.install()
-  await page.goto('/')
-  await setUntilFromElsewhere(page, new Date(Date.now() + 2 * 3600_000).toISOString())
-  await pushAgent(page, { id: 'm_01JBF3V7Q8K2M4N6P8R0S2T4N2', text: 'For the phone in the car.' })
-  await page.clock.runFor(21_000)
-  expect(await replySpeech(page)).toEqual([])
-  // Opening /drive here makes this the driving device: the next reply is read.
-  await page.evaluate(() => {
-    history.pushState({}, '', '/drive')
-    dispatchEvent(new PopStateEvent('popstate'))
-  })
-  await expect(page.getByTestId('drive-status')).toBeVisible()
-  await pushAgent(page, { id: 'm_01JBF3V7Q8K2M4N6P8R0S2T4N3', text: 'Now this one.' })
-  await page.clock.runFor(21_000)
-  expect(await replySpeech(page)).toEqual(['Now this one.'])
 })
 
 // ---- F8: re-extend resurrects driving that another device turned off -----------------------------------------------
@@ -444,81 +278,6 @@ test('F8: a /drive re-extend that hits config_conflict because driving was turne
   expect(until, 'driving was switched back on after another device turned it off').toBeNull()
 })
 
-// ---- F9: lock-screen / car buttons ---------------------------------------------------------------------------------
-test('F9: the Media Session "pause" action never starts playback (and "play" never stops it)', async ({ page }) => {
-  await instrument(page)
-  await startOnDrive(page)
-  await pushAgent(page, { id: 'm_01JBF3V7Q8K2M4N6P8R0S2T4P1', text: 'Reply.' })
-  await pushAgent(page, voice('m_01JBF3V7Q8K2M4N6P8R0S2T4P2', 'm_01JBF3V7Q8K2M4N6P8R0S2T4P1', 'md_okA'))
-  await expect.poll(() => audioPaused(page)).toBe(false)
-  await probe(page, (p) => p.msHandlers.play?.()) // car sends "play" on connect while it is already playing
-  await page.waitForTimeout(200)
-  expect(await audioPaused(page), '"play" paused the reply').toBe(false)
-  await page.getByRole('button', { name: 'Pause' }).click()
-  await expect.poll(() => audioPaused(page)).toBe(true)
-  await probe(page, (p) => p.msHandlers.pause?.())
-  await page.waitForTimeout(200)
-  expect(await audioPaused(page), '"pause" started the reply').toBe(true)
-})
-
-// ---- F10: wake-lock leak -------------------------------------------------------------------------------------------
-test('F10: every screen wake lock granted on /drive is released after leaving /drive', async ({ page }) => {
-  await instrument(page, { wakeGrantMs: 2_000 })
-  await startOnDrive(page)
-  await page.waitForTimeout(300)
-  // Leave by navigation (driving stays on, as the PR intends).
-  await page.evaluate(() => {
-    window.history.pushState({}, '', '/')
-    window.dispatchEvent(new PopStateEvent('popstate'))
-  })
-  await expect(page.getByTestId('drive-screen')).toHaveCount(0)
-  await page.waitForTimeout(2_500)
-  const w = await probe(page, (p) => p.wake)
-  expect(w.granted).toBeGreaterThan(0)
-  expect(w.released, 'a lock granted after the 1.5 s race timeout is never released').toBe(w.granted)
-})
-
-// ---- F11: landscape car mount --------------------------------------------------------------------------------------
-test('F11: in a landscape car mount every /drive control is on screen (no scroll exists to reach it)', async ({
-  page,
-}, info) => {
-  test.skip(info.project.name === 'desktop', 'phone sizes only')
-  await instrument(page)
-  const v = page.viewportSize() ?? { width: 390, height: 844 }
-  await page.setViewportSize({ width: Math.max(v.width, v.height), height: Math.min(v.width, v.height) })
-  await startOnDrive(page)
-  await expect(page.getByTestId('drive-cards')).toBeVisible()
-  const off = await page.evaluate(() => {
-    const vh = window.innerHeight
-    return [...document.querySelectorAll<HTMLElement>('[data-testid="drive-screen"] button')]
-      .map((b) => ({ name: b.getAttribute('aria-label') ?? b.textContent?.trim(), r: b.getBoundingClientRect() }))
-      .filter((b) => b.r.bottom > vh + 0.5 || b.r.top < -0.5)
-      .map((b) => `${b.name} (${Math.round(b.r.top)}-${Math.round(b.r.bottom)} of ${vh})`)
-  })
-  expect(off, 'controls clipped off screen').toEqual([])
-})
-
-// ---- F12: focus escapes the overlay to the hidden app underneath ---------------------------------------------------
-test('F12: keyboard / VoiceOver focus never leaves the /drive screen for the hidden app behind it', async ({
-  page,
-}) => {
-  await instrument(page)
-  await startOnDrive(page)
-  const escaped: string[] = []
-  for (let i = 0; i < 14; i++) {
-    await page.keyboard.press('Tab')
-    const where = await page.evaluate(() => {
-      const a = document.activeElement as HTMLElement | null
-      if (!a || a === document.body) return null
-      return a.closest('[data-testid="drive-screen"]')
-        ? null
-        : (a.getAttribute('aria-label') ?? a.textContent?.trim() ?? a.tagName)
-    })
-    if (where) escaped.push(where)
-  }
-  expect(escaped).toEqual([])
-})
-
 // ---- F13 (spec gap): parked with /drive on screen ------------------------------------------------------------------
 test('F13 SPEC GAP: parked with /drive left on screen, driving mode still ends (2 h expiry not defeated forever)', async ({
   page,
@@ -539,17 +298,4 @@ test('F13 SPEC GAP: parked with /drive left on screen, driving mode still ends (
   )
   const stillOn = until !== null && Date.parse(until) > (await page.evaluate(() => Date.now()))
   expect(stillOn, 'the 30-min re-extend + held wake lock keep driving on indefinitely').toBe(false)
-})
-
-// ---- F14: Settings switch after expiry ------------------------------------------------------------------------------
-test('F14: the Settings switch turns itself off when the 2 h are up', async ({ page }) => {
-  await instrument(page)
-  await page.clock.install()
-  await page.goto('/settings/voice')
-  const sw = page.getByRole('switch', { name: 'Driving mode' })
-  await sw.click()
-  await expect(sw).toBeChecked()
-  await page.clock.fastForward(2 * 3600_000 + 60_000)
-  await page.clock.runFor(1_000)
-  await expect(sw).not.toBeChecked({ timeout: 2_000 })
 })

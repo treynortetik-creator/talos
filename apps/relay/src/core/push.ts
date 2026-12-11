@@ -320,7 +320,7 @@ export class CorePush implements PushService {
       }
     }
     const badge = this.badge(cfg)
-    const payload = buildPushPayload({ app_badge: badge, ...intent }, cfg)
+    const payload = buildPushPayload({ app_badge: badge, ...intent }, cfg, opts.rich?.openOnly)
     const ntfy =
       health && this.d.ntfy ? await this.d.ntfy.send(payload.notification.body, payload.notification.title) : undefined
     const apple = forApple(buildPushPayload({ app_badge: badge, ...intent }, appleConfig(cfg)), (tid) =>

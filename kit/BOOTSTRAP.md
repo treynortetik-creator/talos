@@ -175,15 +175,13 @@ Explain to them what this does in one sentence: *"This is what makes me remember
 
 ## Step 5 — Choose skills
 
-One skill ships: `optional/skills/workflow-to-playbook/`. Describe it in one sentence and ask if they
-want it. **If they are unsure, leave it out** and say HOMEWORK week 2 brings it back. If yes:
-`cp -R optional/skills/workflow-to-playbook .claude/skills/` and replace its `the owner` with their name if they want it named.
+Offer these separately. Copy only the skills the owner chooses. From the agent folder,
+run `mkdir -p .claude/skills` first.
 
-*(Only one is deliberate. A skill nobody uses is a file that confuses them in month two.)*
-
-**Render every placeholder in whatever you copy** (the workflow-to-playbook skill carries none). Skills ship templated; an unrendered skill is a broken skill.
-
-Default to fewer. A skill they do not use is a file that confuses them later.
+- **Write a playbook.** Turn a recurring task into steps Talos can follow.
+  Run `cp -R optional/skills/workflow-to-playbook .claude/skills/`. If they are unsure, week 2 of HOMEWORK brings it back.
+- **Read a video.** Ask “What happens in this recording?” and give Talos the file on your computer.
+  Run `cp -R optional/skills/video-digest .claude/skills/`. Follow the [first-time setup](optional/skills/video-digest/SKILL.md#first-time-on-a-mac) for pictures, speech, and words on screen.
 
 ---
 

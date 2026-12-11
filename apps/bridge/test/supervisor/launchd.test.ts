@@ -457,10 +457,11 @@ describe('status: the runtime the supervise will use, on the app’s home', () =
     expect(s.out.join('\n')).toContain('runtime it will use: sdk (the background helper hosts Main)')
   })
   it('settings that cannot be read are named, never a guessed runtime', async () => {
-    const s = appWorld('nonsense')
+    const s = appWorld('cli')
+    writeFileSync(join(s.home, 'supervisor.json'), JSON.stringify({ agent_dir: 7 }))
     await onMac(() => s.run('status'))
     expect(s.out.join('\n')).toContain('runtime it will use: unknown')
-    expect(s.out.join('\n')).toContain('main.runtime')
+    expect(s.out.join('\n')).toContain('agent_dir')
   })
   it('a home that is not the app’s has no such line', async () => {
     const s = setup()
@@ -770,7 +771,8 @@ describe('R1-5: what off really stops', () => {
     expect(s.out.join('\n')).not.toContain('SDK Main')
   })
   it('settings that cannot be read: it does not guess', async () => {
-    const s = appWorld('nonsense')
+    const s = appWorld('cli')
+    writeFileSync(join(s.home, 'supervisor.json'), JSON.stringify({ agent_dir: 7 }))
     await onMac(() => s.run('install'))
     s.out.length = 0
     await onMac(() => s.run('off'))

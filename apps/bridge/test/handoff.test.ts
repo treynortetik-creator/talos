@@ -71,7 +71,7 @@ function noonZone(): string {
 }
 
 /** Main plus a lead for `trip` (live), a second dedicated thread `garden`, and a shared thread `notes`. */
-async function desk(state = 'live', extra: Record<string, unknown> = {}) {
+async function desk(state = 'live', extra: Record<string, unknown> = {}, links: Record<string, string> = {}) {
   const hub = await startHarness({
     relay: { relayFeatures: ['schedules/1', CONFIG_PROPOSE_FEATURE] },
     config: ((c: Record<string, unknown> & { threads: unknown[] }) => ({
@@ -80,9 +80,9 @@ async function desk(state = 'live', extra: Record<string, unknown> = {}) {
       ...extra,
       threads: [
         ...c.threads,
-        thread('trip', 'Trip', 'dedicated'),
+        { ...thread('trip', 'Trip', 'dedicated'), handoff_to: links.trip },
         thread('garden', 'Garden', 'dedicated'),
-        thread('notes', 'Notes'),
+        { ...thread('notes', 'Notes'), handoff_to: links.notes },
       ],
       dedicated: { enabled: true },
     })) as never,
@@ -193,6 +193,65 @@ describe('main hands a lead a TASK', () => {
     HARNESS_START_MS + t(30_000),
   )
 })
+
+test(
+  'a linked task reaches only its receiving session, leaves one line per thread, and is answered there',
+  async () => {
+    const hub = await desk('live', {}, { notes: 'trip', trip: 'notes' })
+    if (!worker) throw new Error('Trip session did not start')
+    const sending = { thread_id: 'notes', type: 'TASK', text: 'Find a morning train.' }
+
+    const threads = JSON.parse(text(await worker.callTool('list_threads', {})))
+    expect(threads.threads).toEqual([expect.objectContaining({ id: 'trip', handoff_to: 'notes' })])
+    expect((await say(hub.bridge, { ...sending, to_thread_id: 'garden' })).isError).toBe(true)
+    expect((await say(worker, { ...sending, to_thread_id: 'trip' })).isError).toBe(true)
+    expect((await say(hub.bridge, { ...sending, to_thread_id: 'trip' })).isError).toBeFalsy()
+
+    const [received] = JSON.parse(text(await worker.callTool('read_inbound', {}))).messages
+    expect(received.meta).toMatchObject({ thread_id: 'trip', handoff_from: 'thread', trust: 'agent' })
+    expect(received.content).toContain(sending.text)
+    expect(hub.notes.some((n) => n.meta.kind === 'handoff')).toBe(false)
+
+    const response = await worker.callTool('reply', {
+      thread_id: received.meta.thread_id,
+      reply_to: received.meta.message_id,
+      text: 'The first train leaves at nine.',
+      silent: true,
+    })
+    expect(response.isError, text(response)).toBeFalsy()
+    await waitFor(() =>
+      hub.bridge.ctx.store
+        .page({ thread_id: 'trip', limit: 10 })
+        .messages.some((m) => m.reply_to === received.meta.message_id && m.text === 'The first train leaves at nine.'),
+    )
+    hub.bridge.optionCTick()
+    expect(handoffRows(hub, 'notes')).toMatchObject([
+      { text: sending.text, handoff: { label: 'Task sent to Trip', other_thread_id: 'trip' } },
+    ])
+    expect(handoffRows(hub, 'trip')).toMatchObject([
+      {
+        id: received.meta.message_id,
+        text: sending.text,
+        handoff: { label: 'Task from Notes', other_thread_id: 'notes' },
+      },
+    ])
+    expect(handoffRows(hub, 'garden')).toEqual([])
+    expect(JSON.parse(text(await worker.callTool('read_inbound', {}))).messages).toEqual([])
+
+    const sentByWorker = await say(worker, {
+      thread_id: 'trip',
+      to_thread_id: 'notes',
+      type: 'TASK',
+      text: 'Add the train time to the plan.',
+    })
+    expect(sentByWorker.isError, text(sentByWorker)).toBeFalsy()
+    hub.bridge.optionCTick()
+    await waitFor(() =>
+      hub.notes.some((n) => n.meta.kind === 'handoff' && n.meta.thread_id === 'notes' && n.meta.trust === 'agent'),
+    )
+  },
+  HARNESS_START_MS + t(30_000),
+)
 
 describe('a lead answers main', () => {
   test(

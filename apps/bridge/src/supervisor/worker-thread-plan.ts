@@ -102,7 +102,7 @@ export function threadSystemPrompt(
     ]),
   )
   // this file is only made outside the agent folder: the preamble names the state file by its absolute path
-  const preamble = workerPreamble(i.agentDir, p.thread.id, folder, sharedOk, fence) ?? ''
+  const preamble = workerPreamble(i.agentDir, p.thread.id, folder, sharedOk, fence, p.thread.memory) ?? ''
   const systemPrompt = [preamble, instructions.text].filter((x) => x !== '').join('\n\n')
   if (!p.dry) writeFileAtomic(workerSystemPromptPath(i.talosHome, p.thread.id), systemPrompt, 0o600)
   return systemPrompt

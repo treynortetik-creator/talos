@@ -197,6 +197,8 @@ export type RestartActorDeps = {
   /** Monotonic seconds (the gap and the line limits). */
   now: () => number
   wallMs: () => number
+  /** True while the Mac app's supervisor runs Main's pane: it reads agent-request.json itself, so this actor leaves the file alone. */
+  appRunsPane?: () => boolean
   /** When this supervisor started, whole unix ms: a request (or a proof) dated before it is from before. */
   launchedAtMs: number
   status: () => MainStatus
@@ -588,7 +590,8 @@ export class RestartActor {
   }
 
   async tick(): Promise<void> {
-    const t = takeRequest(this.d.home)
+    // the app's own supervisor runs the pane and acts on the file: taking it here would lose it (this one cannot restart that pane)
+    const t: TakenRequest = this.d.appRunsPane?.() ? { kind: 'absent' } : takeRequest(this.d.home)
     if (t.kind === 'invalid') this.ignored(t.why)
     else if (t.kind === 'request') await this.handle(t.r)
     await this.follow()

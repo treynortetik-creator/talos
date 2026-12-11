@@ -53,6 +53,26 @@ const allowBtn = () =>
   within(screen.getByTestId('approval-sheet')).getByRole('button', { name: /^Allow/ }) as HTMLButtonElement
 
 describe('the compact card in the thread', () => {
+  it('shows the plan and preserves additional inputs for the same signed approval', async () => {
+    const plan = 'Group the photos by month.\nList the duplicates.'
+    const c = make({ tool_name: 'ExitPlanMode', input_preview: JSON.stringify({ plan, allowedPrompts: [] }) })
+    const client = setup({ cards: [c] })
+    renderWith(<LiveCard id={c.id} />, client)
+    expect(screen.getByRole('heading', { name: 'Review the plan' })).toBeTruthy()
+    expect(
+      screen.getByText(/Group the photos/, { exact: false, selector: 'div.whitespace-pre-wrap' }).textContent,
+    ).toBe(plan)
+    expect(screen.getByTestId('permission-preview').textContent).toContain('allowedPrompts')
+    await userEvent.click(screen.getByRole('button', { name: 'Start this plan' }))
+    await waitFor(() =>
+      expect(client.sent.at(-1)).toMatchObject({
+        type: 'card.resolve',
+        action: 'primary',
+        payload_hash: c.payload_hash,
+      }),
+    )
+  })
+
   it('shows the start of the call, the tail, Deny, and a way into the sheet; Allow is not in the thread', () => {
     const c = make({ input_preview: `${'a'.repeat(400)}; rm -rf ~` })
     renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))

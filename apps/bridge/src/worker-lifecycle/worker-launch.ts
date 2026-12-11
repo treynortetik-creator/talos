@@ -20,6 +20,8 @@ export type LaunchSig = {
   compactWindow?: number | null
   /** The plugins switched on for the session (sorted); null or absent: not known now, so never compared. */
   plugins?: string[] | null
+  /** The thread's shared memory switch (absent: on). */
+  memory?: boolean
 }
 
 export type LaunchChange =
@@ -27,7 +29,7 @@ export type LaunchChange =
   | {
       kind: 'restart'
       wanted: LaunchSig
-      changed: Array<'model' | 'effort' | 'mcp_allow' | 'compact_window' | 'plugins'>
+      changed: Array<'model' | 'effort' | 'mcp_allow' | 'compact_window' | 'plugins' | 'memory'>
     }
   | { kind: 'fresh'; wanted: LaunchSig }
 
@@ -63,6 +65,7 @@ export function wantedLaunch(t: WorkerThread, real: (cwd: string) => string | nu
     mcpAllow: sorted(t.mcpAllow),
     compactWindow: t.compactWindow ?? null,
     plugins: t.plugins === undefined ? null : sorted(t.plugins),
+    memory: t.memory !== false,
   }
 }
 
@@ -78,7 +81,7 @@ export function compareLaunch(
 ): LaunchChange {
   if (!launched) return { kind: 'none' }
   if (wanted.cwd !== null && launched.cwd !== wanted.cwd) return { kind: 'fresh', wanted }
-  const changed: Array<'model' | 'effort' | 'mcp_allow' | 'compact_window' | 'plugins'> = []
+  const changed: Array<'model' | 'effort' | 'mcp_allow' | 'compact_window' | 'plugins' | 'memory'> = []
   if (!unread(t, 'model') && launched.model !== wanted.model) changed.push('model')
   if (!unread(t, 'effort') && (launched.effort ?? null) !== wanted.effort) changed.push('effort')
   if (!sameList(sorted(launched.mcp_allow), wanted.mcpAllow)) changed.push('mcp_allow')
@@ -87,6 +90,8 @@ export function compareLaunch(
   // the plugins switched on: compared only when both the record and the config reading have one (an older entry, or a read that failed, is no change)
   if (launched.plugins !== undefined && wanted.plugins != null && !sameList(sorted(launched.plugins), wanted.plugins))
     changed.push('plugins')
+  // memory is on unless recorded off, on both sides, so an older record (no field) is on
+  if ((launched.memory ?? true) !== (wanted.memory ?? true)) changed.push('memory')
   return changed.length === 0 ? { kind: 'none' } : { kind: 'restart', wanted, changed }
 }
 
@@ -128,6 +133,7 @@ export function launchedRecord(
     ...(t.mcpAllow !== undefined ? { mcp_allow: [...t.mcpAllow] } : {}),
     ...(t.compactWindow !== undefined ? { compact_window: t.compactWindow } : {}),
     ...(t.plugins !== undefined ? { plugins: [...t.plugins] } : {}),
+    ...(t.memory === false ? { memory: false } : {}),
     // the launch's spec hash, for restart-on-update (launch-spec.ts); none when the plan gave none
     ...(hashes.specHash !== undefined ? { spec_hash: hashes.specHash } : {}),
     ...(hashes.instructionsHash !== undefined ? { instructions_hash: hashes.instructionsHash } : {}),

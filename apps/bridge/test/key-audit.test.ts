@@ -81,18 +81,20 @@ describe('who may load the private key', () => {
   test('the key file path is read only by these files, and nothing else names its private half', () => {
     const PATHS = /\.(bridgeKey|bridgeKeyNext|bridgeKeyPrev)\b/
     expect(filesMatching(PATHS)).toEqual([
+      'bridge-identity.ts',
       'bridge.ts',
       'cli-main.ts',
       'doctor-checks.ts',
       'join-cli.ts',
       'keys.ts',
       'media.ts',
-    ]) // media.ts only stats the key files, to refuse an upload of a hard link to one; join-cli.ts loads the key to sign the join
+    ]) // bridge-identity.ts reads only the public key id (readKeyPublic), to tell a changed key; media.ts only stats the key files, to refuse an upload of a hard link to one; join-cli.ts loads the key to sign the join
     // the private half's field name: only keys.ts handles it (doctor, status and the hint read `public` and `key_id`)
     expect(filesMatching(/\bpkcs8\b/i)).toEqual(['keys.ts'])
     // and no file but these imports keys.ts at all, whatever it takes from it
     expect(filesMatching(/keys\.ts'/)).toEqual([
       'attest.ts',
+      'bridge-identity.ts', // readKeyPublic only: the key id, to tell a changed key (#1415)
       'bridge.ts',
       'cli-main.ts',
       'cli-ops.ts',

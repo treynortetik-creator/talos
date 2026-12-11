@@ -139,9 +139,10 @@ cp scripts/auto-update-apply.sh "$APP/Contents/Resources/auto-update-apply.sh"
 # broken checkout and the build fails: shipping without them gave an app icon on an orange square where the character belongs.
 # TALOS_COMPANION_SRC points the gate at another folder (scripts/guards-test.sh uses it to prove the gate gates).
 COMPANION_SRC="${TALOS_COMPANION_SRC:-Resources/companion}"
-COMPANION_FILES="companion.json"
+# christmas/ is the same set with the hat on (assets/mascot/3d/tools/atlas.py build --season christmas); the app uses it Dec 1-26.
+COMPANION_FILES="companion.json christmas/companion.json"
 for sheet in talos talos-ext talos-life talos-loops ember mini mini-ember; do
-  for scale in 1x 2x; do COMPANION_FILES="$COMPANION_FILES $sheet-$scale.png"; done
+  for scale in 1x 2x; do COMPANION_FILES="$COMPANION_FILES $sheet-$scale.png christmas/$sheet-$scale.png"; done
 done
 for f in $COMPANION_FILES; do
   if [ ! -s "$COMPANION_SRC/$f" ]; then
@@ -150,7 +151,7 @@ for f in $COMPANION_FILES; do
   fi
 done
 rm -rf "$APP/Contents/Resources/companion"
-mkdir -p "$APP/Contents/Resources/companion"
+mkdir -p "$APP/Contents/Resources/companion/christmas"
 for f in $COMPANION_FILES; do
   cp "$COMPANION_SRC/$f" "$APP/Contents/Resources/companion/$f"
   if ! cmp -s "$COMPANION_SRC/$f" "$APP/Contents/Resources/companion/$f"; then

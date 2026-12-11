@@ -648,10 +648,10 @@ describe('search and freshness', () => {
     }
   })
 
-  async function startSilentWatch(agent: string, switchOn = () => true, passTime = () => 0) {
+  async function startSilentWatch(agent: string, switchOn = () => true, passTime = () => 0, config = memJson(agent)) {
     const home = tempHome()
     cleanup.push(home)
-    writeFileSync(join(home, 'memory.json'), JSON.stringify(memJson(agent)))
+    writeFileSync(join(home, 'memory.json'), JSON.stringify(config))
     const clock = fakeClock()
     const watchFn = (() => ({ on() {}, close() {} })) as unknown as typeof import('node:fs').watch
     const svc = new MemoryBrowser({
@@ -666,21 +666,45 @@ describe('search and freshness', () => {
     return { clock, svc }
   }
 
-  test('folder polling samples the first 2,000 folders across the walk', async () => {
+  test('folder polling shares its 2,000 samples between roots', async () => {
     const agent = tmp('talos-mem-folders-')
     const notes = join(agent, 'notes')
     for (let i = 0; i < 2000; i++) mkdirSync(join(notes, String(i).padStart(4, '0')), { recursive: true })
-    const { clock, svc } = await startSilentWatch(agent)
+    mkdirSync(join(agent, 'later'))
+    const config = memJson(agent)
+    config.roots.push({ id: 'later', label: 'Later', path: 'later', include: ['**/*'], exclude: [] })
+    const { clock, svc } = await startSilentWatch(agent, undefined, undefined, config)
     try {
-      // The root is the first sampled folder, so 1999 is just outside the sample.
-      put(notes, '1999/outside.md')
+      // The first root itself uses one of its 1,000 samples.
+      put(notes, '0999/outside.md')
       clock.advance(3000)
       await svc.idle()
       expect(svc.count()).toBe(0)
-      put(notes, '1998/inside.md')
+      put(agent, 'later/inside.md')
       clock.advance(3000)
       await svc.idle()
       expect(svc.count()).toBe(2)
+    } finally {
+      svc.stop()
+    }
+  })
+
+  test('a recently stamped folder gets one more walk after the timestamp settles', async () => {
+    const agent = makeAgent()
+    const folder = join(agent, 'notes')
+    const second = (fakeClock().now() + WATCH_DEBOUNCE_MS) / 1000
+    put(folder, 'fresh.md', Buffer.from([0]))
+    utimesSync(folder, second, second)
+    const { clock, svc } = await startSilentWatch(agent)
+    try {
+      const before = svc.count()
+      // Make a note newly indexable without changing its parent stamp, just like a same-second addition.
+      writeFileSync(join(folder, 'fresh.md'), 'New note')
+      clock.advance(1000 + WATCH_DEBOUNCE_MS)
+      await svc.idle()
+      expect(svc.count()).toBe(before + 1)
+      clock.advance(1000)
+      expect(clock.pending).toBe(2) // just the two recurring polls
     } finally {
       svc.stop()
     }
@@ -996,6 +1020,14 @@ describe('memory reindex', () => {
       db.close()
     }
   }
+
+  test('says once when the text limit leaves notes out of search', async () => {
+    const x = await start(makeAgent())
+    const { lines, io } = quiet()
+    expect(await cmdMemory(x.bridge.ctx.env, ['reindex'], { ...io, serviceOptions: { maxTextBytes: 1 } })).toBe(0)
+    expect(indexed(x.home)).toBe(1)
+    expect(lines).toEqual(['Indexed 1 note.', 'Some notes were left out of search because the text limit was reached.'])
+  })
 
   test('with the memory browser off in memory.json it refuses plainly and leaves the index alone', async () => {
     const x = await start(makeAgent())

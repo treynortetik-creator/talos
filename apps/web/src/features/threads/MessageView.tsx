@@ -1,6 +1,7 @@
 import type { AttachmentRefT, CardT, InboxItemT, MessageT } from '@talos-app/protocol'
 import { ownValue } from '@talos-app/protocol'
 import { Suspense, useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router'
 import { announceCopy } from '../../lib/announceCopy.ts'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { useConnectionMeta } from '../../lib/connectionMeta.ts'
@@ -9,7 +10,7 @@ import { placeWords, useHost } from '../../lib/hostWords.ts'
 import { getPlatform } from '../../lib/platform.ts'
 import type { SocketClient } from '../../lib/socketClient.ts'
 import { cn } from '../../ui/cn.ts'
-import { IconCheck, IconChecks, IconClock, IconCopy, IconMic } from '../../ui/icons.tsx'
+import { IconArrowUpRight, IconCheck, IconChecks, IconClock, IconCopy, IconMic } from '../../ui/icons.tsx'
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '../../ui/index.ts'
 import { Mascot } from '../../ui/Mascot.tsx'
 import { useComposerStore } from '../composer/composerStore.ts'
@@ -262,7 +263,17 @@ const LIFT_GRACE_MS = 600
  * Copy, Share and Reply for one message, and "Undo to here" on the owner's own (UndoToHere.tsx). The "..." button sits in the row under the message (`MessageMenuButton`), and the
  * same menu opens on a long press or right-click. Only for rows with text. The menu is anchored to the row itself.
  */
-function MessageActions({ m, owner, children }: { m: MessageT; owner: boolean; children: React.ReactNode }) {
+function MessageActions({
+  m,
+  owner,
+  children,
+  onRewind,
+}: {
+  m: MessageT
+  owner: boolean
+  children: React.ReactNode
+  onRewind?: (() => void) | undefined
+}) {
   const [open, setOpen] = useState(false)
   const [copied, setCopied] = useState<'ok' | 'fail' | null>(null)
   const press = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -416,6 +427,18 @@ function MessageActions({ m, owner, children }: { m: MessageT; owner: boolean; c
         >
           Reply
         </button>
+        {onRewind && (
+          <button
+            type="button"
+            className="flex min-h-11 items-center rounded-button px-3 text-left hover:bg-surface-2"
+            onClick={() => {
+              setOpen(false)
+              onRewind()
+            }}
+          >
+            Rewind chat
+          </button>
+        )}
         {owner && <UndoToHere m={m} onCard={() => setOpen(false)} />}
       </PopoverContent>
     </Popover>
@@ -456,6 +479,8 @@ function QuotedParent({ m }: { m: MessageT }) {
 }
 
 function Body({ m, onOpenImage }: { m: MessageT; onOpenImage: (a: AttachmentRefT) => void }) {
+  const attachments = m.attachments ?? []
+  const pictures = m.author === 'agent' && attachments.length > 1 && attachments.every((a) => a.kind === 'image')
   return (
     <>
       {m.text ? (
@@ -465,10 +490,12 @@ function Body({ m, onOpenImage }: { m: MessageT; onOpenImage: (a: AttachmentRefT
           <p className="m-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{m.text}</p>
         )
       ) : null}
-      {(m.attachments ?? []).length > 0 && (
-        <div className={cn('flex flex-col gap-2', m.text && 'mt-2')}>
-          {(m.attachments ?? []).map((a) => (
-            <AttachmentView key={a.media_id} att={a} message={m} onOpenImage={onOpenImage} />
+      {attachments.length > 0 && (
+        <div className={cn('flex gap-2', pictures ? 'flex-wrap items-start' : 'flex-col', m.text && 'mt-2')}>
+          {attachments.map((a) => (
+            <div key={a.media_id} className={pictures ? 'flex w-28 max-w-full flex-col' : 'contents'}>
+              <AttachmentView att={a} message={m} onOpenImage={onOpenImage} />
+            </div>
           ))}
         </div>
       )}
@@ -492,6 +519,7 @@ export function MessageView({
   onOpenImage,
   onOpenItem,
   choicesOpen,
+  onRewind,
 }: {
   message: MessageT
   cards: CardT[]
@@ -500,6 +528,7 @@ export function MessageView({
   onOpenItem: (i: InboxItemT) => void
   /** The agent's answer buttons show under this message (it is the newest one and the owner has not answered). */
   choicesOpen?: boolean
+  onRewind?: (() => void) | undefined
 }) {
   const agent = useAgentName()
   const threadName = useTalos((s) => s.threads.find((t) => t.id === m.thread_id)?.name ?? m.thread_id)
@@ -568,17 +597,47 @@ export function MessageView({
       </div>
     )
   }
+  if (m.author === 'system' && m.handoff?.other_thread_id) {
+    return (
+      <Link
+        to={`/t/${encodeURIComponent(m.handoff.other_thread_id)}`}
+        className="flex min-h-11 min-w-0 items-center gap-2 rounded-button px-4 text-sm text-text-2 hover:bg-surface"
+        data-testid="msg-handoff"
+        data-msg-id={m.id}
+        title={m.text}
+      >
+        <span className="truncate font-semibold text-text underline underline-offset-2">{m.handoff.label}</span>
+        <span className="min-w-0 flex-1 truncate">{m.text}</span>
+        <IconArrowUpRight className="size-4 shrink-0" aria-hidden="true" />
+      </Link>
+    )
+  }
   if (m.author === 'system' && m.handoff) {
     // The label is data the bridge set, drawn apart from the body, so the body cannot pass itself off as a label or as a
     // bridge notice (and a body that mentions a security check does not get the worried mascot).
-    return (
-      <div role="status" className="px-4 py-2 text-sm text-text-2" data-testid="msg-handoff" data-msg-id={m.id}>
+    const { label, type } = m.handoff
+    const route = label.endsWith(`: ${type}`) ? label.slice(0, -(type.length + 2)) : label
+    const [sender, recipient] = route.split(' → ')
+    const note = (
+      <>
         <p className="m-0 font-mono text-xs font-semibold" data-testid="handoff-label">
-          {m.handoff.label}
+          {label}
         </p>
         <blockquote className="m-0 mt-1 border-l-2 border-line pl-3 whitespace-pre-wrap" data-testid="handoff-body">
           {m.text}
         </blockquote>
+      </>
+    )
+    return sender && recipient ? (
+      <details className="px-4 py-1 text-sm text-text-2" data-testid="msg-handoff" data-msg-id={m.id}>
+        <summary className="cursor-pointer py-2">
+          {sender} handed a note to {recipient}
+        </summary>
+        {note}
+      </details>
+    ) : (
+      <div role="status" className="px-4 py-2 text-sm text-text-2" data-testid="msg-handoff" data-msg-id={m.id}>
+        {note}
       </div>
     )
   }
@@ -664,7 +723,7 @@ export function MessageView({
     >
       <div className={cn('min-w-0', owner ? 'max-w-[85%] md:max-w-[75%]' : 'w-full')}>
         {actionable ? (
-          <MessageActions m={m} owner={owner}>
+          <MessageActions m={m} owner={owner} onRewind={onRewind}>
             {bubble}
           </MessageActions>
         ) : (

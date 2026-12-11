@@ -104,9 +104,14 @@ function swapIndex(live: Database, from: string) {
 }
 
 /** A new entry changes its parent directory, even when the recursive watch drops its event. */
-function directoryStamp(dir: string) {
+function directoryStamp(dir: string, sampledAt?: number) {
   try {
-    const { ino, mtimeNs, ctimeNs } = lstatSync(dir, { bigint: true })
+    const { ino, mtimeNs, mtimeMs, ctimeNs } = lstatSync(dir, { bigint: true })
+    // A second entry can share this stamp on a disk that rounds times to seconds. Check again after the walk.
+    if (sampledAt !== undefined) {
+      const age = sampledAt - Number(mtimeMs)
+      if (age >= 0 && age < 1000) return 'recent'
+    }
     return `${ino}:${mtimeNs}:${ctimeNs}`
   } catch {
     return null
@@ -130,6 +135,7 @@ export class MemoryBrowser implements MemoryService {
   private running: Promise<void> | null = null
   private again = false
   private stopped = false
+  private skippedByTextLimit = 0
   private indexing = false
   /** Why the last indexing run did not finish, or null when it did. */
   private indexError: string | null = null
@@ -291,14 +297,16 @@ export class MemoryBrowser implements MemoryService {
     if (!this.scope) return
     const next = new Map<string, Map<string, Info>>()
     this.directoryStamps.clear()
-    const sample =
-      this.o.watch === false
-        ? undefined
-        : (dir: string) => {
-            if (this.directoryStamps.size < WATCH_STAT_FOLDERS) this.directoryStamps.set(dir, directoryStamp(dir))
-          }
+    const perRoot = Math.floor(WATCH_STAT_FOLDERS / this.scope.roots.length)
     let total = 0
     for (const root of this.scope.roots) {
+      let sampled = 0
+      const sample =
+        this.o.watch === false
+          ? undefined
+          : (dir: string) => {
+              if (sampled++ < perRoot) this.directoryStamps.set(dir, directoryStamp(dir, this.o.clock.now()))
+            }
       const w = this.scope.walk(root, Math.max(0, MAX_FILES - total), sample)
       total += w.files.length
       if (w.truncated) this.truncatedRoots.add(root.id)
@@ -352,6 +360,7 @@ export class MemoryBrowser implements MemoryService {
     const db = this.db
     const scope = this.scope
     if (!db || !scope || this.stopped) return
+    this.skippedByTextLimit = 0
     this.indexing = true
     let open = false
     const write = (fn: () => void) => {
@@ -432,6 +441,7 @@ export class MemoryBrowser implements MemoryService {
               await afterDelete()
               if (this.stopped) return
             }
+            this.skippedByTextLimit++
             if (!warnedAboutCap) {
               this.o.log.warn('memory index text cap reached; skipping new text', { root: rootId })
               warnedAboutCap = true
@@ -490,7 +500,7 @@ export class MemoryBrowser implements MemoryService {
    * one transaction, so a search from the running bridge sees the old index until the new one is complete, never an
    * empty one.
    */
-  async reindex(): Promise<number> {
+  async reindex() {
     const live = this.db
     if (live) {
       const scratch = `${this.o.indexPath ?? memoryIndexPath(this.o.home)}.new`
@@ -521,7 +531,7 @@ export class MemoryBrowser implements MemoryService {
     this.walkNow()
     this.kick()
     await this.idle()
-    return this.count()
+    return { indexed: this.count() - this.skippedByTextLimit, skipped: this.skippedByTextLimit }
   }
   count(): number {
     let n = 0

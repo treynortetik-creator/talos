@@ -280,6 +280,7 @@ export const HOME_READ_ONLY = [
   'apps/catalog.json',
   'config.json',
   'owner-folders.json',
+  ...['nyx-agents.json', 'nyx-agents-seen.json'], // the Nyx approvals: readable, never written by a command
   // which relay service is redeployed, the auto-update switch and the one attempt being followed (no secret in either)
   'relay-connect.json',
   'relay-auto.json',
@@ -294,6 +295,8 @@ export const HOME_READ_ONLY = [
   // the bridge reads them; a command may too, and writes neither
   'worker-events.jsonl',
   'worker-events.jsonl.1',
+  // the supervisor's lock: the hub takes its pid as Main's asker (hub/server.ts proveSdkMain), so a session must not plant one
+  'supervisor.lock',
   // the Mac app's facts for the SDK host: the bridge reads them, a command may too, and writes none (a shell guard reads this list)
   'sdk-host',
   'sdk-host-requests',
@@ -331,6 +334,7 @@ export const HOME_WRITE_DENIED = [
   'agent-request.json',
   'permission-mode-request.json',
   'main-restart-check.json',
+  ...['nyx-agents.json', 'nyx-agents-seen.json'], // the Nyx approvals and what each session showed: an agent that could write them would approve itself
   'last-good',
   'config-history',
   'relay-connect.json',
@@ -351,6 +355,7 @@ export const HOME_WRITE_DENIED = [
   // the supervisor's worker events (worker-lifecycle/event-log.ts) and their one older file: the bridge acts on each line
   'worker-events.jsonl',
   'worker-events.jsonl.1',
+  'supervisor.lock', // its pid is taken as Main's asker (hub/server.ts proveSdkMain): a session must not plant one
   // the Mac app's facts for the SDK host (login env, sandbox blocks, seal flag, why): the app writes them, so a session must not forge the seal
   'sdk-host',
   // the folder the bridge drops its requests for a folder's sandbox in (the bridge writes it, outside these guards; a session must not plant one)

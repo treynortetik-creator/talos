@@ -9,6 +9,7 @@
 # under it. The list is for code, never for test files (*.test.ts, *.test.tsx, *.spec.ts, Swift Tests/): the fast gate skips it for
 # those (a change to only tests is fast), though the protected paths still apply to them.
 # One extended regex per line, matched against the whole repository path, case-blind; lines starting with # are comments.
+# A line starting with ! is an exception: a path it matches is not kept out by any other line.
 #
 # the shared contract every part imports
 ^packages/protocol/
@@ -27,3 +28,5 @@ guard
 ^apps/web/src/lib/deviceKey\.ts$
 # every lock file, whatever the tool
 (^|/)(bun\.lockb?|package-lock\.json|yarn\.lock|Podfile\.lock)$
+# except Nyx's two npm locks (apps/nyx and apps/nyx/web): the nyx CI job installs them frozen and tests them. Nyx-owned: runs in the nyx CI job
+!^apps/nyx/(web/)?package-lock\.json$

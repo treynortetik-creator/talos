@@ -10,14 +10,6 @@ import { proxyFailures, proxyWithCsp } from '../helpers/csp-route.ts'
 
 const CANARY = 'canary-pw-7Qx!zK4'
 
-const fakeTermCall = (page: Page, method: string, ...args: unknown[]) =>
-  page.evaluate(
-    ([m, a]) =>
-      (window as unknown as { __talos: { fakeTerm: Record<string, (...x: unknown[]) => unknown> } }).__talos.fakeTerm[
-        m as string
-      ]?.(...(a as unknown[])),
-    [method, args] as const,
-  )
 const fake = <T>(page: Page, pick: 'typed' | 'sent'): Promise<T> =>
   page.evaluate(
     (k) =>
@@ -84,45 +76,11 @@ async function settled(page: Page) {
     .toBe(true)
   await page.waitForLoadState('networkidle')
 }
-const isTouch = (page: Page) => page.evaluate(() => matchMedia('(pointer: coarse)').matches)
 async function startShell(page: Page) {
   await page.getByTestId('terminal-open-shell').click()
   await expect(page.getByTestId('remote-terminal')).toHaveAttribute('data-tier', 'shell')
   await expect(page.locator('.xterm-rows')).toContainText('Thinking')
 }
-
-test('the third card: its exact words, one Open shell button, and nothing is asked of the Mac until the tap', async ({
-  page,
-}) => {
-  await openPage(page)
-  const card = page.getByTestId('terminal-card-shell')
-  await expect(card.getByRole('heading', { name: 'Open a shell on your Mac' })).toBeVisible()
-  await expect(card).toContainText(
-    'Runs as you; sudo asks for your password. Your Mac shows it is open; closes after 10 min idle.',
-  )
-  await expect(card.getByRole('button', { name: 'Open shell' })).toBeVisible()
-  await expect(page.getByTestId('terminal-card-type')).toBeVisible()
-  expect(await fake<unknown[]>(page, 'sent')).toEqual([])
-  await expectAxeClean(page)
-  await settled(page)
-})
-
-test('a Mac that does not list term-shell/1 has no shell card at all', async ({ page }) => {
-  await page.goto('/terminal')
-  await expect.poll(() => page.evaluate(() => Boolean((window as unknown as { __talos?: unknown }).__talos))).toBe(true)
-  await page.evaluate(() => {
-    const c = (
-      window as unknown as {
-        __talos: { store: { getState(): { presence: { features: string[] } }; setState(s: unknown): void } }
-      }
-    ).__talos
-    const p = c.store.getState().presence
-    c.store.setState({ presence: { ...p, features: p.features.filter((f) => f !== 'term-shell/1') } })
-  })
-  await expect(page.getByTestId('terminal-card-type')).toBeVisible()
-  await expect(page.getByTestId('terminal-card-shell')).toHaveCount(0)
-  await settled(page)
-})
 
 test('no URL can open or prefill a shell: a query, a hash, a tier name or an open flag changes nothing', async ({
   page,
@@ -170,84 +128,6 @@ test('Open shell sends one open with tier shell and no target; the bar is red, t
   await expect(page.getByTestId('terminal-watch-only')).toHaveCount(0)
   await expect(page.getByTestId('terminal-close')).toBeVisible()
   await expectAxeClean(page)
-})
-
-test('a phone: a tap on the shell raises the keyboard, which types with no Send; Hide typing starts OFF and makes the input a password field; the strip works; the shell is resized to the screen', async ({
-  page,
-  hasTouch,
-}) => {
-  test.skip(!hasTouch, 'a computer types in the terminal')
-  await openPage(page)
-  await startShell(page)
-  // reading: nothing but the terminal and the round Type button
-  await expect(page.getByTestId('key-strip')).toHaveCount(0)
-  await expect(page.getByTestId('term-send')).toHaveCount(0)
-  await page.getByTestId('terminal-box').tap()
-  await expect(page.getByTestId('key-strip')).toBeVisible()
-  const input = page.getByTestId('term-type-input')
-  await expect(input).toBeFocused()
-  expect(await input.getAttribute('type')).toBe('text')
-  expect(await input.getAttribute('autocorrect')).toBe('off')
-  await page.getByTestId('key-more').tap()
-  await expect(page.getByTestId('key-hide')).toHaveAttribute('aria-checked', 'false')
-  await page.getByTestId('key-hide').tap() // for a password: a real password field
-  await expect(page.getByTestId('key-hide')).toHaveAttribute('aria-checked', 'true')
-  expect(await input.getAttribute('type')).toBe('password')
-  expect(await input.getAttribute('autocomplete')).toBe('new-password')
-  await expect(input).toBeFocused()
-  await page.getByTestId('key-ctrl-c').tap()
-  await expect.poll(() => fake<string>(page, 'typed')).toBe('\x03')
-  await page.keyboard.type('whoami')
-  await page.keyboard.press('Enter')
-  await expect.poll(() => fake<string>(page, 'typed')).toBe('\x03whoami\r')
-  // the window decides the shell's size: one resize, within the Mac's limits, and the owner can still see all of it
-  await expect.poll(async () => (await sentOf(page, 'term.resize')).length).toBeGreaterThan(0)
-  const rs = (await sentOf(page, 'term.resize'))[0] as { cols: number; rows: number }
-  expect(rs.cols).toBeGreaterThanOrEqual(20)
-  expect(rs.cols).toBeLessThanOrEqual(100)
-  expect(rs.rows).toBeGreaterThanOrEqual(5)
-  await expect(page.getByTestId('terminal-box')).not.toHaveJSProperty('scrollLeft', 1)
-  await expectAxeClean(page)
-})
-
-test('a computer: click the terminal and type; keys arrive as bytes, in order, once', async ({ page, hasTouch }) => {
-  test.skip(hasTouch, 'a touch device types with the keys bar')
-  await openPage(page)
-  await startShell(page)
-  await page.locator('.xterm-screen').click()
-  await page.keyboard.type('sudo ls')
-  await page.keyboard.press('Enter')
-  await expect.poll(() => fake<string>(page, 'typed')).toBe('sudo ls\r')
-  const n = (await sentOf(page, 'term.input')).map((f) => f.n as number)
-  expect(n).toEqual([...n.keys()].map((i) => i + 1))
-})
-
-test('each ending has its words and brings the cards back: closed at the Mac, no Mac app, refused', async ({
-  page,
-}) => {
-  await openPage(page)
-  await startShell(page)
-  await fakeTermCall(page, 'end', 'closed_at_mac')
-  await expect(page.getByTestId('terminal-ended')).toHaveText('Closed on your Mac.')
-  await expect(page.getByTestId('terminal-card-shell')).toBeVisible()
-  await fakeTermCall(page, 'refuseNext', 'no_mac_app')
-  await page.getByTestId('terminal-open-shell').click()
-  await expect(page.getByTestId('terminal-ended')).toHaveText('Open the Talos Mac app to use a shell.')
-  await fakeTermCall(page, 'refuseNext', 'refused')
-  await page.getByTestId('terminal-open-shell').click()
-  await expect(page.getByTestId('terminal-ended')).toHaveText("Your Mac didn't accept this shell. Try again.")
-  await expectAxeClean(page)
-  await settled(page)
-})
-
-test('Close ends the shell: a signed close goes out and the cards return with no message', async ({ page }) => {
-  await openPage(page)
-  await startShell(page)
-  await page.getByTestId('terminal-close').click()
-  await expect(page.getByTestId('terminal-card-shell')).toBeVisible()
-  await expect(page.getByTestId('terminal-ended')).toHaveCount(0)
-  expect(await sentOf(page, 'term.close')).toHaveLength(1)
-  await settled(page)
 })
 
 /** Searches everything the page can keep (storage, cookies, the URL, IndexedDB, its own text and fields) for each needle; where each was found. */

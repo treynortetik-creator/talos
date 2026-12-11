@@ -3,7 +3,7 @@
 import type { HealthStatusT } from '@talos-app/protocol'
 import { useState } from 'react'
 import type { ConnectionState } from '../../lib/client.ts'
-import { hostWords, useHost } from '../../lib/hostWords.ts'
+import { hostSteps, hostWords, useHost } from '../../lib/hostWords.ts'
 import { Button } from '../../ui/index.ts'
 import { diagnosticsText } from './diagnostics.ts'
 import { gatherDiagnostics } from './gather.ts'
@@ -43,6 +43,7 @@ export function ConnectionDiagnosis({
             : 'Failed',
     ],
   ]
+  const keyDetail = hops.some(([, result]) => result === 'Key refused') ? hostSteps(host).keyDetail : null
   const facts = gatherDiagnostics({
     rows: status
       ? healthRows(status, { scheduler: undefined, host }).filter((r) => r.id === 'bridge' || r.id === 'relay')
@@ -54,7 +55,12 @@ export function ConnectionDiagnosis({
   async function copyFacts() {
     try {
       await navigator.clipboard.writeText(
-        [hops.map(([label, result]) => `${label}: ${result}`).join('\n'), step, diagnosticsText(facts)].join('\n\n'),
+        [
+          hops.map(([label, result]) => `${label}: ${result}`).join('\n'),
+          step,
+          ...(keyDetail ? [keyDetail] : []),
+          diagnosticsText(facts),
+        ].join('\n\n'),
       )
       setCopy('Diagnostics copied.')
     } catch {
@@ -80,6 +86,12 @@ export function ConnectionDiagnosis({
       <div>
         <h2 className="m-0 text-sm font-semibold">What to try</h2>
         <p className="m-0 text-text-2">{step}</p>
+        {keyDetail && (
+          <details>
+            <summary>Send this to whoever runs your server</summary>
+            <p>{keyDetail}</p>
+          </details>
+        )}
       </div>
       <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 font-mono text-xs">
         <dt>App</dt>

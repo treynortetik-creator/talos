@@ -119,6 +119,8 @@ describe('Main’s settings', () => {
     }
     expect(o.permissions.allow).toEqual(['Bash(git status)', 'Bash(npm test:*)'])
     expect(o.permissions.deny).toContain('Bash(rm:*)') // the deny rules stay: in Claude Code a deny beats an allow
+    // and the rules end with Nyx's tools, which no agent has until the owner adds them
+    expect(o.permissions.deny.at(-1)).toBe('mcp__talos-nyx__*')
   })
 
   test('a single-`/` file rule (the project, as the session read it) stays out of the settings file, where it would mean that file’s folder; on the command line it goes in', () => {

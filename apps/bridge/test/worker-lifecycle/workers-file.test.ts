@@ -97,6 +97,14 @@ describe('the capability flag for `control` (BSUP-5)', () => {
   })
 })
 
+describe('the capability flag for Nyx on agents', () => {
+  it('the Linux supervisor says it adds Nyx to the agents it launches; a file without the flag reads as false', () => {
+    expect(buildWorkersFile({ pid: 1, nowMs: NOW, mainPanePid: 0, threads: {} }).supervisor.nyx_agents).toBe(true)
+    const old = { v: 1, supervisor: { pid: 1, heartbeat_at: '2026-11-10T12:00:00.000Z' }, threads: {} }
+    expect(parseWorkersFile(JSON.stringify(old))?.supervisor.nyx_agents).toBe(false)
+  })
+})
+
 describe('the owner’s switch for thread sessions', () => {
   afterEach(() => setWorkersOn(() => true))
   const build = () => buildWorkersFile({ pid: 1, nowMs: NOW, mainPanePid: 0, threads: {} }).supervisor

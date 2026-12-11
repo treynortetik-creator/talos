@@ -20,6 +20,7 @@ const tracked = () =>
   spawnSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
     .stdout.split('\0')
     .filter(Boolean)
+    .filter((f) => !f.startsWith('apps/nyx/')) // Nyx-owned: runs in the nyx CI job (its own npm project and CI rules)
 
 const isComment = (l: string) => /^\s*(#|\/\/|\*|\/\*)/.test(l)
 const isConfig = (f: string) => /(^|\/)(vitest|vite|playwright)[^/]*\.[cm]?[jt]s$|\.config\.[cm]?[jt]s$/.test(f)

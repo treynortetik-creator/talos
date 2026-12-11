@@ -45,6 +45,9 @@ EMBER = [(0xFF, 0xB1, 0x5C), (0xEE, 0x90, 0x36), (0xF7, 0xA2, 0x3C), (0xE5, 0x84
          (0xFF, 0xD3, 0x6B), (0xFF, 0xF0, 0xB8), (0xE2, 0x5A, 0x3C), (0xEB, 0xAA, 0x45), (0x8A, 0x54, 0x18),
          (0xFF, 0xFF, 0x8A), (0xFF, 0xFF, 0xE0)]      # hot ember: the same glow driven 2x brighter, which is what the ember layer is (it must step visibly)
 PALETTE = [BLACK, CREAM] + EMBER
+# The Christmas set (`atlas.py build --season christmas`, folder christmas/) adds the hat: its felt red (talos_build `holiday_red`).
+HAT_RED = (0xAA, 0x34, 0x2B)
+DRAWN_MIN = {'plain': 0.5, 'christmas': 0.45}  # the mini bust's share of opaque pixels; the hat is smaller than the crest it hides
 PALETTE_TOL = 26.0            # RGB distance to the nearest mix of two palette colours
 AIRBORNE = {'jumping': {1, 2}}   # the hop: frames in the air have the sole above the anchor (column 3 has landed)
 MS_MIN, MS_MAX = 80, 4000
@@ -88,17 +91,18 @@ def segment_dist(px, a, b):
     return np.linalg.norm(px - (a + t[:, None] * ab), axis=1)
 
 
-def palette_worst(rgb):
+def palette_worst(rgb, palette=None):
     """worst distance of any pixel to the nearest straight mix of two palette colours (black, cream, ember family)"""
     px = rgb.reshape(-1, 3).astype(np.float32)
     if len(px) == 0:
         return 0.0
     px = np.unique(px, axis=0)
     best = np.full(len(px), 1e9, np.float32)
-    n = len(PALETTE)
+    pal = [np.asarray(c, np.float32) for c in (palette or PALETTE)]
+    n = len(pal)
     for i in range(n):
         for j in range(i, n):
-            best = np.minimum(best, segment_dist(px, PALETTE[i], PALETTE[j]))
+            best = np.minimum(best, segment_dist(px, pal[i], pal[j]))
     return float(best.max())
 
 
@@ -131,6 +135,14 @@ def ember_stats(body, em, tol):
     # the body shows through where the layer is partly clear; compare only where the layer is solid
     delta = float(np.abs(full - body[..., :3].astype(np.float32))[mask].mean())
     return inside, delta, n
+
+
+def season_of(root):
+    return 'christmas' if os.path.basename(os.path.normpath(root)) == 'christmas' else 'plain'
+
+
+def season_palette(root):
+    return PALETTE + [HAT_RED] if season_of(root) == 'christmas' else PALETTE
 
 
 def run(root, quiet=False, skip=()):
@@ -215,7 +227,7 @@ def run(root, quiet=False, skip=()):
             if a is None:
                 continue
             op = a[..., 3] >= 250
-            worst = palette_worst(a[..., :3][op])
+            worst = palette_worst(a[..., :3][op], season_palette(root))
             r.check(worst <= PALETTE_TOL, 'palette %s %s' % (name, SCALE_KEY[sc]), 'worst %.1f' % worst)
     # hop, walk, hold, hammer: behaviours the spec states that no per-cell check sees
     ca, ch_ = cellsz[2]
@@ -349,7 +361,7 @@ def run(root, quiet=False, skip=()):
         s = mi['cell'][SCALE_KEY[sc]][0]
         for k in range(4):
             c = cell(a, k, 0, s, s)
-            r.check((c[..., 3] > 0).sum() > s * s * 0.5, 'mini %s state %d is drawn' % (SCALE_KEY[sc], k))
+            r.check((c[..., 3] > 0).sum() > s * s * DRAWN_MIN[season_of(root)], 'mini %s state %d is drawn' % (SCALE_KEY[sc], k))
             r.check(c[0, 0, 3] == 0, 'mini %s state %d corner is clear' % (SCALE_KEY[sc], k))
     return r
 

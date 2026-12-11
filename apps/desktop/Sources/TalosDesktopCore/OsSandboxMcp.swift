@@ -485,7 +485,7 @@ public enum OsSandboxMcp {
       talosEntryProblem: talosCheck(agentDir: folder, folder: folder, talosHome: i.context.talosHome, trusted: i.trusted))
     guard let plan = WorkerMcp.plan(
       allow: nil, lock: lock, agentDir: folder, cwd: folder, home: configHome, claudeDir: i.claudeDir, talosHome: i.context.talosHome, threadId: "main",
-      configDirSet: WorkerMcp.configDirSet(env: i.context.env))
+      configDirSet: WorkerMcp.configDirSet(env: i.context.env), nyx: .init(trusted: i.trusted))
     else { return .refused("the extra lock cannot plan its MCP file") }
     if let fatal = plan.fatal { return .refused(fatal) }
     return .plan(SessionPlan(configPath: plan.configPath, configJSON: plan.configJSON, allowed: plan.allowed, leftOut: plan.leftOut))
@@ -554,7 +554,7 @@ public enum OsSandboxMcp {
       talosEntryProblem: talosCheck(agentDir: i.agentDir, folder: folder, talosHome: i.context.talosHome, trusted: i.trusted))
     guard let plan = WorkerMcp.plan(
       allow: i.allow, lock: lock, agentDir: i.agentDir, cwd: folder, home: configHome, claudeDir: i.claudeDir, talosHome: i.context.talosHome,
-      threadId: i.threadId)
+      threadId: i.threadId, nyx: .init(trusted: i.trusted))
     else { return .refused("the MCP list needs a talos-app server in the agent folder's .mcp.json") }
     if let fatal = plan.fatal { return .refused(fatal) }
     return .plan(plan)

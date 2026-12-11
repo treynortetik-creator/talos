@@ -115,6 +115,7 @@ const EMPTY_READ: Record<FakeReadType, (f: Record<string, unknown>) => Record<st
   'files.sent': () => ({ files: [], next_cursor: null, days: 90 }),
   'memory.folders': () => ({ folders: [], chosen: [], enabled: false }),
   'memory.roots_set': () => ({ folders: [], chosen: [], enabled: false, saved: true }),
+  'nyx.read': () => ({ state: 'signed_out' }),
   'memory.graph': () => ({ roots: [], nodes: [], edges: [], total_nodes: 0, truncated: false }),
   'readiness.request': () => ({
     report: {

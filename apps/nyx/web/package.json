@@ -1,0 +1,38 @@
+{
+  "name": "nyx-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=26.13.0"
+  },
+  "imports": {
+    "#lib/*": "./src/lib/*"
+  },
+  "scripts": {
+    "dev": "vite dev",
+    "build": "svelte-kit sync && vite build -c vite.graph.config.ts && vite build",
+    "start": "node server.js",
+    "mock": "node test/mock/core.ts",
+    "typecheck": "NYX_PUBLIC_URL=http://localhost svelte-kit sync && NYX_PUBLIC_URL=http://localhost svelte-check --fail-on-warnings",
+    "test": "vitest run",
+    "test:e2e": "NYX_TEST_HOOKS=1 NYX_PUBLIC_URL=http://localhost:44942 npm run build && playwright test",
+    "test:real": "NYX_PUBLIC_URL=\"${NYX_BASE_URL:?NYX_BASE_URL is required}\" npm run build && playwright test --config playwright.real.config.ts"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.0",
+    "@playwright/test": "1.64.1",
+    "@sveltejs/adapter-node": "6.0.1",
+    "@sveltejs/kit": "3.1.1",
+    "@sveltejs/vite-plugin-svelte": "7.3.1",
+    "@types/node": "26.6.6",
+    "3d-force-graph": "1.80.0",
+    "playwright-core": "1.64.1",
+    "svelte": "5.57.3",
+    "svelte-check": "4.7.8",
+    "three": "0.184.0",
+    "typescript": "6.0.3",
+    "vite": "8.3.6",
+    "vitest": "4.1.12"
+  }
+}

@@ -1,12 +1,13 @@
 // The rest of the CLI's agent rules for a request on hub.sock (R0754, round 3). The hub cannot tell the owner's terminal from an
-// agent that skips the command, so the rules hold for every request, owner included (decided by Pantheon): the settings lock for a
+// agent that skips the command, so the rules hold for every request, owner included (decided by Pantheon), except that a request that says it
+// came from a real terminal skips the outside-text rule, as the CLI does: the settings lock for a
 // device removal, the outside-text rule and the "device his latest message came from" rule, in the CLI's own words. They are the
 // same functions `agent-cli.ts` runs, fed from the bridge's own records.
 
 import { revokeRefusal, sessionThreads } from '../agent-cli.ts'
-import { outsideRefusalForCli } from '../agent-quiet.ts'
+import { outsideVerdictForCli } from '../agent-quiet.ts'
 import { LAST_DEVICE } from '../cli-ops.ts'
-import type { BridgeContext } from '../context.ts'
+import { type BridgeContext, postSystemNotice } from '../context.ts'
 import { SETTINGS_LOCKED } from '../trust.ts'
 
 /** The CLI command each gated operation is. Delete and list are not gated by the outside-text rule, as in the CLI. */
@@ -21,18 +22,51 @@ export function cliParityRefusal(
   ctx: BridgeContext,
   op: string,
   args: Record<string, unknown>,
+  o: {
+    /** Told the notice when the outside-text rule lets the op through with a warning (the owner spoke a moment ago). */
+    warn?: (line: string) => void
+    /** The line said it came from a real terminal. */
+    terminal?: boolean
+  } = {},
 ): { code: string; message: string } | undefined {
   // peers are locked by the operation table; removing a device is locked here, with the settings line the CLI prints
   if (op === 'devices_revoke' && ctx.config.config.settings_lock === true)
     return { code: 'settings_locked', message: SETTINGS_LOCKED }
   const name = GATED[op]
   if (!name) return undefined
-  const outside = outsideRefusalForCli(ctx.store, ctx.clock.now(), sessionThreads(ctx.paths.home, ctx.config.config))
-  if (outside) return { code: 'outside_text', message: `talos-app ${name}: ${outside}` }
+  if (o.terminal) {
+    // as in agent-cli.ts: a terminal is the owner's own and skips the outside-text check (a tty can be faked, which is accepted there too); logged so it is visible
+    ctx.log.info('agent cli', { session: 'hub', command: name, outcome: 'terminal' })
+    // the flag is the caller's word: when it overrode a refusal or warning, the owner is told, so a faked one is never silent
+    const outside = outsideVerdictForCli(ctx.store, ctx.clock.now(), sessionThreads(ctx.paths.home, ctx.config.config))
+    if (outside.refusal || outside.warning) {
+      const who = typeof args.name === 'string' ? ` for "${args.name}"` : ''
+      void postSystemNotice(
+        ctx,
+        `"${name}"${who} ran from a terminal while outside text${outside.overridden ? ` in thread ${outside.overridden}` : ''} had come in since you last spoke. If that was not you at your own terminal, check what it did.`,
+      ).catch((e) => ctx.log.warn('outside-text notice not posted', { error: (e as Error).message }))
+    }
+  } else {
+    // the hub can't tell who calls, so every thread with a session is checked
+    const outside = outsideVerdictForCli(ctx.store, ctx.clock.now(), sessionThreads(ctx.paths.home, ctx.config.config))
+    if (outside.refusal) return { code: 'outside_text', message: `talos-app ${name}: ${outside.refusal}` }
+    if (outside.warning) {
+      o.warn?.(`talos-app ${name}: ${outside.warning}`)
+      // the same audit outcome the CLI writes for a warned agent run (agent-cli.ts agentCliRefusal)
+      ctx.log.info('agent cli', { session: 'hub', command: name, outcome: 'warned' })
+      // the owner is told too, in the bridge's usual notice line (the warning above reaches only the agent)
+      const who = typeof args.name === 'string' ? ` for "${args.name}"` : ''
+      void postSystemNotice(
+        ctx,
+        `An agent ran "${name}"${who} while outside text in thread ${outside.overridden ?? 'unknown'} had come in since you last spoke there. It went ahead because you spoke a moment ago. If that was not you, check what it did.`,
+      ).catch((e) => ctx.log.warn('outside-text notice not posted', { error: (e as Error).message }))
+    }
+  }
   if (op !== 'devices_revoke') return undefined
   // the command has marked the device revoked here before it asks, so it is judged as if it were not
   const why = revokeRefusal(ctx.paths.devicesJson, typeof args.id === 'string' ? args.id : undefined, ctx.store, {
     marked: true,
+    hub: true,
   })
   return why ? { code: why === LAST_DEVICE ? 'last_device' : 'revoke_refused', message: why } : undefined
 }

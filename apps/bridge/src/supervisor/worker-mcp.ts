@@ -16,6 +16,7 @@
 //   plugin   `plugin:<plugin>:<server>`, from an installed plugin that is switched on in the owner's settings.json
 // Precedence in Claude Code 2.1.337 (checked against the real CLI): local over project over user. A project server of the same name as a
 // user one wins, once approved (headless: approved unless rejected), so approval is judged by the project definition's name.
+
 import {
   accessSync,
   chmodSync,
@@ -42,6 +43,7 @@ import {
 import { claudeConfigFile } from '../claude-dir.ts'
 import { inWritable } from '../guards/os-sandbox-folder.ts'
 import { canonicalJson, type HardenCtx, hardenMcpEntry } from '../guards/os-sandbox-mcp-harden.ts'
+import { NYX_DENY, NYX_SERVER, nyxEntry } from '../nyx-agents/entry.ts'
 import { gitRoots } from '../worker/project-settings.ts'
 import { pluginDeclaresServers, pluginServerDefs, pluginSource } from './plugin-hooks.ts'
 import { isChannelPluginKey } from './worker-plugins.ts'
@@ -636,6 +638,13 @@ export function planWorkerMcp(o: {
     servers.set(name, def)
     allowed.push(name)
   }
+  // Talos's own Nyx entry, for an agent the owner approved: it never comes from the owner's catalog, and so no list or proposal can add it
+  const nyx = nyxEntry({
+    talosHome: o.talosHome,
+    agent: o.threadId,
+    ...(lock ? { lock: { launcher: lock.ctx.launcher, cwd: lock.ctx.mcpCwd }, writable: lock.ctx.writable } : {}),
+  })
+  if (nyx) servers.set(NYX_SERVER, nyx)
   // the servers that exist for Main or for this folder, less the ones the list opens
   const everything = o.allow === 'all'
   const known = new Set([...cat.keys(), ...mcpEntries(o.agentDir, o.home, o.claudeDir, o.ownPlugins).keys()])
@@ -695,7 +704,7 @@ export function planWorkerMcp(o: {
     allowed,
     missing,
     refused,
-    denyRules: [...new Set(rules)],
+    denyRules: [...new Set([...rules, ...(nyx ? [] : [NYX_DENY])])],
     ownFolder: { ...own },
     refusal,
     disabledPlugins,

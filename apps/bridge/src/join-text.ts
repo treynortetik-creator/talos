@@ -6,6 +6,8 @@ export const JOIN_WHY = {
   expired: 'This invite has expired. Ask the person who sent it for a new one.',
   revoked: 'This invite was cancelled. Ask the person who sent it for a new one.',
   hasMac: 'That server already has a Mac connected.',
+  older: (release: string) =>
+    `This server runs an older Talos (${release}). Ask whoever runs it to update it, then try the invite again.`,
   unreachable: "Can't reach that server. Check the link and your internet connection.",
   notInvite: INVITE_NOT_AN_INVITE,
   wrongHost:
@@ -30,3 +32,12 @@ export const JOIN_WHY = {
   usageUndo: '--undo stands alone: no invite and no --replace.',
   usageDiscard: '--discard-unfinished stands alone: no invite, no --replace and no --undo.',
 } as const
+
+export const REASONS: Record<string, string> = {
+  used: JOIN_WHY.used,
+  expired: JOIN_WHY.expired,
+  revoked: JOIN_WHY.revoked,
+  has_mac: JOIN_WHY.hasMac,
+  invalid: JOIN_WHY.notInvite,
+  wrong_host: JOIN_WHY.wrongHost,
+}

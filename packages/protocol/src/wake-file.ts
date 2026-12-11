@@ -1,10 +1,13 @@
 // The wake file (hub writes `workers/<thread>/wake` and `control`, the supervisor consumes them). Moved out of thread-sessions.ts,
 // which re-exports it, so that file stays under 1,000 lines. No change: the same schema.
 import { z } from 'zod'
-import { IsoTs, ThreadId } from './ids.ts'
+import { IsoTs, ThreadId, Ulid } from './ids.ts'
 
 /** The longest slash command line a `command` wake carries (a name and the 500 chars of arguments a control may have). */
 export const WAKE_COMMAND_MAX = 600
+
+/** The supervisor may change the conversation only while the bridge is still waiting for its result. */
+export const REWIND_WAKE_MS = 15_000
 
 // ---- the wake file (hub writes `workers/<thread>/wake`, supervisor consumes) ------------------------------------------
 
@@ -23,12 +26,13 @@ export const WakeFile = z
     at: IsoTs,
     /** Why the worker is woken: an owner message, a card action for a card it raised, or a control. */
     reason: z.enum(['message', 'card_action', 'control', 'governor']).default('message'),
-    action: z.enum(['pointer', 'park', 'restart', 'fresh', 'resume', 'command']).default('pointer'),
+    action: z.enum(['pointer', 'park', 'restart', 'fresh', 'resume', 'command', 'rewind']).default('pointer'),
     /**
      * With `command` only: one slash command line for an SDK thread's session (`/compact`, `/context all`), at most
      * WAKE_COMMAND_MAX chars on one line with no control characters. The supervisor answers it in the thread.
      */
     text: z.string().min(1).max(WAKE_COMMAND_MAX).optional(),
+    control_id: Ulid.optional(),
     /**
      * Who asked for a control: the owner's button or the main session's `thread_session` tool. For the log only; nothing acts
      * on it. Optional and added late: a supervisor that predates it ignores the key (zod strips unknown keys; the Mac's
@@ -48,6 +52,10 @@ export const WakeFile = z
   .refine((w) => w.action !== 'pointer' || w.message_ids.length > 0, {
     path: ['message_ids'],
     message: 'a pointer wake names at least one message',
+  })
+  .refine((w) => w.action !== 'rewind' || (w.control_id !== undefined && w.message_ids.length === 1), {
+    path: ['message_ids'],
+    message: 'rewind names one message and a control',
   })
   // only a command carries text: on any other action it is stripped, as it always was (a wake never carries content)
   .transform(({ text, ...w }): typeof w & { text?: string | undefined } =>

@@ -14,6 +14,7 @@ import {
   RelayDescriptorRead,
   randomBytes,
 } from '@talos-app/protocol'
+import { compareSemver } from '@talos-app/protocol/release-manifest'
 import type { CliIO } from '../cli-main.ts'
 import { readJsonCapped } from '../json-capped.ts'
 
@@ -30,6 +31,19 @@ export type InviteResult =
 export const INVITE_TTL_MS = 7 * 24 * 3600_000
 
 const PROBE_MS = 8000
+
+/** Called after a missing join route. Only a confirmed older release explains why the invite cannot work. */
+export async function preInviteRelease(origin: string, fetchFn: typeof fetch): Promise<string | undefined> {
+  try {
+    const res = await fetchFn(`${origin}/healthz`, { redirect: 'error', signal: AbortSignal.timeout(PROBE_MS) })
+    const info = (await readJsonCapped(res)) as { release?: unknown } | null
+    const release = info?.release
+    if (res.ok && typeof release === 'string' && compareSemver(release, '0.1.18') === -1) return release
+  } catch {
+    // No release to identify this server by.
+  }
+  return undefined
+}
 
 /** A sentence when the relay at `origin` does not look like one that will take this invite, else undefined. Never throws. */
 export async function probeRelay(origin: string, fetchFn: typeof fetch): Promise<string | undefined> {

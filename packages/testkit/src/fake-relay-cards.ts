@@ -1,7 +1,7 @@
 // The cards a FakeRelay carries, with the relay's own rules about them (core/cards.ts checkResolve, core/hub.ts
 // rollbackRejectedResolve and expireCard). An entry stays after the card is decided, like the real store, so a late
 // resolve is told why it is refused.
-import { bindingFrom, type CardT, type FrameOf, payloadHash, validateCard } from '@talos-app/protocol'
+import { bindingFrom, type CardT, type FrameOf, NYX_READ_FEATURE, payloadHash, validateCard } from '@talos-app/protocol'
 
 type Held = { card: CardT } & Pick<CardT, 'state'> & Partial<Pick<CardT, 'resolution' | 'result'>>
 
@@ -83,4 +83,14 @@ export function cardProblem(card: CardT): string | null {
   if (issues.length > 0) return issues.join(', ')
   if (card.payload_hash !== payloadHash(bindingFrom(card))) return 'payload_hash does not match the card'
   return null
+}
+
+/** Frames the real relay refuses from a Mac that did not list the feature they need (core/nyx-signin.ts). Kept here, with the card refusal, so fake-relay.ts takes one import less. */
+export function bridgeFrameRefusal(
+  frame: { type: string },
+  features: readonly string[],
+): { code: string; message: string } | null {
+  return frame.type === 'nyx.connect' && !features.includes(NYX_READ_FEATURE)
+    ? { code: 'capability_missing', message: 'nyx-read/1 not listed' }
+    : null
 }

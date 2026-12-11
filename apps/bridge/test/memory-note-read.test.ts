@@ -183,6 +183,32 @@ const text = (r: { content: Array<{ type: string; text?: string }> }) => r.conte
 const readNote = async (root: unknown, path: unknown) => text(await memoryNoteReadTool.handler(ctx, { root, path }))
 
 describe('read_inbound: pointers to the notes an owner message names', () => {
+  test('switching one agent off and back on controls its note pointers and reads', async () => {
+    const before = ctx.config.config.threads
+    const worker = { ...ctx, worker: { thread: 'trip' } }
+    const read = () => memoryNoteReadTool.handler(worker, { root: 'wiki', path: 'people/ada-quillen.md' })
+    try {
+      ctx.config.update((c) => ({
+        ...c,
+        threads: c.threads.map((t) =>
+          t.id === 'trip'
+            ? {
+                ...t,
+                session_opts: { model: 'inherit', idle_park_min: 30, ...t.session_opts, memory: false },
+              }
+            : t,
+        ),
+      }))
+      expect(one().notes).toBeUndefined()
+      expect(text(await read())).toBe('not found')
+      expect(lookupNotes(ctx, OWNER, 'other')).toHaveLength(2)
+    } finally {
+      ctx.config.update((c) => ({ ...c, threads: before }))
+    }
+    expect(one().notes).toHaveLength(2)
+    expect(text(await read())).toContain('Ada Quillen')
+  })
+
   test('two names give two pointers beside content and meta, not inside meta', () => {
     const m = one()
     expect(m.content).toContain('Ada Quillen')
@@ -249,8 +275,8 @@ describe('read_inbound: pointers to the notes an owner message names', () => {
       // in a clean shell, with only XDG_STATE_HOME passed through
       const py = spawnSync('/bin/sh', ['-c', 'command -v python3'], { encoding: 'utf8' }).stdout.trim()
       let planned: { command: string; outside: string; userHome: string } | undefined
-      const generatedInject = () => {
-        if (planned) return planned
+      const generatedInject = (memory = true) => {
+        if (memory && planned) return planned
         const userHome = join(tmp, 'home')
         mkdirSync(join(userHome, '.talos'), { recursive: true })
         const outside = join(userHome, 'trip')
@@ -270,7 +296,7 @@ describe('read_inbound: pointers to the notes an owner message names', () => {
           resolvePython: () => py,
         })
         const p = planner({
-          thread: { id: 'trip', cwd: outside, model: 'inherit', effort: null, parentCwd: null, name: 'Trip' },
+          thread: { memory, id: 'trip', cwd: outside, model: 'inherit', effort: null, parentCwd: null, name: 'Trip' },
           sessionId: '11111111-2222-3333-4444-555555555555',
           resume: false,
           nonce: 'ab'.repeat(16),
@@ -280,8 +306,13 @@ describe('read_inbound: pointers to the notes an owner message names', () => {
         const settings = JSON.parse(p.settingsJSON) as {
           hooks: { SessionStart: Array<{ hooks: Array<{ command: string }> }> }
         }
-        planned = { command: settings.hooks.SessionStart[0]?.hooks[0]?.command as string, outside, userHome }
-        return planned
+        const result = { command: settings.hooks.SessionStart[0]?.hooks[0]?.command as string, outside, userHome }
+        if (memory) planned = result
+        else {
+          expect(p.launch.env.TALOS_MEMORY_REFLEX_OFF).toBe('1')
+          expect(p.settingsJSON).toContain('"autoMemoryEnabled":false')
+        }
+        return result
       }
       const fire = (source: string, extra: Record<string, string> = {}) => {
         const g = generatedInject()
@@ -297,6 +328,21 @@ describe('read_inbound: pointers to the notes an owner message names', () => {
           },
         })
       }
+      test('an agent with memory off leaves its saved state out of a new session', () => {
+        const on = generatedInject()
+        expect(
+          spawnSync('/bin/sh', ['-c', on.command], { cwd: on.outside, input: '{}', encoding: 'utf8' }).stdout,
+        ).toContain('LIVE STATE')
+        const g = generatedInject(false)
+        const result = spawnSync('/bin/sh', ['-c', g.command], {
+          cwd: g.outside,
+          input: '{"source":"startup"}',
+          encoding: 'utf8',
+        })
+        expect(result.status).toBe(0)
+        expect(g.command).toContain('TALOS_THREAD_STATE_OFF=1')
+        expect(result.stdout).toBe('')
+      })
       const otherList = () => join(gazFile, '..', 'reflex-sessions', 'thread-other.json')
       for (const source of ['compact', 'clear'])
         test(`${source}: the thread's list is deleted, so the notes are offered again; a sibling's list is untouched`, () => {

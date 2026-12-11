@@ -25,9 +25,9 @@ public enum OsSandbox {
   public static let denyWriteNames = [
     "bridge.env", "mod.key", "apps/catalog.json", "auto-update", "enroll-pending", "bridge.key", "bridge.key.next", "bridge.key.prev",
     "bridge.key.replaced", "bridge.key.undone", "join-keys", "guards", "tripwire.json", "tripwire.writing", "devices.json", "screen", "config.json", "owner-folders.json", "agent-request.json",
-    "permission-mode-request.json", "main-restart-check.json", "last-good", "config-history", "relay-connect.json", "relay-auto.json",
+    "permission-mode-request.json", "main-restart-check.json", "nyx-agents.json", "nyx-agents-seen.json", "last-good", "config-history", "relay-connect.json", "relay-auto.json",
     "relay-redeploy-request.json", "relay-redeploy-result.json", "join.swap", "join.lock", "run/shell.sock", "run/shell-seen.json", "run/chat.sock", "run/chat-token", "run/chat-device.json", "secret-backend", "secrets", "python",
-    "worker-events.jsonl", "worker-events.jsonl.1", "sdk-host", "sdk-host-requests", "terminal-flips.json",
+    "worker-events.jsonl", "worker-events.jsonl.1", "supervisor.lock", "sdk-host", "sdk-host-requests", "terminal-flips.json",
     "desktop-settings-handoff.json", "desktop-settings-handoff.json.taken", // the Mac app's settings hand-off (the bridge writes it, the app applies it) and its take-aside name
     "desktop-session-handoff.json", "desktop-session-handoff.json.taken", // the session-id hand-off (the SDK host writes it) and its take-aside name: a leftover is applied
     "signin.json", "signin-answer.json", "signin-app.json", "signin-answer.json.taken",

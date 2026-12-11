@@ -91,6 +91,11 @@ CART="$(mktemp -d)"; cp -R Resources/companion "$CART/companion"; rm "$CART/comp
 OUT="$(mktemp -d)"
 if TALOS_COMPANION_SRC="$CART/companion" bash scripts/build-app.sh --out "$OUT" >/dev/null 2>&1; then bad "build-app.sh passed with talos-2x.png missing"; else ok "build-app.sh fails when a companion sheet is missing"; fi
 rm -rf "$CART" "$OUT"
+# and the Christmas set (the character would lose its season without a word)
+CART="$(mktemp -d)"; cp -R Resources/companion "$CART/companion"; rm "$CART/companion/christmas/talos-2x.png"
+OUT="$(mktemp -d)"
+if TALOS_COMPANION_SRC="$CART/companion" bash scripts/build-app.sh --out "$OUT" >/dev/null 2>&1; then bad "build-app.sh passed with christmas/talos-2x.png missing"; else ok "build-app.sh fails when a Christmas companion sheet is missing"; fi
+rm -rf "$CART" "$OUT"
 
 # 2c. the same for the menu-bar pictures
 MART="$(mktemp -d)"; cp -R Resources/menubar "$MART/menubar"; rm "$MART/menubar/talos-ok-2x.png"

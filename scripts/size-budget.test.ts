@@ -193,7 +193,14 @@ describe('ARCHITECTURE.md', () => {
     }).toString()
     const dirs = out
       .split('\n')
-      .filter((p) => p && !p.includes('node_modules') && !p.startsWith('third_party/') && p !== 'package.json')
+      .filter(
+        (p) =>
+          p &&
+          !p.includes('node_modules') &&
+          !p.startsWith('third_party/') &&
+          !p.startsWith('apps/nyx/') && // Nyx-owned: runs in the nyx CI job
+          p !== 'package.json',
+      )
       .map((p) => dirname(p))
     expect(dirs.length).toBeGreaterThan(5)
     const absent = [...dirs, 'apps/desktop', 'plugins/talos-app-mod'].filter((d) => !arch.includes(`\`${d}\``))

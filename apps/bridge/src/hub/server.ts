@@ -28,6 +28,7 @@ import { CliLine, runCliOp } from '../cli-ops.ts'
 import { settingsReadText } from '../config-propose/settings-read.ts'
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
 import type { PublicKeyInfo } from '../keys.ts'
+import { nyxHeader } from '../nyx-agents/hub.ts'
 import { wakeFleetLead } from '../peer/fleet-arrival.ts'
 import { peerInProcessTree } from '../permission/always-tools.ts'
 import { recordedSupervisor } from '../permission/main-sdk-proof.ts'
@@ -36,6 +37,7 @@ import { workerScheduleTool } from '../schedules/worker-scope.ts'
 import { configuredRuntime } from '../sdk-thread/default-runtime.ts'
 import { liveSdkWorker } from '../sdk-thread/live-worker.ts'
 import { MAIN_ASK_KEY, readMainLive } from '../sdk-thread/main-ask-proof.ts'
+import { lockHolder } from '../supervisor/lock.ts'
 import { setInstructionsAs } from '../tools/thread-setup.ts'
 import { runCreateThread } from '../tools/threads.ts'
 import { frameBytes } from '../transport.ts'
@@ -257,6 +259,8 @@ export class HubServer {
     if (typeof raw === 'object' && raw !== null && (raw as { t?: unknown }).t === 'notify') return this.onNotify(c, raw)
     // a `talos-app` command asks for one named operation (cli-ops.ts), before the worker lines
     if (typeof raw === 'object' && raw !== null && (raw as { t?: unknown }).t === 'cli') return this.onCli(c, raw)
+    if (typeof raw === 'object' && raw !== null && (raw as { t?: unknown }).t === 'nyx_header')
+      return this.onNyxHeader(c, raw)
     const m = HubWorkerLine.safeParse(raw)
     if (!m.success) return c.thread ? undefined : this.refuse(c, 'bad_frame', 'not a hub line')
     const msg = m.data
@@ -555,9 +559,11 @@ export class HubServer {
         devices: ctx.devices,
         keyInfo: () => this.o.keyInfo?.(),
         settingsLocked: () => ctx.config.config.settings_lock === true,
-        parity: (op, args) => cliParityRefusal(ctx, op, args),
+        parity: (op, args, o) => cliParityRefusal(ctx, op, args, o),
         now: () => ctx.clock.now(),
         ...(caller ? { caller } : {}),
+        // trust assumption: a caller with no session proof that says it is a terminal is believed (a tty can be faked, as in agent-cli.ts); a proven thread session never is
+        ...(m.data.terminal === true && !caller ? { terminal: true } : {}),
         threadProblem: (thread) => {
           const t = ctx.config.thread(thread)
           if (!t) return `Unknown thread "${thread}". Nothing was posted.`
@@ -573,6 +579,15 @@ export class HubServer {
       m.data.args,
     )
     this.write(c, result)
+    c.sock.end()
+  }
+
+  /** A Nyx headersHelper asks for its agent's header (nyx-agents/hub.ts). One line per connection; always answered. */
+  private async onNyxHeader(c: Conn, raw: unknown) {
+    if (c.perm || c.thread || c.cli) return
+    c.cli = true
+    const mainPids = () => this.ctx.permission.sessionPids
+    this.write(c, await nyxHeader({ ctx: this.ctx, workers: this.workers, mainPids }, c.peer_pid, raw))
     c.sock.end()
   }
 
@@ -715,7 +730,7 @@ export class HubServer {
   /**
    * Main's own SDK ask (`sdk: true`, no thread_id). Main is not a dedicated thread, so the thread checks do not apply; what stands in for
    * them: the supervisor's SDK host is running Main now (its live record exists: what runs, never what the config says), the connection
-   * comes from the supervisor's own process (the kernel's peer pid equals the pid in workers.json, whose heartbeat is fresh), Main's own
+   * comes from the supervisor's own process (the kernel's peer pid equals the pid in workers.json, whose heartbeat is fresh, or the live holder of supervisor.lock: the Mac helper), Main's own
    * nonce from that record matches (a thread's nonce is never read here), and the start's settings record passes the same check as a
    * thread's (a refusal is told to the owner in the default thread). The card goes to the default thread, as any Main card does.
    */
@@ -727,9 +742,12 @@ export class HubServer {
     }
     const live = readMainLive(ctx.paths.home)
     if (!live) return refuse('not_owner')
-    const supervisor = recordedSupervisor(ctx.paths.home, ctx.clock.now())
+    if (peer === undefined) return refuse('not_owner')
+    // A live supervisor.lock holder (the Mac helper, `supervise`) is Main's asker with or without workers.json; others need its pid
+    const supervisor =
+      peer === lockHolder(ctx.paths.home)?.pid ? peer : recordedSupervisor(ctx.paths.home, ctx.clock.now())
     if (supervisor === undefined) return refuse('worker_unavailable')
-    if (peer === undefined || peer !== supervisor) return refuse('not_owner')
+    if (peer !== supervisor) return refuse('not_owner')
     if (!sameText(live.nonce, nonce)) return refuse('not_owner')
     return this.settingsRefusal(MAIN_ASK_KEY, 'sdk permission request from Main', 'sdk')
   }

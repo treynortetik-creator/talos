@@ -1301,7 +1301,7 @@ describe('gate.sh picks the suites from the changed paths', () => {
       { 'apps/web/src/features/help/HelpAbout.tsx': 'y\n', 'apps/web/src/features/cards/Card.tsx': 'y\n' },
       { WEB_SPECS_MAX: '2' },
     )
-    expect(wide.stderr).toContain('this change touches 3 web browser specs: the gate runs all of them on Chromium')
+    expect(wide.stderr).toContain('this change touches 3 web browser specs: the gate runs all of them')
     const wideOut = wide.stdout.trim().split('\n')
     expect(wideOut.slice(wideOut.indexOf('web-specs') + 1).filter((l) => l.startsWith('\t'))).toEqual([
       '\ttest/cards/cards.spec.ts',

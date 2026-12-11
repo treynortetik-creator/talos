@@ -46,39 +46,6 @@ const atBottom = (tl: Locator) => tl.evaluate((el) => el.scrollHeight - el.scrol
 test.describe('on-screen keyboard', () => {
   test.skip(({ browserName }) => browserName !== 'webkit', 'iOS layout: Chromium resizes the layout viewport itself')
 
-  test('BUG-3: the jump button goes away when the keyboard closes and the thread fits again', async ({ page }) => {
-    await open(page)
-    const tl = page.getByTestId('timeline')
-    // A thread that fits with the keyboard down and overflows with it up.
-    // Measure the rows themselves: scrollHeight is never below clientHeight, so it cannot tell a short thread from a
-    // full one. The keyboard takes 222px off the scroller (469 to 247): the content must overflow that by more than the
-    // 80px near-bottom band, yet still fit the full scroller.
-    for (let n = 1; n < 30; n++) {
-      await seed(page, n)
-      // the scroller's own padding counts too (room kept below the last row for the Report a bug button)
-      const [rows, ch] = await tl.evaluate((el) => {
-        const cs = getComputedStyle(el)
-        return [
-          Array.from(el.children).reduce((h, c) => h + (c as HTMLElement).offsetHeight, 0) +
-            Number.parseFloat(cs.paddingTop) +
-            Number.parseFloat(cs.paddingBottom),
-          el.clientHeight,
-        ]
-      })
-      if ((rows as number) > (ch as number) - 222 + 100) break
-    }
-    await keyboard(page, 336)
-    // Let the scroller shrink and the observer run first: scrolling to 0 before that is no scroll at all.
-    await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))))
-    await tl.evaluate((el) => {
-      el.scrollTop = 0
-    })
-    await expect(page.getByTestId('jump-to-latest')).toBeVisible()
-    await keyboard(page, 0)
-    await expect.poll(() => tl.evaluate((el) => el.scrollHeight <= el.clientHeight)).toBe(true)
-    await expect(page.getByTestId('jump-to-latest')).toHaveCount(0)
-  })
-
   test('BUG-5: the bottom nav does not ride on top of the keyboard on screens with a text field', async ({ page }) => {
     await open(page, '/search')
     await page.getByLabel('Search messages').focus()

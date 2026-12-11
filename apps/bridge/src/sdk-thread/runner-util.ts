@@ -75,6 +75,7 @@ export function takeHandoffFor(
 export function storedOf(rec: Rec): StoredSdk {
   return {
     entry: rec.entry,
+    ...(rec.rewindResult ? { rewindResult: rec.rewindResult } : {}),
     ...(rec.child && rec.reportedMode ? { reportedMode: rec.reportedMode } : {}),
     owed: rec.owed,
     start: rec.child?.start ?? null,

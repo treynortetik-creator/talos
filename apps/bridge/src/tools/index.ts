@@ -73,7 +73,7 @@ function workerRefusal(ctx: BridgeContext, name: string, args: Record<string, un
   const reads = READERS.has(name)
   const valid = reads
     ? leadReadThreads(ctx.config.config, own)
-    : SUB_POSTERS.has(name)
+    : SUB_POSTERS.has(name) || (name === 'handoff' && typeof args.to_thread_id === 'string')
       ? leadPostThreads(ctx.config.config, own)
       : [own]
   const subs = valid.length > 1 ? ` and in its sub-threads (${reads ? 'to read' : 'to answer the owner'})` : ''
