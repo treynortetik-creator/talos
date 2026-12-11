@@ -11,7 +11,7 @@ let package = Package(
   ],
   dependencies: [
     // Pinned exactly: SwiftTerm's API is mid-migration to 2.0 (DESKTOP-SPEC D14).
-    .package(url: "https://github.com/migueldeicaza/SwiftTerm.git", exact: "1.99.1"),
+    .package(url: "https://github.com/migueldeicaza/SwiftTerm.git", exact: "1.99.6"),
   ],
   targets: [
     // Foundation only, pure, fully unit-tested (DESKTOP-SPEC 3.1).
