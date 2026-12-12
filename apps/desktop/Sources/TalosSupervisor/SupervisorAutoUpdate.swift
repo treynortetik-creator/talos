@@ -12,6 +12,14 @@ extension Supervisor {
     q.sync { quietLookLocked(keysQuiet: keysQuiet, busyWindow: busyWindow) }
   }
 
+  /// Whether Main's box holds the owner's text. The plain screen says so for Claude's grey suggested prompt too (2.1.346 draws it as one
+  /// dim run), so a plain "draft" is checked against the colours; a read that fails, or no box found, leaves it a draft (the safe side).
+  func mainDraftPresent(_ rows: [String]) -> Bool {
+    guard PointerTyper.draftPresent(rows: rows) else { return false }
+    guard let escaped = host.visibleRowsEscaped() else { return true }
+    return InputBoxAttributes.draftPresent(escapedRows: escaped) ?? true
+  }
+
   /// `autoUpdateLook` for a caller already on the queue (the permission change that waits for Main to finish).
   func quietLookLocked(keysQuiet: Double = AutoUpdate.keysQuiet, busyWindow: Double = 15) -> (notQuiet: [UpdateWaitReason], pane: Int32?) {
     do {
@@ -37,7 +45,7 @@ extension Supervisor {
       default: why.append(status.agentActivity.map(UpdateWaitReason.mainActivity) ?? .mainBusy)
       }
       if let rows = host.visibleRows() {
-        if PointerTyper.draftPresent(rows: rows) { why.append(.mainDraft) }
+        if mainDraftPresent(rows) { why.append(.mainDraft) }
       } else {
         why.append(.mainUnreadable)
       }

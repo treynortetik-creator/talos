@@ -380,6 +380,164 @@ struct AutoUpdaterCatchupTests {
     #expect(r.posts.get().last == AutoUpdate.updatedLine("1.5.0"))
   }
 
+  /// A launch whose Main is never quiet: its wait runs out at the cap, and that counts as one try.
+  static func busyLaunch(_ r: Rig, version: String = "1.5.0", commit: String?) -> AutoUpdater {
+    r.busy.set(["main: busy"])
+    let u = launch(r, version: version, commit: commit)
+    u.tick()
+    r.clock.edit { $0 += AutoUpdate.quietCap + 60 }
+    u.tick()
+    u.tick()
+    return u
+  }
+
+  // 0.1.28: the busy cap must not strand a Mac
+  @Test func aNewAppVersionGetsAFreshBusyCount() throws {
+    let r = try Rig()
+    for _ in 0..<3 { _ = Self.busyLaunch(r, commit: r.b) }
+    let again = Self.busyLaunch(r, commit: r.b)
+    #expect(again.status == .finishUpdate(version: "1.5.0"), "the same version is at the cap: \(again.status)")
+    let fresh = Self.busyLaunch(r, version: "1.6.0", commit: r.b)  // the same commit: only the version differs
+    #expect(fresh.status != .finishUpdate(version: "1.6.0"), "a new version starts counting again: \(fresh.status)")
+    r.busy.set([])
+    Self.drive(r, Self.launch(r, version: "1.6.0", commit: r.b))
+    #expect(r.head() == r.b && r.restartsOnto.get() == [r.b], "\(r.audit())")
+  }
+
+  /// 0.1.28 review R1-1: with updates on, the busy cap is a back-off, never "wait for the owner": the offer is a shortcut beside the
+  /// feed check and the quiet retries, which finish the catch-up by themselves.
+  @Test func aBusyCappedCatchUpFinishesByItselfOnceMainIsQuietWithNoPress() throws {
+    let r = try Rig()
+    var u = Self.launch(r, commit: r.b)
+    for _ in 0..<3 { u = Self.busyLaunch(r, commit: r.b) }
+    #expect(u.status == .finishUpdate(version: "1.5.0"), "\(u.status)")
+    #expect(r.posts.get().contains(AutoUpdate.finishUpdateLine("1.5.0")), "told once: \(r.posts.get())")
+    #expect(r.head() == r.a)
+    r.busy.set([])
+    let later = Self.launch(r, commit: r.b)  // the next launch retries at once, quietly and uncounted
+    Self.drive(r, later, max: 8)
+    #expect(r.head() == r.b && r.restartsOnto.get() == [r.b], "no press: \(later.status) \(r.audit())")
+    #expect(r.posts.get().filter { $0 == AutoUpdate.finishUpdateLine("1.5.0") }.count == 1, "the notice is not said again")
+  }
+
+  @Test func theBusyCappedRetryComesHourlyWithinOneRun() throws {
+    let r = try Rig()
+    var u = Self.launch(r, commit: r.b)
+    for _ in 0..<3 { u = Self.busyLaunch(r, commit: r.b) }
+    r.busy.set([])
+    r.clock.edit { $0 += 3600 + 60 }  // no launch: the same app, an hour on
+    Self.drive(r, u, max: 8)
+    #expect(r.head() == r.b, "\(u.status) \(r.audit())")
+  }
+
+  @Test func theFinishButtonOfABusyCappedOfferIsAShortcutForTheSameCatchUp() throws {
+    let r = try Rig()
+    var u = Self.launch(r, commit: r.b)
+    for _ in 0..<3 { u = Self.busyLaunch(r, commit: r.b) }
+    r.busy.set([])
+    u.finishCatchup()  // an hour before the quiet retry is due
+    Self.drive(r, u, max: 8)
+    #expect(r.head() == r.b && r.restartsOnto.get() == [r.b], "the press ran the catch-up: \(r.audit())")
+  }
+
+  @Test func aNewerReleaseIsNeverBlockedByABusyCappedCatchUp() throws {
+    let r = try Rig()
+    for _ in 0..<3 { _ = Self.busyLaunch(r, version: "1.4.0", commit: r.b) }
+    try r.publish()  // 1.5.0, newer than the app
+    let u = Self.launch(r, version: "1.4.0", commit: r.b)  // Main is still never quiet
+    Self.drive(r, u, max: 24)
+    #expect(u.status.pendingVersion == "1.5.0", "the feed was checked and the release taken: \(u.status) \(r.audit())")
+    r.busy.set([])
+    Self.drive(r, u, max: 24)
+    #expect(!r.spawns.get().isEmpty, "and it went ahead once Main was quiet: \(u.status)")
+  }
+
+  @Test func anUpToDateFeedResultDoesNotReplaceTheFinishOffer() throws {
+    let r = try Rig()
+    for _ in 0..<3 { _ = Self.busyLaunch(r, version: "1.4.0", commit: r.b) }
+    try r.publish(version: "1.4.0")  // nothing newer
+    let u = Self.launch(r, version: "1.4.0", commit: r.b)
+    Self.drive(r, u, max: 24)
+    #expect(u.status == .finishUpdate(version: "1.4.0"), "\(u.status) \(r.audit())")
+  }
+
+  /// Review R1-2: pressing Finish on a busy-capped offer that gives up again must change the status twice, or the window stays on Preparing.
+  @Test func aFinishPressThatGivesUpAgainShowsPreparingThenTheOfferAgain() throws {
+    let r = try Rig()
+    let seen = AutoUpdaterTests.Box<[UpdateStatus]>([])
+    var u = Self.launch(r, commit: r.b)
+    for _ in 0..<2 { u = Self.busyLaunch(r, commit: r.b) }
+    r.busy.set(["main: busy"])
+    u = Self.launch(r, commit: r.b, hooks: { $0.onStatus = { s in seen.edit { $0.append(s) } } })
+    u.tick()
+    r.clock.edit { $0 += AutoUpdate.quietCap + 60 }
+    u.tick()
+    u.tick()
+    #expect(u.status == .finishUpdate(version: "1.5.0"), "capped: \(u.status)")
+    seen.set([])
+    u.finishCatchup()
+    u.queue.sync {}
+    r.clock.edit { $0 += AutoUpdate.quietCap + 60 }
+    u.tick()
+    u.tick()
+    #expect(seen.get().first == .preparing(version: "1.5.0"), "\(seen.get())")
+    #expect(seen.get().last == .finishUpdate(version: "1.5.0"), "the window gets the offer back: \(seen.get())")
+  }
+
+  /// Review R2-1: only "never quiet" and a failure before the move keep a busy-capped pair open. A retry that moved the checkout and
+  /// failed its proof is counted, ends the back-off, and is not run again every hour.
+  @Test func aBusyCappedRetryWhoseProofFailsRunsOnceAndNeverAgain() throws {
+    let r = try Rig()
+    for _ in 0..<3 { _ = Self.busyLaunch(r, commit: r.b) }
+    r.busy.set([])  // Main is quiet now, but the new code will not prove itself
+    let u = Self.launch(r, commit: r.b, proves: false)
+    Self.drive(r, u, max: 40)
+    #expect(r.restartsOnto.get() == [r.b, r.a], "one move, one rollback: \(r.restartsOnto.get())")
+    #expect(r.head() == r.a)
+    for _ in 0..<4 {
+      r.clock.edit { $0 += 3600 + 60 }  // an hour on, the same app
+      Self.drive(r, u, max: 40)
+    }
+    Self.drive(r, Self.launch(r, commit: r.b, proves: false), max: 40)  // and a later launch
+    #expect(r.restartsOnto.get() == [r.b, r.a], "nothing again: \(r.restartsOnto.get()) \(r.audit())")
+  }
+
+  @Test func aBusyCappedRetryWhoseRollbackFailsStopsAskingForGood() throws {
+    let r = try Rig()
+    for _ in 0..<3 { _ = Self.busyLaunch(r, commit: r.b) }
+    r.busy.set([])
+    let failRestore: @Sendable (inout AutoUpdater.Hooks) -> Void = { h in
+      let real = h.run
+      h.run = { argv, env, t in
+        argv.contains("--restore") ? RunResult(status: 21, stdout: Data(), stderr: Data("no".utf8), timedOut: false) : real(argv, env, t)
+      }
+    }
+    let u = Self.launch(r, commit: r.b, proves: false, hooks: failRestore)
+    Self.drive(r, u, max: 40)
+    let n = r.restartsOnto.get().count
+    #expect(n > 0)
+    for _ in 0..<4 {
+      r.clock.edit { $0 += 3600 + 60 }
+      Self.drive(r, u, max: 40)
+    }
+    Self.drive(r, Self.launch(r, commit: r.b, proves: false, hooks: failRestore), max: 40)
+    #expect(r.restartsOnto.get().count == n, "no further attempt: \(r.restartsOnto.get()) \(r.audit())")
+  }
+
+  /// Review R1-6: a fetch that fails on a busy-capped pair does not turn it into a closed one.
+  @Test func aFailedFetchOnABusyCappedPairKeepsTheBusyRecord() throws {
+    let r = try Rig()
+    let fake = String(repeating: "c", count: 40)  // a commit the public repo does not have
+    let dir = r.home + "/" + AutoUpdate.folder
+    try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+    let key = fake + "|" + r.a
+    let rec = [key: "gave_up:busy 2026-12-12T00:00:00Z v1.5.0"]
+    try JSONSerialization.data(withJSONObject: rec).write(to: URL(fileURLWithPath: dir + "/catchup.json"))
+    Self.drive(r, Self.launch(r, commit: fake), max: 4)
+    let after = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: dir + "/catchup.json"))) as? [String: String]
+    #expect(after?[key]?.hasPrefix("gave_up:busy") == true, "\(String(describing: after))")
+  }
+
   // R1-4: a run cut off by a quit or a crash
   static func pendingPath(_ r: Rig) -> String { r.home + "/" + AutoUpdate.folder + "/catchup-pending.json" }
 

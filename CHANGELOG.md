@@ -1,5 +1,9 @@
 # Changelog
 
+## The Mac app says version 0.1.28
+
+- This release is 0.1.28. Updates no longer wait forever behind Claude Code's grey suggested prompt: Talos used to read that faint text in Main's input box as something you had typed, so the update, the restart after it, and the 0.1.27 catch-up never found a quiet moment (#1462). Your own unsent text still holds an update, including coloured text. Macs whose Main runs in the background (the SDK runtime) now update by themselves when Main and the bridge are up, instead of only when you press Update now. With automatic updates off, Check for Updates no longer hides the Finish update button (#1463). With automatic updates on, a catch-up that keeps finding Main busy now keeps trying, more slowly, instead of giving up after three launches, and shows Finish update as a shortcut. **Stranded on 0.1.27 or older with an update that never happens?** Install 0.1.28 by hand, then open Talos once. Everything in 0.1.27 is here too.
+
 ## The Mac app says version 0.1.27
 
 - This release is 0.1.27. A Mac that was updated by installing the app by hand, while its agent code folder, background helper and bridge stayed on the old version, now catches up on its own: when Talos opens, it moves its code folder forward to the app's own release, restarts the bridge, the helper and your Main agent onto it, and checks that they came back (#1458). It only moves forward, or across to an older public release it can confirm by its tag; with automatic updates off, it shows a Finish update button instead. In the background runtime, a background task finishing while Main is answering no longer withdraws the approval cards Main is waiting on or ends its turn early (#1454). **Stranded on an older version?** Install 0.1.27 by hand, then open Talos once: it finishes the update itself. Everything in 0.1.26 is here too.

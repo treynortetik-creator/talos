@@ -126,6 +126,9 @@ public protocol PtyHost: AnyObject, Sendable {
   /// Bottom-anchored screen text. nil when the screen could not be read (a failed or timed-out capture): that says nothing
   /// about what is on it, and a caller must not take it for an empty screen.
   func visibleRows() -> [String]?
+  /// The same screen with its colours (`capture-pane -e`), for telling Claude's dim suggested prompt from the owner's text
+  /// (`InputBoxAttributes`). nil: not readable, or this host cannot say; a caller then takes the plain text as the owner's.
+  func visibleRowsEscaped() -> [String]?
   func lastOutputAt() -> Date?
   func restart(executable: String, args: [String], env: [String: String], cwd: String) throws
   /// Blocking stop: SIGTERM the child's group, SIGKILL after `graceSeconds`, then host clean-up. The supervisor uses
@@ -189,4 +192,8 @@ extension PtyHost {
   public func sendEscape() -> SendOutcome { send(keys: [0x1b]) }
   public func clientActivity() -> Double? { nil }
   public func clientActivities() -> [Double]? { [] }
+}
+
+extension PtyHost {
+  public func visibleRowsEscaped() -> [String]? { nil }
 }

@@ -348,6 +348,10 @@ public enum AutoUpdate {
     return b.health(now: now, pidAlive: pidAlive) == .healthy
   }
 
+  /// What the app counts as "Main running" for `healthy`: the pane's phase on the pane runtime; on the SDK this app runs no Main and its
+  /// phase is pinned to idle, so it is the helper's Main being up (#1387).
+  public static func mainRunningForHealth(onSdk: Bool, sdkMainUp: Bool, phaseRunning: Bool) -> Bool { onSdk ? sdkMainUp : phaseRunning }
+
   /// What the SDK runtime shows of itself after a swap (#1449): Main's host is up, and when the background helper (the launchd job that
   /// runs the bun supervisor) and SDK Main's child last started. nil: unknown, which never proves a restart.
   public struct SdkProof: Equatable, Sendable {

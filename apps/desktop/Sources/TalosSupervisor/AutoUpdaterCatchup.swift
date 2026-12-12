@@ -13,6 +13,8 @@ struct CatchupRun {
   var key: String
   var wait: QuietWait
   var owner: String?
+  /// A back-off retry's own, short limit for its wait (nil: the normal cap). Such a run is never counted.
+  var cap: Double?
   /// The checkout is moved and the restarts are being asked for; `since` is the wall time it was (what the proofs must start after).
   var proving = false
   var since = 0.0
@@ -71,7 +73,8 @@ extension AutoUpdater {
       return true
     }
     let tries = catchupTries(key)
-    guard tries < Self.catchupMaxTries else {
+    let busyCapped = catchupCurrentRecord(key)?.hasPrefix("gave_up:busy") == true
+    guard tries < Self.catchupMaxTries || busyCapped else {
       // at the cap with the checkout left on a commit that was never proved: it will not be tried again, and the owner is told what state it is in
       audit("catchup_pending_dropped", ["why": "gave_up_after_tries"])
       catchupClearPending()
@@ -86,8 +89,8 @@ extension AutoUpdater {
       checkout: co, head: old, commit: commit, ref: ref, key: key, wait: QuietWait(since: hooks.awake()), owner: hooks.ownerActivity())
     run.resumed = true
     run.since = ISOTime.parse(p["at"] ?? "") ?? hooks.wall()  // a restart the cut-off run did get to counts as proof; an older start does not
-    guard on else {  // automatic updates are off: nothing restarts; the owner is offered the step, and the checkout stays on the commit
-      catchupOffer = run
+    guard on, !busyCapped else {  // automatic updates are off, or its wait never ended: nothing restarts at once; the owner is offered the step
+      if on { catchupBackoff = run; catchupRetryAt = hooks.awake() } else { catchupOffer = run }
       audit("catchup_offered", ["commit": String(commit.prefix(12)), "resumed": "1"])
       setStatus(.finishUpdate(version: version))
       sayOnce("catchup|offer|" + key, AutoUpdate.finishUpdateLine(version))
@@ -110,18 +113,56 @@ extension AutoUpdater {
   }
 
   static let catchupMaxTries = 3
+  /// A busy-capped catch-up (updates on) tries again every launch and after this many seconds, each time for at most the window.
+  static let catchupRetryEvery = 3600.0
+  static let catchupRetryWindow = 300.0
+
+  /// Starts the back-off's quiet retry when it is due (the updater idle). True: a run began and its first look is to be made.
+  func catchupRetryDue(_ now: Double) -> Bool {
+    guard case .idle = phase, var b = catchupBackoff, now >= catchupRetryAt else { return false }
+    catchupRetryAt = now + Self.catchupRetryEvery
+    b.wait = QuietWait(since: now)
+    b.owner = hooks.ownerActivity()
+    b.cap = Self.catchupRetryWindow
+    audit("catchup_retry")
+    catchup = b
+    return true
+  }
+
+  /// During the feed check with the back-off offer up: its answers ("up to date", "could not check") are dropped (true), and a newer
+  /// release ends the back-off, so the normal update takes over (it moves the checkout too).
+  func feedKeepsOffer(_ s: UpdateStatus) -> Bool {
+    guard feedCheckRunning, catchupBackoff != nil else { return false }
+    switch s {
+    case .checking, .upToDate, .idle, .couldntCheck, .off, .failed: return true
+    default:
+      catchupBackoff = nil
+      return false
+    }
+  }
 
   private func catchupNote(_ key: String, _ what: String) {
     var r = catchupRecord()
     if r.count > 50 { r = [:] }
-    r[key] = what + " " + ISOTime.string(hooks.wall())
+    r[key] = what + " " + ISOTime.string(hooks.wall()) + Self.versionStamp(options.appVersion)
     guard let d = try? JSONSerialization.data(withJSONObject: r, options: [.sortedKeys]) else { return }
     try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     try? AtomicFile.write(d, to: catchupPath, mode: 0o600)
   }
 
+  /// The app version a count was made on: a count is never carried to another version (a Mac whose tries were spent on a release with a
+  /// bug starts again on the next one). A record with no stamp is an older app's.
+  private static func versionStamp(_ v: String?) -> String { " v" + (v ?? "") }
+
+  /// This pair's record, unless a count (tries, or the busy cap) was made on another app version.
+  private func catchupCurrentRecord(_ key: String) -> String? {
+    guard let rec = catchupRecord()[key] else { return nil }
+    if (rec.hasPrefix("tries:") || rec.hasPrefix("gave_up")) && !rec.hasSuffix(Self.versionStamp(options.appVersion)) { return nil }
+    return rec
+  }
+
   private func catchupTries(_ key: String) -> Int {
-    guard let v = catchupRecord()[key] else { return 0 }
+    guard let v = catchupCurrentRecord(key) else { return 0 }
     // anything that is not a count of tries (gave_up, done, head_ahead, skipped) closes the pair: it is at the cap
     guard v.hasPrefix("tries:") else { return Self.catchupMaxTries }
     return Int(v.dropFirst(6).prefix { $0.isNumber }) ?? 0
@@ -131,8 +172,19 @@ extension AutoUpdater {
   /// until `catchupMaxTries`; then the pair stops for good and the notice is the last word. The failure is in the window every time and
   /// in the thread once per reason (`line`: other words for it).
   private func catchupTransient(
-    _ key: String, _ why: AutoUpdate.Failure, line: String? = nil, say: Bool = true, clearPending: Bool = true
+    _ key: String, _ why: AutoUpdate.Failure, line: String? = nil, say: Bool = true, clearPending: Bool = true, beforeMove: Bool = false
   ) {
+    // a busy-capped pair stays open for "never quiet" and for a failure before anything moved (a fetch, the script, the checks); a failure
+    // after the move (the prepare, the proof, a rollback) is counted like any other and ends the back-off, or it would be run every hour
+    if catchupCurrentRecord(key)?.hasPrefix("gave_up:busy") == true, why == .busy || (beforeMove && why != .rollbackFailed) {
+      // its record stays (the pair is not closed), and the offer and the retries go on
+      audit("catchup_failed", ["why": why.rawValue, "backoff": "1"])
+      catchup = nil
+      if clearPending { catchupClearPending() }
+      guard let line else { return setStatus(.finishUpdate(version: options.appVersion ?? "")) }
+      return fail(line)
+    }
+    catchupBackoff = nil
     let n = catchupTries(key) + 1
     audit("catchup_failed", ["why": why.rawValue, "try": "\(n)"])
     catchupNote(key, n >= Self.catchupMaxTries ? "gave_up:" + why.rawValue : "tries:\(n) " + why.rawValue)
@@ -169,13 +221,15 @@ extension AutoUpdater {
     if FileManager.default.fileExists(atPath: catchupPendingPath), catchupResume(co: co, head: head, version: version, on: on) { return }
     if head == commit { return skip("same_commit") }
     let key = commit + "|" + head
-    if let rec = catchupRecord()[key] {
+    // a wait that never ended three times is not a reason to stop: the step is offered to the owner on every launch (`catchupBusyOffer`)
+    let busyCapped = catchupCurrentRecord(key)?.hasPrefix("gave_up:busy") == true
+    if let rec = catchupCurrentRecord(key), !busyCapped {
       if !rec.hasPrefix("tries:") { return skip(rec.hasPrefix("gave_up") ? "gave_up_after_tries" : "already_tried") }
       if catchupTries(key) >= Self.catchupMaxTries { return skip("gave_up_after_tries") }
     }
     guard fetchCommit(co, commit) else {
       if hooks.offline() { return skip("offline") }  // not the app's fault, and not held against the pair
-      return catchupTransient(key, .commit)
+      return catchupTransient(key, .commit, beforeMove: true)
     }
     // only forward: a checkout that is ahead of this app's commit is left to the normal updater (never moved back)
     if gitRun(co, ["merge-base", "--is-ancestor", commit, "HEAD"])?.ok == true {
@@ -185,8 +239,8 @@ extension AutoUpdater {
     let ref = git(co, ["symbolic-ref", "--quiet", "--short", "HEAD"]) ?? head
     let run = CatchupRun(
       checkout: co, head: head, commit: commit, ref: ref, key: key, wait: QuietWait(since: hooks.awake()), owner: hooks.ownerActivity())
-    guard on else {  // automatic updates are off: nothing is applied; the owner is offered the step once, and it runs on their press
-      catchupOffer = run
+    guard on, !busyCapped else {  // automatic updates are off, or its wait never ended: the owner is offered the step, and it runs on their press
+      if on { catchupBackoff = run; catchupRetryAt = hooks.awake() } else { catchupOffer = run }
       audit("catchup_offered", ["commit": String(commit.prefix(12)), "head": String(head.prefix(12))])
       setStatus(.finishUpdate(version: version))
       return sayOnce("catchup|offer|" + key, AutoUpdate.finishUpdateLine(version))
@@ -198,8 +252,10 @@ extension AutoUpdater {
   /// The window's Finish update: the same run, with the owner's yes.
   public func finishCatchup() {
     queue.async {
-      guard var run = self.catchupOffer else { return }
+      guard var run = self.catchupOffer ?? self.catchupBackoff else { return }
       self.catchupOffer = nil
+      run.cap = nil  // the owner's press waits the full time, and a wait that never ends is counted as before
+      self.setStatus(.preparing(version: self.options.appVersion ?? ""))  // so that the offer coming back is a change the window shows
       run.wait = QuietWait(since: self.hooks.awake())
       run.owner = self.hooks.ownerActivity()
       self.audit("catchup_finish_pressed")
@@ -220,7 +276,7 @@ extension AutoUpdater {
         run.owner = ownerNow
       }
       if quiet, !(hooks.healthy() || hooks.sdkMainUp()) || !hooks.mainCanRestart() { quiet = false }
-      switch run.wait.look(quiet: quiet, now: now, cap: options.quietCap) {
+      switch run.wait.look(quiet: quiet, now: now, cap: run.cap ?? options.quietCap) {
       case .go:
         guard run.resumed else { return catchupMove(run, now: now) }
         run.proving = true  // already moved: only the restarts and their proof are left
@@ -231,7 +287,27 @@ extension AutoUpdater {
       case .wait: catchup = run
       case .gaveUp:
         audit("gave_up_waiting", ["why": "catchup"])
-        catchupTransient(run.key, .busy, say: false)  // counted: a Mac that is never quiet stops being asked after 3 launches
+        if run.cap != nil {  // a back-off retry: never counted, the offer stays and the next retry comes later
+          catchup = nil
+          return setStatus(.finishUpdate(version: options.appVersion ?? ""))
+        }
+        guard catchupTries(run.key) + 1 >= Self.catchupMaxTries else {
+          return catchupTransient(run.key, .busy, say: false)  // counted
+        }
+        // the third wait that never ended: not silence, but the owner's Finish update, on this launch and every later one
+        audit("catchup_failed", ["why": AutoUpdate.Failure.busy.rawValue, "try": "\(Self.catchupMaxTries)"])
+        catchupNote(run.key, "gave_up:" + AutoUpdate.Failure.busy.rawValue)
+        var offer = run
+        offer.wait = QuietWait(since: hooks.awake())
+        catchup = nil
+        if hooks.settings().on {  // updates on: never "wait for the owner": a quiet retry every launch and hour, beside the feed checks
+          catchupBackoff = offer
+          catchupRetryAt = hooks.awake() + Self.catchupRetryEvery
+        } else {
+          catchupOffer = offer
+        }
+        setStatus(.finishUpdate(version: options.appVersion ?? ""))
+        sayOnce("catchup|offer|" + run.key, AutoUpdate.finishUpdateLine(options.appVersion ?? ""))
       }
       return
     }
@@ -267,10 +343,10 @@ extension AutoUpdater {
   /// The updater's own `--prepare` (the checkout to the app's commit, packages installed), then the restarts.
   private func catchupMove(_ run: CatchupRun, now: Double) {
     setStatus(.preparing(version: options.appVersion ?? ""))
-    guard stageScript(for: run.checkout) else { return catchupTransient(run.key, .install) }
-    if let why = preflight(run.checkout) { return catchupTransient(run.key, why) }
+    guard stageScript(for: run.checkout) else { return catchupTransient(run.key, .install, beforeMove: true) }
+    if let why = preflight(run.checkout) { return catchupTransient(run.key, why, beforeMove: true) }
     try? FileManager.default.removeItem(atPath: preparePath)
-    guard catchupWritePending(run) else { return catchupTransient(run.key, .install) }  // before anything moves
+    guard catchupWritePending(run) else { return catchupTransient(run.key, .install, beforeMove: true) }  // before anything moves
     let out = runApply(applyArgs("--prepare", run, extra: ["--result", preparePath]), deps: true, timeout: options.prepareTimeout)
     let res = readResult(preparePath)
     guard out.ok, res?.ok == true else {
@@ -280,6 +356,7 @@ extension AutoUpdater {
         catchupNote(run.key, "skipped:" + why.rawValue)
         audit("catchup_skipped", ["why": why.rawValue])
         catchup = nil
+        catchupBackoff = nil
         return setStatus(.idle)
       }
       return catchupTransient(run.key, why, clearPending: res?.restored != false)
@@ -306,6 +383,7 @@ extension AutoUpdater {
     catchupClearPending()
     catchupNote(run.key, "done")
     hooks.post(AutoUpdate.updatedLine(options.appVersion ?? "this version"))
+    catchupBackoff = nil
     setStatus(.done(version: options.appVersion ?? ""))
     catchup = nil
   }

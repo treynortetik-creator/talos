@@ -245,4 +245,16 @@ struct UpdateCheckCoreTests {
       #expect(!s.offersInstallOnce, "\(s)")
     }
   }
+
+  /// #1463: a check never replaces the "Finish update" offer (the catch-up with automatic updates off), or its button could not be pressed.
+  @Test func aCheckMayStartOverTheRestingStatusesButNotOverPendingOnesOrTheFinishOffer() {
+    for s in [UpdateStatus.idle, .upToDate(version: "0.1.4"), .off, .couldntCheck(.timedOut), .available(version: "0.1.5")] {
+      #expect(s.allowsNewCheck(updatesOn: false) && s.allowsNewCheck(updatesOn: true), "\(s)")
+    }
+    for s in [UpdateStatus.checking, .downloading(version: "0.1.5"), .ready(version: "0.1.5"), .needsAllow(version: "0.1.5", clone: "/home/alex/talos")] {
+      #expect(!s.allowsNewCheck(updatesOn: true), "\(s)")
+    }
+    #expect(!UpdateStatus.finishUpdate(version: "0.1.5").allowsNewCheck(updatesOn: false), "updates off: the finish offer stays")
+    #expect(UpdateStatus.finishUpdate(version: "0.1.5").allowsNewCheck(updatesOn: true), "updates on: Finish is a shortcut, never a gate")
+  }
 }

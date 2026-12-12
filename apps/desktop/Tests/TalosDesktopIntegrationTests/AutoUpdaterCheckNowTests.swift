@@ -474,7 +474,24 @@ struct AutoUpdaterCheckNowTests {
     #expect(u.status == .failed(line: AutoUpdate.notHealthyLine, logPath: u.logPathForOwner))
   }
 
-  @Test func theAutomaticUpdateStillPostponesOnTheSdk() throws {
+  // Pantheon 12-12: SDK Macs must auto-update; the helper check (mainCanRestart) and SdkProof after the swap keep it safe.
+  @Test func theAutomaticUpdateGoesOnOnAnUpSdkMainWithoutThisAppsPaneHealth() throws {
+    let r = try Rig()
+    try r.publish()
+    r.healthyNow.set(true)  // on the SDK the wiring's health is the helper's Main up and the bridge live on the relay
+    let u = r.updater(hooks: { $0.sdkMainUp = { true } })
+    for _ in 0..<12 {
+      u.tick()
+      r.clock.edit { $0 += 30 }
+    }
+    #expect(!r.spawns.get().isEmpty, "swapped")
+    #expect(!r.audit().contains("not healthy itself"), "\(r.audit())")
+    #expect(!r.posts.get().contains(AutoUpdate.sdkRestartLine), "the restart notice is for Update now only")
+  }
+
+  /// Review R1-5: an up SDK Main skips the health gate for no automatic update: the bridge must be live too, or the swap would go ahead
+  /// and fail its proof afterwards.
+  @Test func theAutomaticUpdateStillPostponesOnTheSdkWhenTheBridgeIsNotHealthy() throws {
     let r = try Rig()
     try r.publish()
     r.healthyNow.set(false)
@@ -484,8 +501,20 @@ struct AutoUpdaterCheckNowTests {
       r.clock.edit { $0 += 30 }
     }
     #expect(r.spawns.get().isEmpty, "never swapped")
+    #expect(r.audit().contains("postponed version=1.5.0 why=this app is not healthy itself"), "\(r.audit())")
+  }
+
+  @Test func theAutomaticUpdateStillPostponesWhenTheSdkMainIsDown() throws {
+    let r = try Rig()
+    try r.publish()
+    r.healthyNow.set(false)
+    let u = r.updater(hooks: { $0.sdkMainUp = { false } })
+    for _ in 0..<12 {
+      u.tick()
+      r.clock.edit { $0 += 30 }
+    }
+    #expect(r.spawns.get().isEmpty, "never swapped")
     #expect(r.audit().contains("postponed version=1.5.0 why=this app is not healthy itself"))
-    #expect(!r.posts.get().contains(AutoUpdate.sdkRestartLine))
   }
 
   @Test func updateNowStillStopsWhenThisAppIsNotHealthy() throws {

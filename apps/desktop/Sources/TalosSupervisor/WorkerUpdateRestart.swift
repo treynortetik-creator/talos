@@ -236,7 +236,7 @@ extension WorkerManager {
     let capture = run(tmux(id).capturePane())
     guard capture.ok else { return false }
     let rows = TmuxCommands.parseCapture(capture.out)
-    if guardShape(rows) != .none || PointerTyper.inputBox(rows: rows) == nil || PointerTyper.draftPresent(rows: rows) { return false }
+    if guardShape(rows) != .none || PointerTyper.inputBox(rows: rows) == nil || draftPresent(id, rows) { return false }
     guard let keys = clientActivities(id, fresh: true) else { return false }
     return !keys.contains { t - $0 < updateRestart.keysQuiet }
   }

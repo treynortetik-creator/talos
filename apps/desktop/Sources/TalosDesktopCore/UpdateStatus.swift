@@ -117,6 +117,17 @@ public enum UpdateStatus: Equatable, Sendable {
     return false
   }
 
+  /// Whether "Check for Updates" may begin a check over this status: not while one is under way, an update waits, or the code folder
+  /// waits for the owner's OK. And, with automatic updates OFF, not while the catch-up's "Finish update" is offered (#1463): a check
+  /// would replace the offer and leave no way to press the button, so a newer release is looked for only after the finish. With them ON
+  /// the offer is a shortcut beside the normal checks and never a gate.
+  public func allowsNewCheck(updatesOn: Bool) -> Bool {
+    !isBusy && pendingVersion == nil && allowClone == nil && (updatesOn || !offersFinishUpdate)
+  }
+
+  /// What the window says when a check was refused because the finish is pending (updates off).
+  public static let finishFirstNote = "Finish the pending update first; Talos looks for newer versions after it."
+
   /// Still working: the window shows it is live.
   public var isBusy: Bool {
     switch self {

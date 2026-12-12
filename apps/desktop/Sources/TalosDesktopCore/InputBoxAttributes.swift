@@ -72,7 +72,15 @@ public enum InputBoxAttributes {
           j += 1
         }
         if j < chars.count, chars[j] == "m" {
-          for code in params.split(separator: ";", omittingEmptySubsequences: false) {
+          let fields = params.split(separator: ";", omittingEmptySubsequences: false)
+          var f = 0
+          while f < fields.count {
+            let code = fields[f]
+            f += 1
+            // 38, 48 and 58 take `5;n` or `2;r;g;b`: those fields are colour numbers, never codes (`38;5;2` is green, not dim)
+            if code == "38" || code == "48" || code == "58", f < fields.count {
+              if fields[f] == "5" { f += 2 } else if fields[f] == "2" { f += 4 }
+            }
             switch code.isEmpty ? "0" : String(code) {
             case "0": dim = false; reverse = false
             case "1", "39": break

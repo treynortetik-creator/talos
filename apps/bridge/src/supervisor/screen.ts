@@ -299,8 +299,15 @@ function cells(row: string, st: { dim: boolean; reverse: boolean }): Cell[] {
       let j = i + 2
       let params = ''
       while (j < chars.length && !isCsiFinal((chars[j] as string).charCodeAt(0))) params += chars[j++]
-      if (chars[j] === 'm')
-        for (const code of params.split(';')) {
+      if (chars[j] === 'm') {
+        const fields = params.split(';')
+        for (let f = 0; f < fields.length; ) {
+          const code = fields[f++] as string
+          // 38, 48 and 58 take `5;n` or `2;r;g;b`: those fields are colour numbers, never codes (`38;5;2` is green, not dim)
+          if ((code === '38' || code === '48' || code === '58') && f < fields.length) {
+            if (fields[f] === '5') f += 2
+            else if (fields[f] === '2') f += 4
+          }
           // only these are known (the Mac's InputBoxAttributes): any other code counts as "not dim", the safe side
           switch (code === '' ? '0' : code) {
             case '0':
@@ -326,6 +333,7 @@ function cells(row: string, st: { dim: boolean; reverse: boolean }): Cell[] {
               st.dim = false
           }
         }
+      }
       i = j
       continue
     }

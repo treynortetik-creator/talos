@@ -1,5 +1,6 @@
 import Foundation
 import SwiftTerm
+import TalosDesktopCore
 
 /// Fallback host (DESKTOP-SPEC D15, 4.6): the app owns the pty through SwiftTerm's `LocalProcess` (forkpty, so the child
 /// is its own session leader and process group). A headless `Terminal` keeps the screen for `visibleRows()`. The agent
@@ -108,6 +109,48 @@ public final class SwiftTermPtyHost: PtyHost, LocalProcessDelegate, TerminalDele
     }
     while let last = out.last, last.trimmingCharacters(in: .whitespaces).isEmpty { out.removeLast() }
     return out
+  }
+
+  /// The screen with the attributes the host keeps per cell, written as the escape codes `InputBoxAttributes` reads: SGR 2 for a dim
+  /// cell and SGR 7 for an inverse one, a reset (SGR 0) wherever neither holds. Colours are not kept: they are not read. Claude's grey
+  /// suggested prompt is dim, so the same reading that tells it from the owner's text on tmux works here (issue 1462).
+  public func visibleRowsEscaped() -> [String]? {
+    guard let t = lock.withLock({ terminal }) else { return nil }
+    var out: [String] = t.terminalLock.withLock {
+      (0..<t.rows).map { r -> String in
+        guard let line = t.getLine(row: r) else { return "" }
+        var row = ""
+        var dim = false, inverse = false
+        for c in 0..<line.getTrimmedLength() {
+          let cell = line[c]
+          if cell.width == 0 { continue }  // the second half of a wide character
+          let style = cell.attribute.style
+          let d = style.contains(.dim), i = style.contains(.inverse)
+          if d != dim || i != inverse {
+            row += "\u{1B}[0m" + (d ? "\u{1B}[2m" : "") + (i ? "\u{1B}[7m" : "")
+            (dim, inverse) = (d, i)
+          }
+          row.append(cell.getCharacter())
+        }
+        if dim || inverse { row += "\u{1B}[0m" }
+        return row
+      }
+    }
+    while let last = out.last, InputBoxAttributes.stripEscapes(last).trimmingCharacters(in: .whitespaces).isEmpty { out.removeLast() }
+    return out
+  }
+
+  /// Tests: a screen with no process, fed the bytes a program would print.
+  func showForTests(_ bytes: [UInt8]) {
+    var opts = TerminalOptions.default
+    opts.cols = cols
+    opts.rows = rows
+    let t = lock.withLock { () -> Terminal in
+      let t = terminal ?? Terminal(delegate: self, options: opts)
+      terminal = t
+      return t
+    }
+    t.terminalLock.withLock { t.feed(buffer: bytes[...]) }
   }
 
   public func lastOutputAt() -> Date? { lock.withLock { _lastOutput } }

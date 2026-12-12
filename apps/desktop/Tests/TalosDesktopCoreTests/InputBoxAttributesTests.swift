@@ -36,10 +36,28 @@ struct InputBoxAttributesTests {
     #expect(InputBoxAttributes.draftPresent(escapedRows: try RealScreens.rows("draft-input")) == true)
   }
 
+  /// REAL 2.1.346 capture (issue 1462): the idle suggestion is one dim run after `❯` NBSP, with no reverse cursor cell.
+  @Test func theReal2_1_346SuggestionIsNotADraftButTheSameTextAtNormalIntensityIs() throws {
+    let rows = try RealScreens.rows("idle-suggestion", in: "real-2.1.346-suggestion")
+    #expect(rows.contains { $0.contains("\u{1B}[2mcheck the end-of-turn hook now") }, "control: the capture has the dim run")
+    #expect(PointerTyper.draftPresent(rows: rows.map { InputBoxAttributes.stripEscapes($0) }), "control: the plain text alone reads as a draft")
+    #expect(InputBoxAttributes.draftPresent(escapedRows: rows) == false)
+    let normal = rows.map { $0.replacingOccurrences(of: "\u{1B}[2m", with: "") }
+    #expect(InputBoxAttributes.draftPresent(escapedRows: normal) == true)
+  }
+
   // SYNTHETIC rows from here: the state is tracked across the whole row, code by code, left to right.
   private let rule = String(repeating: "\u{2500}", count: 40)
   private func box(_ input: String) -> [String] { ["output", rule, input, rule, "  ? for shortcuts"] }
   private let esc = "\u{1B}["
+
+  /// Review R1-4: the fields after 38, 48 and 58 are colour numbers, not codes: `38;5;2` is not "dim".
+  @Test func syntheticExtendedColourFieldsAreNotCodes() {
+    for code in ["38;5;2", "48;5;2", "58;5;2", "38;2;10;20;2", "48;2;2;2;2", "38;2;2;2;2"] {
+      #expect(InputBoxAttributes.draftPresent(escapedRows: box("\u{276F}\u{00A0}\(esc)\(code)mhello\(esc)0m")) == true, "\(code)")
+    }
+    #expect(InputBoxAttributes.draftPresent(escapedRows: box("\u{276F}\u{00A0}\(esc)2m\(esc)38;5;2mTry\(esc)0m")) == true, "a colour after dim still ends dim (unknown code)")
+  }
 
   @Test func syntheticDimThenResetThenNormalTextIsADraft() {
     #expect(InputBoxAttributes.draftPresent(escapedRows: box("\u{276F}\u{00A0}\(esc)2mTry \(esc)0mhello")) == true)

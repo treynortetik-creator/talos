@@ -267,6 +267,17 @@ describe('a draft in the input box, by its colours', () => {
     expect(draftPresent([rule, '\u276F\u00A0\u001b[2mTry\u001b[0m', rule])).toBe(false)
     expect(draftPresent([rule, '\u276F\u00A0\u001b[2m\u001b[31mTry\u001b[0m', rule])).toBe(true)
   })
+  it('the fields after 38, 48 and 58 are colour numbers, not codes: a coloured draft is a draft (R1-4)', () => {
+    const rule = '\u2500'.repeat(40)
+    for (const code of ['38;5;2', '48;5;2', '58;5;2', '38;2;10;20;2', '48;2;2;2;2'])
+      expect([code, draftPresent([rule, `\u276F\u00A0\u001b[${code}mhello\u001b[0m`, rule])]).toEqual([code, true])
+  })
+  it('the real 2.1.346 idle suggestion (one dim run, no cursor cell) is no draft; the same text at normal intensity is (#1462)', () => {
+    const real = rows('real-2.1.346-suggestion/idle-suggestion.txt')
+    expect(real.some((r) => r.includes('\u001b[2mcheck the end-of-turn hook now'))).toBe(true)
+    expect(draftPresent(real)).toBe(false)
+    expect(draftPresent(real.map((r) => r.replace('\u001b[2m', '')))).toBe(true)
+  })
 })
 
 describe('a stale or live login line on the real 2.1.346 panes (#1453)', () => {

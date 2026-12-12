@@ -99,7 +99,9 @@ public final class AutoUpdater: @unchecked Sendable {
     /// This app is healthy now (`AutoUpdate.healthy`: Main running, the bridge live on the relay). Only the version a pending update
     /// is for ever reports it.
     public var healthy: @Sendable () -> Bool = { false }
-    /// Main runs on the SDK under the helper and is up: this app has no Main of its own, so only an Update now may go on without `healthy`.
+    /// Main runs on the SDK under the helper and is up: this app has no Main of its own, so an Update now goes on without `healthy` (the pane health
+    /// is never true there). An automatic update needs `healthy` (wired to the helper's Main being up, and the bridge live), `mainCanRestart`,
+    /// and the proof after the swap.
     public var sdkMainUp: @Sendable () -> Bool = { false }
     /// This app is healthy after an update to `commit` that began at `since` (wall seconds): `AutoUpdate.healthyAfterUpdate`, the
     /// bridge running the release's code, started after the swap, under this app's Main.
@@ -209,6 +211,10 @@ public final class AutoUpdater: @unchecked Sendable {
   var catchupTried = false
   var catchup: CatchupRun?
   var catchupOffer: CatchupRun?  // automatic updates are off: the run waits for the owner's Finish update
+  /// Updates on, the catch-up's waits never ended three times: quiet retries go on (`catchupRetryDue`), Finish update is a shortcut.
+  var catchupBackoff: CatchupRun?
+  var catchupRetryAt = 0.0
+  var feedCheckRunning = false  // while the feed check runs its answers do not replace that offer (`feedKeepsOffer`)
   var forcedWait = QuietWait()
   var forcedOwner: String?
   var forcedThreads = ForcedThreads()
@@ -310,6 +316,7 @@ public final class AutoUpdater: @unchecked Sendable {
   }
 
   func setStatus(_ s: UpdateStatus) {
+    if feedKeepsOffer(s) { return }
     let changed = statusLock.withLock { () -> Bool in
       if _status == s { return false }
       _status = s
@@ -463,6 +470,7 @@ public final class AutoUpdater: @unchecked Sendable {
       catchupBegin(on: true)
     }
     if catchup != nil { return catchupStep(now) }
+    if catchupRetryDue(now) { return catchupStep(now) }
     switch phase {
     case .idle(let next):
       if now >= next { check(feed: s.feed) }
@@ -598,6 +606,8 @@ public final class AutoUpdater: @unchecked Sendable {
 
   /// `manual`: the owner asked (the menu, or `talos-app update`): a release that failed in the last day is tried again.
   private func check(feed: String?, manual: Bool = false) {
+    feedCheckRunning = true
+    defer { feedCheckRunning = false }
     let now = hooks.awake()
     phase = .idle(next: nextCheck(now))
     forced = false

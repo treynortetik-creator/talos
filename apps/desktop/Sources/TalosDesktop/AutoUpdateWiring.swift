@@ -189,7 +189,8 @@ extension SupervisorController {
     }
     hooks.healthy = {
       AutoUpdate.healthy(
-        mainRunning: sup.status.phase == .running,
+        mainRunning: AutoUpdate.mainRunningForHealth(
+          onSdk: sup.status.mainRuntime == .sdk, sdkMainUp: sup.status.sdkMainUp, phaseRunning: sup.status.phase == .running),
         bridge: BridgeStatus.decode(FileManager.default.contents(atPath: home + "/status.json") ?? Data()), now: Date(),
         pidAlive: { kill($0, 0) == 0 || errno == EPERM })
     }

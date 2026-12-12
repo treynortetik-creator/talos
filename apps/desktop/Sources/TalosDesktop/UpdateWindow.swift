@@ -16,6 +16,8 @@ final class UpdateController: ObservableObject {
   @Published private(set) var status: UpdateStatus = .idle
   /// Shown once per version, the first time it is ready; cleared by Update now or Later.
   @Published private(set) var banner: String?
+  /// Said under the status when a check was refused because the catch-up's Finish update is pending (automatic updates off).
+  @Published private(set) var checkNote: String?
   weak var updater: AutoUpdater?
   var openWindow: () -> Void = {}
   /// Tests replace this so no panel is shown.
@@ -31,6 +33,7 @@ final class UpdateController: ObservableObject {
 
   func apply(_ s: UpdateStatus) {
     status = s
+    if !s.offersFinishUpdate { checkNote = nil }
     // the owner pressed Update now before the app was replaced: this (new) app shows them the restart and the end, without taking focus
     if let u = updater, let made = (try? FileManager.default.attributesOfItem(atPath: u.ownerAskedPath))?[.modificationDate] as? Date {
       let fresh = Date().timeIntervalSince(made) < 3600
@@ -128,7 +131,10 @@ final class UpdateController: ObservableObject {
   /// could not check with Try again. Nothing here waits on a session, the bridge or the clone question; a stalled look ends after
   /// `checkTimeout` seconds.
   func startCheck() {
-    guard !status.isBusy, status.pendingVersion == nil, status.allowClone == nil else { return }
+    guard status.allowsNewCheck(updatesOn: updatesAreOn()) else {
+      if status.offersFinishUpdate, !status.isBusy { checkNote = UpdateStatus.finishFirstNote }
+      return
+    }
     checkGen += 1
     checksStarted += 1
     let gen = checkGen
@@ -444,6 +450,12 @@ struct UpdateWindow: View {
         .foregroundStyle(UpdatePalette.ink)
         .fixedSize(horizontal: false, vertical: true)
         .textSelection(.enabled)
+      if let note = controller.checkNote {
+        Text(note)
+          .font(.custom("Inter", size: 14))
+          .foregroundStyle(UpdatePalette.ink)
+          .fixedSize(horizontal: false, vertical: true)
+      }
       Spacer(minLength: 4)
       HStack {
         Spacer()

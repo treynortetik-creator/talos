@@ -112,7 +112,8 @@ describe('the upload path through the edge', () => {
     await new Promise((r) => setTimeout(r, 500));
     for (const e of [dev, prod]) {
       const all = readLog(e) + readErrLog(e);
-      expect(all).not.toContain('Zz'); expect(all).not.toContain('9d8c7b6a-1111');
+      // 8 chars of the token's tail: a bare 'Zz' also matches a random mkdtemp suffix in Caddy's own storage-path log line
+      expect(all).not.toContain('ZzZzZzZz'); expect(all).not.toContain('9d8c7b6a-1111');
     }
   });
   it('POST /import/upload is the web form\'s path: to the web app with a 200 MB cap; every other spelling keeps 1 MB', async () => {

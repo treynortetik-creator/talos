@@ -137,6 +137,11 @@ struct AutoUpdateCoreTests {
     #expect(!AutoUpdate.healthy(mainRunning: true, bridge: status(connected: false), now: now, pidAlive: alive), "not on the relay")
     #expect(!AutoUpdate.healthy(mainRunning: true, bridge: status(connected: true, age: 120), now: now, pidAlive: alive), "stale")
     #expect(!AutoUpdate.healthy(mainRunning: true, bridge: status(connected: true), now: now, pidAlive: { _ in false }), "dead bridge")
+    // what the app counts as "Main running" (#1387): the pane's phase on the pane runtime, the helper's Main being up on the SDK
+    #expect(AutoUpdate.mainRunningForHealth(onSdk: true, sdkMainUp: true, phaseRunning: false), "SDK, phase pinned idle, Main up")
+    #expect(!AutoUpdate.mainRunningForHealth(onSdk: true, sdkMainUp: false, phaseRunning: true), "SDK, Main down")
+    #expect(!AutoUpdate.mainRunningForHealth(onSdk: false, sdkMainUp: true, phaseRunning: false), "pane runtime, phase idle")
+    #expect(AutoUpdate.mainRunningForHealth(onSdk: false, sdkMainUp: false, phaseRunning: true))
     #expect(!AutoUpdate.healthy(mainRunning: true, bridge: nil, now: now, pidAlive: alive), "unreadable")
     #expect(AutoUpdate.healthFileName("1.5.0") == "healthy-1.5.0.json")
     #expect(

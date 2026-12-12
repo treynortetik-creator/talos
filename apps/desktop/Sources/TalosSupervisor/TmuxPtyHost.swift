@@ -824,6 +824,12 @@ public final class TmuxPtyHost: PtyHost, @unchecked Sendable {
     return rows
   }
 
+  public func visibleRowsEscaped() -> [String]? {
+    guard lock.withLock({ paneId }) != nil else { return nil }
+    let r = tmux(commands.capturePaneEscaped())
+    return r.ok ? TmuxCommands.parseCapture(r.out) : nil
+  }
+
   /// The screen the supervisor's own tick read within the last `maxAge` seconds: the poll below keeps the last screen for an exit report
   /// and asks tmux for one only when nobody has.
   func recentRows(maxAge: Double) -> [String]? {
