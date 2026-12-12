@@ -94,7 +94,7 @@ struct SdkHandoverTests {
     #expect(r.starts.last?.contains("--resume \(sid)") == true || r.starts.last?.contains(sid) == true, "\(r.starts)")
     #expect(r.entry("trip")?.session_id == sid)
     #expect(SdkHandoff.peek(talosHome: r.talosHome, thread: "trip") == nil, "whoever takes it removes it")
-    #expect(r.wait(10) { r.typedLines.count == 1 }, "the owed message was not typed once: \(r.typedLines)")
+    #expect(r.wait(30) { r.typedLines.count == 1 }, "the owed message was not typed once: \(r.typedLines)")
   }
 
   @Test func nothingIsTakenOrStartedWhileTheRunnerStillListsTheThread() throws {

@@ -221,6 +221,7 @@ describe('the download (the owner’s session, the current version, inert)', () 
     expect(disp).toContain('Rota%20%C3%A9')
     expect(res.headers.get('content-type')).toBe('text/html; charset=utf-8')
     expect(res.headers.get('content-security-policy')).toBe(LOCKED_PAGE_CSP)
+    expect(res.headers.get('content-security-policy')).toBe("sandbox; default-src 'none'")
     expect(res.headers.get('x-content-type-options')).toBe('nosniff')
     expect(res.headers.get('referrer-policy')).toBe('no-referrer')
     expect(res.headers.get('cross-origin-resource-policy')).toBe('same-origin')
@@ -247,6 +248,11 @@ describe('the frame (the owner’s devices only in phase 1)', () => {
     expect(res.status).toBe(200)
     expect(res.headers.get('content-security-policy')).toBe(PAGE_CSP)
     expect(res.headers.get('content-type')).toBe('text/html; charset=utf-8')
+    // word for word, so the test does not follow a loosened constant: opaque origin, script only, no network
+    expect(res.headers.get('content-security-policy')).toMatch(/^sandbox allow-scripts; default-src 'none';/)
+    expect(res.headers.get('content-security-policy')).not.toMatch(
+      /connect-src|allow-same-origin|allow-forms|allow-popups|allow-top-navigation/,
+    )
     expect(res.headers.get('cache-control')).toBe('private, no-store')
     expect(res.headers.get('x-content-type-options')).toBe('nosniff')
     expect(res.headers.get('referrer-policy')).toBe('no-referrer')
@@ -293,6 +299,8 @@ describe('the frame (the owner’s devices only in phase 1)', () => {
     expect(body).toContain(
       `<iframe src="/p/${page_id}/frame" sandbox="${PAGE_SANDBOX_ATTR}" referrerpolicy="no-referrer"`,
     )
+    expect(body).toContain('sandbox="allow-scripts"') // literally: never allow-same-origin
+    expect(body).not.toContain('allow-same-origin')
     expect(body).toContain('<title>Rota &lt;&amp;&gt; &quot;x&quot;</title>')
     // the one inline script is the listener, and its hash is the only thing added to script-src
     expect(body).toContain(`<script>${PAGE_WRAPPER_SCRIPT}</script>`)

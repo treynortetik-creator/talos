@@ -231,14 +231,14 @@ describe('ci-runner.sh guard: the optional job list of a dispatch', () => {
   it('takes a comma list of names, or nothing', () => {
     expect(run('guard', { ...d, INPUT_JOBS: '' }).code).toBe(0)
     expect(run('guard', { ...d, INPUT_JOBS: 'desktop' }).code).toBe(0)
-    expect(run('guard', { ...d, INPUT_JOBS: 'check,browser,mobile' }).code).toBe(0)
+    expect(run('guard', { ...d, INPUT_JOBS: 'check,mod,mobile' }).code).toBe(0)
   })
   it('refuses anything that could be an option or a command', () => {
     for (const j of ['--keep', 'a b', 'a;b', '$(id)', ',a', 'a,', 'a,,b', 'A', 'a\nb', 'a-b']) {
       expect(run('guard', { ...d, INPUT_JOBS: j }).code, JSON.stringify(j)).toBe(1)
     }
   })
-  it('refuses a name that is not one of the six jobs (a typo would leave a red local-ci/<typo> on the commit)', () => {
+  it('refuses a name that is not one of the five jobs (a typo would leave a red local-ci/<typo> on the commit)', () => {
     for (const j of ['dekstop', 'desktop,mobil', 'nope', 'checks']) {
       const r = run('guard', { ...d, INPUT_JOBS: j })
       expect(r.code, j).toBe(1)
@@ -248,7 +248,8 @@ describe('ci-runner.sh guard: the optional job list of a dispatch', () => {
   it('knows exactly the jobs ci-local.sh runs by default', () => {
     const local = readFileSync(join(here, 'ci-local.sh'), 'utf8')
     const all = /^PR="" REF="" JOBS="([a-z,]+)"/m.exec(local)?.[1] ?? ''
-    expect(all.split(',')).toHaveLength(6)
+    expect(all.split(',')).toEqual(['check', 'mod', 'image', 'desktop', 'mobile']) // browser is cut: ad-hoc live runs
+    expect(run('guard', { ...d, INPUT_JOBS: 'browser' }).code).toBe(1) // and no longer a job a dispatch may ask for
     for (const j of all.split(',')) expect(run('guard', { ...d, INPUT_JOBS: j }).code, j).toBe(0)
   })
 })
@@ -1242,7 +1243,7 @@ esac`
     )
     expect(d.code).toBe(0)
     expect(readFileSync(s.calls, 'utf8')).toContain('args: --ref feat/x --full --jobs desktop,mobile')
-    // Empty is all six jobs, as before.
+    // Empty is all five jobs, as before.
     const e = setup()
     run(
       'run',
@@ -1463,7 +1464,7 @@ esac`
     it('main green, or GitHub unreadable: it settles (a failed read is no reason to skip the wait)', () => {
       const s = setup()
       for (const body of [
-        `case "$*" in *"commits?sha=main"*) echo ${'b'.repeat(40)} ;; *"/status"*) for j in check mod browser image desktop mobile; do printf 'local-ci/%s\\tsuccess\\tpassed on ci-runner in 9s\\n' $j; done ;; esac`,
+        `case "$*" in *"commits?sha=main"*) echo ${'b'.repeat(40)} ;; *"/status"*) for j in check mod image desktop mobile; do printf 'local-ci/%s\\tsuccess\\tpassed on ci-runner in 9s\\n' $j; done ;; esac`,
         'exit 1',
       ]) {
         const gh = bin({ gh: body })
@@ -1582,21 +1583,6 @@ ${readFails ? 'exit 1' : `printf '%b' '${rows}'`}`,
       expect(posts, status).toHaveLength(1)
       expect(posts[0], status).toContain(`state=${state} `)
       expect(posts[0], status).toContain(`description=${words}`)
-    }
-  })
-
-  // Titan's browser job (CI_RUN_JOBS=browser) killed, timed out or on a lost runner leaves its pending: the sweep closes it as a RUNNER
-  // fault, which `ci-runner.sh redispatch` matches. A cancel by a person is not one.
-  it("Titan's browser job: a killed or timed-out step closes as a RUNNER error, a cancel does not", () => {
-    for (const [status, words] of [
-      ['failure', 'not tested: RUNNER: the run step ended before browser reported'],
-      ['', 'not tested: RUNNER: the run step ended before browser reported'],
-      ['cancelled', 'not tested: run cancelled before this job reported'],
-    ] as const) {
-      const g = fakeGh(`local-ci/browser\tpending\t${url}\n`)
-      const r = run('sweep', { ...envFor(g.T), CI_RUN_JOBS: 'browser', CI_JOB_STATUS: status }, g.b)
-      expect(r.code, status).toBe(0)
-      expect(g.posts()[0], status).toContain(`description=${words}`)
     }
   })
 
@@ -1889,38 +1875,43 @@ describe("ci-runner.sh logs: a red run uploads its own commit's logs, not the wh
 
 describe('ci-runner.sh verdict: the last verdict on main, and why newer commits have none', () => {
   const ok = (c: string) => `local-ci/${c}\tsuccess\tpassed on ci-runner in 40s`
-  const six = ['check', 'mod', 'browser', 'image', 'desktop', 'mobile']
-  const allPassed = six.map(ok)
+  const five = ['check', 'mod', 'image', 'desktop', 'mobile'] // browser is cut: ad-hoc live runs, docs/CI-LOCAL.md
+  const allPassed = five.map(ok)
   const classify = (lines: string[]) =>
     sh(`ci_classify <<'X'\n${lines.join('\n')}\nX`)
       .out.replace(/\n$/, '')
       .split('\t')
 
   describe('the grading of one commit (ci_classify)', () => {
-    it('all six contexts, each "passed on ...", is green', () => {
+    it('the required set is exactly the five: browser is not in CI_CONTEXTS, and a commit with a failed local-ci/browser row is still green', () => {
+      const src = readFileSync(join(here, 'ci-runner.sh'), 'utf8')
+      expect(/^CI_CONTEXTS="([^"]*)"/m.exec(src)?.[1]).toBe('check mod image desktop mobile')
+      expect(classify([...allPassed, 'local-ci/browser\tfailure\tfailed on ci-runner'])[0]).toBe('green')
+    })
+    it('all five contexts, each "passed on ...", is green', () => {
       expect(classify(allPassed)[0]).toBe('green')
     })
     describe('local-ci/nyx: required when the run posted it, never when it did not', () => {
       const skipped = (c: string) => `local-ci/${c}\tsuccess\tskipped: no ${c} inputs changed since abc1234`
-      const nyxOnly = (nyx: string) => [...six.map(skipped), nyx]
-      it('a Nyx-only plan (the six skipped as unaffected) with nyx red is red', () => {
+      const nyxOnly = (nyx: string) => [...five.map(skipped), nyx]
+      it('a Nyx-only plan (the five skipped as unaffected) with nyx red is red', () => {
         expect(classify(nyxOnly('local-ci/nyx\tfailure\tfailed on ci-runner'))[0]).toBe('red')
         expect(classify(nyxOnly('local-ci/nyx\tpending\trunning'))[0]).toBe('pending')
         expect(classify(nyxOnly('local-ci/nyx\terror\tcancelled'))[0]).toBe('interrupted')
       })
-      it('a Nyx-only plan with nyx green is green, the six listed as skipped', () => {
+      it('a Nyx-only plan with nyx green is green, the five listed as skipped', () => {
         const r = classify(nyxOnly(ok('nyx')))
         expect(r[0]).toBe('green')
         expect(r[1]).toContain('passed: nyx')
       })
       it('a Talos-only plan has no nyx and needs none; check skipped without nyx is still no verdict', () => {
         expect(classify(allPassed)[0]).toBe('green')
-        expect(classify(six.map(skipped))[0]).toBe('skipped')
+        expect(classify(five.map(skipped))[0]).toBe('skipped')
       })
-      it('a mixed plan needs both: the six green with nyx red is red, and nyx green beside them is green', () => {
+      it('a mixed plan needs both: the five green with nyx red is red, and nyx green beside them is green', () => {
         expect(classify([...allPassed, 'local-ci/nyx\tfailure\tfailed on ci-runner'])[0]).toBe('red')
         expect(classify([...allPassed, ok('nyx')])[0]).toBe('green')
-        expect(classify([...allPassed.slice(0, 5), 'local-ci/mobile\tfailure\tx', ok('nyx')])[0]).toBe('red')
+        expect(classify([...allPassed.slice(0, 4), 'local-ci/mobile\tfailure\tx', ok('nyx')])[0]).toBe('red')
         expect(classify([...allPassed.slice(1), ok('nyx')])[0]).toBe('partial') // check never reported
       })
     })
@@ -1929,12 +1920,12 @@ describe('ci-runner.sh verdict: the last verdict on main, and why newer commits 
       expect(classify([mark])[0]).toBe('none')
       // the mark never turns a commit's own results into something else, either way
       expect(classify([mark, ...allPassed])[0]).toBe('green')
-      expect(classify([mark, ...allPassed.slice(0, 5), 'local-ci/mobile\tfailure\tfailed on ci-runner'])[0]).toBe('red')
+      expect(classify([mark, ...allPassed.slice(0, 4), 'local-ci/mobile\tfailure\tfailed on ci-runner'])[0]).toBe('red')
     })
     it('"with warnings" in the description is still green: a warned step (personal data, audit, sleep) never changes a job status', () => {
       const warned = allPassed.map((l) => `${l}, with warnings (see its log)`)
       expect(classify(warned)[0]).toBe('green')
-      expect(classify([...allPassed.slice(0, 5), ok('mobile').concat(', with warnings (see its log)')])[0]).toBe(
+      expect(classify([...allPassed.slice(0, 4), ok('mobile').concat(', with warnings (see its log)')])[0]).toBe(
         'green',
       )
     })
@@ -1959,7 +1950,7 @@ describe('ci-runner.sh verdict: the last verdict on main, and why newer commits 
         'skipped: no mobile inputs changed',
         'skipped: no mobile inputs changed since',
         'skipped: no inputs',
-        'skipped: no browser inputs changed since abc1234', // another job's words
+        'skipped: no browser inputs changed since abc1234', // another job's words (browser is no job)
         'skipped: no mobile inputs changed since zzz1234', // not a sha
       ]) {
         const odd = allPassed.map((l) => (l.startsWith('local-ci/mobile\t') ? `local-ci/mobile\tsuccess\t${why}` : l))
@@ -1967,7 +1958,7 @@ describe('ci-runner.sh verdict: the last verdict on main, and why newer commits 
       }
     })
     it('a cancelled run\'s "not tested:" error is no verdict, never red or green; a real failure beside it is still red', () => {
-      const cancelled = six.map(
+      const cancelled = five.map(
         (c) => `local-ci/${c}\terror\tnot tested: run cancelled before this job reported (on ci-runner); re-run`,
       )
       expect(classify(cancelled)[0]).not.toMatch(/^(red|green)$/)
@@ -1976,11 +1967,11 @@ describe('ci-runner.sh verdict: the last verdict on main, and why newer commits 
       const red = [`local-ci/check\tfailure\tfailed on ci-runner`, ...cancelled.slice(1)]
       expect(classify(red)[0]).toBe('red')
     })
-    it('report-ci/fast is not one of the six: its failure or its pending never changes the verdict', () => {
+    it('report-ci/fast is not one of the five: its failure or its pending never changes the verdict', () => {
       for (const row of [
         'report-ci/fast\tfailure\tfailed on ci-runner',
         'report-ci/fast\tpending\trunning',
-        // an older ci-local.sh closing a newer run's fast lane posts it under local-ci/: not one of the six either
+        // an older ci-local.sh closing a newer run's fast lane posts it under local-ci/: not one of the five either
         'local-ci/fast\terror\trun ended before this job reported',
       ])
         expect(classify([row, ...allPassed])[0], row).toBe('green')
@@ -1995,7 +1986,7 @@ describe('ci-runner.sh verdict: the last verdict on main, and why newer commits 
       expect(r[1]).toContain('passed on retry: check')
     })
     it('a missing context is never green: a stubbed job or a shortened JOBS list leaves one out', () => {
-      for (const gone of six) {
+      for (const gone of five) {
         const r = classify(allPassed.filter((l) => !l.startsWith(`local-ci/${gone}\t`)))
         expect(r[0], gone).toBe('partial')
         expect(r[1], gone).toContain(gone)
@@ -2010,21 +2001,21 @@ describe('ci-runner.sh verdict: the last verdict on main, and why newer commits 
         'skipped (passed on a rumour)',
         '',
       ]) {
-        const r = classify([...allPassed.slice(0, 4), `local-ci/desktop\tsuccess\t${why}`, ok('mobile')])
+        const r = classify([...allPassed.slice(0, 3), `local-ci/desktop\tsuccess\t${why}`, ok('mobile')])
         expect(r[0], why).toBe('skipped')
         expect(r[1], why).toContain('desktop')
       }
     })
     it('"skipped: no affected files" is no failure and no pass: green, with the skipped jobs listed apart', () => {
       const skip = (c: string) => `local-ci/${c}\tsuccess\tskipped: no affected files`
-      const r = classify([...allPassed.slice(0, 4), skip('desktop'), skip('mobile')])
+      const r = classify([...allPassed.slice(0, 3), skip('desktop'), skip('mobile')])
       expect(r[0]).toBe('green')
-      expect(r[1]).toBe('passed: check mod browser image; skipped, no affected files: desktop mobile')
+      expect(r[1]).toBe('passed: check mod image; skipped, no affected files: desktop mobile')
       // one skipped job among passes
-      expect(classify([...allPassed.slice(0, 5), skip('mobile')])[0]).toBe('green')
+      expect(classify([...allPassed.slice(0, 4), skip('mobile')])[0]).toBe('green')
     })
     it('that skip is read only as exactly those words, and never for check, the job that always runs', () => {
-      const withDesktop = (d: string) => [...allPassed.slice(0, 4), `local-ci/desktop\tsuccess\t${d}`, ok('mobile')]
+      const withDesktop = (d: string) => [...allPassed.slice(0, 3), `local-ci/desktop\tsuccess\t${d}`, ok('mobile')]
       for (const d of [
         'skipped: no affected files.',
         'skipped: no affected files, passed on ci-runner',
@@ -2042,11 +2033,11 @@ describe('ci-runner.sh verdict: the last verdict on main, and why newer commits 
     })
     it('a skip does not hide a failure, a pending job or a missing context', () => {
       const skip = (c: string) => `local-ci/${c}\tsuccess\tskipped: no affected files`
-      const base = [...allPassed.slice(0, 3), skip('desktop'), skip('mobile')] // image is missing
+      const base = [...allPassed.slice(0, 2), skip('desktop'), skip('mobile')] // image is missing
       expect(classify(base)[0]).toBe('partial')
-      const red = [...allPassed.slice(0, 3), 'local-ci/image\tfailure\tx', skip('desktop'), skip('mobile')]
+      const red = [...allPassed.slice(0, 2), 'local-ci/image\tfailure\tx', skip('desktop'), skip('mobile')]
       expect(classify(red)[0]).toBe('red')
-      const pend = [...allPassed.slice(0, 3), 'local-ci/image\tpending\tx', skip('desktop'), skip('mobile')]
+      const pend = [...allPassed.slice(0, 2), 'local-ci/image\tpending\tx', skip('desktop'), skip('mobile')]
       expect(classify(pend)[0]).toBe('pending')
     })
     it('pending, failed and errored contexts are not green, and each is named', () => {
@@ -2095,7 +2086,7 @@ describe('ci-runner.sh verdict: the last verdict on main, and why newer commits 
     })
     it('hostile description text is data: it cannot turn a skip into a pass', () => {
       const r = classify([
-        ...allPassed.slice(0, 5),
+        ...allPassed.slice(0, 4),
         'local-ci/mobile\tsuccess\t$(touch /tmp/x); passed on\tpassed on x',
       ])
       expect(r[0]).toBe('skipped')
@@ -2145,7 +2136,7 @@ head -n "$limit" "$f"`,
   const [A, B, C, D, E] = ['a', 'b', 'c', 'd', 'e'].map(c)
 
   it('reads every status of a commit: local-ci rows past the first 30, and past the first 100, still count', () => {
-    // 110 other rows come first, so the six local-ci rows sit after row 100: only a --paginate read sees them
+    // 110 other rows come first, so the five local-ci rows sit after row 100: only a --paginate read sees them
     const noise = Array.from({ length: 110 }, (_, i) => `ci/other-${i}\tsuccess\tok`)
     const w = world([A], { [A]: [...noise, ...allPassed] })
     const r = w.go()
@@ -2154,14 +2145,14 @@ head -n "$limit" "$f"`,
     expect(r.calls).toContain('per_page=100')
   })
 
-  it('prints the newest commit with all six final, and tells the three kinds of "no verdict" apart', () => {
+  it('prints the newest commit with all five final, and tells the three kinds of "no verdict" apart', () => {
     const w = world(
       [A, B, C, D, E],
       {
         [A]: [], // nothing posted, no run at all
         [B]: [], // nothing posted, its run is queued
         [C]: [], // nothing posted, its run was cancelled in the queue
-        [D]: [...allPassed.slice(0, 4), 'local-ci/desktop\tsuccess\tskipped (no desktop changes)', ok('mobile')],
+        [D]: [...allPassed.slice(0, 3), 'local-ci/desktop\tsuccess\tskipped (no desktop changes)', ok('mobile')],
         [E]: allPassed,
       },
       { [A]: [], [B]: ['push\tqueued\t'], [C]: ['push\tcompleted\tcancelled'] },
@@ -2181,37 +2172,37 @@ head -n "$limit" "$f"`,
     expect(r.out).toMatch(/GREEN.*\n.*newer commits with no verdict \(newest first\):/s)
   })
 
-  it('a commit whose desktop and mobile were skipped for lack of affected files is a verdict, and the line does not claim six passes', () => {
+  it('a commit whose desktop and mobile were skipped for lack of affected files is a verdict, and the line does not claim five passes', () => {
     const skip = (c: string) => `local-ci/${c}\tsuccess\tskipped: no affected files`
-    const w = world([A, B], { [A]: [...allPassed.slice(0, 4), skip('desktop'), skip('mobile')], [B]: allPassed })
+    const w = world([A, B], { [A]: [...allPassed.slice(0, 3), skip('desktop'), skip('mobile')], [B]: allPassed })
     const r = w.go()
     expect(r.code).toBe(0)
     expect(r.out).toContain(
-      'last verdict: aaaaaaa GREEN (no job failed; passed: check mod browser image; skipped, no affected files: desktop mobile)',
+      'last verdict: aaaaaaa GREEN (no job failed; passed: check mod image; skipped, no affected files: desktop mobile)',
     )
-    expect(r.out).not.toContain('all six passed')
+    expect(r.out).not.toContain('all five passed')
     expect(r.out).toContain('newer commits with no verdict: none')
     // the other skip texts stay "no verdict"
     const old = world([A, B], {
-      [A]: [...allPassed.slice(0, 4), 'local-ci/desktop\tsuccess\tskipped (no desktop changes)', ok('mobile')],
+      [A]: [...allPassed.slice(0, 3), 'local-ci/desktop\tsuccess\tskipped (no desktop changes)', ok('mobile')],
       [B]: allPassed,
     })
-    expect(old.go().out).toContain('last verdict: bbbbbbb GREEN (all six passed')
+    expect(old.go().out).toContain('last verdict: bbbbbbb GREEN (all five passed')
   })
 
   it('a red verdict is printed as red with the failed job named, exit 1; it is a verdict, so older commits are not read', () => {
     const w = world([A, B], {
       [A]: allPassed.map((l) =>
         l.replace(
-          'local-ci/browser\tsuccess\tpassed on ci-runner in 40s',
-          'local-ci/browser\tfailure\tfailed on ci-runner',
+          'local-ci/image\tsuccess\tpassed on ci-runner in 40s',
+          'local-ci/image\tfailure\tfailed on ci-runner',
         ),
       ),
       [B]: allPassed,
     })
     const r = w.go()
     expect(r.code).toBe(1)
-    expect(r.out).toContain('last verdict: aaaaaaa RED (failed: browser')
+    expect(r.out).toContain('last verdict: aaaaaaa RED (failed: image')
     expect(r.out).toContain('newer commits with no verdict: none')
     expect(r.calls).not.toContain(B)
   })
@@ -2240,7 +2231,7 @@ head -n "$limit" "$f"`,
   it('a newer commit with a failure and a gap is RED and is the verdict; the older green does not hide it', () => {
     const w = world([A, B], {
       [A]: allPassed
-        .slice(0, 5)
+        .slice(0, 4)
         .map((l) => l.replace('local-ci/mod\tsuccess\tpassed on ci-runner in 40s', 'local-ci/mod\tfailure\tf')),
       [B]: allPassed,
     })
@@ -2254,7 +2245,7 @@ head -n "$limit" "$f"`,
     const w = world([A, B], {
       [A]: [
         ...allPassed
-          .slice(0, 3)
+          .slice(0, 2)
           .map((l) => l.replace('local-ci/check\tsuccess\tpassed on ci-runner in 40s', 'local-ci/check\tfailure\tf')),
         'local-ci/image\tpending\tr',
       ],
@@ -2280,7 +2271,7 @@ head -n "$limit" "$f"`,
   })
 
   it("exit 0 says which commit it is about, and that main's tip is newer and still running", () => {
-    const w = world([A, B], { [A]: [...allPassed.slice(0, 5), 'local-ci/mobile\tpending\trunning'], [B]: allPassed })
+    const w = world([A, B], { [A]: [...allPassed.slice(0, 4), 'local-ci/mobile\tpending\trunning'], [B]: allPassed })
     const r = w.go()
     expect(r.code).toBe(0)
     expect(r.out).toContain(`main tip: ${A.slice(0, 7)} is newer than the verdict commit ${B.slice(0, 7)}`)
@@ -2289,7 +2280,7 @@ head -n "$limit" "$f"`,
   })
 
   it('a newer commit with no pending status is not called running', () => {
-    const w = world([A, B], { [A]: allPassed.slice(0, 5), [B]: allPassed })
+    const w = world([A, B], { [A]: allPassed.slice(0, 4), [B]: allPassed })
     const r = w.go()
     expect(r.out).toContain(`main tip: ${A.slice(0, 7)} is newer than the verdict commit`)
     expect(r.out).toContain('none of the newer commits has a pending status')
@@ -2304,14 +2295,14 @@ head -n "$limit" "$f"`,
   })
 
   it('a pending commit is "no verdict yet" and says a dead runner leaves the same sign', () => {
-    const w = world([A, B], { [A]: [...allPassed.slice(0, 5), 'local-ci/mobile\tpending\trunning'], [B]: allPassed })
+    const w = world([A, B], { [A]: [...allPassed.slice(0, 4), 'local-ci/mobile\tpending\trunning'], [B]: allPassed })
     const r = w.go()
     expect(r.code).toBe(0)
     expect(r.out).toContain('aaaaaaa  no verdict yet, still pending: mobile (running, or the runner died')
   })
 
   it('no verdict anywhere in the window is exit 2 and says so; it never prints green', () => {
-    const w = world([A, B], { [A]: [], [B]: allPassed.slice(0, 5) })
+    const w = world([A, B], { [A]: [], [B]: allPassed.slice(0, 4) })
     const r = w.go()
     expect(r.code).toBe(2)
     expect(r.out).toContain('last verdict: none in the last 100 (or all there are) commits')
@@ -2486,15 +2477,13 @@ describe('the workflows', () => {
       const want: Record<string, Record<string, string>> = {
         plan: { contents: 'read' },
         'pr-hosted': { contents: 'read' }, // a PR's hosted job: fetch the PR head, nothing else (no statuses, no secret)
-        ci: { statuses: 'write', contents: 'read', actions: 'write' }, // actions: read for the parts of check run elsewhere; write for browser-wait's cancel of a queued browser-titan
+        ci: { statuses: 'write', contents: 'read', actions: 'write' }, // actions: read for the parts of check run elsewhere
         delphi: { statuses: 'write', contents: 'read' },
         cyclops: { statuses: 'write', contents: 'read' },
         hestia: { statuses: 'write', contents: 'read', actions: 'read' }, // actions: read for the earlier Hestia runs' state (sweep)
         titan: { statuses: 'write', contents: 'read' },
-        'browser-e2e': { statuses: 'write', contents: 'read' }, // it never waits for Lemnos: no actions: read
         'check-titan': { statuses: 'write', contents: 'read' }, // nor does check's part
         'linux-titan': { statuses: 'write', contents: 'read', actions: 'read' }, // the nightly's Linux lane on titan-b (report-only); actions: read for the sweep, as Hestia's
-        'browser-titan': { statuses: 'write', contents: 'read', actions: 'write' }, // main's browser job; actions: write only to re-dispatch itself after a RUNNER fault
         'nightly-verdict': { contents: 'read', statuses: 'read' }, // the nightly's verdict: reads the lanes' statuses, writes nothing (issue 437)
         close: { actions: 'write' }, // cancel the run; it checks nothing out, so no code under test meets this token
         green: { contents: 'write', statuses: 'read', actions: 'read' }, // push refs/heads/green; actions: read for the run behind each status
@@ -2526,13 +2515,13 @@ describe('the workflows', () => {
     'only the steps that talk to GitHub get the token: superseded, dispatch-wait, schedule-yield, run, fallback, alert, sweep, close, green, relays and inbox',
     () => {
       const withToken = runnerYml.split('\n      - ').filter((s) => s.includes('GH_TOKEN'))
-      // run and sweep in ci and in each of the seven remote jobs (browser-titan too), ci's superseded, dispatch-wait, fallback, alert,
-      // e2e-shadow, check-shadow and both pairs, schedule-yield, close, green, relays, and inbox, and browser-titan's redispatch, and ci's browser-wait
+      // run and sweep in ci and in each of the remote jobs, ci's superseded, dispatch-wait, fallback, alert,
+      // check-shadow and its pair, schedule-yield, close, green, relays, and inbox
       // plus the nightly's Linux lane (linux-titan: its check and Linux steps, its sweep), ci's lane-offline step and nightly-verdict's read
-      expect(withToken).toHaveLength(36)
+      expect(withToken).toHaveLength(28)
       for (const step of withToken)
         expect(step).toMatch(
-          /scripts\/ci-pair\.sh part|ci-runner\.sh e2e-shadow|ci-runner\.sh check-shadow|scripts\/ci-runner\.sh run|ci-runner\.sh superseded|ci-runner\.sh dispatch-wait|ci-runner\.sh schedule-yield|ci-runner\.sh fallback|ci-runner\.sh alert|ci-runner\.sh sweep|ci-runner\.sh redispatch|ci-runner\.sh browser-wait|ci-runner\.sh lane-offline|ci-runner\.sh nightly-verdict|ci-runner\.sh green|ci-runner\.sh relays|lead-inbox\.sh flush|Cancel the run/,
+          /scripts\/ci-pair\.sh part|ci-runner\.sh check-shadow|scripts\/ci-runner\.sh run|ci-runner\.sh superseded|ci-runner\.sh dispatch-wait|ci-runner\.sh schedule-yield|ci-runner\.sh fallback|ci-runner\.sh alert|ci-runner\.sh sweep|ci-runner\.sh lane-offline|ci-runner\.sh nightly-verdict|ci-runner\.sh green|ci-runner\.sh relays|lead-inbox\.sh flush|Cancel the run/,
         )
     },
   )
@@ -2568,16 +2557,16 @@ describe('the workflows', () => {
       expect(j[m]?.needs, m).toBe('plan')
       expect(String(j[m]?.if), m).toMatch(new RegExp(`^needs\\.plan\\.outputs\\.${m} != ''`))
     }
-    // Titan: image; its browser-e2e part only with CI_TITAN_BROWSER e2e-shadow or e2e
+    // Titan: image
     expect(j.titan?.needs).toBe('plan')
     expect(String(j.titan?.if)).toMatch(/^needs\.plan\.outputs\.titan != '' && /)
-    expect(j['browser-e2e']?.needs).toBe('plan')
-    expect(String(j['browser-e2e']?.if)).toMatch(/^needs\.plan\.outputs\.browser_e2e != '' && /)
+    expect(j['browser-e2e']).toBeUndefined() // browser is cut: no Titan browser part, and no browser job at all
+    expect(j['browser-titan']).toBeUndefined()
     expect(j['check-titan']?.needs).toBe('plan')
     expect(String(j['check-titan']?.if)).toMatch(/^needs\.plan\.outputs\.check_titan != '' && /)
     // and plan's outputs come only from those variables (ci-runner-machines.test.ts: all off gives empty lists)
     expect(JSON.stringify((j.plan as { env: unknown }).env)).toMatch(
-      /vars\.CI_DELPHI.*vars\.CI_CYCLOPS.*vars\.CI_HESTIA.*vars\.CI_TITAN_IMAGE.*vars\.CI_TITAN_BROWSER.*vars\.CI_BROWSER_E2E_WAIT.*vars\.CI_TITAN_CHECK.*vars\.CI_CHECK_WAIT/,
+      /vars\.CI_DELPHI.*vars\.CI_CYCLOPS.*vars\.CI_HESTIA.*vars\.CI_TITAN_IMAGE.*vars\.CI_TITAN_CHECK.*vars\.CI_CHECK_WAIT/,
     )
     // Lemnos is told the planned commit and the parts to fold in. Only with a part elsewhere do its statuses link to the attempt
     // and read the attempt's answers; with every switch off its link is the run's, as before, and nothing extra is read.
@@ -2587,9 +2576,8 @@ describe('the workflows', () => {
     // and the jobs another machine runs (image on Titan), with what to take over if it does not answer
     expect(ciEnv.CI_REMOTE_JOBS).toBe('${{ needs.plan.outputs.remote_jobs }}')
     expect(ciEnv.CI_FALLBACK).toBe('${{ needs.plan.outputs.fallback }}')
-    // (e2e: the part is folded, so browser reads this attempt's answers; e2e-shadow folds nothing: links as off)
     const parts =
-      "(needs.plan.outputs.delphi != '' || needs.plan.outputs.cyclops != '' || needs.plan.outputs.remote_jobs != '' || needs.plan.outputs.browser_e2e == 'ci-part' || needs.plan.outputs.check_titan == 'ci-part')"
+      "(needs.plan.outputs.delphi != '' || needs.plan.outputs.cyclops != '' || needs.plan.outputs.remote_jobs != '' || needs.plan.outputs.check_titan == 'ci-part')"
     expect(ciEnv.CI_ATTEMPT_URL.startsWith(`\${{ ${parts} && format(`)).toBe(true)
     expect(
       ciEnv.CI_ATTEMPT_URL.endsWith(
@@ -2606,7 +2594,7 @@ describe('the workflows', () => {
     const closeIf = String((j.close as { if: string }).if)
     expect(closeIf).toContain('!cancelled()')
     expect(closeIf).toContain(
-      "needs.plan.outputs.delphi != '' || needs.plan.outputs.cyclops != '' || needs.plan.outputs.hestia != '' || needs.plan.outputs.titan != '' || needs.plan.outputs.browser_e2e != '' || needs.plan.outputs.check_titan != ''",
+      "needs.plan.outputs.delphi != '' || needs.plan.outputs.cyclops != '' || needs.plan.outputs.hestia != '' || needs.plan.outputs.titan != '' || needs.plan.outputs.check_titan != ''",
     )
     // a base older than plan plans nothing (and so the bootstrap PR still runs)
     const planStep = (j.plan as { steps: { id?: string; run: string }[] }).steps.find((st) => st.id === 'plan')
@@ -2625,7 +2613,7 @@ describe('the workflows', () => {
       // with no plan outputs its split inputs are empty: today's run (no --sha, the event's own commit)
       expect((j.ci as { env: Record<string, string> }).env.CI_PLAN_SHA).toBe('${{ needs.plan.outputs.sha }}')
       // the remote jobs and close keep the implicit success(): they need a plan that worked
-      for (const m of ['delphi', 'cyclops', 'hestia', 'titan', 'browser-e2e', 'check-titan', 'browser-titan'])
+      for (const m of ['delphi', 'cyclops', 'hestia', 'titan', 'check-titan'])
         expect(String((j[m] as { if: string }).if), m).not.toContain('cancelled()')
       expect(String((j.close as { if: string }).if)).toContain("needs.plan.result == 'success'")
     },
@@ -2643,7 +2631,7 @@ describe('the workflows', () => {
       expect(pre).toBeLessThan(names.findIndex((n) => /Guard/.test(n)))
       expect(delphi.steps[pre]?.run).toBe('bash scripts/ci-runner.sh preflight')
       // every remote job refuses a fork in its first step and keeps the fork-and-draft if
-      for (const m of ['delphi', 'cyclops', 'hestia', 'titan', 'browser-e2e', 'check-titan', 'browser-titan']) {
+      for (const m of ['delphi', 'cyclops', 'hestia', 'titan', 'check-titan']) {
         const job = j[m] as { if: string; steps: { name?: string }[] }
         expect(job.steps[0]?.name, m).toBe('Refuse a fork before fetching anything of it')
         expect(job.if, m).toContain(
@@ -2694,16 +2682,7 @@ describe('the workflows', () => {
       expect(titan.steps.some((st) => /ci-runner\.sh sweep/.test(st.run ?? ''))).toBe(true)
       // plan hands the outputs on
       const planOut = (j.plan as { outputs: Record<string, string> }).outputs
-      for (const o of [
-        'titan',
-        'titan_prefix',
-        'remote_jobs',
-        'fallback',
-        'browser_e2e',
-        'e2e_wait',
-        'check_titan',
-        'check_wait',
-      ])
+      for (const o of ['titan', 'titan_prefix', 'remote_jobs', 'fallback', 'check_titan', 'check_wait'])
         expect(planOut[o], o).toBe(`\${{ steps.plan.outputs.${o} }}`)
       // Lemnos's fallback: after its own run, green or red, only when plan handed something to another machine
       const ci = j.ci as { steps: { name?: string; run?: string; if?: string }[] }
@@ -2773,8 +2752,8 @@ describe('the workflows', () => {
       expect(ci[at]?.run).toBe('bash scripts/ci-runner.sh settled | tee -a "$GITHUB_OUTPUT"')
       // every step that waits for, or compares with, a Titan part of this run is skipped by it (the fallback decides itself:
       // ci_fallback reads the same note, tested above)
-      const waiting = ci.filter((st) => /ci-pair\.sh part|e2e-shadow|check-shadow/.test(st.run ?? ''))
-      expect(waiting).toHaveLength(4)
+      const waiting = ci.filter((st) => /ci-pair\.sh part|check-shadow/.test(st.run ?? ''))
+      expect(waiting).toHaveLength(2)
       for (const st of waiting) {
         expect(ci.indexOf(st), st.name).toBeGreaterThan(at)
         expect(st.if, st.name).toContain("steps.settled.outputs.superseded != 'true'")
@@ -2800,96 +2779,21 @@ describe('the workflows', () => {
     return job.name ?? key
   }
 
+  // Browser tests are cut (owner, 2026-12-11): ad-hoc live runs instead. The workflow must carry no browser job, part, wait, plan
+  // output or input, and the ci job's limit must still cover every step that can run in it.
   itRunnerYml(
-    "phase C revised: CI_BROWSER_E2E_PART is the browser-e2e job's name exactly as the jobs API lists it, and its link ends in it",
+    'no browser job, part, wait, output or input is left in the workflow; the ci job outlasts its steps',
     () => {
-      const j = jobs() as unknown as Record<string, Job>
-      // the part's job: the one job that runs browser-e2e, found by what it runs, not by its name
-      const parts = Object.entries(j).filter(([, job]) => job.env?.CI_RUN_JOBS === 'browser-e2e')
-      expect(parts).toHaveLength(1)
-      const [partKey, part] = parts[0] as [string, Job]
-      const partName = apiName(partKey, part)
-      expect(partName).toMatch(/^[a-z0-9-]+$/) // what ci-local.sh accepts as CI_BROWSER_E2E_PART
-      // Lemnos's ci is the only place CI_BROWSER_E2E_PART is set, to that name, in e2e mode only
-      const text = JSON.stringify(jobs())
-      expect(text.match(/CI_BROWSER_E2E_PART/g)).toHaveLength(1)
-      expect((j.ci as Job).env?.CI_BROWSER_E2E_PART).toBe(
-        `\${{ needs.plan.outputs.browser_e2e == 'ci-part' && '${partName}' || '' }}`,
+      const y = jobs() as unknown as Record<string, Job>
+      expect(Object.keys(y).filter((k) => /browser|e2e/.test(k))).toEqual([])
+      expect(runnerYml).not.toMatch(
+        /browser[-_]titan|browser[-_]e2e|CI_BROWSER|CI_TITAN_BROWSER|e2e[-_]shadow|redispatch|browser-wait|e2e_wait/,
       )
-      // ci-local.sh reads a refusal of the part under "<attempt link><its machine>": the part's own link
-      expect(part.env?.CI_STATUS_URL).toBe(`${part.env?.CI_ATTEMPT_URL}${partName}`)
-      expect(part.env?.CI_ATTEMPT_URL).toBe((j.titan as Job).env?.CI_ATTEMPT_URL)
-      // ci's pair names the part's job as the API lists it; the part never waits for Lemnos (Titan has one runner)
-      const ciPair = (j.ci as Job).steps.find((st) => st.run === 'bash scripts/ci-pair.sh part') as Step
-      expect(ciPair.env?.CI_PART_JOB).toBe(partName)
-      expect(JSON.stringify(part)).not.toContain('ci-pair.sh')
-      // close waits for the part while it works, and cancels it queued (its jobs filter names it)
-      expect(JSON.stringify(j.close)).toContain(`.name == \\"${partName}\\"`)
-    },
-  )
-
-  itRunnerYml(
-    "phase C revised, the browser-e2e job: Titan's runner, plan's prefix, never after a failed setup, its logs for the shadow step",
-    () => {
-      const j = jobs() as unknown as Record<string, Job & { 'runs-on': string[]; 'continue-on-error': boolean }>
-      const part = j['browser-e2e'] as Job & { 'runs-on': string[]; 'continue-on-error': boolean; if: string }
-      // Titan's runner, or titan-b for the hostile nightly's report-only copies (plan's linux_label)
-      expect(part['runs-on']).toEqual([
-        'self-hosted',
-        'Linux',
-        "${{ needs.plan.outputs.linux_label || 'talos-ci-linux' }}",
-      ])
-      expect(part['continue-on-error']).toBe(true)
-      expect(part.env?.CI_RUN_PREFIX).toBe('${{ needs.plan.outputs.browser_e2e }}')
-      expect(part.env?.CI_STATUS_WHERE).toBe('titan')
-      expect(part.env?.CI_PART_E2E_WORKERS).toBe("${{ vars.CI_PART_E2E_WORKERS || '8' }}")
-      expect(part.if).toMatch(/^needs\.plan\.outputs\.browser_e2e != '' && /)
-      const runs = part.steps.map((st) => st.run ?? st.uses ?? '')
-      const run = runs.indexOf('exec bash scripts/ci-runner.sh run')
-      expect(run).toBeGreaterThan(0)
-      // the run keeps the default success(): never after a failed setup step
-      expect(part.steps[run]?.if).toBeUndefined()
-      // the failed run's logs are uploaded under the name ci's shadow step reads
-      const upload = part.steps.findIndex((st) => String(st.uses).startsWith('actions/upload-artifact@'))
-      expect(upload).toBeGreaterThan(run)
-      expect(part.steps[upload]?.with?.name).toBe('ci-logs-browser-e2e-${{ github.run_attempt }}')
-      expect(readFileSync(join(here, 'ci-runner/e2e-shadow.sh'), 'utf8')).toContain('-n "ci-logs-browser-e2e-$n"')
+      expect(runnerYml).not.toMatch(/\bbrowser\b/i)
+      const ci = y.ci as Job
       const mins = (x: unknown) => Number((x as { 'timeout-minutes': number })['timeout-minutes'])
-      expect(mins(part)).toBeGreaterThan(mins(part.steps[run]))
-      // Lemnos's ci: the shadow comparison in e2e-shadow, the pair whenever the part runs; neither after a cancel
-      const ci = j.ci as Job
-      const shadow = ci.steps.find((st) => st.run === 'bash scripts/ci-runner.sh e2e-shadow') as Step
-      expect(shadow.if).toBe(
-        "${{ !cancelled() && steps.runner-disk.outcome == 'success' && needs.plan.outputs.browser_e2e == 'report-ci' && env.CI_HOSTILE != '1' && steps.dispatch.outputs.superseded != 'true' && steps.settled.outputs.superseded != 'true' }}",
-      )
-      expect((shadow as { 'continue-on-error'?: boolean })['continue-on-error']).toBe(true)
-      // the shadow step names the part's job and run step as the API lists them (when Titan's run began, for its wait)
-      expect(shadow.env?.CI_PART_JOB).toBe('browser-e2e')
-      expect(shadow.env?.CI_PART_RUN_STEP).toBe(part.steps[run]?.name)
-      const ciPair = ci.steps.find((st) => st.run === 'bash scripts/ci-pair.sh part') as Step
-      expect(mins(ciPair)).toBeGreaterThan(mins(part)) // it outlasts the part's whole job
-      // only in e2e (the fold: plan says ci-part only with a positive CI_BROWSER_E2E_WAIT), never in e2e-shadow, where the part
-      // is report-only (run 43549764317: Titan's infra red failed Lemnos's job); and the script checks CI_BROWSER_E2E_PART,
-      // which the job sets in e2e only, and it must not override it
-      expect(ciPair.if).toBe(
-        "${{ !cancelled() && steps.runner-disk.outcome == 'success' && needs.plan.outputs.browser_e2e == 'ci-part' && steps.dispatch.outputs.superseded != 'true' && steps.settled.outputs.superseded != 'true' }}",
-      )
-      expect(ciPair.env?.CI_BROWSER_E2E_PART).toBeUndefined()
-      expect((ciPair as { 'continue-on-error'?: boolean })['continue-on-error']).toBeUndefined()
-      // nothing else of the shadow path can fail or hold Lemnos's job: the comparison never fails it and is bounded
-      expect(mins(shadow)).toBeGreaterThan(0)
-      expect(mins(shadow)).toBeLessThanOrEqual(40)
-      const shadowSteps = ci.steps.filter((st) => /browser_e2e == 'report-ci'|browser_e2e != ''/.test(String(st.if)))
-      expect(shadowSteps).toEqual([shadow])
-      // the ci job's limit covers every step that can run in it: a dispatch's wait, the run, the fallback, the shadow, the pair
       const all = ci.steps.reduce((n, st) => n + (mins(st) || 0), 0)
       expect(mins(ci)).toBeGreaterThanOrEqual(all)
-      expect(ci.env?.CI_BROWSER_E2E_WAIT).toBe('${{ needs.plan.outputs.e2e_wait }}')
-      expect(ci.env?.CI_BROWSER_E2E_SHADOW).toBe("${{ needs.plan.outputs.browser_e2e == 'report-ci' && '1' || '' }}")
-      // and nothing of step 6's whole browser on Titan is left
-      expect(JSON.stringify(jobs())).not.toMatch(
-        /CI_BROWSER_MAC_PART|browser-mac|titan_browser|remote_deadline|ci-browser-mac/,
-      )
     },
   )
 
@@ -2982,9 +2886,9 @@ describe('the workflows', () => {
       const j = jobs() as unknown as Record<string, Job>
       const runStep = (job: Job) => job.steps.find((st) => st.run === 'exec bash scripts/ci-runner.sh run') as Step
       // the run each part was allowed before the queue counted (minutes): what it needs once it has the lock
-      const own: Record<string, number> = { 'check-titan': 40, 'browser-e2e': 40, delphi: 50, cyclops: 50 }
-      // the pairs Lemnos has for a part (a step of ci that waits for the whole part job): exactly one for these two, none for the others
-      const pairsOf: Record<string, number> = { 'check-titan': 1, 'browser-e2e': 1, delphi: 0, cyclops: 0 }
+      const own: Record<string, number> = { 'check-titan': 40, delphi: 50, cyclops: 50 }
+      // the pairs Lemnos has for a part (a step of ci that waits for the whole part job): exactly one for check-titan, none for the others
+      const pairsOf: Record<string, number> = { 'check-titan': 1, delphi: 0, cyclops: 0 }
       const ci = j.ci as Job
       for (const [name, run] of Object.entries(own)) {
         const part = j[name] as Job
@@ -2995,7 +2899,7 @@ describe('the workflows', () => {
         for (const pair of pairs) expect(mins(pair), `${name} pair`).toBeGreaterThan(mins(part))
       }
       // Lemnos: its own time before the fold (setup, its slot, its other jobs: 20 min), then the part queued for the whole cap, the
-      // wait after it (CI_CHECK_WAIT, 30 min: the repository variable is 1800 s), then check taken back here (25 min with browser)
+      // wait after it (CI_CHECK_WAIT, 30 min: the repository variable is 1800 s), then check taken back here (25 min)
       const PRE_FOLD = 20
       const SLACK = 10 // for the poll, the post and a slow take-back
       expect(mins(runStep(ci))).toBeGreaterThanOrEqual(PRE_FOLD + cap + 30 + 25 + SLACK)
@@ -3346,15 +3250,15 @@ describe('the nightly posts under nightly-ci/ only', () => {
   })
 
   it("the verdict (ci_classify) and gate-push's red_verdict never read nightly-ci/*: a red nightly leaves a green push verdict green", () => {
-    const six = ['check', 'mod', 'browser', 'image', 'desktop', 'mobile']
+    const five = ['check', 'mod', 'image', 'desktop', 'mobile'] // browser is cut: ad-hoc live runs, docs/CI-LOCAL.md
     const rows = [
-      ...six.map((c) => `nightly-ci/${c}\tfailure\tfailed on ci-runner`),
+      ...five.map((c) => `nightly-ci/${c}\tfailure\tfailed on ci-runner`),
       'nightly-ci/report-linux\tfailure\tfailed on hestia',
-      ...six.map((c) => `local-ci/${c}\tsuccess\tpassed on ci-runner in 40s`),
+      ...five.map((c) => `local-ci/${c}\tsuccess\tpassed on ci-runner in 40s`),
     ]
     expect(sh(`ci_classify <<'X'\n${rows.join('\n')}\nX`).out.split('\t')[0]).toBe('green')
     // only the nightly's statuses: no verdict at all, never red
-    expect(sh(`ci_classify <<'X'\n${rows.slice(0, 7).join('\n')}\nX`).out.split('\t')[0]).toBe('none')
+    expect(sh(`ci_classify <<'X'\n${rows.slice(0, 6).join('\n')}\nX`).out.split('\t')[0]).toBe('none')
     const gp = readFileSync(join(here, 'gate-push.sh'), 'utf8')
     expect(gp).toContain(`ci="$(grep -E '^(local-ci|report-ci)/' <<<"$rows")"`) // red_verdict reads these two only
   })
@@ -3523,7 +3427,7 @@ describe('artifact uploads: small, kept a day, never a red job', () => {
       steps: Record<string, unknown>[]
     }
     expect(report.if).toBe('always()') // a resolve that fails (API, not live) is said too
-    expect(report.needs).toEqual(['resolve', 'build', 'publish', 'specs'])
+    expect(report.needs).toEqual(['resolve', 'build', 'publish'])
     expect(report.permissions).toEqual({ statuses: 'write' })
     expect(JSON.stringify(report.steps)).toContain('context=web-bundle/save')
     expect(JSON.stringify(report.steps)).not.toMatch(/checkout|pnpm|bun /)
@@ -3542,7 +3446,7 @@ describe('artifact uploads: small, kept a day, never a red job', () => {
         .split('\n')
         .find((l) => l.startsWith('state='))
     }
-    const ok = { RESOLVE: 'success', BUILD: 'success', PUBLISH: 'success', SPECS: 'success' }
+    const ok = { RESOLVE: 'success', BUILD: 'success', PUBLISH: 'success' }
     expect(stateFor(ok)).toBe('state=success')
     for (const k of Object.keys(ok))
       for (const bad of ['failure', 'cancelled', 'skipped'])
@@ -3586,7 +3490,7 @@ describe('ci-runner.sh main-queue part: what a main push run and a dispatch do a
   })
 })
 
-// The mod job runs the real claude and npm only with CI_MOD_REAL=1 (scripts/ci-local/jobs-mod-browser.sh, claude_at). The runner is
+// The mod job runs the real claude and npm only with CI_MOD_REAL=1 (scripts/ci-local/jobs-mod.sh, claude_at). The runner is
 // where a CI run starts ci-local.sh (ci_exec_local: run and fallback alike), so it is the one place that sets it; a test's own copy
 // of the environment never has it (scripts/ci-test-env.ts).
 describe('ci-runner.sh starts ci-local.sh with CI_MOD_REAL=1, and nothing else does', () => {
@@ -3608,10 +3512,10 @@ describe('ci-runner.sh starts ci-local.sh with CI_MOD_REAL=1, and nothing else d
   })
 })
 
-// local-ci/quick (CI_PUSH_MODE=quick, docs/CI-LOCAL.md "--quick"): not one of the six. Red or pending it is red or pending main, as a
+// local-ci/quick (CI_PUSH_MODE=quick, docs/CI-LOCAL.md "--quick"): not one of the five. Red or pending it is red or pending main, as a
 // red local-ci/* is; passed it is no verdict at all and never green.
 describe('ci_classify and the quick check', () => {
-  const six = ['check', 'mod', 'browser', 'image', 'desktop', 'mobile']
+  const five = ['check', 'mod', 'image', 'desktop', 'mobile'] // browser is cut: ad-hoc live runs, docs/CI-LOCAL.md
   const ok = (c: string) => `local-ci/${c}\tsuccess\tpassed on ci-runner in 40s`
   const classify = (lines: string[]) =>
     sh(`ci_classify <<'X'\n${lines.join('\n')}\nX`)
@@ -3622,27 +3526,27 @@ describe('ci_classify and the quick check', () => {
   it('a failed quick check is red, whatever else is there (even nothing)', () => {
     expect(classify([quick('failure')])).toEqual([
       'red',
-      'failed: quick; passed: none; never reported: check mod browser image desktop mobile',
+      'failed: quick; passed: none; never reported: check mod image desktop mobile',
     ])
-    expect(classify([quick('failure'), ...six.map(ok)])[0]).toBe('red')
-    expect(classify([quick('failure'), ...six.map(ok)])[1]).toContain('failed: quick')
-    // and the six red beside a passed quick is red too
+    expect(classify([quick('failure'), ...five.map(ok)])[0]).toBe('red')
+    expect(classify([quick('failure'), ...five.map(ok)])[1]).toContain('failed: quick')
+    // and the five red beside a passed quick is red too
     expect(classify([quick('success', 'passed on ci-runner'), 'local-ci/check\tfailure\tx'])[0]).toBe('red')
   })
   it('a pending quick check is pending', () => {
     expect(classify([quick('pending')])).toEqual(['pending', 'still pending: quick'])
-    expect(classify([quick('pending'), ...six.map(ok)])[0]).toBe('pending')
+    expect(classify([quick('pending'), ...five.map(ok)])[0]).toBe('pending')
   })
   it('a passed quick check alone is class quick: no verdict, never green', () => {
     const r = classify([quick('success', 'passed on ci-runner in 90s')])
     expect(r[0]).toBe('quick')
     expect(r[0]).not.toMatch(/^(red|green)$/)
   })
-  it('a passed quick check adds nothing to the six: partial stays partial, green stays green, skipped stays skipped', () => {
+  it('a passed quick check adds nothing to the five: partial stays partial, green stays green, skipped stays skipped', () => {
     const q = quick('success', 'passed on ci-runner in 90s')
-    expect(classify([q, ...six.slice(0, 5).map(ok)])[0]).toBe('partial')
-    expect(classify([q, ...six.map(ok)])).toEqual(classify(six.map(ok)))
-    expect(classify([q, 'local-ci/check\tsuccess\tskipped: no affected files', ...six.slice(1).map(ok)])[0]).toBe(
+    expect(classify([q, ...five.slice(0, 4).map(ok)])[0]).toBe('partial')
+    expect(classify([q, ...five.map(ok)])).toEqual(classify(five.map(ok)))
+    expect(classify([q, 'local-ci/check\tsuccess\tskipped: no affected files', ...five.slice(1).map(ok)])[0]).toBe(
       'skipped',
     )
   })
@@ -3654,8 +3558,8 @@ describe('ci_classify and the quick check', () => {
       'not tested: run cancelled before this job reported',
     ])
       expect(classify([quick('error', d)])[0], d).toBe('interrupted')
-    // beside the six it is only information: green stays green, and a real failure of one of them is still red
-    expect(classify([quick('error', 'x'), ...six.map(ok)])[0]).toBe('green')
+    // beside the five it is only information: green stays green, and a real failure of one of them is still red
+    expect(classify([quick('error', 'x'), ...five.map(ok)])[0]).toBe('green')
     expect(classify([quick('error', 'x'), 'local-ci/check\tfailure\tf'])[0]).toBe('red')
     expect(classify([quick('error', 'x'), quick('failure')])[0]).toBe('interrupted') // the newest status of it counts
     // newest first: a pass posted after a failure of the same commit (a re-run) wins
@@ -3667,7 +3571,7 @@ describe('ci_classify and the quick check', () => {
   })
   it('lead-check and gate-push read a failed quick check as red (the --red-main ordering, red_verdict)', () => {
     const gp = readFileSync(join(here, 'gate-push.sh'), 'utf8')
-    // red_verdict: any failed local-ci/* context, quick included (no allow-list of the six there)
+    // red_verdict: any failed local-ci/* context, quick included (no allow-list of the five there)
     expect(gp).toContain(`'$1 ~ /^local-ci\\// && ($2 == "failure" || $2 == "error")`)
     expect(readFileSync(join(here, 'lead-check.sh'), 'utf8')).toContain('$1 == "quick"')
   })

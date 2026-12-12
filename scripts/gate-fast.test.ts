@@ -1,7 +1,6 @@
 // scripts/gate.sh --fast: the pre-push gate that CI backs up. Of the bridge tests it runs the changed ones, the ones whose own
-// quoted relative paths name a changed bridge file (direct importers only), and the guards that read it; no old-client step and
-// no e2e spec but those whose `// gate-reads:` line matches a changed file, and of the browser specs only the changed spec files (scripts/gate-web-specs.test.ts); no heavy lock unless it has
-// such a spec. Anything on the keep-out list, or anything the scan cannot follow, runs the full gate
+// quoted relative paths name a changed bridge file (direct importers only), and the guards that read it; no browser, e2e or
+// old-client step at all (browser tests are cut, 2026-12-11). Anything on the keep-out list, or anything the scan cannot follow, runs the full gate
 // and says why. Every --plan here also goes through the node second count, which must agree or the gate refuses.
 import { spawnSync } from 'node:child_process'
 import {
@@ -75,7 +74,6 @@ function repo() {
   put('docs/protected-paths.txt', 'apps/bridge/src/keys.ts\napps/web/src/lib/sec\n')
   put('docs/a.md')
   put('e2e/playwright.config.ts', 'export default {}\n')
-  put('scripts/old-client.sh')
   put('apps/web/playwright.config.ts', 'export default {}\n')
   put('apps/web/test/threads/threads.spec.ts') // the smoke set
   put('apps/web/src/a.ts')
@@ -84,7 +82,7 @@ function repo() {
   put('apps/bridge/src/b.ts', 'export const b = 1\n')
   put('apps/bridge/src/c.ts', 'export const c = 1\n')
   put('apps/bridge/src/data/table.json', '{}\n')
-  put('apps/bridge/src/handshake.ts', 'export const h = 1\n') // the old-client step runs for it in the planned gate
+  put('apps/bridge/src/handshake.ts', 'export const h = 1\n')
   put('apps/bridge/src/platform.ts', 'export const p = 1\n')
   put('apps/bridge/test/preload.ts', "import { p } from '../src/platform.ts'\n")
   put('apps/bridge/test/a.test.ts', "import { b } from '../src/a.ts'\n")
@@ -157,7 +155,7 @@ describe('gate.sh --fast: which bridge tests it picks', () => {
     expect(t.plan('--fast').lines).toEqual(['fast', ...CHECKS, 'bun', '\tapps/bridge/test/b.test.ts'])
   })
 
-  it('no e2e or old-client step, and no browser spec for a source change: those are CI after the push', () => {
+  it('no e2e, old-client or browser step for a source change, whatever else changed (browser tests are cut)', () => {
     const r = repo()
     r.commit({
       'apps/bridge/src/handshake.ts': 'export const h = 2\n',
@@ -165,9 +163,8 @@ describe('gate.sh --fast: which bridge tests it picks', () => {
       'e2e/tests/x.spec.ts': 'y\n',
     })
     const planned = r.plan().lines
-    expect(planned).toContain('old-client')
-    expect(planned).toContain('web-specs')
-    expect(planned).toContain('e2e')
+    for (const gone of ['old-client', 'web-specs', 'web-specs-webkit', 'e2e'] as const)
+      expect(planned).not.toContain(gone)
     expect(r.plan('--fast').lines).toEqual(['fast', ...CHECKS, 'vitest', '\tapps/web/src/a.ts'])
   })
 
@@ -189,7 +186,7 @@ describe('gate.sh --fast: which bridge tests it picks', () => {
       return p.stdout.trim().split('\n')
     }
     r.commit({ 'apps/bridge/src/c.ts': 'export const c = 2\n' })
-    // the guard test and the direct importers run as before; the spec is added, not a bridge test
+    // the guard test and the direct importers run as before; a spec that marks the file adds nothing
     expect(planOf('--fast')).toEqual([
       'fast',
       ...CHECKS,
@@ -197,10 +194,8 @@ describe('gate.sh --fast: which bridge tests it picks', () => {
       '\tapps/bridge/test/deep/spawn.test.ts',
       '\tapps/bridge/test/dyn.test.ts',
       '\tapps/bridge/test/guard-reader.test.ts',
-      'e2e',
-      '\ttests/c.spec.ts',
     ])
-    // a changed spec file alone, or a source no spec marks, still plans no e2e here (CI runs those after the push)
+    // a changed spec file alone, or a source a spec marks, plans no e2e step (there is none any more)
     const t = repo()
     t.put('e2e/tests/c.spec.ts', '// gate-reads: apps/bridge/src/c.ts\ntest\n')
     t.git('add', '-A')

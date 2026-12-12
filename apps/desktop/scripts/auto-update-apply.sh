@@ -136,15 +136,15 @@ if [ "$ARCHIVE_ARGS" = 1 ]; then
   fi
   shift
 fi
-MODE="" CHECKOUT="" COMMIT="" ZIP="" PIN="" TEAM="" DEST="" RESULT="" TO="" HEALTH="" HEALTH_WAIT=300 NEWV="" REPO_URL="" ARCHIVE=0 TARBALL="" TAG="" TREE="" PNPM_BIN="" BUN_BIN="" GIT_BIN=git
+MODE="" CHECKOUT="" COMMIT="" ZIP="" PIN="" TEAM="" DEST="" RESULT="" TO="" HEALTH="" HEALTH_WAIT=300 NEWV="" REPO_URL="" RELEASE_VER="" ARCHIVE=0 TARBALL="" TAG="" TREE="" PNPM_BIN="" BUN_BIN="" GIT_BIN=git
 while [ $# -gt 0 ]; do
   case "$1" in
-    --checkout|--commit|--zip|--sha256|--team|--dest|--result|--to|--health-file|--health-wait|--version|--repo-url|--tarball|--tag|--tree-sha256|--git|--pnpm|--bun)
+    --checkout|--commit|--zip|--sha256|--team|--dest|--result|--to|--health-file|--health-wait|--version|--repo-url|--release-version|--tarball|--tag|--tree-sha256|--git|--pnpm|--bun)
       [ $# -ge 2 ] || { echo "auto-update-apply: $1 needs a value" >&2; exit 64; }
       case "$1" in
         --checkout) CHECKOUT="$2" ;; --commit) COMMIT="$2" ;; --zip) ZIP="$2" ;; --sha256) PIN="$2" ;;
         --team) TEAM="$2" ;; --dest) DEST="$2" ;; --result) RESULT="$2" ;; --to) TO="$2" ;;
-        --health-file) HEALTH="$2" ;; --health-wait) HEALTH_WAIT="$2" ;; --version) NEWV="$2" ;; --repo-url) REPO_URL="$2" ;;
+        --health-file) HEALTH="$2" ;; --health-wait) HEALTH_WAIT="$2" ;; --version) NEWV="$2" ;; --repo-url) REPO_URL="$2" ;; --release-version) RELEASE_VER="$2" ;;
         --tarball) TARBALL="$2" ;; --tag) TAG="$2" ;; --tree-sha256) TREE="$2" ;; --pnpm) PNPM_BIN="$2" ;; --bun) BUN_BIN="$2" ;;
         --git) case "$2" in /*) [ -x "$2" ] || { echo "auto-update-apply: --git is not an executable file" >&2; exit 64; }; GIT_BIN="$2" ;; *) echo "auto-update-apply: --git needs a full path" >&2; exit 64 ;; esac ;;
       esac
@@ -168,6 +168,7 @@ if [ "$ARCHIVE" = 1 ] || [ "$MODE" = prepare-archive ]; then
       || { echo "auto-update-apply: --pnpm and --bun need an absolute path to an executable file" >&2; exit 64; }
   done
 fi
+[ -z "$RELEASE_VER" ] || [[ "$RELEASE_VER" =~ $SEMVER_RE ]] || { echo "auto-update-apply: --release-version is X.Y.Z" >&2; exit 64; }
 case "$MODE" in
   restore) [ "$ARCHIVE" = 1 ] || [ -n "$TO" ] || { echo "auto-update-apply: --restore needs --to" >&2; exit 64; }
     [ -z "$COMMIT" ] || [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "auto-update-apply: --commit needs a full commit id" >&2; exit 64; } ;;
@@ -248,6 +249,27 @@ fetch_release() {  # fetch_release <what to fetch>...
     fetch --quiet "$REPO_URL" "$@"
 }
 say() { echo "auto-update-apply: $*"; }
+# A < B for X.Y.Z versions.
+semver_lt() { "$AWK" -v a="$1" -v b="$2" 'BEGIN { split(a, x, "."); split(b, y, "."); for (i = 1; i <= 3; i++) { if (x[i] + 0 < y[i] + 0) exit 0; if (x[i] + 0 > y[i] + 0) exit 1 } exit 1 }'; }
+# Whether COMMIT is a public release's own commit (a tag mac-vX.Y.Z) of a version LOWER than --release-version: a checkout on an older release
+# that is not in the history of this app's release (a sibling, not an ancestor). Decided ONLY from `git ls-remote` of --repo-url, asked now, by the
+# hardened git and the same address rules as fetch_release, but with no repository at all. NO ref is written anywhere: the checkout's own tags and refs are a folder an agent
+# can write to, and are never believed. The peeled line (^{}) of an annotated tag is its commit. Any failure is "no" (fail closed).
+release_sibling() {  # release_sibling <commit>
+  local c="$1" scheme=https out sha ref v
+  [ -n "$RELEASE_VER" ] && [[ "$c" =~ ^[0-9a-f]{40}$ ]] || return 1
+  case "$REPO_URL" in https://*) ;; file://*|/*) scheme=file ;; *) return 1 ;; esac
+  # NOT through g(): that reads the checkout's .git/config, which an agent can add `url.<x>.insteadOf` to after the preflight. Run from / with
+  # no repository (GIT_CEILING_DIRECTORIES), no system or user config (GIT_RUN), and the same protocol hardening.
+  out="$("${GIT_RUN[@]}" GIT_CEILING_DIRECTORIES=/ "$GIT_BIN" -c protocol.allow=never -c "protocol.$scheme.allow=always" -c credential.helper= \
+    -c core.askPass=/bin/false -c core.sshCommand=/bin/false -C / ls-remote --tags -- "$REPO_URL" 'refs/tags/mac-v*' 2>/dev/null </dev/null)" || return 1
+  while IFS=$'\t' read -r sha ref; do
+    [ "$sha" = "$c" ] || continue
+    v="${ref#refs/tags/mac-v}"; v="${v%^\{\}}"
+    [[ "$v" =~ $SEMVER_RE ]] && semver_lt "$v" "$RELEASE_VER" && return 0
+  done <<< "$out"
+  return 1
+}
 
 # Name the release in `git describe` (the bridge's "bridge up" line): fetch ONLY the release's own tag, mac-v<version>, when --version was
 # given and the clone lacks it, and keep it only when it names the release's commit. Never fatal: a missing tag costs a plainer name.
@@ -315,7 +337,8 @@ in_release() {
   [ -n "$COMMIT" ] || return 0
   if g show-ref --verify --quiet "refs/heads/$1"; then c="$(g rev-parse --verify --quiet "refs/heads/$1^{commit}")"
   else c="$(g rev-parse --verify --quiet "$1^{commit}")"; fi
-  [ -n "$c" ] && g merge-base --is-ancestor "$c" "$COMMIT"
+  [ -n "$c" ] || return 1
+  g merge-base --is-ancestor "$c" "$COMMIT" || release_sibling "$c"
 }
 
 # Back to REF: a branch name is checked out as that branch, anything else as a detached commit. Never to a REF outside the release's history.
@@ -609,7 +632,8 @@ if [ "$MODE" = prepare ]; then
     if g merge-base --is-ancestor "$COMMIT" "$HEAD_NOW" 2>/dev/null; then
       result false older-release; say "the release is older than the checkout; nothing was changed" >&2; exit 20
     fi
-    result false local-commits; say "the checkout has commits that are not in the release's history; nothing was changed" >&2; exit 20
+    release_sibling "$HEAD_NOW" || { result false local-commits; say "the checkout has commits that are not in the release's history; nothing was changed" >&2; exit 20; }
+    say "the checkout is on an older public release ($HEAD_NOW), which is not in the history of $COMMIT"
   fi
   # From here the checkout moves: any way out but success puts it back (a SIGKILL cannot be caught; the app restores then).
   DONE=0

@@ -143,19 +143,18 @@ ci_fallback() {
       *:*) ;; *) echo "ci-runner: fallback: '$spec' is not <machine>:<job,...>" >&2; return 1 ;;
     esac
     for j in $(printf '%s' "${spec#*:}" | tr ',' ' '); do
-      case "$j" in check | mod | browser | image | desktop | mobile) ;; *) echo "ci-runner: fallback: '$j' is not a job" >&2; return 1 ;; esac
+      case "$j" in check | mod | image | desktop | mobile) ;; *) echo "ci-runner: fallback: '$j' is not a job" >&2; return 1 ;; esac
     done
   done
   case "${CI_DECLINE_JOBS:-}" in
     *[!a-z,]* | ,* | *, | *,,*) echo "ci-runner: fallback: CI_DECLINE_JOBS '$CI_DECLINE_JOBS' is not <job,...>" >&2; return 1 ;;
   esac
   for j in $(printf '%s' "${CI_DECLINE_JOBS:-}" | tr ',' ' '); do
-    case "$j" in check | mod | browser | image | desktop | mobile) ;; *) echo "ci-runner: fallback: CI_DECLINE_JOBS '$j' is not a job" >&2; return 1 ;; esac
+    case "$j" in check | mod | image | desktop | mobile) ;; *) echo "ci-runner: fallback: CI_DECLINE_JOBS '$j' is not a job" >&2; return 1 ;; esac
   done
   ci_guard || return 1
   ci_split_checks fallback || return 1
   [ -n "${CI_ATTEMPT_URL:-}" ] || { echo "ci-runner: fallback needs CI_ATTEMPT_URL" >&2; return 1; }
-  # browser is never in CI_FALLBACK (the Mac never runs it): its own step, ci_browser_wait below, answers for it
   sha="$CI_PLAN_SHA"
   started="${CI_RUN_STARTED:-$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/${GITHUB_RUN_ID:-0}" --jq .run_started_at 2>/dev/null)}"
   started="$(date -u -d "$started" +%s 2>/dev/null || date -j -u -f '%Y-%m-%dT%H:%M:%SZ' "$started" +%s 2>/dev/null || date +%s)"
@@ -209,8 +208,8 @@ ci_fallback() {
     done
   done
   export CI_FALLBACK_NOTES="$notes"
-  # what Lemnos's run left out for another machine is not left out again; a browser here is all of it, never folded or split
-  unset CI_REMOTE_JOBS CI_BROWSER_MAC_PART CI_PUSH_BEFORE CI_BROWSER_E2E_PART CI_BROWSER_E2E_WAIT CI_BROWSER_E2E_SHADOW CI_CHECK_PART CI_CHECK_WAIT CI_TITAN_PART
+  # what Lemnos's run left out for another machine is not left out again
+  unset CI_REMOTE_JOBS CI_PUSH_BEFORE CI_CHECK_PART CI_CHECK_WAIT CI_TITAN_PART
   cache="$(ci_cache_dir)" || return 1
   mkdir -p "$cache/wt" || return 1
   # the nightly and a dispatch are full runs (and the nightly's fuzz is the long one), as Lemnos's own run was
@@ -223,78 +222,12 @@ ci_fallback() {
   esac
 }
 
-# ---------- browser-wait ----------
-# Main's browser job is Titan's alone (CI_BROWSER_HOST): never taken over by the Mac, and never part of ci_fallback, so image keeps
-# its own timing. This step (after the fallback) waits for the job `browser-titan` to answer local-ci/browser in this attempt:
-# a queued one up to CI_BROWSER_START_WAIT (1800 s from the run's start), a working one up to CI_BROWSER_DEADLINE (9000 s: the job's
-# own limit is 150 min: its lock-wait budget 45, its run 80, a margin). "titan offline" is said only when plan started no job
-# (CI_BROWSER_PLANNED empty: no online runner). A job plan DID plan that is not in the run's job list (the list lags a moment, or
-# could not be read) is polled for CI_BROWSER_LIST_WAIT (300 s) counted from THIS step's own start, then said as what it is, never
-# as offline (issue 437: a working browser-titan was called offline). The grace is not counted from the run's start: this step runs
-# after ci's run step, so in production that clock is long past and one failed read would have posted at once. One that ended with no answer, or one past those limits: an
-# error "not tested: RUNNER: ...", posted unless Titan has already said its own RUNNER error, or that its run was stopped at its limit, in this attempt (never overwritten).
-# An error is no verdict (the commit is not green), and a later real answer from the job replaces it as the newest status.
-ci_browser_wait() {
-  local job="${CI_BROWSER_JOB:-browser-titan}" sha="${CI_PLAN_SHA:-}" repo="${GITHUB_REPOSITORY:-}" ctx st started now final jobs why rows
-  local qwait="${CI_BROWSER_START_WAIT:-1800}" rwait="${CI_BROWSER_DEADLINE:-9000}" t0 cancel="" planned="${CI_BROWSER_PLANNED:-}" unread=""
-  local lwait="${CI_BROWSER_LIST_WAIT:-300}" step0
-  step0=$(date +%s)
-  ci_guard || return 1
-  case "$qwait$rwait$lwait" in '' | *[!0-9]*) echo "ci-runner: refusing: CI_BROWSER_START_WAIT, CI_BROWSER_DEADLINE and CI_BROWSER_LIST_WAIT are whole seconds" >&2; return 1 ;; esac
-  [ -n "$sha" ] && [ -n "$repo" ] && [ -n "${CI_ATTEMPT_URL:-}" ] || { echo "ci-runner: browser-wait needs CI_PLAN_SHA, GITHUB_REPOSITORY and CI_ATTEMPT_URL" >&2; return 1; }
-  [ "$(ci_settled)" != superseded=true ] || { echo "ci-runner: browser-wait: this run stood aside for a newer push; nothing to wait for"; return 0; }
-  ctx="$(ci_ns local-ci/browser)"
-  started="${CI_RUN_STARTED:-$(gh api "repos/$repo/actions/runs/${GITHUB_RUN_ID:-0}" --jq .run_started_at 2>/dev/null)}"
-  t0="$(date -u -d "$started" +%s 2>/dev/null || date -j -u -f '%Y-%m-%dT%H:%M:%SZ' "$started" +%s 2>/dev/null || date +%s)"
-  while :; do
-    now=$(date +%s) why=""
-    final="$(ci_attempt_final "$repo" "$sha" "$ctx" "$CI_ATTEMPT_URL")" || final=""
-    [ -z "$final" ] || { echo "ci-runner: browser-wait: local-ci/browser is answered in this attempt ($final)"; return 0; }
-    unread=""
-    jobs="$(gh api --paginate "repos/$repo/actions/runs/${GITHUB_RUN_ID:-0}/jobs?per_page=100" --jq '.jobs[] | [.name, .status] | @tsv' 2>/dev/null)" || unread=1
-    st="$(printf '%s\n' "$jobs" | awk -F'\t' -v m="$job" '$1 == m { print $2; exit }')"
-    case "$st" in
-      '')
-        # no state read for the job: only a plan that started no job (no online runner) makes it offline; otherwise it is waited for
-        # (a list that lags or fails is no proof), polled for the list wait from this step's start, and then said as what it is
-        if [ -z "$planned" ] && [ -z "$unread" ]; then why="titan offline (no $job job ran for this run)"
-        elif [ "$now" -ge $((step0 + lwait)) ]; then
-          if [ -n "$unread" ]; then why="the run's jobs could not be read, so $job's state is unknown (not offline)"
-          else why="$job was planned but is not in the run's job list after ${lwait}s (not offline)"; fi
-        fi ;;
-      completed) why="$job ended with no answer" ;;
-      in_progress) [ "$now" -lt $((t0 + rwait)) ] || why="$job did not finish in ${rwait}s" ;;
-      *) [ "$now" -lt $((t0 + qwait)) ] || { why="titan did not start $job in ${qwait}s (queued)"; cancel=1; } ;;
-    esac
-    [ -n "$why" ] && break
-    sleep "${CI_FALLBACK_POLL:-30}"
-  done
-  # Titan's own RUNNER error of this attempt stands (it says what happened): the newest status of the context under this attempt
-  rows="$(gh api --paginate "repos/$repo/commits/$sha/statuses?per_page=100" --jq '.[] | [.context, .state, (.target_url // ""), (.description // "")] | @tsv' 2>/dev/null)" || rows=""
-  if printf '%s\n' "$rows" | awk -F'\t' -v c="$ctx" -v a="$CI_ATTEMPT_URL" '$1 == c && index($3, a) == 1 { print $2 "\t" $4; exit }' |
-    grep -qE "^error"$'\t'"not tested: (RUNNER:|the browser run was stopped at its limit)"; then
-    echo "ci-runner: browser-wait: $job already posted its own answer (a RUNNER error, or its run stopped at the limit); left as it is ($why)"
-    return 0
-  fi
-  echo "ci-runner: browser-wait: $why; posting local-ci/browser as an error (the Mac never runs browser)"
-  gh api -X POST "repos/$repo/statuses/$sha" -f state=error -f context="$ctx" -f description="not tested: RUNNER: $why" \
-    -f target_url="${CI_STATUS_URL:-$CI_ATTEMPT_URL}" > /dev/null 2>&1 || { echo "::error::ci-runner: browser-wait: could not post the error for $ctx; it stays unreported" >&2; return 1; }
-  # A job that never started (still queued) would hold main's concurrency group for up to a day, and green needs it, so close cannot
-  # cancel it: this run is cancelled here, as the very last thing, once the error is posted and every other status of this job is
-  # (steps after this one: only the always() ones, the sweep and the logs, run; the red-main alert is skipped, and the "not tested"
-  # alert covers the error). Only for a job still queued: a working or finished one is never cancelled.
-  if [ -n "$cancel" ]; then
-    echo "ci-runner: browser-wait: cancelling this run so the queued $job releases main's concurrency group"
-    gh api -X POST "repos/$repo/actions/runs/${GITHUB_RUN_ID:-0}/cancel" > /dev/null 2>&1 || echo "::warning::ci-runner: browser-wait: the run could not be cancelled; the queued $job holds the group until it starts or times out" >&2
-  fi
-}
-
 # ---------- lane-offline ----------
 # The nightly's lanes (CI_NIGHTLY_LANES=on, docs/CI-MACHINES.md, "Nightly lanes (2026-12-07)"): the Linux lane runs on Titan's second
 # runner (job linux-titan). When plan found no online runner with its label (offline, or paused: the distro is stopped), that job is
 # not started (GitHub never moves a queued job), and this step, on Lemnos, posts the lane's two contexts as an error that says
 # "not tested: RUNNER: ...": no verdict reads it as green or red, it is never a retry, and the 07:00 nightly-check names it. The
-# same words browser-wait uses for a Titan that did not answer. CI_LANE_OFF_WHY is plan's reason (linux_titan_off).
+# words that say a lane's runner did not answer. CI_LANE_OFF_WHY is plan's reason (linux_titan_off).
 ci_lane_offline() {
   local sha="${CI_PLAN_SHA:-}" repo="${GITHUB_REPOSITORY:-}" why="${CI_LANE_OFF_WHY:-its runner is not online}" cache c ctx
   ci_guard || return 1
@@ -316,7 +249,7 @@ ci_lane_offline() {
 
 # ---------- nightly-verdict ----------
 # The nightly's last word (CI_NIGHTLY_LANES=on, docs/CI-MACHINES.md, "Nightly lanes (2026-12-07)"; issue 437): the lane jobs are
-# report-only or continue-on-error, so a night whose browser lane never got its slot, or whose Linux lane did not run, still ended
+# report-only or continue-on-error, so a night whose Linux lane did not run, still ended
 # as a green run. This step, in a job that needs every lane job, reads the newest status of this run for each lane context and
 # fails when any is not a pass: an error ("not tested: ..." or other), a failure, a pending one nobody finished, or none at all (its
 # job never started or was cancelled). It names each lane and why, in the log and the job summary. The 07:00 nightly-check
@@ -329,7 +262,7 @@ ci_nightly_verdict() {
   if [ "${GITHUB_EVENT_NAME:-}" = schedule ] && . "$HERE/ci-runner/schedule.sh" && CI_SCHEDULE_NO_YIELD=1 ci_schedule_skip; then return 0; fi # the run skipped itself: no lane ran
   rows="$(gh api --paginate "repos/$repo/commits/$sha/statuses?per_page=100" --jq '.[] | [.context, .state, (.target_url // ""), (.description // "")] | @tsv' 2>/dev/null)" ||
     { echo "::error::ci-runner: nightly-verdict: the statuses of ${sha:0:7} could not be read; the night's lanes are unjudged, so it is not green" >&2; return 1; }
-  for lane in check mobile desktop browser report-check report-linux; do
+  for lane in check mobile desktop report-check report-linux; do
     ctx="$(ci_ns "local-ci/$lane")"
     case "$lane" in report-*) ctx="$(ci_ns "report-ci/${lane#report-}")" ;; esac
     # the newest status (GitHub lists newest first) linked to this run, its id matched whole (9 is not 99)
@@ -354,42 +287,4 @@ ci_nightly_verdict() {
     return 1
   fi
   echo "ci-runner: nightly-verdict: every lane passed ($n of $n)"
-}
-
-# ---------- redispatch ----------
-# A RUNNER fault of Titan's browser job (a browser or runner crash, not a failed assertion) is posted by ci-local.sh as an error
-# "not tested: RUNNER: ..." on local-ci/browser under this job's own link (CI_STATUS_URL), never as green and never as a failure.
-# This step then asks for the job again: a dispatch of this workflow for the same commit and only browser (the dispatch path, so
-# plan hands it to Titan again), at most two re-dispatches per commit (CI_REDISPATCH_MAX, 3: the RUNNER errors of this job it counts, the first included). The last one stays an error
-# for a person, loud in the alerts ("not tested"). Nothing else is re-dispatched: a failure is an answer.
-ci_redispatch() {
-  local sha="${CI_PLAN_SHA:-}" own="${CI_STATUS_URL:-}" max="${CI_REDISPATCH_MAX:-3}" rows last n ctx of
-  # only a push and an ordinary dispatch (the contexts that gate main): a nightly or the hostile run writes under its own contexts,
-  # which an ordinary dispatch would not, and its own schedule asks again tomorrow
-  case "${GITHUB_EVENT_NAME:-}" in push | workflow_dispatch) ;; *) echo "ci-runner: redispatch: a ${GITHUB_EVENT_NAME:-?} run is never re-dispatched"; return 0 ;; esac
-  [ "${CI_HOSTILE:-}" != 1 ] || { echo "ci-runner: redispatch: the hostile run is never re-dispatched"; return 0; }
-  case "$max" in '' | *[!0-9]* | 0*) echo "ci-runner: refusing: CI_REDISPATCH_MAX is a count, at least 1" >&2; return 1 ;; esac
-  [ -n "$sha" ] && [ -n "$own" ] && [ -n "${GITHUB_REPOSITORY:-}" ] || { echo "ci-runner: redispatch needs CI_PLAN_SHA, CI_STATUS_URL and GITHUB_REPOSITORY" >&2; return 1; }
-  ctx="$(ci_ns local-ci/browser)"
-  rows="$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$sha/statuses?per_page=100" \
-    --jq '.[] | [.context, .state, (.target_url // ""), (.description // "")] | @tsv' 2>/dev/null)" ||
-    { echo "::warning::ci-runner: redispatch: could not read the statuses of ${sha:0:7}; not re-dispatched" >&2; return 1; }
-  # the newest status of the context is first; only this job's own link counts
-  last="$(printf '%s\n' "$rows" | awk -F'\t' -v c="$ctx" '$1 == c { print $2 "\t" $3 "\t" $4; exit }')"
-  case "$last" in "error"$'\t'"$own"$'\t'"not tested: RUNNER:"*) ;; *) echo "ci-runner: redispatch: browser has no RUNNER fault of this job; nothing to re-dispatch"; return 0 ;; esac
-  n="$(printf '%s\n' "$rows" | awk -F'\t' -v c="$ctx" -v t="${own##*#}" \
-    '$1 == c && $2 == "error" && $4 ~ /^not tested: RUNNER:/ && $3 ~ ("#" t "$") { n++ } END { print n + 0 }')"
-  if [ "$n" -ge "$max" ]; then
-    echo "::error::ci-runner: browser hit a RUNNER fault $n times on ${sha:0:7}; not re-dispatched again. It stays not tested (an error), never green: look at Titan"
-    return 0
-  fi
-  echo "ci-runner: browser hit a RUNNER fault ($n of $max); re-dispatching it for ${sha:0:7}"
-  # redispatch_of: the push run this stands in for (a re-dispatch of a re-dispatch keeps it); with it, the dispatch's own green job
-  # (ci-runner.sh green, which proves it) moves green when the browser pass makes the commit six-green. A hand dispatch has none.
-  of=""
-  if [ "${GITHUB_EVENT_NAME:-}" = push ] && [ "$sha" = "${GITHUB_SHA:-}" ]; then of="${GITHUB_RUN_ID:-}"
-  elif [ "${GITHUB_EVENT_NAME:-}" = workflow_dispatch ]; then of="${CI_REDISPATCH_OF:-}"; fi
-  case "$of" in *[!0-9]*) of="" ;; esac
-  gh workflow run ci-runner.yml --repo "$GITHUB_REPOSITORY" --ref main -f ref="$sha" -f jobs=browser ${of:+-f redispatch_of="$of"} < /dev/null ||
-    { echo "::error::ci-runner: could not re-dispatch browser for ${sha:0:7}; it stays not tested (an error)" >&2; return 1; }
 }

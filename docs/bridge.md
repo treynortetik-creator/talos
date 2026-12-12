@@ -893,7 +893,7 @@ When an agent session (no terminal) runs it while Lock Talos settings is on, `pe
 
 `main` is read only in a source checkout (a git work tree of this repository that has the maintainer's CI plan, a file the public tree
 leaves out) with `gh` signed in; elsewhere it is `unknown` (`not a source checkout`, `gh not signed in`) and a user's install never
-asks GitHub for it. Green means all six `local-ci/*` statuses (`check`, `mod`, `browser`, `image`, `desktop`, `mobile`) succeeded; the
+asks GitHub for it. Green means all five `local-ci/*` statuses (`check`, `mod`, `image`, `desktop`, `mobile`) succeeded; the
 last 10 commits are looked at.
 
 ### MCP apps (off by default)

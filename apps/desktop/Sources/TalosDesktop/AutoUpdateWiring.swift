@@ -94,6 +94,7 @@ extension SupervisorController {
       talosHome: home, appPath: Bundle.main.bundlePath,
       appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String, keys: ReleaseTrust.keys)
     o.auditLogPath = Self.auditPath
+    o.bundledCommit = Bundle.main.object(forInfoDictionaryKey: "TalosSourceCommit") as? String
     o.applyScript = Bundle.main.path(forResource: "auto-update-apply", ofType: "sh")
     var hooks = AutoUpdater.Hooks(
       settings: {
@@ -166,6 +167,9 @@ extension SupervisorController {
     // on the SDK nothing of this app runs Main: the launchd helper is kickstarted instead (#1449), once per commit
     let helper = SdkHelperRestarter(via: hostRun)
     hooks.restartMainOnto = { head in sup.status.mainRuntime == .sdk ? helper.restart(for: head) : sup.restartMain(onto: head) }
+    // CLI mode: the launchd helper (thread sessions) is kickstarted too and proved by its own start time; on the SDK restartMainOnto is that kickstart
+    hooks.restartHelperOnto = { head in sup.status.mainRuntime == .sdk ? .notNeeded : helper.restartIfRunning(for: head) }
+    hooks.helperStartedAfter = { since in sup.status.mainRuntime == .sdk ? true : helper.startedAfter(Date(timeIntervalSince1970: since)) }
     hooks.sdkMainUp = { sup.status.mainRuntime == .sdk && sup.status.sdkMainUp }
     // on the SDK this app never restarts Main: the launchd helper must be loaded and running, or the restart after the swap has nothing
     // to kick (Main under another supervisor would roll every update back)

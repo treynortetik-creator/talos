@@ -21,7 +21,11 @@
 #   scripts/heavy-lock.sh desktop <name> -- <cmd...>  run cmd holding the desktop mutex (locks/mutex-desktop), the one CI's desktop
 #                                                  job holds: one Swift desktop suite on the machine at a time (two exhaust the
 #                                                  ptys, kern.tty.ptmx_max, and tmux fails to fork). Always ONE, whatever the slots
-#                                                  above; not the heavy lock; no guard.
+#                                                  above; not the heavy lock; no guard. A holder that is not CI (a builder's Swift
+#                                                  run, apps/desktop/scripts/test.sh, the gate's swift build) takes the gates' turn
+#                                                  as a gate's `run` hold does: it waits while a CI run holds the machine, and for
+#                                                  its whole hold a CI run waits for it (turn.sh; its `what` starts "desktop-hold ").
+#                                                  A CI job (TALOS_CI_SLOT_RUN=1) or a run inside any holder passes straight through.
 #
 # A waiter says whom it waits for. A holder that dies frees its slot: the next waiter takes it over (the pid and its start time
 # are checked, so a reused pid is no holder) and first stops the dead holder's command, which ran in a process group recorded
@@ -50,6 +54,9 @@ CI_POLL="${HEAVY_LOCK_POLL:-2}" CI_LOCK_GRACE=30
 # exported copy can't move a gate into CI's slots
 unset CI_MUTEX_AS_CI
 CI_MUTEX_AS_CI=""
+# CI_MUTEX_NOTURN=1 (locks.sh, ci_mutex): a desktop hold that takes no turn. Set below for a CI job or a run inside a holder, never by the environment
+unset CI_MUTEX_NOTURN
+CI_MUTEX_NOTURN=""
 LOCK="$LOCKS/mutex-suites"
 
 usage() {
@@ -206,12 +213,21 @@ hl_run() { # hl_run <mutex: suites|desktop> <name> -- <cmd...>
   [ $# -gt 0 ] || usage
   if [ "$mutex" = suites ]; then
     if ci_suites_nested "$LOCKS"; then exec "$@"; fi # inside a holder already: no second hold, no wait
-  elif ci_mutex_nested "$LOCK"; then exec "$@"; fi
+  elif ci_mutex_nested "$LOCK"; then exec "$@"
+  fi
   trap 'hl_stop; ci_release_all; exit 143' TERM INT HUP
   trap 'ci_release_all' EXIT
   CI_MUTEX_WHAT="$name: $*" CI_MUTEX_JOB="$name"
   # a ci step's name starts "ci-step ": written with the owner as it takes its slot, under the turn lock, so turn.sh sees it at once
   [ -z "$CI_MUTEX_AS_CI" ] || CI_MUTEX_WHAT="ci-step $CI_MUTEX_WHAT"
+  # a desktop hold that is not CI's is a gate-class holder of the turn (turn.sh): its what says so, and ci_mutex asks for the turn. A CI
+  # job (TALOS_CI_SLOT_RUN=1) and a run inside a suites holder (a gate's or a ci step's: it has its turn) take none
+  if [ "$mutex" = desktop ]; then
+    if [ "${TALOS_CI_SLOT_RUN:-}" = 1 ] || ci_suites_nested "$LOCKS"; then CI_MUTEX_NOTURN=1
+    else CI_MUTEX_WHAT="desktop-hold $CI_MUTEX_WHAT"; fi
+  elif ci_mutex_nested "$LOCKS/mutex-desktop" && [ "$(head -c 13 "$LOCKS/mutex-desktop/what" 2>/dev/null)" = "desktop-hold " ]; then
+    CI_MUTEX_NOTURN=1 # a run inside a desktop hold of ours (ci.sh by hand): that hold owns the gates' turn already, a second ask could wait for a starved CI run that waits for it
+  fi
   ci_mutex "$LOCKS" "$mutex" hl_hold "$@"
   local rc=$?
   # the command never started: the lock was not had in time (ci_mutex said so), which is 75, never the command's own code

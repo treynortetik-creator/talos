@@ -4,8 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "typecheck": "node ../scripts/typecheck.mjs",
-    "test:e2e": "playwright test"
+    "typecheck": "node ../scripts/typecheck.mjs"
   },
   "dependencies": {
     "@talos-app/integrations": "workspace:*",

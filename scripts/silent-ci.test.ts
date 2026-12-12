@@ -125,8 +125,8 @@ describe('report-ci, hostile-ci and web-bundle/save statuses', () => {
         ...none,
         commits: pushed,
         statuses: {
-          'nightly-ci/report-browser-e2e': [st('success', 61)],
-          'nightly-ci/part-browser-e2e': [st('success', 20)],
+          'nightly-ci/report-check': [st('success', 61)],
+          'nightly-ci/part-check': [st('success', 20)],
         },
       }),
     ).toEqual([])
@@ -146,8 +146,8 @@ describe('report-ci, hostile-ci and web-bundle/save statuses', () => {
     expect(f[0]?.text).toContain('(or ci-part/check, the same job')
     expect(f[0]?.text).toContain('no report on main for 30 h')
     // ci-part/* is watched by itself too, so it is covered after its shadow name leaves the window
-    expect(ids({ ...none, commits: pushed, statuses: { 'ci-part/browser-e2e': [st('success', 30)] } })).toEqual([
-      'silent-st-ci-part-browser-e2e-20261118-stale',
+    expect(ids({ ...none, commits: pushed, statuses: { 'ci-part/linux': [st('success', 30)] } })).toEqual([
+      'silent-st-ci-part-linux-20261118-stale',
     ])
   })
   test('nightly-ci/* is watched like report-ci/*', () => {
@@ -267,14 +267,7 @@ test('the workflow: twice a day and by hand, main only, read-only but the inbox,
 })
 
 describe('a part CI never reported (green stays partial)', () => {
-  const PARTS = [
-    'local-ci/browser',
-    'local-ci/check',
-    'local-ci/desktop',
-    'local-ci/image',
-    'local-ci/mobile',
-    'local-ci/mod',
-  ]
+  const PARTS = ['local-ci/check', 'local-ci/desktop', 'local-ci/image', 'local-ci/mobile', 'local-ci/mod']
   const sha = (c: string) => c.repeat(40).slice(0, 40)
   const T = `5bc52817${'a'.repeat(32)}` // 5bc52817's statuses as recorded before local-ci/desktop was re-posted
   // statuses for a list of commits: [sha, hours ago, parts it carries]

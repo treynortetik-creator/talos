@@ -7,14 +7,14 @@ script from a workflow:
 ```bash
 scripts/ci-local.sh --pr 39                 # the PR's head commit
 scripts/ci-local.sh --ref feat/x            # any branch, tag or sha
-scripts/ci-local.sh --pr 39 --jobs check,browser --no-status
+scripts/ci-local.sh --pr 39 --jobs check,mod --no-status
 ```
 
 The script is in parts: `scripts/ci-local.sh` (the options, the run itself, and the results) sources, in place, the files in
 `scripts/ci-local/`: `locks.sh` (locks, run records, statuses, reaping, slots, the suites mutex), `machine.sh` (sleep and wake,
 slot environment, network git, time limits, the iOS simulator), `settle.sh` (a main push run waits for a quiet head before any slot:
 docs/CI-MACHINES.md, "A main run waits for a quiet head"), and one file per job group: `jobs-check.sh`,
-`jobs-mod-browser.sh`, `jobs-image.sh`, `jobs-swift.sh`. A copy of `ci-local.sh` needs the `ci-local/` folder beside it; without
+`jobs-mod.sh`, `jobs-image.sh`, `jobs-swift.sh`. A copy of `ci-local.sh` needs the `ci-local/` folder beside it; without
 it the script stops at once (exit 64). The desktop gate (`ci-desktop-gate.sh`) watches the folder as it watches the script. The parts are read before any wait, so a run keeps
 the job code it started with; the helpers it runs later (`ci-affected.sh`, `ci-desktop-gate.sh`, `ci-flake-vitest.ts`,
 `ci-swift-retry.sh`) are still read from the checkout when used, so **do not `git pull` into a checkout while a hand run of
@@ -22,30 +22,30 @@ the job code it started with; the helpers it runs later (`ci-affected.sh`, `ci-d
 
 **The `mod` job needs `CI_MOD_REAL=1` on a hand run.** It runs the real Claude Code CLI (`claude plugin validate`, `plugin test`) and, when the local one is not the pinned version, a throwaway npm copy fetched over the network. It does so only on purpose: `claude_at` (`scripts/ci-local/jobs-mod-browser.sh`) refuses with one line, and the job is red (never a pass, never "not tested"), unless `CI_MOD_REAL=1`. `ci-runner.sh` sets it for every CI run; a hand run says it: `CI_MOD_REAL=1 scripts/ci-local.sh --pr 39 --jobs mod` (a default `--jobs` list includes `mod`, so it needs it too). `ci-local.sh` keeps it out of every job's environment, and the test environment builders drop it, so a test (or a probe) never reaches the real CLI or npm. A `plugins/talos-app-mod/CLAUDE_CODE_VERSION` that is not `digits.digits.digits` (or `latest` for `--latest`) is refused the same way: an empty one once became `npm exec @anthropic-ai/claude-code@`.
 
-Options: `--jobs check,mod,browser,image,desktop,mobile` (default all, exactly the ones named), `--full` (no job is skipped, see "Running only what a change can affect"), `--latest` (also the advisory latest-CLI mod run),
+Options: `--jobs check,mod,image,desktop,mobile` (default all five, exactly the ones named; `browser` is not a job: the browser tests were cut on 2026-12-11 and a browser is broken live by hand instead), `--full` (no job is skipped, see "Running only what a change can affect"), `--latest` (also the advisory latest-CLI mod run),
 `--no-status` (post nothing), `--keep` (keep the scratch worktree), `--reap` (stop and clean up after runs that died, then exit). `TALOS_CI_FORCE_DESKTOP=1` runs the desktop job even
 when no desktop path changed (only a hand run needs it; `apps/desktop/scripts/review-d0-test.sh` uses it as its control; `ci-local.sh` keeps it out of every job's environment). A commit that is already on `origin/main` runs the desktop and mobile jobs with no flag at all, unless "Running only what a change can affect" shows the change cannot reach them. Logs: `~/.cache/talos-ci/logs/<sha>-<job>.log`, plus `<sha>-setup.log`. A rerun of the same commit moves the earlier ones to `logs/prev/<sha>-<job>.<time>.log` first. Exit 0 only if every
 job passed.
 
 ## Running only what a change can affect
 
-A run used to start all six jobs for every commit, so a one-line docs change waited for Swift. `scripts/ci-local.sh` now asks
+A run used to start every job for every commit, so a one-line docs change waited for Swift. `scripts/ci-local.sh` now asks
 `scripts/ci-affected.sh` which jobs the change can reach, runs those, and answers the others at once.
 
 | What changed (all of it)                                                                                          | Jobs that run                 |
 | ----------------------------------------------------------------------------------------------------------------- | ----------------------------- |
-| `apps/web`, `docs`, `CHANGELOG.md`                                                                                | check, browser (+ mod, image) |
-| `apps/bridge`, `apps/relay`                                                                                       | check, browser (+ mod, image) |
+| `apps/web`, `docs`, `CHANGELOG.md`                                                                                | check (+ mod, image)          |
+| `apps/bridge`, `apps/relay`                                                                                       | check (+ mod, image)          |
 | `apps/desktop` only                                                                                               | check, desktop (+ mod, image) |
 | `apps/mobile` only                                                                                                | check, mobile (+ mod, image)  |
-| `packages/protocol`, `packages/testkit`, `scripts/`, `pnpm-lock.yaml`, root config, or any path not in this table | all six                       |
+| `packages/protocol`, `packages/testkit`, `scripts/`, `pnpm-lock.yaml`, root config, or any path not in this table | all five                      |
 | `apps/nyx` only (its source and its two npm locks)                                                                | nyx alone                     |
 
-The `nyx` job is a seventh, outside the six: it is selected only by a path under `apps/nyx` (alone, it skips check, mod and image; with other paths it is added to what they select), runs `npm ci` in `apps/nyx` and `apps/nyx/web`, then Nyx's typecheck and tests against a Postgres the machine already runs, named by `NYX_TEST_ADMIN_URL` (no default: the job fails at once without it). It is never in a default run for a Talos-only change. Only a machine with `NYX_TEST_ADMIN_URL` set (the runners set up for it) puts nyx in a default run or the plan, so any other machine neither runs nor posts `local-ci/nyx`, and the verdict never waits for it; a run that names `--jobs nyx` without the variable still fails at once. On such a machine a change under `apps/nyx` alone leaves nothing else to select, so the six run as for a run that cannot plan.
+The `nyx` job is a sixth, outside the five: it is selected only by a path under `apps/nyx` (alone, it skips check, mod and image; with other paths it is added to what they select), runs `npm ci` in `apps/nyx` and `apps/nyx/web`, then Nyx's typecheck and tests against a Postgres the machine already runs, named by `NYX_TEST_ADMIN_URL` (no default: the job fails at once without it). It is never in a default run for a Talos-only change. Only a machine with `NYX_TEST_ADMIN_URL` set (the runners set up for it) puts nyx in a default run or the plan, so any other machine neither runs nor posts `local-ci/nyx`, and the verdict never waits for it; a run that names `--jobs nyx` without the variable still fails at once. On such a machine a change under `apps/nyx` alone leaves nothing else to select, so the six run as for a run that cannot plan.
 
 Mobile does not read the web app: its `package.json` says the shell loads the relay origin and ships no web assets, and its tests do read `apps/web` (`apps/mobile/test/config.test.ts` reads `../../web/src`), which is harmless: the `check` job runs that test and is never skipped. `mod` and `image` are short (3 s and 15 to 30 s) and nothing here proves they can be dropped, so they always run. A change that
-spans classes runs the union: web and desktop together run check, browser, desktop (+ mod, image). One unknown path anywhere in
-the change runs all six: the default is more, never less. Desktop is whatever `ci-desktop-gate.sh` says (it is still the one list
+spans classes runs the union: web and desktop together run check, desktop (+ mod, image). One unknown path anywhere in
+the change runs all five: the default is more, never less. Desktop is whatever `ci-desktop-gate.sh` says (it is still the one list
 of desktop paths; `ci-affected.sh` asks it, so there is no second gate). So two bridge files also run desktop, because desktop
 tests read them: `apps/bridge/src/claude-env.ts` and `apps/bridge/test/fixtures/agent-instructions/worker.txt`. Renames count
 both paths (`--no-renames`) and a deleted file is a change. Names are read NUL-separated, so spaces, quotes and newlines in a path are one path.
@@ -61,10 +61,10 @@ not in yet. A commit where the job has no status, or was skipped, is walked past
 taken to the base. The job then skips only if `affected_jobs` (the path table above, the one list) says the diff from its base
 cannot reach it; `check`, `mod` and `image` are reached by every diff, so they always run. Nothing found in 30 commits: that job
 runs. GitHub not readable (`gh` failing is not "no status", for the head or for any commit on the walk), no repository, a missing
-script: all six. The statuses are read from GitHub, so the base can come from either machine.
+script: all five. The statuses are read from GitHub, so the base can come from either machine.
 
 **A rerun runs everything.** If the commit being tested already has any `local-ci/*`, `ci-part/*` or `report-ci/*` status
-of an earlier run, whatever its state, the plan is all six and no base is looked for. The statuses of this workflow attempt
+of an earlier run, whatever its state, the plan is all five and no base is looked for. The statuses of this workflow attempt
 (`CI_ATTEMPT_URL`, or on the runner the same link made from `GITHUB_RUN_ID` and `GITHUB_RUN_ATTEMPT`) are not an earlier run (docs/CI-MACHINES.md, "The rerun rule and this attempt"). The statuses are the sign of an earlier run, and that run may have failed a job this
 commit's own change cannot reach: a skip proved against a base that has gone green since would post `success` over that
 failure. This covers the GitHub re-run button and `scripts/ci-local.sh --ref <sha>`. A first run posts its `pending`
@@ -563,8 +563,6 @@ rules alone. The watch closes that gap within minutes instead of at the next gat
 | `CI_WT_BASE`          | `$TMPDIR`              | Where scratch worktrees go. The runner sets it to its cache, because `$TMPDIR` there is wiped between jobs.                                                                 |
 | `CI_SLEEP_GUARD`      | off                    | `1` fails a job the Mac slept through instead of warning (below).                                                                                                           |
 
-**The slot Playwright ports are off limits for a run by hand.** A slot binds its port (`PW_PORT`, `vite preview --strictPort`) when its browser job starts, so a hand run holding `PW_PORT=4873` made that job fail. `apps/web/playwright.config.ts` now stops at load with a message when `PW_PORT` is one of the slot ports (the base, `TALOS_CI_PW_PORT` or 4873, plus 10 per slot, for 6 slots or `CI_SLOTS` if that is more), unless `ci-local.sh` marked the run by exporting `TALOS_CI_SLOT_RUN=1` beside `PW_PORT`. Leave `PW_PORT` unset (4173) or use a port outside the list. The numbers are the three `CI_PW_PORT_*` lines at the top of `ci-local.sh`; the config reads them from there, so there is one copy. The e2e suite and the relay specs take OS-assigned ports (49152 and up) and cannot land on a slot port. What the check does not stop: anything that binds a slot port without going through that config, such as a hand `vite preview --port 4873`, or Verdaccio, whose default port is 4873. Test: `scripts/ci-pw-port.test.ts`.
-
 Two runs at once is the normal case now; the third slot is rarely used (`docs/CI-AUDIT-2026-10-31.md`), and `CI_MAX_LOAD`
 holds it back on a busy machine, which is what you want: two runs at once already use the 10 cores.
 
@@ -656,6 +654,13 @@ started in the middle of a gate pushed the load to 40 to 60 and failed the gate'
 classes take turns: _CI_ is a whole `ci-local.sh` run, from the moment it has a run slot (`locks/slot-N`) to the end of its cleanup;
 _gate_ is a hold of one of the gate slots (K+1..N). Nobody is stopped: a class that is on waits for the other to finish what it has.
 
+- **Desktop Swift holds take the gates' turn.** `heavy-lock.sh desktop` (and so `apps/desktop/scripts/test.sh`, which re-executes itself
+  under it, and the gate's `swift_build`, which holds it once for the build and the tests together) is a gate-class hold of the turn
+  when CI is not the caller: it asks as a gate's `run` hold does (`ci_mutex`, under `mutex-turn`, with a ticket in
+  `locks.queue/desktop`), waits while a CI run holds the machine, and for its whole hold (the holder's `what` starts "desktop-hold ")
+  a new CI run waits for it, with the same order as for gates: a waiting desktop hold goes before a waiting CI run until that run is
+  starved (`ci_turn_ahead`, `ci_yield_wanted`). A wait ends at HEAVY_LOCK_TIMEOUT with exit 75. A CI job (`TALOS_CI_SLOT_RUN=1`) and a
+  run inside any suites holder take no turn (they have theirs), so CI never waits on itself. With one heavy slot the turns are off.
 - **Who may start.** A new CI run (before `ci_acquire_slot` takes a run slot) and a new gate hold (before `ci_mutex` takes a gate
   slot) each ask `ci_turn_check`, which holds a short lock (`locks/mutex-turn`, taken with `ci_lock_try`, a dead holder is taken over
   as any lock) while it looks and while the caller takes its slot, so the look and the take are one step. The answer is no while a
@@ -907,7 +912,7 @@ do Lemnos's statuses link to the run's attempt (`.../attempts/<n>#lemnos`) and r
 switch off they link to the run, as before. `close` runs only when a remote job was planned, after `ci`, checks nothing out,
 and cancels the run when a remote job is still queued once Lemnos is done (its machine is off). It decides from the jobs' states,
 so a run whose `ci-local.sh` reused another run's result is closed the same way; it waits up to an hour for a remote job still
-working, and never fails the run. With no variable set the remote jobs and `close` are skipped, and the six statuses are
+working, and never fails the run. With no variable set the remote jobs and `close` are skipped, and the five statuses are
 today's, with today's links; the run gains the `plan` job and `--sha`.
 
 ## A fast answer: report-ci/fast
@@ -919,7 +924,7 @@ as in `check`. With no such pass (a rerun, `--full`, the nightly, none in reach)
 typecheck and lint only: every unit test took 470 s on 2 workers at nice 15 on a loaded Mac, a second copy of `check`'s beside
 its suites.
 
-It is outside the verdict: `ci_classify` reads the six `local-ci/<job>` contexts only, so a red or pending `report-ci/fast`
+It is outside the verdict: `ci_classify` reads the five `local-ci/<job>` contexts only, so a red or pending `report-ci/fast`
 never changes it, and `check` runs all of it again. A failed fast lane does fail the run, as `check` will. It costs the full run
 little: it takes no mutex (never the `suites` one, so it neither waits for nor holds up a running full run's suites) and no slot
 of its own, every step runs at `nice -n 15` so the run's jobs come first for the CPU, and Vitest gets `CI_FAST_WORKERS` workers
@@ -930,13 +935,13 @@ closes a pending `report-ci/fast` as an error, like a job; `ci-runner.sh sweep` 
 
 ## The quick check: `--quick`
 
-`scripts/ci-local.sh --quick` is what a push to `main` gets in place of the six jobs when the repository variable `CI_PUSH_MODE` is
+`scripts/ci-local.sh --quick` is what a push to `main` gets in place of the five jobs when the repository variable `CI_PUSH_MODE` is
 `quick` (docs/CI-MACHINES.md, "Nightly lanes (2026-12-07)": how to arm and disarm it). It is one job, `job_quick`: `pnpm
 check:personal` (a warning by default, as in `check`), `pnpm typecheck`, `pnpm typecheck:mod`, `pnpm lint`, the unit tests the change
 since the nearest earlier passed `local-ci/quick` or passed full `local-ci/check` can reach (`vitest --changed`; with none in 30 commits, on a rerun, or with GitHub unreadable, ALL of them: it never passes with the tests left out), and the size budget.
 It stops at its first red step; the steps after it are NOT RUN lines in its log.
 
-- It posts `local-ci/quick` (`nightly-ci/quick` under `CI_NIGHTLY=1`), and nothing else: none of the six, no `report-ci/fast`.
+- It posts `local-ci/quick` (`nightly-ci/quick` under `CI_NIGHTLY=1`), and nothing else: none of the five, no `report-ci/fast`.
 - It takes no heavy lock and no mutex, and nothing goes to another machine. It is its own job: `--jobs`, `--full` and a
   `CI_STATUS_PREFIX` other than `local-ci` are refused (exit 64) with it.
 - A red one is a red main (`ci_classify`, `red_verdict`, the main-red alert); a pass is not green and never moves `green`. A full

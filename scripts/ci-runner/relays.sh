@@ -1,6 +1,6 @@
 # ci-runner.sh's relays step (sourced by it for `relays`, after green.sh). docs/CI-MACHINES.md, "The green branch"; docs/deploy-railway.md.
 # shellcheck shell=bash
-# ---------- relays: a relay that must run only six-green commits is running one that is not ----------
+# ---------- relays: a relay that must run only five-green commits is running one that is not ----------
 # The relay list names each relay's GitHub deployment environment and what it tracks, `green` or `main`: lines of
 # "<environment><TAB><green|main>". It is NOT in the repository (the environment names are the owner's): the workflow passes the repository
 # variable CI_RELAY_DEPLOYS as the environment variable of that name, and a person's machine (the lead's watcher) reads
@@ -11,7 +11,7 @@
 # What is RUNNING: the newest deployment of the environment (gh api repos/<repo>/deployments?environment=<env>, newest first, at most
 # CI_RELAYS_SCAN = 20) whose newest status is `success`; one in progress, queued, failed, errored or inactive is not running. Its commit is OK for a
 # `green` relay only when
-#   - its own six local-ci/* statuses read green: ci_classify over the TRUSTED statuses, ci_green_trusted, the very functions the green
+#   - its own five local-ci/* statuses read green: ci_classify over the TRUSTED statuses, ci_green_trusted, the very functions the green
 #     step uses (pending, partial, red, none or untrusted statuses are never ok); or
 #   - the pair (commit, environment) is in the hand-deploy list: an approved emergency deploy, said as allowlisted.
 # Anything else is an ALERT. A `main` relay is only reported (one info line, with what its statuses read). Every listed environment that has no
@@ -167,10 +167,10 @@ ci_relays_running() {
   return 1
 }
 
-# ci_relays_verdict <sha>: the commit's own six read as green.sh reads them: the list endpoint, only the TRUSTED local-ci/* statuses
+# ci_relays_verdict <sha>: the commit's own five read as green.sh reads them: the list endpoint, only the TRUSTED local-ci/* statuses
 # (ci_green_trusted, green.sh), then ci_classify. Into $cls and $cdet; 2 (reason in $why) when they cannot be read.
 ci_relays_verdict() {
-  local sha="$1" short="${1:0:7}" rows="" trusted="" line runs_ok=" " runs_no=" " runs_re=" " hand="" trust_fail=ci_relays_trust_fail trust_tag=relays
+  local sha="$1" short="${1:0:7}" rows="" trusted="" line runs_ok=" " runs_no=" " hand="" trust_fail=ci_relays_trust_fail trust_tag=relays
   local bot='github-actions[bot]' workflow='.github/workflows/ci-runner.yml'
   cls="" cdet="" why=""
   if ! rows="$(gh api --paginate "repos/$repo/commits/$sha/statuses?per_page=100" --jq '.[] | [.context, .state, .description, .creator.login, .target_url] | @tsv' </dev/null 2>"$cache/.green-gh.err")"; then
@@ -251,7 +251,7 @@ ci_relays() {
     # an approved emergency deploy by hand is on the hand-deploy list: no need to read its statuses
     allow="$(printf '%s' "$allowed" | CI_E="$env" CI_S="$run_sha" awk -F'\t' '$1 == ENVIRON["CI_S"] && $2 == ENVIRON["CI_E"] { print $3 ": " $4; exit }')"
     if [ "$mode" = green ] && [ -n "$allow" ]; then
-      echo "ci-runner: relays: $env runs $s7, which is not (or not yet) six-green, but ${CI_RELAYS_HAND_LABEL} allows it ($allow): ok (allowlisted)"
+      echo "ci-runner: relays: $env runs $s7, which is not (or not yet) five-green, but ${CI_RELAYS_HAND_LABEL} allows it ($allow): ok (allowlisted)"
       ci_relays_row "$env" "$run_sha" - "ok: allowlisted ($allow)"
       ci_relays_clear "$env"
       continue
@@ -262,25 +262,25 @@ ci_relays() {
       continue
     fi
     if [ "$mode" = main ]; then
-      echo "ci-runner: relays: info: $env (tracks main) runs $s7; its six statuses read $cls"
+      echo "ci-runner: relays: info: $env (tracks main) runs $s7; its five statuses read $cls"
       ci_relays_row "$env" "$run_sha" "$cls" "info: tracks main, statuses $cls"
       ci_relays_clear "$env"
       continue
     fi
     if [ "$cls" = green ]; then
-      echo "ci-runner: relays: $env runs $s7 (deployment $run_id); its own six statuses read green: ok"
+      echo "ci-runner: relays: $env runs $s7 (deployment $run_id); its own five statuses read green: ok"
       ci_relays_row "$env" "$run_sha" green ok
       ci_relays_clear "$env"
       continue
     fi
-    ci_relays_bad "$env" "$run_sha" "$cls" error alert "$run_sha" "$s7-relay-not-green" "ALERT: not six-green ($cls)" \
-      "$env runs $s7, which is not six-green: its own local-ci/* statuses read $cls ($cdet). A green-only relay deployed a commit CI has not passed" \
+    ci_relays_bad "$env" "$run_sha" "$cls" error alert "$run_sha" "$s7-relay-not-green" "ALERT: not five-green ($cls)" \
+      "$env runs $s7, which is not five-green: its own local-ci/* statuses read $cls ($cdet). A green-only relay deployed a commit CI has not passed" \
 "environment: $env
 deployed commit: $run_sha (deployment $run_id)
 statuses: $cls ($cdet)
 what to do:
-  - roll back: redeploy a six-green commit in Railway (a beta relay's trigger branch must be green); or
-  - if the commit is really six-green and only its trusted statuses are missing (a dispatch-tested fix), have CI test it by a push run; or
+  - roll back: redeploy a five-green commit in Railway (a beta relay's trigger branch must be green); or
+  - if the commit is really five-green and only its trusted statuses are missing (a dispatch-tested fix), have CI test it by a push run; or
   - if it was an approved emergency deploy by hand, add a line to the hand-deploy list (CI_RELAY_HAND_DEPLOYS and ~/.config/talos-ci/relay-hand-deploys.txt): $run_sha<TAB>$env<TAB><YYYY-MM-DD><TAB><reason>
 $([ -z "${GITHUB_RUN_ID:-}" ] || printf 'run: %s/%s/actions/runs/%s' "${GITHUB_SERVER_URL:-https://github.com}" "$repo" "$GITHUB_RUN_ID")"
   done <<< "$envs"

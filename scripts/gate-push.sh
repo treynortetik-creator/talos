@@ -475,19 +475,6 @@ race_mode() {
   [ -n "$theirs" ] || { echo "full: the new commits change no file ($(first_touch "$old" "$new"))"; return; }
   n="$(git rev-list --count "$old..$new" 2>/dev/null || echo '?')"
   f="$(swift_touched "$plan" "$theirs")" && { echo "full: $(first_touch "$old" "$new" "$f") changes $f, in a Swift package this change builds"; return; }
-  # A change only to the e2e package (its specs, harness or config) was gated by running those specs on the old base. When
-  # every new commit is in a place the specs never run or build (an allow-list: words, the Windows, Mac and iPhone apps,
-  # evals, CI config, the shell scripts and their tests), what they saw is unchanged and the passing run stands: the cheap
-  # checks only. Anything else (the product, packages, the kit, vendored tools, build scripts, configs) runs them again.
-  # (Without this, a harness change on a busy main ran the whole e2e suite again for every unrelated commit.)
-  if [ -n "$mine" ] && ! grep -qv '^e2e/' <<<"$mine"; then
-    if f="$(grep -Evm1 '^(docs/.*|[^/]+\.md|apps/(windows|desktop|mobile)/.*|evals/.*|\.github/.*|scripts/[^/]+\.sh|scripts/[^/]+\.test\.ts)$' <<<"$theirs")"; then
-      echo "full: $(first_touch "$old" "$new" "$f") changes $f, which the e2e specs run or build"
-      return
-    fi
-    echo "cheap: an e2e-only change, and the $n new commit(s) touch nothing the specs run"
-    return
-  fi
   # a change that ran any suite: the new commits may reach it (tests read and import across the tree), so it runs again
   suites="$(grep -Ev $'^(typecheck|lint|notices|personal|size|retries|timing|pre-land|swift build \\(.*|swift parse \\(.*|\t.*)$' <<<"$plan" | paste -sd, -)"
   if [ -n "$suites" ]; then
@@ -598,32 +585,6 @@ rebase_clean() { # rebase_clean <old> <new>, after the rebase onto <new>: 0 when
 # test either names runs (vitest, under the lease's renewer). Refused, to the full gate: a reader in apps/bridge or apps/relay or a
 # marked Playwright spec (heavy lock); both sides reaching the bridge suite (a "whole bridge suite" line, or a changed bridge test)
 # with no bridge test run on the two together; a failing test; a list that cannot be had, or more than GATE_PUSH_READERS_MAX files.
-# spec_readers <old> <file>...: "<spec> <- <file>" (the first) for a Playwright spec (*.spec.ts) with a `// gate-reads: <pattern>...`
-# line (the guards' mark: case patterns, * matches /) that matches a file. --readers cannot report a spec (it searches *.test.ts, and
-# a spec names no path of the code it drives), so a spec that must re-run when a file changes carries the mark. Marks are the union
-# of those on <old> and on HEAD, so neither side can drop one and loosen its own push. Exit 0: one is read (printed); 1: none;
-# 2: git could not say (a failing git grep, an unreadable spec), which the caller refuses on.
-spec_readers() {
-  local old="$1" rev out rc sp path text f p
-  shift
-  for rev in "$old" HEAD; do
-    out="$(git grep -lE '^// gate-reads:' "$rev" -- '*.spec.ts' 2>/dev/null)"
-    rc=$?
-    [ "$rc" = 0 ] || [ "$rc" = 1 ] || return 2 # 1 is "no match"; anything else is git failing, never "no spec"
-    while IFS= read -r sp; do # "<rev>:<path>"
-      [ -n "$sp" ] || continue
-      path="${sp#*:}"
-      text="$(git show "$sp" 2>/dev/null)" || return 2
-      for p in $(printf '%s\n' "$text" | sed -n 's#^// gate-reads:##p'); do
-        for f in "$@"; do
-          # shellcheck disable=SC2254 # $p unquoted on purpose: it is the pattern
-          case "$f" in $p) printf '%s <- %s\n' "$path" "$f"; return 0 ;; esac
-        done
-      done
-    done <<<"$out"
-  done
-  return 1
-}
 READERS_MAX="${GATE_PUSH_READERS_MAX:-150}"
 readers_of() { # readers_of <file>...: gate.sh --readers' answer, asked twice at most (a search killed under load answers the second time)
   local o
@@ -648,13 +609,6 @@ pass_readers() {
   for f in "${mf[@]}"; do case "$f" in apps/bridge/test/*.test.ts) bm=1 ;; esac; done
   for f in "${tf[@]}"; do case "$f" in apps/bridge/test/*.test.ts) bt=1 ;; esac; done
   [ "$bm" = 0 ] || [ "$bt" = 0 ] || { echo "both this change and main's new commits reach the bridge suite: the full gate runs it on the two together"; return 1; }
-  # a Playwright spec that reads a file of either side (its own mark) runs only under the heavy lock, in CI's browser jobs
-  set -f
-  t="$(spec_readers "$1" "${mf[@]}" "${tf[@]}")"
-  rc=$?
-  set +f
-  [ "$rc" != 2 ] || { echo "which Playwright specs read these files could not be told (git grep failed): fails closed"; return 1; }
-  [ -z "$t" ] || { echo "${t%% <- *} (a Playwright spec) reads ${t##* <- }, a file of this change or of the new main commits, and needs the heavy lock: the pass does not apply"; return 1; }
   while IFS= read -r t; do [ -n "$t" ] && tests+=("$t"); done < <(printf '%s\n%s\n' "$out_m" "$out_t" | sed -n 's/ <- .*$//p' | grep -vx 'the whole bridge suite' | LC_ALL=C sort -u)
   [ "${#tests[@]}" -gt 0 ] || { echo "no test reads them"; return 0; }
   for t in "${tests[@]}"; do

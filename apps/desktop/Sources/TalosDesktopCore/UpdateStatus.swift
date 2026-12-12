@@ -40,6 +40,9 @@ public enum UpdateStatus: Equatable, Sendable {
   case availableAfterSetup(version: String)
   /// A newer version exists, but Talos is not set to install it by itself (automatic updates are off): said, never silent.
   case available(version: String)
+  /// This app is newer than the agent's code (a zip was put over an older Talos) and automatic updates are off (#1458): the window offers
+  /// Finish update, which brings the code up to the app's own release and restarts the agent onto it. Never done on its own.
+  case finishUpdate(version: String)
   /// The check itself got no answer; the window says why in plain words and offers Try again.
   case couldntCheck(CheckProblem)
 
@@ -104,6 +107,13 @@ public enum UpdateStatus: Equatable, Sendable {
   /// A newer release is known and automatic updates are off: the window offers installing just this one.
   public var offersInstallOnce: Bool {
     if case .available = self { return true }
+    return false
+  }
+
+  /// The window's button for the catch-up above.
+  public static let finishUpdateButton = "Finish update"
+  public var offersFinishUpdate: Bool {
+    if case .finishUpdate = self { return true }
     return false
   }
 
@@ -184,6 +194,11 @@ public enum UpdateStatus: Equatable, Sendable {
         headline: "Talos \(UpdateStatus.one(v)) is available",
         detail:
           "Automatic updates are off. Press \(UpdateStatus.installOnceButton) to install just this one, or turn on \(MacSettingsText.autoUpdateTitle) in \(MacWords.path(MacWords.tabGeneral)).")
+    case .finishUpdate(let v):
+      return Words(
+        headline: "Finish updating Talos",
+        detail:
+          "Talos \(UpdateStatus.one(v)) is installed, but your agent is still running the code of an older version. Press \(UpdateStatus.finishUpdateButton) to bring it up to date; your agent restarts once.")
     case .couldntCheck(let why):
       let headline = "Talos couldn\u{2019}t check for updates"
       switch why {

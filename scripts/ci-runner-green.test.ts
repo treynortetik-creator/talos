@@ -1,4 +1,4 @@
-// ci-runner.sh green: after a push run of main whose commit has all six local-ci/* statuses passed (ci_classify's green), CI
+// ci-runner.sh green: after a push run of main whose commit has all five local-ci/* statuses passed (ci_classify's green), CI
 // fast-forwards refs/heads/green to that commit. Fast-forward only, never backwards, never forced; a green that is not an ancestor
 // of the commit is refused loudly. Real git (a bare origin and the runner's checkout of it), a fake gh for the statuses.
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -24,7 +24,7 @@ const gitEnv = {
   GIT_COMMITTER_NAME: 'Builder One',
   GIT_COMMITTER_EMAIL: 'one@example.com',
 }
-const SIX = ['check', 'mod', 'browser', 'image', 'desktop', 'mobile']
+const FIVE = ['check', 'mod', 'image', 'desktop', 'mobile'] // browser is no job any more: ad-hoc live runs, docs/CI-LOCAL.md
 
 function setup() {
   const T = mkdtempSync(join(tmpdir(), 'ci-green-'))
@@ -92,7 +92,7 @@ function setup() {
       Object.entries(states).map(([job, state]) => ({ job, state })),
       then,
     )
-  const green = (sha: string) => status(sha, Object.fromEntries(SIX.map((j) => [j, 'success'])))
+  const green = (sha: string) => status(sha, Object.fromEntries(FIVE.map((j) => [j, 'success'])))
   const checkout = () => {
     if (!existsSync(r)) {
       git(T, 'clone', '-q', origin, r)
@@ -166,7 +166,7 @@ function setup() {
 }
 const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/
 
-describe('ci-runner.sh green: fast-forward refs/heads/green to a six-green commit of main', () => {
+describe('ci-runner.sh green: fast-forward refs/heads/green to a five-green commit of main', () => {
   it('first creation: no green yet, a green verdict creates it at the commit, logged with no previous green', () => {
     const s = setup()
     const c1 = s.commit('base')
@@ -199,13 +199,13 @@ describe('ci-runner.sh green: fast-forward refs/heads/green to a six-green commi
   it.each([
     ['red', { check: 'failure' }, 'red'],
     ['partial', { image: undefined }, 'partial'],
-    ['pending', { browser: 'pending' }, 'pending'],
+    ['pending', { mobile: 'pending' }, 'pending'],
   ] as const)('a %s verdict moves nothing, and says so', (_name, change, cls) => {
     const s = setup()
     const c1 = s.commit('base')
     const c2 = s.commit('two')
     s.setGreen(c1)
-    const states: Record<string, string> = Object.fromEntries(SIX.map((j) => [j, 'success']))
+    const states: Record<string, string> = Object.fromEntries(FIVE.map((j) => [j, 'success']))
     for (const [j, st] of Object.entries(change)) {
       if (st === undefined) delete states[j]
       else states[j] = st
@@ -219,6 +219,34 @@ describe('ci-runner.sh green: fast-forward refs/heads/green to a six-green commi
     expect(s.tsv()[0]?.slice(1)).toEqual([c2, c1, `unchanged: verdict ${cls}`])
     expect(s.statusReads()).toBe(cls === 'red' ? 1 : 3) // red is final at once; not final yet is read again, 3 reads in all
   })
+
+  // The release needs exactly these five (browser is cut: ad-hoc live runs). A test must fail if browser comes back into the
+  // required set, or the set drops below the five.
+  it('the five jobs are the whole requirement: green moves with exactly them, and a left-over browser row neither blocks nor is needed', () => {
+    const s = setup()
+    const c1 = s.commit('base')
+    const c2 = s.commit('two')
+    s.setGreen(c1)
+    expect(FIVE).toEqual(['check', 'mod', 'image', 'desktop', 'mobile'])
+    s.status(c2, { ...Object.fromEntries(FIVE.map((j) => [j, 'success'])), browser: 'failure' })
+    const r = s.run(c2)
+    expect(r.code, r.out).toBe(0)
+    expect(s.remoteGreen()).toBe(c2)
+  })
+
+  it.each(['check', 'mod', 'image', 'desktop', 'mobile'])(
+    'without %s the commit is partial and green stays: no job of the five is optional',
+    (gone) => {
+      const s = setup()
+      const c1 = s.commit('base')
+      const c2 = s.commit('two')
+      s.setGreen(c1)
+      s.status(c2, Object.fromEntries(FIVE.filter((j) => j !== gone).map((j) => [j, 'success'])))
+      const r = s.run(c2)
+      expect(r.out).toContain('verdict is partial')
+      expect(s.remoteGreen()).toBe(c1)
+    },
+  )
 
   it('a commit a run stood aside from (report-ci/superseded only) has no verdict: green stays where it is', () => {
     const s = setup()
@@ -244,8 +272,8 @@ describe('ci-runner.sh green: fast-forward refs/heads/green to a six-green commi
     const c2 = s.commit('two')
     s.setGreen(c1)
     // the first read still says pending; the next one has the last pass (the .then file, swapped in after a read)
-    s.status(c2, { ...Object.fromEntries(SIX.map((j) => [j, 'success'])), mobile: 'pending' })
-    s.status(c2, Object.fromEntries(SIX.map((j) => [j, 'success'])), true)
+    s.status(c2, { ...Object.fromEntries(FIVE.map((j) => [j, 'success'])), mobile: 'pending' })
+    s.status(c2, Object.fromEntries(FIVE.map((j) => [j, 'success'])), true)
     const r = s.run(c2)
     expect(r.code, r.out).toBe(0)
     expect(s.remoteGreen()).toBe(c2)
@@ -415,15 +443,15 @@ describe('ci-runner.sh green: fast-forward refs/heads/green to a six-green commi
 
   // Trust: only a status GitHub's own token posted (github-actions[bot]) from this workflow's push run of this very commit counts.
   type Row = { job: string; state: string; creator?: string; url?: string }
-  const sixOk = (over: Partial<Record<string, Partial<Row>>> = {}): Row[] =>
-    SIX.map((job) => ({ job, state: 'success', ...over[job] }))
+  const fiveOk = (over: Partial<Record<string, Partial<Row>>> = {}): Row[] =>
+    FIVE.map((job) => ({ job, state: 'success', ...over[job] }))
 
   it('a status by another creator is ignored: five trusted passes read partial, green not moved, the row named', () => {
     const s = setup()
     const c1 = s.commit('base')
     const c2 = s.commit('two')
     s.setGreen(c1)
-    s.statusRows(c2, sixOk({ mobile: { creator: 'someone-else' } }))
+    s.statusRows(c2, fiveOk({ mobile: { creator: 'someone-else' } }))
     const r = s.run(c2)
     expect(r.code, r.out).toBe(0)
     expect(s.remoteGreen()).toBe(c1)
@@ -439,7 +467,7 @@ describe('ci-runner.sh green: fast-forward refs/heads/green to a six-green commi
     s.setGreen(c1)
     s.statusRows(c2, [
       { job: 'check', state: 'success', creator: 'someone-else' },
-      ...sixOk().filter((r) => r.job !== 'check'),
+      ...fiveOk().filter((r) => r.job !== 'check'),
       { job: 'check', state: 'failure' },
     ])
     const r = s.run(c2)
@@ -459,7 +487,10 @@ describe('ci-runner.sh green: fast-forward refs/heads/green to a six-green commi
     const c1 = s.commit('base')
     const c2 = s.commit('two')
     s.setGreen(c1)
-    s.statusRows(c2, sixOk({ check: { url: 'https://github.com/owner/talos-app/actions/runs/200/attempts/1#lemnos' } }))
+    s.statusRows(
+      c2,
+      fiveOk({ check: { url: 'https://github.com/owner/talos-app/actions/runs/200/attempts/1#lemnos' } }),
+    )
     s.runInfo('200', path, event, otherHead ? c1 : c2)
     const r = s.run(c2)
     expect(r.code, r.out).toBe(0)
@@ -486,7 +517,7 @@ describe('ci-runner.sh green: fast-forward refs/heads/green to a six-green commi
     const c1 = s.commit('base')
     const c2 = s.commit('two')
     s.setGreen(c1)
-    s.statusRows(c2, sixOk({ desktop: { url } }))
+    s.statusRows(c2, fiveOk({ desktop: { url } }))
     const r = s.run(c2)
     expect(r.code, r.out).toBe(0)
     expect(s.remoteGreen()).toBe(c1)
@@ -498,23 +529,23 @@ describe('ci-runner.sh green: fast-forward refs/heads/green to a six-green commi
     'https://github.com/owner/talos-app/actions/runs/100',
     'https://github.com/owner/talos-app/actions/runs/100/attempts/2',
     'https://github.com/owner/talos-app/actions/runs/100/attempts/1#check-titan',
-    'https://github.com/owner/talos-app/actions/runs/100/attempts/1#browser_e2e.2',
+    'https://github.com/owner/talos-app/actions/runs/100/attempts/1#lemnos',
   ])('every link the workflow posts is trusted: %s', (url) => {
     const s = setup()
     const c1 = s.commit('base')
-    s.statusRows(c1, sixOk({ check: { url } }))
+    s.statusRows(c1, fiveOk({ check: { url } }))
     const r = s.run(c1)
     expect(r.code, r.out).toBe(0)
     expect(s.remoteGreen()).toBe(c1)
     expect(r.out).not.toContain('untrusted')
   })
 
-  it('a newer untrusted status does not hide an older trusted pass: the trusted six read green and move it', () => {
+  it('a newer untrusted status does not hide an older trusted pass: the trusted five read green and move it', () => {
     const s = setup()
     const c1 = s.commit('base')
     const c2 = s.commit('two')
     s.setGreen(c1)
-    s.statusRows(c2, [...SIX.map((job) => ({ job, state: 'failure', creator: 'someone-else' })), ...sixOk()])
+    s.statusRows(c2, [...FIVE.map((job) => ({ job, state: 'failure', creator: 'someone-else' })), ...fiveOk()])
     const r = s.run(c2)
     expect(r.code, r.out).toBe(0)
     expect(s.remoteGreen()).toBe(c2)
@@ -544,14 +575,14 @@ describe('ci-runner.sh green: fast-forward refs/heads/green to a six-green commi
     expect(s.alerts()).toHaveLength(1)
   })
 
-  it('a link to a run that does not exist (404) is untrusted, not an error: the other six still decide', () => {
+  it('a link to a run that does not exist (404) is untrusted, not an error: the other five still decide', () => {
     const s = setup()
     const c1 = s.commit('base')
     const c2 = s.commit('two')
     s.setGreen(c1)
     s.statusRows(c2, [
       { job: 'check', state: 'failure', url: 'https://github.com/owner/talos-app/actions/runs/404/attempts/1#lemnos' },
-      ...sixOk(),
+      ...fiveOk(),
     ])
     writeFileSync(join(s.T, 'runs/404.fail'), 'gh: HTTP 404: Not Found\n')
     const r = s.run(c2)
@@ -568,7 +599,7 @@ describe('ci-runner.sh green: fast-forward refs/heads/green to a six-green commi
     s.setGreen(c1)
     s.statusRows(c2, [
       { job: 'check', state: 'success', url: 'https://github.com/owner/talos-app/actions/runs/300/attempts/1#lemnos' },
-      ...sixOk().filter((r) => r.job !== 'check'),
+      ...fiveOk().filter((r) => r.job !== 'check'),
       { job: 'check', state: 'failure' },
     ])
     s.runInfo('300', '.github/workflows/ci-runner.yml', 'pull_request', c2)
@@ -588,7 +619,7 @@ describe('ci-runner.sh green: fast-forward refs/heads/green to a six-green commi
     s.setGreen(c1)
     s.statusRows(c2, [
       { job: 'check', state: newer, url: 'https://github.com/owner/talos-app/actions/runs/100/attempts/2#lemnos' },
-      ...sixOk().filter((r) => r.job !== 'check'),
+      ...fiveOk().filter((r) => r.job !== 'check'),
       { job: 'check', state: older },
     ])
     const r = s.run(c2)
@@ -606,7 +637,7 @@ describe('ci-runner.sh green: fast-forward refs/heads/green to a six-green commi
     const DISPATCH = 'https://github.com/owner/talos-app/actions/runs/500/attempts/1#lemnos'
     s.statusRows(
       c2,
-      SIX.map((job) => ({ job, state: 'success', url: DISPATCH })),
+      FIVE.map((job) => ({ job, state: 'success', url: DISPATCH })),
     )
     s.runInfo('500', '.github/workflows/ci-runner.yml', 'workflow_dispatch', c3) // a dispatch runs from main's tip
     // without the override: untrusted, not moved
@@ -633,139 +664,6 @@ describe('ci-runner.sh green: fast-forward refs/heads/green to a six-green commi
     s.green(c3)
     expect(s.run(c3).code).toBe(0)
     expect(s.alerts().filter((f) => f.endsWith('-green-foreign.txt'))).toEqual([])
-  })
-
-  // A re-dispatched browser run (ci-runner.sh redispatch: a dispatch of jobs=browser, redispatch_of=<the push run>) has a green job
-  // of its own: the push run's statuses plus the dispatch run's own browser status, nothing else.
-  describe('after a re-dispatched browser run (redispatch_of)', () => {
-    const WF = '.github/workflows/ci-runner.yml'
-    const DURL = 'https://github.com/owner/talos-app/actions/runs/600/attempts/1#lemnos'
-    // c2 is six-green except browser: the push run 100 posted the other five, the dispatch run 600 the browser pass
-    const world = (browser = 'success', actor = 'github-actions[bot]') => {
-      const s = setup()
-      const c1 = s.commit('base')
-      const c2 = s.commit('two')
-      s.setGreen(c1)
-      const rows = [
-        { job: 'browser', state: browser, url: DURL },
-        ...SIX.filter((j) => j !== 'browser').map((job) => ({ job, state: 'success' })),
-      ]
-      s.statusRows(c2, rows) // also writes run 100 as the push run of c2
-      const dispatch = (event = 'workflow_dispatch', branch = 'main', who = actor) =>
-        writeFileSync(join(s.T, 'runs', '600'), `600\t${WF}\t${event}\t${branch}\t${who}\t${who}\n`)
-      dispatch()
-      const go = (extra: Record<string, string> = {}, sha = c2) =>
-        s.run(sha, {
-          GITHUB_EVENT_NAME: 'workflow_dispatch',
-          GITHUB_RUN_ID: '600',
-          CI_REDISPATCH_OF: '100',
-          INPUT_JOBS: 'browser',
-          ...extra,
-        })
-      return { s, c1, c2, dispatch, go }
-    }
-    it('a passing re-dispatch for the push run moves green, and the row says so', () => {
-      const { s, c2, go } = world()
-      const r = go()
-      expect(r.code, r.out).toBe(0)
-      expect(s.remoteGreen()).toBe(c2)
-      expect(s.tsv().at(-1)?.[3]).toContain('moved')
-    })
-    it('a dispatch without the marker, or a hand dispatch (a person as the actor), moves nothing', () => {
-      const a = world()
-      expect(a.go({ CI_REDISPATCH_OF: '' }).code).toBe(0)
-      expect(a.s.remoteGreen()).toBe(a.c1)
-      const b = world('success', 'some-person')
-      expect(b.go().code).toBe(0)
-      expect(b.s.remoteGreen()).toBe(b.c1)
-      const c = world()
-      c.dispatch('workflow_dispatch', 'some-branch')
-      expect(c.go().code).toBe(0)
-      expect(c.s.remoteGreen()).toBe(c.c1)
-      const d = world()
-      expect(d.go({ INPUT_JOBS: '' }).code).toBe(0) // not a browser-only dispatch
-      expect(d.s.remoteGreen()).toBe(d.c1)
-    })
-    it('a proof that fails is seen (::warning::, a green.tsv row, an alert) but is still no failure and no move', () => {
-      const w = world('success', 'some-person')
-      const r = w.go()
-      expect(r.code).toBe(0)
-      expect(r.out).toContain('::warning::ci-runner: green: not moved by re-dispatch 600')
-      expect(w.s.tsv().at(-1)?.[3]).toContain('unchanged: re-dispatch not proved')
-      expect(w.s.alerts().length).toBe(1)
-      expect(w.s.remoteGreen()).toBe(w.c1)
-    })
-    it("the dispatch waits longer for the push run's other contexts than a push run does (bounded)", () => {
-      const w = world()
-      w.s.statusRows(w.c2, [
-        { job: 'browser', state: 'success', url: DURL },
-        { job: 'check', state: 'pending' }, // never final here
-        ...SIX.filter((j) => j !== 'browser' && j !== 'check').map((job) => ({ job, state: 'success' })),
-      ])
-      expect(w.go().code).toBe(0)
-      expect(w.s.statusReads()).toBe(30)
-      expect(w.s.remoteGreen()).toBe(w.c1)
-    })
-    it("the push run's own green accepts a proved re-dispatch browser pass for its commit, and only a proved one", () => {
-      const w = world()
-      const r = w.s.run(w.c2) // a push run: no marker, the dispatch run is only linked by its browser status
-      expect(r.code, r.out).toBe(0)
-      expect(w.s.remoteGreen()).toBe(w.c2)
-      const v = world('success', 'some-person')
-      expect(v.s.run(v.c2).code).toBe(0)
-      expect(v.s.remoteGreen()).toBe(v.c1)
-    })
-    it('a marker naming the wrong run (not the push run of this commit) moves nothing', () => {
-      const w = world()
-      w.s.commit('three')
-      w.s.runInfo('101', WF, 'push', w.c1) // a push run, but of another commit
-      expect(w.go({ CI_REDISPATCH_OF: '101' }).code).toBe(0)
-      w.s.runInfo('102', WF, 'workflow_dispatch', w.c2) // a dispatch, not a push run
-      expect(w.go({ CI_REDISPATCH_OF: '102' }).code).toBe(0)
-      expect(w.go({ CI_REDISPATCH_OF: '999' }).code).toBe(0) // no such run
-      expect(w.go({ CI_REDISPATCH_OF: '1x' }).code).toBe(1)
-      expect(w.s.remoteGreen()).toBe(w.c1)
-    })
-    it('the dispatch run is trusted for browser only: its other statuses are ignored', () => {
-      const w = world()
-      w.s.statusRows(w.c2, [
-        { job: 'browser', state: 'success', url: DURL },
-        { job: 'check', state: 'success', url: DURL }, // not the push run's, and not browser
-        ...SIX.filter((j) => j !== 'browser' && j !== 'check').map((job) => ({ job, state: 'success' })),
-      ])
-      const r = w.go()
-      expect(r.out).toContain('ignored an untrusted status: local-ci/check')
-      expect(w.s.remoteGreen()).toBe(w.c1)
-    })
-    it('a failing re-dispatch does not move green', () => {
-      const w = world('failure')
-      expect(w.go().code).toBe(0)
-      expect(w.s.remoteGreen()).toBe(w.c1)
-    })
-    it('never backwards: green ahead of the commit stays, and a green off main is refused', () => {
-      const w = world()
-      const c3 = w.s.commit('three')
-      w.s.setGreen(c3)
-      expect(w.go().code).toBe(0)
-      expect(w.s.remoteGreen()).toBe(c3)
-      expect(w.s.tsv().at(-1)?.[3]).toContain('unchanged: older than green')
-      const w2 = world()
-      w2.s.git(join(w2.s.T, 'w'), 'checkout', '-q', '-b', 'x', w2.c1) // a line that left main at c1
-      const side = w2.s.commit('side', 'side')
-      w2.s.setGreen(side)
-      expect(w2.go().code).toBe(1)
-      expect(w2.s.remoteGreen()).toBe(side)
-    })
-    it('a commit not on main is not moved to', () => {
-      const w = world()
-      const side = w.s.commit('side', 'side')
-      w.s.statusRows(
-        side,
-        SIX.map((job) => ({ job, state: 'success', url: job === 'browser' ? DURL : undefined })),
-      )
-      expect(w.go({}, side).code).toBe(0)
-      expect(w.s.remoteGreen()).toBe(w.c1)
-    })
   })
 
   it("this job's own run must be readable (actions: read), or it is an error, not a quiet partial", () => {
@@ -849,7 +747,7 @@ describe('ci-runner.sh green: fast-forward refs/heads/green to a six-green commi
     const c3 = s.commit('three')
     seed(s, [['2026-01-01T00:00:00Z', c1, '-', 'created']])
     s.setGreen(c2)
-    s.status(c3, { ...Object.fromEntries(SIX.map((j) => [j, 'success'])), check: 'failure' })
+    s.status(c3, { ...Object.fromEntries(FIVE.map((j) => [j, 'success'])), check: 'failure' })
     const r = s.run(c3)
     expect(r.code, r.out).toBe(0)
     expect(s.remoteGreen()).toBe(c2)
@@ -924,7 +822,7 @@ describe('the workflow: a green job of its own, push runs of main only', () => {
   itRunnerYml('green runs after ci on a push of main, alone holds contents: write, and close waits for it', () => {
     const j = jobs()
     const g = j.green as Job
-    expect(g.needs).toEqual(['plan', 'ci', 'browser-titan']) // never before browser-titan has ended
+    expect(g.needs).toEqual(['plan', 'ci'])
     expect(g.if).toContain("github.event_name == 'push'")
     expect(g.if).toContain("github.ref == 'refs/heads/main'")
     expect(g.if).toContain('!cancelled()')
@@ -938,7 +836,7 @@ describe('the workflow: a green job of its own, push runs of main only', () => {
   })
 })
 
-// CI_PUSH_MODE=quick: a push posts local-ci/quick and none of the six, so it never moves green. Green means the last full run
+// CI_PUSH_MODE=quick: a push posts local-ci/quick and none of the five, so it never moves green. Green means the last full run
 // (a release's dispatch, run by hand: docs/CI-LOCAL.md, "--quick"), and a nightly's pass does not count towards it.
 describe('ci-runner.sh green: a quick push never moves green', () => {
   it('a passing quick check alone moves nothing, read once (it is a verdict that will not change), and says quick', () => {
@@ -955,7 +853,7 @@ describe('ci-runner.sh green: a quick push never moves green', () => {
     expect(s.statusReads()).toBe(1)
   })
 
-  it('a quick pass beside five of the six is partial, beside all six it changes nothing (green moves on the six, as before)', () => {
+  it('a quick pass beside four of the five is partial, beside all five it changes nothing (green moves on the five, as before)', () => {
     const s = setup()
     const c1 = s.commit('base')
     const c2 = s.commit('two')
@@ -964,24 +862,23 @@ describe('ci-runner.sh green: a quick push never moves green', () => {
       quick: 'success',
       check: 'success',
       mod: 'success',
-      browser: 'success',
       image: 'success',
       desktop: 'success',
     })
     expect(s.run(c2).out).toContain('verdict is partial')
     expect(s.remoteGreen()).toBe(c1)
     const c3 = s.commit('three')
-    s.status(c3, { quick: 'success', ...Object.fromEntries(SIX.map((j) => [j, 'success'])) })
+    s.status(c3, { quick: 'success', ...Object.fromEntries(FIVE.map((j) => [j, 'success'])) })
     expect(s.run(c3).code).toBe(0)
     expect(s.remoteGreen()).toBe(c3)
   })
 
-  it('a failed quick check beside six passes is red: green stays, and nothing moves on a red', () => {
+  it('a failed quick check beside five passes is red: green stays, and nothing moves on a red', () => {
     const s = setup()
     const c1 = s.commit('base')
     const c2 = s.commit('two')
     s.setGreen(c1)
-    s.status(c2, { quick: 'failure', ...Object.fromEntries(SIX.map((j) => [j, 'success'])) })
+    s.status(c2, { quick: 'failure', ...Object.fromEntries(FIVE.map((j) => [j, 'success'])) })
     const r = s.run(c2)
     expect(r.out).toContain('verdict is red')
     expect(r.out).toContain('failed: quick')

@@ -230,8 +230,8 @@ Use a fresh sandbox when a test leaves things in a state you cannot explain, and
   starts the real bridge in worker mode and answers through the real hub hello and the typed pointer.
   `scripts/sandbox-workers.test.ts` (`TALOS_SANDBOX_E2E=1`) proves it, and `supervise restart-thread`. With `--real-claude`
   the supervisor has no login shell (Main's environment stays only what `up` builds), so a thread session's start is held.
-- **The app itself.** The driver speaks the protocol; it does not render the web app. Screen bugs need the
-  end-to-end journeys (`pnpm drive`).
+- **The app itself.** The driver speaks the protocol; it does not render the web app. Screen bugs need a live look in a
+  browser (no browser journeys are kept since 2026-12-11).
 - **Push, voice, attachments.** No push service is configured, speech is off, and `send` carries text only.
 - **The Mac menu-bar app.** Not started; its supervisor is the Swift one, which this does not exercise.
 - **The fake's session is never saved**, so a restarted fake Main starts with the same session id rather than resuming;

@@ -39,7 +39,7 @@ const gitEnv = {
   GIT_COMMITTER_NAME: 'Builder One',
   GIT_COMMITTER_EMAIL: 'one@example.com',
 }
-const SIX = ['check', 'mod', 'browser', 'image', 'desktop', 'mobile']
+const FIVE = ['check', 'mod', 'image', 'desktop', 'mobile'] // browser is no job any more (ad-hoc live runs, docs/CI-LOCAL.md)
 
 function setup() {
   const T = mkdtempSync(join(tmpdir(), 'ci-alert-'))
@@ -99,9 +99,9 @@ function setup() {
         .map(([sha, when]) => `${sha}\t${when}`)
         .join('\n')}\n`,
     )
-  const green = (sha: string, at?: string) => status(sha, Object.fromEntries(SIX.map((j) => [j, 'success'])), at)
+  const green = (sha: string, at?: string) => status(sha, Object.fromEntries(FIVE.map((j) => [j, 'success'])), at)
   const red = (sha: string, jobs: string[]) =>
-    status(sha, Object.fromEntries(SIX.map((j) => [j, jobs.includes(j) ? 'failure' : 'success'])))
+    status(sha, Object.fromEntries(FIVE.map((j) => [j, jobs.includes(j) ? 'failure' : 'success'])))
   // dir: the log folder of the kind of run (a push run's is logs/; the hostile nightly's logs/hostile/, the nightly's logs/nightly/)
   const log = (sha: string, job: string, text: string, dir = 'logs') => {
     mkdirSync(join(cache, dir), { recursive: true })
@@ -229,7 +229,7 @@ describe('ci-runner.sh alert: one message when main goes red, one when it is gre
     expect(s.alerts()).toEqual([]) // green to start with: nothing to say
 
     const c2 = s.commit('scripts: a change that breaks two jobs')
-    s.red(c2, ['check', 'browser'])
+    s.red(c2, ['check', 'mod'])
     s.log(
       c2,
       'check',
@@ -242,7 +242,7 @@ describe('ci-runner.sh alert: one message when main goes red, one when it is gre
     )
     s.log(
       c2,
-      'browser',
+      'mod',
       [
         '  ✘   12 [iphone] › test/shell/phone-chat.spec.ts:378:5 › header keeps its menu (570ms)',
         '  ✘   19 [iphone] › test/shell/phone-chat.spec.ts:378:5 › header keeps its menu (retry #1) (792ms)',
@@ -253,7 +253,7 @@ describe('ci-runner.sh alert: one message when main goes red, one when it is gre
     expect(r2.status).toBe(0)
     expect(s.alerts(), r2.stdout + r2.stderr).toHaveLength(1)
     const m = s.read(s.alerts()[0] as string)
-    expect(m).toContain(`main is RED at ${c2.slice(0, 7)}: check browser`)
+    expect(m).toContain(`main is RED at ${c2.slice(0, 7)}: check mod`)
     expect(m).toMatch(new RegExp(`first red ${c2.slice(0, 7)}, red for \\d+m`))
     expect(m).toContain('|scripts| ci-local.test.ts > slots > one holder at a time')
     expect(m.match(/one holder at a time/g)).toHaveLength(1) // deduped
@@ -298,7 +298,7 @@ describe('ci-runner.sh alert: one message when main goes red, one when it is gre
     const c2 = s.commit('cancelled')
     writeFileSync(
       join(s.T, 'status', c2),
-      SIX.map(
+      FIVE.map(
         (j) => `local-ci/${j}\terror\tnot tested: run cancelled before this job reported (on ci-runner); re-run\n`,
       ).join(''),
     )
@@ -419,7 +419,7 @@ describe('ci-runner.sh alert: one message when main goes red, one when it is gre
 
   it('Python unittest: the nightly and the hostile report name them too', () => {
     const rows = (prefix: string) =>
-      SIX.map((j) => `${prefix}${j}\t${j === 'check' ? 'failure' : 'success'}\tx\t2026-11-15T11:50:00Z\n`).join('')
+      FIVE.map((j) => `${prefix}${j}\t${j === 'check' ? 'failure' : 'success'}\tx\t2026-11-15T11:50:00Z\n`).join('')
     const n = setup()
     const cn = n.commit('base')
     writeFileSync(join(n.T, 'status', cn), rows('nightly-ci/'))
@@ -471,13 +471,13 @@ describe('ci-runner.sh alert: one message when main goes red, one when it is gre
     expect(m).not.toContain('\u001b')
   })
 
-  it('Playwright with and without a [project] (apps/web and e2e): a test that passed on a retry is flaky, not failing; a test failing every try is named once', () => {
+  it('Playwright-format log lines, with and without a [project]: a test that passed on a retry is flaky, not failing; a test failing every try is named once', () => {
     const s = setup()
     const c1 = s.commit('base')
     s.green(c1)
     s.alert(c1)
-    const c2 = s.commit('breaks browser')
-    s.red(c2, ['browser'])
+    const c2 = s.commit('breaks mod')
+    s.red(c2, ['mod'])
     // the relevant lines of real browser logs (2407893, 1cb1d3e): apps/web's projects, then the e2e package's (no project)
     const sess = 'test/thread-sessions/session-status.spec.ts:80:3 › the row says what the session waits on'
     const e15 = 'tests/apps.spec.ts:525:1 › E15. switched off while a view is open (tool list: E15b)'
@@ -486,7 +486,7 @@ describe('ci-runner.sh alert: one message when main goes red, one when it is gre
       'tests/bridge-oversize-card.spec.ts:16:1 › a card.create over 256 KiB must not knock the bridge socket'
     s.log(
       c2,
-      'browser',
+      'mod',
       [
         `  ✘  1900 [pixel] › ${sess} (dark) (788ms)`,
         `  ✓  1914 [pixel] › ${sess} (dark) (retry #1) (1.5s)`,
@@ -665,8 +665,8 @@ describe('ci-runner.sh alert: one message when main goes red, one when it is gre
 // The nightly (a schedule run) posts nightly-ci/* only. Its alert reads those, says "nightly", and never touches main's streak:
 // a push run's local-ci/* is main's verdict, whatever the nightly found (87169cd9, 2026-11-14).
 describe("ci-runner.sh alert for the nightly: its own nightly-ci/* only, never main's verdict or streak", () => {
-  const SIX_ROWS = (prefix: string, st: (j: string) => string) =>
-    SIX.map(
+  const FIVE_ROWS = (prefix: string, st: (j: string) => string) =>
+    FIVE.map(
       (j) =>
         `${prefix}${j}\t${st(j)}\t${st(j) === 'success' ? 'passed on ci-runner in 9s' : 'failed on ci-runner'}\t2026-11-14T16:18:00Z\n`,
     ).join('')
@@ -679,8 +679,8 @@ describe("ci-runner.sh alert for the nightly: its own nightly-ci/* only, never m
     const streak = readFileSync(join(s.cache, 'main-streak'), 'utf8')
     writeFileSync(
       join(s.T, 'status', c1),
-      SIX_ROWS('local-ci/', () => 'success') +
-        SIX_ROWS('nightly-ci/', (j) => (j === 'check' ? 'failure' : 'success')) +
+      FIVE_ROWS('local-ci/', () => 'success') +
+        FIVE_ROWS('nightly-ci/', (j) => (j === 'check' ? 'failure' : 'success')) +
         'nightly-ci/report-linux\tfailure\tfailed on hestia\t2026-11-14T16:30:00Z\n',
     )
     s.log(c1, 'check', ' FAIL  apps/bridge/test/a.test.ts > a nightly-only fuzz\n', 'logs/nightly')
@@ -694,7 +694,7 @@ describe("ci-runner.sh alert for the nightly: its own nightly-ci/* only, never m
       /^main's NIGHTLY is RED at [0-9a-f]{7}: check \(nightly-ci\/\*; main's push verdict, local-ci\/\*, is unchanged\)/,
     )
     expect(msg).toContain('a nightly-only fuzz')
-    expect(msg).not.toContain('linux') // a report-only nightly context is not a job of the six
+    expect(msg).not.toContain('linux') // a report-only nightly context is not a job of the five
     expect(readFileSync(join(s.cache, 'main-streak'), 'utf8')).toBe(streak)
   })
 
@@ -703,7 +703,7 @@ describe("ci-runner.sh alert for the nightly: its own nightly-ci/* only, never m
     const c1 = s.commit('base')
     writeFileSync(
       join(s.T, 'status', c1),
-      SIX_ROWS('nightly-ci/', (j) => (j === 'check' ? 'failure' : 'success')),
+      FIVE_ROWS('nightly-ci/', (j) => (j === 'check' ? 'failure' : 'success')),
     )
     s.log(c1, 'check', ' FAIL  apps/bridge/test/a.test.ts > a nightly-only fuzz\n', 'logs/nightly')
     s.notrun(
@@ -729,14 +729,14 @@ describe("ci-runner.sh alert for the nightly: its own nightly-ci/* only, never m
     const c1 = s.commit('base')
     writeFileSync(
       join(s.T, 'status', c1),
-      SIX_ROWS('nightly-ci/', () => 'success'),
+      FIVE_ROWS('nightly-ci/', () => 'success'),
     )
     expect(s.alert(c1, { GITHUB_EVENT_NAME: 'schedule' }).status).toBe(0)
     expect(s.alerts()).toEqual([])
     // the push run's alert step on a commit with a green push verdict and a red nightly: green, no red message
     writeFileSync(
       join(s.T, 'status', c1),
-      SIX_ROWS('nightly-ci/', () => 'failure') + SIX_ROWS('local-ci/', () => 'success'),
+      FIVE_ROWS('nightly-ci/', () => 'failure') + FIVE_ROWS('local-ci/', () => 'success'),
     )
     expect(s.alert(c1, { GITHUB_EVENT_NAME: 'push' }).status).toBe(0)
     expect(s.alerts()).toEqual([])
@@ -748,7 +748,7 @@ describe("ci-runner.sh alert for the nightly: its own nightly-ci/* only, never m
 // report (<cache>/hostile/<UTC date>.md); a red one writes ONE alert of its own kind, never "main is RED", never the streak.
 describe('ci-runner.sh alert for the hostile nightly: a report, and one "hostile" alert when red', () => {
   const ROWS = (prefix: string, st: (j: string) => string) =>
-    SIX.map(
+    FIVE.map(
       (j) =>
         `${prefix}${j}\t${st(j)}\t${st(j) === 'success' ? 'passed on ci-runner in 9s' : 'failed on ci-runner'}\t2026-11-15T11:50:00Z\n`,
     ).join('')
@@ -859,7 +859,6 @@ describe('ci-runner.sh alert for the hostile nightly: a report, and one "hostile
     writeFileSync(
       join(s.T, 'status', c1),
       `${ROWS('hostile-ci/', () => 'success')}hostile-ci/report-check\tfailure\tfailed on titan; 2 failed\t2026-11-15T12:10:00Z\n` +
-        'hostile-ci/report-browser-e2e\tpending\trunning on titan\t2026-11-15T12:00:00Z\n' +
         'hostile-ci/report-check\tpending\trunning on titan\t2026-11-15T11:50:00Z\n',
     )
     const r = s.alert(c1, { CI_HOSTILE: '1', GITHUB_EVENT_NAME: 'schedule' })
@@ -869,8 +868,7 @@ describe('ci-runner.sh alert for the hostile nightly: a report, and one "hostile
     expect(rep).toMatch(/^## [0-9a-f]{7}, .*: green$/m)
     expect(rep).toContain(
       "\nReport-only, not in the result above (Titan: CI_TITAN_HOSTILE=shadow; its tests are in its job's logs):\n" +
-        '- hostile-ci/report-check: failure (failed on titan; 2 failed)\n' +
-        '- hostile-ci/report-browser-e2e: pending (running on titan)\n',
+        '- hostile-ci/report-check: failure (failed on titan; 2 failed)\n',
     )
     // none: no such section
     const c2 = s.commit('next')
@@ -1148,7 +1146,7 @@ describe('ci-runner.sh untested: one message when main has had no finished verdi
     s.untested()
     expect(s.alerts()).toEqual([])
     expect(existsSync(join(s.cache, 'main-untested'))).toBe(false)
-    s.status(c2, Object.fromEntries(SIX.map((j) => [j, j === 'check' ? 'failure' : 'success'])), hoursAgo(5))
+    s.status(c2, Object.fromEntries(FIVE.map((j) => [j, j === 'check' ? 'failure' : 'success'])), hoursAgo(5))
     s.untested()
     expect(s.alerts()).toEqual([]) // the tip itself has a verdict, however old
   })
@@ -1160,22 +1158,11 @@ describe('ci-runner.sh untested: one message when main has had no finished verdi
 describe("ci-runner.sh: main's Linux report (report-ci/linux, report-ci/check) red, or green again", () => {
   const now = () => new Date().toISOString().replace(/\.\d+Z$/, 'Z')
   const rows = (extra: Record<string, [string, string]>) =>
-    SIX.map((j) => `local-ci/${j}\tsuccess\tpassed on ci-runner in 9s\t${now()}\n`).join('') +
+    FIVE.map((j) => `local-ci/${j}\tsuccess\tpassed on ci-runner in 9s\t${now()}\n`).join('') +
     Object.entries(extra)
       .map(([ctx, [st, desc]]) => `${ctx}\t${st}\t${desc}\t${now()}\n`)
       .join('')
   const linux = (s: ReturnType<typeof setup>) => s.alerts().filter((f) => f.includes('-report-'))
-
-  it("a red report-ci/browser-e2e (Titan's Linux e2e, e2e-shadow) on a green main is a Linux report alert too", () => {
-    const s = setup()
-    const c1 = s.commit('one')
-    writeFileSync(join(s.T, 'status', c1), rows({ 'report-ci/browser-e2e': ['failure', 'failed on titan: e2e'] }))
-    s.main([[c1, now()]])
-    expect(s.alert(c1).status).toBe(0)
-    const files = linux(s)
-    expect(files).toHaveLength(1)
-    expect(files[0]).toMatch(new RegExp(`-${c1.slice(0, 7)}-report-browser-e2e-red\\.txt$`))
-  })
 
   it('a red report-ci/linux on a green main: one alert, said once however often it runs; green again once', () => {
     const s = setup()
@@ -1261,7 +1248,7 @@ describe("ci-runner.sh: main's Linux report (report-ci/linux, report-ci/check) r
 
   // A Titan part that gates and fails (owner, 11-25: Mac first) says "not tested" under its own context and reports the red under
   // report-ci/<part>; the Mac's run decides main's verdict. The one alert line for that Titan-only red is this report alert.
-  it("a Titan-only red of a gating part (check on, e2e, image) is one Linux report alert, and 'green again' when it passes", () => {
+  it("a Titan-only red of a gating part (check on, image) is one Linux report alert, and 'green again' when it passes", () => {
     const s = setup()
     const c1 = s.commit('one')
     const c2 = s.commit('two')
@@ -1279,7 +1266,6 @@ describe("ci-runner.sh: main's Linux report (report-ci/linux, report-ci/check) r
       join(s.T, 'status', c1),
       rows({
         ...titanRed('check-titan', 'ci-part/check'),
-        ...titanRed('browser-e2e', 'ci-part/browser-e2e'),
         ...titanRed('image', 'local-ci/image'),
       }),
     )
@@ -1288,7 +1274,6 @@ describe("ci-runner.sh: main's Linux report (report-ci/linux, report-ci/check) r
       rows({
         'ci-part/check': ['success', 'passed on titan in 300s'],
         'report-ci/check': ['success', 'passed on titan in 300s'],
-        'report-ci/browser-e2e': ['success', 'passed on titan in 90s'],
         'report-ci/image': ['success', 'passed on titan in 60s'],
       }),
     )
@@ -1296,23 +1281,19 @@ describe("ci-runner.sh: main's Linux report (report-ci/linux, report-ci/check) r
     s.alert(c1)
     s.untested()
     const red = linux(s).filter((f) => f.endsWith('-red.txt'))
-    expect(red.map((f) => f.replace(/^.*-report-/, '')).sort()).toEqual([
-      'browser-e2e-red.txt',
-      'check-red.txt',
-      'image-red.txt',
-    ])
+    expect(red.map((f) => f.replace(/^.*-report-/, '')).sort()).toEqual(['check-red.txt', 'image-red.txt'])
     expect(s.read(red.find((f) => f.includes('report-image')) as string)).toMatch(
       /^main's LINUX REPORT is RED at [0-9a-f]{7}: report-ci\/image \(Titan failed image, log /,
     )
     s.untested()
-    expect(linux(s).filter((f) => f.endsWith('-red.txt'))).toHaveLength(3) // said once
+    expect(linux(s).filter((f) => f.endsWith('-red.txt'))).toHaveLength(2) // said once
     // the next commit passes on Titan: one "green again" for each
     s.main([
       [c1, now()],
       [c2, now()],
     ])
     s.untested()
-    expect(linux(s).filter((f) => f.endsWith('-green.txt'))).toHaveLength(3)
+    expect(linux(s).filter((f) => f.endsWith('-green.txt'))).toHaveLength(2)
   })
 
   it('one alert per commit and context going red, even when two runs read the state before either wrote it', () => {
@@ -1443,7 +1424,7 @@ describe('ci-alerts.sh watch runs lead-inbox.sh flush in the background, at most
   }, 20_000)
 })
 
-// CI_PUSH_MODE=quick (docs/CI-LOCAL.md, "--quick"): a push posts local-ci/quick and none of the six. A red one is a red main, as a
+// CI_PUSH_MODE=quick (docs/CI-LOCAL.md, "--quick"): a push posts local-ci/quick and none of the five. A red one is a red main, as a
 // red local-ci/* is; a passing one ends the red streak but is not green, and green stays where the last full run left it.
 describe('ci-runner.sh alert: local-ci/quick', () => {
   const quickOnly = (s: ReturnType<typeof setup>, sha: string, state: string) => s.status(sha, { quick: state })
@@ -1491,19 +1472,18 @@ describe('ci-runner.sh alert: local-ci/quick', () => {
     expect(s.alerts()).toHaveLength(3)
   })
 
-  it('a quick pass alone is no verdict and no alert (it is not green), and a quick pass beside the six changes nothing', () => {
+  it('a quick pass alone is no verdict and no alert (it is not green), and a quick pass beside the five changes nothing', () => {
     const s = setup()
     const c1 = s.commit('only quick')
     quickOnly(s, c1, 'success')
     const r = s.alert(c1)
     expect(r.status).toBe(0)
     expect(s.alerts()).toEqual([])
-    const c2 = s.commit('quick and a red six')
+    const c2 = s.commit('quick and a red five')
     s.status(c2, {
       quick: 'success',
       check: 'failure',
       mod: 'success',
-      browser: 'success',
       image: 'success',
       desktop: 'success',
       mobile: 'success',

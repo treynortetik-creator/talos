@@ -89,19 +89,17 @@ describe('no retries anywhere', () => {
     expect(found).toEqual([])
   })
 
-  it('the configs it reads include every vitest, vite and playwright one', () => {
+  it('the configs it reads include every vitest and vite one, and no playwright config is left', () => {
     const configs = tracked().filter(isConfig)
     for (const f of [
       'vitest.config.ts',
       'packages/protocol/vitest.config.ts',
       'apps/bridge/vitest.contract.config.ts',
       'apps/web/vite.config.ts',
-      'apps/web/playwright.config.ts',
-      'apps/relay/playwright.config.ts',
-      'e2e/playwright.config.ts',
-      'packages/protocol/playwright.config.ts',
     ])
       expect(configs, f).toContain(f)
+    // browser tests are cut (2026-12-11): no Playwright config is left in the tree for a retry to hide in
+    expect(configs.filter((f) => /(^|\/)playwright[^/]*\.[cm]?[jt]s$/.test(f))).toEqual([])
   })
 
   it('the CI scripts run every Vitest with --retry=0: check, the hostile nightly’s loud suites, the contract suite, report-ci/fast, the Linux report', () => {

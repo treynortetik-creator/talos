@@ -195,6 +195,13 @@ final class UpdateController: ObservableObject {
     u.installOnce()
   }
 
+  /// Reached only from `RealClickButton`: Finish update (the agent's code is older than this app's, and automatic updates are off).
+  func finishUpdate() {
+    guard case .finishUpdate(let v) = status, let u = updater else { return }
+    apply(.preparing(version: v))
+    u.finishCatchup()
+  }
+
   /// Reached only from `RealClickButton`: skips the rest of the thread agents' wait (never Main's running turn).
   func skipThreadWait() {
     updater?.skipThreadWait()
@@ -461,6 +468,9 @@ struct UpdateWindow: View {
       // only thread agents are left: their wait is the line above; Main's own turn never gets this button
       UpdateTextButton(title: "Later", escape: true) { controller.later() }
       RealClickButton(title: UpdateStatus.skipThreadWaitButton, accent: true, width: 170) { controller.skipThreadWait() }
+    } else if s.offersFinishUpdate {
+      UpdateTextButton(title: "Later", escape: true) { NSApp.keyWindow?.close() }
+      RealClickButton(title: UpdateStatus.finishUpdateButton, accent: true, width: 150) { controller.finishUpdate() }
     } else if s.offersInstallOnce {
       // automatic updates are off: this one release, without a trip to Mac settings (#1323); the setting stays off
       UpdateTextButton(title: "Close", escape: true) { NSApp.keyWindow?.close() }

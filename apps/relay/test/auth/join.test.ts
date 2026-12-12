@@ -126,6 +126,29 @@ describe('POST /bridge/join', () => {
     expect(authState(u.relay.services).core.activeKey()).toBeNull()
   })
 
+  it('an anonymous caller (no cookie, no signature): an empty or empty-object body is 400, a made-up code of the right shape is 403, never 200', async () => {
+    for (const env of [{ JOIN_CODE: newCode() }, {}] as Array<Record<string, string>>) {
+      const u = await start(env)
+      const raw = (body: string) =>
+        fetch(`${u.base}/bridge/join`, { method: 'POST', headers: { 'content-type': 'application/json' }, body })
+      for (const body of ['', '{}']) {
+        const res = await raw(body)
+        expect(res.status, `body ${JSON.stringify(body)}`).toBe(400)
+        expect(await res.json()).toEqual({ ok: false, reason: 'invalid' })
+      }
+      const shaped = await raw(
+        JSON.stringify({ v: 1, host: HOST, code: 'A'.repeat(32), pubkey: 'A'.repeat(43), sig: 'A'.repeat(86) }),
+      )
+      expect(shaped.status).toBe(403)
+      expect(await shaped.json()).toEqual({ ok: false, reason: 'invalid' })
+      expect(authState(u.relay.services).core.activeKey()).toBeNull()
+      await u.relay.stop()
+      resetAuthImplementation()
+      rmSync(u.dir, { recursive: true, force: true })
+      up = undefined
+    }
+  })
+
   it('refuses an expired code and keeps no key', async () => {
     const code = newCode()
     const u = await start({ JOIN_CODE: code })

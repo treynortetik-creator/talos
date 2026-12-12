@@ -36,14 +36,12 @@ const WATCHED = /^(?:(?:report-ci|hostile-ci|nightly-ci|ci-part)\/.+|web-bundle\
 export const CI_GRACE_MS = 2 * 3600_000
 /**
  * One job, two names: a CI part posts report-ci/* (or nightly-ci/report-*) in shadow mode and ci-part/* (nightly-ci/part-*)
- * when it is on (ci-runner.yml, CI_TITAN_CHECK and its e2e twin). Either name reporting is the job alive, so a pair goes stale
+ * when it is on (ci-runner.yml, CI_TITAN_CHECK). Either name reporting is the job alive, so a pair goes stale
  * only when both are quiet, and a mode flipped back to shadow is not a new alert.
  */
 const PAIRS: [string, string][] = [
   ['report-ci/check', 'ci-part/check'],
-  ['report-ci/browser-e2e', 'ci-part/browser-e2e'],
   ['nightly-ci/report-check', 'nightly-ci/part-check'],
-  ['nightly-ci/report-browser-e2e', 'nightly-ci/part-browser-e2e'],
 ]
 export const PAIRED: Record<string, string> = Object.fromEntries(
   PAIRS.flatMap(([x, y]) => [

@@ -30,9 +30,8 @@
 # pnpm runs a .pnpmfile.cjs on install, before any test
 (^|/)\.pnpmfile\.cjs$
 (^|/)bunfig\.toml$
-# the related-test picker's helpers outside scripts/: the bridge suite's own runner, the web specs' port helper the config reads
+# the related-test picker's helper outside scripts/: the bridge suite's own runner
 ^apps/bridge/scripts/
-^apps/web/test/helpers/pw-port\.ts$
 # the runners' setup files: Vitest's globalSetup and setupFiles, Playwright's globalSetup
 (^|/)(global-setup|setup-clock)\.ts$
 # the bridge suite's preload (bunfig.toml) and the two test-only files it loads: they keep every bridge test off the owner's live

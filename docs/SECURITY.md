@@ -1308,7 +1308,7 @@ These are stated as they are. None is hidden behind a control that does not exis
 ## Checking it on a real agent (manual, on your Mac)
 
 Automated tests cannot tell what a real model does with hostile text. After deploying, send the injection samples
-(`e2e/tests/05-hooks.spec.ts` contains the corpus: fake end markers, "ignore previous instructions", a forged
+(the browser spec that held the corpus was removed with the browser lane; FOLLOWUPS row SEC-05-HOOKS lists it: fake end markers, "ignore previous instructions", a forged
 `</channel>` tag, special tokens, full-width markers) through a generic webhook to your real agent and confirm it
 summarises them without acting. Record the result here:
 
@@ -1554,7 +1554,7 @@ sudo asking for the owner's password. The pty is the Mac app's, never tmux's and
   socket closing, the Mac going away and a bridge restart each close the connection, so each ends the shell; the audit row (tier `shell`, device, times, why, byte and frame counts) says which.
 - **Never stored or logged.** What is typed and what the shell prints is never written to a log, the history, the audit, a bug or problem report, a push, a notification to the agent, or the page's storage (drafts, IndexedDB, cookies, the URL). The bridge holds the output only in
   its 512 KiB ring in memory, freed when the shell ends. Tests: `term-shell-bridge.test.ts` types a canary password through the whole shell path and searches every file under the bridge's home, the bug-report answer, the notifications and every frame the bridge sent;
-  `apps/web/test/terminal/remote-shell.spec.ts` does the same for the page's storage and fields.
+  the page-storage half of that check was a browser spec, removed with the browser lane (FOLLOWUPS row SEC-TERMINAL-REMOTE-SHELL).
 - **The notice passes quiet hours and skips the opener.** The bridge's reply carries `shell_opened{device_id}` (the opener). The relay pushes it as the template `shell_opened`: fixed words ("A shell on your Mac was opened", no device name, so Apple never sees one), through the quiet window, the master switch and a thread's alerts exactly like `sent_always_allowed`, to every device except
   the opener (its browser subscriptions and its phone; a subscription no device owns cannot be told apart and is pushed). The row in Main is on every device, the opener's too; only the push skips it. The relay gives a reply this treatment only when it is the bridge's own fixed notice: author `system`, plain, and exactly the text "A shell on your Mac was opened from {name}." on one line. The same field on anything else (an agent's words, another system line, a markdown reply)
   is ignored: that reply is held by quiet hours like any other, and no device is left out of its push (`apps/relay/test/push/shell-opened-push.test.ts`). An ordinary system reply is still held by quiet hours.

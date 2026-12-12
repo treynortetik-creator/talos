@@ -89,6 +89,14 @@ ci_turn_holders() { # ci_turn_holders <locks dir> <ci|gate> [nosched]: "pid N (w
       { [ -n "$o" ] && ci_owner_alive "$o"; } || continue
       printf 'pid %s (%s, since %s)\n' "$(printf '%s\n' "$o" | sed -n 1p)" "$(head -1 "$l/what" 2>/dev/null | cut -c1-70)" "$(ci_since "$l/owner")"
     done
+    # a desktop hold that is not CI's (heavy-lock.sh desktop; its what starts "desktop-hold ") holds the machine as a gate does
+    l="$locks/mutex-desktop"
+    if [ "$(head -c 13 "$l/what" 2>/dev/null)" = "desktop-hold " ]; then
+      o="$(ci_owner "$l")"
+      if [ -n "$o" ] && ci_owner_alive "$o"; then
+        printf 'pid %s (%s, since %s)\n' "$(printf '%s\n' "$o" | sed -n 1p)" "$(head -1 "$l/what" 2>/dev/null | cut -c1-70)" "$(ci_since "$l/owner")"
+      fi
+    fi
   fi
 }
 ci_turn_now() { printf '%s' "${CI_TURN_NOW:-$(date +%s)}"; } # seconds; CI_TURN_NOW is the tests' clock
@@ -152,32 +160,43 @@ ci_turn_pass() { # ci_turn_pass <locks dir>: a gate has taken its slot (the turn
 ci_turn_ahead() { # ci_turn_ahead <locks dir> <ci|gate> <my ticket> <my jump>: the waiters of the OTHER class that go before this,
   # "pid N (what)", one a line. For a CI run: every gate that waits (a gate goes before a waiting CI run), unless the run is starved
   # (ci_turn_starved): then only a `jump` gate. For a gate: only the CI runs that are starved; a `jump` gate goes before every CI waiter.
-  local locks="$1" t q starved="" mine="${3##*/}"
+  local locks="$1" t q qs starved="" mine="${3##*/}"
   [ -n "$mine" ] || mine="~" # no ticket: every gate of the old code is ahead
-  if [ "$2" = gate ]; then q="$locks.queue/admit"; else q="$locks.queue/suites"; fi
-  [ -d "$q" ] || return 0
+  # a CI run defers to the waiting gates' queue (suites) and to the waiting desktop holds (desktop: heavy-lock.sh desktop; its CI job tickets are
+  # CI's, skipped below); a gate defers to the CI runs that are starved
+  if [ "$2" = gate ]; then qs="$locks.queue/admit"; else qs="$locks.queue/suites $locks.queue/desktop"; fi
   [ "$2" != gate ] || [ "$4" != jump ] || return 0
   if [ "$2" = ci ] && ci_turn_starved "$locks" "$3"; then starved=1; fi
-  while IFS= read -r t; do
-    [ -n "$t" ] && [ "$t" != "$3" ] || continue
-    if [ "$2" = ci ]; then
-      [ "$(ci_ticket_kind "$t")" != ci ] || continue
-      if [ "$(ci_ticket_kind "$t")" != jump ]; then
-        [ -z "$starved" ] || continue
-        # a gate of the old code (no "turn2" on line 7 of its ticket) never makes a record of the passes and waits for CI queued before
-        # it: this run defers to it only if it was queued first, as before, or each would wait for the other until a cap
-        [ "$(sed -n 7p "$t")" = turn2 ] || [[ "${t##*/}" < "$mine" ]] || continue
+  for q in $qs; do
+    [ -d "$q" ] || continue
+    while IFS= read -r t; do
+      [ -n "$t" ] && [ "$t" != "$3" ] || continue
+      if [ "$2" = ci ]; then
+        [ "$(ci_ticket_kind "$t")" != ci ] || continue
+        if [ "$(ci_ticket_kind "$t")" != jump ]; then
+          [ -z "$starved" ] || continue
+          # a gate of the old code (no "turn2" on line 7 of its ticket) never makes a record of the passes and waits for CI queued before
+          # it: this run defers to it only if it was queued first, as before, or each would wait for the other until a cap
+          [ "$(sed -n 7p "$t")" = turn2 ] || [[ "${t##*/}" < "$mine" ]] || continue
+        fi
+      else
+        # a scheduled run (the nightly, the hostile nightly) never makes a gate wait: it leaves a free slot to a push run that is queued
+        # (ci_acquire_slot), and that run is starved only by gates, so a gate that waited for the scheduled run would close a cycle
+        ! ci_ticket_sched "$t" || continue
+        ci_turn_starved "$locks" "$t" || continue
       fi
-    else
-      # a scheduled run (the nightly, the hostile nightly) never makes a gate wait: it leaves a free slot to a push run that is queued
-      # (ci_acquire_slot), and that run is starved only by gates, so a gate that waited for the scheduled run would close a cycle
-      ! ci_ticket_sched "$t" || continue
-      ci_turn_starved "$locks" "$t" || continue
-    fi
-    printf 'pid %s (%s)\n' "$(sed -n 1p "$t")" "$(sed -n 4p "$t" | cut -c1-70)"
-  done <<ORDER
+      printf 'pid %s (%s)\n' "$(sed -n 1p "$t")" "$(sed -n 4p "$t" | cut -c1-70)"
+    done <<ORDER
 $(ci_queue_order "$q" "$q/none")
 ORDER
+  done
+}
+ci_desktop_class() { # ci_desktop_class <mutex name> <kind>: sets CI_QCLASS (ci_mutex's) for the desktop mutex's two classes: a ci-local job (kind ci) asks
+  # nothing; anyone else (heavy-lock.sh desktop) takes the gates' turn like a gate's hold, unless heavy-lock.sh says it has its turn
+  # (CI_MUTEX_NOTURN: a CI job, or a run inside a holder). Other mutexes: untouched.
+  [ "$1" = desktop ] || return 0
+  if [ "$2" = ci ]; then CI_QCLASS=ci; elif [ -z "${CI_MUTEX_NOTURN:-}" ]; then CI_QCLASS=gate; fi
+  return 0
 }
 ci_turn_join() { awk 'NF { printf "%s%s", (n++ ? "; " : ""), $0 }'; } # lines to one: "a; b"
 ci_turn_check() { # ci_turn_check <locks dir> <ci|gate> <my ticket> <my jump>: sets CI_TURN_SAYS and returns 1 when this class must wait
@@ -242,6 +261,7 @@ ci_turn_gate_enter() { # ci_turn_gate_enter <locks dir> <my ticket> <my jump>: 0
 # A ci step that must wait steps out of line, as a job that yields does (ci_yield_try): its CI ticket would hold up a run's quiet group,
 # and the gate it waits for waits for that run. The ticket's name, so its place, stays; ci_yield puts it back at the next look.
 ci_turn_class_waits() {
+  [ -z "${CI_MUTEX_NOTURN:-}" ] || return 1 # heavy-lock.sh: the caller's own desktop hold has the turn
   if [ "$CI_QCLASS" = gate ]; then ! ci_turn_gate_enter "$1" "$2" "$3"
   elif [ -n "${CI_MUTEX_AS_CI:-}" ]; then
     ! ci_turn_ci_enter "$1" "$2" "$4" || return 1
@@ -346,14 +366,16 @@ ci_yield_live() { # ci_yield_live <results dir> <marker file>: 0 while that yiel
 }
 ci_yield_wanted() { # ci_yield_wanted <locks dir>: the gates that wait for the machine or hold it, "pid N (what)", one a line. A gate that waits
   # for a starved CI run (ci_turn_ahead) is left out: that run is queued for a run slot this run holds, so yielding to the gate would be a cycle
-  local q="$1.queue/suites" t
-  while IFS= read -r t; do
-    [ -n "$t" ] && [ "$(ci_ticket_kind "$t")" != ci ] || continue
-    [ -z "$(ci_turn_ahead "$1" gate "$t" "$(sed -n 5p "$t")")" ] || continue
-    printf 'pid %s (%s)\n' "$(sed -n 1p "$t")" "$(sed -n 4p "$t" | cut -c1-70)"
-  done <<ORDER
+  local q t
+  for q in "$1.queue/suites" "$1.queue/desktop"; do # the gates' queue and the waiting desktop holds (heavy-lock.sh desktop)
+    while IFS= read -r t; do
+      [ -n "$t" ] && [ "$(ci_ticket_kind "$t")" != ci ] || continue
+      [ -z "$(ci_turn_ahead "$1" gate "$t" "$(sed -n 5p "$t")")" ] || continue
+      printf 'pid %s (%s)\n' "$(sed -n 1p "$t")" "$(sed -n 4p "$t" | cut -c1-70)"
+    done <<ORDER
 $( [ -d "$q" ] && ci_queue_order "$q" "$q/none")
 ORDER
+  done
   ci_turn_holders "$1" gate
 }
 ci_yield() { # ci_yield <locks dir> <mutex name> <its queue ticket>: ci_yield_try, and whenever the job does not yield it has its ticket back

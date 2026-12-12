@@ -929,10 +929,10 @@ describe('os sandbox (the extra lock on protected files)', () => {
 
 // ---- main (a source checkout only) --------------------------------------------------------------------------------
 
-const CONTEXTS = ['check', 'mod', 'browser', 'image', 'desktop', 'mobile']
+const CONTEXTS = ['check', 'mod', 'image', 'desktop', 'mobile']
 const ago = (ms: number) => new Date(NOW_MS - ms).toISOString()
 type St = { context: string; state: string; description?: string }
-const allSix = (state = 'success'): St[] =>
+const allFive = (state = 'success'): St[] =>
   CONTEXTS.map((c) => ({ context: `local-ci/${c}`, state, description: `passed on ci-runner in 400s` }))
 
 /** A stub `gh`: signed in unless told not; the commit list and each commit's statuses (newest first, as GitHub lists them). */
@@ -1003,18 +1003,18 @@ function checkoutWorld(gh: GhRun, remote = `https://x-access-token:ghp_SECRETTOK
 }
 
 describe('main', () => {
-  test('the six contexts are the ones the CI runner reads (scripts/ci-runner.sh CI_CONTEXTS)', () => {
+  test('the five contexts are the ones the CI runner reads (scripts/ci-runner.sh CI_CONTEXTS)', () => {
     const src = readFileSync(join(REPO_ROOT, 'scripts', 'ci-runner.sh'), 'utf8')
     const line = /^CI_CONTEXTS="([^"]+)"/m.exec(src)?.[1]
     expect(line?.split(' ')).toEqual([...MAIN_CI_CONTEXTS])
     expect([...MAIN_CI_CONTEXTS]).toEqual(CONTEXTS)
   })
 
-  test('all six succeeded: the newest finished commit is green, with its age', async () => {
+  test('all five succeeded: the newest finished commit is green, with its age', async () => {
     const { gh, calls } = stubGh({
       commits: [
-        { sha: sha(1), age: 2 * HOUR, statuses: allSix() },
-        { sha: sha(2), age: 5 * HOUR, statuses: allSix() },
+        { sha: sha(1), age: 2 * HOUR, statuses: allFive() },
+        { sha: sha(2), age: 5 * HOUR, statuses: allFive() },
       ],
     })
     const { w, deps } = checkoutWorld(gh)
@@ -1036,13 +1036,13 @@ describe('main', () => {
   })
 
   test('one status red: the commit is red and names the failed one; the last green is the one before', async () => {
-    const red = allSix().map((s) =>
+    const red = allFive().map((s) =>
       s.context === 'local-ci/desktop' ? { ...s, state: 'failure', description: 'failed on ci-runner' } : s,
     )
     const { gh } = stubGh({
       commits: [
         { sha: sha(1), age: HOUR, statuses: red },
-        { sha: sha(2), age: 3 * HOUR, statuses: allSix() },
+        { sha: sha(2), age: 3 * HOUR, statuses: allFive() },
       ],
     })
     const { w, deps } = checkoutWorld(gh)
@@ -1052,12 +1052,12 @@ describe('main', () => {
   })
 
   test('newer commits still pending (or with no status yet) are listed; the newest FINISHED one is still reported', async () => {
-    const pending = allSix().map((s, i) => (i < 3 ? { ...s, state: 'pending', description: 'running' } : s))
+    const pending = allFive().map((s, i) => (i < 3 ? { ...s, state: 'pending', description: 'running' } : s))
     const { gh } = stubGh({
       commits: [
         { sha: sha(1), age: 60_000, statuses: [] },
         { sha: sha(2), age: 600_000, statuses: pending },
-        { sha: sha(3), age: 2 * HOUR, statuses: allSix() },
+        { sha: sha(3), age: 2 * HOUR, statuses: allFive() },
       ],
     })
     const { w, deps } = checkoutWorld(gh)
@@ -1066,20 +1066,20 @@ describe('main', () => {
     expect(m.value.newest_finished.verdict).toBe('green')
     expect(m.value.newer).toEqual([
       { sha: '1111111', age_s: 60, state: 'no status yet' },
-      { sha: '2222222', age_s: 600, state: 'pending', pending: ['check', 'mod', 'browser'] },
+      { sha: '2222222', age_s: 600, state: 'pending', pending: ['check', 'mod', 'image'] },
     ])
   })
 
-  test('five of six reported, or an extra local-ci/linux: only the six count (the newest status of each wins)', async () => {
-    const five = allSix().slice(0, 5)
+  test('four of five reported, or an extra local-ci/linux: only the five count (the newest status of each wins)', async () => {
+    const four = allFive().slice(0, 4)
     const extra = [
       { context: 'local-ci/linux', state: 'failure' },
-      ...allSix(),
+      ...allFive(),
       { context: 'local-ci/check', state: 'failure', description: 'older, listed later' },
     ]
     const { gh } = stubGh({
       commits: [
-        { sha: sha(1), age: HOUR, statuses: five },
+        { sha: sha(1), age: HOUR, statuses: four },
         { sha: sha(2), age: 2 * HOUR, statuses: extra },
       ],
     })
@@ -1159,7 +1159,7 @@ describe('main', () => {
     writeFileSync(join(w.root, 'apps', 'bridge', 'src', 'version.ts'), '')
     mkdirSync(join(w.root, 'docs'), { recursive: true })
     writeFileSync(join(w.root, 'docs', 'CI-MACHINES.md'), '')
-    const stub = stubGh({ commits: [{ sha: sha(1), age: HOUR, statuses: allSix() }] })
+    const stub = stubGh({ commits: [{ sha: sha(1), age: HOUR, statuses: allFive() }] })
     const f = await collectFacts(w.env, { ...w.deps, git: undefined, gh: stub.gh })
     expect(known(f.main as never).value.newest_finished.verdict).toBe('green')
     expect(stub.calls.some((a) => a.includes('repos/acme/widgets/commits?sha=main&per_page=10'))).toBe(true)
@@ -1167,7 +1167,7 @@ describe('main', () => {
   })
 
   test('what gh prints (a name, a token, a commit message, an email, a link with a token) is never in the output', async () => {
-    const { gh } = stubGh({ commits: [{ sha: sha(1), age: HOUR, statuses: allSix() }] })
+    const { gh } = stubGh({ commits: [{ sha: sha(1), age: HOUR, statuses: allFive() }] })
     const { w, deps } = checkoutWorld(gh)
     const s = JSON.stringify(await run(w, deps))
     for (const bad of [
@@ -1845,7 +1845,7 @@ describe('main: names and states', () => {
   })
 
   test('a job in the error state is red, and is listed with the failed ones', async () => {
-    const errored = allSix().map((s) =>
+    const errored = allFive().map((s) =>
       s.context === 'local-ci/mobile' ? { ...s, state: 'error', description: 'cancelled' } : s,
     )
     const { gh } = stubGh({ commits: [{ sha: sha(1), age: HOUR, statuses: errored }] })

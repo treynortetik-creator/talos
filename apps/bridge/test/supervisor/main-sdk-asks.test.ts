@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import type { CardT } from '@talos-app/protocol'
 import { expectAllow, expectDeny, fakeSdkQuery, t } from '@talos-app/testkit'
 import { openHistory } from '../../src/history-store.ts'
-import { raiseMainWake } from '../../src/main-wake.ts'
+import { MAIN_TURN_FILE, raiseMainWake } from '../../src/main-wake.ts'
 import { seenAll, setApproved } from '../../src/nyx-agents/files.ts'
 import { NO_TURN_MESSAGE } from '../../src/sdk-thread/can-use-tool.ts'
 import { readSupervisorConfig } from '../../src/supervisor/main-config.ts'
@@ -58,6 +58,7 @@ async function world(o: { cards?: boolean; mode?: string; spawn?: boolean } = {}
   history.close()
   const sdk = fakeSdkQuery()
   const audit: string[] = []
+  const tells: { kind: string; text?: string }[] = []
   const deps: MainDeps = {
     host: new FakeHost(),
     identity: systemIdentity,
@@ -77,6 +78,7 @@ async function world(o: { cards?: boolean; mode?: string; spawn?: boolean } = {}
     isDir: () => true,
     audit: (e: string) => audit.push(e),
     publish: () => {},
+    tell: (e) => tells.push(e as { kind: string; text?: string }),
   }
   const queryFn: typeof sdk.queryFn = o.spawn
     ? (p) => {
@@ -100,7 +102,7 @@ async function world(o: { cards?: boolean; mode?: string; spawn?: boolean } = {}
     onUserDialog: (r: unknown, o: unknown) => Promise<unknown>
     onElicitation: (r: unknown, o: unknown) => Promise<unknown>
   }
-  return { x: h, host, child, opts, audit }
+  return { x: h, host, child, opts, audit, tells }
 }
 
 const permCards = (x: Harness) =>
@@ -173,6 +175,101 @@ describe("Main's asks through canUseTool", () => {
     w.child.finishTurn()
     expectDeny(await p.answer, { message: 'User cancelled tool execution.' })
     await eventually(() => expect(expired(w.x, card.id)).toBe(true))
+  })
+
+  test("a background notification's result mid-turn leaves the foreground turn's card, busy mark and turn file", async () => {
+    const w = await world()
+    const turnFile = join(w.x.home, MAIN_TURN_FILE)
+    expect(w.host.turnIdle()).toBe(false)
+    expect(existsSync(turnFile)).toBe(true)
+    const p = ask(w.opts.canUseTool)
+    await eventually(() => expect(permCards(w.x)).toHaveLength(1))
+    const card = permCards(w.x)[0] as CardT
+    w.child.say({
+      type: 'result',
+      subtype: 'success',
+      result: 'A background task finished.',
+      is_error: false,
+      num_turns: 1,
+      origin: { kind: 'task-notification' },
+    })
+    await new Promise<void>((resolve) => setTimeout(resolve, 50))
+    expect(expired(w.x, card.id)).toBe(false)
+    expect(w.host.turnIdle()).toBe(false)
+    expect(existsSync(turnFile)).toBe(true)
+    w.child.finishTurn()
+    expectDeny(await p.answer, { message: 'User cancelled tool execution.' })
+    await eventually(() => expect(expired(w.x, card.id)).toBe(true))
+    expect(w.host.turnIdle()).toBe(true)
+    expect(existsSync(turnFile)).toBe(false)
+  })
+
+  test('a notification-origin result that echoes the sent message ends the turn', async () => {
+    const w = await world()
+    const turnFile = join(w.x.home, MAIN_TURN_FILE)
+    const p = ask(w.opts.canUseTool)
+    await eventually(() => expect(permCards(w.x)).toHaveLength(1))
+    const card = permCards(w.x)[0] as CardT
+    const sent = (w.child.inputs.at(-1) as { uuid: string }).uuid
+    w.child.say({
+      type: 'result',
+      subtype: 'success',
+      result: 'done',
+      is_error: false,
+      num_turns: 1,
+      user_message_uuids: [sent],
+      origin: { kind: 'task-notification' },
+    })
+    expectDeny(await p.answer, { message: 'User cancelled tool execution.' })
+    await eventually(() => expect(expired(w.x, card.id)).toBe(true))
+    expect(w.host.turnIdle()).toBe(true)
+    expect(existsSync(turnFile)).toBe(false)
+  })
+
+  test("a failed background result mid-turn still tells the owner and leaves the turn's card", async () => {
+    const w = await world()
+    const turnFile = join(w.x.home, MAIN_TURN_FILE)
+    const p = ask(w.opts.canUseTool)
+    await eventually(() => expect(permCards(w.x)).toHaveLength(1))
+    const card = permCards(w.x)[0] as CardT
+    w.child.say({
+      type: 'result',
+      subtype: 'error_during_execution',
+      is_error: true,
+      api_error_status: 429,
+      num_turns: 1,
+      uuid: 'bg-failed-1',
+      origin: { kind: 'task-notification' },
+    })
+    await eventually(() => expect(w.tells.some((e) => e.kind === 'sdk_line')).toBe(true))
+    expect(expired(w.x, card.id)).toBe(false)
+    expect(w.host.turnIdle()).toBe(false)
+    expect(existsSync(turnFile)).toBe(true)
+    w.child.finishTurn()
+    expectDeny(await p.answer, { message: 'User cancelled tool execution.' })
+  })
+
+  test("a skipped background result that answers the queued pointer does not leave the foreground turn's end waiting", async () => {
+    const w = await world()
+    const turnFile = join(w.x.home, MAIN_TURN_FILE)
+    raiseMainWake(w.x.home)
+    await w.host.tick()
+    const pointer = (w.child.inputs.at(-1) as { uuid: string }).uuid
+    w.child.say({
+      type: 'result',
+      subtype: 'success',
+      result: 'A background task finished.',
+      is_error: false,
+      num_turns: 1,
+      user_message_uuids: [pointer],
+      origin: { kind: 'task-notification' },
+    })
+    await new Promise<void>((resolve) => setTimeout(resolve, 50))
+    expect(w.host.turnIdle()).toBe(false)
+    // the foreground turn's own result: it does not name the pointer the notification turn took
+    w.child.say({ type: 'result', subtype: 'success', result: 'done', is_error: false, num_turns: 1 })
+    await eventually(() => expect(w.host.turnIdle()).toBe(true))
+    expect(existsSync(turnFile)).toBe(false)
   })
 
   test('stopping Main withdraws an open card and nothing is allowed', async () => {

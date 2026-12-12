@@ -291,7 +291,7 @@ job_two() { touch "$HOME/two"; for i in $(seq 1 400); do [ -f "$HOME/one" ] && r
   })
 
   it("a job's time waiting for another job is told apart from its own steps, in the result line and in timings.tsv", async () => {
-    // two waits for one (as browser waits for check): its wall time is mostly the wait
+    // two waits for one: its wall time is mostly the wait
     const r = repo(`
 job_one() { sleep 3; }
 job_two() { wait_for_job one; sleep 1; }
@@ -333,7 +333,7 @@ job_three() { sleep 1; }`)
   // Phase B: with CI_TITAN_IMAGE=on Titan posts local-ci/image, so Lemnos leaves image out: not run, nothing posted for it. The
   // rest is a default run (no --jobs), so its skips are planned as before.
   it("CI_REMOTE_JOBS=image: image is another machine's; it is neither run nor posted here, everything else is", async () => {
-    const stubs = ['check', 'mod', 'browser', 'image', 'desktop', 'mobile']
+    const stubs = ['check', 'mod', 'image', 'desktop', 'mobile']
       // a child process, as a job's tests are: it sees only what is exported
       .map((j) => `job_${j}() { echo "${j} [$(bash -c 'echo "\${CI_REMOTE_JOBS:-}"')]" >> "$HOME/ran"; }`)
       .join('\n')
@@ -342,15 +342,36 @@ job_three() { sleep 1; }`)
     expect(await run.done, run.out()).toBe(0)
     const ran = readFileSync(join(r.home, 'ran'), 'utf8').trim().split('\n').sort()
     // and the jobs that do run never see it (it is this script's, not theirs)
-    expect(ran).toEqual(['browser []', 'check []', 'desktop []', 'mobile []', 'mod []'])
+    expect(ran).toEqual(['check []', 'desktop []', 'mobile []', 'mod []'])
     const posted = readFileSync(r.env.GH_LOG, 'utf8')
     expect(posted).not.toContain('context=local-ci/image')
-    for (const j of ['check', 'mod', 'browser', 'desktop', 'mobile'])
-      expect(posted, j).toContain(`context=local-ci/${j} `)
+    for (const j of ['check', 'mod', 'desktop', 'mobile']) expect(posted, j).toContain(`context=local-ci/${j} `)
     expect(run.out()).toContain('image runs on another machine')
-    // a job that is not one of the six is refused, not ignored
+    // a job that is not one of the five is refused, not ignored
     const bad = repo(stubs).start(['--ref', 'HEAD', '--no-status'], { CI_REMOTE_JOBS: 'imag' })
     expect(await bad.done).toBe(64)
+  })
+
+  // The release needs exactly these five (browser is cut, 2026-12-11: ad-hoc live runs). This fails if browser returns to the default
+  // run, or the default drops below five.
+  it('the default run is exactly check, mod, image, desktop and mobile; browser is no job and is refused by name', async () => {
+    const local = readFileSync(join(here, 'ci-local.sh'), 'utf8')
+    expect(/^PR="" REF="" JOBS="([a-z,]+)"/m.exec(local)?.[1]).toBe('check,mod,image,desktop,mobile')
+    const stubs = ['check', 'mod', 'image', 'desktop', 'mobile', 'browser']
+      .map((j) => `job_${j}() { echo "${j}" >> "$HOME/ran"; }`)
+      .join('\n')
+    const r = repo(stubs, { docker: 'exit 0' })
+    const run = r.start(['--ref', 'HEAD', '--no-status'])
+    expect(await run.done, run.out()).toBe(0)
+    expect(readFileSync(join(r.home, 'ran'), 'utf8').trim().split('\n').sort()).toEqual([
+      'check',
+      'desktop',
+      'image',
+      'mobile',
+      'mod',
+    ])
+    const bad = repo(stubs).start(['--ref', 'HEAD', '--no-status', '--jobs', 'browser'])
+    expect(await bad.done).not.toBe(0)
   })
 
   describe('the nyx job (apps/nyx)', () => {
@@ -629,19 +650,14 @@ job_probe() { ls "$SLOT_TMP" > "$HOME/slot-tmp"; echo "$RESULTS" > "$HOME/result
 })
 
 describe('ci-local.sh shared setup', () => {
-  const browserAndCheck = [...noStatus, '--jobs', 'check,browser']
-
-  it('installs and builds once, before any job, and the browser job does not build again', async () => {
+  it('installs and builds once, before any job', async () => {
     const r = repo()
-    expect(await r.start(browserAndCheck).done).toBe(0)
+    expect(await r.start([...noStatus, '--jobs', 'check']).done).toBe(0)
     const lines = r.calledLines()
     expect(lines[0]).toContain('pnpm install --frozen-lockfile')
     expect(lines[1]).toContain('pnpm build')
     expect(lines.filter((l) => l.includes('pnpm install'))).toHaveLength(1)
     expect(lines.filter((l) => /^pnpm build/.test(l))).toHaveLength(1)
-    const e2e = lines.filter((l) => l.includes('test:e2e'))
-    expect(e2e).toHaveLength(1)
-    expect(e2e[0]).toContain('SKIP_BUILD=1 E2E_SKIP_BUILD=1')
   })
 
   it('a desktop-only run installs (its Swift tests run the real bridge CLI from source) and does not build', async () => {
@@ -656,25 +672,6 @@ describe('ci-local.sh shared setup', () => {
     const r = repo('\njob_mod() { :; }\n')
     expect(await r.start([...noStatus, '--jobs', 'mod']).done).toBe(0)
     expect(existsSync(join(r.T, 'calls')) ? r.calledLines().filter((l) => l.startsWith('pnpm')) : []).toEqual([])
-  })
-
-  it('the browser job waits for the check job, and mod, image and desktop do not', async () => {
-    const r = repo(`
-job_check() { for i in $(seq 1 400); do [ -f "$HOME/other-ran" ] && break; sleep 0.05; done; sleep 0.3; echo "check over" >> "$CALLS"; }
-job_other() { touch "$HOME/other-ran"; }`)
-    expect(await r.start([...noStatus, '--jobs', 'check,browser,other']).done).toBe(0)
-    const lines = r.calledLines()
-    expect(lines.indexOf('check over')).toBeGreaterThanOrEqual(0)
-    expect(lines.indexOf('check over')).toBeLessThan(lines.findIndex((l) => l.includes('test:browser')))
-    expect(existsSync(join(r.home, 'other-ran'))).toBe(true)
-  })
-
-  it('a check job that dies does not leave the browser job waiting', async () => {
-    const r = repo("\njob_check() { sh -c 'kill -KILL $PPID'; }\n")
-    const run = r.start([...noStatus, '--jobs', 'check,browser'])
-    expect(await run.done).toBe(1)
-    expect(run.out()).toContain('✗ check')
-    expect(run.out()).toContain('✓ browser')
   })
 
   it('a job that needs no dependencies does not pay for the install', async () => {
@@ -700,10 +697,9 @@ job_perm() { job_tmp perm && mkdir "$TMPDIR/made" && : > "$TMPDIR/made/f" &&
     ['pnpm build', 'build'],
   ])('a failed %s fails every job that needed it, with the reason in its log', async (what, arg) => {
     const r = repo('\njob_plain() { :; }\n')
-    const run = r.start([...noStatus, '--jobs', 'check,browser,plain'], { FAIL_ON: arg })
+    const run = r.start([...noStatus, '--jobs', 'check,plain'], { FAIL_ON: arg })
     expect(await run.done).toBe(1)
     expect(run.out()).toContain('✗ check')
-    expect(run.out()).toContain('✗ browser')
     expect(run.out()).toContain('✓ plain')
     expect(r.log('check')).toContain(`setup failed: ${what}`)
     expect(r.calledLines().filter((l) => l.includes('test'))).toEqual([])

@@ -10,7 +10,7 @@
 #        and mobile jobs run on it without any flag, on a push, a dispatch or a hand run)
 #        CI_SLOTS=3 runs at once · CI_MAX_LOAD=14: a new run waits while the 5-min load average is above it (0 = off)
 #        TALOS_CI_CACHE: this dir instead of ~/.cache/talos-ci · TALOS_CI_IMAGE_PORT, TALOS_CI_PW_PORT: slot 1's ports · CI_WORKERS
-#   options: --jobs check,mod,browser,image,desktop,mobile,nyx (default: the six, and nyx when the change is under apps/nyx and NYX_TEST_ADMIN_URL is set) · --latest (also the advisory latest-CLI mod run)
+#   options: --jobs check,mod,image,desktop,mobile,nyx (default: the five, and nyx when the change is under apps/nyx and NYX_TEST_ADMIN_URL is set) · --latest (also the advisory latest-CLI mod run)
 #            --full (no job is skipped for lack of affected files; a run with --jobs or --no-status never skips either)
 #            --no-status (don't post to GitHub) · --keep (keep the scratch worktree) · --reap (stop what dead runs left, then exit)
 #   env for a run on a shared runner (all optional; docs/CI-LOCAL.md, "On the self-hosted runner"): CI_REPO=owner/name (skip `gh repo view`),
@@ -22,7 +22,7 @@
 # Up to CI_SLOTS runs go at once. Each holds a slot (~/.cache/talos-ci/locks/slot-N) and gets its own scratch worktree, temp dir (~/.cache/talos-ci/tmp/talos-ci-sN), Playwright port, image-test port and container, so your checkout is never
 # touched and runs never share a port. A step that needs a machine-wide resource that can't be split (the desktop build, browser downloads, starting colima) takes a mutex for just that step. A queued run re-resolves the PR head once it has
 # its slot, so it never tests a stale commit; statuses go to the commit actually tested. Logs: ~/.cache/talos-ci/logs/ (logs/hostile/ and logs/nightly/ for those runs).
-# Inside a run the install and build happen once, then mod, image and the Swift jobs go beside check, and browser after it.
+# Inside a run the install and build happen once, then mod, image and the Swift jobs go beside check, and nothing waits for check.
 # Exit 0 only if all passed.
 set -uo pipefail
 # Every file a job makes is changed only by its owner, whatever the runner's default: talos-ci's systemd user manager gave
@@ -33,7 +33,7 @@ umask 022
 # The parts of this script live in scripts/ci-local/ beside it and are sourced below (the jobs' before any wait). All of them are checked here,
 # first: a copy of ci-local.sh without them stops before it does anything (it never half-runs).
 CI_LOCAL_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/ci-local"
-for _ci_part in locks turn machine settle jobs-check jobs-mod-browser jobs-image jobs-nyx jobs-swift; do
+for _ci_part in locks turn machine settle jobs-check jobs-mod jobs-image jobs-nyx jobs-swift; do
   [ -r "$CI_LOCAL_LIB/$_ci_part.sh" ] || { echo "ci-local: $CI_LOCAL_LIB/$_ci_part.sh is missing: ci-local.sh needs the scripts/ci-local/ folder beside it" >&2; exit 64; }
   # a part that does not parse would stop the run half-way through, where it is sourced: stop here instead
   bash -n "$CI_LOCAL_LIB/$_ci_part.sh" || { echo "ci-local: $CI_LOCAL_LIB/$_ci_part.sh does not parse" >&2; exit 64; }
@@ -66,9 +66,8 @@ CI_SLOTS="${CI_SLOTS:-3}" CI_MAX_LOAD="${CI_MAX_LOAD:-14}"
 CI_MAX_SUITES="${CI_MAX_SUITES:-2}"
 case "$CI_MAX_SUITES" in '' | *[!0-9]* | 0) CI_MAX_SUITES=2 ;; esac
 case "$CI_SLOTS" in '' | *[!0-9]*) ;; *) [ "$CI_SLOTS" -le "$CI_MAX_SUITES" ] || CI_SLOTS="$CI_MAX_SUITES" ;; esac
-# The Playwright port of slot N is base + step * (N - 1) (ci_slot_env; TALOS_CI_PW_PORT moves the base). apps/web/playwright.config.ts
-# reads these three lines (apps/web/test/helpers/pw-port.ts) and refuses those ports outside a slot run, so a run by hand cannot
-# take a port a slot is about to bind. PORT_SLOTS is the most slots the runners are sized for ("Sizing" in docs/CI-LOCAL.md).
+# The web preview port of slot N is base + step * (N - 1) (ci_slot_env; TALOS_CI_PW_PORT moves the base). The browser tests are cut
+# (ad-hoc live runs now); the numbers stay so a run by hand does not take a port a slot may bind. PORT_SLOTS is the most slots the runners are sized for ("Sizing" in docs/CI-LOCAL.md).
 CI_PW_PORT_BASE=4873
 CI_PW_PORT_STEP=10
 CI_PW_PORT_SLOTS=6
@@ -96,7 +95,7 @@ if (return 0 2>/dev/null); then return 0; fi
 # a builder's own tree) must not hand this run newer job code. They hold functions and fixed values only, so reading them
 # here, not where the jobs are started, changes nothing else.
 . "$CI_LOCAL_LIB/jobs-check.sh"
-. "$CI_LOCAL_LIB/jobs-mod-browser.sh"
+. "$CI_LOCAL_LIB/jobs-mod.sh"
 . "$CI_LOCAL_LIB/jobs-image.sh"; . "$CI_LOCAL_LIB/jobs-nyx.sh"
 . "$CI_LOCAL_LIB/jobs-swift.sh"
 
@@ -112,7 +111,7 @@ LOGS="$(ci_logs_dir "$CACHE")"; mkdir -p "$LOGS" # this kind of run's logs (ci_l
 # The scratch worktrees go under CI_WT_BASE when set (a runner whose $TMPDIR is wiped between jobs sets it to its cache).
 LOCKS="$CACHE/locks" CI_TMP_BASE="$CACHE/tmp" WT_BASE="${CI_WT_BASE:-${TMPDIR:-/tmp}}"
 CI_RUNS="$CACHE/runs"
-PR="" REF="" JOBS="check,mod,browser,image,desktop,mobile" JOBS_SET=0 JOBS_ARG=0 QUICK=0 FULL=0 LATEST=0 STATUS=1 KEEP=0 REAP=0 PIN_SHA="" PREFLIGHT=0
+PR="" REF="" JOBS="check,mod,image,desktop,mobile" JOBS_SET=0 JOBS_ARG=0 QUICK=0 FULL=0 LATEST=0 STATUS=1 KEEP=0 REAP=0 PIN_SHA="" PREFLIGHT=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --pr) PR="$2"; shift 2 ;;
@@ -121,7 +120,8 @@ while [ $# -gt 0 ]; do
       case "$PIN_SHA" in *[!0-9a-f]* | '') echo "ci-local: --sha takes a full commit sha" >&2; exit 64 ;; esac
       [ "${#PIN_SHA}" = 40 ] || { echo "ci-local: --sha takes a full commit sha" >&2; exit 64; } ;;
     --jobs) JOBS="$2"; JOBS_SET=1 JOBS_ARG=1; shift 2
-      case ",$JOBS," in *,fast,*) echo "ci-local: fast is not a job: report-ci/fast comes with check" >&2; exit 64 ;; esac ;;
+      case ",$JOBS," in *,fast,*) echo "ci-local: fast is not a job: report-ci/fast comes with check" >&2; exit 64 ;; esac
+      case ",$JOBS," in *,browser,* | *,browser-e2e,*) echo "ci-local: browser is not a job any more (the browser tests were cut 2026-12-11)" >&2; exit 64 ;; esac ;;
     --quick) QUICK=1 JOBS=quick JOBS_SET=1; shift ;;
     --full) FULL=1; shift ;;
     --latest) LATEST=1; shift ;;
@@ -145,7 +145,7 @@ case "${CI_HOSTILE:-}" in '' | 1) ;; *) echo "ci-local: CI_HOSTILE is 1 or empty
 # skips are planned as before (a --jobs list would turn them off). If that machine does not answer, ci-runner.sh fallback takes
 # the job over in a run of its own.
 for _j in $(printf '%s' "${CI_REMOTE_JOBS:-}" | tr ',' ' '); do
-  case "$_j" in check | mod | browser | image | desktop | mobile) ;; *) echo "ci-local: CI_REMOTE_JOBS holds the six jobs only (nyx has no remote dispatch yet), not '$_j'" >&2; exit 64 ;; esac
+  case "$_j" in check | mod | image | desktop | mobile) ;; *) echo "ci-local: CI_REMOTE_JOBS holds the five jobs only (nyx has no remote dispatch yet), not '$_j'" >&2; exit 64 ;; esac
 done
 # CI_FALLBACK_NOTES: why this run answers a job for another machine (ci-runner.sh fallback), "job=note;job=note" with notes like
 # "titan did not answer"; each one ends that job's final status as " (fallback: <note>)".
@@ -213,7 +213,7 @@ for _p in ${CI_REMOTE_PARTS:-}; do
 done
 if [ "${CI_STATUS_PREFIX:-local-ci}" = local-ci ]; then
   for _j in $(printf '%s' "$JOBS" | tr ',' ' '); do
-    case "$_j" in bridge-shard-1 | bridge-shard-2 | vitest | linux | stock-mac | browser-e2e)
+    case "$_j" in bridge-shard-1 | bridge-shard-2 | vitest | linux | stock-mac)
       echo "ci-local: $_j cannot post under local-ci/: run it with CI_STATUS_PREFIX=ci-part (a part of check) or report-ci" >&2
       exit 64 ;;
     esac
@@ -252,26 +252,11 @@ WHERE="$(ci_where)" # what a status says it ran on: the machine's own name (CI_S
 # These are for this script only. Left exported they reach every job: the test suites run ci-local.sh copies of their own (a fake
 # repo, a fake gh) and would post to the real repository's commit, write the real CI_SHA_FILE and say "ci-runner". Like TALOS_CI_CACHE
 # above they stay readable here and in the subshells, and no child process gets them.
-export -n CI_REPO CI_STATUS_WHERE CI_STATUS_URL CI_SHA_FILE CI_WT_BASE CI_SLEEP_GUARD TALOS_CI_FORCE_DESKTOP CI_ATTEMPT_URL CI_STATUS_PREFIX CI_REMOTE_JOBS CI_SHARD_TOOLS CI_FALLBACK_NOTES CI_BROWSER_E2E_PART CI_BROWSER_E2E_WAIT CI_PART_E2E_WORKERS CI_BROWSER_E2E_SHADOW CI_CHECK_PART CI_CHECK_WAIT CI_NIGHTLY CI_HOSTILE CI_SETTLE CI_PUSHED_AT CI_MOD_REAL CI_TITAN_PART CI_BROWSER_LINUX CI_NIGHTLY_LANES
+export -n CI_REPO CI_STATUS_WHERE CI_STATUS_URL CI_SHA_FILE CI_WT_BASE CI_SLEEP_GUARD TALOS_CI_FORCE_DESKTOP CI_ATTEMPT_URL CI_STATUS_PREFIX CI_REMOTE_JOBS CI_SHARD_TOOLS CI_FALLBACK_NOTES CI_CHECK_PART CI_CHECK_WAIT CI_NIGHTLY CI_HOSTILE CI_SETTLE CI_PUSHED_AT CI_MOD_REAL CI_TITAN_PART CI_BROWSER_LINUX CI_NIGHTLY_LANES
 case "${CI_RUN_ID:-}" in *[!0-9]*) echo "ci-local: CI_RUN_ID is a run number, not '$CI_RUN_ID'" >&2; exit 64 ;; esac
-# CI_BROWSER_E2E_PART=<machine> (CI_TITAN_BROWSER=e2e, docs/CI-MACHINES.md, "The e2e packages on Titan"): every e2e package but
-# the web one runs on that machine as ci-part/browser-e2e, so this run's browser job runs protocol and web only and folds that
-# part in, the way check folds its parts: its green or red is browser's; no answer by CI_BROWSER_E2E_WAIT seconds after this
-# run's own suites end (or its job ended without one, or it refused) and those packages run here after all. The wait has no
-# default: without it, or without a way to read the part, every package runs here, as today. The attempt link must be one whole
-# attempt of this run ("<...>/runs/<CI_RUN_ID>/attempts/<n>#"): the part's rows are matched by prefix, and a shorter link would
-# take another attempt's green.
-case "${CI_BROWSER_E2E_PART:-}" in *[!a-z0-9-]*) echo "ci-local: CI_BROWSER_E2E_PART is a machine (its workflow job name), not '$CI_BROWSER_E2E_PART'" >&2; exit 64 ;; esac
-case "${CI_BROWSER_E2E_WAIT:-}" in *[!0-9]*) echo "ci-local: CI_BROWSER_E2E_WAIT is whole seconds" >&2; exit 64 ;; esac
-case "${CI_PART_E2E_WORKERS:-}" in *[!0-9]* | 0) echo "ci-local: CI_PART_E2E_WORKERS is a whole number >= 1" >&2; exit 64 ;; esac
-if [ -n "${CI_BROWSER_E2E_PART:-}" ] && { [ "$STATUS" != 1 ] || [ -z "${CI_RUN_ID:-}" ] || [ -z "${CI_BROWSER_E2E_WAIT:-}" ] ||
-  ! printf '%s' "${CI_ATTEMPT_URL:-}" | grep -Eqx "https?://[^[:space:]]+/runs/${CI_RUN_ID}/attempts/[0-9]+#"; }; then
-  echo "ci-local: CI_BROWSER_E2E_PART given, but no CI_BROWSER_E2E_WAIT or no way to read the part; browser runs every e2e package here"
-  CI_BROWSER_E2E_PART=""
-fi
 # CI_CHECK_PART=<machine> (CI_TITAN_CHECK=on, docs/CI-MACHINES.md, "check on Titan"): that machine runs check as ci-part/check;
 # this run's check runs the macOS-only tests and folds the part, taking check back (today's) when it gives no answer
-# CI_CHECK_WAIT seconds after the other jobs end (job_check). The same rules as the e2e part's: no wait, or no way to read
+# CI_CHECK_WAIT seconds after the other jobs end (job_check). No wait, or no way to read
 # it, and check runs here as today.
 case "${CI_CHECK_PART:-}" in *[!a-z0-9-]*) echo "ci-local: CI_CHECK_PART is a machine (its workflow job name), not '$CI_CHECK_PART'" >&2; exit 64 ;; esac
 case "${CI_CHECK_WAIT:-}" in *[!0-9]*) echo "ci-local: CI_CHECK_WAIT is whole seconds" >&2; exit 64 ;; esac
@@ -342,7 +327,7 @@ trap '[ -z "$RUN_DIR" ] || { : > "$RUN_DIR/cancelled"; } 2>/dev/null; exit 130' 
 
 ci_reap_dead_runs "$CI_RUNS" "$LOCKS" # whatever a run killed outright left behind, before this one asks for a slot
 T_ASKED=$(date +%s)
-browser_wait_begin; ci_acquire_slot "$LOCKS" "${SHA:0:7}${PR:+ PR $PR}" || { ci_wait_over && no_slot_in_time; exit 1; } # the browser job alone has ONE wait deadline from T_ASKED (jobs-mod-browser.sh, issue 437): slot, commit lock, setup, heavy lock
+ci_acquire_slot "$LOCKS" "${SHA:0:7}${PR:+ PR $PR}" || exit 1
 wait_cut_unless "$LOCKS/slot-${CI_SLOT:-none}" "a free slot" # a wait that was cut off falls through to here, with no slot (jobs-check.sh)
 export TALOS_CI_NESTED=1
 
@@ -367,13 +352,13 @@ SHORT="${SHA:0:7}"
 # A run that finds no one ahead always tests fresh.
 ci_flag() { case "$(printf '%s' "${1:-0}" | tr '[:upper:]' '[:lower:]')" in 1 | true | yes | on) echo 1 ;; *) echo 0 ;; esac; }
 # --full too: a check without it leaves out the kit suites inside a rendered agent folder (step_vitest), so it does not answer one.
-SETTINGS="$(ci_owner_key "$LATEST $STATUS $FULL $(ci_flag "${TALOS_CI_FORCE_DESKTOP:-0}") $(ci_flag "${TALOS_GUI_TESTS:-0}") ${CI_STATUS_PREFIX:-local-ci}${CI_NIGHTLY:+ nightly}${CI_HOSTILE:+ hostile}${CI_BROWSER_E2E_PART:+ e2e-part $CI_ATTEMPT_URL}${CI_CHECK_PART:+ check-part $CI_ATTEMPT_URL}")"
+SETTINGS="$(ci_owner_key "$LATEST $STATUS $FULL $(ci_flag "${TALOS_CI_FORCE_DESKTOP:-0}") $(ci_flag "${TALOS_GUI_TESTS:-0}") ${CI_STATUS_PREFIX:-local-ci}${CI_NIGHTLY:+ nightly}${CI_HOSTILE:+ hostile}${CI_CHECK_PART:+ check-part $CI_ATTEMPT_URL}")"
 SHALOCK="$LOCKS/sha-$SHA" RESDIR="$CACHE/results/$SHA-$SETTINGS"
 mkdir -p "$CACHE/results" && find "$CACHE/results" -mindepth 1 -maxdepth 1 -mtime +1 -exec rm -rf {} + 2>/dev/null
 WAITED=0 SHADEADLINE=$(($(date +%s) + CI_LOCK_TIMEOUT))
 until ci_lock_try "$SHALOCK" "slot $CI_SLOT"; do
   [ "$WAITED" = 1 ] || echo "ci-local: $SHORT is already being tested ($(cat "$SHALOCK/what" 2>/dev/null)); waiting for that result"
-  WAITED=1; ! ci_wait_over || no_slot_in_time
+  WAITED=1
   [ "$(date +%s)" -lt "$SHADEADLINE" ] || { echo "ci-local: timed out waiting for the run testing $SHORT" >&2; exit 1; }
   sleep "$CI_POLL"
 done
@@ -475,7 +460,7 @@ if [ "${CI_HOSTILE:-}" = 1 ]; then . "$CI_LOCAL_LIB/hostile.sh" && ci_hostile_se
 ci_slot_env "$CI_SLOT"
 { chmod -R u+w "${SLOT_TMP:?}" 2>/dev/null; rm -rf "${SLOT_TMP:?}"; } && mkdir -p "$SLOT_TMP" || exit 1 # anything here was left by a run that died in this slot
 export PW_PORT="$SLOT_PW_PORT" TMPDIR="$SLOT_TMP"
-export TALOS_CI_SLOT_RUN=1 # beside PW_PORT: apps/web/playwright.config.ts accepts a slot port only with this
+export TALOS_CI_SLOT_RUN=1 # beside PW_PORT: marks a slot run, so a slot port is told apart from a hand run's
 unset TALOS_CI_PW_PORT TALOS_CI_IMAGE_PORT # same reason as TALOS_CI_CACHE: used, and gone before any test sees them
 
 # This run's record and results. They are per run, not per slot: nothing that outlives this run can write into the next one's.
@@ -590,8 +575,7 @@ wants() { # wants <job...>: 0 if this run has any of them
 }
 
 # Once per run, before the jobs: they all use one node_modules and one apps/web/dist + apps/relay/dist, and two jobs must
-# not install or build into them at the same time. So the browser job's suites are told not to build (SKIP_BUILD,
-# E2E_SKIP_BUILD; the bundles are the ones `pnpm build` made, byte for byte).
+# not install or build into them at the same time. So the jobs build nothing of their own beyond this.
 # A rerun of the same commit (a dispatch, a hand run) writes the same log names: the earlier log is moved to logs/prev/ first, as
 # <short>-<job>.<when it was moved>.log, so it is not lost; the latest keeps its name, which is what everything else reads.
 # logs/prev/ is outside the <short>-*.log names, so a red run's upload carries only the latest.
@@ -608,9 +592,9 @@ SETUP_LOG="$LOGS/$SHORT-setup.log" SETUP_FAILED=""
 setup_run() {
   keep_prev_log "$SETUP_LOG"
   : > "$SETUP_LOG"; for _j in "${WANT[@]}"; do rm -f "$LOGS/$SHORT-$_j.notrun"; done # a job of this run that ends before run_job shows no earlier lines
-  wants check quick browser browser-e2e mobile bridge-shard-1 bridge-shard-2 vitest linux desktop || return 0
+  wants check quick mobile bridge-shard-1 bridge-shard-2 vitest linux desktop || return 0
   # the commit's own install (desktop needs only it: its bridge CLI runs from src) and build scripts: code under test, so never the token this shell posts statuses with
-  run "$SETUP_LOG" env -u GH_TOKEN -u GITHUB_TOKEN pnpm install --frozen-lockfile || { SETUP_FAILED="pnpm install"; return 1; }; wants check quick browser browser-e2e mobile bridge-shard-1 bridge-shard-2 vitest linux || return 0
+  run "$SETUP_LOG" env -u GH_TOKEN -u GITHUB_TOKEN pnpm install --frozen-lockfile || { SETUP_FAILED="pnpm install"; return 1; }; wants check quick mobile bridge-shard-1 bridge-shard-2 vitest linux || return 0
   run "$SETUP_LOG" env -u GH_TOKEN -u GITHUB_TOKEN pnpm build || SETUP_FAILED="pnpm build"
 }
 setup_ok() { # a job's first step: a failed install or build fails every job that needed it, with the reason in its log
@@ -641,7 +625,6 @@ CI_WORKERS="${CI_WORKERS:-$((CI_CPUS * 2 / 5 > 2 ? CI_CPUS * 2 / 5 : 2))}"
 # The quiet group's bridge schedules files: one process per file, each in its own temp home with its own Chronos and no fixed port,
 # and nothing else of the run is going, so a third of the cores (6 here) instead of the 40% above shared by three suites.
 CI_SCHED_JOBS="${CI_SCHED_JOBS:-$((CI_CPUS / 3 > 2 ? CI_CPUS / 3 : 2))}"
-CI_MEM_GB="$(ci_mem_gb)" # unreadable: 0, which ci_e2e_workers turns into 1 worker, never a guess upward
 
 cd "$WT"
 ci_bun_version() { bun --version 2>/dev/null | tr -d ' \r\n' | grep . || echo none; }
@@ -687,12 +670,9 @@ if [ -n "${CI_REMOTE_PARTS:-}" ] && wants check; then
     echo "ci-local: CI_REMOTE_PARTS given, but this run cannot read their statuses; check runs every part here"
   fi
 fi
-# The e2e part (CI_BROWSER_E2E_PART): its state in $RESULTS/e2e-part-state for the browser job, which has no token to read it
-# (job_browser's browser_e2e_fold). pass or fail: its answer. working: its job is queued or running. gone: its job ended (or is
-# not in the run) without an answer, or its machine refused it (an error under its own link). unread: GitHub could not be
-# read. The job takes the packages back on gone at once, and on anything but pass or fail when its wait is over.
-# The check part (CI_CHECK_PART) the same way, into $RESULTS/check-part-state, read from the start (job_check folds it).
-e2e_part_poll() { fold_poll "$(ci_ns ci-part/browser-e2e)" "$CI_BROWSER_E2E_PART" e2e-part-state E2E_GONE; }
+# The check part (CI_CHECK_PART): its state in $RESULTS/check-part-state, read from the start (job_check folds it). pass or fail: its
+# answer. working: its job is queued or running. gone: its job ended (or is not in the run) without an answer, or its machine refused
+# it (an error under its own link). unread: GitHub could not be read.
 check_part_poll() { fold_poll "$(ci_ns ci-part/check)" "$CI_CHECK_PART" check-part-state CHECK_GONE; }
 fold_poll() { # fold_poll <part context> <machine> <state file> <its "gone" counter>
   local c="$1" m="$2" all rows jobs st n="${!4}"
@@ -721,7 +701,7 @@ fold_poll() { # fold_poll <part context> <machine> <state file> <its "gone" coun
   printf -v "$4" '%s' "$n"
   printf '%s\n' "$st" > "$RESULTS/$3.new" && mv -f "$RESULTS/$3.new" "$RESULTS/$3"
 }
-E2E_POLLED=0 E2E_GONE=0 CHECK_POLLED=0 CHECK_GONE=0
+CHECK_POLLED=0 CHECK_GONE=0
 noted() { # noted <job> <text>: the status text cut to 140 characters, ending with why this run answers it (CI_FALLBACK_NOTES)
   local n
   n="$(printf '%s' "${CI_FALLBACK_NOTES:-}" | tr ';' '\n' | awk -F= -v j="$1" '$1 == j { print " (fallback: " $2 ")"; exit }')"
@@ -841,7 +821,7 @@ report() { # report <job> <exit code> <seconds> <why it skipped>
   fi
   # "not tested: ..." (nottested): posted as `error`, which no verdict reads as red or green
   local nottested=""
-  # check with its part on Titan (CI_CHECK_PART): as browser with its e2e part, below
+  # check with its part on Titan (CI_CHECK_PART)
   if [ "$j" = check ] && [ -n "${CI_CHECK_PART:-}" ] && [ -z "$why" ]; then
     [ ! -s "$RESULTS/check.where" ] || parts=" ($(head -1 "$RESULTS/check.where"))"
     if _all="$(ci_statuses "$SLUG" "$SHA")"; then
@@ -851,18 +831,7 @@ report() { # report <job> <exit code> <seconds> <why it skipped>
       rc=1; nottested="not tested: check part status unreadable on GitHub; re-run"
     fi
   fi
-  # browser with its e2e part (CI_BROWSER_E2E_PART): the job folded the part's answer or took the packages back (browser.where
-  # says which). Right before the post, the part's statuses once more, as check reads its parts: a red of this attempt on the
-  # part's machine fails browser even when the packages also ran here and passed.
-  if [ "$j" = browser ] && [ -n "${CI_BROWSER_E2E_PART:-}" ] && [ -z "$why" ]; then
-    [ ! -s "$RESULTS/browser.where" ] || parts=" ($(head -1 "$RESULTS/browser.where"))"
-    if _all="$(ci_statuses "$SLUG" "$SHA")"; then
-      red="$(printf '%s\n' "$_all" | ci_attempt_filter "$(ci_ns ci-part/browser-e2e)" "$CI_ATTEMPT_URL" | ci_attempt_red)"
-      [ -z "$red" ] || [ "$rc" != 0 ] || { rc=1; echo "the browser-e2e part failed on $CI_BROWSER_E2E_PART; see its run" > "$RESULTS/browser.why"; }
-    elif [ "$rc" = 0 ]; then
-      rc=1; nottested="not tested: browser-e2e part status unreadable on GitHub; re-run"
-    fi
-  fi; titan_red_convert "$j" "$took" # a Titan part's red (machine.sh)
+  titan_red_convert "$j" "$took" # a Titan part's red (machine.sh)
   # For a run of this commit waiting behind this one. A skip is stored as "skip", not 0: it is a pass for a run that may skip, and
   # no answer at all for a --full run, which skips nothing (see the wait above).
   # a refusal (a tool missing here) or a "not tested" is no answer for a run waiting behind this one: it tests the job itself
@@ -892,7 +861,7 @@ report() { # report <job> <exit code> <seconds> <why it skipped>
     echo "::warning::ci-local: $(head -1 "$RESULTS/$j.refused")"
     REFUSED+=("$j")
   elif [ "$rc" != 0 ]; then
-    echo "  ✗ $j ($took), log: $log"; tail -25 "$log" | sed 's/^/    /'; [ "$j" != browser ] || pw_fail_summary "$log" 60 | sed 's/^/    /'
+    echo "  ✗ $j ($took), log: $log"; tail -25 "$log" | sed 's/^/    /'
     if [ -s "$RESULTS/$j.why" ]; then post "$j" failure "$(noted "$j" "$(head -1 "$RESULTS/$j.why")")"
     else post "$j" failure "$(noted "$j" "failed on $WHERE; see ~/.cache/talos-ci/logs${LOGS#"$CACHE/logs"}/$SHORT-$j.log")"; fi
     # held: the owner's pass stands for this job, so this run does not end red (the log above is kept)
@@ -920,7 +889,7 @@ report() { # report <job> <exit code> <seconds> <why it skipped>
 
 for i in ${SKIP_JOBS[@]+"${!SKIP_JOBS[@]}"}; do report "${SKIP_JOBS[$i]}" 0 0 "${SKIP_WHYS[$i]}"; done
 
-# Every job at once (the browser job waits for check, see job_browser), except the two Swift jobs: they share a SwiftPM cache and a
+# Every job at once, except the two Swift jobs: they share a SwiftPM cache and a
 # build of them wants every core, so the iPhone shell waits for the Mac app.
 UNIQUE="" SWIFT=()
 # the run's jobs, for the turn (scripts/ci-local/turn.sh): a run whose every job that has not ended waits on a part of another machine
@@ -961,12 +930,6 @@ while [ -n "${WAITING// /}" ]; do
   if [ -f "$RESULTS/parts-wanted" ] && [ ! -f "$RESULTS/check" ] && [ $(($(date +%s) - PART_POLLED)) -ge "${_poll:-0}" ]; then
     parts_poll; PART_POLLED=$(date +%s)
   fi
-  # the e2e part's state for the browser job, from when that job asks for it (its web suites are over) until it ends; before
-  # then nobody reads it, and reading it then would spend the rate limit for nothing
-  if [ -n "${CI_BROWSER_E2E_PART:-}" ] && [ -f "$RESULTS/e2e-part-asked" ] && [ ! -f "$RESULTS/browser" ] &&
-    [[ " $WAITING " == *" browser "* ]] && [ $(($(date +%s) - E2E_POLLED)) -ge "${_poll:-0}" ]; then
-    e2e_part_poll; E2E_POLLED=$(date +%s)
-  fi
   if [ -n "${CI_CHECK_PART:-}" ] && [ ! -f "$RESULTS/check" ] && [[ " $WAITING " == *" check "* ]] &&
     [ $(($(date +%s) - CHECK_POLLED)) -ge "${_poll:-0}" ]; then
     check_part_poll; CHECK_POLLED=$(date +%s)
@@ -979,7 +942,7 @@ done
 T_DONE=$(date +%s)
 echo "ci-local: timing: waited $((T_SLOT - T_ASKED))s, setup $((T_SETUP - T_SLOT))s, jobs $((T_DONE - T_SETUP))s"
 # timings.tsv: date, sha, slot, jobs, waited, setup, jobs' wall time, failures, then each job that ran as <job>=<wall>/<own steps>
-# seconds (its wall time less the time it waited for another job: browser's wall includes the whole of check), then the desktop
+# seconds (its wall time less the time it waited for another job), then the desktop
 # job's pty use, pty=<peak /dev/ttys*>/<kern.tty.ptmx_max>, or - when it did not run (appended: older rows have nine columns),
 # then the bun the run started with, bun=<version> (bun=none without one; appended: older rows have ten columns), then the
 # seconds of Chronos's suite inside check, chronos=<seconds> or chronos=- when it did not run (appended: older rows have eleven), then

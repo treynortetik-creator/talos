@@ -5,7 +5,7 @@
 #   scripts/lead-check.sh     prints one line and writes it to <home>/state (TALOS_LEAD_CHECK_HOME, else ~/.cache/talos-lead-check)
 #
 # The line: `<UTC time> main=<green|red|pending> sha=<7> failing=<context,...|-> inbox=<N new, R red|unreadable>`.
-# main is the newest of main's last 10 first-parent commits whose six local-ci/* contexts are all final; it is red when one
+# main is the newest of main's last 10 first-parent commits whose five local-ci/* contexts are all final; it is red when one
 # of them is failure or error. pending: none of the 10 is final yet. The inbox is `lead-inbox.sh unread` without --mark, so
 # reading here never moves the reader's mark.
 # Exit:
@@ -19,7 +19,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 . "$HERE/ci-runner/gh-account.sh"
 REPO="${LEAD_INBOX_REPO:-$(ci_gh_repo "$HERE/.." treynortetik-creator/talos-app)}" # the same as lead-inbox.sh reads
 HOME_DIR="${TALOS_LEAD_CHECK_HOME:-$HOME/.cache/talos-lead-check}"
-JOBS="browser check desktop image mobile mod"
+JOBS="check desktop image mobile mod"
 INBOX="${LEAD_CHECK_INBOX:-bash $HERE/lead-inbox.sh unread}" # a test's seam
 
 fail() { echo "lead-check: cannot read: $*" >&2; exit 2; }
@@ -46,8 +46,8 @@ for c in $shas; do
       *) final=0 ;;
     esac
   done
-  # local-ci/quick (CI_PUSH_MODE=quick): its failure is a red main on its own, whatever the six
-  # say (as in ci-runner.sh ci_classify and gate-push.sh red_verdict); its pass, with none of the six posted, is that commit's verdict
+  # local-ci/quick (CI_PUSH_MODE=quick): its failure is a red main on its own, whatever the five
+  # say (as in ci-runner.sh ci_classify and gate-push.sh red_verdict); its pass, with none of the five posted, is that commit's verdict
   q="$(printf '%s\n' "$rows" | awk '$1 == "quick" {print $2; exit}')"
   case "$q" in
     failure) final=1 bad="$bad,quick" ;; # an error of it (the Mac slept, cancelled, swept) is no verdict: only a failure is red

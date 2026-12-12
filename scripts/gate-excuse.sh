@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # The gate's excuse for tests that are failing on main's tip already (docs/CI-MACHINES.md, "Failures already red on main"):
-# sourced by gate.sh, which owns CHANGED, VITEST_ROOTS, the plan's lists (VIT, BUN, E2E, WEB, WEBKIT), say and refuse, and by
+# sourced by gate.sh, which owns CHANGED, VITEST_ROOTS, the plan's lists (VIT, BUN), say and refuse, and by
 # way of gate-fast.sh names_file. Only gate.sh --push asks for it (gate-push.sh sets both, for its full gate only):
 #   GATE_EXCUSE_MAIN  a file: "sha=<main's red sha>", then the tests failing there, "<test><TAB><file>" a line (CI's own logs
 #                     read by scripts/ci-alert-tests.pl, the alert's parser, in gate-excuse.pl's one form, with the file that
@@ -19,8 +19,6 @@ excuse_touches() {
   local t="$1" c p pkg
   for c in "${CHANGED[@]+"${CHANGED[@]}"}"; do [ "$c" != "$t" ] || { echo "changes $t"; return 0; }; done
   for p in "${VIT[@]+"${VIT[@]}"}" "${BUN[@]+"${BUN[@]}"}"; do [ "$p" != "$t" ] || { echo "plans $t (it reads a changed file)"; return 0; }; done
-  for p in "${E2E[@]+"${E2E[@]}"}"; do [ "e2e/$p" != "$t" ] || { echo "plans $t"; return 0; }; done
-  for p in "${WEB[@]+"${WEB[@]}"}" "${WEBKIT[@]+"${WEBKIT[@]}"}"; do [ "apps/web/$p" != "$t" ] || { echo "plans $t"; return 0; }; done
   declare -F names_file >/dev/null || { echo "cannot read what $t names (scripts/gate-fast.sh is missing)"; return 0; }
   for c in "${CHANGED[@]+"${CHANGED[@]}"}"; do
     if names_file "$t" "$c"; then echo "changes $c, which $t names"; return 0; fi

@@ -99,7 +99,7 @@ ci_kill_inside() { # ci_kill_inside <dir>: anything still working inside a run's
     [ "$p" = "$$" ] || kill -KILL "$p" 2>/dev/null
   done
 }
-# The status context of a job: <CI_STATUS_PREFIX>/<job>. local-ci/ (the default) is the six the verdict reads; ci-part/ is a part of
+# The status context of a job: <CI_STATUS_PREFIX>/<job>. local-ci/ (the default) is the five the verdict reads; ci-part/ is a part of
 # check run on another machine (docs/CI-MACHINES.md), folded into local-ci/check; report-ci/ is report-only (the fast lane is
 # always report-ci/fast). An argument that is already a context (it has a slash, from a run's record) is used as it is.
 ci_context() {
@@ -490,7 +490,7 @@ ci_acquire_slot() { # ci_acquire_slot <locks dir> <what>: wait for a calm machin
           ;;
       esac
     fi
-    said="$state"; ci_wait_over && { [ -z "$tk" ] || { rm -f "$tk"; CI_TICKET=""; }; echo "ci-local: no slot by the wait deadline (CI_WAIT_UNTIL, machine.sh)" >&2; return 1; }
+    said="$state"
     case "$state" in
       turn:* | push) deadline=$(($(date +%s) + CI_LOCK_TIMEOUT)) ;; # its own cap (CI_TURN_MAX_S), after which the run goes ahead: never "not tested"
       *) [ "$(date +%s)" -lt "$deadline" ] || { [ -z "$tk" ] || { rm -f "$tk"; CI_TICKET=""; }; echo "ci-local: lock timeout (${CI_LOCK_TIMEOUT}s waiting for a slot)" >&2; return 1; } ;;
@@ -848,7 +848,7 @@ ci_mutex() { # ci_mutex <locks dir> <name> <cmd...>: run cmd holding a machine-w
     kind=run
     [ "$name" = suites ] && [ -n "${HEAVY_LOCK_PUSH:-}" ] && kind=push
   fi
-  if [ "$kind" = ci ] && ci_scheduled_run; then sched=sched; fi # a scheduled run's job (ci_ticket_sched)
+  if [ "$kind" = ci ] && ci_scheduled_run; then sched=sched; fi; ci_desktop_class "$name" "$kind" # a scheduled run's job (ci_ticket_sched); the desktop mutex's class (turn.sh)
   l7="$sched"; [ -n "$l7" ] || [ "$kind" = ci ] || l7=turn2 # line 7 of the ticket: sched, or a gate's turn2 (turn.sh)
   if [ "$name" = suites ]; then ci_suites_nested "$locks" && { "$@"; return; }; elif ci_mutex_nested "$lock"; then "$@"; return; fi
   mkdir -p "$(dirname "$lock")" "$q" || return 1

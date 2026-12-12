@@ -1,4 +1,4 @@
-// ci-runner.sh relays: a relay that must run only six-green commits and runs one whose own statuses are not green is an ALERT (an ::error::
+// ci-runner.sh relays: a relay that must run only five-green commits and runs one whose own statuses are not green is an ALERT (an ::error::
 // line, an alert file for the lead, a non-zero exit); so is every error and warning of the check itself. A fake gh answers the deployments,
 // statuses and runs APIs from files. The environment names here are neutral inventions: the real list is not in the repository.
 // docs/CI-MACHINES.md, "The green branch".
@@ -21,7 +21,7 @@ afterAll(() => {
 })
 const BETA = 'beta-relay-1 / production'
 const OWNER = 'owner-relay / production'
-const SIX = ['check', 'mod', 'browser', 'image', 'desktop', 'mobile']
+const FIVE = ['check', 'mod', 'image', 'desktop', 'mobile'] // browser is no job any more (ad-hoc live runs, docs/CI-LOCAL.md)
 const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/
 const slug = (s: string) => s.replace(/[^A-Za-z0-9]/g, '_')
 const sha = (n: number) => n.toString(16).padStart(40, '0')
@@ -118,10 +118,10 @@ case "$2" in github-personal) echo "hostname github.com" ;; *) echo "hostname $2
     writeFileSync(join(T, 'runs', String(id)), `.github/workflows/ci-runner.yml\tpush\t${s}\tmain\n`)
     return id
   }
-  const six = (s: string, over: Record<string, string> = {}) =>
+  const five = (s: string, over: Record<string, string> = {}) =>
     statuses(
       s,
-      SIX.map((job) => ({ job, state: over[job] ?? 'success' })),
+      FIVE.map((job) => ({ job, state: over[job] ?? 'success' })),
     )
   const cfg = { list: '', hand: '' }
   const lists = (relays: string, hand = '') => {
@@ -168,54 +168,52 @@ case "$2" in github-personal) echo "hostname github.com" ;; *) echo "hostname $2
     writeFileSync(join(T, 'accounts', user), `${token}\n`)
   }
   const one = (env = BETA, mode = 'green') => lists(`${env}\t${mode}\n`)
-  return { T, deploy, statuses, six, lists, one, run: go, tsv, alerts, readAlert, ghCalls, ghTokens, login, r, cache }
+  return { T, deploy, statuses, five, lists, one, run: go, tsv, alerts, readAlert, ghCalls, ghTokens, login, r, cache }
 }
 const ok = (id: number, s: string): Dep => ({ id, sha: s, state: 'success' })
 
-describe('ci-runner.sh relays: a green-only relay must run a commit whose own six statuses are green', () => {
-  it('a beta relay on a six-green commit is ok, and nothing is alerted', () => {
+describe('ci-runner.sh relays: a green-only relay must run a commit whose own five statuses are green', () => {
+  it('a beta relay on a five-green commit is ok, and nothing is alerted', () => {
     const s = setup()
-    s.six(A)
+    s.five(A)
     s.deploy(BETA, [ok(11, A)])
     s.one()
     const r = s.run()
     expect(r.code, r.out).toBe(0)
     expect(r.out).toContain(`${BETA} runs ${A.slice(0, 7)}`)
-    expect(r.out).toContain('its own six statuses read green: ok')
+    expect(r.out).toContain('its own five statuses read green: ok')
     expect(r.out).not.toContain('::error::')
     expect(s.alerts()).toEqual([])
     expect(s.ghCalls()).not.toContain('git/ref') // no branch is read: green's tip does not matter
   })
 
-  it('a commit green reached through a re-dispatched browser pass is six-green for the relays too, with no alert', () => {
+  it('the five jobs are all a relay needs: a left-over local-ci/browser failure is no reason to alert, and a missing one of the five is', () => {
     const s = setup()
-    s.six(A, { browser: 'error' }) // the push run's browser hit a RUNNER fault
+    s.five(A)
     s.deploy(BETA, [ok(11, A)])
     s.one()
     const f = join(s.T, 'status', A)
-    const re = 'https://github.com/owner/talos-app/actions/runs/9001/attempts/1#browser-titan'
-    // the browser row is now the dispatch run's (newest first); the other five stay the push run's
-    writeFileSync(
-      f,
-      `local-ci/browser\tsuccess\tpassed on titan in 9s\tgithub-actions[bot]\t${re}\n${readFileSync(f, 'utf8')}`,
-    )
-    const wf = '.github/workflows/ci-runner.yml'
-    writeFileSync(
-      join(s.T, 'runs', '9001'),
-      `9001\t${wf}\tworkflow_dispatch\tmain\tgithub-actions[bot]\tgithub-actions[bot]\n`,
-    )
+    const rows = readFileSync(f, 'utf8')
+    const url = (rows.split('\n')[0] as string).split('\t')[4] // a link to the same push run the other five carry
+    writeFileSync(f, `local-ci/browser\tfailure\tfailed on titan\tgithub-actions[bot]\t${url}\n${rows}`)
     const r = s.run()
     expect(r.code, r.out).toBe(0)
-    expect(r.out).toContain('its own six statuses read green: ok')
+    expect(r.out).toContain('its own five statuses read green: ok')
     expect(s.alerts()).toEqual([])
-    // the same row from a dispatch a person started is not trusted: the commit reads as not six-green
-    writeFileSync(join(s.T, 'runs', '9001'), `9001\t${wf}\tworkflow_dispatch\tmain\tsome-person\tsome-person\n`)
-    expect(s.run().code).not.toBe(0)
+    // one of the five gone: partial, not ok
+    const s2 = setup()
+    s2.statuses(
+      A,
+      FIVE.filter((j) => j !== 'image').map((job) => ({ job, state: 'success' })),
+    )
+    s2.deploy(BETA, [ok(11, A)])
+    s2.one()
+    expect(s2.run().code).not.toBe(0)
   })
 
-  it('a six-green commit that is neither the tip of anything nor newest on main is ok too', () => {
+  it('a five-green commit that is neither the tip of anything nor newest on main is ok too', () => {
     const s = setup()
-    s.six(A)
+    s.five(A)
     s.statuses(B, [{ job: 'check', state: 'failure' }]) // a newer commit, red, not deployed
     s.deploy(BETA, [ok(11, A)])
     s.one()
@@ -224,7 +222,7 @@ describe('ci-runner.sh relays: a green-only relay must run a commit whose own si
 
   it('a commit whose statuses are red is an ALERT: ::error::, an alert file naming everything, exit non-zero', () => {
     const s = setup()
-    s.six(A, { mod: 'failure' })
+    s.five(A, { mod: 'failure' })
     s.deploy(BETA, [ok(11, A)])
     s.one()
     const r = s.run()
@@ -245,7 +243,7 @@ describe('ci-runner.sh relays: a green-only relay must run a commit whose own si
     ['skipped', { check: 'success', mod: 'error' }],
   ])('statuses that read %s are never ok', (_n, over) => {
     const s = setup()
-    s.six(A, over)
+    s.five(A, over)
     s.deploy(BETA, [ok(11, A)])
     s.one()
     const r = s.run()
@@ -254,7 +252,7 @@ describe('ci-runner.sh relays: a green-only relay must run a commit whose own si
     expect(s.alerts()).toHaveLength(1)
   })
 
-  it('statuses for only some of the six (partial), or none at all, are never ok', () => {
+  it('statuses for only some of the five (partial), or none at all, are never ok', () => {
     const s = setup()
     s.statuses(A, [{ job: 'check', state: 'success' }])
     s.deploy(BETA, [ok(11, A)])
@@ -267,11 +265,11 @@ describe('ci-runner.sh relays: a green-only relay must run a commit whose own si
     expect(s2.alerts()).toHaveLength(1)
   })
 
-  it('six greens not posted by the workflow bot are untrusted: not ok, and the line says they were ignored', () => {
+  it('five greens not posted by the workflow bot are untrusted: not ok, and the line says they were ignored', () => {
     const s = setup()
     s.statuses(
       A,
-      SIX.map((job) => ({ job, state: 'success', creator: 'someone-else' })),
+      FIVE.map((job) => ({ job, state: 'success', creator: 'someone-else' })),
     )
     s.deploy(BETA, [ok(11, A)])
     s.one()
@@ -283,7 +281,7 @@ describe('ci-runner.sh relays: a green-only relay must run a commit whose own si
 
   it('statuses that cannot be read are an ERROR (an alert of its own kind), never ok and never "not green"', () => {
     const s = setup()
-    s.six(A)
+    s.five(A)
     writeFileSync(join(s.T, 'status', `${A}.fail`), '')
     s.deploy(BETA, [ok(11, A)])
     s.one()
@@ -302,7 +300,7 @@ describe('ci-runner.sh relays: a green-only relay must run a commit whose own si
 
   it('a run behind a status that cannot be read is an error too', () => {
     const s = setup()
-    const id = s.six(A)
+    const id = s.five(A)
     writeFileSync(join(s.T, 'runs', `${id}.fail`), '')
     s.deploy(BETA, [ok(11, A)])
     s.one()
@@ -314,7 +312,7 @@ describe('ci-runner.sh relays: a green-only relay must run a commit whose own si
 
   it('said once per relay and commit until the next ok: a second run still fails loudly but writes no second alert', () => {
     const s = setup()
-    s.six(A, { mod: 'failure' })
+    s.five(A, { mod: 'failure' })
     s.deploy(BETA, [ok(11, A)])
     s.one()
     expect(s.run().code).not.toBe(0)
@@ -322,16 +320,16 @@ describe('ci-runner.sh relays: a green-only relay must run a commit whose own si
     expect(again.code).not.toBe(0)
     expect(again.out).toContain('::error::')
     expect(s.alerts()).toHaveLength(1)
-    s.six(A) // its statuses turn green: ok, and the memory of the alert goes
+    s.five(A) // its statuses turn green: ok, and the memory of the alert goes
     expect(s.run().code).toBe(0)
-    s.six(A, { mod: 'failure' })
+    s.five(A, { mod: 'failure' })
     expect(s.run().code).not.toBe(0)
     expect(s.alerts()).toHaveLength(2) // the same commit off green again is said again
   })
 
   it('a commit on the hand-deploy list for that environment is ok, and the line says so', () => {
     const s = setup()
-    s.six(A, { mod: 'failure' })
+    s.five(A, { mod: 'failure' })
     s.deploy(BETA, [ok(11, A)])
     s.lists(`${BETA}\tgreen\n`, `${A}\t${BETA}\t2026-11-18\tsecurity fix, before CI finished\n`)
     const r = s.run()
@@ -344,7 +342,7 @@ describe('ci-runner.sh relays: a green-only relay must run a commit whose own si
 
   it('a hand-deploy line for another environment or another commit does not excuse this one', () => {
     const s = setup()
-    s.six(B, { mod: 'failure' })
+    s.five(B, { mod: 'failure' })
     s.deploy(BETA, [ok(11, B)])
     s.lists(
       `${BETA}\tgreen\n`,
@@ -356,12 +354,12 @@ describe('ci-runner.sh relays: a green-only relay must run a commit whose own si
 
   it('a main-tracking relay on a red commit: one info line saying what its statuses read, never an alert, exit 0', () => {
     const s = setup()
-    s.six(A, { mod: 'failure' })
+    s.five(A, { mod: 'failure' })
     s.deploy(OWNER, [ok(21, A)])
     s.one(OWNER, 'main')
     const r = s.run()
     expect(r.code, r.out).toBe(0)
-    expect(r.out).toContain(`info: ${OWNER} (tracks main) runs ${A.slice(0, 7)}; its six statuses read red`)
+    expect(r.out).toContain(`info: ${OWNER} (tracks main) runs ${A.slice(0, 7)}; its five statuses read red`)
     expect(r.out).not.toContain('::error::')
     expect(s.alerts()).toEqual([])
     expect(s.tsv()[0]?.slice(1, 4)).toEqual([OWNER, A, 'red'])
@@ -370,14 +368,14 @@ describe('ci-runner.sh relays: a green-only relay must run a commit whose own si
 
   it('a newer deployment that failed or is still in progress does not count: the older successful one is judged', () => {
     const s = setup()
-    s.six(A)
+    s.five(A)
     s.deploy(BETA, [{ id: 13, sha: C, state: 'in_progress' }, { id: 12, sha: B, state: 'failure' }, ok(11, A)])
     s.one()
     const r = s.run()
     expect(r.code, r.out).toBe(0)
     expect(r.out).toContain(`runs ${A.slice(0, 7)}`)
     expect(s.tsv()[0]?.[2]).toBe(A)
-    // and the other way: the successful one that is not six-green is what is judged, whatever came after it
+    // and the other way: the successful one that is not five-green is what is judged, whatever came after it
     s.deploy(BETA, [
       { id: 13, sha: A, state: 'failure' },
       { id: 12, sha: C, state: 'success' },
@@ -389,7 +387,7 @@ describe('ci-runner.sh relays: a green-only relay must run a commit whose own si
 
   it('a deployment with no status yet, or an inactive one, is not running', () => {
     const s = setup()
-    s.six(A)
+    s.five(A)
     s.deploy(BETA, [{ id: 13, sha: B, state: '' }, { id: 12, sha: B, state: 'inactive' }, ok(11, A)])
     s.one()
     const r = s.run()
@@ -412,7 +410,7 @@ describe('ci-runner.sh relays: a green-only relay must run a commit whose own si
 
   it('a listed environment with NO deployment at all (a typo?) is an error and an alert, not a warning', () => {
     const s = setup()
-    s.six(A)
+    s.five(A)
     s.deploy(OWNER, [ok(21, A)])
     s.lists(`${OWNER}\tmain\nbeta-relay-typo / production\tgreen\n`)
     const r = s.run()
@@ -424,7 +422,7 @@ describe('ci-runner.sh relays: a green-only relay must run a commit whose own si
 
   it('an environment with deployments that is not in the list is an error and an alert (a rename, a new relay)', () => {
     const s = setup()
-    s.six(A)
+    s.five(A)
     s.deploy(BETA, [ok(11, A)])
     s.deploy('beta-relay-2 / production', [ok(31, A)])
     s.one()
@@ -442,7 +440,7 @@ describe('ci-runner.sh relays: a green-only relay must run a commit whose own si
 
   it('gh failing at all is a loud error, never ok: an alert file, said once, cleared by the next ok, said again later', () => {
     const s = setup()
-    s.six(A)
+    s.five(A)
     s.deploy(BETA, [ok(11, A)])
     s.one()
     writeFileSync(join(s.T, 'fail'), '')
@@ -465,7 +463,7 @@ describe('ci-runner.sh relays: a green-only relay must run a commit whose own si
 
   it('the deployments of one relay unreadable (a lost deployments: read) is an error and an alert for it', () => {
     const s = setup()
-    s.six(A)
+    s.five(A)
     s.deploy(BETA, [ok(11, A)])
     s.one()
     writeFileSync(join(s.T, 'fail-deployments'), '')
@@ -478,7 +476,7 @@ describe('ci-runner.sh relays: a green-only relay must run a commit whose own si
 
   it('this job\'s own run unreadable (no actions: read) is an error, so statuses are never silently "untrusted"', () => {
     const s = setup()
-    s.six(A)
+    s.five(A)
     s.deploy(BETA, [ok(11, A)])
     s.one()
     writeFileSync(join(s.T, 'runs', '77.fail'), '')
@@ -490,7 +488,7 @@ describe('ci-runner.sh relays: a green-only relay must run a commit whose own si
 
   it('the lists: a missing or empty relay list is an error and an alert, never "nothing to check"', () => {
     const s = setup()
-    s.six(A)
+    s.five(A)
     s.deploy(BETA, [ok(11, A)])
     s.lists('')
     const r = s.run()
@@ -507,7 +505,7 @@ describe('ci-runner.sh relays: a green-only relay must run a commit whose own si
 
   it('the relay list can come from a file outside the repository: ~/.config/talos-ci/relay-deploys.txt', () => {
     const s = setup()
-    s.six(A)
+    s.five(A)
     s.deploy(BETA, [ok(11, A)])
     mkdirSync(join(s.T, '.config/talos-ci'), { recursive: true })
     writeFileSync(join(s.T, '.config/talos-ci/relay-deploys.txt'), `# mine\n${BETA}\tgreen\n`)
@@ -519,7 +517,7 @@ describe('ci-runner.sh relays: a green-only relay must run a commit whose own si
 
   it('a one-line variable survives: a literal \\t and \\n are a tab and a newline (and a CR is ignored)', () => {
     const s = setup()
-    s.six(A, { mod: 'failure' })
+    s.five(A, { mod: 'failure' })
     s.deploy(BETA, [ok(11, A)])
     s.deploy(OWNER, [ok(21, A)])
     s.lists(`${BETA}\\tgreen\r\\n${OWNER}\\tmain`, `${A}\\t${OWNER}\\t2026-11-18\\treason here`)
@@ -531,7 +529,7 @@ describe('ci-runner.sh relays: a green-only relay must run a commit whose own si
 
   it('the hand-deploy list can come from a file outside the repository too; absent means empty', () => {
     const s = setup()
-    s.six(A, { mod: 'failure' })
+    s.five(A, { mod: 'failure' })
     s.deploy(BETA, [ok(11, A)])
     s.one()
     expect(s.run().code).not.toBe(0)
@@ -550,7 +548,7 @@ describe('ci-runner.sh relays: a green-only relay must run a commit whose own si
     'a malformed relay list (%s): an error, an alert and exit non-zero, before anything is read from GitHub',
     (_n, body) => {
       const s = setup()
-      s.six(A)
+      s.five(A)
       s.deploy(BETA, [ok(11, A)])
       s.lists(body)
       const r = s.run()
@@ -563,7 +561,7 @@ describe('ci-runner.sh relays: a green-only relay must run a commit whose own si
 
   it('a name that is only part of another listed name is not a duplicate (exact first field)', () => {
     const s = setup()
-    s.six(A)
+    s.five(A)
     s.deploy('beta-relay / production', [ok(11, A)])
     s.deploy('relay / production', [ok(12, A)])
     s.lists('beta-relay / production\tgreen\nrelay / production\tgreen\n')
@@ -580,7 +578,7 @@ describe('ci-runner.sh relays: a green-only relay must run a commit whose own si
     ['an empty reason', `${'a'.repeat(40)}\t${BETA}\t2026-11-18\t\n`],
   ])('a malformed hand-deploy line (%s): an error, an alert and exit non-zero', (_n, body) => {
     const s = setup()
-    s.six(A)
+    s.five(A)
     s.deploy(BETA, [ok(11, A)])
     s.lists(`${BETA}\tgreen\n`, body)
     const r = s.run()
@@ -592,8 +590,8 @@ describe('ci-runner.sh relays: a green-only relay must run a commit whose own si
 
   it('every environment gets a tsv row (UTC time, environment, commit, verdict, result); one bad relay fails the run but the rest are checked', () => {
     const s = setup()
-    s.six(A, { mod: 'failure' })
-    s.six(B)
+    s.five(A, { mod: 'failure' })
+    s.five(B)
     s.deploy(BETA, [ok(11, A)])
     s.deploy(OWNER, [ok(21, B)])
     s.lists(`${BETA}\tgreen\n${OWNER}\tmain\n`)
@@ -611,7 +609,7 @@ describe('ci-runner.sh relays: a green-only relay must run a commit whose own si
 
   it('the repository comes from GITHUB_REPOSITORY, else CI_REPO', () => {
     const s = setup()
-    s.six(A)
+    s.five(A)
     s.deploy(BETA, [ok(11, A)])
     s.one()
     s.run({ GITHUB_REPOSITORY: '', CI_REPO: 'someone/else', GITHUB_RUN_ID: '' }) // its statuses are of another repository: not asserted
@@ -620,7 +618,7 @@ describe('ci-runner.sh relays: a green-only relay must run a commit whose own si
 
   it("with no GH_TOKEN every call runs with the repository owner's token, asked for by name, never the active account", () => {
     const s = setup()
-    s.six(A)
+    s.five(A)
     s.deploy(BETA, [ok(11, A)])
     s.one()
     s.login('owner', 'tok-owner')
@@ -638,7 +636,7 @@ describe('ci-runner.sh relays: a green-only relay must run a commit whose own si
 
   it('CI_GH_USER names another account', () => {
     const s = setup()
-    s.six(A)
+    s.five(A)
     s.deploy(BETA, [ok(11, A)])
     s.one()
     s.login('ci-bot', 'tok-bot')
@@ -653,7 +651,7 @@ describe('ci-runner.sh relays: a green-only relay must run a commit whose own si
 
   it('a GH_TOKEN that is set is used as it is, and no account is asked for', () => {
     const s = setup()
-    s.six(A)
+    s.five(A)
     s.deploy(BETA, [ok(11, A)])
     s.one()
     expect(s.run().code).toBe(0)
@@ -662,7 +660,7 @@ describe('ci-runner.sh relays: a green-only relay must run a commit whose own si
 
   it("the owner's account not logged in is an error and an alert naming the account and the fix; nothing is read as the active account", () => {
     const s = setup()
-    s.six(A)
+    s.five(A)
     s.deploy(BETA, [ok(11, A)])
     s.one()
     s.login('work-account', 'tok-work')
@@ -687,7 +685,7 @@ describe('ci-runner.sh relays: a green-only relay must run a commit whose own si
       'https://github.com/someone_x/else_y.git', // _ is allowed in names
     ]) {
       const s = setup()
-      s.six(A)
+      s.five(A)
       s.deploy(BETA, [ok(11, A)])
       s.one()
       const [owner, name] = url.includes('someone_x') ? ['someone_x', 'else_y'] : ['someone', 'else']
@@ -715,7 +713,7 @@ describe('ci-runner.sh relays: a green-only relay must run a commit whose own si
 
   it('a token that comes back empty is the not-logged-in error too', () => {
     const s = setup()
-    s.six(A)
+    s.five(A)
     s.deploy(BETA, [ok(11, A)])
     s.one()
     s.login('owner', '')
@@ -727,7 +725,7 @@ describe('ci-runner.sh relays: a green-only relay must run a commit whose own si
 
   it("in Actions an empty GH_TOKEN is an error, and the runner's own login is never asked for", () => {
     const s = setup()
-    s.six(A)
+    s.five(A)
     s.deploy(BETA, [ok(11, A)])
     s.one()
     s.login('owner', 'tok-owner')
@@ -752,7 +750,7 @@ describe('ci-runner.sh relays: a green-only relay must run a commit whose own si
 
   it('the account error is kept quiet apart from the other check errors: a new cause after "no repository" is still said', () => {
     const s = setup()
-    s.six(A)
+    s.five(A)
     s.deploy(BETA, [ok(11, A)])
     s.one()
     writeFileSync(join(s.T, 'fail'), '') // gh repo view fails: "no repository"
@@ -771,7 +769,7 @@ describe('ci-runner.sh relays: a green-only relay must run a commit whose own si
     const handLines = hand.split('\n').filter((l) => l.trim() !== '' && !l.startsWith('#'))
     expect(handLines).toHaveLength(1)
     const s = setup()
-    s.six(A)
+    s.five(A)
     s.deploy(BETA, [ok(11, A)])
     s.deploy(OWNER, [ok(21, A)])
     s.lists(list, hand)
@@ -814,7 +812,7 @@ describe('where the check runs', () => {
       expect(body).toContain('vars.CI_RELAY_HAND_DEPLOYS')
       expect(body).not.toContain('ci-local.sh')
       expect(JSON.stringify(rel)).not.toContain('continue-on-error') // a failing check is a failed step, visible
-      expect(j.green?.needs).toEqual(['plan', 'ci', 'browser-titan']) // green waits for nothing of relays: it can never block the move
+      expect(j.green?.needs).toEqual(['plan', 'ci']) // green waits for nothing of relays: it can never block the move
       expect(j.close?.needs).toContain('relays')
     },
   )

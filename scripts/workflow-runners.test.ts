@@ -125,19 +125,14 @@ function runnerWhy(job: Job): string | null {
 
 const NON_PR = "github.event_name != 'pull_request'"
 const MAIN_PUSH = "github.event_name == 'push' && github.ref == 'refs/heads/main'"
-const MAIN_BROWSER_REDISPATCH =
-  "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.redispatch_of != '' && inputs.jobs == 'browser'"
 const DIRECT_PR_GUARDS = new Map([
   ['plan', NON_PR],
   ['ci', `!cancelled() && ${NON_PR}`],
   ['inbox', `always() && ${NON_PR}`],
-  [
-    'green',
-    `!cancelled() && ((${MAIN_PUSH}) || (${MAIN_BROWSER_REDISPATCH})) && needs.ci.outputs.superseded != 'true'`,
-  ],
+  ['green', `!cancelled() && ${MAIN_PUSH} && needs.ci.outputs.superseded != 'true'`],
   ['relays', `!cancelled() && ${MAIN_PUSH}`],
 ])
-const PLAN_JOBS = ['delphi', 'cyclops', 'hestia', 'titan', 'browser-e2e', 'check-titan', 'browser-titan', 'linux-titan']
+const PLAN_JOBS = ['delphi', 'cyclops', 'hestia', 'titan', 'check-titan', 'linux-titan']
 const planOutputGuard = (name: string) => `needs.plan.outputs.${name.replaceAll('-', '_')} != ''`
 const CLOSE_PR_GUARD = `!cancelled() && needs.plan.result == 'success' && (${PLAN_JOBS.map(planOutputGuard).join(' || ')})`
 const NIGHTLY_VERDICT_GUARD =
@@ -155,8 +150,8 @@ function skipsPullRequests(name: string, job: Job): boolean {
   // These conditions depend on plan, which this same guard checks for a PR skip.
   if (![job.needs].flat().includes('plan')) return false
   if (name === 'close') return condition === CLOSE_PR_GUARD
-  // linux-titan waits for browser-titan (issue 437), so its condition carries a status function: it still runs after a skipped,
-  // failed or unplanned browser-titan, never after a cancel. Plan's output stays its first term (a PR skips plan: no output).
+  // linux-titan's condition carries a status function (issue 437): it never runs after a cancel. Plan's output stays its first
+  // term (a PR skips plan: no output).
   if (name === 'linux-titan')
     return condition === `${planOutputGuard(name)} && !cancelled() && (${NON_PR} || (${SAME_REPO_PR}))`
   if (name === 'nightly-verdict') return condition === NIGHTLY_VERDICT_GUARD
@@ -310,7 +305,7 @@ describe('no job of this repository runs on a GitHub-hosted runner', () => {
 })
 
 const MOVED: Record<string, Record<string, string>> = {
-  'ci.yml': { check: 'talos-ci-linux', mod: 'talos-ci-linux', browser: 'talos-ci-linux', image: 'talos-ci-linux' },
+  'ci.yml': { check: 'talos-ci-linux', mod: 'talos-ci-linux', image: 'talos-ci-linux' },
   'mod-canary.yml': { canary: 'talos-ci-linux-b' },
   'silent-ci.yml': { sweep: 'talos-ci-linux-b' },
   'web-bundle-deploy.yml': { seen: 'talos-ci-linux-b' },
@@ -318,20 +313,17 @@ const MOVED: Record<string, Record<string, string>> = {
     resolve: 'talos-ci-linux-b',
     build: 'talos-ci-linux-b',
     publish: 'talos-ci-linux-b',
-    specs: 'talos-ci-linux',
     report: 'talos-ci-linux-b',
   },
 }
 const jobsOf = (f: string) => Object.entries(workflows[f]?.jobs ?? {})
 const allSteps = (f: string) => jobsOf(f).flatMap(([, j]) => j.steps ?? [])
-const HEAVY = /pnpm test|test:bun|test:contract|capture-schedules|test:browser|test:e2e|docker build |old-client\.sh/
+const HEAVY = /pnpm test|test:bun|test:contract|capture-schedules|docker build /
 const heldSteps = (j: Job) => (j.steps ?? []).filter((s) => HEAVY.test(s.run ?? ''))
 // what each held job holds: its heavy steps, one hold each
 const HELD: Array<[string, string, number]> = [
   ['ci.yml', 'check', 1],
-  ['ci.yml', 'browser', 1],
   ['ci.yml', 'image', 1],
-  ['web-bundle.yml', 'specs', 1],
 ]
 
 describe('the jobs moved off GitHub’s runners', () => {
@@ -365,7 +357,7 @@ describe('the jobs moved off GitHub’s runners', () => {
         expect(s.with?.clean, f).toBe(true)
         expect(s.with?.['persist-credentials'], f).toBe(false)
       }
-    expect(n).toBeGreaterThanOrEqual(8)
+    expect(n).toBeGreaterThanOrEqual(6)
   })
   it('a job that never checks out runs no script of the repository (its cleanup included)', () => {
     for (const f of Object.keys(MOVED))
@@ -393,7 +385,7 @@ describe('the jobs moved off GitHub’s runners', () => {
         n++
         expect(s.run, f).toBe('bash scripts/ci-runner.sh tools --path-only | tee -a "$GITHUB_OUTPUT"')
       }
-    expect(n).toBeGreaterThanOrEqual(7)
+    expect(n).toBeGreaterThanOrEqual(5)
   })
   it('a tools step runs under pipefail, so a failed `tools` fails the step (shell: bash for the whole workflow, or the step)', () => {
     for (const f of Object.keys(MOVED))
@@ -508,7 +500,7 @@ describe('the held suites’ TMPDIR', () => {
     )
   it('every held suite job has the same step', () => {
     const runs = stepsOf().map((s) => s?.run)
-    expect(runs.length).toBe(3)
+    expect(runs.length).toBe(1)
     for (const r of runs) expect(r).toBe(runs[0])
   })
   const run = (runnerTemp: string, home: string) => {
@@ -522,7 +514,7 @@ describe('the held suites’ TMPDIR', () => {
         GITHUB_ENV: join(env, 'env'),
         GITHUB_RUN_ID: '12345678901',
         GITHUB_RUN_ATTEMPT: '2',
-        GITHUB_JOB: 'browser',
+        GITHUB_JOB: 'check',
       },
       encoding: 'utf8',
     })
@@ -532,7 +524,7 @@ describe('the held suites’ TMPDIR', () => {
   it('a folder under /tmp named for this run, attempt and job, 0700, made empty: never under the runner temp', () => {
     const base = mkdtempSync(join(tmpdir(), 'rt-'))
     dirs.push(base)
-    const want = '/tmp/tci-12345678901-2-browser' // two jobs of one run never share it, even on one machine
+    const want = '/tmp/tci-12345678901-2-check' // two jobs of one run never share it, even on one machine
     rmSync(want, { recursive: true, force: true })
     mkdirSync(join(want, 'left-over'), { recursive: true })
     const r = run(base, '/h')
@@ -544,103 +536,40 @@ describe('the held suites’ TMPDIR', () => {
   })
 })
 
-describe("ci-runner.yml: main's browser job runs on Titan's Linux runners, never on the Mac", () => {
+// Browser tests are cut (2026-12-11): ad-hoc live runs. No workflow job runs `browser` as a context, on Titan or anywhere else.
+describe('ci-runner.yml: no browser job, and the nightly verdict reads the lanes that are left', () => {
   const wf = workflows['ci-runner.yml'] as Workflow
-  const MAC = /macOS|ARM64|m5-max|talos-ci(?!-)/
-  const labelsOf = (j: Job) => [j['runs-on']].flat().map(String)
-  const bt = wf.jobs['browser-titan'] as Job & { permissions?: Record<string, string> }
 
-  it('browser-titan targets the Titan labels and none of the M5 ones', () => {
-    expect(bt).toBeDefined()
-    expect(labelsOf(bt)).toEqual(['self-hosted', 'Linux', 'talos-ci-linux'])
-    for (const l of labelsOf(bt)) expect(l).not.toMatch(MAC)
+  it('no job is named for, hands out, or runs a browser context', () => {
+    expect(Object.keys(wf.jobs).filter((n) => /browser|e2e/.test(n))).toEqual([])
+    for (const [name, j] of Object.entries(wf.jobs)) {
+      expect(String(j.env?.CI_RUN_JOBS ?? ''), name).not.toMatch(/browser/)
+      expect(JSON.stringify(j.env ?? {}), name).not.toMatch(/CI_BROWSER|browser_titan|browser_e2e|browser_remote/)
+    }
+    expect(JSON.stringify(wf)).not.toMatch(/redispatch|browser-wait|e2e-shadow/)
   })
-  it('the only job that runs `browser` as its own context is browser-titan; no macOS job is handed it', () => {
-    const runsBrowser = Object.entries(wf.jobs)
-      .filter(([, j]) => j.env?.CI_RUN_JOBS === 'browser')
-      .map(([name]) => name)
-    expect(runsBrowser).toEqual(['browser-titan'])
-    for (const [name, j] of Object.entries(wf.jobs))
-      if (labelsOf(j).some((l) => MAC.test(l))) expect(j.env?.CI_RUN_JOBS, name).not.toBe('browser')
+  it('the ci job holds statuses and actions: write, and no more', () => {
+    const ci = wf.jobs.ci as Job & { permissions?: Record<string, string> }
+    expect(ci.permissions).toEqual({ statuses: 'write', contents: 'read', actions: 'write' })
   })
-  it('it posts local-ci/ only, under its own link, for a push or a dispatch and never a pull request', () => {
-    expect(bt.env?.CI_RUN_PREFIX).toMatch(/^\$\{\{ needs\.plan\.outputs\.browser_titan \}\}$/)
-    expect(bt.env?.CI_STATUS_URL).toMatch(/#browser-titan$/)
-    expect(bt.if).toMatch(/^needs\.plan\.outputs\.browser_titan != ''/)
-    expect(bt.permissions).toEqual({ statuses: 'write', contents: 'read', actions: 'write' })
+  it('green needs plan and ci alone: nothing else stands before the move of green', () => {
+    expect((wf.jobs.green as Job & { needs?: string[] }).needs).toEqual(['plan', 'ci'])
   })
-  it('the host switch is read from the repository variable by plan, by the Mac run (which refuses an unknown one) and by browser-titan', () => {
-    for (const name of ['plan', 'ci', 'browser-titan'])
-      expect(wf.jobs[name]?.env?.CI_BROWSER_HOST, name).toMatch(/^\$\{\{ vars\.CI_BROWSER_HOST \}\}$/)
-  })
-  it('a RUNNER fault is re-dispatched by a step that runs even when the run step failed, and never fails the commit itself', () => {
-    const step = (bt.steps ?? []).find((s) => s.run === 'bash scripts/ci-runner.sh redispatch')
-    expect(step?.if).toMatch(/^always\(\)/)
-    expect((step as { 'continue-on-error'?: boolean } | undefined)?.['continue-on-error']).toBe(true)
-  })
-  it('the ci job may cancel its own run (browser-wait, for a queued browser-titan close cannot reach because green needs it)', () => {
-    expect((wf.jobs.ci as Job & { permissions?: Record<string, string> }).permissions?.actions).toBe('write')
-  })
-  it('green needs browser-titan, so it never reads the commit before browser has ended', () => {
-    expect((wf.jobs.green as Job & { needs?: string[] }).needs).toContain('browser-titan')
-  })
-  it('the ci job waits for browser-titan in a step of its own (browser-wait), apart from the fallback that takes image', () => {
-    const steps = wf.jobs.ci?.steps ?? []
-    const wait = steps.find((s) => s.run === 'exec bash scripts/ci-runner.sh browser-wait')
-    const fb = steps.find((s) => s.run === 'exec bash scripts/ci-runner.sh fallback')
-    expect(wait?.if).toContain("needs.plan.outputs.browser_remote != ''")
-    expect(fb?.if).not.toContain('browser')
-    expect(steps.indexOf(wait as Step)).toBeGreaterThan(steps.indexOf(fb as Step))
-  })
-  it('the re-dispatch step comes after the sweep, so a killed run step closed as RUNNER is seen, and never runs for a cancel', () => {
-    const steps = bt.steps ?? []
-    const sweep = steps.findIndex((s) => (s.run ?? '').includes('ci-runner.sh sweep'))
-    const re = steps.findIndex((s) => s.run === 'bash scripts/ci-runner.sh redispatch')
-    expect(sweep).toBeGreaterThan(0)
-    expect(re).toBeGreaterThan(sweep)
-    expect(steps[re]?.if).toContain('!cancelled()')
-  })
-  it('close cancels a browser-titan that is still queued after its wait (no early exit that leaves it holding the group)', () => {
-    const close = (wf.jobs.close?.steps ?? []).map((s) => s.run ?? '').join('\n')
-    expect(close).not.toContain('is not cancelled')
-  })
-  it('browser-titan is not in close’s reach: a queued one is waited for, never cancelled with the run', () => {
-    const close = (wf.jobs.close?.steps ?? []).map((s) => s.run ?? '').join('\n')
-    expect(close).toContain('.name == "browser-titan"')
-    expect(close).toContain('$1 == "browser-titan" && $2 != "completed"')
-  })
-  it('issue 437: browser-titan takes its Titan slot first: linux-titan needs it, and still runs after a skipped or failed one but not a cancel', () => {
+  it('issue 437: linux-titan needs plan alone and still carries !cancelled(): never always(), which would run it after a cancel', () => {
     const lt = wf.jobs['linux-titan'] as Job
-    expect([lt.needs].flat()).toEqual(['plan', 'browser-titan'])
+    expect([lt.needs].flat()).toEqual(['plan'])
     expect(lt.if).toMatch(/^needs\.plan\.outputs\.linux_titan != '' && !cancelled\(\) && /)
-    expect(lt.if).not.toContain('always()') // always() would run it after a cancel
-    // browser-titan itself waits for nothing but plan (ci-runner-machines.test.ts pins that only the nightly's plan sets linux_titan)
-    expect([bt.needs].flat()).toEqual(['plan'])
+    expect(lt.if).not.toContain('always()')
   })
-  it('issue 437: browser-titan’s step limit is its lock-wait budget plus its run plus a margin, and its job limit covers the step', () => {
-    const step = (bt.steps ?? []).find((s) => s.run === 'exec bash scripts/ci-runner.sh run') as Step
-    const waitS = Number(step.env?.CI_BROWSER_LOCK_WAIT)
-    expect(waitS).toBe(2700) // the same 45 minutes as a held step's HEAVY_LOCK_TIMEOUT and CI_PART_LOCK_WAIT_MAX
-    const runS = Number(step.env?.CI_BROWSER_RUN_LIMIT)
-    expect(runS).toBe(4800) // ci-local.sh stops the tests at this: the run is bounded at 80 minutes by itself, not only by the step
-    expect(step['timeout-minutes']).toBe(waitS / 60 + runS / 60 + 5) // wait (one deadline from the step's start) + the run's limit + margin
-    expect(Number(bt['timeout-minutes'])).toBeGreaterThanOrEqual(Number(step['timeout-minutes']) + 15)
-  })
-  it('issue 437: browser-wait outlasts the whole browser job, and the ci job outlasts browser-wait', () => {
-    const wait = (wf.jobs.ci?.steps ?? []).find((s) => s.run === 'exec bash scripts/ci-runner.sh browser-wait') as Step
-    expect(Number(wait['timeout-minutes'])).toBeGreaterThanOrEqual(Number(bt['timeout-minutes']))
-    expect(Number(wf.jobs.ci?.['timeout-minutes'])).toBeGreaterThan(Number(wait['timeout-minutes']) + 90 + 60 + 60) // the run step, the fallback, the rest
-    // the plan's browser answer tells browser-wait whether the job was planned: a planned job that is absent is not "offline"
-    expect(wait.env?.CI_BROWSER_PLANNED).toBe('${{ needs.plan.outputs.browser_titan }}')
-  })
-  it('issue 437: close waits for a linux-titan that is still starting (it needs browser-titan now), and never cancels it as "queued"', () => {
+  it('issue 437: close waits for a linux-titan that is still starting, and never cancels it as "queued"', () => {
     const close = (wf.jobs.close?.steps ?? []).map((s) => s.run ?? '').join('\n')
     expect(close).toContain('$1 == "linux-titan" && $2 != "completed"')
+    expect(close).not.toContain('browser')
   })
   it('issue 437: a nightly verdict job reads the run’s lane statuses after every lane job, and only a nightly (plan’s lane outputs) reaches it', () => {
     const v = wf.jobs['nightly-verdict'] as Job & { permissions?: Record<string, string> }
     expect(v).toBeDefined()
-    expect([v.needs].flat().sort()).toEqual(['browser-titan', 'ci', 'linux-titan', 'plan'])
+    expect([v.needs].flat().sort()).toEqual(['ci', 'linux-titan', 'plan'])
     expect(
       String(v.if)
         .replace(/^\$\{\{/, '')
@@ -706,8 +635,6 @@ describe('ci-runner.yml: the nightly lanes and the quick pushes', () => {
       for (const v of ['CI_PUSH_MODE', 'CI_NIGHTLY_LANES'])
         expect(wf.jobs[name]?.env?.[v], `${name} ${v}`).toBe(`\${{ vars.${v} }}`)
     expect(lt.env?.CI_NIGHTLY_LANES).toBe('${{ vars.CI_NIGHTLY_LANES }}')
-    // R1-5: the browser lane writes its start and end lines to lanes.log too, so it gets the switch as well
-    expect(wf.jobs['browser-titan']?.env?.CI_NIGHTLY_LANES).toBe('${{ vars.CI_NIGHTLY_LANES }}')
     expect((wf.jobs.plan as Job & { outputs?: Record<string, string> }).outputs).toMatchObject({
       linux_titan: '${{ steps.plan.outputs.linux_titan }}',
       linux_titan_off: '${{ steps.plan.outputs.linux_titan_off }}',

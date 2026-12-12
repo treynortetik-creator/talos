@@ -31,7 +31,7 @@ struct TmuxHealthTests {
     func configKeys() throws -> [String: Any] {
       try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: config))) as? [String: Any])
     }
-    func check(version: String = "0.1.19", os: String = "15.7.7", timeout: Double = 5) -> TmuxHealth.Check {
+    func check(version: String = "0.1.19", os: String = "15.7.7", timeout: Double = 5 * waitScale) -> TmuxHealth.Check {
       TmuxHealth.check(tmux, bundledDir: helpers, appVersion: version, osVersion: os, cachePath: cache, timeout: timeout)
     }
   }

@@ -49,8 +49,8 @@
       "ignoreBinaries": ["xcodegen", "swift"]
     },
     "packages/protocol": {
-      "entry": ["scripts/*", "test/**/*.ts", "test-browser/**/*.ts"],
-      "project": ["src/**/*.ts", "scripts/**/*", "test/**/*.ts", "test-browser/**/*.ts"]
+      "entry": ["scripts/*", "test/**/*.ts"],
+      "project": ["src/**/*.ts", "scripts/**/*", "test/**/*.ts"]
     },
     "packages/testkit": {
       "entry": ["test/**/*.ts"],
@@ -61,13 +61,7 @@
       "project": ["src/**/*.ts", "test/**/*.ts"]
     },
     "e2e": {
-      "entry": [
-        "tests/**/*.ts",
-        "harness/drive-reporter.ts",
-        "sandbox.ts",
-        "sandbox/fake-claude.ts",
-        "sandbox/relay-main.ts"
-      ],
+      "entry": ["sandbox.ts", "sandbox/fake-claude.ts", "sandbox/relay-main.ts"],
       "project": ["**/*.ts"],
       "ignoreDependencies": ["@modelcontextprotocol/server-.*"]
     }

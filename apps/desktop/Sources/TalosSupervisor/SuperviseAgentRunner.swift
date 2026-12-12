@@ -80,9 +80,30 @@ public final class SdkHelperRestarter: @unchecked Sendable {
   private var told = Set<String>()
   private let run: SuperviseAgentRunner.Run
   private let uid: uid_t
-  public init(uid: uid_t = getuid(), via run: @escaping SuperviseAgentRunner.Run = SuperviseAgentRunner.realRun) {
+  private let started: @Sendable (Int32) -> Date?
+  public init(
+    uid: uid_t = getuid(), via run: @escaping SuperviseAgentRunner.Run = SuperviseAgentRunner.realRun,
+    started: @escaping @Sendable (Int32) -> Date? = { ProcessInspect.basic($0).map { Date(timeIntervalSince1970: $0.startTime) } }
+  ) {
     self.uid = uid
     self.run = run
+    self.started = started
+  }
+
+  /// CLI mode, launch catch-up (#1458): the helper that runs the thread sessions is kickstarted onto the code on disk, the same way the SDK's
+  /// is. A helper that is not running (never installed, or booted out) has nothing to restart: `.notNeeded`.
+  public func restartIfRunning(for commit: String) -> AutoUpdate.MainRestart {
+    guard case .running = SuperviseAgentRunner.state(uid: uid, via: run) else { return .notNeeded }
+    return restart(for: commit)
+  }
+
+  /// Whether the helper started after `since`: the proof of that restart. Not installed, or loaded with no process (it runs no old code, and
+  /// `restartIfRunning` leaves it alone): nothing to prove. A running one whose start cannot be read, or that started before: not proved.
+  public func startedAfter(_ since: Date) -> Bool {
+    switch SuperviseAgentRunner.state(uid: uid, via: run) {
+    case .notLoaded, .idle: return true
+    case .running: return SuperviseAgentRunner.helperStart(uid: uid, via: run, started: started).map { $0 > since } ?? false
+    }
   }
 
   /// The updater's every-look call on the SDK: nothing when the bridge already runs the release; else the one restart for this commit,

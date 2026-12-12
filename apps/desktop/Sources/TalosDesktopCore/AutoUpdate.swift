@@ -68,6 +68,12 @@ public enum AutoUpdate {
     "Talos updated to \(oneLine(version)). The relay updates separately."
   }
 
+  /// Automatic updates are off and this app is newer than the agent's code (#1458): said once; the update window offers Finish update.
+  public static func finishUpdateLine(_ version: String) -> String {
+    "Talos \(oneLine(version)) is installed, but your agent still runs the code of an older version. Open the Talos update window and press "
+      + "\(UpdateStatus.finishUpdateButton) to bring it up to date."
+  }
+
   /// A build for the owner's eyes: a commit's first 7 characters, or the text itself (one line, at most 24 characters).
   public static func shortBuild(_ build: String) -> String {
     let b = oneLine(build).trimmingCharacters(in: .whitespaces)

@@ -12,7 +12,7 @@ afterAll(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
 })
 
-const JOBS = ['browser', 'check', 'desktop', 'image', 'mobile', 'mod']
+const JOBS = ['check', 'desktop', 'image', 'mobile', 'mod'] // browser is cut (ad-hoc live runs): the five
 type Commit = { sha: string; states: Record<string, string> }
 const all = (state: string) => Object.fromEntries(JOBS.map((j) => [j, state]))
 
@@ -68,7 +68,7 @@ const A = 'a'.repeat(40)
 const B = 'b'.repeat(40)
 
 describe('lead-check.sh', () => {
-  it('all six green and an empty inbox: exit 0, one line, written to the state file', () => {
+  it('all five green and an empty inbox: exit 0, one line, written to the state file', () => {
     const b = box()
     b.set([{ sha: A, states: all('success') }])
     const r = b.run()
@@ -86,10 +86,24 @@ describe('lead-check.sh', () => {
     expect(b.run().code).toBe(3)
   })
 
-  it('a pending head is skipped: the verdict is the newest commit with all six final', () => {
+  it('the five jobs are the whole requirement: a failed browser row on an otherwise green head is green, and a head short of one job is not', () => {
+    const src = readFileSync(SCRIPT, 'utf8')
+    expect(/^JOBS="([^"]*)"/m.exec(src)?.[1]?.split(/\s+/)).toEqual(['check', 'desktop', 'image', 'mobile', 'mod'])
+    const b = box()
+    b.set([{ sha: A, states: { ...all('success'), browser: 'failure' } }])
+    expect(b.run().out).toContain('main=green sha=aaaaaaa')
+    const short = box()
+    short.set([
+      { sha: A, states: Object.fromEntries(JOBS.filter((j) => j !== 'mod').map((j) => [j, 'success'])) },
+      { sha: B, states: all('success') },
+    ])
+    expect(short.run().out).toContain('main=green sha=bbbbbbb') // the head missing mod is no verdict: the older full one is
+  })
+
+  it('a pending head is skipped: the verdict is the newest commit with all five final', () => {
     const b = box()
     b.set([
-      { sha: A, states: { ...all('success'), browser: 'pending' } },
+      { sha: A, states: { ...all('success'), mobile: 'pending' } },
       { sha: B, states: all('success') },
     ])
     const r = b.run()
@@ -144,7 +158,7 @@ describe('lead-check.sh', () => {
       ])
       expect(n.run().out, st).toContain('main=green sha=bbbbbbb')
     }
-    // a pass beside a pending six is not final
+    // a pass beside a pending five is not final
     const m = box()
     m.set([{ sha: A, states: { quick: 'success', check: 'pending' } }])
     expect(m.run().out).toContain('main=pending')

@@ -195,18 +195,18 @@ owner switches it on.
 - Turning the switch off stops a check or a waiting update at the next look (30 seconds), putting the checkout back if it had
   moved; a swap already started finishes.
 
-Before publishing, the release's commit needs a full CI run, now that a push may run only a quick check: `gh workflow run "CI runner" -f ref=<sha> -f run_anyway=true` (the workflow is named by its name here, as the public repository leaves its file out), then wait until it is fully green: all six `local-ci/*` statuses of that commit passed (`ci-runner.sh verdict`, or the commit's status list).
+Before publishing, the release's commit needs a full CI run, now that a push may run only a quick check: `gh workflow run "CI runner" -f ref=<sha> -f run_anyway=true` (the workflow is named by its name here, as the public repository leaves its file out), then wait until it is fully green: all five `local-ci/*` statuses of that commit passed (`ci-runner.sh verdict`, or the commit's status list).
 Run it before `release-app.sh`; `release-publish.sh` check 4 and `publish-public.sh` refuse a commit without them.
 
 Publishing (on the owner's Mac, by hand, gh signed in as the owner): `release-app.sh` (its manifest records `source_sha`, the
-private commit it was built from), then the public snapshot (`scripts/publish-public.sh`, from main's head or from `origin/green`, any commit on main with six local-ci successes; its commit carries the trailer
+private commit it was built from), then the public snapshot (`scripts/publish-public.sh`, from main's head or from `origin/green`, any commit on main with the five local-ci successes (check, mod, image, desktop, mobile; no browser job); its commit carries the trailer
 `Talos-Source: <private sha>`; it is built on the previous release's commit, the newest `mac-v*` tag by version or `--parent <tag>`, else main when there is no tag, so each release descends from the one before and the updater accepts it; it prints the commit, `git tag mac-v<version>` and `git push origin refs/tags/mac-v<version>`, and public main does not move) and its tag, then `release-sign-manifest.sh --tag <tag>` (latest.json's `git_sha` is the public
 commit, taken from the tag as git fetches it and signed only when that commit's trailer names the build's `source_sha` and its
 tree equals a fresh local export of that private commit, so a tag moved to someone else's commit is refused; signed by
 `apps/desktop/scripts/release-key.swift sign` with the Secure Enclave key file in `TALOS_RELEASE_KEY`, made once by
 `release-key.swift create --out ~/.config/talos/release-key/<kid>.se`, outside the repo and every backup), then
 `release-publish.sh <tag>` (`--dry-run` first). It refuses unless gh is the owner's account, the public tag is at latest.json's
-commit, that commit's `Talos-Source` is the build's `source_sha`, and that private commit has all six local-ci statuses green; it
+commit, that commit's `Talos-Source` is the build's `source_sha`, and that private commit has all five local-ci statuses green (check, mod, image, desktop, mobile); it
 runs the personal-data check over the generated notes and prints `release <version>: ok` or `FAILED: <why>`.
 
 ### Going back one version

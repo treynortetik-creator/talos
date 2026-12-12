@@ -59,96 +59,6 @@ guards_reading() { # guards_reading <file> [<pool>]: prints each guard of the po
     for p in $(sed -n 's#^// gate-reads:##p' "$t"); do case "$f" in $p) printf '%s\n' "$t" && break ;; esac; done
   done
 }
-web_smoke() { local t; for t in $WEB_SMOKE; do [ -e "apps/web/test/$t" ] && echo "test/$t"; done; }
-web_specs_in() { local d t; for d in "$@"; do for t in apps/web/test/"$d"/*.spec.ts; do [ -e "$t" ] && echo "${t#apps/web/}"; done; done; return 0; }
-# The change's own browser specs, which also run on WebKit (the iphone project): a changed spec, and the
-# specs of a changed feature or spec folder. Never the smoke set (shared code is not WebKit-specific; CI's browser job runs
-# every project for all of it). A WebKit-only failure (Tab skips buttons there) reached
-# main when the gate ran Chromium alone. The second count says the same in plan-check.cjs (webOwn).
-web_own_specs_for() {
-  local f="$1" x
-  case "$f" in
-    apps/web/test/*.spec.ts) [ -e "$f" ] && echo "${f#apps/web/}" ;;
-    apps/web/test/helpers/* | apps/web/test/*.test.ts | apps/web/test/*.test.tsx) ;;
-    apps/web/test/*/*)
-      x="${f#apps/web/test/}"
-      web_specs_in "${x%%/*}"
-      ;;
-    apps/web/src/*.test.ts | apps/web/src/*.test.tsx) ;;
-    apps/web/src/features/*/*)
-      x="${f#apps/web/src/features/}"
-      web_specs_in "${x%%/*}"
-      ;;
-  esac
-}
-# web_spec_itself <changed path>: the spec relative to apps/web when the path is a browser spec that is still there, else nothing.
-# The fast gate runs exactly these (gate-fast.sh); a deleted spec is nothing to run.
-web_spec_itself() {
-  case "$1" in apps/web/test/*.spec.ts) [ ! -e "$1" ] || echo "${1#apps/web/}" ;; esac
-  return 0
-}
-# web_specs_max: the most browser specs a gate plans with WebKit (over it: every touched spec on Chromium, WebKit left to CI) (WEB_SPECS_MAX, 40; a value that is not a number is the default)
-web_specs_max() {
-  local max="${WEB_SPECS_MAX:-40}"
-  case "$max" in '' | *[!0-9]*) max=40 ;; esac
-  echo "$max"
-}
-# The Playwright projects (apps/web/playwright.config.ts): the gate runs desktop, iphone and iphone-se in ONE run; a spec lands on its owner.
-# A project added to or changed in the config is changed here too: scripts/gate-web-specs.test.ts reads the config and checks.
-# web_spec_project <spec>: the ONE project a spec runs on: the twin of DESKTOP_SPECS and the permission sheet in the config
-# (scripts/gate-web-specs.test.ts expands the config's list and checks this against it for every spec).
-web_spec_project() {
-  case "$1" in
-    */cards/permission-sheet.spec.ts) echo iphone-se ;;
-    */agents/agents.spec.ts | */agents/review-a2.spec.ts | */bugreport/bug-report.spec.ts | */bugreport/capture-give-up.spec.ts | */bugreport/entry-points.spec.ts) echo desktop ;;
-    */composer/composer-row.spec.ts | */composer/no-voice-input.spec.ts | */composer/refocus.spec.ts | */composer/send-not-stop.spec.ts) echo desktop ;;
-    */look/*.spec.ts | */panes/*.spec.ts | */themes/*.spec.ts | */ui/*.spec.ts) echo desktop ;;
-    */relay/composer-sending-review.spec.ts | */relay/device-list.spec.ts | */relay/device-proof.spec.ts | */relay/enroll.spec.ts | */relay/first-run.spec.ts | */relay/frame-guards.spec.ts | */relay/native-shell.spec.ts) echo desktop ;;
-    */relay/presence-still-cursor.spec.ts | */relay/push-sw.spec.ts | */relay/pwa.spec.ts | */relay/review-share.spec.ts | */relay/share.spec.ts) echo desktop ;;
-    */review/threads-pr60.spec.ts | */session/session-dock.spec.ts) echo desktop ;;
-    */shell/escape-in-boxes.spec.ts | */shell/no-page-scroll.spec.ts | */shell/palette.spec.ts | */shell/review-scroll.spec.ts | */shell/sidebar-collapse.spec.ts | */shell/utility-menu.spec.ts) echo desktop ;;
-    */terminal/remote-shell.spec.ts | */terminal/remote-terminal.spec.ts | */terminal/remote-typing.spec.ts | */terminal/terminal-item.spec.ts | */terminal/terminal-tabs.spec.ts) echo desktop ;;
-    */threads/drag-nest.spec.ts | */threads/image-viewer.spec.ts | */threads/markdown-viewer.spec.ts | */threads/message-row.spec.ts | */threads/needs-you-chip.spec.ts | */threads/sidebar-search.spec.ts) echo desktop ;;
-    *) echo iphone ;;
-  esac
-}
-web_projects_report() { # one "web projects: <spec> -> <project>" line per planned spec (stderr of --plan; stdout stays the plan)
-  local s all=()
-  uniq_into all "${WEB[@]+"${WEB[@]}"}" "${WEBKIT[@]+"${WEBKIT[@]}"}"
-  for s in "${all[@]+"${all[@]}"}"; do
-    printf 'web projects: %s -> %s\n' "$s" "$(web_spec_project "$s")"
-  done
-}
-web_specs_for() { # prints the specs, relative to apps/web, a changed (or deleted) web file runs
-  local f="$1" x out
-  case "$f" in
-    apps/web/src/*.test.ts | apps/web/src/*.test.tsx) ;; # unit tests (Vitest), not browser specs
-    apps/web/test/helpers/*) web_smoke ;; # what every spec runs on
-    apps/web/test/*.spec.ts) [ -e "$f" ] && echo "${f#apps/web/}" ;;
-    apps/web/test/*.test.ts | apps/web/test/*.test.tsx) ;; # unit tests (Vitest), not browser specs
-    apps/web/test/*/*)
-      # a spec folder's own support file (cards/e2e.ts): that folder's specs, and the smoke set
-      x="${f#apps/web/test/}"
-      web_specs_in "${x%%/*}"
-      web_smoke
-      ;;
-    apps/web/src/features/*/*)
-      x="${f#apps/web/src/features/}"
-      x="${x%%/*}"
-      # a feature's own specs; a feature with none gets the smoke set
-      out="$(web_specs_in "$x")"
-      if [ -n "$out" ]; then echo "$out"; else web_smoke; fi
-      ;;
-    apps/web/src/Shell.tsx) web_specs_in shell; web_smoke ;;
-    apps/web/src/theme/*) web_specs_in themes; web_smoke ;;
-    apps/web/src/features/* | apps/web/src/ui/* | apps/web/src/lib/* | apps/web/src/App.tsx | apps/web/src/main.tsx | \
-      apps/web/src/sw.ts | apps/web/public/* | apps/web/index.html | apps/web/vite.config.ts | apps/web/vite.brand.ts | \
-      apps/web/playwright.config.ts | apps/web/package.json | apps/web/tsconfig.json)
-      web_smoke
-      ;;
-    apps/web/src/*) web_smoke ;; # anything else every screen may be built from (a new top-level file or folder)
-  esac
-}
 reaches_bridge_suite() { # 0 when a change to `f` runs the whole bridge suite (the rule in plan_suites, below)
   case "$1" in
     apps/bridge/test/*.test.ts) [ -e "$1" ] && return 1 ;;
@@ -159,16 +69,14 @@ reaches_bridge_suite() { # 0 when a change to `f` runs the whole bridge suite (t
   esac
   return 0
 }
-reader_pools() { # GUARDS, the guards over test files, E2E_GUARDS, the e2e specs that carry the line, and READERS_POOL, every test file (for file_readers)
-  # the e2e specs (Playwright, e2e/tests) are no *.test.ts: their own mark names the source they drive, and runs them in the e2e list
-  E2E_GUARDS="$(grep -rlE --include='*.spec.ts' '^// gate-reads:' e2e/tests 2>/dev/null)"
+reader_pools() { # GUARDS, the guards over test files, and READERS_POOL, every test file (for file_readers)
   # shellcheck disable=SC2086
   GUARDS="$(grep -rlE --include='*.test.ts' '^// gate-reads:' $VITEST_ROOTS apps/bridge/test 2>/dev/null)"
   # shellcheck disable=SC2086
   READERS_POOL="$(find $VITEST_ROOTS apps/bridge/test \( -name node_modules -prune \) -o \( -name '*.test.ts' -o -name '*.test.tsx' \) -type f -print 2>/dev/null)"
 }
 plan_suites() {
-  local f t d x base named US=$'\037' _LO_LINES=() vit=() bun=() e2e=() e2e_marked=() vproj=() web=() webkit=() folder_tests=()
+  local f t d x base named US=$'\037' _LO_LINES=() vit=() bun=() vproj=() folder_tests=()
   # the tests that list files at all, once (folder_readers runs in a subshell, so it cannot keep a cache of its own)
   # shellcheck disable=SC2086
   LISTERS="$(grep -rlE --include='*.test.ts' "$LISTS_FILES" $VITEST_ROOTS apps/bridge/test 2>/dev/null)"
@@ -179,16 +87,6 @@ plan_suites() {
     # deletion included, and the fixtures its tests read, run the whole bridge suite (a bridge change that ran a fraction
     # of the tests that exercise it, and CI was the first full run, 2026-11-12).
     reaches_bridge_suite "$f" && BUN_ALL=1
-    # the pairing path (the enroll CLI and the bridge's half, the web pages, the relay's auth): only the e2e specs drive it
-    # end to end, so they run too, for a deletion as well (a CLI change once declined every pairing and no gate saw it,
-    # 2026-11-12)
-    case "$f" in
-      apps/bridge/src/enroll*.ts | apps/bridge/src/enrollment.ts | apps/bridge/src/devices.ts | apps/bridge/src/cli-main.ts | \
-        apps/bridge/src/cli.ts | apps/bridge/src/relay-http.ts | apps/web/src/features/auth/* | apps/web/src/lib/deviceKey.ts | \
-        apps/relay/src/auth/* | packages/protocol/src/enroll.ts | packages/protocol/src/device-proof.ts)
-        [ ! -d e2e ] || e2e+=(tests/01-enroll.spec.ts tests/08-devices.spec.ts tests/12-device-proof.spec.ts)
-        ;;
-    esac
     # A deleted file in a Vitest app: `vitest related` cannot follow a file that is gone, and a test may read it by path,
     # so that app's whole project runs (the type check catches a broken import, not a test that reads the file).
     if [ ! -e "$f" ]; then
@@ -201,7 +99,7 @@ plan_suites() {
     # memory/cli.ts is named by 66 tests.
     case "$f" in
       *.test.ts | *.test.tsx | *.spec.ts | install.sh) named=1 ;;
-      *.ts | *.tsx | *.mts | *.js | *.mjs | *.json | *.sh | *.py | e2e/*) named=0 ;;
+      *.ts | *.tsx | *.mts | *.js | *.mjs | *.json | *.sh | *.py) named=0 ;;
       *) named=1 ;;
     esac
     if [ "$named" = 1 ]; then
@@ -218,17 +116,6 @@ plan_suites() {
       folder_tests+=("$t")
       FOLDER_HITS+=("$t <- $f (reads it)")
     done
-    # the e2e specs that read it the same way (a mark on the spec, e2e/tests), a deletion too: the spec runs, and no Vitest or bun file
-    lines_of "$(guards_reading "$f" "$E2E_GUARDS")"
-    for t in "${_LO_LINES[@]+"${_LO_LINES[@]}"}"; do
-      e2e+=("${t#e2e/}")
-      e2e_marked+=("${t#e2e/}")
-      FOLDER_HITS+=("$t <- $f (reads it)")
-    done
-    lines_of "$(web_specs_for "$f")"
-    web+=("${_LO_LINES[@]+"${_LO_LINES[@]}"}")
-    lines_of "$(web_own_specs_for "$f")"
-    webkit+=("${_LO_LINES[@]+"${_LO_LINES[@]}"}")
     [ -e "$f" ] || continue # deleted: its importers are found through what else changed, or by the type check
     # tests that read a folder by listing it (kit-tests, kit-pipefail, kit-source...), not by naming the file: any kind of
     # file under kit/ counts, and every .sh or .py
@@ -241,27 +128,6 @@ plan_suites() {
         FOLDER_HITS+=("$t <- $d (lists it)")
       done
       ;;
-    esac
-    # what an older page meets (room decision 4, scripts/old-client.sh): the protocol, the relay, the bridge's hello and
-    # features, and the old-client specs and their tools
-    case "$f" in
-      packages/protocol/src/* | apps/relay/src/* | apps/relay/migrations/* | apps/relay/package.json | \
-        apps/bridge/src/handshake.ts | apps/bridge/src/relay-client.ts | apps/bridge/src/bridge.ts | apps/bridge/src/frames-out.ts | \
-        e2e/tests/old-client/* | e2e/harness/* | scripts/old-client.sh | scripts/web-bundle-manifest.mjs)
-        OLD=1
-        ;;
-    esac
-    # the end-to-end specs (e2e/, Playwright): a changed spec runs itself; a change to what every spec runs on (the harness,
-    # the config, the package) runs them all
-    case "$f" in
-      e2e/tests/*.spec.ts | e2e/tests/*/*.spec.ts)
-        e2e+=("${f#e2e/}")
-        continue
-        ;;
-      e2e/*)
-        case "$f" in *.ts | *.json | *.mjs | *.js) E2E_ALL=1 ;; esac
-        continue
-        ;;
     esac
     case "$f" in
       *.ts | *.tsx | *.mts | *.js | *.mjs | *.json | *.sh | *.py) ;;
@@ -292,20 +158,7 @@ plan_suites() {
   for t in "${folder_tests[@]+"${folder_tests[@]}"}"; do case "$t" in apps/bridge/*) bun+=("$t") ;; *) vit+=("$t") ;; esac; done
   uniq_into VIT "${vit[@]+"${vit[@]}"}"
   uniq_into BUN "${bun[@]+"${bun[@]}"}"
-  uniq_into E2E "${e2e[@]+"${e2e[@]}"}"
-  uniq_into E2E_MARKED "${e2e_marked[@]+"${e2e_marked[@]}"}"
   uniq_into VPROJ "${vproj[@]+"${vproj[@]}"}"
-  uniq_into WEB "${web[@]+"${web[@]}"}"
-  uniq_into WEBKIT "${webkit[@]+"${webkit[@]}"}"
-  # a change across many screens runs EVERY spec it touches on Chromium (a batch crosses the cap; swapping them for the smoke set
-  # let a red Timeline change reach main). Only the WebKit run is left to CI's browser job, for time. The fast gate
-  # never gets here over the cap: gate-fast.sh turns itself off and the full gate plans this.
-  local max
-  max="$(web_specs_max)"
-  if [ "${#WEB[@]}" -gt "$max" ]; then
-    say "this change touches ${#WEB[@]} web browser specs: the gate runs all of them, each on the project that owns it"
-    WEBKIT=() # a change that wide is CI's to run on every other browser
-  fi
   return 0
 }
 # The installer's core tests also run with a corepack pnpm first on PATH (scripts/corepack-install-tests.sh, one more step of the
@@ -372,30 +225,11 @@ plan_records() { # the plan as NUL-separated NAME<US>value records, for the seco
   local v
   for v in "${VIT[@]+"${VIT[@]}"}"; do printf 'VIT\037%s\0' "$v"; done
   for v in "${BUN[@]+"${BUN[@]}"}"; do printf 'BUN\037%s\0' "$v"; done
-  for v in "${E2E[@]+"${E2E[@]}"}"; do printf 'E2E\037%s\0' "$v"; done
   for v in "${VPROJ[@]+"${VPROJ[@]}"}"; do printf 'VPROJ\037%s\0' "$v"; done
-  for v in "${WEB[@]+"${WEB[@]}"}"; do printf 'WEB\037%s\0' "$v"; done
-  for v in "${WEBKIT[@]+"${WEBKIT[@]}"}"; do printf 'WEBKIT\037%s\0' "$v"; done
-  printf 'BUN_ALL\037%s\0E2E_ALL\037%s\0OLD\037%s\0FAST\037%s\0COREPACK\037%s\0' "$BUN_ALL" "$E2E_ALL" "$OLD" "$FAST" "$COREPACK"
-}
-# refuse_regex_specs: Playwright takes the spec names on its command line as regular expressions (the web app's and e2e's), so a name with one of these
-# characters would match nothing (or another file) while the other specs on the same command run: the spec would never run, and
-# the gate would still say passed. No such spec exists; a new one is refused by name, not escaped (the gate and CI read the same
-# names, and a plain name is one anyone can run by hand). One point both counts and both gates (fast, planned) pass through: the
-# plan they made, checked here before the second count.
-refuse_regex_specs() {
-  local s
-  for s in "${WEB[@]+"${WEB[@]}"}" "${WEBKIT[@]+"${WEBKIT[@]}"}" "${E2E[@]+"${E2E[@]}"}"; do
-    case "$s" in
-      *'+'* | *'*'* | *'?'* | *'('* | *')'* | *'['* | *']'* | *'{'* | *'}'* | *'^'* | *'$'* | *'|'* | *'\'*)
-        refuse "the Playwright spec $s has a regular-expression character in its path (one of + * ? ( ) [ ] { } ^ \$ | and backslash): Playwright reads spec names on its command line as patterns, so it would run nothing for this file; rename it"
-        ;;
-    esac
-  done
+  printf 'BUN_ALL\037%s\0FAST\037%s\0COREPACK\037%s\0' "$BUN_ALL" "$FAST" "$COREPACK"
 }
 plan_check() {
   local out
-  refuse_regex_specs
   command -v node >/dev/null 2>&1 || refuse "no node on PATH: the plan cannot be checked, so nothing runs"
   out="$(plan_records | node -e "$FAST_CHECK_JS$PLAN_CHECK_JS" -- "$BASE" "$ASK_FAST")"
   [ "$out" = "plan-check: ok" ] ||

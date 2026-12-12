@@ -1,7 +1,7 @@
 // check on Titan (docs/CI-MACHINES.md, "check on Titan"): with CI_CHECK_PART (CI_TITAN_CHECK=on) Lemnos's check job runs the
 // macOS-only tests here and folds Titan's ci-part/check in, taking the whole check back (today's run, exactly) when the
 // part is silent, refuses, says "not tested", or has no answer CI_CHECK_WAIT seconds after this run's other jobs end; and
-// browser waits for the subset only, not for a local check. The harness of ci-local-browser-e2e.test.ts.
+// the Swift jobs wait for the subset only, not for a local check.
 // The macOS-only list is checked against every test file check runs (vitest.config.ts's projects, the contract suite, the
 // bridge's bun files), so the gate runs this file when one changes (scripts/gate.sh, guards_reading):
 // gate-reads: packages/*/test/*.test.ts apps/relay/test/*.test.ts apps/mobile/test/*.test.ts apps/web/test/*.test.ts
@@ -521,14 +521,13 @@ describe('check with CI_CHECK_PART: the macOS subset here, Titan folded in, toda
   })
 
   it('the wait counts from when the other jobs end: a part that answers while they still run is folded', async () => {
-    const r = repo()
+    const r = repo([], 'job_desktop() { sleep 4; }')
     r.set('rows', [])
     r.set('jobs', ['check-titan\tin_progress'])
-    // browser runs about 4 s (its protocol suite is a fake that sleeps); the wait is 1 s; the part's green lands at 2.5 s
-    const run = r.start(['--ref', 'HEAD', '--jobs', 'check,browser'], {
+    // desktop (a stub) runs about 4 s; the wait is 1 s; the part's green lands at 2.5 s
+    const run = r.start(['--ref', 'HEAD', '--jobs', 'check,desktop'], {
       ...on,
       CI_CHECK_WAIT: '1',
-      SLOW_ON: 'pnpm test:browser ',
     })
     await new Promise((ok) => setTimeout(ok, 2500))
     r.set('rows', [partPass])
@@ -684,12 +683,12 @@ describe('check with CI_CHECK_PART: the macOS subset here, Titan folded in, toda
     }
   })
 
-  it('on: browser no longer waits for a local check; it is answered while check still waits for the part', async () => {
-    const r = repo()
+  it('on: desktop does not wait for a local check; it is answered while check still waits for the part', async () => {
+    const r = repo([], 'job_desktop() { :; }')
     r.set('rows', [])
     r.set('jobs', ['check-titan\tin_progress'])
-    const run = r.start(['--ref', 'HEAD', '--jobs', 'check,browser'], { ...on, CI_CHECK_WAIT: '6' })
-    await vi.waitUntil(() => r.posts('local-ci/browser').length > 0, { timeout: 30_000, interval: 50 })
+    const run = r.start(['--ref', 'HEAD', '--jobs', 'check,desktop'], { ...on, CI_CHECK_WAIT: '6' })
+    await vi.waitUntil(() => r.posts('local-ci/desktop').length > 0, { timeout: scaled(30_000), interval: 50 })
     expect(r.posts('local-ci/check')).toEqual([])
     r.set('rows', [partPass])
     expect(await run.done, run.out()).toBe(0)
@@ -720,38 +719,35 @@ exit 0
     return existsSync(runs) && readdirSync(runs).some((n) => existsSync(join(runs, n, 'results', 'quiet-done')))
   }
 
-  it('on: the Swift jobs and browser start only after the subset has ended, as they wait for the quiet group', async () => {
+  it('on: the Swift jobs start only after the subset has ended, as they wait for the quiet group', async () => {
     const r = repo([], DESKTOP)
     holdSubset(r)
     r.set('rows', [partPass])
     r.set('jobs', ['check-titan\tcompleted'])
-    const run = r.start(['--ref', 'HEAD', '--jobs', 'check,desktop,browser'], on)
+    const run = r.start(['--ref', 'HEAD', '--jobs', 'check,desktop'], on)
     await vi.waitUntil(() => r.calls().includes('subset started'), { timeout: scaled(30_000), interval: 50 })
-    // the subset is running: quiet-done (what desktop, mobile and browser wait for) is not there yet, so none of them has begun
+    // the subset is running: quiet-done (what desktop and mobile wait for) is not there yet, so none of them has begun
     expect(quietDone(r)).toBe(false)
-    // and a negative window: browser's setup is well under this, so a browser that did not wait would have begun
+    // and a negative window: a Swift job that did not wait would have begun by now
     await new Promise((ok) => setTimeout(ok, scaled(2000))) // timing-ok: nothing may happen while the subset runs
     expect(r.calls()).not.toContain('desktop started')
-    expect(r.calls().filter((l) => l.startsWith('pnpm test:browser'))).toEqual([])
     writeFileSync(join(r.home, 'go'), '')
     expect(await run.done, run.out()).toBe(0)
     const calls = r.calls()
     const ended = calls.indexOf('subset ended')
     expect(calls.indexOf('desktop started')).toBeGreaterThan(ended)
-    expect(calls.findIndex((l) => l.startsWith('pnpm test:browser'))).toBeGreaterThan(ended)
     expect(quietDone(r)).toBe(false) // a finished run leaves nothing behind
   })
 
-  it('on: a red subset lets the Swift jobs and browser go as well, and check is red', async () => {
+  it('on: a red subset lets the Swift jobs go as well, and check is red', async () => {
     const r = repo([], DESKTOP)
     r.set('rows', [partPass])
     r.set('jobs', ['check-titan\tcompleted'])
-    const run = r.start(['--ref', 'HEAD', '--jobs', 'check,desktop,browser'], {
+    const run = r.start(['--ref', 'HEAD', '--jobs', 'check,desktop'], {
       ...on,
       FAIL_ON: '--only test/keychain.test.ts',
     })
     expect(await run.done).toBe(1)
-    expect(r.calls().some((l) => l.startsWith('pnpm test:browser'))).toBe(true)
     expect(r.calls()).toContain('desktop started')
     expect(r.posts('local-ci/check')).toEqual([expect.stringMatching(/state=failure /)])
   })

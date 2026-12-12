@@ -30,8 +30,8 @@ diff against every class below.
 
 - **Rule:** accept what real, older and newer peers send; parse strictly only what you must, and let one unknown value degrade one item, never the whole frame.
 - **Test:** run real captured output, an old frame and an unknown value through the real parser.
-- **Enforced by:** partly, gate check: the old-client step (`scripts/old-client.sh`, specs in `e2e/tests/old-client`), in the
-  full gate only, not in `--fast` or `--checks-only`. Strict parsing and unknown values: reviewer only.
+- **Enforced by:** reviewer only. The old-client step and its specs went with the browser tests (2026-12-11); an older page is
+  tried by hand against the saved web bundle (`docs/OLD-CLIENT.md`).
 
 ### 3. Wrong identity
 
@@ -61,12 +61,9 @@ diff against every class below.
 
 - **Rule:** any screen change works at phone width. A new screen also works by keyboard, in both themes, and when loading,
   empty or failed.
-- **Test:** check phone width in a browser. For a new screen, Playwright those states, including where focus lands. Unit
-  tests alone do not pass this class.
-- **Enforced by:** partly, gate check: the changed Playwright specs run on the desktop and iphone projects (a spec runs on the one that owns it)
-  (`apps/web/playwright.config.ts`). Whether a new screen has such a spec: reviewer only.
-  Where Playwright or its browser is not installed the gate skips browser and e2e specs with one warning line (browser tests are not
-  required), so there this class rests on the reviewer and a live run.
+- **Test:** check phone width in a browser. For a new screen, break it live in a browser at those states, including where focus
+  lands (an ad-hoc run: no browser spec is kept in CI since 2026-12-11). Unit tests alone do not pass this class.
+- **Enforced by:** reviewer only: no gate or CI step runs a browser.
 
 ### 7. One path skips the guard
 

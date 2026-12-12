@@ -104,16 +104,16 @@ function world(
   }
   return { root, src, bare, work: join(root, 'work') }
 }
-const SIX = ['check', 'mod', 'browser', 'image', 'desktop', 'mobile']
+const FIVE = ['check', 'mod', 'image', 'desktop', 'mobile'] // browser is cut: ad-hoc live runs
 const passed = (job: string) =>
   job === 'check' ? 'passed on delphi' : `skipped: no ${job} inputs changed since abc1234`
-const six = (over: Record<string, [string, string]> = {}): Array<[string, string, string]> =>
-  SIX.map((j) => [`local-ci/${j}`, ...(over[j] ?? ['success', passed(j)])] as [string, string, string])
-// Every HEAD needs six green, the tip too: unless a test brings its own gh, a stub answers six successes for any commit
+const five = (over: Record<string, [string, string]> = {}): Array<[string, string, string]> =>
+  FIVE.map((j) => [`local-ci/${j}`, ...(over[j] ?? ['success', passed(j)])] as [string, string, string])
+// Every HEAD needs five green, the tip too: unless a test brings its own gh, a stub answers five successes for any commit
 const defaultGh = (w: { root: string }) => {
   const bin = join(w.root, 'gh-default')
   mkdirSync(bin, { recursive: true })
-  const rows = six()
+  const rows = five()
     .map((r) => r.join('\\t'))
     .join('\\n')
   writeFileSync(join(bin, 'gh'), `#!/bin/sh\nprintf '${rows}\\n'\n`)
@@ -256,7 +256,7 @@ describe('publish-public.sh', () => {
     expect(existsSync(w.work)).toBe(false)
   })
 
-  describe('HEAD at an older six-green commit of main (origin/green or a release cut; a snapshot needs no landing freeze)', () => {
+  describe('HEAD at an older five-green commit of main (origin/green or a release cut; a snapshot needs no landing freeze)', () => {
     // main moves on one commit past HEAD (c1); returns c1, c2 and a fake gh that answers statuses[sha] and logs every call
     function moved(
       statuses: Record<string, Array<[string, string, string]>>,
@@ -296,12 +296,12 @@ describe('publish-public.sh', () => {
     const setGreen = (w: ReturnType<typeof world>, sha: string) =>
       git(w.root, '--git-dir', join(w.root, 'src.git'), 'update-ref', 'refs/heads/green', sha)
 
-    it('HEAD == green, on main, six successes (newest first; an older failure is ignored): accepted', () => {
+    it('HEAD == green, on main, five successes (newest first; an older failure is ignored): accepted', () => {
       const m = moved({})
       writeFileSync(
         join(m.w.root, `status-${m.c1}`),
         // newest first: the older failed check run comes after the success and does not count
-        `${[...six(), ['local-ci/check', 'failure', 'failed on delphi']].map((r) => r.join('\t')).join('\n')}\n`,
+        `${[...five(), ['local-ci/check', 'failure', 'failed on delphi']].map((r) => r.join('\t')).join('\n')}\n`,
       )
       setGreen(m.w, m.c1)
       const r = publish(m.w, { extraEnv: m.extraEnv })
@@ -309,11 +309,11 @@ describe('publish-public.sh', () => {
       expect(r.stdout).toContain(`Talos-Source: ${m.c1}`)
     })
 
-    it('an ancestor of main with six successes is accepted when green is elsewhere (a release cut while main moved on)', () => {
+    it('an ancestor of main with five successes is accepted when green is elsewhere (a release cut while main moved on)', () => {
       const m = moved({})
       writeFileSync(
         join(m.w.root, `status-${m.c1}`),
-        `${six()
+        `${five()
           .map((r) => r.join('\t'))
           .join('\n')}\n`,
       )
@@ -323,11 +323,11 @@ describe('publish-public.sh', () => {
       expect(r.stdout).toContain(`Talos-Source: ${m.c1}`)
     })
 
-    it('an ancestor of main with six successes is accepted with no green branch at all', () => {
+    it('an ancestor of main with five successes is accepted with no green branch at all', () => {
       const m = moved({})
       writeFileSync(
         join(m.w.root, `status-${m.c1}`),
-        `${six()
+        `${five()
           .map((r) => r.join('\t'))
           .join('\n')}\n`,
       )
@@ -335,37 +335,53 @@ describe('publish-public.sh', () => {
       expect(r.status, `${r.stdout}${r.stderr}`).toBe(0)
     })
 
-    it('a long status list (older statuses after the six) is read whole: no SIGPIPE exit 141 (Q-PPS)', () => {
+    it('a long status list (older statuses after the five) is read whole: no SIGPIPE exit 141 (Q-PPS)', () => {
       // GitHub lists the newest statuses first, then every older one. Past a pipe buffer of rows, a reader that stops at
       // the first match once left the writer to die of SIGPIPE, and pipefail plus set -e made the whole script exit 141.
       const m = moved({})
       const older = Array.from({ length: 4000 }, (_, i) => `report-ci/old-${i}\tsuccess\tpassed on runner ${i}`)
-      writeFileSync(join(m.w.root, `status-${m.c1}`), `${[...six().map((r) => r.join('\t')), ...older].join('\n')}\n`)
+      writeFileSync(join(m.w.root, `status-${m.c1}`), `${[...five().map((r) => r.join('\t')), ...older].join('\n')}\n`)
       const r = publish(m.w, { extraEnv: m.extraEnv })
       expect(r.status, `${r.stdout}${r.stderr}`).toBe(0)
     })
 
-    it('an ancestor of main with no statuses is refused as not six-green', () => {
+    it('an ancestor of main with no statuses is refused as not five-green', () => {
       const m = moved({})
       const r = publish(m.w, { extraEnv: m.extraEnv })
       expect(r.status).toBe(2)
-      expect(r.stderr).toContain('not six-green')
+      expect(r.stderr).toContain('not five-green')
       expect(existsSync(m.w.work)).toBe(false)
+    })
+
+    // Browser tests are cut (2026-12-11). These fail if browser returns to the required set, or the set drops below five.
+    it('the required set is exactly check, mod, image, desktop and mobile: a failed or missing browser row changes nothing', () => {
+      const src = readFileSync(join(here, 'publish-public.sh'), 'utf8')
+      expect(/for job in ([a-z ]+); do/.exec(src)?.[1]).toBe('check mod image desktop mobile')
+      for (const rows of [
+        [...five(), ['local-ci/browser', 'failure', 'failed on titan'] as [string, string, string]],
+        five(),
+      ]) {
+        const m = moved({})
+        writeFileSync(join(m.w.root, `status-${m.c1}`), `${rows.map((r) => r.join('\t')).join('\n')}\n`)
+        setGreen(m.w, m.c1)
+        const r = publish(m.w, { extraEnv: m.extraEnv })
+        expect(r.stderr).not.toContain('five-green')
+      }
     })
 
     it('green with a missing, failed, pending or skipped-check status is refused, naming the job', () => {
       const cases: Array<[string, Array<[string, string, string]>, string]> = [
-        ['missing', six().filter((r) => r[0] !== 'local-ci/mobile'), 'no local-ci/mobile status'],
-        ['failed', six({ image: ['failure', 'failed on delphi'] }), 'local-ci/image is failure'],
-        ['pending', six({ mod: ['pending', 'running'] }), 'local-ci/mod is pending'],
+        ['missing', five().filter((r) => r[0] !== 'local-ci/mobile'), 'no local-ci/mobile status'],
+        ['failed', five({ image: ['failure', 'failed on delphi'] }), 'local-ci/image is failure'],
+        ['pending', five({ mod: ['pending', 'running'] }), 'local-ci/mod is pending'],
         [
           'a check that was skipped',
-          six({
+          five({
             check: ['success', 'skipped: no check inputs changed since abc1234'],
           }),
           'local-ci/check was skipped',
         ],
-        ['an odd description', six({ browser: ['success', 'looks fine to me'] }), 'local-ci/browser says'],
+        ['an odd description', five({ desktop: ['success', 'looks fine to me'] }), 'local-ci/desktop says'],
       ]
       for (const [name, rows, why] of cases) {
         const m = moved({})
@@ -373,7 +389,7 @@ describe('publish-public.sh', () => {
         setGreen(m.w, m.c1)
         const r = publish(m.w, { extraEnv: m.extraEnv })
         expect(r.status, name).toBe(2)
-        expect(r.stderr, name).toContain('not six-green')
+        expect(r.stderr, name).toContain('not five-green')
         expect(r.stderr, name).toContain(why)
         expect(existsSync(m.w.work), name).toBe(false)
       }
@@ -388,7 +404,7 @@ describe('publish-public.sh', () => {
       expect(r.stderr).toContain('could not read the CI statuses')
     })
 
-    it('a commit that is not on main is refused even when green is there and all six look green', () => {
+    it('a commit that is not on main is refused even when green is there and all five look green', () => {
       const w = world()
       const main = git(w.src, 'rev-parse', 'HEAD')
       git(w.src, 'checkout', '-q', '-b', 'side')
@@ -402,7 +418,7 @@ describe('publish-public.sh', () => {
       mkdirSync(bin)
       writeFileSync(
         join(bin, 'gh'),
-        `#!/bin/sh\necho "$*" >> "${w.root}/gh-calls"\nprintf '${six()
+        `#!/bin/sh\necho "$*" >> "${w.root}/gh-calls"\nprintf '${five()
           .map((r) => r.join('\\t'))
           .join('\\n')}\\n'\n`,
       )
@@ -443,11 +459,11 @@ describe('publish-public.sh', () => {
       git(pub, 'push', '-q', 'origin', 'HEAD:main')
     }
 
-    it("a six-green HEAD older than the public head's Talos-Source is refused: the public code never goes backwards", () => {
+    it("a five-green HEAD older than the public head's Talos-Source is refused: the public code never goes backwards", () => {
       const m = moved({})
       writeFileSync(
         join(m.w.root, `status-${m.c1}`),
-        `${six()
+        `${five()
           .map((r) => r.join('\t'))
           .join('\n')}\n`,
       )
@@ -461,11 +477,11 @@ describe('publish-public.sh', () => {
     it("a HEAD newer than the public head's Talos-Source, or one naming a commit this repository lacks, is published", () => {
       for (const prev of ['older', 'unknown']) {
         const m = moved({})
-        // c2 is main's tip, and the tip needs six green too (#1321)
+        // c2 is main's tip, and the tip needs five green too (#1321)
         for (const c of [m.c1, m.c2]) {
           writeFileSync(
             join(m.w.root, `status-${c}`),
-            `${six()
+            `${five()
               .map((r) => r.join('\t'))
               .join('\n')}\n`,
           )
@@ -479,7 +495,7 @@ describe('publish-public.sh', () => {
       }
     })
 
-    it("an older six-green commit is exported with main's newest EXCLUDE list: a path excluded later never ships (R1-1)", () => {
+    it("an older five-green commit is exported with main's newest EXCLUDE list: a path excluded later never ships (R1-1)", () => {
       const m = moved({}, { 'docs/later-private.md': 'a doc that became private after this commit\n' }, (src) => {
         const f = join(src, 'scripts', 'export-public.sh')
         writeFileSync(
@@ -489,7 +505,7 @@ describe('publish-public.sh', () => {
       })
       writeFileSync(
         join(m.w.root, `status-${m.c1}`),
-        `${six()
+        `${five()
           .map((r) => r.join('\t'))
           .join('\n')}\n`,
       )
@@ -504,7 +520,7 @@ describe('publish-public.sh', () => {
       expect(out).toContain(`Talos-Source: ${m.c1}`)
     })
 
-    it("an older six-green commit is checked against main's newest denylist: a later rule that matches its tree refuses it (R1-1)", () => {
+    it("an older five-green commit is checked against main's newest denylist: a later rule that matches its tree refuses it (R1-1)", () => {
       const word = ['hush', 'puppy', 'token'].join('')
       const m = moved({}, { 'apps/web/old.ts': `export const v = '${word}'\n` }, (src) => {
         const f = join(src, 'scripts', 'denylist.generic.txt')
@@ -512,7 +528,7 @@ describe('publish-public.sh', () => {
       })
       writeFileSync(
         join(m.w.root, `status-${m.c1}`),
-        `${six()
+        `${five()
           .map((r) => r.join('\t'))
           .join('\n')}\n`,
       )
@@ -528,7 +544,7 @@ describe('publish-public.sh', () => {
       const m = moved({}, { 'docs/note.md': `built for ${SECRET}\n` })
       writeFileSync(
         join(m.w.root, `status-${m.c1}`),
-        `${six()
+        `${five()
           .map((r) => r.join('\t'))
           .join('\n')}\n`,
       )
@@ -552,7 +568,7 @@ describe('publish-public.sh', () => {
           })
           writeFileSync(
             join(m.w.root, `status-${m.c1}`),
-            `${six()
+            `${five()
               .map((r) => r.join('\t'))
               .join('\n')}\n`,
           )
@@ -570,7 +586,7 @@ describe('publish-public.sh', () => {
       const m = moved({}, { 'docs/pushed-later.md': 'excluded by a commit this clone has not fetched\n' })
       writeFileSync(
         join(m.w.root, `status-${m.c1}`),
-        `${six()
+        `${five()
           .map((r) => r.join('\t'))
           .join('\n')}\n`,
       )
@@ -607,14 +623,14 @@ describe('publish-public.sh', () => {
       expect(existsSync(w.work)).toBe(false)
     })
 
-    it('the tip with six successes passes, and its statuses are read like any other commit', () => {
+    it('the tip with five successes passes, and its statuses are read like any other commit', () => {
       const w = world()
       const tip = git(w.src, 'rev-parse', 'HEAD')
       const bin = join(w.root, 'bin')
       mkdirSync(bin)
       writeFileSync(
         join(bin, 'gh'),
-        `#!/bin/sh\necho "$*" >> "${w.root}/gh-calls"\nprintf '${six()
+        `#!/bin/sh\necho "$*" >> "${w.root}/gh-calls"\nprintf '${five()
           .map((r) => r.join('\\t'))
           .join('\\n')}\\n'\n`,
       )
@@ -627,8 +643,8 @@ describe('publish-public.sh', () => {
     it('the tip with no statuses, a missing one or a pending one is refused, and nothing is cloned', () => {
       const cases: Array<[string, Array<[string, string, string]>, string]> = [
         ['none at all', [], 'no local-ci/check status'],
-        ['missing', six().filter((r) => r[0] !== 'local-ci/mobile'), 'no local-ci/mobile status'],
-        ['pending', six({ mod: ['pending', 'running'] }), 'local-ci/mod is pending'],
+        ['missing', five().filter((r) => r[0] !== 'local-ci/mobile'), 'no local-ci/mobile status'],
+        ['pending', five({ mod: ['pending', 'running'] }), 'local-ci/mod is pending'],
       ]
       for (const [name, rows, why] of cases) {
         const w = world()
@@ -639,7 +655,7 @@ describe('publish-public.sh', () => {
         chmodSync(join(bin, 'gh'), 0o755)
         const r = publish(w, { extraEnv: { PATH: `${bin}:${process.env.PATH}`, PUBLISH_CI_REPO: 'owner/repo' } })
         expect(r.status, name).toBe(2)
-        expect(r.stderr, name).toContain('not six-green')
+        expect(r.stderr, name).toContain('not five-green')
         expect(r.stderr, name).toContain(why)
         expect(existsSync(w.work), name).toBe(false)
       }

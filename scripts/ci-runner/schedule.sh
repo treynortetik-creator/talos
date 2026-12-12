@@ -281,7 +281,7 @@ ci_nightly_unreported() {
       fi
       if [ "$kind" = hostile ]; then prefix=hostile-ci/; else prefix=nightly-ci/; fi
       # Lemnos's own final statuses of this run only: its link ends .../actions/runs/<id>[/attempts/N][#lemnos]. Another machine's part
-      # (#titan, #check-titan, #browser-e2e, #hestia) posts under the same prefix even when Lemnos skipped the run.
+      # (#titan, #check-titan, #hestia) posts under the same prefix even when Lemnos skipped the run.
       n="$(printf '%s\n' "$rows" | awk -F'\t' -v p="$prefix" -v r="/actions/runs/$id" '
         index($1, p) == 1 && $2 != "pending" { i = index($3, r); if (!i) next; c = substr($3, i + length(r), 1)
           if (c != "" && c != "/" && c != "#") next
@@ -306,7 +306,7 @@ ci_nightly_unreported() {
       fi
       if [ "$kind" = nightly ] && [ "$lanes" = 1 ]; then
         IFS=$'\t' read -r _ state ctx <<< "$run"
-        nt="$(printf '%s\n' "$rows" | awk -F'\t' -v p="$prefix" -v r="/actions/runs/$id" -v done="$([ "$state" = completed ] || [ "$now" -ge $((dl + ${CI_NIGHTLY_GRACE_S:-10800})) ] && echo 1)" -v want="check mobile desktop browser report-check report-linux" '
+        nt="$(printf '%s\n' "$rows" | awk -F'\t' -v p="$prefix" -v r="/actions/runs/$id" -v done="$([ "$state" = completed ] || [ "$now" -ge $((dl + ${CI_NIGHTLY_GRACE_S:-10800})) ] && echo 1)" -v want="check mobile desktop report-check report-linux" '
           function mine(u,  i, c) { i = index(u, r); if (!i) return 0; c = substr(u, i + length(r), 1); return c == "" || c == "/" || c == "#" }
           index($1, p) == 1 && mine($3) && !($1 in st) { st[$1] = $2; ds[$1] = $4; ord[++k] = $1 }
           END { for (i = 1; i <= k; i++) { c = ord[i]; if (st[c] == "error" && index(ds[c], "not tested:") == 1) print c " (" ds[c] ")" }

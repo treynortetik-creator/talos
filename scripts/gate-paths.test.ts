@@ -128,8 +128,6 @@ describe('gate.sh: the plan and its second count take every name, whatever core.
       '\tscripts/tab.test.ts', // names x<TAB>y.sh
       '\tscripts/v1.0/l.test.ts', // lists scripts/v1.0 (and scripts/v1x0.test.ts is not here)
       'bun-all', // apps/bridge/src/é.ts
-      'web-specs',
-      '\ttest/threads/threads.spec.ts', // apps/web/src/lib/naïve.ts and the tab one: the smoke set
     ])
     expect(p.stderr).toContain('scripts/my dir/l.test.ts <- scripts/my dir (lists it)')
   })
@@ -263,7 +261,7 @@ describe('gate-push.sh: the race decisions and the landing check read every name
   )
 
   it.each(QUOTE)(
-    'core.quotePath=%s: an e2e-only change with a tab name is e2e-only; words with a tab name are words',
+    'core.quotePath=%s: a change under e2e/ with a tab name is code, so the full gate (no e2e-only shortcut any more); words with a tab name are words',
     (quote) => {
       const r = pushSetup(quote)
       r.change(r.clone, { 'e2e/playwright.config.ts': 'export default {}\n' })
@@ -271,7 +269,7 @@ describe('gate-push.sh: the race decisions and the landing check read every name
       r.ok(r.other, 'pull', '-q')
       const { old, now } = r.raced({ 'e2e/harness/a\tb.ts': 'y\n' }, { 'apps/windows/é\tx.ps1': 'x\n' })
       const p = r.print('GATE_PUSH_PRINT_RACE', old, now)
-      expect(p.stdout.trim()).toBe('cheap')
+      expect(p.stdout.trim()).toMatch(/^full/) // the browser lane's e2e-only cheap path is gone: this runs the touched set again
       const w = pushSetup(quote)
       w.ok(w.other, 'pull', '-q')
       const m = w.raced({ 'docs/mine é.md': 'y\n' }, { 'docs/their\tnews.md': 'x\n' })
@@ -480,7 +478,7 @@ const hookPush = (r: ReturnType<typeof pushSetup>, files: Record<string, string>
 // the documented way to land a change to the push path (docs/CI-MACHINES.md, "A change to the push path from a slow machine")
 const ROUTE =
   'Push a plain branch instead; the landing machine reads the scripts/ diff itself and lands it by cherry-pick (that read is the trust step).'
-const SOURCED = ['scripts/talos-machine.sh', 'scripts/heavy-lock.sh', 'scripts/old-client.sh']
+const SOURCED = ['scripts/talos-machine.sh', 'scripts/heavy-lock.sh']
 const LOOKALIKES = [
   `apps/new/pac${KELVIN}age.json`,
   `apps/new/package.j${LONG_S}on`,
@@ -491,7 +489,7 @@ const LOOKALIKES = [
 ]
 
 describe('a handoff that changes a gate input (scripts/gate-inputs.txt, folded) is refused', () => {
-  it('landing: the scripts gate.sh sources and runs (talos-machine.sh, heavy-lock.sh, old-client.sh)', () => {
+  it('landing: the scripts gate.sh sources and runs (talos-machine.sh, heavy-lock.sh)', () => {
     for (const f of SOURCED) {
       const r = pushSetup(true)
       handoffOf(r, { [f]: 'echo handed\n' })

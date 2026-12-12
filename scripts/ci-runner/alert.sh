@@ -115,7 +115,7 @@ ci_alert() {
     prev=green first="" first_at="" green="$sha" failing="" known=1
   elif [ "$cls" = quick ] && [ "$prev" = red ]; then
     # a later commit's quick check passes (CI_PUSH_MODE=quick): the red streak is over, but green stays where the last full run left it
-    out="main's quick check passes again at $short (red since ${first:0:7}, for $(ci_alert_age $((now - ${first_at:-$now})))); the six wait for a release's full run; run: $url"
+    out="main's quick check passes again at $short (red since ${first:0:7}, for $(ci_alert_age $((now - ${first_at:-$now})))); the five wait for a release's full run; run: $url"
     prev=green first="" first_at="" failing="" known=1
   elif [ "$cls" = green ]; then
     prev=green green="$sha" failing="" known=1
@@ -132,7 +132,7 @@ ci_alert() {
   fi
   return 0
 }
-# ci_alert_nightly <repo> <sha> <status rows> <cache>: the nightly's nightly-ci/<job> read as the six (ci_classify), its
+# ci_alert_nightly <repo> <sha> <status rows> <cache>: the nightly's nightly-ci/<job> read as the five (ci_classify), its
 # part and report-only contexts left out. Red: one message for the lead, "nightly" in it; green: nothing. It never reads or
 # writes main-streak: the nightly is not main's verdict (a push run's local-ci/* is).
 ci_alert_nightly() {
@@ -158,7 +158,7 @@ ci_alert_nightly() {
 }
 
 # ci_alert_hostile <repo> <sha> <cache>: the hostile nightly (docs/CI-MACHINES.md, "The hostile nightly"). Its hostile-ci/<job>
-# read as the six; every run appends a section to <cache>/hostile/<UTC date>.md: the conditions the run said it made
+# read as the five; every run appends a section to <cache>/hostile/<UTC date>.md: the conditions the run said it made
 # (<cache>/hostile/<sha7>.conditions), its load record, each test that failed in the run (a finding: nothing is retried, so each
 # failed once, in the run the section names) and each suite its red jobs left out (NOT RUN). A red run also writes ONE alert of its
 # own kind ("hostile"): a finding for a test fix, never "main is RED". It never reads or writes main-streak.
@@ -195,7 +195,7 @@ ci_alert_hostile() {
     if [ "$nt" -gt 0 ]; then printf '%s\n' "$tests" | sed 's/^/- /'; else echo "- none${jobs:+ named in the logs of the red job(s): ${jobs% } ($ld/$short-<job>.log)}"; fi
     printf '\nNOT RUN, left out (%s):\n' "$nr"
     if [ "$nr" -gt 0 ]; then printf '%s\n' "$notrun" | sed 's/^/- /'; else echo "- none recorded${jobs:+ in the logs of the red job(s): ${jobs% }}"; fi
-    # report-only contexts (Titan's check and e2e packages with CI_TITAN_HOSTILE=shadow): as they stand when this step runs, never
+    # report-only contexts (Titan's check with CI_TITAN_HOSTILE=shadow): as they stand when this step runs, never
     # in the result above. Their findings are in that machine's own logs and its job's per-test artifact, not counted here.
     if [ -n "$reps" ]; then
       printf '\nReport-only, not in the result above (Titan: CI_TITAN_HOSTILE=shadow; its tests are in its job'"'"'s logs):\n'
@@ -211,8 +211,7 @@ ci_alert_hostile() {
 }
 
 # ---------- report: main's Linux report went red, or is green again ----------
-# Titan's Linux e2e (report-ci/browser-e2e, while CI_TITAN_BROWSER is e2e-shadow) is one of them too.
-# Titan's gating parts (image on, browser-e2e, check on) report a red of their own to report-ci/<part> too, and the Mac's run decides the
+# Titan's gating parts (image on, check on) report a red of their own to report-ci/<part> too, and the Mac's run decides the
 # verdict: that red is Linux-only, and this is its one alert line. report-ci/image is read like the rest.
 # Linux-only reds that main's verdict (local-ci/*) does not see: Hestia's report-ci/linux, and check-titan's report-ci/check
 # while CI_TITAN_CHECK is shadow (on: its ci-part/check is folded into the verdict, so a red there is main's red; a commit with
@@ -223,7 +222,7 @@ ci_alert_hostile() {
 # Run by the alert step and, for a report that ends after Lemnos's run, every 10 minutes by scripts/ci-alerts.sh watch.
 ci_report_alert() {
   local repo="${GITHUB_REPOSITORY:-${CI_REPO:-treynortetik-creator/talos-app}}" cache="${TALOS_CI_CACHE:-$HOME/.cache/talos-ci}" ctx f list
-  local sha rows st desc prev last first out now todo="report-ci/linux report-ci/check report-ci/browser-e2e report-ci/image" left err
+  local sha rows st desc prev last first out now todo="report-ci/linux report-ci/check report-ci/image" left err
   err="$cache/.report-gh.err"
   mkdir -p "$cache" || return 1
   # GitHub unreadable is an error and an alert (ci_gh_problem, scripts/ci-runner/gh-account.sh), never a quiet "nothing to say"

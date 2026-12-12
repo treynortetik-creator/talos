@@ -121,6 +121,10 @@ export class MainSdkHost {
   private epoch = randomUUID()
   readonly bridge: MainBridge
   private busy = false
+  // the open turn answers a message Talos sent (not one a background notification started): only its own result may end it
+  private foreground = false
+  // the uuid of the message that opened the foreground turn: a result that echoes it is that turn's own result, whatever its origin
+  private sentUuid: string | undefined
   private markedAt = 0
   private turnFile: string | undefined
   /** `run/main-sdk-live` (main-wake.ts): the child's pid and when it was last said, for the Mac app. */
@@ -517,8 +521,11 @@ export class MainSdkHost {
   private send(text: string) {
     if (!this.input || !this.turnFile) return false
     this.markBusy()
-    if (this.input.push(userText(text))) {
+    const message = userText(text)
+    if (this.input.push(message)) {
       this.busy = true
+      this.foreground = true
+      this.sentUuid = message.uuid
       this.newTurnState()
       this.assistantUuid = undefined
       this.watch.begin(this.d.now())
@@ -550,6 +557,7 @@ export class MainSdkHost {
         const rootOutput = (msg.type === 'assistant' || msg.type === 'stream_event') && msg.parent_tool_use_id === null
         if (!this.busy && rootOutput) {
           this.busy = true
+          this.foreground = false
           this.newTurnState()
           this.assistantUuid = undefined
           this.watch.begin(this.d.now())
@@ -593,7 +601,13 @@ export class MainSdkHost {
         }
         if (msg.type === 'result') {
           turnUsage('main', msg, null) // the result carries its duration
-          this.asked.withdrawAll() // a card of the turn that ended is not the owner's to answer any more
+          // a background notification's result is not the end of the foreground turn: its cards, busy mark and turn file stay
+          const background =
+            this.busy &&
+            this.foreground &&
+            (msg as { origin?: { kind?: string } }).origin?.kind === 'task-notification' &&
+            !(this.sentUuid !== undefined && echoedUuids(msg).includes(this.sentUuid))
+          if (!background) this.asked.withdrawAll() // a card of the turn that ended is not the owner's to answer any more
           const line = mainResultLine(msg)
           if (line) {
             let report = true
@@ -601,7 +615,7 @@ export class MainSdkHost {
               report = claimSdkStop(
                 this.env?.TALOS_APP_HOME ?? this.home,
                 this.state.sessionId,
-                this.assistantUuid ?? msg.uuid,
+                background ? msg.uuid : (this.assistantUuid ?? msg.uuid),
                 this.d.wallMs(),
               )
             } catch {
@@ -609,7 +623,14 @@ export class MainSdkHost {
             }
             if (report) this.d.tell?.({ kind: 'sdk_line', text: line })
           }
+          if (background) {
+            // a notification turn that took the queued pointer answered it: the foreground turn's own result must not wait for it
+            if (this.queuedPointer && echoedUuids(msg).includes(this.queuedPointer)) this.queuedPointer = undefined
+            continue
+          }
           this.busy = !!this.queuedPointer && !echoedUuids(msg).includes(this.queuedPointer)
+          this.foreground = this.busy
+          this.sentUuid = this.busy ? this.queuedPointer : undefined
           this.newTurnState()
           this.queuedPointer = undefined
           if (this.busy) {
@@ -772,6 +793,7 @@ export class MainSdkHost {
     q?.close()
     this.queuedPointer = undefined
     this.busy = false
+    this.foreground = false
     this.env = null
     this.state.bridgeLive = false
     const proc = this.process

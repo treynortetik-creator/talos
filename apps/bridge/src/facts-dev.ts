@@ -1,12 +1,12 @@
 // The `main` row of `talos-app facts`: is the newest finished commit on main green? Only for a developer: a source checkout of this
 // repository (a git work tree with a file that is never in the public tree) with `gh` signed in. Anything else is unknown, with the
 // reason, and a user's install never asks GitHub anything for this. Read-only: GET requests through `gh api`, nothing posted, and
-// nothing printed from what GitHub answers except the commit ids, ages and the names of the six CI jobs.
+// nothing printed from what GitHub answers except the commit ids, ages and the names of the five CI jobs.
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
-/** The six jobs the CI verdict is made of: `scripts/ci-runner.sh` CI_CONTEXTS (a test keeps the two the same), posted as `local-ci/<job>`. */
-export const MAIN_CI_CONTEXTS: readonly string[] = ['check', 'mod', 'browser', 'image', 'desktop', 'mobile']
+/** The five jobs the CI verdict is made of: `scripts/ci-runner.sh` CI_CONTEXTS (a test keeps the two the same), posted as `local-ci/<job>`. */
+export const MAIN_CI_CONTEXTS: readonly string[] = ['check', 'mod', 'image', 'desktop', 'mobile']
 /** How many recent commits of main are looked at. */
 export const MAIN_LOOK = 10
 
@@ -75,7 +75,7 @@ export function parseGitHubRepo(remote: string): string | undefined {
 type Status = { context?: unknown; state?: unknown }
 type Verdict = 'green' | 'red' | 'pending' | 'partial' | 'interrupted' | 'none'
 
-/** The verdict of one commit from its statuses (newest first, as GitHub lists them); the first of each of the six wins, others are not read. */
+/** The verdict of one commit from its statuses (newest first, as GitHub lists them); the first of each of the five wins, others are not read. */
 export function classifyStatuses(rows: readonly Status[]): { verdict: Verdict; failed: string[]; pending: string[] } {
   const seen = new Map<string, string>()
   for (const r of rows) {

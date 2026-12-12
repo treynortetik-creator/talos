@@ -59,6 +59,8 @@ public final class AutoUpdater: @unchecked Sendable {
     public var healthWait: Double = 300
     /// The apply script to copy and run; nil: the checkout's own.
     public var applyScript: String?
+    /// The public commit this app was built from (`TalosSourceCommit`); nil (a dev build) never catches the checkout up (`AutoUpdaterCatchup.swift`).
+    public var bundledCommit: String?
     public var auditLogPath: String?
     public init(talosHome: String, appPath: String, appVersion: String?, keys: [ReleaseKey]) {
       self.talosHome = talosHome
@@ -109,6 +111,10 @@ public final class AutoUpdater: @unchecked Sendable {
     public var bridgeNotOn: @Sendable (_ commit: String) -> Bool = { _ in false }
     /// Main cold-restarted onto the checkout's `commit` (`Supervisor.restartMain(onto:)`).
     public var restartMainOnto: @Sendable (_ commit: String) -> AutoUpdate.MainRestart = { _ in .notNeeded }
+    /// The launchd helper that runs the thread sessions, kickstarted onto `commit` (CLI mode; on the SDK `restartMainOnto` is that kickstart), and
+    /// whether it (re)started after `since` (wall seconds). Only the launch catch-up asks (#1458).
+    public var restartHelperOnto: @Sendable (_ commit: String) -> AutoUpdate.MainRestart = { _ in .notNeeded }
+    public var helperStartedAfter: @Sendable (_ since: Double) -> Bool = { _ in true }
     /// Before a swap: Main can be restarted onto the release afterwards (`Supervisor.mainCanRestartForUpdate`).
     public var mainCanRestart: @Sendable () -> Bool = { true }
     /// What an Update now would do with the unsent text in Main's box, asked while it waits (nothing is saved).
@@ -199,6 +205,10 @@ public final class AutoUpdater: @unchecked Sendable {
   public var status: UpdateStatus { statusLock.withLock { _status } }
   /// The owner pressed Update now: the quiet rule and the 2-minute notice are skipped for this update, the health gate is not.
   var forced = false
+  /// The launch catch-up (AutoUpdaterCatchup.swift): looked at once per process, and the run in flight.
+  var catchupTried = false
+  var catchup: CatchupRun?
+  var catchupOffer: CatchupRun?  // automatic updates are off: the run waits for the owner's Finish update
   var forcedWait = QuietWait()
   var forcedOwner: String?
   var forcedThreads = ForcedThreads()
@@ -383,6 +393,7 @@ public final class AutoUpdater: @unchecked Sendable {
     statusLock.withLock { if case .failed = _status { _status = .idle } }
     reportHealthIfDue()
     if !ownsPending { guard settlePending() else { return } }
+    if catchup != nil { return }  // the checkout is being brought to this app's commit: no second move
     switch phase {
     case .idle: check(feed: s.feed, manual: manual)
     case .waiting(let r, let w, _): publishWaiting(r, why: hooks.look(), looked: w.looked)
@@ -420,7 +431,11 @@ public final class AutoUpdater: @unchecked Sendable {
     reportHealthIfDue()
     if !ownsPending { guard settlePending() else { return } }
     if once, case .idle = phase { once = false }  // Install this update's one try is over, however it ended (gave up, no folder, refused)
-    let s = hooks.settings(), on = s.on || once
+    let s = hooks.settings(), on = s.on || once || catchup != nil
+    if !on, case .idle = phase, catchup == nil, !catchupTried {
+      catchupTried = true
+      catchupBegin(on: false)
+    }
     if on, !ownsPending, claimCheckNow() { return manualCheckLocked(manual: false) }
     if !on { _ = claimCheckNow() }  // switched off: the request is answered by the window's own words, never left to pile up
     guard on else {
@@ -443,6 +458,11 @@ public final class AutoUpdater: @unchecked Sendable {
     }
     saidOff = false
     let now = hooks.awake()
+    if case .idle = phase, catchup == nil, !catchupTried {
+      catchupTried = true
+      catchupBegin(on: true)
+    }
+    if catchup != nil { return catchupStep(now) }
     switch phase {
     case .idle(let next):
       if now >= next { check(feed: s.feed) }
@@ -778,24 +798,6 @@ public final class AutoUpdater: @unchecked Sendable {
     hooks.post(line)
   }
 
-  /// Version to when it last failed (wall seconds).
-  private func failedRecord() -> [String: Double] {
-    guard let d = FileManager.default.contents(atPath: failedPath), d.count < 16_384,
-      let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
-    else { return [:] }
-    return o.compactMapValues { ($0 as? NSNumber)?.doubleValue }
-  }
-
-  func noteFailed(_ version: String) {
-    var r = failedRecord()
-    r[version] = hooks.wall()
-    if r.count > 20 { r = [version: r[version]!] }
-    if let d = try? JSONSerialization.data(withJSONObject: r, options: [.sortedKeys]) {
-      try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-      try? AtomicFile.write(d, to: failedPath, mode: 0o600)
-    }
-  }
-
   /// git by full path, looked for once (`Options.gitPath` names one for a test).
   lazy var resolvedGit: String? = options.gitPath ?? HardenedGit.resolve()
 
@@ -892,23 +894,6 @@ public final class AutoUpdater: @unchecked Sendable {
     let line = AutoUpdate.failedLine(m.version, why: why, old: options.appVersion ?? "this version", detail: dirtyDetail)
     fail(line)
     sayOnce(m.version + "|" + why.rawValue, line)
-  }
-
-  func writePending(_ p: AutoUpdate.Pending) -> Bool {
-    guard let d = try? JSONEncoder().encode(p) else { return false }
-    return (try? AtomicFile.write(d, to: pendingPath, mode: 0o600)) != nil
-  }
-
-  func readPending() -> AutoUpdate.Pending? {
-    guard let d = FileManager.default.contents(atPath: pendingPath), d.count < 8192 else { return nil }
-    return try? JSONDecoder().decode(AutoUpdate.Pending.self, from: d)
-  }
-
-  func removePending() { try? FileManager.default.removeItem(atPath: pendingPath) }
-
-  func readResult(_ path: String) -> AutoUpdate.Result? {
-    FileManager.default.contents(atPath: path).flatMap { $0.count < 4096 ? $0 : nil }
-      .flatMap { try? JSONDecoder().decode(AutoUpdate.Result.self, from: $0) }
   }
 
   /// True when nothing is pending (any more). A pending update is settled at most once: its record goes when its line is posted.

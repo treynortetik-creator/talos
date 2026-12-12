@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # The fresh public snapshot, up to the push and never past it. Run it on the machine that keeps the private personal-data
 # list (scripts/personal-denylist.txt), from a clean checkout of origin/main, or of any older commit of origin/main (a release
-# cut while main moves on; origin/green, the six-green commit CI keeps at refs/heads/green, is one): every such HEAD, main's
+# cut while main moves on; origin/green, the five-green commit CI keeps at refs/heads/green, is one): every such HEAD, main's
 # tip too, must carry
-# six local-ci successes (check mod browser image desktop mobile, the newest of each "passed on ..." or, but for check,
+# five local-ci successes (check mod image desktop mobile, the newest of each "passed on ..." or, but for check,
 # "skipped: no <job> inputs changed since <sha>"), read with gh from the CI repo (origin's GitHub name, or
 # PUBLISH_CI_REPO=OWNER/NAME). Any other HEAD is refused:
 #
@@ -76,12 +76,12 @@ if [ ! -f "$HERE/private-docs.txt" ] && [ -n "$MAIN" ] && [ -f "$MAIN/scripts/pr
   done < "$MAIN/scripts/private-docs.txt"
 fi
 
-# only a clean checkout of main as origin has it, or of an older commit of main with six local-ci successes (below)
+# only a clean checkout of main as origin has it, or of an older commit of main with five local-ci successes (below)
 git -C "$SRC" fetch --quiet origin +refs/heads/main:refs/remotes/origin/main 2>/dev/null || die "could not fetch origin main. Nothing was done."
 HEAD_SHA="$(git -C "$SRC" rev-parse HEAD)"
 # full ref names: a local tag or branch called "origin/main" must never stand in for the fetched one
-# main's tip is not exempt: every HEAD needs the six local-ci successes. Any commit already on main is allowed (origin/green, which
-# ci-runner.sh moves to a six-green commit of main, is one; a release cut from main while main moves on is another).
+# main's tip is not exempt: every HEAD needs the five local-ci successes. Any commit already on main is allowed (origin/green, which
+# ci-runner.sh moves to a five-green commit of main, is one; a release cut from main while main moves on is another).
 # green itself is not required: it can lag a release cut by hours. (The same rule as apps/desktop/scripts/release-publish.sh.)
 {
   # full ref names: a local tag or branch called "origin/main" must never stand in for the fetched one
@@ -94,18 +94,18 @@ HEAD_SHA="$(git -C "$SRC" rev-parse HEAD)"
   echo "publish-public: reading the CI statuses of ${HEAD_SHA:0:7} on $CIREPO"
   ROWS="$(GH_PROMPT_DISABLED=1 gh api --paginate "repos/$CIREPO/commits/$HEAD_SHA/statuses?per_page=100" --jq '.[] | [.context, .state, .description] | @tsv' </dev/null 2>/dev/null)" ||
     die "could not read the CI statuses of ${HEAD_SHA:0:7} on $CIREPO. Nothing was done."
-  for job in check mod browser image desktop mobile; do
+  for job in check mod image desktop mobile; do
     # a here-string, not a pipe: awk stops at the first match, and a writer still feeding it older rows would die of
     # SIGPIPE, which pipefail and set -e turn into the whole script exiting 141 (Q-PPS)
     row="$(awk -F'\t' -v c="local-ci/$job" '$1 == c { print; exit }' <<<"$ROWS")"
-    [ -n "$row" ] || die "${HEAD_SHA:0:7} is not six-green: no local-ci/$job status. Nothing was done."
+    [ -n "$row" ] || die "${HEAD_SHA:0:7} is not five-green: no local-ci/$job status. Nothing was done."
     state="$(printf '%s' "$row" | cut -f2)" desc="$(printf '%s' "$row" | cut -f3)"
-    [ "$state" = success ] || die "${HEAD_SHA:0:7} is not six-green: local-ci/$job is $state. Nothing was done."
+    [ "$state" = success ] || die "${HEAD_SHA:0:7} is not five-green: local-ci/$job is $state. Nothing was done."
     case "$desc" in
       "passed on "*) ;;
       "skipped: no $job inputs changed since "*)
-        [ "$job" != check ] && [[ "${desc##* since }" =~ ^[0-9a-f]{7,40}$ ]] || die "${HEAD_SHA:0:7} is not six-green: local-ci/$job was skipped, not passed. Nothing was done." ;;
-      *) die "${HEAD_SHA:0:7} is not six-green: local-ci/$job says \"$desc\", not a pass. Nothing was done." ;;
+        [ "$job" != check ] && [[ "${desc##* since }" =~ ^[0-9a-f]{7,40}$ ]] || die "${HEAD_SHA:0:7} is not five-green: local-ci/$job was skipped, not passed. Nothing was done." ;;
+      *) die "${HEAD_SHA:0:7} is not five-green: local-ci/$job says \"$desc\", not a pass. Nothing was done." ;;
     esac
   done
 }

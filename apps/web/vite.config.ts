@@ -1,6 +1,5 @@
 // Vite + Tailwind + the PWA plugin (injectManifest: the service worker is src/sw.ts). The manifest is
 // public/manifest.webmanifest, linked from index.html.
-import { fileURLToPath } from 'node:url'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
@@ -57,24 +56,10 @@ export default defineConfig({
       : {}),
   },
   // assetsInlineLimit 0: no `data:` fonts (the spec CSP is font-src 'self').
-  // In fake mode (the Playwright build) the WP4/WP7 harness pages are built too, so every spec runs against one
-  // production server: no dev-server dependency optimisation, no cold-start flake.
   build: {
     target: 'es2022',
     assetsInlineLimit: 0,
     // Maps are built so a fixer can read a minified stack, but carry no link from the bundle and are never served (the relay refuses .map).
     sourcemap: 'hidden',
-    ...(process.env.VITE_FAKE === '1'
-      ? {
-          rollupOptions: {
-            input: {
-              main: fileURLToPath(new URL('index.html', import.meta.url)),
-              cardsHarness: fileURLToPath(new URL('test/cards/harness/index.html', import.meta.url)),
-              schedulesHarness: fileURLToPath(new URL('test/schedules/harness/index.html', import.meta.url)),
-              searchHarness: fileURLToPath(new URL('test/search/harness/index.html', import.meta.url)),
-            },
-          },
-        }
-      : {}),
   },
 })

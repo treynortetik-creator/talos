@@ -3,7 +3,7 @@
 // and past descriptor 255 it wrote outside its own table: on a change of about 80 files or more the gate died (abort 134, a bus
 // error, a kill) or read empty lists, so tests it should have planned were silently left out (2026-11-13). This builds a
 // 300-file change that gives every per-file read something to find (the tests naming a script, in the Vitest projects and the
-// bridge; a test listing a script's folder; the tests naming a doc; a feature's specs, on Chromium and WebKit) and checks the
+// bridge; a test listing a script's folder; the tests naming a doc) and checks the
 // plan comes out whole, under `bash` on PATH and under /bin/bash when there is one (the Mac's 3.2). Then the plan's second
 // count: a gate whose plan is wrong in any way (a test dropped or added, a flag, planning that fails, a check that cannot run)
 // refuses instead of running a plan it cannot trust.
@@ -55,7 +55,6 @@ function change(n: number, { gate, plan: planSh } = { gate: GATE, plan: PLAN }) 
   cpSync(join(here, 'gate'), join(T, 'scripts/gate'), { recursive: true })
   put('scripts/gate/plan.sh', planSh)
   put('apps/web/playwright.config.ts', 'export default {}\n')
-  put('apps/web/test/foo/foo.spec.ts') // the feature's own browser spec
   const vit: string[] = []
   const names: string[] = []
   for (let i = 0; i < n; i++) {
@@ -83,7 +82,6 @@ function change(n: number, { gate, plan: planSh } = { gate: GATE, plan: PLAN }) 
     ...['typecheck', 'lint', 'notices', 'personal', 'size', 'retries', 'timing', 'vitest'],
     ...vit.sort().map((t) => `\t${t}`),
     ...['bun', '\tapps/bridge/test/scripts-named.test.ts'],
-    ...['web-specs', '\ttest/foo/foo.spec.ts', 'web-specs-webkit', '\ttest/foo/foo.spec.ts'],
   ]
   const plan = (sh = 'bash', e: Record<string, string> = {}) =>
     spawnSync(sh, ['scripts/gate.sh', '--plan', '--base', base], { cwd: T, env: { ...env, ...e }, encoding: 'utf8' })
@@ -115,7 +113,7 @@ describe('the plan fails closed: a second count must agree with it, or the gate 
     expect(p.stdout).toBe('') // no plan printed: the stamp and the race check get nothing to trust
     expect(p.stderr).toContain(why)
   }
-  const END = "    WEBKIT=() # a change that wide is CI's to run on every other browser\n  fi\n  return 0\n}\n" // plan_suites' end
+  const END = '  uniq_into VPROJ "${vproj[@]+"${vproj[@]}"}"\n  return 0\n}\n' // plan_suites' end
   const DIFFER = 'gate: REFUSED: the planned suites differ from a second count of this change'
 
   it('the gate as it is agrees with the count', () => {
@@ -140,8 +138,6 @@ describe('the plan fails closed: a second count must agree with it, or the gate 
   it('a whole-suite flag lost', () => {
     const r = change(3, broken(END, END.replace('  return 0', '  BUN=()\n  return 0')))
     refused(r.plan(), 'plan-check: BUN is missing apps/bridge/test/scripts-named.test.ts')
-    const old = change(3, broken(END, END.replace('  return 0', '  OLD=1\n  return 0')))
-    refused(old.plan(), 'plan-check: OLD has 1, which the second count does not')
   })
 
   it('planning that fails', () => {

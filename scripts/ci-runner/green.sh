@@ -1,9 +1,8 @@
 # ci-runner.sh's green step (sourced by it for `green`). docs/CI-MACHINES.md, "The green branch".
 # shellcheck shell=bash
-# ---------- green: fast-forward refs/heads/green to a six-green commit of main ----------
+# ---------- green: fast-forward refs/heads/green to a five-green commit of main ----------
 # The beta relays deploy from `green` (a fast-forward is a push, and the host deploys on a push to its trigger branch), and the
-# Mac updater releases only from green's sha. After a PUSH run of main (never a PR, the nightly or a dispatch, except the
-# browser re-dispatch ci_redispatch starts, which is proved first: docs/CI-MACHINES.md, "Re-dispatch and green"), from the
+# Mac updater releases only from green's sha. After a PUSH run of main (never a PR, the nightly or a dispatch), from the
 # workflow's `green` job, the only job whose token can write contents: when the commit's statuses read green (ci_classify, as
 # `verdict` and `alert` read it, but over the trusted statuses only), green moves to it, fast-forward only:
 #   no green yet               created at the commit
@@ -37,35 +36,6 @@ ci_green_run_id() {
   esac
   printf '%s\n' "$id"
 }
-# ci_green_redispatch <run id>: whether run <id> is a browser re-dispatch (ci_redispatch, main-queue.sh) that may count for the commit
-# $sha: 0 yes, 1 no, 2 a run could not be read (trust_fail said so). The one proof, shared by the green job and by relays. A run
-# qualifies when it is a dispatch of $workflow from main whose actor AND triggering actor are the bot (ci_redispatch dispatches with
-# GITHUB_TOKEN; a person's dispatch and the owner's launchd dispatches carry a user), and the commit has a push run of main of its
-# own among the runs its statuses link (the push run the dispatch stands in for; the dispatch's inputs are not in the API, so the
-# marker is not needed here). It counts for local-ci/browser only (ci_green_trusted). Sets $redis_why when it says no.
-ci_green_redispatch() {
-  local id="$1" info rest r u pid
-  redis_why=""
-  if ! info="$(gh api "repos/$repo/actions/runs/$id" --jq '[.id, .path, .event, .head_branch, .actor.login, .triggering_actor.login] | @tsv' </dev/null 2>"$cache/.green-gh.err")"; then
-    grep -q 'HTTP 404' "$cache/.green-gh.err" 2>/dev/null && { redis_why="run $id does not exist"; return 1; }
-    "${trust_fail:-ci_green_fail}" "error: run $id could not be read ($(tail -1 "$cache/.green-gh.err" 2>/dev/null))"; return 2
-  fi
-  [ "$info" = "$id"$'\t'"$workflow"$'\t'workflow_dispatch$'\t'main$'\t'"$bot"$'\t'"$bot" ] ||
-    { redis_why="run $id was not started by $bot as a dispatch of $workflow from main"; return 1; }
-  # the commit's own push run (the green job of a dispatch checked the named one itself and passes it as $2): any run its statuses link that is this workflow's push run of main at $sha
-  [ -z "${2:-}" ] || return 0
-  while IFS= read -r r; do
-    u="${r##*$'\t'}"
-    pid="$(ci_green_run_id "$u")" || continue
-    [ "$pid" != "$id" ] || continue
-    if info="$(gh api "repos/$repo/actions/runs/$pid" --jq '[.path, .event, .head_sha, .head_branch] | @tsv' </dev/null 2>"$cache/.green-gh.err")" &&
-      [ "$info" = "$workflow"$'\t'push$'\t'"$sha"$'\t'main ]; then
-      return 0
-    fi
-  done <<< "$rows"
-  redis_why="$short has no push run of main among the runs of its statuses"
-  return 1
-}
 # ci_green_trusted: $rows (context, state, description, creator, link; newest first) to $trusted, the first three fields of
 # each TRUSTED local-ci/* row in the same order. Trusted: posted by GitHub's own token (the creator is the bot, the same for
 # every workflow's GITHUB_TOKEN), and linked to a run of this workflow, on a push, of this very commit (each run read once).
@@ -89,7 +59,7 @@ ci_green_trusted() {
     elif ! id="$(ci_green_run_id "$url")"; then
       why="not a link to a run of $repo"
     else
-      case "$runs_ok$runs_no${runs_re:-}" in
+      case "$runs_ok$runs_no" in
         *" $id "*) ;;
         *)
           if info="$(gh api "repos/$repo/actions/runs/$id" --jq '[.path, .event, .head_sha, .head_branch] | @tsv' </dev/null 2>"$cache/.green-gh.err")" && [ -n "$info" ]; then
@@ -98,9 +68,7 @@ ci_green_trusted() {
             # would run that branch's own workflow and scripts); its head is main's tip then, not always the commit
             elif [ "$id" = "$hand" ] && case "$info" in "$workflow"$'\t'push$'\t'*$'\t'main | "$workflow"$'\t'workflow_dispatch$'\t'*$'\t'main) true ;; *) false ;; esac; then
               runs_ok="$runs_ok$id "
-            elif ci_green_redispatch "$id"; then runs_re="${runs_re:-" "}$id " # a proved browser re-dispatch: for local-ci/browser only (below)
             else
-              [ "$?" != 2 ] || return 1
               runs_no="$runs_no$id "
             fi
           # no such run (404) is a definite answer, so untrusted; any other failure (403, 5xx, a rate limit) is an error
@@ -110,7 +78,6 @@ ci_green_trusted() {
           fi ;;
       esac
       case "$runs_no" in *" $id "*) why="run $id is not $workflow's push run of $short" ;; esac
-      case "${runs_re:-}" in *" $id "*) [ "$ctx" = local-ci/browser ] || why="run $id is a re-dispatch of browser, trusted for local-ci/browser only" ;; esac
     fi
     if [ -n "$why" ]; then
       echo "ci-runner: ${trust_tag:-green}: ignored an untrusted status: $ctx by ${creator:-nobody} at ${url:-no link} ($why)"
@@ -122,15 +89,12 @@ ci_green_trusted() {
 
 ci_green() {
   local repo="${GITHUB_REPOSITORY:-}" sha="${CI_PLAN_SHA:-${GITHUB_SHA:-}}" cache="${TALOS_CI_CACHE:-$HOME/.cache/talos-ci}"
-  local prev="" short rows line cls out tries=0 now_green known trusted runs_ok=" " runs_no=" " hand="" by_hand="" redis="" info runs_re=" " redis_why reads="${CI_GREEN_READS:-3}"
+  local prev="" short rows line cls out tries=0 now_green known trusted runs_ok=" " runs_no=" " hand="" by_hand="" info reads="${CI_GREEN_READS:-3}"
   # the shared trust check (ci_green_trusted) reports through these: the green job's own, never a value inherited from outside
   local trust_fail=ci_green_fail trust_tag=green
-  # the creator of every status a workflow posts with GITHUB_TOKEN, and the workflow whose push runs post the six
+  # the creator of every status a workflow posts with GITHUB_TOKEN, and the workflow whose push runs post the five
   local bot='github-actions[bot]' workflow='.github/workflows/ci-runner.yml'
-  # A re-dispatched browser run (ci_redispatch) is the one dispatch that may move green: see "the re-dispatch path" below.
-  if [ "${GITHUB_EVENT_NAME:-}" = workflow_dispatch ] && [ -n "${CI_REDISPATCH_OF:-}" ] && [ "${GITHUB_REF:-}" = refs/heads/main ]; then
-    redis="${GITHUB_RUN_ID:-}"
-  elif [ "${GITHUB_EVENT_NAME:-}" != push ] || [ "${GITHUB_REF:-}" != refs/heads/main ]; then
+  if [ "${GITHUB_EVENT_NAME:-}" != push ] || [ "${GITHUB_REF:-}" != refs/heads/main ]; then
     echo "ci-runner: green: not a push run of main (${GITHUB_EVENT_NAME:-no event} to ${GITHUB_REF:-no ref}); green is not moved"
     return 0
   fi
@@ -179,41 +143,6 @@ ci_green() {
       echo "::error::ci-runner: green: the foreign-move alert could not be written to $cache/alerts"
   }
   [ -n "$repo" ] && [ -n "$sha" ] || { ci_green_fail "error: needs GITHUB_REPOSITORY and the commit"; return 1; }
-  if [ -n "$redis" ]; then
-    # The re-dispatch path. ci_redispatch starts, with GITHUB_TOKEN, a dispatch of jobs=browser for sha and names the push run it
-    # came from (redispatch_of). Here that is proved, never taken on trust: this run is a dispatch of this workflow from main whose
-    # actor is the bot (a person's dispatch is not trusted), for browser only, and the named run is this workflow's push run of
-    # main for this very commit. Then the push run's statuses count as in a push run, and this run's own local-ci/browser as well.
-    # A failure to read either run is an error; an answer that does not fit is a quiet no, nothing moved.
-    local why=""
-    mkdir -p "$cache" || { ci_green_fail "error: $cache cannot be made"; return 1; }
-    case "$redis$CI_REDISPATCH_OF" in *[!0123456789]*) why="the marker or the run id is not a run id" ;; esac
-    [ -n "$redis" ] && [ -z "$why" ] || { echo "::error::ci-runner: green: a re-dispatch run needs GITHUB_RUN_ID and a numeric redispatch_of"; return 1; }
-    [ "${INPUT_JOBS:-}" = browser ] || why="the dispatch is not for browser only"
-    if [ -z "$why" ]; then
-      ci_green_redispatch "$redis" marker
-      case $? in 0) ;; 2) return 1 ;; *) why="$redis_why" ;; esac
-    fi
-    if [ -z "$why" ]; then
-      info="$(gh api "repos/$repo/actions/runs/$CI_REDISPATCH_OF" --jq '[.path, .event, .head_sha, .head_branch] | @tsv' </dev/null 2>"$cache/.green-gh.err")" ||
-        { grep -q 'HTTP 404' "$cache/.green-gh.err" 2>/dev/null && info="" ||
-          { ci_green_fail "error: run $CI_REDISPATCH_OF could not be read ($(tail -1 "$cache/.green-gh.err" 2>/dev/null))"; return 1; }; }
-      [ "$info" = "$workflow"$'\t'push$'\t'"$sha"$'\t'main ] || why="run $CI_REDISPATCH_OF is not $workflow's push run of $short"
-      runs_ok=" $CI_REDISPATCH_OF "
-    fi
-    if [ -n "$why" ]; then
-      # no false green, and no failure; but a proof that fails (say GitHub reports another actor for a GITHUB_TOKEN dispatch) is
-      # seen: a warning, a green.tsv row and an alert for the lead
-      ci_green_log "unchanged: re-dispatch not proved ($why)"
-      echo "::warning::ci-runner: green: not moved by re-dispatch $redis for $short: $why"
-      ci_green_alert "green NOT moved to $short by re-dispatch $redis: $why"
-      return 0
-    fi
-    runs_re=" $redis "
-    # the push run's other contexts may still be pending when a dispatch passes: wait longer for them (bounded, 30 x 20 s, inside the job's 15 min)
-    reads="${CI_GREEN_READS:-30}"
-    by_hand=" (re-dispatch $redis of push run $CI_REDISPATCH_OF)"
-  fi
   # green as origin has it now (ls-remote: "no line" is "no green yet", a failed call is an error), then main and green fetched
   out="$(ci_git_net "$ROOT" ls-remote origin refs/heads/green)" || { ci_green_fail "error: origin's green could not be read"; return 1; }
   prev="$(printf '%s\n' "$out" | awk '$2 == "refs/heads/green" { print $1; exit }')"
@@ -239,7 +168,7 @@ ci_green() {
   mkdir -p "$cache" || { ci_green_fail "error: $cache cannot be made"; return 1; }
   # A 404 on a run counts as untrusted (below), and GitHub can answer 404 for a token without actions: read: so this job's own
   # run is read first, and a failure there is an error, never a quiet "partial" (skipped by hand, with no run of its own).
-  if [ -n "${GITHUB_RUN_ID:-}" ] && [ -z "$redis" ]; then # (a re-dispatch run was read above)
+  if [ -n "${GITHUB_RUN_ID:-}" ]; then
     out="$(gh api "repos/$repo/actions/runs/$GITHUB_RUN_ID" --jq .id </dev/null 2>"$cache/.green-gh.err")" && [ "$out" = "$GITHUB_RUN_ID" ] || {
       ci_green_fail "error: this job's own run $GITHUB_RUN_ID could not be read, so no run can be checked (actions: read?) ($(tail -1 "$cache/.green-gh.err" 2>/dev/null))"
       return 1
@@ -272,7 +201,7 @@ ci_green() {
     ci_green_fail "refused: green ${prev:0:7} is not an ancestor of $short (moved off main?); fast-forward only, nothing forced"
     return 1
   fi
-  # No hook here (GIT_CONFIG_*: core.hooksPath=/dev/null): the commit is already on main and six-green, and the runner's checkout
+  # No hook here (GIT_CONFIG_*: core.hooksPath=/dev/null): the commit is already on main and five-green, and the runner's checkout
   # may have the gate's pre-push hook on. ci_git_net: no prompt, a time limit, and git's own last line when it fails.
   if ! out="$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null \
     ci_git_net "$ROOT" push origin "$sha:refs/heads/green" 2>&1)"; then

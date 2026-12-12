@@ -2167,9 +2167,20 @@ describe('heavy lock slots: N holders at once, one queue, each slot its own', ()
 
     it('the port in the command line is matched whole: --port 41730 is not --port 4173', async () => {
       const m = mach()
-      const port = await freePort()
-      orphan(m, port, Number(`${port}0`))
-      const pid = await pidOf(m, port)
+      // a port picked then released can be taken by another process before the stand-in binds it (a gate runs many files at once):
+      // pick again when the stand-in says the port is in use
+      let port = await freePort()
+      let pid = 0
+      for (let attempt = 0; ; attempt++) {
+        orphan(m, port, Number(`${port}0`))
+        try {
+          pid = await pidOf(m, port)
+          break
+        } catch (e) {
+          if (attempt >= 4 || !/EADDRINUSE/.test(String(e))) throw e
+          port = await freePort()
+        }
+      }
       try {
         const r = holdOn(m, port, pid)
         expect(r.stdout.trim(), r.stderr).toBe('up')

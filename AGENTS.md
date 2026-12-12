@@ -60,7 +60,7 @@ pnpm check:personal              # exits 1 if personal data (names, emails, mach
 node scripts/size-report.ts      # line counts by area, the files and functions over the limits, and any listed one that grew
 ```
 
-`pnpm drive <journey>|all|list [--no-build]` runs a whole-product journey (real relay, real bridge, a fake Claude, a real browser) and prints each step; the journeys are `e2e/tests/journeys`. `pnpm sandbox up` starts a throwaway Talos beside your own and `pnpm sandbox drive` plays its owner, for break tests ([`docs/SANDBOX.md`](docs/SANDBOX.md)). `pnpm test:browser` and `pnpm test:e2e` need Playwright browsers; `apps/desktop/scripts/test.sh` runs the Swift tests. Full CI
+`pnpm sandbox up` starts a throwaway Talos beside your own and `pnpm sandbox drive` plays its owner, for break tests ([`docs/SANDBOX.md`](docs/SANDBOX.md)). There are no browser tests in CI or the gate (owner rule, 2026-12-11). `apps/desktop/scripts/test.sh` runs the Swift tests. Full CI
 (`scripts/ci-local.sh`) runs the same jobs on a Mac, or in the cloud through the manual `.github/workflows/ci.yml` workflow; do not edit that file unless your task
 is about CI. Before a push, `scripts/gate.sh` runs the type check, Biome, the personal-data check, the size budget and the tests
 of what you changed (`--full` runs every suite); it refuses on any failure. The pre-push hook (`scripts/pre-push.sh`) runs it.

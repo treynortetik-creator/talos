@@ -1,4 +1,4 @@
-// scripts/ci-affected.sh: which of the six CI jobs a change can affect, and which commit it is compared with. Two layers:
+// scripts/ci-affected.sh: which of the five CI jobs a change can affect, and which commit it is compared with. Two layers:
 //   `jobs <base> <head>`  pure git, one throwaway repo: every path class, the unknown path, renames, deletes, odd names
 //   `plan <repo> <head>`  per job, the base is the last commit where THAT job passed (a fake `gh` answers the statuses)
 // and, at the end, scripts/ci-local.sh itself with stub jobs: what it runs, what it posts for a job it skips, and that the
@@ -29,7 +29,8 @@ const tmp = (p: string) => {
   dirs.push(d)
   return d
 }
-const ALL = ['check', 'mod', 'browser', 'image', 'desktop', 'mobile']
+// the release needs exactly these five; browser is cut (ad-hoc live runs), so no path ever selects it
+const ALL = ['check', 'mod', 'image', 'desktop', 'mobile']
 // check, mod and image are cheap and not named by any path rule, so they always run.
 const BASE_JOBS = ['check', 'mod', 'image']
 const only = (...extra: string[]) => ALL.filter((j) => [...BASE_JOBS, ...extra].includes(j))
@@ -98,9 +99,15 @@ describe('ci-affected.sh jobs: apps/nyx is the seventh job, nyx, and only a Nyx 
       expect(run({ [p]: 'changed' }).out, p).not.toContain('nyx')
     }
   })
+  it('browser is in no selection: the list of everything is the five, and a protocol change names no browser job', () => {
+    expect(ALL).toEqual(['check', 'mod', 'image', 'desktop', 'mobile'])
+    const all = run({ 'packages/protocol/src/a.ts': 'x' }).out
+    expect(all).toEqual(ALL)
+    expect(all).not.toContain('browser')
+  })
   it('mixed changes are the union, with nyx last', () => {
-    expect(run({ 'apps/nyx/src/a.ts': 'x', 'apps/web/src/a.ts': 'x' }).out).toEqual(only('browser').concat('nyx'))
-    expect(run({ 'apps/nyx/src/a.ts': 'x', 'docs/a.md': 'x' }).out).toEqual(only('browser').concat('nyx'))
+    expect(run({ 'apps/nyx/src/a.ts': 'x', 'apps/web/src/a.ts': 'x' }).out).toEqual(only().concat('nyx'))
+    expect(run({ 'apps/nyx/src/a.ts': 'x', 'docs/a.md': 'x' }).out).toEqual(only().concat('nyx'))
     expect(run({ 'apps/nyx/src/a.ts': 'x', 'apps/desktop/Sources/a.swift': 'x' }).out).toEqual(
       only('desktop').concat('nyx'),
     )
@@ -108,8 +115,8 @@ describe('ci-affected.sh jobs: apps/nyx is the seventh job, nyx, and only a Nyx 
   })
   it('a rename counts both paths, in and out of apps/nyx; a deletion counts the old path', () => {
     for (const [from, to, want] of [
-      ['apps/web/src/a.ts', 'apps/nyx/src/moved.ts', only('browser').concat('nyx')],
-      ['apps/nyx/src/a.ts', 'apps/web/src/moved.ts', only('browser').concat('nyx')],
+      ['apps/web/src/a.ts', 'apps/nyx/src/moved.ts', only().concat('nyx')],
+      ['apps/nyx/src/a.ts', 'apps/web/src/moved.ts', only().concat('nyx')],
       ['apps/nyx/src/a.ts', 'apps/nyx/src/moved.ts', ['nyx']],
     ] as const) {
       const w = work()
@@ -155,7 +162,7 @@ describe('ci-affected.sh jobs: a path class decides the jobs', () => {
     return jobs(w.dir, base, head)
   }
 
-  it('apps/web, docs or CHANGELOG: check and browser; desktop and mobile are skipped', () => {
+  it('apps/web, docs or CHANGELOG: check, mod and image only; desktop and mobile are skipped, and no browser is ever named', () => {
     for (const p of [
       'apps/web/src/a.ts',
       'apps/web/src/new/deep/file.tsx',
@@ -163,21 +170,21 @@ describe('ci-affected.sh jobs: a path class decides the jobs', () => {
       'docs/new/x.md',
       'CHANGELOG.md',
     ]) {
-      expect(change([p]).out, p).toEqual(only('browser'))
+      expect(change([p]).out, p).toEqual(only())
     }
   })
 
-  it('apps/bridge or apps/relay: check and the browser job that uses them; desktop and mobile are skipped', () => {
+  it('apps/bridge or apps/relay: check, mod and image only; desktop and mobile are skipped', () => {
     for (const p of ['apps/bridge/src/a.ts', 'apps/relay/src/a.ts', 'apps/relay/migrations/0001.sql']) {
-      expect(change([p]).out, p).toEqual(only('browser'))
+      expect(change([p]).out, p).toEqual(only())
     }
   })
 
-  it('only apps/desktop: desktop and check, and no browser', () => {
+  it('only apps/desktop: desktop and the always-on three', () => {
     expect(change(['apps/desktop/Sources/a.swift']).out).toEqual(only('desktop'))
   })
 
-  it('only apps/mobile: mobile and check, and no browser', () => {
+  it('only apps/mobile: mobile and the always-on three', () => {
     expect(change(['apps/mobile/ios/a.swift', 'apps/mobile/new.ts']).out).toEqual(only('mobile'))
   })
 
@@ -229,8 +236,8 @@ describe('ci-affected.sh jobs: a path class decides the jobs', () => {
   })
 
   it('a change to web and to desktop together is the union of both', () => {
-    expect(change(['apps/web/src/a.ts', 'apps/desktop/Sources/a.swift']).out).toEqual(only('browser', 'desktop'))
-    expect(change(['apps/mobile/ios/a.swift', 'docs/a.md']).out).toEqual(only('browser', 'mobile'))
+    expect(change(['apps/web/src/a.ts', 'apps/desktop/Sources/a.swift']).out).toEqual(only('desktop'))
+    expect(change(['apps/mobile/ios/a.swift', 'docs/a.md']).out).toEqual(only('mobile'))
     expect(change(['apps/desktop/Sources/a.swift', 'apps/mobile/ios/a.swift']).out).toEqual(only('desktop', 'mobile'))
     expect(
       change(['apps/web/src/a.ts', 'apps/bridge/src/a.ts', 'apps/desktop/Sources/a.swift', 'apps/mobile/ios/a.swift'])
@@ -244,7 +251,7 @@ describe('ci-affected.sh jobs: a path class decides the jobs', () => {
     // desktop file moved into web: the desktop side changed too
     w.git('mv', 'apps/desktop/Sources/a.swift', 'apps/web/src/moved.swift')
     w.git('commit', '-qm', 'move')
-    expect(jobs(w.dir, base, w.git('rev-parse', 'HEAD')).out).toEqual(only('browser', 'desktop'))
+    expect(jobs(w.dir, base, w.git('rev-parse', 'HEAD')).out).toEqual(only('desktop'))
     // web file moved to protocol: the unknown/everything side counts
     const w2 = work()
     const base2 = w2.commit(seed, 'base')
@@ -256,12 +263,12 @@ describe('ci-affected.sh jobs: a path class decides the jobs', () => {
     const base4 = w4.commit(seed, 'base')
     w4.git('mv', 'apps/web/src/a.ts', 'apps/mobile/ios/from-web.ts')
     w4.git('commit', '-qm', 'move')
-    expect(jobs(w4.dir, base4, w4.git('rev-parse', 'HEAD')).out).toEqual(only('browser', 'mobile'))
+    expect(jobs(w4.dir, base4, w4.git('rev-parse', 'HEAD')).out).toEqual(only('mobile'))
     const w5 = work()
     const base5 = w5.commit(seed, 'base')
     w5.git('mv', 'apps/mobile/ios/a.swift', 'docs/from-mobile.swift')
     w5.git('commit', '-qm', 'move')
-    expect(jobs(w5.dir, base5, w5.git('rev-parse', 'HEAD')).out).toEqual(only('browser', 'mobile'))
+    expect(jobs(w5.dir, base5, w5.git('rev-parse', 'HEAD')).out).toEqual(only('mobile'))
     // a pure rename inside mobile, with the same content
     const w3 = work()
     const base3 = w3.commit(seed, 'base')
@@ -274,7 +281,7 @@ describe('ci-affected.sh jobs: a path class decides the jobs', () => {
     for (const [p, expected] of [
       ['apps/mobile/ios/a.swift', only('mobile')],
       ['apps/desktop/Sources/a.swift', only('desktop')],
-      ['apps/web/src/a.ts', only('browser')],
+      ['apps/web/src/a.ts', only()],
       ['packages/protocol/src/a.ts', ALL],
     ] as const) {
       const w = work()
@@ -286,9 +293,9 @@ describe('ci-affected.sh jobs: a path class decides the jobs', () => {
 
   it('odd file names: spaces, a newline, a quote and non-ASCII are read whole, never mistaken for another path', () => {
     for (const [p, expected] of [
-      ['apps/web/src/with space.ts', only('browser')],
-      ['apps/web/src/line\nbreak.ts', only('browser')],
-      ['apps/web/src/quote"d.ts', only('browser')],
+      ['apps/web/src/with space.ts', only()],
+      ['apps/web/src/line\nbreak.ts', only()],
+      ['apps/web/src/quote"d.ts', only()],
       ['apps/desktop/Sources/café.swift', only('desktop')],
       ['zzz\napps/web/src/a.ts', ALL], // one unknown name that merely holds a known path on its second line
     ] as const) {
@@ -322,9 +329,9 @@ describe('ci-affected.sh jobs: a path class decides the jobs', () => {
     const base = w.commit(seed, 'base')
     const head = w.commit({ 'apps/web/src/a.ts': 'changed' }, 'web only')
     for (const [rc, expected] of [
-      [0, only('browser', 'desktop')], // the gate says a watched path changed: run
-      [1, only('browser')], // the gate's one skip
-      [2, only('browser', 'desktop')], // the gate errored: never a skip
+      [0, only('desktop')], // the gate says a watched path changed: run
+      [1, only()], // the gate's one skip
+      [2, only('desktop')], // the gate errored: never a skip
     ] as const) {
       writeFileSync(gate, `#!/usr/bin/env bash\nexit ${rc}\n`)
       const r = spawnSync('bash', [join(gateDir, 'ci-affected.sh'), 'jobs', base, head], {
@@ -583,13 +590,13 @@ describe("ci-affected.sh plan: each job is compared with the last commit where t
     const head = w.commit(web(), 'web')
     w.publish()
     const r = w.plan(head)
-    expect(r.jobs).toEqual(only('browser'))
+    expect(r.jobs).toEqual(only())
     expect(r.skips).toEqual([`desktop ${g}`, `mobile ${g}`])
     // every job's base is listed too (report-ci/fast runs the unit tests the change since check's base can reach)
     expect(r.bases).toEqual(ALL.map((j) => `${j} ${g}`))
   })
 
-  it('nyx: a Nyx-only change runs nyx alone and skips the six; a web-only change after a passed nyx skips it', () => {
+  it('nyx: a Nyx-only change runs nyx alone and skips the five; a web-only change after a passed nyx skips it', () => {
     const w = world()
     const g = w.commit({ ...seedFiles, 'apps/nyx/src/a.ts': 'a' }, 'green')
     w.status(g, [...greenRows, ok('nyx')])
@@ -601,7 +608,7 @@ describe("ci-affected.sh plan: each job is compared with the last commit where t
     w.status(nyxOnly, [...ALL.map(skippedOk), ok('nyx')])
     const web1 = w.commit(web(), 'web only')
     w.publish()
-    expect(w.plan(web1).jobs).toEqual(only('browser'))
+    expect(w.plan(web1).jobs).toEqual(only())
   })
 
   it('nyx: a red nyx is never forgotten: green g, a mixed M with nyx not passed, then a web-only T still runs nyx', () => {
@@ -613,11 +620,11 @@ describe("ci-affected.sh plan: each job is compared with the last commit where t
       w.status(m, [...greenRows, `local-ci/nyx\t${state}\tfailed on ci-runner`])
       const t = w.commit(web(2), 'web only')
       w.publish()
-      expect(w.plan(t).jobs, state).toEqual(only('browser').concat('nyx'))
+      expect(w.plan(t).jobs, state).toEqual(only().concat('nyx'))
     }
   })
 
-  it('nyx: when git cannot compare (affected_jobs fails), nyx runs with the six instead of being dropped', () => {
+  it('nyx: when git cannot compare (affected_jobs fails), nyx runs with the five instead of being dropped', () => {
     const w = world()
     const g = w.commit({ ...seedFiles, 'apps/nyx/src/a.ts': 'a' }, 'green')
     w.status(g, [...greenRows, ok('nyx')])
@@ -629,7 +636,7 @@ describe("ci-affected.sh plan: each job is compared with the last commit where t
       `#!/bin/bash\n[ -n "$GIT_FAIL_DIFF" ] && [[ " $* " == *" diff "* ]] && exit 1\nexec ${real} "$@"\n`,
     )
     chmodSync(join(w.T, 'bin', 'git'), 0o755)
-    expect(w.plan(head).jobs).toEqual(only('browser'))
+    expect(w.plan(head).jobs).toEqual(only())
     expect(w.plan(head, { GIT_FAIL_DIFF: '1' }).jobs).toEqual([...ALL, 'nyx'])
   })
 
@@ -643,7 +650,7 @@ describe("ci-affected.sh plan: each job is compared with the last commit where t
     w2.status(g, greenRows)
     const h2 = w2.commit(web(), 'web')
     w2.publish()
-    expect(w2.plan(h2).jobs).toEqual(only('browser'))
+    expect(w2.plan(h2).jobs).toEqual(only())
   })
 
   it('inner commits that never got a status are passed over, and what they changed counts', () => {
@@ -655,7 +662,7 @@ describe("ci-affected.sh plan: each job is compared with the last commit where t
     const head = w.commit(web(), 'tip: web only')
     w.publish()
     // the tip alone touches only web; the push as a whole touched desktop and mobile too
-    expect(w.plan(head).jobs).toEqual(only('browser', 'desktop', 'mobile'))
+    expect(w.plan(head).jobs).toEqual(only('desktop', 'mobile'))
   })
 
   it('a job that failed on the nearest commit runs; a job that passed there is compared with it, though main is red', () => {
@@ -671,7 +678,7 @@ describe("ci-affected.sh plan: each job is compared with the last commit where t
     w.publish()
     const r = w.plan(head)
     // desktop failed at red, so it runs; mobile passed at red and nothing it reads changed since, so it skips
-    expect(r.jobs).toEqual(only('browser', 'desktop'))
+    expect(r.jobs).toEqual(only('desktop'))
     expect(r.skips).toEqual([`mobile ${red}`])
   })
 
@@ -688,7 +695,7 @@ describe("ci-affected.sh plan: each job is compared with the last commit where t
     const head = w.commit(web(3), 'tip')
     w.publish()
     const r = w.plan(head)
-    expect(r.jobs).toEqual(only('browser'))
+    expect(r.jobs).toEqual(only())
     expect(r.skips).toEqual([`desktop ${red}`, `mobile ${red}`])
   })
 
@@ -697,15 +704,15 @@ describe("ci-affected.sh plan: each job is compared with the last commit where t
     const cases: Record<string, { rows: string[]; jobs: string[] }> = {
       pending: {
         rows: at('desktop', 'local-ci/desktop\tpending\trunning on ci-runner'),
-        jobs: only('browser', 'desktop'),
+        jobs: only('desktop'),
       },
-      failure: { rows: at('mobile', 'local-ci/mobile\tfailure\tfailed on ci-runner'), jobs: only('browser', 'mobile') },
-      error: { rows: at('desktop', 'local-ci/desktop\terror\tcancelled'), jobs: only('browser', 'desktop') },
+      failure: { rows: at('mobile', 'local-ci/mobile\tfailure\tfailed on ci-runner'), jobs: only('mobile') },
+      error: { rows: at('desktop', 'local-ci/desktop\terror\tcancelled'), jobs: only('desktop') },
       // no older commit to walk to, so a job with no result here has no base
       partial: { rows: greenRows.slice(0, 3), jobs: ALL },
       'old skip text': {
         rows: at('desktop', 'local-ci/desktop\tsuccess\tskipped (no desktop changes)'),
-        jobs: only('browser', 'desktop'),
+        jobs: only('desktop'),
       },
     }
     for (const [name, { rows, jobs }] of Object.entries(cases)) {
@@ -744,7 +751,7 @@ describe("ci-affected.sh plan: each job is compared with the last commit where t
     const head = w.commit(web(2), 'web again')
     w.publish()
     const r = w.plan(head)
-    expect(r.jobs).toEqual(only('browser'))
+    expect(r.jobs).toEqual(only())
     expect(r.skips).toEqual([`desktop ${g}`, `mobile ${g}`]) // g, where they last ran and passed, not s
     // and a skip in the new words is walked past the same way
     const w2 = world()
@@ -768,7 +775,7 @@ describe("ci-affected.sh plan: each job is compared with the last commit where t
     const g = w.commit(seedFiles, 'all ran')
     w.status(g, greenRows)
     w.commit({ 'apps/desktop/Sources/a.swift': 'desktop change' }, 'inner, never tested')
-    const x = w.commit(web(1), 'desktop skipped here (wrongly, say), browser passed')
+    const x = w.commit(web(1), 'desktop skipped here (wrongly, say), mobile passed')
     w.status(
       x,
       ALL.map((j) =>
@@ -779,7 +786,7 @@ describe("ci-affected.sh plan: each job is compared with the last commit where t
     w.publish()
     const r = w.plan(head)
     // desktop's base is g, and the desktop change after g is in its diff, so it runs; mobile's base is x and skips
-    expect(r.jobs).toEqual(only('browser', 'desktop'))
+    expect(r.jobs).toEqual(only('desktop'))
     expect(r.skips).toEqual([`mobile ${x}`])
   })
 
@@ -792,7 +799,7 @@ describe("ci-affected.sh plan: each job is compared with the last commit where t
     w.status(red, ['local-ci/mobile\tfailure\tfailed on ci-runner', ...greenRows.slice(0, 5), ...filler])
     const head = w.commit(web(), 'web')
     w.publish()
-    expect(w.plan(head).jobs).toEqual(only('browser', 'mobile'))
+    expect(w.plan(head).jobs).toEqual(only('mobile'))
   })
 
   it('line 2 says why a job has no base: failed or pending where, or none in reach', () => {
@@ -829,7 +836,7 @@ describe("ci-affected.sh plan: each job is compared with the last commit where t
     const mid = w.commit({}, 'its statuses cannot be read')
     const head = w.commit(web(), 'web')
     w.publish()
-    expect(w.plan(head).jobs).toEqual(only('browser')) // control: with mid readable (and untested) the walk reaches g
+    expect(w.plan(head).jobs).toEqual(only()) // control: with mid readable (and untested) the walk reaches g
     expect(w.plan(head, { GH_FAIL_SHA: mid }).jobs).toEqual(ALL) // the nearest commit fails; g must not be taken instead
     expect(w.plan(head, { GH_FAIL_SHA: head }).jobs).toEqual(ALL) // the head's own statuses
   })
@@ -855,7 +862,7 @@ describe("ci-affected.sh plan: each job is compared with the last commit where t
     )
     w.publish()
     const r = w.plan(head)
-    expect(r.jobs).toEqual(only('browser'))
+    expect(r.jobs).toEqual(only())
     expect(r.why).toContain(m1.slice(0, 7))
   })
 
@@ -868,7 +875,7 @@ describe("ci-affected.sh plan: each job is compared with the last commit where t
     const head = w.commit(web(), 'pr')
     w.git('checkout', '-q', 'main')
     w.publish()
-    expect(w.plan(head).jobs).toEqual(only('browser', 'mobile'))
+    expect(w.plan(head).jobs).toEqual(only('mobile'))
   })
 
   it('a commit that already has a local-ci status is a rerun: it runs everything, even where its change would skip jobs', () => {
@@ -877,7 +884,7 @@ describe("ci-affected.sh plan: each job is compared with the last commit where t
     w.status(m1, greenRows)
     const m2 = w.commit(web(), 'main 2')
     w.publish()
-    expect(w.plan(m2).jobs).toEqual(only('browser')) // control: no status of its own yet, so desktop and mobile skip
+    expect(w.plan(m2).jobs).toEqual(only()) // control: no status of its own yet, so desktop and mobile skip
     // desktop failed on m2 (a skippable job: the web change cannot reach it); the base has since gone green
     w.status(
       m2,
@@ -904,7 +911,7 @@ describe("ci-affected.sh plan: each job is compared with the last commit where t
       w.publish()
       return { w, m2 }
     }
-    const skipsNormally = only('browser') // a web-only change on a green base: desktop and mobile skip
+    const skipsNormally = only() // a web-only change on a green base: desktop and mobile skip
 
     it("1. this attempt's part, report-only and local-ci statuses are not an earlier run", () => {
       const { w, m2 } = setup()
@@ -986,7 +993,7 @@ describe("ci-affected.sh plan: each job is compared with the last commit where t
     w.publish()
     const r = w.plan(head)
     // mobile failed at red, so it runs. A 30-row read sees no mobile status there, walks on to g and skips it
-    expect(r.jobs).toEqual(only('browser', 'mobile'))
+    expect(r.jobs).toEqual(only('mobile'))
   })
 
   it('it stops looking after a bounded number of commits and then runs everything', () => {
@@ -1228,7 +1235,7 @@ describe('ci-local.sh: it runs the jobs the change can affect and answers honest
   // a skip names the commit where the job last passed: here the seed commit, g0
   const SKIP = (r: { g0: string }, j: string) => `description=skipped: no ${j} inputs changed since ${r.g0.slice(0, 7)}`
 
-  it('a Nyx-only change runs the nyx job alone; the six answer as skipped, none runs', () => {
+  it('a Nyx-only change runs the nyx job alone; the five answer as skipped, none runs', () => {
     const r = run()
     r.env.NYX_TEST_ADMIN_URL = NYX
     r.status(r.g0, greenRows)
@@ -1269,38 +1276,38 @@ describe('ci-local.sh: it runs the jobs the change can affect and answers honest
   })
 
   it('a machine without NYX_TEST_ADMIN_URL never runs or posts nyx: not for a Nyx change, a mixed one, a run that cannot plan or --full', () => {
-    const six = sorted(...ALL)
+    const five = sorted(...ALL)
     const nyxOnly = run()
     nyxOnly.status(nyxOnly.g0, greenRows)
     nyxOnly.land({ 'apps/nyx/src/a.ts': 'x' }, 'nyx only')
     expect(nyxOnly.start().status).toBe(0)
-    expect(nyxOnly.ran()).toEqual(six) // nothing is left to run once nyx is out, so the list stays the six
+    expect(nyxOnly.ran()).toEqual(five) // nothing is left to run once nyx is out, so the list stays the five
     expect(nyxOnly.post('nyx')).toEqual([])
     const mixed = run()
     mixed.status(mixed.g0, greenRows)
     mixed.land({ ...web(), 'apps/nyx/src/a.ts': 'x' }, 'web and nyx')
     expect(mixed.start().status).toBe(0)
-    expect(mixed.ran()).toEqual(sorted('check', 'mod', 'browser', 'image'))
+    expect(mixed.ran()).toEqual(sorted('check', 'mod', 'image'))
     expect(mixed.post('nyx')).toEqual([])
     const noScript = run({ affectedScript: false })
     noScript.land({ 'apps/nyx/src/a.ts': 'x' }, 'nyx tree')
     expect(noScript.start().status).toBe(0)
-    expect(noScript.ran()).toEqual(six)
+    expect(noScript.ran()).toEqual(five)
     expect(noScript.post('nyx')).toEqual([])
     const full = run()
     full.land({ 'apps/nyx/src/a.ts': 'x' }, 'nyx tree')
     expect(full.start(['--ref', 'HEAD', '--full']).status).toBe(0)
-    expect(full.ran()).toEqual(six)
+    expect(full.ran()).toEqual(five)
     expect(full.post('nyx')).toEqual([])
   })
 
-  it('a web-only change on a green base: check, mod, browser and image run; desktop and mobile are skipped and say so', () => {
+  it('a web-only change on a green base: check, mod and image run; desktop and mobile are skipped and say so', () => {
     const r = run()
     r.status(r.g0, greenRows)
     r.land(web(), 'web only')
     const out = r.start()
     expect(out.status, out.stdout + out.stderr).toBe(0)
-    expect(r.ran()).toEqual(sorted('check', 'mod', 'browser', 'image'))
+    expect(r.ran()).toEqual(sorted('check', 'mod', 'image'))
     for (const j of ['desktop', 'mobile']) {
       const p = r.post(j)
       expect(p, j).toHaveLength(1) // one answer, success: never a pending first
@@ -1308,8 +1315,7 @@ describe('ci-local.sh: it runs the jobs the change can affect and answers honest
       expect(p[0], j).toContain(SKIP(r, j))
       expect(p[0], j).not.toContain('passed on')
     }
-    for (const j of ['check', 'mod', 'browser', 'image'])
-      expect(r.post(j, 'success').join('\n'), j).toContain('passed on')
+    for (const j of ['check', 'mod', 'image']) expect(r.post(j, 'success').join('\n'), j).toContain('passed on')
     expect(out.stdout).toContain('desktop skipped: no desktop inputs changed since')
   })
 
@@ -1388,32 +1394,30 @@ describe('ci-local.sh: it runs the jobs the change can affect and answers honest
     expect(readFileSync(r.env.GH_READS as string, 'utf8')).toContain(`GET ${head}`)
   })
 
-  it('only desktop changed: desktop and check run; browser and mobile are skipped', () => {
+  it('only desktop changed: desktop and check run; mobile is skipped', () => {
     const r = run()
     r.status(r.g0, greenRows)
     r.land({ 'apps/desktop/Sources/a.swift': 'changed' }, 'desktop')
     expect(r.start().status).toBe(0)
     expect(r.ran()).toEqual(sorted('check', 'mod', 'image', 'desktop'))
-    expect(r.post('browser')[0]).toContain(SKIP(r, 'browser'))
     expect(r.post('mobile')[0]).toContain(SKIP(r, 'mobile'))
   })
 
-  it('only mobile changed: mobile and check run; browser and desktop are skipped', () => {
+  it('only mobile changed: mobile and check run; desktop is skipped', () => {
     const r = run()
     r.status(r.g0, greenRows)
     r.land({ 'apps/mobile/ios/a.swift': 'changed' }, 'mobile')
     expect(r.start().status).toBe(0)
     expect(r.ran()).toEqual(sorted('check', 'mod', 'image', 'mobile'))
-    expect(r.post('browser')[0]).toContain(SKIP(r, 'browser'))
     expect(r.post('desktop')[0]).toContain(SKIP(r, 'desktop'))
   })
 
-  it('bridge only: check and the browser job; desktop and mobile are skipped', () => {
+  it('bridge only: check, mod and image; desktop and mobile are skipped', () => {
     const r = run()
     r.status(r.g0, greenRows)
     r.land({ 'apps/bridge/src/a.ts': 'changed' }, 'bridge')
     expect(r.start().status).toBe(0)
-    expect(r.ran()).toEqual(sorted('check', 'mod', 'image', 'browser'))
+    expect(r.ran()).toEqual(sorted('check', 'mod', 'image'))
   })
 
   it('a push that changes web and desktop (two commits, one tested) runs the union', () => {
@@ -1422,11 +1426,11 @@ describe('ci-local.sh: it runs the jobs the change can affect and answers honest
     r.land({ 'apps/desktop/Sources/a.swift': 'changed' }, 'inner: desktop, never tested')
     r.land(web(), 'tip: web')
     expect(r.start().status).toBe(0)
-    expect(r.ran()).toEqual(sorted('check', 'mod', 'image', 'browser', 'desktop'))
+    expect(r.ran()).toEqual(sorted('check', 'mod', 'image', 'desktop'))
     expect(r.post('mobile')[0]).toContain(SKIP(r, 'mobile'))
   })
 
-  it('an unknown path runs all six jobs and skips nothing', () => {
+  it('an unknown path runs all five jobs and skips nothing', () => {
     const r = run()
     r.status(r.g0, greenRows)
     r.land({ 'brand-new-folder/file.txt': 'x' }, 'unknown')
@@ -1443,7 +1447,7 @@ describe('ci-local.sh: it runs the jobs the change can affect and answers honest
     )
     r.land(web(), 'web only, base red')
     expect(r.start().status).toBe(0)
-    expect(r.ran()).toEqual(sorted('check', 'mod', 'image', 'browser', 'desktop'))
+    expect(r.ran()).toEqual(sorted('check', 'mod', 'image', 'desktop'))
     expect(r.post('mobile')[0]).toContain(SKIP(r, 'mobile'))
   })
 
@@ -1501,7 +1505,7 @@ describe('ci-local.sh: it runs the jobs the change can affect and answers honest
     off.env.TALOS_GUI_TESTS = '0'
     off.env.TALOS_CI_FORCE_DESKTOP = 'no'
     expect(off.start().status).toBe(0)
-    expect(off.ran()).toEqual(sorted('check', 'mod', 'browser', 'image'))
+    expect(off.ran()).toEqual(sorted('check', 'mod', 'image'))
   })
 
   it('a red check fails the run; the skipped jobs are still answered as skipped, not as failures', () => {
@@ -1618,16 +1622,16 @@ describe('ci-local.sh: it runs the jobs the change can affect and answers honest
     expect(withBase.vitest[0]).toContain(`--changed ${withBase.g0}`)
     // no retry, and the flake reporter, as in check's own Vitest
     expect(withBase.vitest[0]).toMatch(/--retry=0 --reporter=default --reporter=\S+\/scripts\/ci-flake-vitest\.ts/)
-    // check's own base, when the jobs' bases differ: check passed at c1, browser was only skipped there (its base is g0)
+    // check's own base, when the jobs' bases differ: check passed at c1, mobile was only skipped there (its base is g0)
     {
       const r = run()
       r.status(r.g0, greenRows)
-      const c1 = r.land(web(1), 'check passed here, browser skipped')
+      const c1 = r.land(web(1), 'check passed here, mobile skipped')
       r.status(
         c1,
         ALL.map((j) =>
-          j === 'browser'
-            ? `local-ci/browser\tsuccess\tskipped: no browser inputs changed since ${r.g0.slice(0, 7)}`
+          j === 'mobile'
+            ? `local-ci/mobile\tsuccess\tskipped: no mobile inputs changed since ${r.g0.slice(0, 7)}`
             : ok(j),
         ),
       )

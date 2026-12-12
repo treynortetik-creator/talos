@@ -434,7 +434,6 @@ describe('ci-runner.sh: the hostile nightly posts under hostile-ci/ and runs onl
       ['', 'fast'],
       // Titan's report-only copies (CI_TITAN_HOSTILE=shadow: plan's report-ci prefix)
       ['report-ci', 'check'],
-      ['report-ci', 'browser-e2e'],
     ])
       spawnSync('bash', ['-c', `. "${LOCKS}"\nci_post_status owner/talos-app ${SHA} ${job} success words`], {
         env: { PATH: `${b}:${process.env.PATH}`, CI_HOSTILE: '1', CI_STATUS_PREFIX: prefix as string },
@@ -445,18 +444,17 @@ describe('ci-runner.sh: the hostile nightly posts under hostile-ci/ and runs onl
       'context=hostile-ci/part-check',
       'context=hostile-ci/report-fast',
       'context=hostile-ci/report-check',
-      'context=hostile-ci/report-browser-e2e',
     ])
   })
 
   it('the verdict never reads hostile-ci/*: a red hostile run leaves a green push verdict green, and alone is no verdict', () => {
-    const six = ['check', 'mod', 'browser', 'image', 'desktop', 'mobile']
+    const five = ['check', 'mod', 'image', 'desktop', 'mobile']
     const rows = [
-      ...six.map((c) => `hostile-ci/${c}\tfailure\tfailed on ci-runner`),
-      ...six.map((c) => `local-ci/${c}\tsuccess\tpassed on ci-runner in 40s`),
+      ...five.map((c) => `hostile-ci/${c}\tfailure\tfailed on ci-runner`),
+      ...five.map((c) => `local-ci/${c}\tsuccess\tpassed on ci-runner in 40s`),
     ]
     expect(runnerSh(`ci_classify <<'X'\n${rows.join('\n')}\nX`).stdout.split('\t')[0]).toBe('green')
-    expect(runnerSh(`ci_classify <<'X'\n${rows.slice(0, 6).join('\n')}\nX`).stdout.split('\t')[0]).toBe('none')
+    expect(runnerSh(`ci_classify <<'X'\n${rows.slice(0, 5).join('\n')}\nX`).stdout.split('\t')[0]).toBe('none')
   })
 
   it('plan: with every machine switched on, the hostile run plans no part elsewhere', () => {
@@ -469,8 +467,6 @@ describe('ci-runner.sh: the hostile nightly posts under hostile-ci/ and runs onl
       CI_CYCLOPS: 'on',
       CI_HESTIA: 'on',
       CI_TITAN_IMAGE: 'on',
-      CI_TITAN_BROWSER: 'e2e',
-      CI_BROWSER_E2E_WAIT: '600',
     }
     const normal = planSh(on).stdout
     expect(normal).toMatch(/^delphi=\S/m) // the nightly does plan them
@@ -486,7 +482,7 @@ describe('ci-runner.sh: the hostile nightly posts under hostile-ci/ and runs onl
     for (const k of Object.keys(out).filter((k) => k !== 'sha')) expect(out[k], k).toBe('')
   })
 
-  describe('plan: CI_TITAN_HOSTILE=shadow also sends check and the e2e packages to Titan, report-only', () => {
+  describe('plan: CI_TITAN_HOSTILE=shadow also sends check to Titan, report-only', () => {
     const on = {
       GITHUB_EVENT_NAME: 'schedule',
       GITHUB_REF: 'refs/heads/main',
@@ -497,8 +493,6 @@ describe('ci-runner.sh: the hostile nightly posts under hostile-ci/ and runs onl
       CI_CYCLOPS: 'on',
       CI_HESTIA: 'on',
       CI_TITAN_IMAGE: 'on',
-      CI_TITAN_BROWSER: 'e2e',
-      CI_BROWSER_E2E_WAIT: '600',
       CI_TITAN_CHECK: 'on',
       CI_CHECK_WAIT: '900',
     }
@@ -516,51 +510,44 @@ describe('ci-runner.sh: the hostile nightly posts under hostile-ci/ and runs onl
       }
     }
     const rest = (o: Record<string, string>) =>
-      Object.entries(o).filter(([k]) => !['sha', 'check_titan', 'browser_e2e', 'linux_label'].includes(k))
+      Object.entries(o).filter(([k]) => !['sha', 'check_titan', 'linux_label'].includes(k))
 
-    it('shadow: check_titan and browser_e2e are report-ci on titan-b; nothing else goes anywhere, nothing waits for them', () => {
+    it('shadow: check_titan is report-ci on titan-b; nothing else goes anywhere, nothing waits for them', () => {
       const { out } = plan({ ...on, CI_TITAN_HOSTILE: 'shadow' })
       expect(out.check_titan).toBe('report-ci')
-      expect(out.browser_e2e).toBe('report-ci')
+      expect(out).not.toHaveProperty('browser_e2e') // browser is cut: the plan has no such output
       // Titan's second runner: a push landing during the hostile run never queues its Titan jobs behind these
       expect(out.linux_label).toBe('talos-ci-linux-b')
       expect(
         plan({ ...on, CI_HOSTILE: '', GITHUB_EVENT_NAME: 'push', CI_TITAN_HOSTILE: 'shadow' }).out.linux_label,
       ).toBe('')
-      const paused = { ...on, CI_TITAN_BROWSER: 'off', CI_TITAN_CHECK: 'off', CI_TITAN_HOSTILE: 'shadow' }
+      const paused = { ...on, CI_TITAN_CHECK: 'off', CI_TITAN_HOSTILE: 'shadow' }
       expect(plan(paused).out.linux_label).toBe('') // nothing on Titan: no label either
       for (const [k, v] of rest(out)) expect(v, k).toBe('') // no wait, no fold, no image, no shards, no Hestia
     })
 
     it('shadow with the push switches in shadow too: the same; a push is untouched by it', () => {
-      const env = { ...on, CI_TITAN_CHECK: 'shadow', CI_TITAN_BROWSER: 'e2e-shadow', CI_TITAN_HOSTILE: 'shadow' }
+      const env = { ...on, CI_TITAN_CHECK: 'shadow', CI_TITAN_HOSTILE: 'shadow' }
       expect(plan(env).out).toMatchObject({
         check_titan: 'report-ci',
-        browser_e2e: 'report-ci',
-        e2e_wait: '',
         check_wait: '',
       })
       const push = plan({ ...on, CI_HOSTILE: '', GITHUB_EVENT_NAME: 'push', CI_TITAN_HOSTILE: 'shadow' }).out
-      // (browser is whole on Titan since 2026-12-05, so a push plans no e2e part; the hostile run above keeps its report-only copy)
-      expect(push).toMatchObject({ check_titan: 'ci-part', check_wait: '900', browser_e2e: '', e2e_wait: '' })
+      expect(push).toMatchObject({ check_titan: 'ci-part', check_wait: '900' })
     })
 
-    it('the gaming pause (all three Titan switches off) keeps the hostile parts off Titan; each follows its own switch', () => {
+    it('the gaming pause (the Titan switches off) keeps the hostile parts off Titan; each follows its own switch', () => {
       const paused = {
         ...on,
         CI_TITAN_IMAGE: 'off',
-        CI_TITAN_BROWSER: 'off',
         CI_TITAN_CHECK: 'off',
         CI_TITAN_HOSTILE: 'shadow',
       }
-      expect(plan(paused).out).toMatchObject({ check_titan: '', browser_e2e: '' })
-      expect(plan({ ...on, CI_TITAN_CHECK: 'off', CI_TITAN_HOSTILE: 'shadow' }).out).toMatchObject({
-        check_titan: '',
-        browser_e2e: 'report-ci',
-      })
+      expect(plan(paused).out).toMatchObject({ check_titan: '' })
+      expect(plan({ ...on, CI_TITAN_CHECK: 'off', CI_TITAN_HOSTILE: 'shadow' }).out).toMatchObject({ check_titan: '' })
       // on without its wait plans nothing on Titan for a push, so nothing for the hostile run either
-      const noWait = { ...on, CI_BROWSER_E2E_WAIT: '', CI_TITAN_HOSTILE: 'shadow' }
-      expect(plan(noWait).out).toMatchObject({ check_titan: 'report-ci', browser_e2e: '' })
+      const noWait = { ...on, CI_CHECK_WAIT: '', CI_TITAN_HOSTILE: 'shadow' }
+      expect(plan(noWait).out).toMatchObject({ check_titan: '' })
     })
 
     it('off, unset or an unknown value: everything on Lemnos, as before; an unknown value says so', () => {
@@ -641,8 +628,8 @@ describe('ci-runner.yml: the hostile nightly by its own schedule, or by hand', (
   it("plan reads CI_TITAN_HOSTILE; Lemnos's two shadow compares never run for the hostile nightly", () => {
     expect(yml).toMatch(/\n {6}CI_TITAN_HOSTILE: \$\{\{ vars\.CI_TITAN_HOSTILE \}\}\n/)
     expect(yml).toMatch(/\n {6}linux_label: \$\{\{ steps\.plan\.outputs\.linux_label \}\}\n/)
-    // browser-e2e and check-titan take plan's label (titan-b for the hostile copies), the image job its own
-    for (const job of ['browser-e2e', 'check-titan']) {
+    // check-titan takes plan's label (titan-b for the hostile copies), the image job its own
+    for (const job of ['check-titan']) {
       const body = yml.slice(yml.indexOf(`\n  ${job}:\n`) + 1).split(/\n {2}\S/)[0]
       expect(body, job).toContain(
         `runs-on: [self-hosted, Linux, "\${{ needs.plan.outputs.linux_label || 'talos-ci-linux' }}"]`,
@@ -650,10 +637,7 @@ describe('ci-runner.yml: the hostile nightly by its own schedule, or by hand', (
     }
     const titanJob = yml.slice(yml.indexOf('\n  titan:\n') + 1).split(/\n {2}\S/)[0]
     expect(titanJob).toContain('runs-on: [self-hosted, Linux, talos-ci-linux]\n')
-    for (const name of [
-      "Compare Titan's e2e packages with Lemnos's (shadow)",
-      "Compare Titan's check with Lemnos's, test by test (shadow)",
-    ]) {
+    for (const name of ["Compare Titan's check with Lemnos's, test by test (shadow)"]) {
       const at = yml.indexOf(`- name: ${name}`)
       expect(at, name).toBeGreaterThan(0)
       expect(yml.slice(at).split('\n')[1], name).toContain("&& env.CI_HOSTILE != '1' &&")
@@ -710,13 +694,13 @@ describe('ci-runner.yml: the hostile nightly by its own schedule, or by hand', (
     expect(cancel(dispatch, { hostile: false })).toBe(true)
   })
 
-  it('the green job is for a push, or a marked browser re-dispatch, only, so a hostile run never moves green', () => {
+  it('the green job is for a push of main only, so a hostile run never moves green', () => {
     const green = yml.split('\n  green:\n')[1]?.split('\n  close:\n')[0] as string
     const cond = green.match(/^    if: \$\{\{ (.*) \}\}/m)?.[1] ?? ''
     expect(cond).toBe(
-      "!cancelled() && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.redispatch_of != '' && inputs.jobs == 'browser')) && needs.ci.outputs.superseded != 'true'",
+      "!cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.ci.outputs.superseded != 'true'",
     )
-    // a hostile run is a schedule, or a dispatch with jobs unset and no re-dispatch marker: neither passes the condition
+    // a hostile run is a schedule or a dispatch: neither passes the condition
     expect(cond).not.toContain('schedule')
   })
 })

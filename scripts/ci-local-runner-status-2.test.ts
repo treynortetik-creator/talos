@@ -333,39 +333,6 @@ describe('a job that warned', () => {
   })
 })
 
-describe("the browser job's environment has no proxy, and localhost is never sent through one", () => {
-  const PROXIES = ['http_proxy', 'https_proxy', 'all_proxy', 'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY']
-  it('ci_browser_env clears every proxy variable and sets NO_PROXY for localhost and 127.0.0.1', async () => {
-    const r = repo('job_x() { ci_browser_env; env > "$HOME/env"; }')
-    const proxies = Object.fromEntries(PROXIES.map((v) => [v, 'http://proxy.example.com:3128']))
-    const run = r.start([...withStatus, '--jobs', 'x'], { ...repoArgs, ...proxies, NO_PROXY: 'example.com' })
-    expect(await run.done, run.out()).toBe(0)
-    const env = readFileSync(join(r.home, 'env'), 'utf8').split('\n')
-    for (const v of PROXIES)
-      expect(
-        env.filter((l) => l.startsWith(`${v}=`)),
-        v,
-      ).toEqual([])
-    expect(env).toContain('NO_PROXY=localhost,127.0.0.1')
-    expect(env).toContain('no_proxy=localhost,127.0.0.1')
-  })
-
-  it('job_browser calls it after the browser download, which may need a proxy, and before any test runs', () => {
-    const text = readFileSync(join(dirname(script), 'ci-local/jobs-mod-browser.sh'), 'utf8') // job_browser is there
-    const fn = (name: string) =>
-      text.slice(text.indexOf(`${name}() {`), text.indexOf('\n}\n', text.indexOf(`${name}() {`)))
-    // browser_ready (both browser jobs' first steps): the download, then the proxy taken out
-    const ready = fn('browser_ready')
-    expect(ready.indexOf('playwright install')).toBeGreaterThan(-1)
-    expect(ready.indexOf('ci_browser_env')).toBeGreaterThan(ready.indexOf('playwright install'))
-    const job = fn('job_browser')
-    expect(job.indexOf('browser_ready')).toBeGreaterThan(-1)
-    // the tests are in browser_tests (run by job_browser under the heavy lock), started only after browser_ready
-    expect(fn('browser_tests')).toContain('test:browser')
-    expect(job.indexOf('browser_ready')).toBeLessThan(job.indexOf('suites browser_tests'))
-  })
-})
-
 describe('a test that passed on retry', () => {
   // A job's test runners append "<test>\t<file>" to CI_FLAKE_FILE for each test that failed once and passed when run again.
   const jobs = `job_flaky() { printf 'flips once\\tsrc/a.test.ts\\n' >> "$CI_FLAKE_FILE"; }

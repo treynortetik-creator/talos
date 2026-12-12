@@ -33,7 +33,7 @@ describe("gate.sh and the land broker's seatbelt", () => {
       s,
     )
 
-  it('every vitest, bun, playwright, typecheck, lint, timing and test-delta command goes through twrap or a test step (which wraps it)', () => {
+  it('every vitest, bun, typecheck, lint, timing and test-delta command goes through twrap or a test step (which wraps it)', () => {
     const bad = st.filter(
       (s) =>
         runsCode(s) &&
@@ -56,7 +56,6 @@ describe("gate.sh and the land broker's seatbelt", () => {
       'vitest related',
       'test-parallel',
       'bun test',
-      'playwright test',
     ])
       expect(
         st.some((s) => s.includes(needle) && /(twrap|tstep|rstep)/.test(s)),

@@ -83,6 +83,24 @@ function machine(extra: Record<string, string> = {}) {
     tags.set(c, name)
     return track(c)
   }
+  // a desktop hold (heavy-lock.sh desktop): the same command shape as a gate's
+  const desk = (name: string, more: Record<string, string> = {}) => {
+    const c = spawn(
+      'bash',
+      [
+        HL,
+        'desktop',
+        name,
+        '--',
+        'sh',
+        '-c',
+        `echo "$$" > "${cache}/${name}.ran"; ${waitForFile(`${cache}/${name}.go`)}`,
+      ],
+      { env: { ...env, ...more } },
+    )
+    tags.set(c, name)
+    return track(c)
+  }
   // a CI run: takes a run slot as ci-local.sh does (ci_acquire_slot), writes <tag>.ran, waits for <tag>.go, releases. inner: it then
   // takes a CI slot of the suites mutex the way a job does (no CI_MUTEX_WHAT: a ci ticket) and writes <tag>.inner
   // 'quiet': the unit is check's quiet group (ci_mutex_all, every one of CI's slots), asked for only once <name>.start is there
@@ -233,7 +251,7 @@ echo done > "${cache}/${name}.done"
     writeFileSync(join(lock, 'owner'), `${dead}\n\n${dead}-x-1\n`)
     writeFileSync(join(lock, 'what'), 'a crashed holder\n')
   }
-  return { cache, env, locks, until, ran, has, gate, ci, foldRun, yieldRun, alerts, status, queue, fakeHolder }
+  return { cache, env, locks, until, ran, has, gate, desk, ci, foldRun, yieldRun, alerts, status, queue, fakeHolder }
 }
 
 describe('gate and CI take turns', () => {
@@ -1558,5 +1576,167 @@ echo +C >> "${log}"; sleep 0.2; echo -C >> "${log}"
       ) // one: the older one
       expect(check(m2, 'ci', c2, T0 + 100)).toBe('0:') // the older code's gate that came later waits for the run, as it always did
     })
+  })
+})
+
+describe("a desktop hold that is not CI's takes the gates' turn", () => {
+  it('waits while a CI run is on, says so, and starts when the run ends', async () => {
+    const m = machine()
+    const run = m.ci('runA')
+    await m.until(() => m.ran('runA'))
+    const d = m.desk('d1')
+    await m.until(() => /CI runs hold the machine/.test(d.err()))
+    await sleep(500) // timing-ok: a window in which it must not start
+    expect(m.ran('d1')).toBe(false)
+    run.go()
+    expect(await run.done).toBe(0)
+    await m.until(() => m.ran('d1'))
+    d.go()
+    expect(await d.done).toBe(0)
+  })
+
+  it('refuses with 75 when the turn does not come within HEAVY_LOCK_TIMEOUT', async () => {
+    const m = machine()
+    const run = m.ci('runA')
+    await m.until(() => m.ran('runA'))
+    const d = m.desk('d1', { HEAVY_LOCK_TIMEOUT: '2' })
+    expect(await d.done).toBe(75)
+    expect(m.ran('d1')).toBe(false)
+    run.go()
+  })
+
+  it('a CI job (TALOS_CI_SLOT_RUN=1) passes straight through beside a CI run', async () => {
+    const m = machine()
+    const run = m.ci('runA')
+    await m.until(() => m.ran('runA'))
+    const d = m.desk('d1', { TALOS_CI_SLOT_RUN: '1' })
+    await m.until(() => m.ran('d1'))
+    d.go()
+    expect(await d.done).toBe(0)
+    run.go()
+  })
+
+  it('a CI run that arrives while a desktop hold runs waits until it ends, and says so', async () => {
+    const m = machine()
+    const d = m.desk('d1')
+    await m.until(() => m.ran('d1'))
+    const run = m.ci('runA')
+    await m.until(() => /a gate holds the machine/.test(run.err()))
+    await sleep(500) // timing-ok: a window in which it must not start
+    expect(m.ran('runA')).toBe(false)
+    expect(m.status()).toMatch(/turns: the gates': pid \d+ \(desktop-hold d1/)
+    d.go()
+    expect(await d.done).toBe(0)
+    await m.until(() => m.ran('runA'))
+    run.go()
+    expect(await run.done).toBe(0)
+  })
+
+  it('a desktop hold queued behind a CI run goes before a CI run queued after it', async () => {
+    const m = machine()
+    const a = m.ci('runA')
+    await m.until(() => m.ran('runA'))
+    const d = m.desk('d1')
+    await m.until(() => /CI runs hold the machine/.test(d.err()))
+    const b = m.ci('runB') // arrives while the desktop hold waits: it goes behind it
+    await m.until(() => /gates that are queued go before this run/.test(b.err()))
+    a.go()
+    expect(await a.done).toBe(0)
+    await m.until(() => m.ran('d1'))
+    await sleep(500) // timing-ok: a window in which it must not start
+    expect(m.ran('runB')).toBe(false)
+    d.go()
+    expect(await d.done).toBe(0)
+    await m.until(() => m.ran('runB'))
+    b.go()
+    expect(await b.done).toBe(0)
+  })
+
+  // the gate's swift_build and swift_limited, cut out of gate.sh as they are, with the swift tool stubbed: build and tests are one hold
+  it("the gate's swift build and tests take the turn once, and a heavy hold after them does not wait for it", async () => {
+    const m = machine()
+    const src = readFileSync(join(here, 'gate.sh'), 'utf8')
+    const fn = (name: string) => src.match(new RegExp(`^${name}\\(\\) \\{\\n[\\s\\S]*?\\n\\}\\n`, 'm'))?.[0] ?? ''
+    expect(fn('swift_build')).toContain('swift_limited')
+    const pkg = join(m.cache, 'pkg')
+    mkdirSync(pkg, { recursive: true })
+    const bin = join(m.cache, 'bin')
+    mkdirSync(bin)
+    writeFileSync(
+      join(bin, 'swift'),
+      `#!/bin/sh\necho "$1 $(sed -n 1p "${m.locks}/mutex-desktop/owner") $(sed -n 3p "${m.locks}/mutex-desktop/owner")" >> "${m.cache}/swift.log"\n[ "$1" = test ] && echo "Test run with 3 tests passed"\nexit 0\n`,
+      { mode: 0o755 },
+    )
+    const script = join(m.cache, 'harness.sh')
+    writeFileSync(
+      script,
+      `set -u\nGS="${here}" TALOS_TEST_TIME_FACTOR=1 TMPDIR="${m.cache}"\nsay() { printf 'gate: %s\\n' "$*" >&2; }\n${fn('swift_build')}\n${fn('swift_limited')}\ncd "${pkg}"\nswift_build .\necho "swift_build=$?"\nbash "${HL}" run later -- touch "${m.cache}/later.ran"\necho "later=$?"\n`,
+    )
+    const run = m.ci('runA')
+    await m.until(() => m.ran('runA'))
+    const g = spawn('bash', [script], { env: { ...m.env, PATH: `${bin}:${process.env.PATH}` } })
+    const out = new Promise<number | null>((r) => g.on('exit', (c) => r(c)))
+    const said: string[] = []
+    g.stdout.on('data', (d) => said.push(String(d)))
+    g.stderr.on('data', (d) => said.push(String(d)))
+    kids.push(g)
+    await m.until(() => /CI runs hold the machine/.test(said.join('')))
+    expect(existsSync(join(m.cache, 'swift.log'))).toBe(false) // not started while CI holds the turn
+    run.go()
+    expect(await run.done).toBe(0)
+    expect(await out).toBe(0)
+    const rows = readFileSync(join(m.cache, 'swift.log'), 'utf8').trim().split('\n')
+    expect(rows.map((r) => r.split(' ')[0])).toEqual(['build', 'test'])
+    expect(new Set(rows.map((r) => r.split(' ').slice(1).join(' '))).size).toBe(1) // the same owner and nonce: one hold, not two
+    expect(said.join('')).toMatch(/swift_build=0/)
+    expect(existsSync(join(m.cache, 'later.ran'))).toBe(true)
+    expect((said.join('').match(/waiting for the desktop mutex: CI runs hold/g) ?? []).length).toBe(1)
+  })
+
+  it('a run inside a desktop hold takes no second turn: a starved CI run queued meanwhile waits for the hold, not the other way round', async () => {
+    const m = machine()
+    // the outer desktop hold (ci.sh by hand), then its inner heavy-lock.sh run once outer.go is there
+    const outer = spawn(
+      'bash',
+      [
+        HL,
+        'desktop',
+        'outer',
+        '--',
+        'sh',
+        '-c',
+        `echo x > "${m.cache}/outer.ran"; ${waitForFile(`${m.cache}/outer.go`)}; bash "${HL}" run inner -- touch "${m.cache}/inner.ran"`,
+      ],
+      { env: { ...m.env, HEAVY_LOCK_TIMEOUT: '60' } },
+    )
+    const done = new Promise<number | null>((r) => outer.on('exit', (c) => r(c)))
+    kids.push(outer)
+    await m.until(() => m.ran('outer'))
+    const c = m.ci('runC', { CI_TURN_PASS_MAX_S: '1' }) // queues behind the hold and is starved after a second
+    await m.until(() => /a gate holds the machine/.test(c.err()))
+    await sleep(1_500) // timing-ok: the run's own cap of seconds (CI_TURN_PASS_MAX_S=1) has to pass
+    writeFileSync(join(m.cache, 'outer.go'), '')
+    await m.until(() => m.ran('inner')) // without the fix the inner run waits for the starved run, which waits for the hold
+    expect(await done).toBe(0)
+    await m.until(() => m.ran('runC')) // and the run goes after the hold, with no fail-open
+    expect(m.alerts()).toEqual([])
+    c.go()
+    expect(await c.done).toBe(0)
+  })
+
+  it('a desktop hold inside a CI step (a holder of a CI slot) passes through while CI holds its turn', async () => {
+    const m = machine()
+    const run = m.ci('runA')
+    await m.until(() => m.ran('runA'))
+    const c = spawn(
+      'bash',
+      [HL, 'ci', 'outer', '--', 'bash', HL, 'desktop', 'inner', '--', 'sh', '-c', `echo x > "${m.cache}/inner.ran"`],
+      { env: { ...m.env, HEAVY_LOCK_TIMEOUT: '30' } },
+    )
+    const done = new Promise<number | null>((r) => c.on('exit', (code) => r(code))) // listening from the start: it may exit before inner.ran is seen
+    kids.push(c)
+    await m.until(() => m.ran('inner'))
+    expect(await done).toBe(0)
+    run.go()
   })
 })

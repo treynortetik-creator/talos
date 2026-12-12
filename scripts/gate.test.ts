@@ -61,14 +61,11 @@ function repo() {
   cpSync(join(here, 'gate'), join(T, 'scripts/gate'), { recursive: true })
   cpSync(join(here, 'talos-machine.sh'), join(T, 'scripts/talos-machine.sh'))
   put('docs/a.md')
-  put('e2e/playwright.config.ts', 'export default {}\n') // the e2e package: --full runs it
-  put('apps/web/playwright.config.ts', 'export default {}\n') // the web app's browser specs: --full runs them
   put('apps/web/src/a.ts')
   put('apps/bridge/src/notify.ts')
   put('apps/bridge/test/notify.test.ts', "import { x } from '../src/notify.ts'\n")
   put('apps/bridge/test/other.test.ts', "import { y } from '../src/other.ts'\n")
   put('scripts/thing.sh')
-  put('scripts/old-client.sh') // the old-client step is there to run (it runs only when this file and e2e/ exist)
   put('scripts/thing.test.ts', "const script = 'scripts/thing.sh'\n")
   for (const n of ['tmp-sweep', 'setup-docs-public', 'pane-strings']) put(`scripts/${n}.test.ts`, 'x\n') // the broker's pre-land tests: --checks-only runs them
   git('add', '-A')
@@ -167,7 +164,7 @@ describe('gate.sh picks the suites from the changed paths', () => {
     expect(p.stdout.trim().split('\n')).toEqual([...CHECKS, 'bun-all'])
   })
 
-  it('a nested bridge test runs itself; deleted, it runs the whole suite; a deleted pairing file still runs the pairing specs', () => {
+  it('a nested bridge test runs itself; deleted, it runs the whole suite', () => {
     const r = repo()
     r.commit({ 'apps/bridge/test/sub/x.test.ts': 'x\n', 'apps/bridge/src/enroll-cli.ts': 'x\n' })
     const base = r.git('rev-parse', 'HEAD')
@@ -179,7 +176,7 @@ describe('gate.sh picks the suites from the changed paths', () => {
     r.git('commit', '-qm', 'rm')
     const gone = r.gate('--plan', '--base', base2).stdout.trim().split('\n')
     expect(gone).toContain('bun-all')
-    expect(gone).toContain('\ttests/01-enroll.spec.ts')
+    expect(gone.some((l) => /spec|e2e/.test(l))).toBe(false) // no browser spec is planned for a deleted pairing file
   })
 
   it('a changed bridge test runs itself only', () => {
@@ -879,15 +876,12 @@ describe('gate.sh picks the suites from the changed paths', () => {
       'scripts/test-parallel.test.ts', // the ci-requires headers, and bun's own list of the bridge's test files
       'apps/bridge/test/install-sandbox.test.ts', // no bridge test runs install.sh outside a temp folder
       'scripts/ci-local-check-titan.test.ts', // the macOS-only list against every test file check runs
-      'scripts/spec-skip-lint.test.ts', // no *.spec.ts skips by machine
-      'scripts/ci-flake-reporters.test.ts', // no *.spec.ts replaces its project's launchOptions without the flag
       'scripts/ci-affected.test.ts', // ci-affected.sh lists what the install and kit tests import
     ]
     for (const g of guards) r.put(g, readFileSync(join(here, '..', g), 'utf8'))
     r.put('apps/bridge/test/supervisor/cli.test.ts')
     r.put('apps/bridge/test-contract/a.contract.vitest.ts')
     r.put('packages/protocol/test/p.test.ts')
-    r.put('e2e/tests/02-chat.spec.ts')
     r.commit({ 'scripts/root-install.test.ts': 'x\n' })
     const titan = '\tscripts/ci-local-check-titan.test.ts'
     const planAfter = (files: Record<string, string>) => {
@@ -924,14 +918,6 @@ describe('gate.sh picks the suites from the changed paths', () => {
       'vitest',
       '\tpackages/protocol/test/p.test.ts',
       titan,
-    ])
-    expect(planAfter({ 'e2e/tests/02-chat.spec.ts': 'y\n' })).toEqual([
-      ...CHECKS,
-      'vitest',
-      '\tscripts/ci-flake-reporters.test.ts',
-      '\tscripts/spec-skip-lint.test.ts',
-      'e2e',
-      '\ttests/02-chat.spec.ts',
     ])
     expect(planAfter({ 'scripts/root-install.test.ts': 'y\n' })).toEqual([
       ...CHECKS,
@@ -971,150 +957,6 @@ describe('gate.sh picks the suites from the changed paths', () => {
     docs.git('rm', '-q', 'docs/a.md')
     docs.git('commit', '-qm', 'rm')
     expect(docs.plan()).toEqual(CHECKS) // not in a Vitest app
-  })
-
-  it('an e2e spec runs itself; a change to what every spec runs on (the harness, the config) runs them all', () => {
-    const r = repo()
-    r.commit({ 'e2e/tests/02-chat.spec.ts': 'x\n', 'e2e/tests/journeys/edit-approve.spec.ts': 'x\n' })
-    expect(r.plan()).toEqual([...CHECKS, 'e2e', '\ttests/02-chat.spec.ts', '\ttests/journeys/edit-approve.spec.ts'])
-    const s = repo()
-    s.commit({ 'e2e/harness/stack.ts': 'x\n' })
-    expect(s.plan()).toEqual([...CHECKS, 'e2e-all', 'old-client'])
-    const t = repo()
-    t.commit({ 'e2e/README.md': 'x\n' })
-    expect(t.plan()).toEqual(CHECKS) // words only
-  })
-
-  it('a change on the pairing path (enroll CLI, web pages, relay auth) also runs the pairing e2e specs', () => {
-    const pairing = ['\ttests/01-enroll.spec.ts', '\ttests/08-devices.spec.ts', '\ttests/12-device-proof.spec.ts']
-    for (const f of [
-      'apps/bridge/src/enroll-cli.ts',
-      'apps/bridge/src/enrollment.ts',
-      'apps/bridge/src/cli-main.ts',
-      'apps/web/src/features/auth/EnrollPage.tsx',
-      'apps/relay/src/auth/index.ts',
-      'apps/bridge/src/enroll-files.ts',
-      'apps/web/src/lib/deviceKey.ts',
-      'packages/protocol/src/device-proof.ts',
-    ]) {
-      const r = repo()
-      r.commit({ [f]: 'x\n' })
-      const plan = r.plan()
-      expect(plan, f).toContain('e2e')
-      for (const spec of pairing) expect(plan, f).toContain(spec)
-    }
-    // two pairing files in one change: each spec once
-    const both = repo()
-    both.commit({ 'apps/bridge/src/enroll-cli.ts': 'x\n', 'apps/relay/src/auth/index.ts': 'x\n' })
-    for (const spec of pairing)
-      expect(
-        both.plan().filter((l) => l === spec),
-        spec,
-      ).toHaveLength(1)
-    const other = repo()
-    other.commit({ 'apps/bridge/src/memory/x.ts': 'x\n' })
-    expect(other.plan()).not.toContain('e2e') // not every bridge change
-  })
-
-  it('an e2e spec with a `// gate-reads:` line runs when a changed or deleted file matches it, in the e2e list and no other', () => {
-    const r = repo()
-    r.put(
-      'e2e/tests/schedules.spec.ts',
-      '// gate-reads: apps/bridge/src/schedules/* apps/relay/src/core/schedules.ts\ntest\n',
-    )
-    r.put(
-      'e2e/tests/02-chat.spec.ts',
-      "// gate-reads: apps/web/src/features/chat/*\nconst s = '// gate-reads: apps/bridge/src/*'\n",
-    )
-    r.put('apps/bridge/src/schedules/service.ts')
-    r.git('add', '-A')
-    r.git('commit', '-qm', 'marks')
-    const marked = r.git('rev-parse', 'HEAD')
-    const planOf = (base: string) => {
-      const p = spawnSync('bash', ['scripts/gate.sh', '--plan', '--base', base], { cwd: r.T, env, encoding: 'utf8' })
-      expect(p.stderr).not.toContain('plan-check:') // the second count agreed
-      expect(p.status, p.stderr).toBe(0)
-      return p.stdout.trim().split('\n')
-    }
-    // a bridge file under the folder: the whole bridge suite (as before) and now the spec, once, relative to e2e/
-    r.commit({ 'apps/bridge/src/schedules/service.ts': 'y\n', 'apps/bridge/src/schedules/more.ts': 'y\n' })
-    expect(planOf(marked)).toEqual([...CHECKS, 'bun-all', 'e2e', '\ttests/schedules.spec.ts'])
-    // a file outside every pattern (and a line that is only text inside a string) plans no spec
-    const before = r.git('rev-parse', 'HEAD')
-    r.commit({ 'apps/bridge/src/schedulesx/a.ts': 'y\n', 'apps/bridge/src/other.ts': 'y\n' })
-    expect(planOf(before)).toEqual([...CHECKS, 'bun-all'])
-    // another app's file, named exactly: that spec, beside the file's own Vitest run
-    const relay = r.git('rev-parse', 'HEAD')
-    r.commit({ 'apps/relay/src/core/schedules.ts': 'y\n' })
-    expect(planOf(relay)).toEqual([
-      ...CHECKS,
-      'vitest',
-      '\tapps/relay/src/core/schedules.ts',
-      'e2e',
-      '\ttests/schedules.spec.ts',
-      'old-client', // a relay source file, as before
-    ])
-    // a deleted file that matches runs it too
-    const del = r.git('rev-parse', 'HEAD')
-    r.git('rm', '-q', 'apps/bridge/src/schedules/service.ts')
-    r.git('commit', '-qm', 'rm')
-    expect(planOf(del)).toEqual([...CHECKS, 'bun-all', 'e2e', '\ttests/schedules.spec.ts'])
-    // the spec's own line says nothing about itself: a mark on the spec file alone plans just that spec, once
-    const own = r.git('rev-parse', 'HEAD')
-    r.commit({ 'e2e/tests/schedules.spec.ts': '// gate-reads: apps/bridge/src/schedules/*\nchanged\n' })
-    expect(planOf(own)).toEqual([...CHECKS, 'e2e', '\ttests/schedules.spec.ts'])
-  })
-
-  it('a mark in a Vitest test and a mark in an e2e spec stay in their own lists', () => {
-    const r = repo()
-    r.put('scripts/scan.test.ts', '// gate-reads: apps/bridge/src/schedules/*\nconst all = 1\n')
-    r.put('e2e/tests/journeys/revoke.spec.ts', '// gate-reads: apps/bridge/src/schedules/*\ntest\n')
-    r.git('add', '-A')
-    r.git('commit', '-qm', 'marks')
-    const marked = r.git('rev-parse', 'HEAD')
-    r.commit({ 'apps/bridge/src/schedules/a.ts': 'y\n' })
-    const p = spawnSync('bash', ['scripts/gate.sh', '--plan', '--base', marked], { cwd: r.T, env, encoding: 'utf8' })
-    expect(p.stderr).not.toContain('plan-check:')
-    expect(p.stdout.trim().split('\n')).toEqual([
-      ...CHECKS,
-      'vitest',
-      '\tscripts/scan.test.ts',
-      'bun-all',
-      'e2e',
-      '\ttests/journeys/revoke.spec.ts',
-    ])
-  })
-
-  it('every `// gate-reads:` pattern in the real e2e specs matches a file that is there (a renamed folder would leave a mark that reads nothing)', () => {
-    const root = join(here, '..')
-    const tracked = spawnSync('git', ['ls-files', '-z'], {
-      cwd: root,
-      encoding: 'utf8',
-      maxBuffer: 1 << 28,
-    }).stdout.split('\0')
-    const specs = tracked.filter((f) => /^e2e\/tests\/.*\.spec\.ts$/.test(f))
-    expect(specs.length).toBeGreaterThan(0)
-    const glob = (p: string) =>
-      new RegExp(
-        `^${p
-          .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-          .replace(/\*/g, '.*')
-          .replace(/\?/g, '.')}$`,
-        's',
-      )
-    for (const spec of specs) {
-      const marks = readFileSync(join(root, spec), 'utf8')
-        .split('\n')
-        .filter((l) => l.startsWith('// gate-reads:'))
-        .flatMap((l) => l.slice('// gate-reads:'.length).split(/[ \t]+/))
-        .filter((p) => p !== '')
-      for (const p of marks) {
-        expect(
-          tracked.some((f) => glob(p).test(f)),
-          `${spec}: ${p}`,
-        ).toBe(true)
-      }
-    }
   })
 
   /** A repo whose tests read some words and assets, and the commit to measure from. */
@@ -1192,180 +1034,9 @@ describe('gate.sh picks the suites from the changed paths', () => {
     expect(r.plan()).toEqual(CHECKS)
   })
 
-  it("the web app's browser specs: a feature's own, a changed spec itself, and a smoke set for shared code", () => {
+  it('--full runs every Vitest project and the whole bridge suite, and no browser step (browser testing is ad-hoc live runs)', () => {
     const r = repo()
-    r.commit({
-      'apps/web/test/help/help.spec.ts': 'x\n',
-      'apps/web/test/threads/threads.spec.ts': 'x\n',
-      'apps/web/test/home/home.spec.ts': 'x\n',
-      'apps/web/test/shell/shell.spec.ts': 'x\n',
-      'apps/web/test/themes/themes.spec.ts': 'x\n',
-      'apps/web/test/cards/cards.spec.ts': 'x\n',
-      'apps/web/test/cards/setup.spec.ts': 'x\n',
-      'apps/web/test/helpers/fixtures.ts': 'x\n',
-      'apps/web/test/help/support.ts': 'x\n',
-      'apps/web/test/help/unit.test.ts': 'x\n',
-      'apps/web/src/router.tsx': 'x\n',
-      'apps/web/src/features/help/HelpAbout.tsx': 'x\n',
-      'apps/web/src/features/cards/Card.tsx': 'x\n',
-      'apps/web/src/features/nospecs/X.tsx': 'x\n',
-      'apps/web/src/features/contracts.ts': 'x\n',
-      'apps/web/src/ui/Button.tsx': 'x\n',
-      'apps/web/src/theme/tokens.css': 'x\n',
-      'apps/web/src/Shell.tsx': 'x\n',
-      'apps/web/public/icon.png': 'x\n',
-    })
-    const base = r.git('rev-parse', 'HEAD')
-    const run = (files: Record<string, string | null>, env2: Record<string, string> = {}) => {
-      for (const [f, t] of Object.entries(files)) if (t === null) r.git('rm', '-q', f)
-      r.commit(Object.fromEntries(Object.entries(files).filter(([, t]) => t !== null)) as Record<string, string>)
-      const p = spawnSync('bash', ['scripts/gate.sh', '--plan', '--base', base], {
-        cwd: r.T,
-        env: { ...env, ...env2 },
-        encoding: 'utf8',
-      })
-      r.git('reset', '-q', '--hard', base)
-      return p
-    }
-    // the tab-indented lines under one heading of the plan, up to the next heading
-    const under = (out: string[], heading: string) => {
-      const i = out.indexOf(heading)
-      if (i < 0) return []
-      const rest = out.slice(i + 1)
-      const end = rest.findIndex((l) => !l.startsWith('\t'))
-      return end < 0 ? rest : rest.slice(0, end)
-    }
-    const web = (files: Record<string, string | null>, env2: Record<string, string> = {}) =>
-      under(run(files, env2).stdout.trim().split('\n'), 'web-specs')
-    // the change's own specs, which also run on WebKit (the iphone project)
-    const webkit = (files: Record<string, string | null>, env2: Record<string, string> = {}) =>
-      under(run(files, env2).stdout.trim().split('\n'), 'web-specs-webkit')
-    const SMOKE = ['\ttest/home/home.spec.ts', '\ttest/threads/threads.spec.ts'] // the smoke set's specs that exist here
-    // WebKit: a changed spec and a feature's or spec folder's own specs; never the smoke set, never a wide change
-    expect(webkit({ 'apps/web/test/help/help.spec.ts': 'y\n' })).toEqual(['\ttest/help/help.spec.ts'])
-    expect(webkit({ 'apps/web/src/features/help/HelpAbout.tsx': 'y\n' })).toEqual(['\ttest/help/help.spec.ts'])
-    expect(webkit({ 'apps/web/src/ui/Button.tsx': 'y\n' })).toEqual([]) // shared code: the smoke set, on Chromium only
-    expect(webkit({ 'apps/web/src/features/cards/Card.tsx': 'y\n' })).toEqual([
-      '\ttest/cards/cards.spec.ts',
-      '\ttest/cards/setup.spec.ts',
-    ])
-    expect(
-      webkit(
-        { 'apps/web/src/features/help/HelpAbout.tsx': 'y\n', 'apps/web/src/features/cards/Card.tsx': 'y\n' },
-        { WEB_SPECS_MAX: '2' },
-      ),
-    ).toEqual([]) // over the cap: CI runs every browser
-    expect(web({ 'apps/web/src/features/help/HelpAbout.tsx': 'y\n' })).toEqual(['\ttest/help/help.spec.ts'])
-    expect(web({ 'apps/web/src/features/help/HelpAbout.tsx': null })).toEqual(['\ttest/help/help.spec.ts']) // deleted too
-    expect(web({ 'apps/web/test/help/help.spec.ts': 'y\n' })).toEqual(['\ttest/help/help.spec.ts'])
-    expect(web({ 'apps/web/test/help/help.spec.ts': null })).toEqual([]) // a deleted spec runs nothing
-    expect(web({ 'apps/web/src/features/cards/Card.tsx': 'y\n' })).toEqual([
-      '\ttest/cards/cards.spec.ts',
-      '\ttest/cards/setup.spec.ts',
-    ])
-    expect(web({ 'apps/web/src/Shell.tsx': 'y\n' })).toEqual([
-      '\ttest/home/home.spec.ts',
-      '\ttest/shell/shell.spec.ts',
-      SMOKE[1],
-    ])
-    expect(web({ 'apps/web/src/theme/tokens.css': 'y\n' })).toEqual([
-      SMOKE[0],
-      '\ttest/themes/themes.spec.ts',
-      SMOKE[1],
-    ])
-    // shared code, and a feature with no specs of its own: the smoke set
-    for (const f of [
-      'apps/web/src/ui/Button.tsx',
-      'apps/web/src/features/contracts.ts',
-      'apps/web/src/features/nospecs/X.tsx',
-      'apps/web/test/helpers/fixtures.ts',
-      'apps/web/public/icon.png',
-    ])
-      expect(web({ [f]: 'y\n' }), f).toEqual(SMOKE)
-    expect(web({ 'apps/relay/src/r.ts': 'y\n' })).toEqual([]) // not the web app
-    // a spec folder's support file: that folder's specs and the smoke set; a unit test there is not a browser spec
-    expect(web({ 'apps/web/test/help/support.ts': 'y\n' })).toEqual(['\ttest/help/help.spec.ts', ...SMOKE])
-    expect(web({ 'apps/web/test/help/unit.test.ts': 'y\n' })).toEqual([])
-    // a new top-level file under src: the smoke set
-    expect(web({ 'apps/web/src/router.tsx': 'y\n' })).toEqual(SMOKE)
-    // a Shell change with no shell specs still runs the smoke set
-    r.git('rm', '-q', '-r', 'apps/web/test/shell')
-    r.git('commit', '-qm', 'no shell specs')
-    const noShell = r.git('rev-parse', 'HEAD')
-    r.commit({ 'apps/web/src/Shell.tsx': 'y\n' })
-    const sh = r.gate('--plan', '--base', noShell).stdout.trim().split('\n')
-    expect(sh.slice(sh.indexOf('web-specs') + 1).filter((l) => l.startsWith('\t'))).toEqual(SMOKE)
-    r.git('reset', '-q', '--hard', base)
-    // a change across more screens than WEB_SPECS_MAX: every spec it touches on Chromium, never the smoke set, and a note
-    const wide = run(
-      { 'apps/web/src/features/help/HelpAbout.tsx': 'y\n', 'apps/web/src/features/cards/Card.tsx': 'y\n' },
-      { WEB_SPECS_MAX: '2' },
-    )
-    expect(wide.stderr).toContain('this change touches 3 web browser specs: the gate runs all of them')
-    const wideOut = wide.stdout.trim().split('\n')
-    expect(wideOut.slice(wideOut.indexOf('web-specs') + 1).filter((l) => l.startsWith('\t'))).toEqual([
-      '\ttest/cards/cards.spec.ts',
-      '\ttest/cards/setup.spec.ts',
-      '\ttest/help/help.spec.ts',
-    ])
-    // exactly at the cap is not over it; a cap that is not a number is the default, never off
-    const atCap = run(
-      { 'apps/web/src/features/help/HelpAbout.tsx': 'y\n', 'apps/web/src/features/cards/Card.tsx': 'y\n' },
-      { WEB_SPECS_MAX: '3' },
-    )
-    expect(atCap.stderr).not.toContain('web browser specs: the gate runs all of them')
-    const bad = run({ 'apps/web/src/features/help/HelpAbout.tsx': 'y\n' }, { WEB_SPECS_MAX: 'lots' })
-    expect(bad.status).toBe(0)
-    expect(bad.stderr).not.toContain('integer expression')
-    // the plan lists it after e2e, the order it runs in; --checks-only plans none
-    const order = run({ 'apps/web/src/ui/Button.tsx': 'y\n', 'e2e/tests/02-chat.spec.ts': 'y\n' })
-      .stdout.trim()
-      .split('\n')
-    expect(order.indexOf('web-specs')).toBeGreaterThan(order.indexOf('e2e'))
-    r.commit({ 'apps/web/src/ui/Button.tsx': 'z\n' })
-    expect(r.gate('--plan', '--base', base, '--checks-only').stdout).not.toContain('web-specs')
-  }, 60_000) // many whole fake gates: 34 s under load (2026-11-15)
-
-  it("every spec in the gate's web smoke set exists in the web app (a rename would shrink it silently)", () => {
-    const src = readFileSync(join(here, 'gate.sh'), 'utf8')
-    const m = src.match(/^WEB_SMOKE="([^"]*)"/m)
-    expect(m).not.toBeNull()
-    const smoke = (m?.[1] ?? '').replace(/\\\n/g, ' ').split(/\s+/).filter(Boolean)
-    expect(smoke.length).toBeGreaterThan(3)
-    for (const s of smoke) expect(existsSync(join(here, '..', 'apps/web/test', s)), s).toBe(true)
-  })
-
-  it('--full runs every Vitest project, the whole bridge suite and every e2e spec', () => {
-    const r = repo()
-    expect(r.plan('--full')).toEqual([...CHECKS, 'vitest-all', 'bun-all', 'e2e-all', 'old-client', 'web-specs-all'])
-  })
-
-  it('what an older page meets (protocol, relay, the bridge hello and features, the old-client specs) runs the old-client step', () => {
-    for (const f of [
-      'packages/protocol/src/frames.ts',
-      'apps/relay/src/core/hub.ts',
-      'apps/bridge/src/handshake.ts',
-      'apps/bridge/src/relay-client.ts',
-      'apps/bridge/src/bridge.ts',
-      'apps/bridge/src/frames-out.ts',
-      'apps/relay/migrations/0042_x.sql',
-      'e2e/tests/old-client/old-client.spec.ts',
-      'scripts/web-bundle-manifest.mjs',
-    ]) {
-      const r = repo()
-      r.commit({ [f]: 'x\n' })
-      expect(r.plan(), f).toContain('old-client')
-    }
-    for (const f of ['apps/bridge/src/memory/x.ts', 'apps/web/src/b.ts', 'docs/a.md', 'e2e/tests/02-chat.spec.ts']) {
-      const r = repo()
-      r.commit({ [f]: 'changed\n' })
-      expect(r.plan(), f).not.toContain('old-client')
-    }
-    // a checkout without the script (an older tree) has no such step
-    const old = repo()
-    old.git('rm', '-q', 'scripts/old-client.sh')
-    old.commit({ 'apps/relay/src/core/hub.ts': 'x\n' })
-    expect(old.plan()).not.toContain('old-client')
+    expect(r.plan('--full')).toEqual([...CHECKS, 'vitest-all', 'bun-all'])
   })
 })
 
@@ -1446,50 +1117,6 @@ describe('gate.sh refuses rather than guess', () => {
     expect(p.status).toBe(1)
     expect(p.stderr).toContain('gate: REFUSED: no base')
     expect(p.stderr).toContain('--full')
-  })
-
-  // a repo whose gate needs are stand-ins, with an e2e spec committed; `pw` puts a stand-in Playwright (its Chromium here) in e2e/
-  const e2eRepo = (pw: boolean) => {
-    const r = repo()
-    r.put('node_modules/.bin/biome', '#!/bin/sh\nexit 0\n')
-    chmodSync(join(r.T, 'node_modules/.bin/biome'), 0o755)
-    const bin = join(r.T, 'bin')
-    mkdirSync(bin)
-    writeFileSync(join(bin, 'pnpm'), '#!/bin/sh\necho "pnpm $*" >> "$0.log"\nexit 0\n', { mode: 0o755 })
-    r.put('.gitignore', 'node_modules\nbin\n')
-    if (pw) {
-      r.put('e2e/node_modules/@playwright/test/package.json', '{"name":"@playwright/test","main":"index.js"}\n')
-      r.put('e2e/node_modules/@playwright/test/index.js', "exports.chromium = { executablePath: () => '/bin/sh' }\n")
-    }
-    r.commit({ 'e2e/tests/02-chat.spec.ts': 'x\n', 'e2e/package.json': '{}\n' })
-    const gate = (...a: string[]) =>
-      spawnSync('bash', ['scripts/gate.sh', ...a, '--base', r.base], {
-        cwd: r.T,
-        env: { ...env, PATH: `${bin}:${process.env.PATH}` },
-        encoding: 'utf8',
-      })
-    return { gate, log: join(bin, 'pnpm.log') }
-  }
-
-  it('an e2e spec with no Playwright to run it skips the e2e specs with one line, and runs no Playwright', () => {
-    const { gate, log } = e2eRepo(false)
-    const p = gate()
-    expect(p.stderr).toContain(
-      'gate: e2e specs skipped: Playwright or its Chromium is not installed (browser tests are not required)',
-    )
-    expect(p.stderr.match(/specs skipped/g)).toHaveLength(1)
-    expect(p.stderr).not.toContain('tests (e2e specs)')
-    expect(p.stderr).not.toContain('REFUSED: Playwright')
-    expect(existsSync(log) ? readFileSync(log, 'utf8') : '').not.toContain('playwright')
-  })
-
-  it('with Playwright and its Chromium installed the e2e spec step is still planned, and nothing is skipped', () => {
-    const { gate } = e2eRepo(true)
-    expect(gate('--plan').stdout).toContain('e2e-all')
-    const p = gate()
-    // the stand-in repo stops later (its personal check), but not at the browser: no skip line, no Playwright refusal
-    expect(p.stderr).not.toContain('specs skipped')
-    expect(p.stderr).not.toContain('Playwright or its Chromium')
   })
 
   it('an unknown option is an error, not a gate that passed', () => {

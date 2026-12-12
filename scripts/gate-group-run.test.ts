@@ -1,4 +1,4 @@
-// scripts/gate/group-run.pl: how the gate runs the web browser specs. The command goes in a process group of its own; at the time
+// scripts/gate/group-run.pl: the shared group limiter (the pre-push fleet checks use it). The command goes in a process group of its own; at the time
 // limit, or when the gate itself is stopped, the group is asked to stop with INT first (Playwright tears its web server down on INT
 // only, and that server is in a group of its own that no group kill reaches), then TERM, then KILL, each after a wait.
 import { spawn, spawnSync } from 'node:child_process'
@@ -105,8 +105,8 @@ describe('gate/group-run.pl', () => {
     expect(() => killPid(Number(readFileSync(join(d, 'pid'), 'utf8')), 0)).toThrow('ESRCH')
   })
 
-  it('scripts/gate.sh runs the web specs through it', () => {
-    const gate = readFileSync(join(here, 'gate.sh'), 'utf8')
+  it('scripts/pre-push.sh runs its remote checks through it', () => {
+    const gate = readFileSync(join(here, 'pre-push.sh'), 'utf8')
     expect(gate).toContain('gate/group-run.pl')
     expect(existsSync(PL)).toBe(true)
   })

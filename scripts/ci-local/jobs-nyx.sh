@@ -47,7 +47,7 @@ job_nyx() {
 nyx_here() { [ -n "${NYX_TEST_ADMIN_URL:-}" ]; }
 
 # nyx_default: a default run (no --jobs, not --quick) whose plan did not name the jobs (NYX_PLANNED unset: --full, no plan, a plan
-# that timed out or came back empty, a forced desktop run) runs nyx beside the six when the commit's tree has apps/nyx, as the
+# that timed out or came back empty, a forced desktop run) runs nyx beside the five when the commit's tree has apps/nyx, as the
 # plan does when it cannot compare. Nyx is never added to a run that named its jobs, whose other machine owns it, or on a machine
 # not set up for it (nyx_here).
 nyx_default() {

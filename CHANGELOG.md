@@ -1,5 +1,9 @@
 # Changelog
 
+## The Mac app says version 0.1.27
+
+- This release is 0.1.27. A Mac that was updated by installing the app by hand, while its agent code folder, background helper and bridge stayed on the old version, now catches up on its own: when Talos opens, it moves its code folder forward to the app's own release, restarts the bridge, the helper and your Main agent onto it, and checks that they came back (#1458). It only moves forward, or across to an older public release it can confirm by its tag; with automatic updates off, it shows a Finish update button instead. In the background runtime, a background task finishing while Main is answering no longer withdraws the approval cards Main is waiting on or ends its turn early (#1454). **Stranded on an older version?** Install 0.1.27 by hand, then open Talos once: it finishes the update itself. Everything in 0.1.26 is here too.
+
 ## The Mac app says version 0.1.26
 
 - This release is 0.1.26. A resumed conversation that still shows an old "Login expired" line above a normal input box is no longer taken for a sign-in screen, so Talos stops saying Claude is signed out, and a waiting update goes ahead (#1453). The line counts as old only when newer messages follow it; a sign-in error as the last message, a "Not logged in" line under the input box, or the sign-in screen itself still asks you to sign in. Updating a Mac that runs the agent from a Talos code folder now also fetches the release's own tag, so the log names the release (for example mac-v0.1.26) instead of the previous one plus a commit count. A Mac on 0.1.25 with a stale "Login expired" line keeps the false sign-in flag until it updates to 0.1.26; if updating is blocked by it, install 0.1.26 by hand. Everything in 0.1.25 is here too.

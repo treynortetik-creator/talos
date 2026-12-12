@@ -179,7 +179,6 @@ fresh; bash "$APPLY" --prepare --checkout "$T/co" --commit "$(printf 'b%.0s' $(s
 if [ "$rc" = 20 ] && on_main && [ "$(res)" = '{"v":1,"ok":false,"step":"prepare","why":"checkout"}' ]; then
   ok "a commit that is not in the public repo is refused, nothing moved"
 else bad "missing commit: exit $rc, result $(res)"; fi
-
 fresh; PNPM_FAIL_AT=1 prepare; rc=$?
 if [ "$rc" = 21 ] && head_is "$A" && on_main && [ "$(res)" = '{"v":1,"ok":false,"step":"prepare","why":"deps","restored":true}' ]; then
   ok "packages failing after the move: the checkout is back on its branch"
@@ -380,6 +379,7 @@ fresh; git -C "$T/co" checkout -q --detach "$B"; REL="$A" prepare; rc=$?
 [ "$rc" = 20 ] && [ "$(res)" = '{"v":1,"ok":false,"step":"prepare","why":"older-release"}' ] && head_is "$B" && ok "prepare: a release older than HEAD is refused as older-release" || bad "older release: exit $rc, result $(res)"
 fresh; echo mine > "$T/co/mine.txt"; git -C "$T/co" add mine.txt; git -C "$T/co" commit -qm mine; prepare; rc=$?
 [ "$rc" = 20 ] && [ "$(res)" = '{"v":1,"ok":false,"step":"prepare","why":"local-commits"}' ] && ok "a commit of its own is still local-commits" || bad "local-commits word: exit $rc, result $(res)"
+. "$HERE/scripts/auto-update-apply-release-cases.sh"   # --release-version: a lower public release beside the history (#1458)
 # the release's commit is fetched from the explicit URL the app gives, never from the checkout's own remote
 newc() {  # a release commit that is in the public repo but not in the checkout (made after the clone)
   echo "extra $RANDOM" > "$SRC/extra.txt"; git -C "$SRC" add extra.txt; git -C "$SRC" commit -qm C; C="$(git -C "$SRC" rev-parse HEAD)"; git -C "$SRC" push -q -f "$ORIGIN" "$C:refs/heads/rel"

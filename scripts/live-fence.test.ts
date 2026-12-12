@@ -6,6 +6,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -380,10 +381,16 @@ describe('live-fence.sh', () => {
   it('fails closed: with desktop.json there and no bun or node, a live run is refused; python is never run', () => {
     const r = rig({ loaded: true })
     for (const f of ['bun', 'node']) symlinkSync(process.execPath, join(r.root, f)) // not on the PATH below
+    // the system folders with bun and node left out: a runner can have node in /usr/bin (apt), which must not count
+    const sys = join(r.root, 'sys')
+    mkdirSync(sys)
+    for (const d of ['/usr/bin', '/bin'])
+      for (const f of readdirSync(d))
+        if (!/^(bun|node|nodejs)$/.test(f) && !existsSync(join(sys, f))) symlinkSync(join(d, f), join(sys, f))
     const x = spawnSync('bash', [SCRIPT, '--', 'true'], {
       cwd: r.wt,
       encoding: 'utf8',
-      env: { PATH: `${r.bin}:/usr/bin:/bin`, HOME: r.home, TALOS_LIVE_CLONE: '/none' },
+      env: { PATH: `${r.bin}:${sys}`, HOME: r.home, TALOS_LIVE_CLONE: '/none' },
     })
     expect(x.status).toBe(65)
     expect(x.stderr).toContain('fail closed')

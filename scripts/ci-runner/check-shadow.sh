@@ -1,6 +1,7 @@
-# ci-runner.sh's check-shadow step (sourced by it for `check-shadow`, after e2e-shadow.sh for its date helpers; kept apart so
+# ci-runner.sh's check-shadow step (sourced by it for `check-shadow`; kept apart so
 # ci-runner.sh stays under 1,000 lines).
 # shellcheck shell=bash
+ci_cs_epoch() { date -u -d "$1" +%s 2>/dev/null || date -j -u -f '%Y-%m-%dT%H:%M:%SZ' "$1" +%s 2>/dev/null; }
 # ---------- check-shadow: Titan's check beside Lemnos's own, test by test, on the same commit ----------
 # CI_TITAN_CHECK=shadow (docs/CI-MACHINES.md, "check on Titan"), after Lemnos's own run: Titan's check-titan part
 # (report-ci/check of this attempt) beside Lemnos's local-ci/check, compared test by test from each side's per-test results
@@ -60,8 +61,8 @@ ci_check_shadow() {
     esac
     t_end="$t_at"
     pend="$(printf '%s\n' "$mine" | awk -F'\t' '$2 == "pending" { p = $4 } END { print p }')" # the oldest: the part's start
-    if [ -n "$pend" ] && a="$(ci_e2e_epoch "$pend")" && b="$(ci_e2e_epoch "$t_at")"; then t_secs=$((b - a)); fi
-    if [ -n "$pend" ] && [ -n "$run_at" ] && a="$(ci_e2e_epoch "$run_at")" && b="$(ci_e2e_epoch "$pend")"; then t_delay=$((b - a)); [ "$t_delay" -ge 0 ] || t_delay=-; fi
+    if [ -n "$pend" ] && a="$(ci_cs_epoch "$pend")" && b="$(ci_cs_epoch "$t_at")"; then t_secs=$((b - a)); fi
+    if [ -n "$pend" ] && [ -n "$run_at" ] && a="$(ci_cs_epoch "$run_at")" && b="$(ci_cs_epoch "$pend")"; then t_delay=$((b - a)); [ "$t_delay" -ge 0 ] || t_delay=-; fi
   fi
   # Lemnos's own (this run's links: in shadow its statuses link to the run, not the attempt): check's answer, desktop's end
   out="$(printf '%s\n' "$rows" | awk -F'\t' -v r="$runurl" -v c="$(ci_ns local-ci/check)" '$1 == c && $2 != "pending" && ($3 == r || index($3, r "/") == 1) { print $2 "\t" $5; exit }')"

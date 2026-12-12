@@ -6,8 +6,7 @@
   "scripts": {
     "typecheck": "node ../../scripts/typecheck.mjs",
     "build": "node scripts/build.mjs",
-    "test": "vitest run",
-    "test:e2e": "playwright test --pass-with-no-tests"
+    "test": "vitest run"
   },
   "dependencies": {
     "@hono/node-server": "2.1.6",

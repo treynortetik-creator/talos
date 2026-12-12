@@ -20,23 +20,6 @@ ci_slot_env() { # ci_slot_env <n>: slot n's own ports and temp dir; every fixed 
   SLOT_TMP="${CI_TMP_BASE:-${TMPDIR:-/tmp}}/talos-ci-s$1"
 }
 
-# Workers for the e2e suite (e2e/playwright.config.ts: each test starts its own relay on its own port inside its worker, and the
-# relay's auth state is per process, so workers share nothing; the config's default of 1 is for a plain `pnpm test:e2e`). A
-# worker is a relay, a bridge and a Chromium: about 3 cores and 6 GB. 3 on a 10-core Mac, which also runs builders and
-# a second run beside this one (measured alone there: 1 worker 500 s, 3: 248 s, 5: 187 s). More on a big machine, never more
-# than 8 (5 on 18 cores and 128 GB). E2E_WORKERS in the environment wins.
-ci_e2e_workers() { # ci_e2e_workers <cores> <memory in GB>
-  local by_cpu=$(($1 * 3 / 10)) by_mem=$(($2 / 6)) w
-  w=$((by_cpu < by_mem ? by_cpu : by_mem))
-  [ "$w" -ge 1 ] || w=1
-  [ "$w" -le 8 ] || w=8
-  echo "$w"
-}
-ci_mem_gb() { # whole GB of RAM, empty when it can't be read
-  local b k
-  if b="$(sysctl -n hw.memsize 2>/dev/null)" && [ -n "$b" ]; then echo $((b / 1073741824))
-  elif k="$(sed -n 's/^MemTotal: *\([0-9]*\) kB.*/\1/p' /proc/meminfo 2>/dev/null)" && [ -n "$k" ]; then echo $((k / 1048576)); fi
-}
 # The simulator for the app's tests: this runner slot's own, "talos-ci-s<N>", by id. Two xcodebuild runs on one device replace each
 # other's app (main went red at 52805b3 when a builder shared the CI one), so no other simulator is listed, booted or erased.
 # Missing: it is created on the newest installed iOS runtime with the newest plain "iPhone NN" type (as apps/mobile/scripts/ui-test.sh
@@ -147,8 +130,7 @@ ci_with_limit() {
   [ "$rc" != 142 ] || echo "ci-local: stopped after ${secs}s, the time limit (CI_XCODE_TEST_LIMIT for the boot wait and the tests, CI_SIMCTL_LIMIT for the other simulator calls): $*"
   return $rc
 }
-# ci_group_limit <seconds> <command...>: ci_with_limit for a command with children (the browser job's tests: Playwright, vitest, Chromium and
-# the preview server outlive pnpm). The command runs in a process group of its own, and at the limit, or when it ends, the whole group is
+# ci_group_limit <seconds> <command...>: ci_with_limit for a command with children (a test runner whose servers outlive pnpm). The command runs in a process group of its own, and at the limit, or when it ends, the whole group is
 # stopped (INT, TERM, KILL: scripts/gate/group-run.pl, the one helper for it). 142 at the limit, as ci_with_limit.
 ci_group_limit() { perl "$CI_LOCAL_LIB/../gate/group-run.pl" "$@"; }
 # ci_ios_test <log> <simulator id or name> <xcodebuild args...>: `xcodebuild ... test` on that simulator, into the log. The simulator
@@ -274,15 +256,15 @@ ci_logs_dir() { # ci_logs_dir <cache>
   if [ "${CI_HOSTILE:-}" = 1 ]; then printf '%s/logs/hostile\n' "$1"; elif [ "${CI_NIGHTLY:-}" = 1 ]; then printf '%s/logs/nightly\n' "$1"; else printf '%s/logs\n' "$1"; fi
 }
 
-# Titan's red is Linux's, not main's (owner, 11-25: Mac first). A Titan part that gates (CI_TITAN_PART=1, set by ci-runner.sh for image,
-# browser-e2e and check) never posts a red: report() makes it "not tested: Titan failed <part>, log <path>; the Mac re-runs it" (an
+# Titan's red is Linux's, not main's (owner, 11-25: Mac first). A Titan part that gates (CI_TITAN_PART=1, set by ci-runner.sh for image
+# and check) never posts a red: report() makes it "not tested: Titan failed <part>, log <path>; the Mac re-runs it" (an
 # error, no answer, so the Mac's own take-back runs the part) and posts the red to report-ci/<job>, the report-only alert. Then the
 # Mac's own result decides. titan_red_say <job> <ran here: 1>: when Titan's part of this job failed in this attempt and this run ran
 # the job itself, the words for a pass ("Titan-only failure, not counted: <part>, log <path>"); nothing otherwise.
 titan_red_say() {
   local c d
   [ "$STATUS" = 1 ] && [ -n "${CI_ATTEMPT_URL:-}" ] && [ "${2:-}" = 1 ] || return 0
-  case "$1" in image) c=local-ci/image ;; browser) c=ci-part/browser-e2e ;; check) c=ci-part/check ;; *) return 0 ;; esac
+  case "$1" in image) c=local-ci/image ;; check) c=ci-part/check ;; *) return 0 ;; esac
   d="$(ci_statuses "$SLUG" "$SHA" | awk -F'\t' -v c="$(ci_ns "$c")" -v a="$CI_ATTEMPT_URL" -v own="${CI_STATUS_URL:-}" \
     '$1 == c && $2 == "error" && $3 != own && index($3, a) == 1 && index($4, "not tested: Titan failed ") == 1 { print $4; exit }')" || return 0
   printf '%s' "$d" | sed -n 's/^not tested: Titan failed \([a-z0-9-]*\), log \([^;]*\).*$/Titan-only failure, not counted: \1, log \2/p'
@@ -300,7 +282,6 @@ titan_pass_say() { # titan_pass_say <job> <fb> <log>: "Titan-only failure, not c
   local here="" say
   case "$1" in
     image) [ "$2" != 1 ] || here=1 ;;
-    browser) ! grep -q 'packages here:' "$RESULTS/browser.where" 2>/dev/null || here=1 ;;
     check) ! grep -q '^check here:' "$RESULTS/check.where" 2>/dev/null || here=1 ;;
   esac
   say="$(titan_red_say "$1" "$here")"
@@ -346,7 +327,3 @@ ci_quick_base() {
   QUICK_BASE="$(ci_with_limit "${CI_PLAN_LIMIT:-120}" bash "$ROOT/scripts/ci-affected.sh" quick-base "$SLUG" "$SHA" 2>/dev/null)" || QUICK_BASE=""
   return 0
 }
-# The browser job's one wait deadline (issue 437): CI_WAIT_UNTIL, an epoch set by ci-local.sh (browser_wait_begin) for a run of the browser
-# job alone, empty otherwise. ci_wait_over: 0 once it has passed. ci_acquire_slot checks it on every look, so a turn or a push run holding
-# the run back (each restarts CI_LOCK_TIMEOUT's hour) cannot carry the wait past it; the caller says why (no_slot_in_time).
-ci_wait_over() { [ -n "${CI_WAIT_UNTIL:-}" ] && [ "$(date +%s)" -ge "$CI_WAIT_UNTIL" ]; }

@@ -82,7 +82,11 @@ describe('media', () => {
     const res = await fetch(`${relay.httpBase}/api/media`, { method: 'POST', body: PNG as BodyInit })
     expect(res.status).toBe(401)
     const id = newId('md')
-    expect((await fetch(`${relay.httpBase}/media/${id}`)).status).toBe(401)
+    const refused = await fetch(`${relay.httpBase}/media/${id}`)
+    expect(refused.status).toBe(401)
+    // an error answer is sandboxed too: nothing here can be turned into a page
+    expect(refused.headers.get('content-security-policy')).toMatch(/^sandbox;/)
+    expect(refused.headers.get('x-content-type-options')).toBe('nosniff')
   })
 
   it('keeps the media sandbox on raw PDF responses', async () => {

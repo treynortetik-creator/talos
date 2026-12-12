@@ -377,25 +377,6 @@ describe('the desktop and mobile jobs on a commit that is already on main (push,
   })
 })
 
-describe('ci_e2e_workers: e2e workers follow the machine', () => {
-  const w = (cores: number, gb: number) =>
-    spawnSync('bash', ['-c', `. "${script}"\nci_e2e_workers ${cores} ${gb}`], { encoding: 'utf8' }).stdout.trim()
-  it('3 on a 10-core Mac (what it always ran), 5 on an 18-core runner', () => {
-    expect(w(10, 32)).toBe('3')
-    expect(w(18, 128)).toBe('5')
-  })
-  it('memory can be the limit; never fewer than 1, never more than 8', () => {
-    expect(w(18, 12)).toBe('2')
-    expect(w(18, 0)).toBe('1') // memory unreadable: one worker, not a guess upward
-    expect(w(2, 64)).toBe('1')
-    expect(w(128, 1024)).toBe('8')
-  })
-  it('is what the browser job hands the e2e suite, and E2E_WORKERS still wins', () => {
-    const text = ciLocalSource() // ci-local.sh and the parts it sources
-    expect(text).toMatch(/E2E_WORKERS="\$\{E2E_WORKERS:-\$\(ci_e2e_workers "\$CI_CPUS" "\$\{CI_MEM_GB:-0\}"\)\}"/)
-  })
-})
-
 describe('CI_STATUS_PREFIX: a part of check, or a report-only job, posts outside the six (docs/CI-MACHINES.md)', () => {
   it('ci-part/<job> for a part, pending then its answer, never under local-ci/', async () => {
     const r = repo('job_vitest() { :; }')

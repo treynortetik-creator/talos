@@ -1,0 +1,40 @@
+import Foundation
+import TalosDesktopCore
+
+/// The updater's small records on disk (split from AutoUpdater.swift to keep that file under its size limit).
+extension AutoUpdater {
+  func writePending(_ p: AutoUpdate.Pending) -> Bool {
+    guard let d = try? JSONEncoder().encode(p) else { return false }
+    return (try? AtomicFile.write(d, to: pendingPath, mode: 0o600)) != nil
+  }
+
+  func readPending() -> AutoUpdate.Pending? {
+    guard let d = FileManager.default.contents(atPath: pendingPath), d.count < 8192 else { return nil }
+    return try? JSONDecoder().decode(AutoUpdate.Pending.self, from: d)
+  }
+
+  func removePending() { try? FileManager.default.removeItem(atPath: pendingPath) }
+
+  func readResult(_ path: String) -> AutoUpdate.Result? {
+    FileManager.default.contents(atPath: path).flatMap { $0.count < 4096 ? $0 : nil }
+      .flatMap { try? JSONDecoder().decode(AutoUpdate.Result.self, from: $0) }
+  }
+
+  /// Version to when it last failed (wall seconds).
+  func failedRecord() -> [String: Double] {
+    guard let d = FileManager.default.contents(atPath: failedPath), d.count < 16_384,
+      let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
+    else { return [:] }
+    return o.compactMapValues { ($0 as? NSNumber)?.doubleValue }
+  }
+
+  func noteFailed(_ version: String) {
+    var r = failedRecord()
+    r[version] = hooks.wall()
+    if r.count > 20 { r = [version: r[version]!] }
+    if let d = try? JSONSerialization.data(withJSONObject: r, options: [.sortedKeys]) {
+      try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+      try? AtomicFile.write(d, to: failedPath, mode: 0o600)
+    }
+  }
+}

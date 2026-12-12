@@ -1,5 +1,5 @@
-// scripts/ci-pair.sh, Lemnos's side of re-running browser with Titan's browser-e2e part (docs/CI-MACHINES.md, "The e2e packages
-// on Titan"): Lemnos's ci job fails when the part's job does, so "Re-run failed jobs" of the part re-runs browser too. Titan
+// scripts/ci-pair.sh, Lemnos's side of re-running check with Titan's check-titan part (docs/CI-MACHINES.md, "check on Titan"):
+// Lemnos's ci job fails when the part's job does, so "Re-run failed jobs" of the part re-runs check too. Titan
 // never waits for Lemnos. Run for real with a fake `gh` that applies the script's own --jq to a jobs JSON (so the filter is the real one).
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -18,7 +18,7 @@ afterAll(() => {
 })
 
 const LEMNOS = 'local-ci on ci-runner'
-const PART = 'browser-e2e'
+const PART = 'check-titan'
 type Step = { name: string; status: string; conclusion?: string | null }
 type Job = { name: string; status: string; conclusion?: string | null; steps?: Step[] }
 
@@ -49,7 +49,7 @@ jq -r "$q" "$f"
       GITHUB_RUN_ID: '9',
       GH_TOKEN: 't',
       CI_PART_JOB: PART,
-      CI_BROWSER_E2E_PART: PART, // e2e, the fold: the only mode that pairs (the ci job sets it then, and only then)
+      CI_CHECK_PART: PART, // on, the fold: the only mode that pairs (the ci job sets it then, and only then)
       CI_PAIR_POLL: '1',
       ...env,
     },
@@ -60,7 +60,7 @@ jq -r "$q" "$f"
 }
 const lemnos = (status: string): Job => ({ name: LEMNOS, status })
 const ok = (name: string): Step => ({ name, status: 'completed', conclusion: 'success' })
-const RUN = 'Run the browser-e2e part (scripts/ci-local.sh)'
+const RUN = 'Run the check-titan part (scripts/ci-local.sh)'
 /** The part's job: its setup step, then its run step. */
 const part = (status: string, run: Step, conclusion: string | null = null): Job => ({
   name: PART,
@@ -80,7 +80,7 @@ describe.skipIf(!hasJq)("ci-pair.sh part (Lemnos's ci): it fails when the part's
     expect(r.polled).toBe(3)
   })
 
-  it('a step of the part failed (its run red, its setup failed): exit 1 at once, so a re-run of the part re-runs browser', () => {
+  it('a step of the part failed (its run red, its setup failed): exit 1 at once, so a re-run of the part re-runs check', () => {
     const red = run('part', [[part('in_progress', { name: RUN, status: 'completed', conclusion: 'failure' })]])
     expect(red.code).toBe(1)
     expect(red.polled).toBe(1)
@@ -136,21 +136,6 @@ describe.skipIf(!hasJq)("ci-pair.sh part (Lemnos's ci): it fails when the part's
   })
 })
 
-// e2e-shadow (run 43549764317): Titan's part is report-only there, so its red (an infra one: no Playwright host libraries)
-// must never fail Lemnos's job; nor off, nor e2e without its wait (plan then hands Titan nothing, so CI_BROWSER_E2E_PART is unset)
-describe.skipIf(!hasJq)('ci-pair.sh part pairs only when Lemnos folds the part (CI_BROWSER_E2E_PART)', () => {
-  const failed = [part('completed', { name: RUN, status: 'completed', conclusion: 'failure' }, 'failure')]
-  it('shadow, off, or e2e without its wait (no CI_BROWSER_E2E_PART): a failed part leaves Lemnos green, nothing read', () => {
-    const r = run('part', [failed], { CI_BROWSER_E2E_PART: '' })
-    expect(r.code).toBe(0)
-    expect(r.polled).toBe(0)
-    expect(r.out).toContain('does not fold the part')
-  })
-  it('e2e (CI_BROWSER_E2E_PART set): a failed part still fails Lemnos', () => {
-    expect(run('part', [failed]).code).toBe(1)
-  })
-})
-
 describe('ci-pair.sh: its inputs', () => {
   it('the part job must be named, the poll is whole seconds, and part is the only side (Titan never waits for Lemnos)', () => {
     for (const v of ['CI_PART_JOB', 'GITHUB_RUN_ID', 'GITHUB_REPOSITORY'])
@@ -160,8 +145,8 @@ describe('ci-pair.sh: its inputs', () => {
   })
 })
 
-// check on Titan (CI_TITAN_CHECK): the same pair for check-titan, keyed on CI_CHECK_PART (set by the ci job in `on` only). In
-// shadow the part is report-only and must never fail Lemnos's job, and the browser-e2e fold's variable does not count for it.
+// check on Titan (CI_TITAN_CHECK): the pair for check-titan, keyed on CI_CHECK_PART (set by the ci job in `on` only). In
+// shadow the part is report-only and must never fail Lemnos's job. Browser is cut: no other part job is ever paired.
 describe.skipIf(!hasJq)('ci-pair.sh part for check-titan pairs only when Lemnos folds check (CI_CHECK_PART)', () => {
   const CHECK = 'check-titan'
   const failed = [
@@ -176,24 +161,24 @@ describe.skipIf(!hasJq)('ci-pair.sh part for check-titan pairs only when Lemnos 
     },
   ]
   it('on (CI_CHECK_PART set): a failed check-titan fails Lemnos, so a re-run takes both', () => {
-    const r = run('part', [failed], { CI_PART_JOB: CHECK, CI_CHECK_PART: CHECK, CI_BROWSER_E2E_PART: '' })
+    const r = run('part', [failed], { CI_PART_JOB: CHECK, CI_CHECK_PART: CHECK })
     expect(r.code).toBe(1)
     expect(r.out).toContain(`${CHECK}'s step 'Run' failed`)
   })
-  it('shadow or off (no CI_CHECK_PART): a failed check-titan leaves Lemnos green, nothing read, even with the e2e fold on', () => {
-    for (const e2e of ['', PART]) {
-      const r = run('part', [failed], { CI_PART_JOB: CHECK, CI_CHECK_PART: '', CI_BROWSER_E2E_PART: e2e })
-      expect(r.code, e2e).toBe(0)
-      expect(r.polled, e2e).toBe(0)
-      expect(r.out).toContain('does not fold the part')
-    }
-  })
-  it('the browser-e2e pair is not opened by CI_CHECK_PART', () => {
-    const r = run('part', [[part('completed', { name: RUN, status: 'completed', conclusion: 'failure' }, 'failure')]], {
-      CI_BROWSER_E2E_PART: '',
-      CI_CHECK_PART: CHECK,
-    })
+  it('shadow or off (no CI_CHECK_PART): a failed check-titan leaves Lemnos green, nothing read', () => {
+    const r = run('part', [failed], { CI_PART_JOB: CHECK, CI_CHECK_PART: '' })
     expect(r.code).toBe(0)
     expect(r.polled).toBe(0)
+    expect(r.out).toContain('does not fold the part')
+  })
+  it('no other part job is paired, whatever CI_CHECK_PART says: a browser part would be nothing to pair', () => {
+    for (const other of ['browser-e2e', 'browser-titan']) {
+      const r = run('part', [[{ name: other, status: 'completed', conclusion: 'failure' }]], {
+        CI_PART_JOB: other,
+        CI_CHECK_PART: CHECK,
+      })
+      expect(r.code, other).toBe(0)
+      expect(r.polled, other).toBe(0)
+    }
   })
 })

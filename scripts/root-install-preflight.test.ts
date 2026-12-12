@@ -16,6 +16,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { t as scaled } from '../packages/testkit/src/time-factor.ts'
 import { calls, REPO, run, type Sandbox, sandbox, snapshot } from './root-install-harness.ts'
 
 /** Replace a tool in the sandbox PATH with a script (a real tool there is a link: removed first, never written through). */
@@ -249,23 +250,27 @@ describe('root install.sh pre-flight: tmux, Homebrew and the Command Line Tools'
     expect(r.out).toContain('8421462a1ef1df9f7acd114f9e2a24c1332ce4f4e29f44465b4acb44e2755172')
   })
 
-  it('no tmux on the app path is a note, not a problem: exit 0, and what it costs is said truly for either runtime', () => {
-    const sb = sandbox()
-    hide(sb, 'tmux')
-    const r = run(sb, ['--dry-run'])
-    expect(r.code, r.out).toBe(0)
-    expect(r.out).toContain('note: tmux 3.2 or newer: not found')
-    for (const w of ['threads', "agent's screen", "CLI runtime runs in the app's own window", 'SDK keeps running'])
-      expect(r.out).toContain(w)
-    expect(r.out).not.toContain('Main runs on the SDK')
-    expect(r.out).not.toContain('CLI Main')
-    expect(r.out).not.toContain('Cannot continue')
-    // a tmux that is there says nothing of the kind
-    const ok = run(sandbox(), ['--dry-run'])
-    expect(ok.code, ok.out).toBe(0)
-    expect(ok.out).not.toContain('note: tmux')
-    expect(ok.out).not.toContain('micromamba')
-  })
+  it(
+    'no tmux on the app path is a note, not a problem: exit 0, and what it costs is said truly for either runtime',
+    () => {
+      const sb = sandbox()
+      hide(sb, 'tmux')
+      const r = run(sb, ['--dry-run'])
+      expect(r.code, r.out).toBe(0)
+      expect(r.out).toContain('note: tmux 3.2 or newer: not found')
+      for (const w of ['threads', "agent's screen", "CLI runtime runs in the app's own window", 'SDK keeps running'])
+        expect(r.out).toContain(w)
+      expect(r.out).not.toContain('Main runs on the SDK')
+      expect(r.out).not.toContain('CLI Main')
+      expect(r.out).not.toContain('Cannot continue')
+      // a tmux that is there says nothing of the kind
+      const ok = run(sandbox(), ['--dry-run'])
+      expect(ok.code, ok.out).toBe(0)
+      expect(ok.out).not.toContain('note: tmux')
+      expect(ok.out).not.toContain('micromamba')
+    },
+    scaled(240_000),
+  ) // two full install.sh dry runs: 30 s was too little on a loaded machine
 
   it('app path, no tmux, Homebrew present: brew install tmux is said, no micromamba route, brew never run', () => {
     const sb = sandbox()

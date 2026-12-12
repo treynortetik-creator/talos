@@ -262,7 +262,7 @@ job_step() { # job_step <log> <name> <cmd...>: a step of a job that stops at its
 go_on_after_red() { hostile_run && [ -f "$RESULTS/suites-quiet" ]; } # a hostile run goes on after a red suite, but only if the quiet hold was had
 quiet_why() { # quiet_why <log> <rc of the suites run so far>: sets QUIET_WHY, why the suites after them are left out when rc is red
   QUIET_WHY="a suite run here failed"
-  if [ ! -f "$RESULTS/suites-quiet" ]; then # its hold was never had: none of its suites ran, and the Swift jobs and browser must not wait for it
+  if [ ! -f "$RESULTS/suites-quiet" ]; then # its hold was never had: none of its suites ran, and the Swift jobs must not wait for it
     QUIET_WHY="the suites lock was not had in time"
     : > "$RESULTS/quiet-done"
     [ "$2" = 0 ] || not_run "$1" "$QUIET_WHY" $QUIET_STEPS
@@ -388,8 +388,8 @@ step_linux_only_scripts() {
 
 # report-ci/fast: typecheck, lint and the unit tests (every Vitest project but scripts/, the CI and install suites) that the change
 # since check's last pass can reach (vitest --changed, by imports; a change to package.json or the Vitest config reruns all of
-# them), so a push gets an answer in about 3 minutes while the six jobs run. With no such pass (a rerun, --full, none in reach)
-# it runs typecheck and lint only: every unit test took 470 s on 2 workers at nice 15 on a loaded Mac, a second copy of check's. It is not one of the six (the verdict ignores report-ci/*) and adds
+# them), so a push gets an answer in about 3 minutes while the five jobs run. With no such pass (a rerun, --full, none in reach)
+# it runs typecheck and lint only: every unit test took 470 s on 2 workers at nice 15 on a loaded Mac, a second copy of check's. It is not one of the five (the verdict ignores report-ci/*) and adds
 # nothing to them: check runs all of it again. It costs the run little: it takes no mutex and no slot of its own (it never
 # waits for the suites, and never holds them up), every step runs at nice 15 so the run's own jobs come first for the CPU, and
 # Vitest gets CI_FAST_WORKERS workers (2). The install and build are the run's one setup.
@@ -407,10 +407,10 @@ job_fast() {
     --retry=0 --reporter=default --reporter="$ROOT/scripts/ci-flake-vitest.ts"
 }
 
-# local-ci/quick (nightly-ci/quick under the nightly): `ci-local.sh --quick`, what a push gets in place of the six jobs when the
+# local-ci/quick (nightly-ci/quick under the nightly): `ci-local.sh --quick`, what a push gets in place of the five jobs when the
 # repository variable CI_PUSH_MODE is quick (docs/CI-LOCAL.md, "--quick"). job_fast's steps (typecheck, lint, the unit tests the change
 # since the nearest passed quick or full check can reach, all of them with none), plus the mod plugin's typecheck, the personal-data scan and the size budget. It takes no
-# heavy lock and no mutex, goes to no other machine, and is not one of the six: a pass of it never moves green, a failure of it is a
+# heavy lock and no mutex, goes to no other machine, and is not one of the five: a pass of it never moves green, a failure of it is a
 # red main (ci-runner.sh ci_classify, gate-push.sh red_verdict). Steps stop at the first red one; the ones after it say NOT RUN.
 job_quick() {
   local log="$1"
@@ -781,7 +781,7 @@ check_with_part() {
   JOB_HELD=""
   run "$log" ci_mutex_all "$LOCKS" suites step_macos_subset || subset_rc=1
   [ "$subset_rc" = 0 ] || [ -n "$JOB_HELD" ] || not_run "$log" "the suites lock was not had in time" step_macos_subset
-  : > "$RESULTS/quiet-done" # the Swift jobs and browser go now, whatever the subset said
+  : > "$RESULTS/quiet-done" # the Swift jobs go now, whatever the subset said
   if [ "$subset_rc" != 0 ]; then
     echo "the macOS-only tests failed here (or their lock was not had in time); see the log" > "$RESULTS/check.why"
     not_run "$log" "its result was not read here" "check on $m"

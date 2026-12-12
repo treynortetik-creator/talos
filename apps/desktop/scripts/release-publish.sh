@@ -18,7 +18,7 @@
 #      latest.json verifies with a release key the app pins (once one is pinned);
 #   2. the tag is on the public repo and points at latest.json's git_sha (an app is never ahead of the public code);
 #   3. that public commit carries a Talos-Source trailer, and it is the commit the app was built from (release-app.sh's source_sha);
-#   4. that private commit has all six local-ci statuses (check mod browser image desktop mobile) final and green on --ci-repo: the
+#   4. that private commit has all five local-ci statuses (check mod image desktop mobile) final and green on --ci-repo: the
 #      newest of each is "success" and says "passed on ...", or, for a job other than check, "skipped: no <job> inputs changed since <sha>";
 #   5. the release notes, made from a fixed template, pass scripts/check-no-personal.sh (with the private list when this clone has one).
 # Then: `gh release create` on the public repo with the notes and the four files (a release that already exists is refused, never
@@ -96,12 +96,12 @@ shopt -u nullglob
 BUILT_SRC="$(node -e 'process.stdout.write(String(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).source_sha||""))' "${BUILT[0]}")"
 [ "$BUILT_SRC" = "$SRC" ] || fail "the app was built from ${BUILT_SRC:0:7}, but the public snapshot was made from ${SRC:0:7}"
 
-# 4. The six local-ci statuses on that private commit, newest first per context.
+# 4. The five local-ci statuses on that private commit, newest first per context.
 ROWS="$(gh api --paginate "repos/$CIREPO/commits/$SRC/statuses?per_page=100" --jq '.[] | [.context, .state, .description] | @tsv' </dev/null 2>/dev/null)" \
   || fail "could not read the CI statuses of ${SRC:0:7} on $CIREPO"
-for job in check mod browser image desktop mobile; do
+for job in check mod image desktop mobile; do
   row="$(printf '%s\n' "$ROWS" | awk -F'\t' -v c="local-ci/$job" '$1 == c { print; exit }')"
-  [ -n "$row" ] || fail "${SRC:0:7} has no local-ci/$job status (CI must pass all six before a release)"
+  [ -n "$row" ] || fail "${SRC:0:7} has no local-ci/$job status (CI must pass all five before a release)"
   state="$(printf '%s' "$row" | cut -f2)" desc="$(printf '%s' "$row" | cut -f3)"
   [ "$state" = success ] || fail "local-ci/$job on ${SRC:0:7} is $state, not success"
   case "$desc" in

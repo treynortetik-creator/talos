@@ -66,9 +66,8 @@ describe('scripts/gate-inputs.txt: what the gate itself runs on', () => {
       '.githooks/pre-push',
       '.nvmrc', // gate.sh's Node major
       'scripts/talos-machine.sh', // gate-push.sh's fleet name
-      // the related-test picker's helpers: the bridge suite's own runner, the web specs' port helper the config reads
+      // the related-test picker's helpers: the bridge suite's own runner
       'apps/bridge/scripts/test-parallel.ts',
-      'apps/web/test/helpers/pw-port.ts',
       // what the runners read beside their configs (Fable round 2)
       'apps/bridge/vitest.contract.config.ts',
       'vitest.run-tmp.ts',
@@ -154,7 +153,6 @@ describe('scripts/gate-inputs.txt as the handoff checks read it (path-fold.sh)',
       'scripts/gate.sh',
       'scripts/talos-machine.sh',
       'scripts/heavy-lock.sh',
-      'scripts/old-client.sh',
       'apps/web/package.json',
       '.githooks/pre-push',
       'tsconfig.json',
@@ -263,7 +261,6 @@ describe('scripts/gate-wide-inputs.txt: the gate itself and the build and test c
       'scripts/ci-alert-tests.pl',
       'scripts/heavy-lock.sh',
       'scripts/ci-local/locks.sh',
-      'scripts/old-client.sh',
       'scripts/web-bundle-manifest.mjs',
       'scripts/tmp-sweep.sh',
       'scripts/tmp-sweep-prefixes.txt',
@@ -296,7 +293,6 @@ describe('scripts/gate-wide-inputs.txt: the gate itself and the build and test c
       'packages/testkit/src/leak-guard.ts',
       'apps/bridge/test/run-tmp.ts',
       'apps/bridge/test/fake-claude.ts',
-      'apps/web/test/helpers/pw-port.ts',
       'apps/desktop/Package.swift',
       'apps/desktop/Package.resolved',
       '.gitattributes',

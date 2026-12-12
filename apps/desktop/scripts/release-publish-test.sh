@@ -188,9 +188,9 @@ case "$*" in
 esac
 S
 chmod +x "$STUB/gh"
-rows() {  # rows <state of check> [omit-job]: the six statuses, newest first, plus an older red one that must not count
+rows() {  # rows <state of check> [omit-job]: the five statuses, newest first, plus an older red one that must not count
   : > "$GH_ROWS"
-  for j in check mod browser image desktop mobile; do
+  for j in check mod image desktop mobile; do
     [ "$j" = "${2:-}" ] && continue
     if [ "$j" = check ]; then printf 'local-ci/%s\t%s\tpassed on delphi\n' "$j" "$1" >> "$GH_ROWS"
     else printf 'local-ci/%s\tsuccess\tpassed on delphi\n' "$j" >> "$GH_ROWS"; fi
@@ -202,7 +202,7 @@ rows success; GH_TAG_SHA="$PUB_SHA"
 OUT="$(pub --dry-run)"; rc=$?
 [ "$rc" = 0 ] && [ "$OUT" = "release 1.5.0: dry run ok" ] && ! grep -q "release create" "$GHLOG" \
   && grep -q "commits/$SRC_SHA/statuses" "$GHLOG" && ! grep -q "commits/$PUB_SHA/statuses" "$GHLOG" \
-  && ok "public tag at latest.json's commit, its trailer the build's source, six green on that private commit: dry run ok" || bad "dry run: exit $rc: $OUT"
+  && ok "public tag at latest.json's commit, its trailer the build's source, five green on that private commit: dry run ok" || bad "dry run: exit $rc: $OUT"
 OUT="$(pub)"; rc=$?
 [ "$rc" = 0 ] && [ "$OUT" = "release 1.5.0: ok" ] && grep -q "release create v1.5.0 --repo treynortetik-creator/talos --verify-tag .*Talos-1.5.0-universal.zip .*Talos-1.5.0-universal.zip.sha256 .*latest.json .*latest.json.sig" "$GHLOG" \
   && ok "for real (stub gh): the four files go up on the public repo" || bad "publish: exit $rc: $OUT; $(cat "$GHLOG")"
@@ -231,7 +231,7 @@ OUT="$(: > "$GHLOG"; PATH="$STUB:$PATH" bash "$REAL_PUBLISH" v1.5.0 --dir "$R" -
 rows failure; OUT="$(pub --dry-run)"; rc=$?
 [ "$rc" = 1 ] && [ "$OUT" = "FAILED: local-ci/check on ${SRC_SHA:0:7} is failure, not success" ] && ok "a red job is refused" || bad "red check: $OUT"
 rows success mobile; OUT="$(pub --dry-run)"; rc=$?
-[ "$rc" = 1 ] && case "$OUT" in "FAILED: ${SRC_SHA:0:7} has no local-ci/mobile status"*) true ;; *) false ;; esac && ok "five of six is refused" || bad "missing job: $OUT"
+[ "$rc" = 1 ] && case "$OUT" in "FAILED: ${SRC_SHA:0:7} has no local-ci/mobile status"*) true ;; *) false ;; esac && ok "four of five is refused" || bad "missing job: $OUT"
 rows success; sed -i '' 's#^local-ci/check\tsuccess\tpassed on delphi#local-ci/check\tsuccess\tskipped: no check inputs changed since abcdef1#' "$GH_ROWS"
 OUT="$(pub --dry-run)"; rc=$?
 [ "$rc" = 1 ] && case "$OUT" in *"was skipped, not passed"*) true ;; *) false ;; esac && ok "a skipped check job is not a pass" || bad "skipped check: $OUT"
