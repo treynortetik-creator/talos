@@ -9,11 +9,11 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@hono/node-server": "2.1.6",
-    "@simplewebauthn/server": "14.0.3",
+    "@hono/node-server": "2.1.11",
+    "@simplewebauthn/server": "14.2.0",
     "@talos-app/integrations": "workspace:*",
     "@talos-app/protocol": "workspace:*",
-    "better-sqlite3": "13.0.3",
+    "better-sqlite3": "13.2.0",
     "canonicalize": "5.1.0",
     "fast-xml-parser": "5.12.1",
     "hono": "4.13.16",
@@ -21,7 +21,7 @@
     "rss-parser": "3.13.0",
     "ulid": "3.0.2",
     "web-push": "3.6.7",
-    "ws": "8.23.1",
+    "ws": "8.23.2",
     "zod": "4.6.7"
   },
   "devDependencies": {
