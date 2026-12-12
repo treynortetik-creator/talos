@@ -417,6 +417,11 @@ const FOLDER_ONLY: Record<string, string[]> = {
   'supervisor/worker-hook.ts': ['realpathSync,', 'return realpathSync(p)'],
   'worker-lifecycle/worker-launch.ts': ["import { realpathSync } from 'node:fs'", 'return realpathSync(cwd)'],
   'supervisor/worker-mcp.ts': ['realpathSync,', 'return realpathSync(p)'],
+  // a session's folder and the agent folder, compared (isAgentFolder, #1439): folders only
+  'supervisor/worker-mcp-spec.ts': [
+    "import { realpathSync } from 'node:fs'",
+    'return trim(realpathSync(cwd)) === trim(realpathSync(agentDir))',
+  ],
   'supervisor/worker-policy.ts': ['realpathSync,', 'return realpathSync(p)'],
   // a sub-thread's folder and its parent's (moved out of worker-policy.ts): folders only
   'supervisor/sub-thread-folder.ts': [

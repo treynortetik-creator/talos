@@ -1,8 +1,9 @@
 // Adapted from t3code apps/web/src/components/chat/TimelineMinimap.tsx, commit a154aa71.
 // MIT, Copyright (c) 2026 T3 Tools Inc. See THIRD_PARTY_NOTICES.md.
 import { type MouseEvent, type RefObject, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Button } from '../../ui/button.tsx'
-import { IconChevronUp, IconClose } from '../../ui/icons.tsx'
+import { IconChevronUp, IconClose, IconTurnOutline } from '../../ui/icons.tsx'
 import { Sheet, SheetClose, SheetContent, SheetTitle, SheetTrigger } from '../../ui/sheet.tsx'
 import type { Turn } from './outlineTurns.ts'
 
@@ -19,10 +20,12 @@ export function TurnOutline({
   turns,
   onSelect,
   scrollRef,
+  header,
 }: {
   turns: Turn[]
   onSelect: (id: string) => void
   scrollRef: RefObject<HTMLDivElement | null>
+  header: HTMLElement | null | undefined
 }) {
   const [activeId, setActive] = useState<string | null>(null)
   const toolbar = useRef<HTMLDivElement>(null)
@@ -174,34 +177,43 @@ export function TurnOutline({
           )}
         </button>
       </div>
-      <Sheet>
-        <SheetTrigger asChild>
-          <Button variant="ghost" className="self-end text-text-2 md:hidden">
-            Browse turns
-          </Button>
-        </SheetTrigger>
-        <SheetContent aria-describedby={undefined}>
-          <div className="flex items-center justify-between">
-            <SheetTitle className="text-lg font-semibold">Conversation turns</SheetTitle>
-            <SheetClose asChild>
-              <Button variant="ghost" aria-label="Close">
-                <IconClose />
-              </Button>
-            </SheetClose>
-          </div>
-          {turns.map((turn) => (
-            <SheetClose key={turn.id} asChild>
+      {header &&
+        createPortal(
+          <Sheet>
+            <SheetTrigger asChild>
               <button
                 type="button"
-                className="block min-h-11 w-full rounded-button px-2 py-3 text-left hover:bg-surface-2 focus-visible:outline-focus"
-                onClick={() => onSelect(turn.id)}
+                aria-label="Browse turns"
+                title="Browse turns"
+                className="grid size-11 shrink-0 place-items-center rounded-pill text-on-chrome hover:bg-chrome-hover md:text-text-2 md:hover:bg-surface-2"
               >
-                <Preview turn={turn} />
+                <IconTurnOutline width={20} height={20} />
               </button>
-            </SheetClose>
-          ))}
-        </SheetContent>
-      </Sheet>
+            </SheetTrigger>
+            <SheetContent aria-describedby={undefined}>
+              <div className="flex items-center justify-between">
+                <SheetTitle className="text-lg font-semibold">Conversation turns</SheetTitle>
+                <SheetClose asChild>
+                  <Button variant="ghost" aria-label="Close">
+                    <IconClose />
+                  </Button>
+                </SheetClose>
+              </div>
+              {turns.map((turn) => (
+                <SheetClose key={turn.id} asChild>
+                  <button
+                    type="button"
+                    className="block min-h-11 w-full rounded-button px-2 py-3 text-left hover:bg-surface-2 focus-visible:outline-focus"
+                    onClick={() => onSelect(turn.id)}
+                  >
+                    <Preview turn={turn} />
+                  </button>
+                </SheetClose>
+              ))}
+            </SheetContent>
+          </Sheet>,
+          header,
+        )}
     </>
   )
 }

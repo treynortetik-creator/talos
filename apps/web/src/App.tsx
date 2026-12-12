@@ -32,6 +32,7 @@ import { useSessionController } from './features/session/store.ts'
 import { ThemeSync } from './features/settings/ThemeSync.tsx'
 import { useThreadSessionsController } from './features/thread-sessions/store.ts'
 import { AudioOnLeave } from './features/threads/AudioOnLeave.tsx'
+import { PdfRoute } from './features/threads/PdfPreview.tsx'
 import { ThreadScreen, ThreadView } from './features/threads/ThreadScreen.tsx'
 import { ClientProvider, type TalosClient, useTalos, useTalosClient } from './lib/client.ts'
 import { type ConnectionMeta, createMetaStore, MetaProvider } from './lib/connectionMeta.ts'
@@ -339,6 +340,14 @@ export function App({ client, storage }: { client: TalosClient; storage: Storage
                 <Route path="/join" element={<JoinInvitePage />} />
                 <Route path="/enroll" element={FAKE ? <Navigate to="/" replace /> : <EnrollPage />} />
                 <Route path="/login" element={FAKE ? <Navigate to="/" replace /> : <LoginPage />} />
+                <Route
+                  path="/pdf/:id"
+                  element={
+                    <Gate>
+                      <PdfRoute />
+                    </Gate>
+                  }
+                />
                 {/* A soft gate on purpose: someone signed out or locked out can still read Help. */}
                 <Route
                   path={HELP_PATH}

@@ -119,7 +119,9 @@ struct StatusMenuContent: View {
       }
       if model.failedStop { Button("Start a new conversation") { model.startNewConversation() } }
     }
-    Button(MacWords.restartAgent) { model.restart() }.disabled(!model.configured || model.mainOnSdk || (model.sessionIsUp && !model.supervisor.holdsSessionLock))
+    Button(MacWords.restartAgent) { model.restart() }.disabled(
+      !RestartAgentMenu.enabled(
+        configured: model.configured, onSdk: model.mainOnSdk, sdkMainRunning: model.sdkMainRunningNow, sessionIsUp: model.sessionIsUp, holdsSessionLock: model.supervisor.holdsSessionLock))
     Divider()
     Button("Settings…") {
       openWindow(id: "settings")

@@ -622,9 +622,58 @@ final class SupervisorController: ObservableObject {
       withdraw: { [weak self] in self?.supervisor.withdrawSdkHostFacts() })
   }
 
+  /// Asked before an SDK restart cuts a turn in progress; a test replaces it (the real one is a modal alert).
+  var confirmSdkRestart: (String, String) -> Bool = { title, message in
+    NSApplication.shared.activate(ignoringOtherApps: true)
+    let a = NSAlert()
+    a.messageText = title
+    a.informativeText = message
+    a.addButton(withTitle: MacWords.restartAgent)
+    a.addButton(withTitle: "Cancel")
+    return a.runModal() == .alertFirstButtonReturn
+  }
+  /// How long a restart waits for SDK Main to be up again before it says so.
+  var sdkBackWait: Double = 90
+
+  private var sdkLiveData: Data? { FileManager.default.contents(atPath: workersHome + "/" + MainSdkLive.file) }
+
+  /// SDK Main runs or is stalled: its host's file names a live process (or the supervisor already says it is up).
+  var sdkMainRunningNow: Bool {
+    status.sdkMainUp || MainSdkLive.running(sdkLiveData, nowMs: Date().timeIntervalSince1970 * 1000)
+  }
+
   func restart() {
     guard prepareToStart() else { return }
+    // On the SDK no pane runs: the background helper is kickstarted, which starts SDK Main again from the code on disk (#1419)
+    if mainOnSdkNow { return restartSdk() }
     supervisor.startTicking(); supervisor.restartCold()
+  }
+
+  /// The helper's `launchctl` goes through the helper host's `run`, which a test replaces (never the real launchctl from a test).
+  private func restartSdk() {
+    guard sdkMainRunningNow else { return notice = SupervisorNotice.sdkRestartNothing }
+    if MainSdkLive.busy(sdkLiveData), !confirmSdkRestart(RestartAgentMenu.busyTitle, RestartAgentMenu.busyWarning) { return }
+    let run = SuperviseAgentHost.shared.run
+    let live = workersHome + "/" + MainSdkLive.file
+    let before = MainSdkLive.pid(sdkLiveData)
+    let wait = sdkBackWait
+    Task.detached { [weak self] in
+      let out = SuperviseAgentRunner.kickstart(via: run)
+      if !out.ok, !out.timedOut {
+        await MainActor.run { self?.notice = SupervisorNotice.sdkRestartFailed }
+        return
+      }
+      // Main is back when the host names a new process that has passed its start-up questions
+      let until = Date().addingTimeInterval(wait)
+      var back = false
+      while Date() < until {
+        let d = FileManager.default.contents(atPath: live)
+        let look = MainSdkLive.look(d, nowMs: Date().timeIntervalSince1970 * 1000, staleSince: nil, monoNow: 0)
+        if look.up, MainSdkLive.pid(d) != before { back = true; break }
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+      }
+      if !back { await MainActor.run { self?.notice = SupervisorNotice.sdkRestartNotBack } }
+    }
   }
   func startNewConversation() {
     guard prepareToStart() else { return }

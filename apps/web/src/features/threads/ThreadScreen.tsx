@@ -8,7 +8,7 @@ import { ScrollRegion } from '../../ui/ScrollRegion.tsx'
 import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
 import { FirstRunCard } from '../agent-config/FirstRun.tsx'
 import { SETUP_THREAD_ID } from '../agent-config/setupThread.ts'
-import { BugCornerButton, BugHeaderButton } from '../bugreport/BugButton.tsx'
+import { BugCornerButton } from '../bugreport/BugButton.tsx'
 import { useAwaitingOwner } from '../cards/useAwaitingOwner.ts'
 import { Composer } from '../composer/Composer.tsx'
 import { DropZone } from '../composer/DropZone.tsx'
@@ -72,6 +72,7 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
   // a header too narrow to name its actions (the panes or the session panel took the room) keeps only the thread menu, which
   // then lists them (owner, 2026-11-15): measured on the header itself, since panes narrow it without the window changing
   const [headerEl, headerRef] = useState<HTMLElement | null>(null)
+  const [turnsHost, setTurnsHost] = useState<HTMLDivElement | null>(null)
   const [cramped, setCramped] = useState(false)
   useEffect(() => {
     if (!headerEl || typeof ResizeObserver === 'undefined') return
@@ -95,6 +96,7 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
       </div>
     )
   const isInbox = thread.id === 'inbox'
+  const browseTurns = <div ref={setTurnsHost} className="contents" />
 
   const chat = (
     <DropZone threadId={threadId} enabled className="relative flex h-full min-h-0 flex-col" data-testid="thread-screen">
@@ -112,6 +114,7 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
             statusLabel={status?.label}
             searching={searching}
             onSearch={() => setSearching(true)}
+            browseTurns={browseTurns}
           />
         ) : (
           <>
@@ -154,7 +157,7 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
                 </div>
                 <NeedsYouChip threadId={threadId} />
               </div>
-              <BugHeaderButton />
+              {browseTurns}
               <PaneToolbar threadId={threadId} cramped={cramped} />
               <ThreadSettings thread={thread} paneRows={cramped} />
             </header>
@@ -185,6 +188,7 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
               threadId={threadId}
               onOpenItem={setItem}
               scrollRef={scrollRef}
+              turnsHost={turnsHost}
               footer={<WorkingLine threadId={threadId} />}
             />
           </>
@@ -194,6 +198,7 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
             highlightCard={highlightCard}
             onOpenItem={setItem}
             scrollRef={scrollRef}
+            turnsHost={turnsHost}
             footer={<WorkingLine threadId={threadId} />}
           />
         )}

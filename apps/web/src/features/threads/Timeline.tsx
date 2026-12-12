@@ -154,12 +154,14 @@ export function Timeline({
   highlightCard,
   onOpenItem,
   scrollRef,
+  turnsHost,
   footer,
 }: {
   threadId: string
   highlightCard?: string | undefined
   onOpenItem: (i: InboxItemT) => void
   scrollRef: React.RefObject<HTMLDivElement | null>
+  turnsHost?: HTMLElement | null
   /**
    * Shown after the last row, inside the scroll area (the working line). It is not a row: rows, their keys and the follow
    * logic above know nothing of it. Growth from it is followed by the MutationObserver like a streaming reply: at the end the
@@ -613,7 +615,7 @@ export function Timeline({
   return (
     <VoiceOrderContext.Provider value={order}>
       <div className="relative flex min-h-0 flex-1 flex-col">
-        <TurnOutline key={threadId} turns={turns} scrollRef={scrollRef} onSelect={selectTurn} />
+        <TurnOutline key={threadId} turns={turns} scrollRef={scrollRef} onSelect={selectTurn} header={turnsHost} />
         <ScrollRegion
           label="Messages"
           ref={scrollRef}

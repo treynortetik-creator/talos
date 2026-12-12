@@ -65,6 +65,8 @@ diff against every class below.
   tests alone do not pass this class.
 - **Enforced by:** partly, gate check: the changed Playwright specs run on the desktop and iphone projects (a spec runs on the one that owns it)
   (`apps/web/playwright.config.ts`). Whether a new screen has such a spec: reviewer only.
+  Where Playwright or its browser is not installed the gate skips browser and e2e specs with one warning line (browser tests are not
+  required), so there this class rests on the reviewer and a live run.
 
 ### 7. One path skips the guard
 

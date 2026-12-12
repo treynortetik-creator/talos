@@ -122,7 +122,15 @@ function setup() {
       encoding: 'utf8',
       input: `refs/heads/burn ${ok(other, 'rev-parse', 'HEAD')} refs/heads/burn ${oldSha}\n`,
     })
-  return { other, ok, commit, push, feed, feedByUrl, ranHeavyLock: () => existsSync(mark) }
+  /** the hook alone for a new branch `feat` at HEAD, told that the push goes to `url` (as git passes the push url) */
+  const feedTo = (url: string) =>
+    spawnSync('bash', ['scripts/pre-push.sh', 'origin', url], {
+      cwd: other,
+      env: hook,
+      encoding: 'utf8',
+      input: `refs/heads/feat ${ok(other, 'rev-parse', 'HEAD')} refs/heads/feat ${'0'.repeat(40)}\n`,
+    })
+  return { T, other, ok, commit, push, feed, feedTo, feedByUrl, ranHeavyLock: () => existsSync(mark) }
 }
 
 const mail = `mail ${['jo.smith', '@', 'gmail.com'].join('')}\n`
@@ -215,5 +223,141 @@ describe('a push of burn with no remote main here', () => {
     const p = r.feedByUrl(old)
     expect(p.status, p.stderr).toBe(0)
     expect(p.stderr).toContain('GATE-ARGS --checks-only')
+  })
+})
+
+// A plain branch cut from burn: burn holds history main lacks, so the change is measured from burn's merge-base while that base is
+// not on main (as for sdk). The stand-in gate.sh writes down --base, which is the proof of where the range starts.
+describe('a plain branch built on burn', () => {
+  const baseOf = (stderr: string) => /GATE-ARGS --base (\S+)/.exec(stderr)?.[1]
+  /** burn gets a Swift-only commit that main lacks, pushed past the hook; returns burn's tip */
+  const burnWithSwift = (r: ReturnType<typeof setup>) => {
+    r.commit(r.other, { 'apps/desktop/Sources/A.swift': 'let a = 1\n' })
+    r.ok(r.other, 'push', '-q', '--no-verify', 'origin', 'burn')
+    return r.ok(r.other, 'rev-parse', 'HEAD')
+  }
+
+  it('is measured from burn: the one TS change, with no burn-only Swift in the range', () => {
+    const r = setup()
+    const burnTip = burnWithSwift(r)
+    r.ok(r.other, 'checkout', '-q', '-b', 'feat')
+    r.commit(r.other, { 'apps/web/src/t.ts': 't\n' })
+    const p = r.push('feat')
+    expect(p.status, p.stderr).toBe(0)
+    expect(baseOf(p.stderr)).toBe(burnTip)
+    expect(p.stderr).toContain('--fast')
+    const names = r.ok(r.other, 'diff', '--name-only', burnTip, 'HEAD')
+    expect(names).toBe('apps/web/src/t.ts')
+  })
+
+  it('a branch cut from main is measured from main, as before', () => {
+    const r = setup()
+    burnWithSwift(r)
+    const mainTip = r.ok(r.other, 'rev-parse', 'origin/main')
+    r.ok(r.other, 'checkout', '-q', '-b', 'feat', 'origin/main')
+    // main's copy of gate.sh is the real one: put the stand-in back (it is not a gate input of the push under test)
+    r.commit(r.other, { 'apps/web/src/t.ts': 't\n', 'scripts/gate.sh': '#!/bin/sh\necho "GATE-ARGS $*" >&2\nexit 0\n' })
+    const p = r.push('feat')
+    expect(p.status, p.stderr).toBe(0)
+    expect(baseOf(p.stderr)).toBe(mainTip)
+  })
+
+  it('a burn base that main already has is measured from main', () => {
+    const r = setup()
+    const burnTip = burnWithSwift(r)
+    r.ok(r.other, 'checkout', '-q', '-b', 'feat')
+    r.commit(r.other, { 'apps/web/src/t.ts': 't\n' })
+    // burn lands on main, and main moves on; the branch then takes main in
+    r.ok(r.other, 'checkout', '-q', '-b', 'm', burnTip)
+    r.commit(r.other, { 'apps/web/src/m2.ts': 'm\n' })
+    r.ok(r.other, 'push', '-q', '--no-verify', 'origin', 'm:refs/heads/main')
+    const mainTip = r.ok(r.other, 'rev-parse', 'HEAD')
+    r.ok(r.other, 'checkout', '-q', 'feat')
+    r.ok(r.other, 'merge', '-q', '--no-ff', '-m', 'take main', 'origin/main')
+    const p = r.push('feat')
+    expect(p.status, p.stderr).toBe(0)
+    expect(baseOf(p.stderr)).toBe(mainTip)
+  })
+
+  it('is measured from main when the local burn is not the remote burn', () => {
+    const r = setup()
+    burnWithSwift(r)
+    r.ok(r.other, 'checkout', '-q', '-b', 'feat')
+    r.commit(r.other, { 'apps/web/src/t.ts': 't\n' })
+    // the remote's burn moves on (a second clone's push is faked by a direct update of the bare repo through a throwaway branch)
+    r.ok(r.other, 'checkout', '-q', '-b', 'later', 'origin/burn')
+    r.commit(r.other, { 'apps/web/src/later.ts': 'l\n' })
+    r.ok(r.other, 'push', '-q', '--no-verify', 'origin', 'later:refs/heads/burn')
+    r.ok(r.other, 'update-ref', 'refs/remotes/origin/burn', 'origin/burn~1')
+    r.ok(r.other, 'checkout', '-q', 'feat')
+    const mainTip = r.ok(r.other, 'rev-parse', 'origin/main')
+    const p = r.push('feat')
+    expect(p.status, p.stderr).toBe(0)
+    expect(p.stderr).toContain("is not the remote's burn")
+    expect(baseOf(p.stderr)).toBe(mainTip)
+  })
+
+  // fail closed: when burn cannot be confirmed on the remote the push reaches, the range is main's (the wider one)
+  const unconfirmed: [string, (r: ReturnType<typeof setup>) => string][] = [
+    ['the remote cannot be reached', (r) => join(r.T, 'no-such-remote.git')],
+    [
+      'the remote has no burn',
+      (r) => {
+        const bare = join(r.T, 'no-burn.git')
+        r.ok(r.T, 'init', '-q', '--bare', bare)
+        r.ok(r.other, 'push', '-q', '--no-verify', bare, 'origin/main:refs/heads/main')
+        return bare
+      },
+    ],
+  ]
+  for (const [name, url] of unconfirmed) {
+    it(`is measured from main when ${name}`, () => {
+      const r = setup()
+      burnWithSwift(r)
+      r.ok(r.other, 'checkout', '-q', '-b', 'feat')
+      r.commit(r.other, { 'apps/web/src/t.ts': 't\n' })
+      const p = r.feedTo(url(r))
+      expect(p.status, p.stderr).toBe(0)
+      expect(p.stderr).toContain("is not the remote's burn")
+      expect(baseOf(p.stderr)).toBe(r.ok(r.other, 'rev-parse', 'origin/main'))
+    })
+  }
+
+  it('checks burn on the push url: burn-only personal data is not skipped when the push url holds no burn', () => {
+    const r = setup()
+    r.commit(r.other, { 'docs/n.md': mail })
+    r.ok(r.other, 'push', '-q', '--no-verify', 'origin', 'burn') // the fetch url holds this burn
+    const pushTarget = join(r.T, 'push-target.git')
+    r.ok(r.T, 'init', '-q', '--bare', pushTarget)
+    r.ok(r.other, 'push', '-q', '--no-verify', pushTarget, 'origin/main:refs/heads/main')
+    r.ok(r.other, 'config', 'remote.origin.pushurl', pushTarget)
+    r.ok(r.other, 'checkout', '-q', '-b', 'feat')
+    r.commit(r.other, { 'apps/web/src/t.ts': 't\n' })
+    const p = r.push('feat')
+    expect(p.status, p.stderr).not.toBe(0)
+    expect(p.stderr).toContain('the personal-data check failed')
+    expect(p.stderr).not.toContain('GATE-ARGS')
+  })
+
+  it('does not read burn through an insteadOf that sends the push url to another repo', () => {
+    const r = setup()
+    r.commit(r.other, { 'docs/n.md': mail })
+    r.ok(r.other, 'push', '-q', '--no-verify', 'origin', 'burn') // the real origin holds this burn
+    const pushDir = join(r.T, 'p')
+    const pushRepo = join(pushDir, 'origin.git')
+    mkdirSync(pushDir)
+    r.ok(r.T, 'init', '-q', '--bare', pushRepo)
+    r.ok(r.other, 'push', '-q', '--no-verify', pushRepo, 'origin/main:refs/heads/main') // main only, no burn
+    const base = `${r.T}/`
+    r.ok(r.other, 'config', 'remote.origin.url', 'alias:origin.git')
+    r.ok(r.other, 'config', `url.${pushDir}/.pushInsteadOf`, 'alias:') // the push goes to p/origin.git
+    r.ok(r.other, 'config', '--add', `url.${base}.insteadOf`, 'alias:') // a read of the alias is the real origin
+    r.ok(r.other, 'config', '--add', `url.${base}.insteadOf`, `${pushDir}/`) // and a read of p/ is the real origin too
+    r.ok(r.other, 'checkout', '-q', '-b', 'feat')
+    r.commit(r.other, { 'apps/web/src/t.ts': 't\n' })
+    const p = r.push('feat')
+    expect(p.status, p.stderr).not.toBe(0)
+    expect(p.stderr).toContain('the personal-data check failed')
+    expect(p.stderr).not.toContain('GATE-ARGS')
   })
 })

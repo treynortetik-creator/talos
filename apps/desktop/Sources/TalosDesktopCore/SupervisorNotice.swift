@@ -39,6 +39,9 @@ public enum SupervisorNotice {
     + "Fix the file or move it out of its folder, then quit and reopen Talos."
   public static let configUnreadableStatus = "Settings file can't be read: nothing started, nothing saved"
   public static let configUnreadableShort = "desktop.json can't be read, so nothing was started or saved"
+  public static let sdkRestartNothing = "Your agent is not running, so there is nothing to restart."
+  public static let sdkRestartNotBack = "Your agent did not come back after the restart. Wait a minute and check the Talos menu, or restart your Mac."
+  public static let sdkRestartFailed = "Talos could not restart your agent's background helper. Restart your Mac, or try again in a minute."
   public static let ignoredOwnerStopped = "Ignored a restart request: you stopped the agent at the Mac."
   public static let ignoredTooSoon =
     "Ignored a restart request: one was acted on less than \(Int(AgentRecovery.requestMinGap / 60)) minutes ago."

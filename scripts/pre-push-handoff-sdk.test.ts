@@ -315,13 +315,15 @@ describe('a plain cloud/* branch', () => {
     expect(p.stderr).toContain(`GATE-ARGS --base ${main} --fast`)
   })
 
-  it('built on sdk, when the remote cannot be asked, falls back to main', () => {
+  it('built on sdk, when the push url holds no sdk, falls back to main', () => {
     const r = setup()
     r.commit(r.other, { 'apps/web/src/c1.ts': 'c\n' })
     const main = r.ok(r.other, 'rev-parse', 'origin/main')
-    // pushes go to the real origin; reads (ls-remote) go to a url that does not exist
-    r.ok(r.other, 'config', 'remote.origin.pushurl', r.ok(r.other, 'config', 'remote.origin.url'))
-    r.ok(r.other, 'config', 'remote.origin.url', join(r.T, 'nowhere.git'))
+    // the push goes to a repo that has main and no sdk: sdk is asked of where the push goes, and cannot be confirmed there
+    const target = join(r.T, 'push-target.git')
+    r.ok(r.T, 'init', '-q', '--bare', target)
+    r.ok(r.other, 'push', '-q', '--no-verify', target, 'origin/main:refs/heads/main')
+    r.ok(r.other, 'config', 'remote.origin.pushurl', target)
     const p = r.cloud()
     expect(p.status, p.stderr).toBe(0)
     expect(p.stderr).not.toContain('a cloud branch built on sdk')

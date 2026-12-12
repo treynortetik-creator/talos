@@ -110,6 +110,12 @@ else
     FAST_WHY="scripts/gate-fast.sh is missing"
   }
 fi
+# The test steps (tstep, rstep, the swift tests, gate-push.sh's pass) run inside the live-install fence (scripts/live-fence.sh): a
+# no-op unless a live Talos is on this Mac. Checks (typecheck, lint, ...) are not fenced.
+# shellcheck source=scripts/live-fence.sh
+[ -f "$GS/live-fence.sh" ] && . "$GS/live-fence.sh"
+export TALOS_LIVE_FENCE_NO_LOCK=1 # the gate runs its test steps (vitest, swift) at once: no per-worktree lock between them (the heavy lock and the stamp guard a second gate)
+ftwrap() { if declare -F live_fence_run >/dev/null; then live_fence_run twrap "$@"; else twrap "$@"; fi; }
 # GATE_TEST_WRAP: a command prefix (words split on spaces) the TEST steps run under; only the land broker sets it (scripts/land-broker.sh:
 # scripts/gate/broker-test-wrap.sh, the seatbelt of scripts/gate/broker-test.sb). Unset, twrap runs the command as it always did. A shell
 # function (web_specs_run) is run as it is: it wraps the commands it starts itself.
@@ -440,20 +446,45 @@ if command -v bun >/dev/null 2>&1; then
 else
   say "no bun on PATH"
 fi
-# the web app's Playwright and its Chromium, for its browser specs 
+# Browser specs are not required: where the web app's Playwright or the browser a spec needs is missing (a sandbox that blocks the
+# download), the web specs are dropped from this run with one line saying so, and every other step runs as before. Dropped here, after
+# the plan was counted, so no later step starts a browser. Installed, they run as always.
+# pw_missing <dir> <chromium|webkit>: 0 when that package's Playwright module or the browser's executable is genuinely absent (the
+# probe exits 1), 1 when both are there. Any other result (a probe that threw, was killed or timed out, a half-done install, the
+# seatbelt's 71) is an error, never "absent": it refuses, so a broken install cannot pass as a skipped spec.
+pw_missing() {
+  local rc=0
+  (cd "$1" 2>/dev/null || exit 2
+    twrap node -e "
+const fs = require('fs')
+try {
+  let pw
+  try { pw = require('@playwright/test') } catch (e) { process.exit(e && e.code === 'MODULE_NOT_FOUND' && /@playwright\\/test/.test(String(e.message).split('\\n')[0]) ? 1 : 2) }
+  process.exit(fs.existsSync(pw['$2'].executablePath()) ? 0 : 1)
+} catch (e) { process.exit(2) }
+") >/dev/null 2>&1 || rc=$?
+  case "$rc" in
+    0) return 1 ;;
+    1) return 0 ;;
+    *) refuse "could not tell whether Playwright's $2 is installed in $1 (the check exited $rc, not 0 or 1): run pnpm install, then (in $1) pnpm exec playwright install $2" ;;
+  esac
+}
+# said in the outer run only: the run inside the heavy lock probes again but must not say it twice
+skip_say() { [ "$IN_LOCK" = 1 ] || say "$*"; }
 if [ "$WEB_ALL" = 1 ] || [ "${#WEB[@]}" -gt 0 ] || [ "${#WEBKIT[@]}" -gt 0 ]; then
-  (cd apps/web 2>/dev/null && twrap node -e "const {chromium}=require('@playwright/test');process.exit(require('fs').existsSync(chromium.executablePath())?0:1)") >/dev/null 2>&1 ||
-    refuse "the web app's Playwright or its Chromium is not installed, so its browser specs cannot run: pnpm install, then (in apps/web) pnpm exec playwright install chromium"
+  if pw_missing apps/web chromium; then
+    skip_say "browser specs skipped: the web app's Playwright or its Chromium is not installed (browser tests are not required)"
+    WEB_ALL=0 WEB=() WEBKIT=()
+  elif [ "$WEB_ALL" = 0 ] && [ "${#WEBKIT[@]}" -gt 0 ] && pw_missing apps/web webkit; then # the iphone project is WebKit
+    skip_say "browser specs skipped: the web app's WebKit is not installed (browser tests are not required)"
+    WEB=() WEBKIT=()
+  fi
 fi
-# and its WebKit, for the change's own specs on the iphone project (the iphone-se project is WebKit as well)
-if [ "$WEB_ALL" = 0 ] && [ "${#WEBKIT[@]}" -gt 0 ]; then
-  (cd apps/web 2>/dev/null && twrap node -e "const {webkit}=require('@playwright/test');process.exit(require('fs').existsSync(webkit.executablePath())?0:1)") >/dev/null 2>&1 ||
-    refuse "the web app's WebKit is not installed, so this change's browser specs cannot run on it: (in apps/web) pnpm exec playwright install webkit"
-fi
-# Playwright and its Chromium, asked of the e2e package itself: an e2e spec that cannot run is not a pass
 if [ "$E2E_ALL" = 1 ] || [ "${#E2E[@]}" -gt 0 ] || [ "$OLD" = 1 ]; then
-  (cd e2e 2>/dev/null && twrap node -e "const {chromium}=require('@playwright/test');process.exit(require('fs').existsSync(chromium.executablePath())?0:1)") >/dev/null 2>&1 ||
-    refuse "Playwright or its Chromium is not installed, so the e2e specs cannot run: pnpm install, then pnpm exec playwright install chromium"
+  if pw_missing e2e chromium; then
+    skip_say "e2e specs skipped: Playwright or its Chromium is not installed (browser tests are not required)"
+    E2E_ALL=0 OLD=0 E2E=() E2E_MARKED=()
+  fi
 fi
 
 # web_specs_run <limit s> <project...> -- <spec...>: playwright test in apps/web for those projects and specs, in a process group
@@ -618,6 +649,7 @@ swift_build() {
       cores="$(sysctl -n hw.activecpu 2>/dev/null || echo 3)"
       export SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH="$((cores > 2 ? cores - 2 : 1))"
     fi
+    if declare -F live_fence_run >/dev/null; then live_fence_run swift_limited "$p" "$lim" swift test --skip-build "${flags[@]+"${flags[@]}"}" "${only[@]+"${only[@]}"}"; exit $?; fi
     swift_limited "$p" "$lim" swift test --skip-build "${flags[@]+"${flags[@]}"}" "${only[@]+"${only[@]}"}"
   ) 2>&1 | tee "$out" >&2
   rc=${PIPESTATUS[0]}

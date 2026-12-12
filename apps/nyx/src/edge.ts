@@ -15,7 +15,7 @@ export const routesHash = (files: readonly (Uint8Array | string)[]): string => {
 };
 /** routesHash of edge/Caddyfile and edge/routes.caddy. The edge works its own out when its image is built and reports it on /healthz; this is the one
  *  the core expects. test/edge-limits.test.ts fails when either file changes and this does not, and prints the new value to set here. */
-export const EDGE_ROUTES_HASH = '2603580ecf2c93e79497381ad7b2110016d04bf3b30e6f6c8d1d6c1ddd6ee696';
+export const EDGE_ROUTES_HASH = '8b6d6f57a6e29f9acd3388eb60ec7a88ed2ab88426ed344b369b61fba8f0b455';
 /** The edge's body cap for the one-time import upload and the web app's folder or zip upload: the core's own upload limit. */
 export const EDGE_UPLOAD_MAX = UPLOAD_MAX_BYTES;
 /** The edge's body cap for every other request. */

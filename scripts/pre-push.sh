@@ -27,10 +27,16 @@ REMOTE_NAME="${1:-origin}"
 REMOTE_URL="${2:-$REMOTE_NAME}" # where the push goes (the push url, which may not be the url fetch reads)
 REMOTE_SDK=""
 git rev-parse --verify -q "refs/remotes/${1:-origin}/sdk" >/dev/null 2>&1 && REMOTE_SDK="refs/remotes/${1:-origin}/sdk"
+# The remote's burn (the integration branch), found the same way: a branch cut from it holds burn-only history that main lacks.
+REMOTE_BURN=""
+git rev-parse --verify -q "refs/remotes/${1:-origin}/burn" >/dev/null 2>&1 && REMOTE_BURN="refs/remotes/${1:-origin}/burn"
 sdk_is_current() { # the local copy of the remote's sdk is the remote's real sdk now (a stale one would leave dropped commits unscanned)
+  # asked of $REMOTE_URL, where the push goes: a remote with its own push url may hold another sdk than the one fetch reads
   local want got
   want="$(git rev-parse --verify -q "$REMOTE_SDK^{commit}" 2>/dev/null)" && [ -f scripts/gate/group-run.pl ] || return 1
-  got="$(GIT_TERMINAL_PROMPT=0 perl scripts/gate/group-run.pl 20 git ls-remote "$REMOTE_NAME" refs/heads/sdk 2>/dev/null </dev/null |
+  # $REMOTE_URL is already rewritten by pushInsteadOf; ls-remote would apply insteadOf to it again, and may read another repo
+  [ "$(git ls-remote --get-url "$REMOTE_URL" 2>/dev/null)" = "$REMOTE_URL" ] || return 1
+  got="$(GIT_TERMINAL_PROMPT=0 perl scripts/gate/group-run.pl 20 git ls-remote "$REMOTE_URL" refs/heads/sdk 2>/dev/null </dev/null |
     awk '$2 == "refs/heads/sdk" { print $1 }')" || return 1
   [ -n "$got" ] && [ "$got" = "$want" ]
 }
@@ -39,6 +45,19 @@ sdk_base_of() { # sdk_base_of <tip>: the merge-base with sdk, when the tip holds
   [ -n "$REMOTE_SDK" ] && [ -n "$REMOTE_MAIN" ] && b="$(git merge-base "$REMOTE_SDK" "$1" 2>/dev/null)" || return 1
   git merge-base --is-ancestor "$b" "$REMOTE_MAIN" 2>/dev/null && return 1
   sdk_is_current || { echo "pre-push: the local copy of ${REMOTE_NAME}/sdk is not the remote's sdk (or it could not be read): measuring from main" >&2; return 1; }
+  echo "$b"
+}
+burn_base_of() { # burn_base_of <tip>: the merge-base with burn, when the tip holds burn-only history (that base is not on main); else fails
+  local b want got # fails (so the caller measures from main, the wider range) when burn cannot be confirmed against the remote
+  [ -n "$REMOTE_BURN" ] && [ -n "$REMOTE_MAIN" ] && b="$(git merge-base "$REMOTE_BURN" "$1" 2>/dev/null)" || return 1
+  git merge-base --is-ancestor "$b" "$REMOTE_MAIN" 2>/dev/null && return 1
+  # asked of $REMOTE_URL, where the push goes (not the fetch url, which remote.<name>.pushurl may differ from)
+  want="$(git rev-parse --verify -q "$REMOTE_BURN^{commit}" 2>/dev/null)" && [ -f scripts/gate/group-run.pl ] || return 1
+  # $REMOTE_URL is already rewritten by pushInsteadOf; ls-remote would apply insteadOf to it again, and may read another repo
+  [ "$(git ls-remote --get-url "$REMOTE_URL" 2>/dev/null)" = "$REMOTE_URL" ] || { echo "pre-push: the push url of ${REMOTE_NAME} would be rewritten again to read burn (insteadOf): measuring from main" >&2; return 1; }
+  got="$(GIT_TERMINAL_PROMPT=0 perl scripts/gate/group-run.pl 20 git ls-remote "$REMOTE_URL" refs/heads/burn 2>/dev/null </dev/null |
+    awk '$2 == "refs/heads/burn" { print $1 }')" || got="" # unreachable: the same as no answer
+  [ -n "$got" ] && [ "$got" = "$want" ] || { echo "pre-push: the local copy of ${REMOTE_NAME}/burn is not the remote's burn (or it could not be read): measuring from main" >&2; return 1; }
   echo "$b"
 }
 # canonical_urls <urls>: one remote url per line, spelled so that two spellings of the same repo are equal: no scheme, no user@, an
@@ -70,6 +89,8 @@ remote_branch_at() {
 base_of() { # base_of <local sha> <remote sha>: where this push starts from
   local b
   [ "$2" != "$ZERO" ] && git cat-file -e "$2^{commit}" 2>/dev/null && { echo "$2"; return 0; }
+  # a new branch cut from burn: its range starts at burn, not at main (whose range would hold every burn-only commit, Swift included)
+  b="$(burn_base_of "$1")" && { echo "$b"; return 0; }
   [ -n "$REMOTE_MAIN" ] && b="$(git merge-base "$REMOTE_MAIN" "$1" 2>/dev/null)" && { echo "$b"; return 0; }
   return 1
 }

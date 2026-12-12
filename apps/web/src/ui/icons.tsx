@@ -51,6 +51,7 @@ export const IconCopy = (p: P) => <Icon d={'M9 9h11v11H9zM5 15V4h11'} {...p} />
 export const IconCheck = (p: P) => <Icon d={'M5 12l5 5 9-10'} {...p} />
 export const IconChecks = (p: P) => <Icon d={'M2 12l5 5 8-9M12 15l2 2 8-9'} {...p} />
 export const IconThreads = (p: P) => <Icon d={'M5 6h14M5 12h14M5 18h9'} {...p} />
+export const IconTurnOutline = (p: P) => <Icon d={'M5 6h.01M5 12h.01M5 18h.01M9 6h10M9 12h8M9 18h10'} {...p} />
 export const IconBell = (p: P) => <Icon d={'M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 20a2 2 0 0 0 4 0'} {...p} />
 export const IconSettings = (p: P) => (
   <Icon

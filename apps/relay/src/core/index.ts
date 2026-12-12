@@ -73,7 +73,7 @@ import { DEFAULT_AGENT_CONFIG } from './default-config.ts'
 import { registerRelayFeature } from './features.ts'
 import { type Conn, FrameRejected } from './hub.ts'
 import { scrubError } from './log.ts'
-import { cleanName, dispositionHeader, parseRange } from './media.ts'
+import { cleanName, dispositionHeader, MEDIA_CSP, mediaHeaders, parseRange } from './media.ts'
 import { registerProblems } from './problems.ts'
 import { pushEndpointAllowed } from './push.ts'
 import { dropPushLast, dropPushLastIfTokenChanged, pushLast } from './push-last.ts'
@@ -88,7 +88,6 @@ export const routes = new Hono<AppEnv>()
 
 const MIB = 1024 * 1024
 const asBody = (b: Uint8Array): BodyInit => b as unknown as BodyInit
-const MEDIA_CSP = "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'"
 /** An MCP app page is at most this big (spec M3.5). */
 const APP_PAGE_MAX_BYTES = 8 * MIB
 /** Spec M3.5, byte for byte. */
@@ -138,7 +137,7 @@ routes.use('*', async (c, next) => {
     set('Content-Security-Policy', appCsp(c.get('services').env.PUBLIC_ORIGIN))
 })
 
-// Every /media response, including 401 and 404, carries the sandbox CSP: an error body is never rendered as a page.
+// Media responses without their own policy, including 401 and 404, get the sandbox CSP.
 routes.use('/media/*', async (c, next) => {
   await next()
   if (!c.res.headers.has('Content-Security-Policy')) c.res.headers.set('Content-Security-Policy', MEDIA_CSP)
@@ -691,17 +690,6 @@ function decodeName(raw: string | undefined): string {
     return cleanName(decodeURIComponent(raw))
   } catch {
     return cleanName(raw)
-  }
-}
-
-function mediaHeaders(extra: Record<string, string>): Record<string, string> {
-  return {
-    // Chromium keeps a 410 forever unless told not to, and the answer flips once the Mac sends the file back.
-    'Cache-Control': 'no-store',
-    'Content-Security-Policy': MEDIA_CSP,
-    'X-Content-Type-Options': 'nosniff',
-    'Cross-Origin-Resource-Policy': 'same-origin',
-    ...extra,
   }
 }
 

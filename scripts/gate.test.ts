@@ -1448,24 +1448,48 @@ describe('gate.sh refuses rather than guess', () => {
     expect(p.stderr).toContain('--full')
   })
 
-  it('an e2e spec with no Playwright to run it refuses the gate, before any step runs', () => {
+  // a repo whose gate needs are stand-ins, with an e2e spec committed; `pw` puts a stand-in Playwright (its Chromium here) in e2e/
+  const e2eRepo = (pw: boolean) => {
     const r = repo()
-    // the gate's other needs are there (stand-ins), so the refusal is the e2e one
     r.put('node_modules/.bin/biome', '#!/bin/sh\nexit 0\n')
     chmodSync(join(r.T, 'node_modules/.bin/biome'), 0o755)
     const bin = join(r.T, 'bin')
     mkdirSync(bin)
     writeFileSync(join(bin, 'pnpm'), '#!/bin/sh\necho "pnpm $*" >> "$0.log"\nexit 0\n', { mode: 0o755 })
     r.put('.gitignore', 'node_modules\nbin\n')
+    if (pw) {
+      r.put('e2e/node_modules/@playwright/test/package.json', '{"name":"@playwright/test","main":"index.js"}\n')
+      r.put('e2e/node_modules/@playwright/test/index.js', "exports.chromium = { executablePath: () => '/bin/sh' }\n")
+    }
     r.commit({ 'e2e/tests/02-chat.spec.ts': 'x\n', 'e2e/package.json': '{}\n' })
-    const p = spawnSync('bash', ['scripts/gate.sh', '--base', r.base], {
-      cwd: r.T,
-      env: { ...env, PATH: `${bin}:${process.env.PATH}` },
-      encoding: 'utf8',
-    })
-    expect(p.status).toBe(1)
-    expect(p.stderr).toContain('gate: REFUSED: Playwright or its Chromium is not installed')
-    expect(existsSync(join(bin, 'pnpm.log'))).toBe(false) // not even the type check ran
+    const gate = (...a: string[]) =>
+      spawnSync('bash', ['scripts/gate.sh', ...a, '--base', r.base], {
+        cwd: r.T,
+        env: { ...env, PATH: `${bin}:${process.env.PATH}` },
+        encoding: 'utf8',
+      })
+    return { gate, log: join(bin, 'pnpm.log') }
+  }
+
+  it('an e2e spec with no Playwright to run it skips the e2e specs with one line, and runs no Playwright', () => {
+    const { gate, log } = e2eRepo(false)
+    const p = gate()
+    expect(p.stderr).toContain(
+      'gate: e2e specs skipped: Playwright or its Chromium is not installed (browser tests are not required)',
+    )
+    expect(p.stderr.match(/specs skipped/g)).toHaveLength(1)
+    expect(p.stderr).not.toContain('tests (e2e specs)')
+    expect(p.stderr).not.toContain('REFUSED: Playwright')
+    expect(existsSync(log) ? readFileSync(log, 'utf8') : '').not.toContain('playwright')
+  })
+
+  it('with Playwright and its Chromium installed the e2e spec step is still planned, and nothing is skipped', () => {
+    const { gate } = e2eRepo(true)
+    expect(gate('--plan').stdout).toContain('e2e-all')
+    const p = gate()
+    // the stand-in repo stops later (its personal check), but not at the browser: no skip line, no Playwright refusal
+    expect(p.stderr).not.toContain('specs skipped')
+    expect(p.stderr).not.toContain('Playwright or its Chromium')
   })
 
   it('an unknown option is an error, not a gate that passed', () => {

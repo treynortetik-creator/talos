@@ -1,5 +1,9 @@
 # Changelog
 
+## The Mac app says version 0.1.25
+
+- This release is 0.1.25. Updating a Mac whose agent runs in the background (the SDK runtime) now restarts everything onto the new version: the bridge, the background helper and your Main agent. Before, the update said "Talos updated" while all three kept running the old code until the Mac restarted (#1449). Talos now checks that each one started after the update and runs the new code, and if the background helper cannot be restarted it tells you and goes back to the previous version instead of saying "updated". Restart your agent in the Mac menu now works on the SDK runtime too, whatever terminal setting you have, while your agent is running or stuck starting: it asks first if your agent is in the middle of work, restarts the background helper (so background thread sessions restart too) and says so if Main does not come back (#1419). Known limit: if the update is undone after the restart, the app that comes back is the previous version, which cannot restart the helper again on this first hop, so restart your Mac then. A Mac already on 0.1.24 with the SDK runtime is still running old code: this update restarts it for you, so choose Update now; if you cannot update, restart your Mac, or choose Restart your agent in the menu after installing 0.1.25 by hand. Everything in 0.1.24 is here too.
+
 ## The Mac app says version 0.1.24
 
 - This release is 0.1.24. Updates are no longer refused for good after Claude Code writes its generated plugin types folder into the Talos kit on a CLI start: the updater now treats that folder as not a change, and when an update is refused for changes of its own, the message now names the first few files. A Mac that is already stuck does not recover by itself, because the update check that refuses runs from the app you have installed: install 0.1.24 by hand, or delete plugins/talos-app-mod/.claude-plugin/types/.gitignore in the Talos code folder and check for updates right away, before starting a CLI session. On a Mac, Main's "I am using this for local development" button works again, Main answers Claude Code's fullscreen renderer offer with Not now by itself (and keeps any setting you chose yourself), and a permission card that expires on another day shows that day. Everything in 0.1.23 is here too.
@@ -24,6 +28,12 @@
 
 - This release is 0.1.19. If your Mac runs 0.1.18 and Talos says it can't update, download 0.1.19 and install it over the old copy: your agents, settings and conversations are kept. After installing, restart your Mac once so your agent runs the new version. Update now works when your agent runs in the background, and the agent picks up the new version after your Mac restarts. Connect this Mac sees an agent that runs in the background, a changed key or relay address restarts the agent so it uses the new one, and two Talos copies or two agents never run side by side. Return sends a chat message and Shift+Return starts a new line. Everything in 0.1.18 is here too.
 - Known issue: on a new install, Restart your agent in the Mac menu is greyed out. To restart, use Restart agent on your phone, or restart your Mac. A fix is coming in the next update.
+## Open PDFs from chat
+
+- PDF attachments show a preview in chat. Tap it to page through and zoom, open the Talos PDF viewer in a browser tab, or download the file separately.
+## A roomier chat composer
+
+- Write and send from one card on phones and computers. Use **+** to attach files or report a problem, and **Browse turns** in the chat header to jump to an earlier message.
 
 ## Two new starter skills
 

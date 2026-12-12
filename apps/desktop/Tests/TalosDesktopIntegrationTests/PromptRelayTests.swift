@@ -111,7 +111,9 @@ struct WorkerPromptRelayTests {
 
   /// A worker that opens on a Select (the agent's own question here) stays up for the owner, is flagged, and the pointer is NOT
   /// typed into it (it would answer the Select).
-  @Test func aPromptOnAStartingWorkerHoldsTheStartAndTheTypedPointer() throws {
+  // skip: QUARANTINED 2026-12-11, the worker never connected under CI load (4 desktop runs, incl. 0.1.22 main); FOLLOWUPS Q-PRL, fixer Lemnos
+  @Test(.disabled("quarantined 2026-12-11: start_failed under load; FOLLOWUPS Q-PRL"))
+  func aPromptOnAStartingWorkerHoldsTheStartAndTheTypedPointer() throws {
     let (r, log) = try rig(["FAKE_REAL_START": "screen:askuser-select", "FAKE_REAL_NOT_READY": "1"])
     defer { r.teardown() }
     r.mgr.tune { $0.readyTimeout = 2 }

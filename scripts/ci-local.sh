@@ -551,11 +551,11 @@ fi
 for j in "${WANT[@]}"; do post "$j" pending "running on $WHERE"; done
 
 run() { # run <log> <cmd...>: echo the step, append its output to the log, then how long it took
-  local log="$1" t rc; shift
+  local log="$1" t rc fence; shift
   kill -0 "$$" 2>/dev/null || return 1 # the run is gone (in a job, $$ is the run's shell): no more steps
   echo "+ $*" >> "$log"
-  t=$(date +%s)
-  "$@" >> "$log" 2>&1
+  t=$(date +%s) fence=(); case "${1:-} ${2:-} ${3:-}" in step_vitest* | step_bun_rest* | step_bun_schedules* | step_contract* | step_sandbox_workers* | "pnpm exec vitest"* | "bun run scripts/test-parallel.ts"* | "bun test"*) [ -f "$ROOT/scripts/live-fence.sh" ] && . "$ROOT/scripts/live-fence.sh" && fence=(live_fence_run) ;; esac # test suites go through the live-install fence
+  TALOS_LIVE_FENCE_NO_LOCK=1 "${fence[@]+"${fence[@]}"}" "$@" >> "$log" 2>&1
   rc=$?
   echo "[step] $(($(date +%s) - t))s exit $rc: $*" >> "$log"
   return $rc

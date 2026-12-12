@@ -83,48 +83,51 @@ export function Composer({ threadId, placeholder }: { threadId: string; placehol
   }, [uploading])
   return (
     <div
-      className="composer-root relative border-t border-line bg-bg px-3 pt-2 pb-[max(0.5rem,var(--safe-b))]"
+      className="composer-root relative mx-auto w-full max-w-[760px] shrink-0 px-3 pt-2 pb-[max(0.5rem,var(--safe-b))]"
       data-testid="composer"
     >
       <SlashPicker picker={picker} onChoose={(it) => void choose(it)} />
-      {note && <NoteLine note={note} />}
-      {error && <ErrorLine error={error} />}
-      {tooLong && <TooLongBar length={text.length} uploading={uploading} onSendAsFile={() => void att.sendAsFile()} />}
-      {replyTarget && <ReplyBar target={replyTarget} onCancel={() => setReplyTo(threadId, undefined)} />}
-      {chips.length > 0 && (
-        <ChipList
-          chips={chips}
-          chipsRef={chipsRef}
-          client={client}
-          threadId={threadId}
-          keepAndClear={att.keepAndClear}
-          removeFileChip={att.removeFileChip}
-        />
-      )}
+      <div className="rounded-bubble border border-line bg-surface p-1.5 focus-within:border-text-2">
+        {note && <NoteLine note={note} />}
+        {error && <ErrorLine error={error} />}
+        {tooLong && (
+          <TooLongBar length={text.length} uploading={uploading} onSendAsFile={() => void att.sendAsFile()} />
+        )}
+        {replyTarget && <ReplyBar target={replyTarget} onCancel={() => setReplyTo(threadId, undefined)} />}
+        {chips.length > 0 && (
+          <ChipList
+            chips={chips}
+            chipsRef={chipsRef}
+            client={client}
+            threadId={threadId}
+            keepAndClear={att.keepAndClear}
+            removeFileChip={att.removeFileChip}
+          />
+        )}
 
-      <ComposerToolbar
-        placeholder={placeholder}
-        text={text}
-        setText={setText}
-        clearNote={() => setNote(null)}
-        taRef={taRef}
-        syncFromDom={syncFromDom}
-        onKeyDown={onKeyDown}
-        onPaste={att.onPaste}
-        picker={picker}
-        menuOpen={att.menuOpen}
-        setMenuOpen={att.setMenuOpen}
-        choseOnce={att.choseOnce}
-        pickerRef={att.pickerRef}
-        onPick={att.onPick}
-        choosePicker={att.choosePicker}
-        attachMode={att.attachMode()}
-        openIosSheet={att.openIosSheet}
-        canSend={canSend}
-        waiting={uploading}
-        tooLong={tooLong}
-        onSend={() => void send()}
-      />
+        <ComposerToolbar
+          placeholder={placeholder}
+          text={text}
+          setText={setText}
+          clearNote={() => setNote(null)}
+          taRef={taRef}
+          syncFromDom={syncFromDom}
+          onKeyDown={onKeyDown}
+          onPaste={att.onPaste}
+          picker={picker}
+          menuOpen={att.menuOpen}
+          setMenuOpen={att.setMenuOpen}
+          choseOnce={att.choseOnce}
+          pickerRef={att.pickerRef}
+          onPick={att.onPick}
+          choosePicker={att.choosePicker}
+          iosWeb={att.iosWeb}
+          canSend={canSend}
+          waiting={uploading}
+          tooLong={tooLong}
+          onSend={() => void send()}
+        />
+      </div>
     </div>
   )
 }

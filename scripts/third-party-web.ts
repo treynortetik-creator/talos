@@ -149,9 +149,23 @@ export function render(pkgs: Pkg[]): { text: string; missing: string[] } {
     out.push(`### Licence text ${n} (${ids})`, '')
     for (const m of g.members) {
       const c = copyrightLines(licenceText(m.dir) ?? '')
+      if (m.name === 'pdfjs-dist') {
+        const header = readFileSync(join(m.dir, 'legacy/build/pdf.mjs'), 'utf8').split('@licend', 1)[0]
+        c.push(...copyrightLines((header ?? '').replace(/^\s*\* /gm, '')))
+      }
       out.push(`- \`${m.name}\` ${m.version}${c.length ? `: ${c.join('; ')}` : ''}`)
     }
     out.push('', '```text', g.text, '```', '')
+  }
+  const pdfjs = pkgs.find((p) => p.name === 'pdfjs-dist')
+  if (pdfjs) {
+    out.push('### PDF.js character maps and fonts', '')
+    for (const path of ['cmaps/LICENSE', 'standard_fonts/LICENSE_FOXIT', 'standard_fonts/LICENSE_LIBERATION']) {
+      const text = readFileSync(join(pdfjs.dir, path), 'utf8')
+        .replace(/[ \t]+$/gm, '')
+        .trimEnd()
+      out.push(`\`${path}\``, '', '```text', text, '```', '')
+    }
   }
   if (missing.length) {
     out.push('### No licence file in the package', '')

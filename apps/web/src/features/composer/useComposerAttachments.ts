@@ -184,10 +184,6 @@ export function useComposerAttachments(o: {
     e.target.value = ''
     pickerDone()
   }
-  // What + shows, per platform. 'native': the iPhone app, our one menu and each choice one native picker (TalosPicker, no
-  // iOS sheet). 'ios-web': iPhone Safari, where iOS's own sheet on one plain file input is the single menu (Take Photo
-  // lives in that sheet). 'menu': desktop and everything else, our popover over three inputs.
-  const attachMode = (): 'native' | 'ios-web' | 'menu' => (nativePicker() ? 'native' : isIosWeb() ? 'ios-web' : 'menu')
   const fromNative = (f: NativePickedFile) => {
     const bin = atob(f.base64)
     const bytes = new Uint8Array(bin.length)
@@ -215,8 +211,6 @@ export function useComposerAttachments(o: {
     else pickers[which].current?.click()
     setMenuOpen(false)
   }
-  /** iPhone Safari: the + button is the picker. One input, no accept, multiple: iOS's sheet offers photos, camera, files. */
-  const openIosSheet = () => pickers.files.current?.click()
   // `cancel` fires on a dismissed picker (Safari 16.4+, Chromium); nothing else reports it. The inputs are unmounted
   // while a voice note is locked and come back new, so the listener goes on through the ref, every time one mounts.
   const pickerRef = (which: keyof typeof pickers) => (n: HTMLInputElement | null) => {
@@ -225,8 +219,8 @@ export function useComposerAttachments(o: {
   }
 
   return {
-    attachMode,
-    openIosSheet,
+    // Safari opens its combined photo, camera and file sheet from the plain files input.
+    iosWeb: !nativePicker() && isIosWeb(),
     menuOpen,
     setMenuOpen,
     choseOnce,

@@ -14,7 +14,7 @@ type State = {
   takenAt: Date | null
   /** What had focus when it opened: Esc puts focus back there. */
   returnTo: HTMLElement | null
-  start: () => Promise<void>
+  start: (trigger?: HTMLElement | null) => Promise<void>
   close: () => void
   /** A picture the owner added: it replaces the capture, and a capture still running is dropped. */
   setPicture: (c: Capture) => void
@@ -83,11 +83,11 @@ export const useBugReport = create<State>((set, get) => ({
   capturing: false,
   takenAt: null,
   returnTo: null,
-  start: async () => {
+  start: async (trigger) => {
     if (get().open || starting) return
     starting = true
     const mine = ++round
-    const active = typeof document === 'undefined' ? null : document.activeElement
+    const active = trigger ?? (typeof document === 'undefined' ? null : document.activeElement)
     const returnTo = active instanceof HTMLElement && active !== document.body ? active : null
     // whatever opened the reporter (the palette) is gone from the picture
     usePalette.getState().close()

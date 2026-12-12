@@ -69,6 +69,20 @@ public enum MainSdkLive {
     return Look(running: monoNow - since < waitForRewriteSeconds, staleSince: since, staleAt: at, future: false)
   }
 
+  /// The host says Main is in the middle of a turn (`busy` in the file, written once the state is running). False when it cannot tell.
+  public static func busy(_ data: Data?) -> Bool {
+    guard let data, let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let b = root["busy"] as? Bool else { return false }
+    return b
+  }
+
+  /// The pid the file names (the SDK Main's child); nil when unreadable.
+  public static func pid(_ data: Data?) -> Int32? {
+    guard let data, let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let n = number(root["pid"]),
+      n > 0, n <= Double(Int32.max), n == n.rounded()
+    else { return nil }
+    return Int32(n)
+  }
+
   /// True while the SDK Main is still running, on a first look (nothing seen stale before).
   public static func running(_ data: Data?, nowMs: Double, alive: (Int32) -> Bool = { kill($0, 0) == 0 }) -> Bool {
     look(data, nowMs: nowMs, staleSince: nil, monoNow: 0, alive: alive).running

@@ -6,6 +6,7 @@
 import { expect, type Locator, type Page } from '@playwright/test'
 import { test } from '../helpers/ios-readback.ts'
 import { utilityTrigger } from '../helpers/utilityMenu.ts'
+import { openBugReport } from './open.ts'
 
 const shot = (name: string, project: string) =>
   process.env.TALOS_SHOTS ? `test/bugreport/shots/${project}-${name}.png` : `test-results/shots/${project}-${name}.png`
@@ -61,49 +62,37 @@ async function bugControls(page: Page) {
   return page.getByRole('button', { name: 'Report a bug' }).or(page.getByRole('menuitem', { name: 'Report a bug' }))
 }
 
-test('in a thread: B is a button of the message box, clear of jump-to-latest and the newest message, also with a long draft', async ({
+test('in a thread: the composer action clears jump-to-latest and the newest message, also with a long draft', async ({
   page,
 }, info) => {
   await open(page, '/t/general')
-  await expect(page.getByTestId('composer')).toBeVisible()
-  if (!phone(page)) {
-    // a computer: the sidebar menu's item, the only one
-    const row = await bugControls(page)
-    await expect(row).toBeVisible()
-    await expect(row).toHaveCount(1)
-    await page.screenshot({ path: shot('bug-thread', info.project.name) })
-    return
-  }
+  const composer = page.getByTestId('composer')
+  const attach = composer.getByRole('button', { name: 'Attach' })
+  await expect(attach).toBeVisible()
   await seed(page, 40)
   const tl = page.getByTestId('timeline')
   await tl.evaluate((el) => {
     el.scrollTop = 0
   })
-  const composer = page.getByTestId('composer')
-  const bug = composer.getByRole('button', { name: 'Report a bug' })
   const jump = page.getByTestId('jump-to-latest')
   await expect(jump).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Report a bug' })).toHaveCount(1) // no tab bar in a thread: just this one
-  await expect(bug).toBeVisible()
-  expect(apart(await box(bug), await box(jump)), 'bug button on jump-to-latest').toBe(true)
+  expect(apart(await box(attach), await box(jump))).toBe(true)
   await page.screenshot({ path: shot('bug-thread', info.project.name) })
 
   await composer.getByRole('textbox').fill('one\ntwo\nthree\nfour')
-  await expect(bug).toBeVisible()
-  expect(apart(await box(bug), await box(jump)), 'bug button on jump-to-latest (long draft)').toBe(true)
+  expect(apart(await box(attach), await box(jump))).toBe(true)
   await page.screenshot({ path: shot('bug-thread-draft', info.project.name) })
 
-  // back at the bottom: the newest message's own row (its time, Copy and menu) has the plain 16 px under it
   await composer.getByRole('textbox').fill('')
-  await page.getByTestId('jump-to-latest').click()
+  await jump.click()
   await expect(jump).toHaveCount(0)
   const lastRow = tl.locator('[data-msg-id]').last()
   await expect(lastRow).toHaveAttribute('data-msg-id', 'm_seed_39')
-  expect(apart(await box(bug), await box(lastRow)), 'bug button on the newest message').toBe(true)
+  expect(apart(await box(attach), await box(lastRow))).toBe(true)
   await page.screenshot({ path: shot('bug-thread-bottom', info.project.name) })
 
-  await bug.click()
-  await expect(page.getByRole('dialog')).toBeVisible()
+  await openBugReport(page)
+  await expect(page.getByRole('dialog', { name: 'Report a bug' })).toBeVisible()
 })
 
 // the narrowest phone the app supports (an iPhone SE, 320 pt) runs these too: five slots must still fit

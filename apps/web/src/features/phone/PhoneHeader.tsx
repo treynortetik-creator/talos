@@ -2,13 +2,12 @@
 // that opens the session panel. Everything else the old header carried lives one tap away: other threads in the left
 // menu, status, usage and agents in the session panel, thread settings in the menu.
 import type { ThreadStatusT, ThreadT } from '@talos-app/protocol'
-import { useEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { useStore } from 'zustand'
 import { useTalos } from '../../lib/client.ts'
 import { cn } from '../../ui/cn.ts'
 import { IconSearch, IconThreads } from '../../ui/icons.tsx'
 import { StatusDot } from '../../ui/StatusDot.tsx'
-import { BugHeaderButton } from '../bugreport/BugButton.tsx'
 import { useAwaitingOwner } from '../cards/useAwaitingOwner.ts'
 import { FilesSheet } from '../files/FilesSheet.tsx'
 import { SENT_TEXT } from '../files/sentLogic.ts'
@@ -113,6 +112,7 @@ export function PhoneHeader({
   statusLabel,
   searching = false,
   onSearch = () => {},
+  browseTurns,
 }: {
   thread: ThreadT
   state: ThreadStatusT['state'] | undefined
@@ -120,6 +120,7 @@ export function PhoneHeader({
   /** The thread search is open over the thread; the button that opened it takes the focus back when it closes. */
   searching?: boolean | undefined
   onSearch?: (() => void) | undefined
+  browseTurns?: ReactNode
 }) {
   const searchRef = useRef<HTMLButtonElement>(null)
   const wasSearching = useRef(false)
@@ -199,7 +200,6 @@ export function PhoneHeader({
         <NeedsYouChip threadId={thread.id} onChrome />
       </div>
       {/* the Library: the pages and files sent in Talos, one button (owner, 2026-11-15) */}
-      <BugHeaderButton onChrome />
       <HeaderIcon
         label={SENT_TEXT.title}
         testId="phone-library-button"
@@ -220,6 +220,7 @@ export function PhoneHeader({
       >
         <IconSearch width={20} height={20} />
       </button>
+      {browseTurns}
       {supported && (
         <button
           type="button"

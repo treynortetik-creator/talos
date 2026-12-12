@@ -115,4 +115,73 @@ struct SuperviseAgentRunnerTests {
     #expect(!o.ok)
     #expect(try String(contentsOfFile: home + "/supervisor.json", encoding: .utf8) == "oops")
   }
+
+  @Test("kickstart runs `launchctl kickstart -k` on the helper's label, and a failure is an Outcome, not a throw (#1449)")
+  func kickstart() {
+    let calls = Calls()
+    let run: SuperviseAgentRunner.Run = { argv, env, _ in calls.add(argv, env); return result(0) }
+    #expect(SuperviseAgentRunner.kickstart(uid: 501, via: run).ok)
+    #expect(calls.list == [["/bin/launchctl", "kickstart", "-k", "gui/501/com.talos.supervise"]])
+    let bad: SuperviseAgentRunner.Run = { _, _, _ in result(113, err: "Could not find service") }
+    let o = SuperviseAgentRunner.kickstart(uid: 501, via: bad)
+    #expect(!o.ok && o.note.contains("Could not find"))
+    let slow: SuperviseAgentRunner.Run = { _, _, _ in result(15, timedOut: true) }
+    #expect(SuperviseAgentRunner.kickstart(uid: 501, via: slow).note == "timed out")
+  }
+
+  @Test("the update's helper restart kicks once per commit, answers started, and a failure answers refused without kicking again")
+  func restarterOncePerCommit() {
+    let calls = Calls()
+    let good = SdkHelperRestarter(uid: 501, via: { argv, e, _ in calls.add(argv, e); return result(0) })
+    #expect(good.restart(for: "aaa") == .started)
+    #expect(good.restart(for: "aaa") == .started)
+    #expect(calls.list.count == 1, "the second look does not kill the helper again")
+    #expect(good.restart(for: "bbb") == .started)
+    #expect(calls.list.count == 2)
+    let failCalls = Calls()
+    let bad = SdkHelperRestarter(uid: 501, via: { argv, e, _ in failCalls.add(argv, e); return result(1, err: "no") })
+    #expect(bad.restart(for: "aaa") == .refused, "a failed restart is reported to the updater, never taken for a pass")
+    #expect(bad.restart(for: "aaa") == .refused)
+    #expect(failCalls.list.count == 1)
+  }
+
+  @Test("the helper's start time is read only while launchd says it runs")
+  func helperStart() {
+    let running: SuperviseAgentRunner.Run = { _, _, _ in result(0, out: "state = running\n\tpid = 777\n") }
+    let at = Date(timeIntervalSince1970: 1_800_000_000)
+    #expect(SuperviseAgentRunner.helperStart(uid: 501, via: running, started: { $0 == 777 ? at : nil }) == at)
+    let none: SuperviseAgentRunner.Run = { _, _, _ in result(113) }
+    #expect(SuperviseAgentRunner.helperStart(uid: 501, via: none, started: { _ in at }) == nil)
+  }
+
+  @Test("a kickstart that times out is unknown, not a failure: the restarter lets the start-time proof decide and does not kick again (#1449)")
+  func timeoutIsUnknown() {
+    let calls = Calls()
+    let slow: SuperviseAgentRunner.Run = { argv, e, _ in calls.add(argv, e); return result(15, timedOut: true) }
+    let o = SuperviseAgentRunner.kickstart(uid: 501, via: slow)
+    #expect(!o.ok && o.timedOut)
+    #expect(SuperviseAgentRunner.kickstartLimit > 5 + 5 + 20, "longer than the helper's own quit (supervise-order.ts)")
+    let r = SdkHelperRestarter(uid: 501, via: slow)
+    #expect(r.restart(for: "aaa") == .started)
+    #expect(r.restart(for: "aaa") == .started)
+    #expect(calls.list.count == 2, "one for the outcome above, one for the restarter")
+  }
+
+  @Test("the SDK branch of the update's restart: nothing when the bridge runs the release, one kick otherwise, one failure line")
+  func restartForUpdate() {
+    let calls = Calls()
+    let good = SdkHelperRestarter(uid: 501, via: { argv, e, _ in calls.add(argv, e); return result(0) })
+    var failures = 0
+    good.restartForUpdate(commit: "c1", bridgeOnOlderCode: false) { failures += 1 }
+    #expect(calls.list.isEmpty, "the bridge already runs the release: the helper is left alone")
+    good.restartForUpdate(commit: "c1", bridgeOnOlderCode: true) { failures += 1 }
+    good.restartForUpdate(commit: "c1", bridgeOnOlderCode: true) { failures += 1 }
+    #expect(calls.list == [["/bin/launchctl", "kickstart", "-k", "gui/501/com.talos.supervise"]], "kicked once")
+    #expect(failures == 0)
+    let bad = SdkHelperRestarter(uid: 501, via: { _, _, _ in result(1, err: "no") })
+    for _ in 0..<3 { bad.restartForUpdate(commit: "c1", bridgeOnOlderCode: true) { failures += 1 } }
+    #expect(failures == 1, "a failed restart is reported once, however many looks follow")
+    // the rollback's restart goes through the same restarter
+    #expect(bad.restart(for: "old-head") == .refused)
+  }
 }

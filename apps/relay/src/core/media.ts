@@ -137,6 +137,19 @@ export function dispositionHeader(kind: 'inline' | 'attachment', name: string): 
   return `${kind}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name)}`
 }
 
+export const MEDIA_CSP = "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'"
+
+export function mediaHeaders(extra: Record<string, string>): Record<string, string> {
+  return {
+    // Chromium keeps a 410 forever unless told not to, and the answer flips once the Mac sends the file back.
+    'Cache-Control': 'no-store',
+    'Content-Security-Policy': MEDIA_CSP,
+    'X-Content-Type-Options': 'nosniff',
+    'Cross-Origin-Resource-Policy': 'same-origin',
+    ...extra,
+  }
+}
+
 /** Parses one `Range: bytes=a-b` spec. null = ignore the header; 'unsatisfiable' = 416. */
 export function parseRange(
   header: string | undefined,

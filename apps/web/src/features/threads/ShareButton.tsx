@@ -1,8 +1,9 @@
 import type { AttachmentRefT } from '@talos-app/protocol'
 import { useEffect, useState } from 'react'
+import { isNativeShell } from '../../lib/native.ts'
 import { cn } from '../../ui/cn.ts'
 import { IconArrowDown, IconShare } from '../../ui/icons.tsx'
-import { mediaUrl, useMediaGate } from './media.ts'
+import { mediaUrl, pdfViewerUrl, useMediaGate } from './media.ts'
 import { type DeliveryNote, useDelivery } from './useDelivery.ts'
 
 export function DeliveryNoteView({
@@ -15,6 +16,7 @@ export function DeliveryNoteView({
   floating?: boolean
 }) {
   if (!note) return null
+  const pdf = att.mime === 'application/pdf'
   return (
     <span
       role={note.kind === 'error' ? 'alert' : 'status'}
@@ -30,7 +32,12 @@ export function DeliveryNoteView({
       {note.manual && (
         <>
           {' '}
-          <a href={`${mediaUrl(att.media_id)}?c=2`} target="_blank" rel="noopener noreferrer" className="underline">
+          <a
+            href={pdf ? pdfViewerUrl(att.media_id) : `${mediaUrl(att.media_id)}?c=2`}
+            target={pdf && isNativeShell() ? '_self' : '_blank'}
+            rel="noopener noreferrer"
+            className="underline"
+          >
             Open {att.name}
           </a>
         </>
@@ -40,17 +47,17 @@ export function DeliveryNoteView({
 }
 
 /** True once the element has been on screen (or at once where IntersectionObserver is missing). */
-function useInView(): [(el: Element | null) => void, boolean] {
+export function useInView(rootMargin = '300px'): [(el: Element | null) => void, boolean] {
   const [el, setEl] = useState<Element | null>(null)
   const [seen, setSeen] = useState(typeof IntersectionObserver === 'undefined')
   useEffect(() => {
     if (!el || seen || typeof IntersectionObserver === 'undefined') return
     const io = new IntersectionObserver((rows) => rows.some((r) => r.isIntersecting) && setSeen(true), {
-      rootMargin: '300px',
+      rootMargin,
     })
     io.observe(el)
     return () => io.disconnect()
-  }, [el, seen])
+  }, [el, seen, rootMargin])
   return [setEl, seen]
 }
 

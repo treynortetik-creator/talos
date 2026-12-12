@@ -2,6 +2,8 @@
 # Every address can be overridden by an environment variable so tests can pick free ports.
 {
 	admin off
+	# routes.caddy keeps the client address, then strips the visitor's forwarding headers, inside one route block; the block must run first.
+	order route first
 	persist_config off
 	auto_https off
 	# The default logger carries Caddy's own errors (an upstream down, a bad request). It gets the same filter as the access log, so a

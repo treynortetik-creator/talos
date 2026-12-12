@@ -4,6 +4,7 @@ import { type TalosClient, useTalosClient } from '../../lib/client.ts'
 import type { SocketClient } from '../../lib/socketClient.ts'
 
 export const mediaUrl = (id: string) => `/media/${id}`
+export const pdfViewerUrl = (id: string) => `/pdf/${id}`
 export const mediaPageUrl = (id: string) => `/media/${id}/page`
 /** An MCP app view's pinned HTML, served with its own CSP header (M3.5). Previews use `/page`; never mix them. */
 export const mediaAppUrl = (id: string) => `/media/${id}/app`
@@ -149,7 +150,7 @@ export type GateState = 'checking' | 'ready' | 'gone' | 'fetching' | 'failed' | 
  * `url` is the URL to load once `ready`: it carries the cache-buster, so use it for the link or frame too.
  */
 export function useMediaGate(
-  att: AttachmentRefT,
+  att: Pick<AttachmentRefT, 'media_id' | 'size'>,
   path: string,
   timeoutMs: number = fetchTimeoutFor(att.size),
   autoAsk: boolean = att.size <= AUTO_REHYDRATE_MAX_BYTES,

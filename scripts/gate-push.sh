@@ -665,7 +665,10 @@ pass_readers() {
     esac
   done
   # under GATE_TEST_WRAP like every other test step (scripts/gate.sh twrap): only the land broker sets it
-  { if [ -n "${GATE_TEST_WRAP:-}" ]; then read -r -a _w <<<"$GATE_TEST_WRAP"; "${_w[@]}" pnpm exec vitest run "${tests[@]}"; else pnpm exec vitest run "${tests[@]}"; fi; } >&2 </dev/null ||
+  # inside the live-install fence (scripts/live-fence.sh), a no-op without a live Talos on this Mac
+  { if [ -n "${GATE_TEST_WRAP:-}" ]; then read -r -a _w <<<"$GATE_TEST_WRAP"; "${_w[@]}" pnpm exec vitest run "${tests[@]}"; else
+    { [ ! -f "$GS/live-fence.sh" ] || . "$GS/live-fence.sh"; }
+    if declare -F live_fence_run >/dev/null; then live_fence_run pnpm exec vitest run "${tests[@]}"; else pnpm exec vitest run "${tests[@]}"; fi; fi; } >&2 </dev/null ||
     { echo "a test that reads files of this change or of the new main commits failed ($(printf '%s, ' "${tests[@]}" | sed 's/, $//'))"; return 1; }
   echo "${#tests[@]} test(s) that read them passed"
 }

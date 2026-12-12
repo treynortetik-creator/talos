@@ -30,11 +30,28 @@
 }
 
 (nyx_routes) {
-	# Nothing a visitor sends in these headers is believed, towards either upstream.
-	request_header -Forwarded
-	request_header -X-Forwarded-*
-	request_header -X-Real-IP
-	request_header -Nyx-*
+	# The client address the core is told (Nyx-Client-IP). By default it is Caddy's {client_ip}: the peer, or the X-Forwarded-For entry
+	# NYX_TRUSTED_PROXIES vouches for. NYX_CLIENT_IP_FROM=x-real-ip is for a host whose own edge OVERWRITES X-Real-IP with the real client
+	# address and is this service's only ingress (Railway, see DEPLOY.md 5): then an address-shaped X-Real-IP (hex digits, dots and colons) is used. Anything else (switch
+	# unset, header missing or not address-shaped) falls back to {client_ip}, so a wrong setting is never looser than the default.
+	# The route block keeps the written order: the visitor's X-Real-IP is kept in a variable BEFORE the strips below remove it (Caddy would otherwise run the
+	# strips first). The visitor's copy never travels on.
+	route {
+		vars nyx_real_ip {http.request.header.X-Real-IP}
+		map "{$NYX_CLIENT_IP_FROM:peer}|{vars.nyx_real_ip}" {nyx_ip_from} {
+			~^x-real-ip\|[0-9A-Fa-f:.]{2,45}$ real
+			default peer
+		}
+		map {nyx_ip_from} {nyx_ip} {
+			real {vars.nyx_real_ip}
+			default {client_ip}
+		}
+		# Nothing a visitor sends in these headers is believed, towards either upstream.
+		request_header -Forwarded
+		request_header -X-Forwarded-*
+		request_header -X-Real-IP
+		request_header -Nyx-*
+	}
 	# 1 MB for every request except the one-time import upload, which has its own, larger cap below (a cap set inside a handle can only be
 	# lower than one set here, so the general cap must not apply to that one path).
 	# The RAW request target is tested, not the decoded path: any %xx in it (%2e, %41 ...) keeps the 1 MB cap.
@@ -107,7 +124,7 @@
 			header_up -X-Forwarded-Proto
 			header_up -X-Forwarded-Port
 			header_up -Via
-			header_up Nyx-Client-IP {client_ip}
+			header_up Nyx-Client-IP {nyx_ip}
 			header_up Nyx-Edge-Key {$NYX_EDGE_KEY:dev-edge-key}
 			header_down -Set-Cookie
 		}
@@ -140,7 +157,7 @@
 			header_up -X-Forwarded-Proto
 			header_up -X-Forwarded-Port
 			header_up -Via
-			header_up Nyx-Client-IP {client_ip}
+			header_up Nyx-Client-IP {nyx_ip}
 			header_up Nyx-Edge-Key {$NYX_EDGE_KEY:dev-edge-key}
 			header_down -Set-Cookie
 		}
@@ -157,7 +174,7 @@
 			header_up -X-Forwarded-Proto
 			header_up -X-Forwarded-Port
 			header_up -Via
-			header_up Nyx-Client-IP {client_ip}
+			header_up Nyx-Client-IP {nyx_ip}
 			header_up Nyx-Edge-Key {$NYX_EDGE_KEY:dev-edge-key}
 		}
 	}
@@ -170,7 +187,7 @@
 			header_up -X-Forwarded-Proto
 			header_up -X-Forwarded-Port
 			header_up -Via
-			header_up Nyx-Client-IP {client_ip}
+			header_up Nyx-Client-IP {nyx_ip}
 			header_up Nyx-Edge-Key {$NYX_EDGE_KEY:dev-edge-key}
 		}
 	}
@@ -183,7 +200,7 @@
 			header_up -X-Forwarded-Proto
 			header_up -X-Forwarded-Port
 			header_up -Via
-			header_up Nyx-Client-IP {client_ip}
+			header_up Nyx-Client-IP {nyx_ip}
 			header_up Nyx-Edge-Key {$NYX_EDGE_KEY:dev-edge-key}
 		}
 	}

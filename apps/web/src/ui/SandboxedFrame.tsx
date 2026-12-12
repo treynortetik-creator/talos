@@ -217,19 +217,20 @@ export function useFrameOverlay({
 }
 
 /**
- * A preview page, full viewport (a second frame: previews have no state to keep). `link` is the "Open in new tab" target;
- * only previews pass one, app views never do.
+ * A full-viewport preview. An optional link opens the preview in its top-level viewer.
  */
 export function FrameOverlay({
   title,
   onClose,
   link,
+  linkTarget = '_blank',
   includePage = false,
   children,
 }: {
   title: string
   onClose: () => void
   link?: string
+  linkTarget?: '_self' | '_blank'
   includePage?: boolean
   children: React.ReactNode
 }) {
@@ -269,10 +270,9 @@ export function FrameOverlay({
       >
         <span className="min-w-0 flex-1 truncate">{title}</span>
         {link && (
-          // Top-level safe: the relay serves the page with `sandbox allow-scripts`, so it stays an opaque origin.
           <a
             href={link}
-            target="_blank"
+            target={linkTarget}
             rel="noopener noreferrer"
             className="flex min-h-11 items-center gap-1.5 px-2 underline"
           >

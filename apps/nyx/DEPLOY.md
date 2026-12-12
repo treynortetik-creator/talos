@@ -220,9 +220,21 @@ With automatic deploys off (rule 2), a new version goes out like this, in this o
 
 Changing only a variable: change it, redeploy that service, check rule 3. Changing `NYX_APP_PASSWORD` or `NYX_BACKUP_DB_PASSWORD`: change it on `migrate`, do steps 1 and 2 (it sets the login's password), then change it where it is used (`core`, `backup`) and redeploy those.
 
-## 5. Client addresses (`NYX_TRUSTED_PROXIES`)
+## 5. Client addresses (`NYX_CLIENT_IP_FROM`, `NYX_TRUSTED_PROXIES`)
 
-Leave `NYX_TRUSTED_PROXIES` unset unless your platform supplies verified ingress CIDRs. Record those ranges and their source in the private deployment inventory. After any change, verify that a client-supplied forwarded header cannot override the client address.
+The sign-in slow-down and the wrong-upload-token limit are kept per client address. The core believes an address only from the edge (`Nyx-Client-IP`, with the matching `Nyx-Edge-Key`); the edge decides what that address is.
+
+**On Railway, set `NYX_CLIENT_IP_FROM=x-real-ip` on the `edge` service.** The edge then tells the core the `X-Real-IP` value (when it is address-shaped: only hex digits, dots and colons, up to 45 characters, and the core caps it again; anything else falls back to the connecting peer, which is Railway's proxy). Only Railway's edge is trusted to have set it. The per-address limits (sign-in, set-password and check-link, and wrong upload tokens) are only meaningful with this switch on: with it off, every request behind Railway comes from the proxy's address or a few of them, so the limits fall back to one shared bucket (no worse than before, but no per-client protection). **Set it when you deploy this change.** Leave `NYX_TRUSTED_PROXIES` unset: Railway publishes no proxy range, and that variable keeps its own meaning (CIDRs whose `X-Forwarded-For` may be believed) for hosts that do publish one.
+
+Why it is safe, with the evidence:
+- Railway's public networking specs page (https://docs.railway.com/networking/public-networking/specs-and-limits) names `X-Real-IP` as the header for the client's remote address. It does not say whether a visitor's own copy can survive.
+- So it was probed on 2026-12-11 (16:33), through Railway's public edge, with a service that echoed its request headers. The request carried `X-Real-IP: 1.2.3.4` and `X-Forwarded-For: 1.2.3.4`. Result 1: the service received `x-real-ip` as the real client address; the spoofed value was gone. Result 2: it received `x-forwarded-for` as "<real client>, <edge hop>", with no `1.2.3.4` anywhere. So Railway's edge overwrites `X-Real-IP` and replaces a visitor's `X-Forwarded-For`.
+- Caveat: traffic over `*.railway.internal` does not pass Railway's edge, so nothing there is overwritten and any service in the environment could send its own `X-Real-IP`. The `edge` service must therefore have no ingress except its public domain (no TCP proxy, no private-network callers), and only that public domain is trusted. Do not set the switch on any service that can be reached another way.
+- The edge strips every visitor `X-Real-IP`, `X-Forwarded-*` and `Nyx-*` header before proxying, so a visitor-sent `Nyx-Client-IP` is never believed.
+
+With the switch unset the edge behaves as before (the peer address, or the `X-Forwarded-For` entry `NYX_TRUSTED_PROXIES` vouches for). Without a trusted address the core puts every request in one "unknown" bucket, which is no looser than the old single sign-in window.
+
+After any change, verify that a client-supplied `X-Real-IP`, `X-Forwarded-For` or `Nyx-Client-IP` cannot set the address the core sees (`test/edge.test.ts` does this against the real Caddy config).
 
 ## 6. Rollback
 
@@ -245,7 +257,7 @@ Secrets are marked (S). Set secrets only as Railway variables. Variables marked 
 | `admin` | `NYX_PUBLIC_URL`, `NYX_ADMIN_URL` (S, run); restore comparison: `PROOF_SOURCE_ADMIN_URL` (S, run), `PROOF_RESTORED_ADMIN_URL` (S, run), `PROOF_APP_PASSWORD` (S, run) |
 | `core` | `PORT`, `NYX_PORT`, `NYX_HOST`, `NYX_DATABASE_URL` (S), `NYX_PUBLIC_URL`, `NYX_JWT_KEYS` (S), `NYX_COOKIE_KEY` (S), `NYX_EDGE_KEY` (S), `NYX_ALLOWED_EMAILS`, `NYX_GOOGLE_CLIENT_ID`, `NYX_GOOGLE_CLIENT_SECRET` (S), optional `NYX_IMPORT_DIR` (where an upload is staged until it is committed, cancelled or 24 hours old; default `data/imports` in the image, owned by the node user, mode 700, at most 2 GB of staged files at once; needs room for a few hundred MB per open import, and is emptied by the core itself at start and every hour); meaning search: `NYX_SEMANTIC`, `NYX_EMBED_URL`, `NYX_RERANK_URL`, `NYX_MODEL_KEY` (S), optional `NYX_SEMANTIC_MAX_DISTANCE`, optional `NYX_RERANK_TOP_K`, optional `NYX_RERANK_BUDGET_MS`; leave unset: `NYX_EMBED_MODEL`, `NYX_RERANK_MODEL`. Never: `NYX_DEV`, `NYX_DEV_KEY`, `NYX_GOOGLE_DISCOVERY_URL`, `NODE_ENV` |
 | `web` | `NYX_PUBLIC_URL` (also a build argument), `NYX_CORE_URL`, `HOST`, `PORT`, `NYX_DRAFT_SECRET` (S): web server: optional for the app to start, required in production for drafts to survive restarts (and to match across instances); 32+ random bytes; rotate it only knowing that open drafts are lost; `NYX_HISTORY` (`on` shows the History screens, unset is off); `NYX_REVIEWS` (`off` hides the Reviews screens, unset is on); `NYX_GRAPH` (`off` hides the Explore screens, unset is on) |
-| `edge` | `PORT`, `NYX_CORE_ADDR`, `NYX_WEB_ADDR`, `NYX_PUBLIC_HOST`, `NYX_EDGE_KEY` (S); leave unset: `NYX_TRUSTED_PROXIES`, `NYX_EDGE_LOG`, `NYX_EDGE_ERR_LOG`. Never: `NYX_EDGE_ROUTES_HASH_FILE` (tests only) |
+| `edge` | `PORT`, `NYX_CORE_ADDR`, `NYX_WEB_ADDR`, `NYX_PUBLIC_HOST`, `NYX_EDGE_KEY` (S); `NYX_CLIENT_IP_FROM=x-real-ip` (section 5); leave unset: `NYX_TRUSTED_PROXIES`, `NYX_EDGE_LOG`, `NYX_EDGE_ERR_LOG`. Never: `NYX_EDGE_ROUTES_HASH_FILE` (tests only) |
 | `embed`, `rerank` | `NYX_MODEL_KEY` (S), `PORT` (8080), on a legacy IPv6-only environment `NYX_MODEL_HOST=::`; everything else is fixed in the image (step 5) |
 | `backup` | `NYX_BACKUP_DATABASE_URL` (S, the `nyx_backup` login), `NYX_BACKUP_KEY` (S), `NYX_BACKUP_DIR`, `NYX_BACKUP_KEEP_DAYS`, optional `NYX_BACKUP_S3_ENDPOINT`, `NYX_BACKUP_S3_BUCKET`, `NYX_BACKUP_S3_REGION`, `NYX_BACKUP_S3_ACCESS_KEY_ID` (S), `NYX_BACKUP_S3_SECRET_ACCESS_KEY` (S), `NYX_BACKUP_S3_PREFIX`; restore drill only (run): `NYX_RESTORE_ADMIN_URL` (S), `NYX_RESTORE_FILE`, `NYX_APP_PASSWORD` (S) |
 
@@ -267,7 +279,7 @@ Tick every line before telling anyone it is live.
 - [ ] Automatic deploys are off on every service (updates follow section 4: migrate first).
 - [ ] A Google sign-in works for an allowed address and is refused for another.
 - [ ] Backups: Railway volume backups on, the nightly job ran once and wrote a file, `NYX_BACKUP_KEY` is stored outside Railway, the restore drill passed, and `backup` is back on its nightly start command with no restore variable.
-- [ ] `NYX_TRUSTED_PROXIES` left unset (no range is published).
+- [ ] `NYX_TRUSTED_PROXIES` left unset (no range is published); `NYX_CLIENT_IP_FROM=x-real-ip` set on `edge`, and `edge` has no ingress but its public domain (section 5).
 - [ ] No secret, address or name was written to a file, a log or a chat. (A password link in a deploy log is a secret until it is used.)
 
 ## 9. Run the stack locally (the same images)

@@ -497,7 +497,7 @@ struct AutoUpdaterTests {
     try r.write(r.checkout + "/notes.txt", "mine")
     r.updater().tick()
     #expect(r.downloads.get() == 0)
-    #expect(r.posts.get() == ["Talos couldn't update to 1.5.0: the Talos code folder has changes of its own. It's still on 1.4.0."])
+    #expect(r.posts.get() == ["Talos couldn't update to 1.5.0: the Talos code folder has changes of its own (notes.txt). It's still on 1.4.0."])
   }
 
   // MARK: the checkout must be a repository of its own, and a recorded clone must have been accepted

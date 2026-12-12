@@ -10,6 +10,9 @@ HEAVY_LOCK="$(dirname "$0")/../../../scripts/heavy-lock.sh"
 if [ -f "$HEAVY_LOCK" ] && [ "${TALOS_CI_SLOT_RUN:-}" != 1 ] && ! bash "$HEAVY_LOCK" held desktop; then
   exec bash "$HEAVY_LOCK" desktop "desktop test.sh" -- bash "$0" "$@"
 fi
+# The swift tests also run inside the live-install fence (scripts/live-fence.sh; a no-op without a live Talos on this Mac).
+FENCE="$(dirname "$0")/../../../scripts/live-fence.sh"
+if [ -f "$FENCE" ] && [ "${TALOS_LIVE_FENCE_ACTIVE:-}" != 1 ]; then exec bash "$FENCE" -- bash "$0" "$@"; fi
 cd "$(dirname "$0")/.."
 command -v swift >/dev/null || { echo "test.sh: swift is not installed" >&2; exit 127; }
 

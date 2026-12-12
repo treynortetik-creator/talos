@@ -16,7 +16,7 @@ import { clientIp } from './deps.ts';
 import { handleApi } from './api.ts';
 import { ApiError, cookieConfig, isLoopbackPeer, sendError, sendJson, parseCookies, clearCookie, readBody } from './http.ts';
 import { ImportService, type ImportsConfig } from './imports.ts';
-import { KeyedWindows } from './limits.ts';
+import { KeyedWindows, normAddr } from './limits.ts';
 import { endSession } from './session.ts';
 import { makePool, withUser } from './db.ts';
 import { startPurgeTimer } from './purge.ts';
@@ -133,7 +133,7 @@ export function createNyxServer(opts: ServerOptions): http.Server & { imports: I
       return sendJson(res, status, body, { 'cache-control': 'no-store', connection: 'close', ...headers });
     };
     if (req.method !== 'POST') return refuse(405, { error: { code: 'method_not_allowed', message: 'POST only.' } }, { allow: 'POST' });
-    const peer = clientIp(d, req) ?? req.socket.remoteAddress ?? 'unknown';
+    const peer = normAddr(clientIp(d, req) ?? req.socket.remoteAddress ?? 'unknown');
     const full = uploadFails.full(peer);
     if (full.full) return refuse(429, { error: { code: 'too_many', message: 'Too many tries. Wait a moment.' } }, { 'retry-after': String(full.retryAfter) });
     try {

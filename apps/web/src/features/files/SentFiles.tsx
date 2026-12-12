@@ -6,12 +6,14 @@ import { useState } from 'react'
 import { Link } from 'react-router'
 import { useTalos } from '../../lib/client.ts'
 import { formatDuration, timeLabel } from '../../lib/format.ts'
+import { isNativeShell } from '../../lib/native.ts'
 import { Button, cn, Input } from '../../ui/index.ts'
 import { ESCAPE_BOX, searchBoxKeys } from '../../ui/keys.ts'
 import { FrameOverlay, SandboxedFrame } from '../../ui/SandboxedFrame.tsx'
 import { pageFrameUrl, pageShareLabel } from '../pages/pagesData.ts'
 import { audioLineText, useAudioLine } from '../threads/AudioLines.tsx'
 import { audioPlayer, useAudio } from '../threads/audioPlayer.ts'
+import { pdfViewerUrl } from '../threads/media.ts'
 import { useAgentName } from '../threads/useThreads.ts'
 import type { LibraryRow } from './libraryLogic.ts'
 import {
@@ -395,8 +397,14 @@ function Opener({
         {children}
       </button>
     )
+  const pdf = f.file.mime === 'application/pdf'
   return (
-    <a href={urlFor(f)} target="_blank" rel="noopener" className={className}>
+    <a
+      href={pdf ? pdfViewerUrl(f.file.media_id) : urlFor(f)}
+      target={pdf && isNativeShell() ? '_self' : '_blank'}
+      rel="noopener"
+      className={className}
+    >
       {children}
     </a>
   )

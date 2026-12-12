@@ -95,7 +95,7 @@ public enum AutoUpdate {
       + "\(AllowUpdatesCopy.whereToAnswer) Allow updates only if it is the folder you installed from."
   }
   public static let notHealthyLine = "Talos can\u{2019}t update right now because your agent isn\u{2019}t running normally. Fix that, then try again."
-  public static let sdkRestartLine = "Talos will close and reopen to install the update. Your agent keeps running on its current version until your Mac restarts."
+  public static let sdkRestartLine = "Talos will close and reopen to install the update. Your agent restarts right after, so it runs the new version."
   public static let cannotRestartLine =
     "Talos can\u{2019}t update right now because your agent might not come back after a restart. Check the Talos window, then try again."
   public static func busyLine(_ version: String, old: String) -> String {
@@ -342,22 +342,44 @@ public enum AutoUpdate {
     return b.health(now: now, pidAlive: pidAlive) == .healthy
   }
 
+  /// What the SDK runtime shows of itself after a swap (#1449): Main's host is up, and when the background helper (the launchd job that
+  /// runs the bun supervisor) and SDK Main's child last started. nil: unknown, which never proves a restart.
+  public struct SdkProof: Equatable, Sendable {
+    public var mainUp: Bool
+    public var helperStart: Date?
+    public var mainStart: Date?
+    public init(mainUp: Bool, helperStart: Date?, mainStart: Date?) {
+      self.mainUp = mainUp
+      self.helperStart = helperStart
+      self.mainStart = mainStart
+    }
+  }
+
   /// Healthy after an update, as the NEW app judges itself: healthy now, AND the live bridge runs the release's code (its
   /// `bridge_commit` is the release's commit), started after the swap began (a Main left running across the swap, as tmux keeps it,
   /// is not it), under this app's own Main (`bridgeUnderMain`: its process is the supervisor's child or below it).
+  /// On the SDK (`sdk` given) Main runs under the launchd helper, not under this app, so the proof is the helper's own: the bridge
+  /// is live on the relay with the release's commit, and the bridge, the helper and SDK Main's child all started after the swap (#1449).
   public static func healthyAfterUpdate(
     mainRunning: Bool, bridge: BridgeStatus?, now: Date, pidAlive: (Int32) -> Bool, commit: String, since: Date, bridgeUnderMain: Bool,
-    sdkMainUp: Bool? = nil
+    sdk: SdkProof? = nil
   ) -> Bool {
-    // Main on the SDK runs under the launchd helper, not this app: no child to be under, and the swap leaves it running as it was.
-    // So on the SDK this only proves the new app runs, not that Main runs the release: the real fix (kickstart the helper and
-    // require a Main started after the swap) is tracked with #1419.
-    if let up = sdkMainUp { return up }
+    if let sdk {
+      guard sdk.mainUp, let b = bridge, b.health(now: now, pidAlive: pidAlive) == .healthy else { return false }
+      guard let c = b.bridgeCommit, c.count >= 7, commit.lowercased().hasPrefix(c.lowercased()) else { return false }
+      guard let started = b.startedAt, started > since else { return false }
+      guard let h = sdk.helperStart, h > since, let m = sdk.mainStart, m > since else { return false }
+      return true
+    }
     guard healthy(mainRunning: mainRunning, bridge: bridge, now: now, pidAlive: pidAlive), let b = bridge, bridgeUnderMain else { return false }
     guard let c = b.bridgeCommit, c.count >= 7, commit.lowercased().hasPrefix(c.lowercased()) else { return false }
     guard let started = b.startedAt, started > since else { return false }
     return true
   }
+
+  /// The line when the background helper could not be restarted onto the release (#1449): the update goes back, and the owner is told.
+  public static let helperRestartFailedLine =
+    "Talos could not restart your agent's background helper onto the new version, so the update is being undone and Talos goes back to the previous version. Restart your Mac to be sure your agent runs the version Talos ends on."
 
   /// The bridge's commit is not the release's yet: Main still runs older code and must restart onto it.
   public static func bridgeOnOlderCode(_ bridge: BridgeStatus?, commit: String) -> Bool {

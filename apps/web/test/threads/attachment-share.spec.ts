@@ -196,9 +196,51 @@ test('iPhone shell: the tap shows Preparing, a second tap posts nothing, the she
   await expect.poll(posted).toBe(2)
 })
 
-test('a PDF chip is the one control for the file: no second Share button under it', async ({ page }) => {
-  await send(page, { name: 'plan.pdf', mimeType: 'application/pdf', body: '%PDF-1.4' })
+test('a PDF opens in the Talos viewer and keeps a separate download or share action', async ({ page }, info) => {
+  const native = info.project.name === 'pixel'
+  if (native) {
+    await page.addInitScript(() => {
+      const w = window as unknown as Record<string, unknown>
+      w.Capacitor = { isNativePlatform: () => true, getPlatform: () => 'ios', Plugins: {} }
+      w.webkit = { messageHandlers: { talosShareMedia: { postMessage: () => {} } } }
+    })
+  }
+  // A single black square gives the test a pixel to check after PDF.js paints the page.
+  const stream = '0 0 100 100 re f\n'
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R >>',
+    `<< /Length ${stream.length} >>\nstream\n${stream}endstream`,
+  ]
+  let body = '%PDF-1.4\n'
+  const offsets = objects.map((object, i) => {
+    const offset = body.length
+    body += `${i + 1} 0 obj\n${object}\nendobj\n`
+    return `${String(offset).padStart(10, '0')} 00000 n \n`
+  })
+  body += `xref\n0 5\n0000000000 65535 f \n${offsets.join('')}trailer\n<< /Root 1 0 R /Size 5 >>\nstartxref\n${body.length}\n%%EOF\n`
+  await send(page, { name: 'plan.pdf', mimeType: 'application/pdf', body })
   await expect(page.getByTestId('attachment-share')).toHaveCount(1)
-  await expect(page.getByRole('link', { name: /plan\.pdf/ })).toHaveCount(1)
-  await expect(page.getByRole('button', { name: /plan\.pdf/ })).toHaveCount(0)
+  const open = page.getByRole('link', { name: 'Open in new tab' })
+  await expect(open).toHaveAttribute('href', /^\/pdf\/md_[0-9A-Z]+$/)
+  await expect(open).toHaveAttribute('target', native ? '_self' : '_blank')
+  expect(await open.getAttribute('download')).toBeNull()
+  const previewButton = page.getByRole('button', { name: 'Expand plan.pdf' })
+  const preview = previewButton.locator('canvas')
+  await expect(preview).toBeVisible()
+  await expect
+    .poll(() =>
+      preview.evaluate((node) => (node as HTMLCanvasElement).getContext('2d')?.getImageData(10, 10, 1, 1).data[3]),
+    )
+    .toBe(255)
+  await previewButton.click()
+  const expanded = page.getByRole('dialog', { name: 'plan.pdf' })
+  await expect(expanded.getByRole('img', { name: 'plan.pdf, page 1' })).toBeVisible()
+  const openExpanded = expanded.getByRole('link', { name: 'Open in new tab' })
+  const destination = native ? Promise.resolve(page) : page.waitForEvent('popup')
+  const [viewer] = await Promise.all([destination, openExpanded.click()])
+  await expect(viewer).toHaveURL(/\/pdf\/md_[0-9A-Z]+$/)
+  await expect(viewer.getByRole('img', { name: 'PDF, page 1' })).toBeVisible()
+  await expect(viewer.getByRole('link', { name: 'Download' })).toHaveAttribute('download', '')
 })

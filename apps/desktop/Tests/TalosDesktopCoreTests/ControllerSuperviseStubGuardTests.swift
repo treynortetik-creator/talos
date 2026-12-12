@@ -70,4 +70,16 @@ struct ControllerSuperviseStubGuardTests {
     let scope = try #require(text.range(of: "struct ScratchWorld")).lowerBound
     #expect(String(text[scope...].prefix(2600)).contains("SuperviseAgentHost.shared.resetForTests()"), "no timer may fire the real install after a scratch suite")
   }
+
+  /// #1449/#1419: the Mac's own kickstart of the helper (Restart your agent, the update's restart and its pre-swap look) must reach launchctl
+  /// only through the helper host's `run`, which the scratch world stubs: never through the real runner.
+  @Test func theKickstartsGoThroughTheStubbedHelperRun() throws {
+    let src = ControllerSocketGuardTests.guiTests.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources/TalosDesktop")
+    for f in ["SupervisorController.swift", "AutoUpdateWiring.swift"] {
+      let text = try String(contentsOf: src.appendingPathComponent(f), encoding: .utf8)
+      #expect(text.contains("SuperviseAgentHost.shared.run"), "\(f) takes launchctl from the helper host's run")
+      #expect(!text.contains("realRun"), "\(f) must not name the real runner")
+      #expect(!text.contains("kickstart()") && !text.contains("helperStart()") && !text.contains("SdkHelperRestarter()"), "\(f): a call that defaults to the real launchctl")
+    }
+  }
 }

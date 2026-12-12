@@ -1,6 +1,4 @@
-// The Report a bug button on every screen: B by default (a slot in the phone's tab bar, a row in the desktop sidebar's
-// footer, and in a thread on a phone a button of the message box), A (an icon in each header) after `?bugbtn=a`, kept across
-// launches until `?bugbtn=b`; exactly one placement shows; a tap opens the reporter; the button is never in the picture.
+// Legacy bug-report placements on screens with a tab bar, header, or empty corner.
 import { act, cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -14,8 +12,8 @@ vi.mock('../../src/features/bugreport/store.ts', async (orig) => ({
 import { MemoryRouter } from 'react-router'
 import {
   BUG_PLACEMENT_KEY,
+  BugCornerButton,
   BugHeaderButton,
-  BugThreadButton,
   bugPlacement,
 } from '../../src/features/bugreport/BugButton.tsx'
 import { BottomBar } from '../../src/features/threads/Nav.tsx'
@@ -29,7 +27,7 @@ const both = () =>
       <MemoryRouter>
         <BugHeaderButton />
         <BottomBar />
-        <BugThreadButton />
+        <BugCornerButton />
       </MemoryRouter>
     </ClientProvider>,
   )
@@ -84,19 +82,8 @@ describe('Report a bug button', () => {
 
   it('placement A shows no thread button', () => {
     at('?bugbtn=a')
-    render(<BugThreadButton />)
+    render(<BugCornerButton />)
     expect(screen.queryByTestId('bug-button')).toBeNull()
-  })
-
-  it("the inline variant is the message box's plain icon button; the default stays the floating look", () => {
-    render(<BugThreadButton variant="inline" />)
-    const inline = screen.getByTestId('bug-button')
-    expect(inline.className).not.toMatch(/border|shadow|bg-surface/)
-    expect(inline.className).toContain('md:hidden')
-    expect(inline.hasAttribute('data-no-capture')).toBe(true)
-    cleanup()
-    render(<BugThreadButton />)
-    expect(screen.getByTestId('bug-button').className).toMatch(/shadow-md/)
   })
 
   it('?bugbtn=a still decides this load when storage refuses the write', () => {

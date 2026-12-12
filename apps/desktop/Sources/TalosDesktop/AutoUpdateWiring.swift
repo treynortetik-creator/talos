@@ -143,23 +143,45 @@ extension SupervisorController {
     // the health gate: this app (the new version, once a pending update names it) reports healthy once Main runs under its supervisor
     // and the live bridge is on the relay
     let status: @Sendable () -> BridgeStatus? = { BridgeStatus.decode(FileManager.default.contents(atPath: home + "/status.json") ?? Data()) }
+    // launchctl goes through the helper host's `run`, the one seam a test replaces (a GUI test never reaches the real launchctl)
+    let hostRun = SuperviseAgentHost.shared.run
     // after an update: the bridge must run the release's commit, have started after the swap, and be this app's Main's own (its
     // process the supervisor's child or below it, on a tmux host and a direct one alike)
     hooks.healthyAfterUpdate = { commit, since in
       let b = status()
       let main = sup.status.childPid
       let under = b.map { AutoUpdateWiring.descends($0.pid, from: main) } ?? false
+      // on the SDK the helper and SDK Main's child must have started after the swap (#1449), not only be up
+      let sdk: AutoUpdate.SdkProof? =
+        sup.status.mainRuntime == .sdk
+        ? AutoUpdate.SdkProof(
+          mainUp: sup.status.sdkMainUp, helperStart: SuperviseAgentRunner.helperStart(via: hostRun),
+          mainStart: AutoUpdateWiring.sdkMainChildStart(home: home))
+        : nil
       return AutoUpdate.healthyAfterUpdate(
         mainRunning: sup.status.phase == .running, bridge: b, now: Date(), pidAlive: { kill($0, 0) == 0 || errno == EPERM },
-        commit: commit, since: Date(timeIntervalSince1970: since), bridgeUnderMain: under,
-        sdkMainUp: sup.status.mainRuntime == .sdk ? sup.status.sdkMainUp : nil)
+        commit: commit, since: Date(timeIntervalSince1970: since), bridgeUnderMain: under, sdk: sdk)
     }
     hooks.bridgeNotOn = { head in AutoUpdate.bridgeOnOlderCode(status(), commit: head) }
-    hooks.restartMainOnto = { head in sup.restartMain(onto: head) }
+    // on the SDK nothing of this app runs Main: the launchd helper is kickstarted instead (#1449), once per commit
+    let helper = SdkHelperRestarter(via: hostRun)
+    hooks.restartMainOnto = { head in sup.status.mainRuntime == .sdk ? helper.restart(for: head) : sup.restartMain(onto: head) }
     hooks.sdkMainUp = { sup.status.mainRuntime == .sdk && sup.status.sdkMainUp }
-    hooks.mainCanRestart = { sup.status.mainRuntime == .sdk || sup.mainCanRestartForUpdate() }  // on the SDK this app never restarts Main
+    // on the SDK this app never restarts Main: the launchd helper must be loaded and running, or the restart after the swap has nothing
+    // to kick (Main under another supervisor would roll every update back)
+    hooks.mainCanRestart = {
+      guard sup.status.mainRuntime == .sdk else { return sup.mainCanRestartForUpdate() }
+      if case .running = SuperviseAgentRunner.state(via: hostRun) { return true }
+      return false
+    }
     hooks.restartMainForUpdate = { commit in
-      if AutoUpdate.bridgeOnOlderCode(status(), commit: commit) { sup.restartForUpdate(commit: commit) }
+      guard sup.status.mainRuntime == .sdk else {
+        if AutoUpdate.bridgeOnOlderCode(status(), commit: commit) { sup.restartForUpdate(commit: commit) }
+        return
+      }
+      helper.restartForUpdate(commit: commit, bridgeOnOlderCode: AutoUpdate.bridgeOnOlderCode(status(), commit: commit)) {
+        sup.postAutoUpdateLine(AutoUpdate.helperRestartFailedLine)
+      }
     }
     hooks.healthy = {
       AutoUpdate.healthy(
@@ -225,6 +247,15 @@ enum AutoUpdateWiring {
     else { return nil }
     let t = v.trimmingCharacters(in: .whitespacesAndNewlines)
     return t.isEmpty || t.count > 80 || t.contains(where: \.isNewline) ? nil : t
+  }
+
+  /// When SDK Main's child process started: its pid from `run/main-sdk-live`; nil when the file or the process cannot be read.
+  static func sdkMainChildStart(home: String) -> Date? {
+    guard let d = FileManager.default.contents(atPath: home + "/" + MainSdkLive.file),
+      let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any], let pid = o["pid"] as? Int, pid > 0, pid < Int(Int32.max),
+      let p = ProcessInspect.basic(Int32(pid))
+    else { return nil }
+    return Date(timeIntervalSince1970: p.startTime)
   }
 
   /// `pid` is `ancestor` or below it (its parents walked, at most 32 levels).

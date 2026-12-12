@@ -11,6 +11,8 @@ public enum SuperviseAgentRunner {
   public struct Outcome: Equatable, Sendable {
     public var ok: Bool
     public var note: String
+    /// The call hit its time limit: what it did is unknown (a kickstart may still be finishing the helper's slow quit).
+    public var timedOut = false
   }
 
   /// Writes `supervisor.json` when it needs `agent_dir` or `claude_path` (private, mode 600, through a temp file in the same folder).
@@ -48,5 +50,57 @@ public enum SuperviseAgentRunner {
   public static func state(uid: uid_t = getuid(), via run: Run = realRun) -> SuperviseAgent.State {
     let r = run(["/bin/launchctl", "print", "gui/\(uid)/\(SuperviseAgent.label)"], nil, 10)
     return SuperviseAgent.state(printStatus: r.timedOut ? 1 : r.status, printOutput: r.out)
+  }
+
+  /// `launchctl kickstart -k gui/<uid>/com.talos.supervise`: stops the helper (the bun supervisor, and with it the bridge and an SDK Main)
+  /// and starts it again from the code on disk. An unchanged install never does this for a helper that is running (#1449, #1419).
+  public static func kickstart(uid: uid_t = getuid(), via run: Run = realRun) -> Outcome {
+    let r = run(["/bin/launchctl", "kickstart", "-k", "gui/\(uid)/\(SuperviseAgent.label)"], nil, kickstartLimit)
+    if r.ok { return Outcome(ok: true, note: "") }
+    let why = r.timedOut ? "timed out" : r.err.trimmingCharacters(in: .whitespacesAndNewlines)
+    return Outcome(ok: false, note: String(why.prefix(300)), timedOut: r.timedOut)
+  }
+
+  /// The helper's own quit waits up to 5 + 5 + 20 s (apps/bridge/src/supervisor/supervise-order.ts) before launchd kills it, and
+  /// `kickstart -k` returns after that: the limit is well above it. A call that still times out is "unknown", not a failure.
+  public static let kickstartLimit: Double = 90
+
+  /// When the helper's process started, from `launchctl print`; nil when it is not running or its process cannot be read.
+  public static func helperStart(uid: uid_t = getuid(), via run: Run = realRun, started: (Int32) -> Date? = { ProcessInspect.basic($0).map { Date(timeIntervalSince1970: $0.startTime) } }) -> Date? {
+    guard case .running(let pid) = state(uid: uid, via: run) else { return nil }
+    return started(Int32(pid))
+  }
+}
+
+/// Restarts the SDK helper onto the code on disk after an update, once per commit (#1449). A failure is remembered too: the next look does
+/// not kill the helper again, it answers `.refused` and the updater's health gate puts the previous app back.
+public final class SdkHelperRestarter: @unchecked Sendable {
+  private let lock = NSLock()
+  private var answers: [String: AutoUpdate.MainRestart] = [:]
+  private var told = Set<String>()
+  private let run: SuperviseAgentRunner.Run
+  private let uid: uid_t
+  public init(uid: uid_t = getuid(), via run: @escaping SuperviseAgentRunner.Run = SuperviseAgentRunner.realRun) {
+    self.uid = uid
+    self.run = run
+  }
+
+  /// The updater's every-look call on the SDK: nothing when the bridge already runs the release; else the one restart for this commit,
+  /// and `failed` once (the first look that finds it refused), so the owner hears it once.
+  public func restartForUpdate(commit: String, bridgeOnOlderCode: Bool, failed: () -> Void) {
+    guard bridgeOnOlderCode, restart(for: commit) == .refused else { return }
+    let first = lock.withLock { told.insert(commit).inserted }
+    if first { failed() }
+  }
+
+  public func restart(for commit: String) -> AutoUpdate.MainRestart {
+    lock.lock()
+    defer { lock.unlock() }
+    if let a = answers[commit] { return a }
+    // a timeout says nothing about whether the restart happened: the health proof (start times) decides, so it is not a failure here
+    let out = SuperviseAgentRunner.kickstart(uid: uid, via: run)
+    let a: AutoUpdate.MainRestart = out.ok || out.timedOut ? .started : .refused
+    answers[commit] = a
+    return a
   }
 }

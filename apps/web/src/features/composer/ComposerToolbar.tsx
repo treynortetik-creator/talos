@@ -1,17 +1,8 @@
-// The row under the notices: + menu, the text box, and Send. On a phone the box takes a whole row of its own, the controls a
-// row beneath it (+ left; Send right, always there, dimmed with nothing to send; the Report a bug button, on a phone, sits right beside
-// +), so the text gets the full width (the owner, 2026-11-14). Once the thread's column is 36rem (576 px) wide it
-// is one row again: the column's width (a container query), not the window's, so a narrow column beside the panes or the
-// sidebar on a desktop gets the roomy layout too. Only the visual order changes (CSS order): the DOM, so the tab order
-// and what a screen reader reads, stays plus, bug button, box, send.
-// Stop is not here (the owner, 2026-11-20, Option B): it is on the working line under the newest message (WorkingLine).
-// Voice input (Dictate, the mic, the live call) was archived on 2026-11-19. Send is always shown (2026-11-20), so the row keeps
-// its height on a phone and the box does not change width as the first letter is typed.
-import type { ChangeEvent, ClipboardEvent, KeyboardEvent, RefObject } from 'react'
+import { type ChangeEvent, type ClipboardEvent, type KeyboardEvent, type RefObject, useRef } from 'react'
 import { cn } from '../../ui/cn.ts'
-import { IconCamera, IconFile, IconImage, IconPlus, IconSend } from '../../ui/icons.tsx'
+import { IconBug, IconCamera, IconClip, IconFile, IconImage, IconPlus, IconSend } from '../../ui/icons.tsx'
 import { Popover, PopoverContent, PopoverTrigger } from '../../ui/index.ts'
-import { BugThreadButton } from '../bugreport/BugButton.tsx'
+import { useBugReport } from '../bugreport/store.ts'
 import type { useSlashPicker } from '../session/SlashPicker.tsx'
 
 type Which = 'photos' | 'camera' | 'files'
@@ -32,10 +23,7 @@ export function ComposerToolbar(p: {
   pickerRef: (which: Which) => (n: HTMLInputElement | null) => void
   onPick: (e: ChangeEvent<HTMLInputElement>) => void
   choosePicker: (which: Which) => void
-  /** 'menu' (desktop): our popover over three inputs. 'native' (iPhone app): our popover over TalosPicker. 'ios-web'
-   * (iPhone Safari): no popover, + opens iOS's own sheet on one plain input. */
-  attachMode: 'native' | 'ios-web' | 'menu'
-  openIosSheet: () => void
+  iosWeb: boolean
   canSend: boolean
   /** An attachment is still uploading: Send waits for it, and a tap says so. */
   waiting: boolean
@@ -43,8 +31,9 @@ export function ComposerToolbar(p: {
   onSend: () => void
 }) {
   const { text, picker } = p
+  const attach = useRef<HTMLButtonElement>(null)
   return (
-    <div data-testid="composer-row" className="flex flex-wrap items-end gap-x-2 gap-y-1.5 @min-[36rem]:flex-nowrap">
+    <>
       <input
         ref={p.pickerRef('photos')}
         data-testid="pick-photos"
@@ -74,61 +63,6 @@ export function ComposerToolbar(p: {
         tabIndex={-1}
         onChange={p.onPick}
       />
-      {p.attachMode === 'ios-web' ? (
-        <button
-          type="button"
-          aria-label="Attach"
-          onClick={p.openIosSheet}
-          className="order-2 grid size-[min(2.75rem,52px)] shrink-0 place-items-center rounded-pill text-text-2 @min-[36rem]:order-none"
-        >
-          <IconPlus />
-        </button>
-      ) : (
-        <Popover open={p.menuOpen} onOpenChange={p.setMenuOpen}>
-          <PopoverTrigger asChild>
-            <button
-              type="button"
-              aria-label="Attach"
-              className="order-2 grid size-[min(2.75rem,52px)] shrink-0 place-items-center rounded-pill text-text-2 @min-[36rem]:order-none"
-            >
-              <IconPlus />
-            </button>
-          </PopoverTrigger>
-          <PopoverContent
-            aria-label="Attach"
-            className="flex w-56 flex-col gap-1 p-1"
-            // After a choice the OS picker takes over (no focus grab, it would raise the keyboard under it); a plain
-            // dismissal returns focus to the + button like any menu.
-            onCloseAutoFocus={(e) => {
-              if (!p.choseOnce.current) return
-              p.choseOnce.current = false
-              e.preventDefault()
-            }}
-          >
-            {(
-              [
-                ['photos', IconImage, 'Photo library'],
-                ['camera', IconCamera, 'Camera'],
-                ['files', IconFile, 'Files'],
-              ] as const
-            ).map(([which, Icon, label]) => (
-              <button
-                key={which}
-                type="button"
-                data-testid={`attach-${which}`}
-                onClick={() => p.choosePicker(which)}
-                className="flex min-h-11 items-center gap-3 rounded-button px-3 text-left hover:bg-surface-2"
-              >
-                <Icon /> {label}
-              </button>
-            ))}
-          </PopoverContent>
-        </Popover>
-      )}
-
-      {/* Report a bug (placement B, phones only): beside +. Same order slot as Send's, ahead of it in the DOM. */}
-      <BugThreadButton variant="inline" className="order-3 @min-[36rem]:order-none" />
-
       <textarea
         ref={p.taRef}
         value={text}
@@ -151,13 +85,65 @@ export function ComposerToolbar(p: {
           ? { 'aria-controls': 'slash-list', 'aria-activedescendant': picker.items[picker.active]?.id }
           : {})}
         enterKeyHint="send"
-        className="composer-box order-1 max-h-64 min-h-11 min-w-0 basis-full resize-none @min-[36rem]:order-none @min-[36rem]:flex-1 @min-[36rem]:basis-auto rounded-bubble border border-line bg-surface px-[min(1rem,18px)] py-[0.65rem] text-text transition-[border-color,box-shadow] duration-[var(--dur-1)] ease-talos placeholder:text-text-2 focus-visible:border-text focus-visible:shadow-[0_0_0_1px_var(--text)] focus-visible:outline-none"
+        className="composer-box mt-2 mb-1 block w-full resize-none overflow-y-auto bg-transparent px-2.5 text-text placeholder:text-text-2 focus-visible:outline-none"
       />
 
-      {/* Send's slot: as wide and as high as Send, whether or not there is anything to send, so nothing moves. */}
-      <div className="order-4 ms-auto flex min-h-[min(2.75rem,52px)] min-w-[min(2.75rem,52px)] items-end gap-2 @min-[36rem]:order-none @min-[36rem]:ms-0">
-        {/* Send is always here (the owner, 2026-11-20: "there's no button to hit Send"). With nothing to send, or an upload
-            still running, it is dimmed and does nothing; typing turns it on where it already is. */}
+      <div data-testid="composer-row" className="flex items-center justify-between gap-2">
+        <Popover open={p.menuOpen} onOpenChange={p.setMenuOpen}>
+          <PopoverTrigger asChild>
+            <button
+              ref={attach}
+              type="button"
+              aria-label="Attach"
+              className="grid size-11 shrink-0 place-items-center rounded-pill text-text-2 hover:bg-surface-2"
+            >
+              <IconPlus />
+            </button>
+          </PopoverTrigger>
+          <PopoverContent
+            aria-label="Composer actions"
+            data-no-capture=""
+            side="top"
+            align="start"
+            className="flex w-56 flex-col gap-1 p-1"
+            // The native picker or reporter takes focus after an action. A dismissal returns it to +.
+            onCloseAutoFocus={(e) => {
+              if (!p.choseOnce.current) return
+              p.choseOnce.current = false
+              e.preventDefault()
+            }}
+          >
+            {(p.iosWeb
+              ? ([['files', IconClip, 'Add attachment']] as const)
+              : ([
+                  ['photos', IconImage, 'Photo library'],
+                  ['camera', IconCamera, 'Camera'],
+                  ['files', IconFile, 'Files'],
+                ] as const)
+            ).map(([which, Icon, label]) => (
+              <button
+                key={which}
+                type="button"
+                data-testid={`attach-${which}`}
+                onClick={() => p.choosePicker(which)}
+                className="flex min-h-11 items-center gap-3 rounded-button px-3 text-left hover:bg-surface-2"
+              >
+                <Icon /> {label}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => {
+                p.choseOnce.current = true
+                p.setMenuOpen(false)
+                void useBugReport.getState().start(attach.current)
+              }}
+              className="flex min-h-11 items-center gap-3 rounded-button border-t border-line px-3 text-left hover:bg-surface-2"
+            >
+              <IconBug /> Report a problem
+            </button>
+          </PopoverContent>
+        </Popover>
         <button
           type="button"
           aria-label="Send"
@@ -205,6 +191,6 @@ export function ComposerToolbar(p: {
           )}
         </button>
       </div>
-    </div>
+    </>
   )
 }

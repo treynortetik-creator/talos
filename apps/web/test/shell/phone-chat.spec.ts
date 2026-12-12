@@ -59,18 +59,13 @@ const inside = async (loc: Locator, page: Page, label: string) => {
   expect((b?.y ?? 0) + (b?.height ?? 0), `${label} bottom above the keyboard`).toBeLessThanOrEqual(v.bottom + 0.5)
 }
 
-/** iPhone Safari (the `iphone` project): + is the picker itself and iOS's own sheet is the one menu (424d419). Elsewhere + opens
- * our menu and a choice opens the picker. Resolves to the file chooser either way. */
+/** Safari uses its combined iOS picker, which comes from the plain files input. */
 async function pick(page: Page, project: string, which: 'photos' | 'files', onMenu?: () => Promise<unknown>) {
-  const chooser = page.waitForEvent('filechooser')
   await page.getByRole('button', { name: 'Attach' }).click()
-  if (project === 'iphone') {
-    await expect(page.getByRole('dialog', { name: 'Attach' })).toHaveCount(0) // no menu of ours over iOS's sheet
-  } else {
-    await expect(page.getByRole('dialog', { name: 'Attach' })).toBeVisible() // the menu is announced by name
-    await onMenu?.()
-    await page.getByTestId(`attach-${which}`).click()
-  }
+  await expect(page.getByRole('dialog', { name: 'Composer actions' })).toBeVisible()
+  await onMenu?.()
+  const chooser = page.waitForEvent('filechooser')
+  await page.getByTestId(`attach-${project === 'iphone' ? 'files' : which}`).click()
   return chooser
 }
 

@@ -58,7 +58,7 @@ BUN_RUNNER=apps/bridge/scripts/test-parallel.ts SLOW_PREFIX=test/schedules/
 # Not compared, because the tests are meant to be hermetic against them: the rest of the environment (PATH, TMPDIR, the Claude session
 # variables of a builder's shell) and the tools' versions but bun's.
 REUSE_MAX_AGE="${CI_REUSE_MAX_AGE:-86400}"
-REUSE_ENV_IGNORED="TALOS_MACHINE TALOS_HELD_LOCKS TALOS_HEAVY_SLOT TALOS_TEST_TMUX_PREFIX TALOS_SHARED_LOCK_HELD TALOS_CI_SLOT_RUN TALOS_CI_NESTED TALOS_TEST_JUNIT_DIR TALOS_TEST_TIME_FACTOR BUN_INSTALL BUN_INSTALL_CACHE_DIR"
+REUSE_ENV_IGNORED="TALOS_MACHINE TALOS_HELD_LOCKS TALOS_HEAVY_SLOT TALOS_TEST_TMUX_PREFIX TALOS_SHARED_LOCK_HELD TALOS_CI_SLOT_RUN TALOS_CI_NESTED TALOS_LIVE_FENCE_ACTIVE TALOS_LIVE_FENCE_NO_LOCK TALOS_TEST_JUNIT_DIR TALOS_TEST_TIME_FACTOR BUN_INSTALL BUN_INSTALL_CACHE_DIR"
 GATE_BUN_ALL='bun run scripts/test-parallel.ts' # the command gate.sh ran for its bun-all step
 reuse_sha() { perl -MDigest::SHA=sha256_hex -e 'local $/; print sha256_hex(scalar(<STDIN>) // "")'; }
 reuse_no() { # reuse_no <gate step> <this run's step> <why>: said in the log, false

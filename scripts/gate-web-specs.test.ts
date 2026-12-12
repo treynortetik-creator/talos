@@ -298,18 +298,41 @@ describe('gate.sh run: the browser step, its checks and the heavy lock', () => {
     expect(existsSync(q.lock)).toBe(false)
   })
 
-  it('a missing Chromium or WebKit refuses the fast gate before any step: a spec that cannot run is not a pass', () => {
+  it('a missing Chromium or WebKit skips the web specs with one line and runs the rest: browser tests are not required', () => {
     const noChromium = runnable({ chromium: false, webkit: true })
     noChromium.commit({ [SPEC]: 'y\n' })
     const a = noChromium.gate()
-    expect(a.status).toBe(1)
-    expect(a.stderr).toContain('Chromium is not installed')
-    expect(existsSync(noChromium.pnpmLog)).toBe(false)
+    expect(a.status, a.stderr).toBe(0)
+    expect(a.stderr.match(/browser specs skipped/g)).toHaveLength(1)
+    expect(a.stderr).toContain("gate: browser specs skipped: the web app's Playwright or its Chromium is not installed")
+    expect(a.stderr).not.toContain('REFUSED')
+    const aLog = readFileSync(noChromium.pnpmLog, 'utf8')
+    expect(aLog).not.toContain('playwright') // no browser started
+    expect(aLog).toContain('pnpm') // the other steps still ran
     const noWebkit = runnable({ chromium: true, webkit: false })
     noWebkit.commit({ [SPEC]: 'y\n' })
     const b = noWebkit.gate()
-    expect(b.status).toBe(1)
-    expect(b.stderr).toContain('WebKit is not installed')
+    expect(b.status, b.stderr).toBe(0)
+    expect(b.stderr).toContain("gate: browser specs skipped: the web app's WebKit is not installed")
+    expect(readFileSync(noWebkit.pnpmLog, 'utf8')).not.toContain('playwright')
+  })
+
+  it('a probe that errors is a refusal, not a skip; a missing module is a skip', () => {
+    const idx = 'apps/web/node_modules/@playwright/test/index.js'
+    const broken = runnable({ chromium: true, webkit: true })
+    broken.put(idx, "throw new Error('half-done install')\n") // require throws, but not MODULE_NOT_FOUND
+    broken.commit({ [SPEC]: 'y\n' })
+    const a = broken.gate()
+    expect(a.status).toBe(1)
+    expect(a.stderr).toContain('gate: REFUSED: could not tell whether Playwright')
+    expect(a.stderr).not.toContain('specs skipped')
+    expect(existsSync(broken.pnpmLog)).toBe(false)
+    const absent = runnable({ chromium: true, webkit: true })
+    rmSync(join(absent.T, 'apps/web/node_modules/@playwright'), { recursive: true })
+    absent.commit({ [SPEC]: 'y\n' })
+    const b = absent.gate()
+    expect(b.status, b.stderr).toBe(0)
+    expect(b.stderr).toContain('browser specs skipped')
   })
 
   /** The `playwright test` command lines the gate ran, as the stand-in pnpm logged them. */

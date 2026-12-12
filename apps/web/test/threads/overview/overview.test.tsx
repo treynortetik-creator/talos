@@ -411,9 +411,11 @@ describe('Instructions, Tools, Memory', () => {
     const toggle = screen.getByRole('switch', { name: 'Use memory in this thread' })
     expect(toggle.getAttribute('aria-checked')).toBe('true')
     await userEvent.click(toggle)
-    const threads = patches(c).at(-1)?.patch.threads as ThreadT[]
-    expect(threads.find((t) => t.id === 'trip')?.session_opts).toEqual({ memory: false })
-    expect(threads.find((t) => t.id === 'garden')?.session_opts).toBeUndefined()
+    await waitFor(() => {
+      const threads = patches(c).at(-1)?.patch.threads as ThreadT[] | undefined
+      expect(threads?.find((t) => t.id === 'trip')?.session_opts).toEqual({ memory: false })
+      expect(threads?.find((t) => t.id === 'garden')?.session_opts).toBeUndefined()
+    })
   })
 
   it('Memory: one line, no fake data, links to /memory', () => {

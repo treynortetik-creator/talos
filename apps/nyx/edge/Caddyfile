@@ -7,10 +7,14 @@
 #   NYX_WEB_ADDR       private address of the web app
 #   NYX_PUBLIC_HOST    the public host name (sent as Host to both)
 #   NYX_EDGE_KEY       shared secret the core checks before it believes Nyx-Client-IP
+#   NYX_CLIENT_IP_FROM   "x-real-ip" on a host whose own edge overwrites X-Real-IP and is this service's only ingress (Railway, DEPLOY.md 5): the core is
+#                        told that address. Unset: the peer, or what NYX_TRUSTED_PROXIES vouches for.
 #   NYX_TRUSTED_PROXIES  CIDRs of the platform's own proxies whose X-Forwarded-For may be believed. NOT CONFIRMED for Railway: until
 #                        it is set from the platform's documentation, no forwarded address is trusted (the default is a documentation range nothing connects from) and Nyx-Client-IP is the peer.
 {
 	admin off
+	# routes.caddy keeps the client address, then strips the visitor's forwarding headers, inside one route block; the block must run first.
+	order route first
 	persist_config off
 	auto_https off
 	# The default logger carries Caddy's own errors (an upstream down, a bad request). It gets the same filter as the access log, so a

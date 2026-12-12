@@ -158,7 +158,7 @@ describe('+ menu per platform', () => {
     expect(up).not.toHaveBeenCalled()
   })
 
-  it('in iPhone Safari, + clicks the one plain input and opens no menu', () => {
+  it('in iPhone Safari, Add attachment opens the one plain input', () => {
     setUa('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1')
     ;(window as unknown as Record<string, unknown>).matchMedia = () => ({ matches: true })
     mount()
@@ -166,9 +166,11 @@ describe('+ menu per platform', () => {
     expect(files.getAttribute('accept')).toBeNull()
     expect(files.multiple).toBe(true)
     const click = vi.spyOn(files, 'click')
-    fireEvent.click(screen.getByRole('button', { name: 'Attach' }))
+    openMenu()
+    expect(click).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Add attachment' }))
     expect(click).toHaveBeenCalledTimes(1)
-    expect(menuIsOpen()).toBe(false)
+    expect(screen.queryByRole('dialog', { name: 'Composer actions' })).toBeNull()
   })
 
   it('on desktop the menu shows three entries', () => {

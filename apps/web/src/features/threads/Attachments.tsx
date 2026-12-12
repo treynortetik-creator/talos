@@ -2,7 +2,7 @@
 // HTML pages and file chips. `/media/*` responses carry their own sandbox CSP (5.4); HTML pages only ever load in an opaque-origin
 // iframe: sandbox="allow-scripts" and never allow-same-origin.
 import type { AttachmentRefT, MessageT } from '@talos-app/protocol'
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { formatBytes, formatDuration } from '../../lib/format.ts'
 import { cn } from '../../ui/cn.ts'
 import { IconFile, IconPause, IconPlay } from '../../ui/icons.tsx'
@@ -14,6 +14,7 @@ import { MarkdownFileCard } from './MarkdownFileCard.tsx'
 import { MediaStatus } from './MediaStatus.tsx'
 import { isMarkdownAtt, isTextAtt } from './markdownDoc.ts'
 import { mediaHref, mediaPageUrl, mediaUrl, removedAfterDays, useMediaGate, useMediaSrc } from './media.ts'
+import { PdfPreview } from './PdfPreview.tsx'
 import { DeliveryNoteView, ShareButton } from './ShareButton.tsx'
 import { safeFileName } from './shareAttachment.ts'
 import { formatSpeed, nextSpeed } from './speed.ts'
@@ -518,7 +519,7 @@ export function VideoAttachment({ att }: { att: AttachmentRefT }) {
 }
 
 // ---- file chip ----------------------------------------------------------------------------------------------------
-export function FileChip({ att }: { att: AttachmentRefT }) {
+export function FileChip({ att, preview }: { att: AttachmentRefT; preview?: (url: string) => ReactNode }) {
   const { state, retry, load, url } = useMediaGate(att, mediaUrl(att.media_id))
   const d = useDelivery(att, state)
   const look =
@@ -549,6 +550,7 @@ export function FileChip({ att }: { att: AttachmentRefT }) {
   // The chip is the attachment's one Share / Download control.
   return (
     <>
+      {preview?.(url)}
       <a
         href={url}
         download={d.download}
@@ -606,6 +608,14 @@ export function AttachmentView(props: {
   message: MessageT
   onOpenImage: (a: AttachmentRefT) => void
 }) {
+  const { att } = props
+  if (att.mime === 'application/pdf')
+    return (
+      <FileChip
+        att={att}
+        preview={(url) => <PdfPreview url={url} id={att.media_id} name={att.name} size={att.size} />}
+      />
+    )
   return (
     <>
       <AttachmentBody {...props} />

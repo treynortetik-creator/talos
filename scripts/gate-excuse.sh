@@ -73,20 +73,21 @@ tstep() {
   { [ -n "${GATE_EXCUSE_MAIN:-}" ] && [ -n "${GATE_EXCUSE_OUT:-}" ]; } || excusing=0
   if [ "$excusing" = 0 ]; then
     shift
-    step "$name" twrap "$@"
+    step "$name" ftwrap "$@"
     return
   fi
   shift
   t=$SECONDS
   say "$name ..."
   log="$(mktemp "${TMPDIR:-/tmp}/gate-step-XXXXXX")" || refuse "no temp file for the step's log"
-  twrap "$@" 2>&1 | tee "$log"
+  ftwrap "$@" 2>&1 | tee "$log"
   rc="${PIPESTATUS[0]}"
   if [ "$rc" = 0 ]; then
     rm -f "$log"
     say "$name ok ($((SECONDS - t)) s)"
     return 0
   fi
+  if [ "$rc" = 67 ]; then rm -f "$log"; refuse "$name: the live-install fence raised an ALERT (above); this is never excused"; fi
   if [ "$excusing" = 1 ] && why="$(excuse_check "$log")"; then
     rm -f "$log"
     say "$name failed, EXCUSED: $why"

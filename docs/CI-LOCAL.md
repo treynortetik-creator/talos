@@ -362,8 +362,9 @@ cannot run is not a pass. In order, stopping at the first that fails:
    read whole. Never `apps` or `scripts`, which tests name only to build paths. `--plan` prints on stderr which test was picked
    for which folder.
    A changed e2e spec (`e2e/tests/`) runs itself, and a change to what every spec runs on (the e2e harness, its config or
-   package) runs them all: Playwright, one worker, Chromium. The gate refuses when Playwright or its Chromium isn't
-   installed. A docs-only change runs no suite.
+   package) runs them all: Playwright, one worker, Chromium. When Playwright or its Chromium isn't
+   installed the gate skips the e2e specs with one `gate: e2e specs skipped` line (browser tests are not required); a probe that errors
+   instead of answering refuses. A docs-only change runs no suite.
    An e2e spec that drives one source folder says so on a line of its own, `// gate-reads: <pattern>...` (the guards' line: case
    patterns, `*` matches `/`), and runs when a changed or deleted file matches it, in the e2e list only
    (`schedules.spec.ts` reads `apps/bridge/src/schedules/*`). Name a narrow folder or file, never `apps/bridge/src/*`: a wide mark runs
@@ -405,7 +406,7 @@ rule and the keep-out list are for the code a test checks, not the test, so a `s
 longer forces the full gate. A test helper that is not a test file (`scripts/root-install-harness.ts`,
 `apps/bridge/test/helpers.ts`, a fixture) still counts as code; the protected paths and the 60-file limit apply as before. Every
 fall back to the full gate adds one line to `~/.cache/talos-ci/logs/fast-fallbacks.tsv` (`TALOS_CI_CACHE`): UTC time, machine,
-sha, the printed reason and the changed files that tripped it, so the keep-out list can be cut by evidence. It runs no old-client step, no e2e spec but those whose `// gate-reads:` line matches a changed file (they take the heavy lock), and of the browser specs only the **changed spec files** (`apps/web/test/**/*.spec.ts`, still there; never a feature's folder of specs or the smoke set, which CI runs), each on every Playwright project that takes it: desktop, iphone and pixel; `iphone-se` as well for `cards/permission-sheet.spec.ts` (`--plan` prints them on stderr as `web projects: <spec> -> <projects>`). A change to more than `WEB_SPECS_MAX` (40) specs is the full gate; a deleted spec runs nothing. A fast gate with such a spec **takes the heavy lock** (the light checks run first, outside it; the suites it chose run inside it) and refuses when Chromium or WebKit is not installed; one with none **takes no heavy lock**: the bridge files run through `test-parallel.ts
+sha, the printed reason and the changed files that tripped it, so the keep-out list can be cut by evidence. It runs no old-client step, no e2e spec but those whose `// gate-reads:` line matches a changed file (they take the heavy lock), and of the browser specs only the **changed spec files** (`apps/web/test/**/*.spec.ts`, still there; never a feature's folder of specs or the smoke set, which CI runs), each on every Playwright project that takes it: desktop, iphone and pixel; `iphone-se` as well for `cards/permission-sheet.spec.ts` (`--plan` prints them on stderr as `web projects: <spec> -> <projects>`). A change to more than `WEB_SPECS_MAX` (40) specs is the full gate; a deleted spec runs nothing. A fast gate with such a spec **takes the heavy lock** (the light checks run first, outside it; the suites it chose run inside it) and skips the browser specs with one `gate: browser specs skipped` line when Chromium or WebKit is not installed (browser tests are not required; a probe that errors refuses); one with none **takes no heavy lock**: the bridge files run through `test-parallel.ts
 --files`, 2 at a time (`GATE_FAST_JOBS`). Why direct only: `src/bridge.ts` reaches 317 of the 321 bridge source files, and 283
 of the 371 bridge test files reach `bridge.ts` (through `test/helpers.ts` and four harnesses). Following imports further picks
 about 283 test files for almost any source change (measured 2026-11-14), which is most of the suite.

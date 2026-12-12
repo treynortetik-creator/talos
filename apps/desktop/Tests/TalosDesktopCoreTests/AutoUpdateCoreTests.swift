@@ -170,16 +170,69 @@ struct AutoUpdateCoreTests {
     #expect(!AutoUpdate.bridgeOnOlderCode(status(commit: "0123456", started: now), commit: commit))
   }
 
-  @Test func afterAnUpdateMainOnTheSdkIsHealthyWhenItIsUpAndNotOtherwise() {
+  @Test func afterAnUpdateTheSdkNeedsTheBridgeHelperAndMainToHaveRestartedOntoTheRelease() {
+    // #1449: "Main is up" alone passed with every process still on the old code
     let now = Date(timeIntervalSince1970: 1_800_000_000)
-    // the helper's Main keeps its old bridge, outside this app: no child, no new commit, no fresh start, no status needed
-    func ok(_ sdk: Bool?) -> Bool {
-      AutoUpdate.healthyAfterUpdate(
-        mainRunning: false, bridge: nil, now: now, pidAlive: { _ in false }, commit: "0123456789", since: now, bridgeUnderMain: false, sdkMainUp: sdk)
+    let commit = "0123456789abcdef0123456789abcdef01234567"
+    let swap = now.addingTimeInterval(-120)
+    let fresh = now.addingTimeInterval(-30), old = now.addingTimeInterval(-9000)
+    func status(commit c: String?, started: Date) -> BridgeStatus? {
+      let commitField = c.map { #","bridge_commit":"\#($0)""# } ?? ""
+      return BridgeStatus.decode(
+        Data(
+          (#"{"v":1,"pid":4242,"mode":"live","relay":{"connected":true},"started_at":"\#(ISOTime.string(started.timeIntervalSince1970))","updated_at":"\#(ISOTime.string(now.timeIntervalSince1970 - 3))""#
+            + commitField + "}").utf8))
     }
-    #expect(ok(true), "on the SDK with Main up")
-    #expect(!ok(false), "on the SDK with Main down: it rolls back")
-    #expect(!ok(nil), "pane or cli runtime: the same rule as ever")
+    func ok(_ b: BridgeStatus?, up: Bool = true, helper: Date? = fresh, main: Date? = fresh) -> Bool {
+      AutoUpdate.healthyAfterUpdate(
+        mainRunning: false, bridge: b, now: now, pidAlive: { $0 == 4242 }, commit: commit, since: swap, bridgeUnderMain: false,
+        sdk: AutoUpdate.SdkProof(mainUp: up, helperStart: helper, mainStart: main))
+    }
+    #expect(ok(status(commit: "0123456", started: fresh)), "everything restarted onto the release")
+    #expect(!ok(status(commit: "0123456", started: fresh), up: false), "Main down")
+    #expect(!ok(nil), "no bridge status")
+    #expect(!ok(status(commit: "fedcba9", started: fresh)), "the old bridge's commit")
+    #expect(!ok(status(commit: "0123456", started: old)), "the bridge started before the swap")
+    #expect(!ok(status(commit: "0123456", started: fresh), helper: old), "the helper (the bun supervisor) kept running from before the swap")
+    #expect(!ok(status(commit: "0123456", started: fresh), helper: nil), "the helper's start is unknown")
+    #expect(!ok(status(commit: "0123456", started: fresh), main: old), "SDK Main's child kept running from before the swap")
+    #expect(!ok(status(commit: "0123456", started: fresh), main: nil), "SDK Main's child start is unknown")
+    // the CLI rule is unchanged: no proof given, so the pane's own checks apply
+    #expect(
+      !AutoUpdate.healthyAfterUpdate(
+        mainRunning: false, bridge: nil, now: now, pidAlive: { _ in false }, commit: commit, since: swap, bridgeUnderMain: false))
+  }
+
+  @Test func theRestartAgentItemIsEnabledOnTheSdkOnlyWhileMainRunsOrStallsWhateverTheLockAndOnlyForTheLockHolderOnTheCli() {
+    func on(_ configured: Bool = true, sdk: Bool, running: Bool = false, up: Bool, lock: Bool) -> Bool {
+      RestartAgentMenu.enabled(configured: configured, onSdk: sdk, sdkMainRunning: running, sessionIsUp: up, holdsSessionLock: lock)
+    }
+    // SDK, any terminal host (the host is not an input: no pane of ours runs): enabled while Main runs or is stalled (its host's file
+    // names a live process), with or without the session lock (#1419)
+    for up in [true, false] { for lock in [true, false] { #expect(on(sdk: true, running: true, up: up, lock: lock), "sdk up=\(up) lock=\(lock)") } }
+    #expect(!on(sdk: true, running: false, up: false, lock: true), "SDK Main stopped: a restart would change nothing")
+    #expect(!on(false, sdk: true, running: true, up: false, lock: false), "not set up")
+    // CLI (tmux or own-terminal host): disabled only while a session runs that this app does not hold; SDK Main's file does not matter
+    #expect(on(sdk: false, up: false, lock: false))
+    #expect(on(sdk: false, running: true, up: true, lock: true))
+    #expect(!on(sdk: false, up: true, lock: false))
+    #expect(!on(false, sdk: false, up: false, lock: true))
+  }
+
+  @Test func theHostsFileSaysBusyAndWhichProcess() {
+    #expect(MainSdkLive.busy(Data(#"{"pid":5,"at":1,"epoch":"e","busy":true}"#.utf8)))
+    #expect(!MainSdkLive.busy(Data(#"{"pid":5,"at":1,"epoch":"e","busy":false}"#.utf8)))
+    #expect(!MainSdkLive.busy(Data(#"{"pid":5,"at":1}"#.utf8)), "before it is running the host says nothing: not busy")
+    #expect(!MainSdkLive.busy(nil))
+    #expect(MainSdkLive.pid(Data(#"{"pid":5,"at":1}"#.utf8)) == 5)
+    #expect(MainSdkLive.pid(Data(#"{"pid":-1}"#.utf8)) == nil)
+    #expect(MainSdkLive.pid(Data("nope".utf8)) == nil)
+  }
+
+  @Test func theFailedRestartLineIsTrueAfterARollback() {
+    let l = AutoUpdate.helperRestartFailedLine
+    #expect(l.contains("undone") && l.contains("previous version"), "the update goes back: the checkout is the old one")
+    #expect(!l.contains("to run the new version"), "restarting the Mac does not give the new version after a rollback")
   }
 
   @Test func aRolledBackVersionWaitsAWeekThenIsTriedOnceMore() {

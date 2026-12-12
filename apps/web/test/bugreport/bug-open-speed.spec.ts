@@ -4,6 +4,7 @@
 // sheet says so at once and offers Add a picture, instead of spending seconds copying the page for a picture it cannot keep.
 import { expect, type Page } from '@playwright/test'
 import { test } from '../helpers/ios-readback.ts'
+import { openBugMenu } from './open.ts'
 
 type Talos = { store: { setState: (f: (s: Record<string, unknown>) => Record<string, unknown>) => void } }
 
@@ -38,16 +39,15 @@ async function openThread(page: Page, n: number) {
  * at once), the milliseconds (for the log only: a loaded machine stretches every frame), and what the picture was at that
  * moment ("capturing", or the Annotator's ok / failed).
  */
-const timeToSheet = (page: Page) =>
-  page.evaluate(
-    () =>
+const timeToSheet = async (page: Page) => {
+  // + is tapped first, outside the timing: the clock starts at the menu item's tap
+  const item = await openBugMenu(page)
+  return item.evaluate(
+    (btn) =>
       new Promise<{ ms: number; frames: number; picture: string }>((resolve) => {
-        const btn = Array.from(document.querySelectorAll('button')).find(
-          (b) => b.getAttribute('aria-label') === 'Report a bug' || b.textContent?.trim() === 'Report a bug',
-        ) as HTMLButtonElement
         const t0 = performance.now()
         let frames = 0
-        btn.click()
+        ;(btn as HTMLButtonElement).click()
         const tick = () => {
           const sheet = document.querySelector('[data-bug-reporter]')
           if (!sheet) {
@@ -63,6 +63,7 @@ const timeToSheet = (page: Page) =>
         tick()
       }),
   )
+}
 
 test('one tap: the sheet is up at once, extra taps open nothing more, and the picture follows or the sheet says why', async ({
   page,

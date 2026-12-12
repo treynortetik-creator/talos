@@ -85,6 +85,20 @@ describe('media', () => {
     expect((await fetch(`${relay.httpBase}/media/${id}`)).status).toBe(401)
   })
 
+  it('keeps the media sandbox on raw PDF responses', async () => {
+    relay = await startTestRelay()
+    const res = await upload(relay, text('%PDF-1.4\n'), { 'x-talos-name': 'report.pdf' })
+    const { media_id } = (await res.json()) as { media_id: string }
+    const pdf = await get(relay, `/media/${media_id}`)
+    expect(pdf.status).toBe(200)
+    expect(pdf.headers.get('content-type')).toBe('application/pdf')
+    expect(pdf.headers.get('content-disposition')).toMatch(/^inline;/)
+    expect(pdf.headers.get('x-content-type-options')).toBe('nosniff')
+    expect(pdf.headers.get('content-security-policy')).toBe(
+      "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'",
+    )
+  })
+
   it('serves byte ranges with 206 and Content-Range, and 416 for an impossible one', async () => {
     relay = await startTestRelay()
     const bytes = Uint8Array.from({ length: 1000 }, (_, i) => i % 251)

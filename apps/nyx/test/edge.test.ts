@@ -100,6 +100,27 @@ describe('headers', () => {
     const trusting = await startCaddy('Caddyfile', { ...env(), NYX_TRUSTED_PROXIES: '127.0.0.1/32' });
     try { await who(trusting, '/authorize', { headers: { 'x-forwarded-for': '203.0.113.9' } }); expect(core.last().headers['nyx-client-ip']).toBe('203.0.113.9'); } finally { await trusting.stop(); }
   });
+  it('NYX_CLIENT_IP_FROM=x-real-ip: the core sees the X-Real-IP value (and never the visitor\'s Nyx-Client-IP); switch off: X-Real-IP is ignored', async () => {
+    // Switch off (the default, `prod`): a visitor X-Real-IP and Nyx-Client-IP change nothing.
+    await who(prod, '/authorize', { headers: { 'x-real-ip': '203.0.113.7', 'nyx-client-ip': '6.6.6.6' } });
+    expect(core.last().headers['nyx-client-ip']).toBe('127.0.0.1');
+    const real = await startCaddy('Caddyfile', { ...env(), NYX_CLIENT_IP_FROM: 'x-real-ip' });
+    try {
+      for (const p of ['/authorize', '/auth/password', '/mcp']) {
+        await who(real, p, { method: p === '/authorize' ? 'GET' : 'POST', headers: { 'x-real-ip': '203.0.113.7', 'nyx-client-ip': '6.6.6.6', 'x-forwarded-for': '6.6.6.6' } });
+        const h = core.last().headers;
+        expect(h['nyx-client-ip'], p).toBe('203.0.113.7'); expect(h['x-real-ip'], p).toBeUndefined(); expect(h['x-forwarded-for'], p).toBeUndefined(); expect(JSON.stringify(h), p).not.toContain('6.6.6.6');
+      }
+      await who(real, '/authorize', { headers: { 'x-real-ip': '2001:db8::7' } }); expect(core.last().headers['nyx-client-ip']).toBe('2001:db8::7');
+      // Missing or not an address: the peer, never looser than the default.
+      for (const v of [undefined, 'not an ip', '1.2.3.4, 5.6.7.8', '203.0.113.7\\x']) {
+        await who(real, '/authorize', { headers: v === undefined ? {} : { 'x-real-ip': v } });
+        expect(core.last().headers['nyx-client-ip'], String(v)).toBe('127.0.0.1');
+      }
+      await who(real, '/team', { headers: { 'x-real-ip': '203.0.113.7' } });
+      expect(web.last().headers['nyx-client-ip']).toBeUndefined(); expect(web.last().headers['x-real-ip']).toBeUndefined();
+    } finally { await real.stop(); }
+  });
 });
 
 describe('body limits', () => {

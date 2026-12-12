@@ -60,7 +60,9 @@ it('opens an accessible turn picker and selects by ID when prompt text repeats',
   const scroll = vi.fn()
   Element.prototype.scrollIntoView = scroll
   renderWith(<ThreadScreen />, client, '/t/general', '/t/:thread')
-  fireEvent.click(screen.getByRole('button', { name: 'Browse turns' }))
+  const browse = screen.getByRole('button', { name: 'Browse turns' })
+  expect(browse.closest('header')).not.toBeNull()
+  fireEvent.click(browse)
   const picker = within(await screen.findByRole('dialog', { name: 'Conversation turns' }))
   expect(picker.queryByText('Attached card')).toBeNull()
   fireEvent.click(picker.getByRole('button', { name: 'Review First answer' }))
