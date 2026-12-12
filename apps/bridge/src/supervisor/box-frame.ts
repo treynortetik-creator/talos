@@ -18,7 +18,7 @@ const STATUS_PARTS = [
   /^esc to interrupt$/,
   /^↓ to manage$/,
   /^Not logged in$/,
-  /^Run \/login$/,
+  /^Run \/login$/i,
   /^[◐◑◒◓○●◔◕] (?:low|medium|high|xhigh|max)$/,
   /^\/effort$/,
   // Claude Code's own rows from real 2.1.318 captures (Delphi): the paste hint and the tmux focus-events notice

@@ -205,7 +205,8 @@ describe('the limits and the process group', () => {
     t(20_000),
   )
 
-  test(
+  // skip: QUARANTINED 2026-12-12, failed in the 0.1.24 main check lane (b3cf976) at load ~19 on 18 cores while a full Swift suite ran beside CI; passes alone at load 6; FOLLOWUPS Q-LOAD, fixer Lemnos
+  test.skip(
     'close() kills a run in progress and later runs fail at once without starting anything',
     async () => {
       setMode('sleep')

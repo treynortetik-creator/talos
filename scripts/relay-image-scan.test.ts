@@ -123,6 +123,15 @@ describe('relay-image-scan.sh', () => {
     expect(scan(folder({ ...clean, 'app/dist/index.js': banner })).status).toBe(1)
     expect(scan(folder({ ...clean, 'app/web/assets/lib-AbC123.js': `${banner}${USERS}/jdoe/x\n` })).status).toBe(1)
   })
+  it('ignores the e-mail rule in a bundled .mjs worker too (pdf.js), and still fails anything else in it', () => {
+    const minified = `var a="${MAIL}";\n`
+    expect(scan(folder({ ...clean, 'app/web/assets/pdf.worker.min-AbC123.mjs': minified })).status).toBe(0)
+    expect(scan(folder({ ...clean, 'app/web/assets/pdf.worker.min-AbC123.mjs.map': minified })).status).toBe(0)
+    expect(
+      scan(folder({ ...clean, 'app/web/assets/pdf.worker.min-AbC123.mjs': `${minified}${USERS}/jdoe/x\n` })).status,
+    ).toBe(1)
+    expect(scan(folder({ ...clean, 'app/dist/worker.mjs': minified })).status).toBe(1)
+  })
   it('an empty folder or a missing one is an error, never a pass', () => {
     expect(scan(folder({})).status).not.toBe(0)
     expect(scan('/nonexistent-relay-scan-dir').status).not.toBe(0)

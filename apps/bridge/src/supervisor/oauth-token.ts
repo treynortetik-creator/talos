@@ -98,7 +98,7 @@ export function notLoggedIn(rows: readonly string[]): boolean {
   if (rows.slice(box[1] + 1).filter((r) => r.trim() !== '').length > 3) return false
   // the status row as Claude Code draws it: right-aligned (a run of spaces first), the words last
   const above = rows[box[0] - 2]
-  return above !== undefined && /^ {20,}(\S.* · )?Not logged in · Run \/login\s*$/.test(above)
+  return above !== undefined && /^ {20,}(\S.* · )?Not logged in · Run \/login\s*$/i.test(above)
 }
 
 /**

@@ -12,6 +12,20 @@ import { PHONE_QUERY } from '../phone/PhoneChrome.tsx'
 import { FOLLOW_NEW_TEXT } from '../threads/jumpToLatest.ts'
 import { followsInsert } from './followInsert.ts'
 
+function resizeBox(ta: HTMLTextAreaElement) {
+  ta.style.height = 'auto'
+  const cs = getComputedStyle(ta)
+  const line = Number.parseFloat(cs.lineHeight)
+  const lineH = Number.isFinite(line) ? line : 24
+  const pad = (Number.parseFloat(cs.paddingTop) || 0) + (Number.parseFloat(cs.paddingBottom) || 0)
+  // One line is drawn the same every time: scrollHeight is a whole number, and a fractional line plus padding (0.65rem)
+  // rounded to 44 on one load and 45 on the next (by where the box sat), so the composer, and the thread above it, moved
+  // by a pixel between loads.
+  const sh = ta.scrollHeight
+  const oneLine = sh - pad < lineH * 1.5
+  ta.style.height = `${oneLine ? Math.floor(lineH + pad) : Math.min(sh, 6 * lineH + pad)}px`
+}
+
 export function useComposerTextBox(o: {
   taRef: RefObject<HTMLTextAreaElement | null>
   text: string
@@ -28,21 +42,20 @@ export function useComposerTextBox(o: {
   useLayoutEffect(() => {
     const ta = taRef.current
     if (!ta) return
-    ta.style.height = 'auto'
-    const cs = getComputedStyle(ta)
-    const line = Number.parseFloat(cs.lineHeight)
-    const lineH = Number.isFinite(line) ? line : 24
-    const pad = (Number.parseFloat(cs.paddingTop) || 0) + (Number.parseFloat(cs.paddingBottom) || 0)
-    // One line is drawn the same every time: scrollHeight is a whole number, and a fractional line plus padding (0.65rem)
-    // rounded to 44 on one load and 45 on the next (by where the box sat), so the composer, and the thread above it, moved
-    // by a pixel between loads.
-    const sh = ta.scrollHeight
-    const oneLine = sh - pad < lineH * 1.5
-    ta.style.height = `${oneLine ? Math.floor(lineH + pad) : Math.min(sh, 6 * lineH + pad)}px`
+    resizeBox(ta)
     if (followsInsert(ta, shownText.current, text)) ta.scrollTop = ta.scrollHeight
     shownText.current = text
     drawnValue.current = ta.value
   }, [text])
+
+  // Entering or leaving the inline row changes the wrapping without changing the draft.
+  useLayoutEffect(() => {
+    const ta = taRef.current
+    if (!ta) return
+    const observer = new MutationObserver(() => resizeBox(ta))
+    observer.observe(ta.ownerDocument.documentElement, { attributeFilter: ['data-kb-compact'] })
+    return () => observer.disconnect()
+  }, [taRef])
 
   // Dictation and accessibility tools can change the box without a React event. The element is the truth: read it.
   // Only a value React did not draw counts as a change from outside. An element still holding what React last drew

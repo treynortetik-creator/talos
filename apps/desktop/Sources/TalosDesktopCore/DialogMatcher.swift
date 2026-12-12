@@ -211,6 +211,39 @@ public enum DialogMatcher {
     return .none
   }
 
+  /// The rows that are live when Claude's input box is drawn, else all rows. What is above a normal, ready input box is the redrawn
+  /// transcript: a phrase or an old `❯ 1.` prompt in a message that a LATER message follows is history, not on the screen now (#1453). The last
+  /// message above the box stays live (a real `Please run /login · API Error: 401` is that), and so do the rows under the box. A bare login
+  /// screen, a dialog, or anything with no box is all live. When unsure it keeps the rows: a false sign-in ask beats a silent dead end.
+  static func liveRows(_ rows: [String]) -> [String] {
+    guard let box = PointerTyper.inputBox(rows: rows) else { return rows }
+    let topRule = box.lowerBound - 1
+    var start = (0..<max(topRule, 0)).last { startsMessage(rows[$0]) } ?? 0
+    // Claude Code's signed-out hint, right-aligned on the row above the top rule, is never history
+    if FirstStartScreens.notLoggedInHint(rows), box.lowerBound >= 2 { start = min(start, box.lowerBound - 2) }
+    return Array(rows[start..<max(topRule, start)]) + Array(rows[box.upperBound...])
+  }
+
+  /// A row that begins a transcript message: Main's `⏺`/`●` bullet, a system line `∷`, an inbound `←` message, or the owner's past `❯ text` prompt.
+  static func startsMessage(_ row: String) -> Bool {
+    if row.hasPrefix("\u{23FA}") || row.hasPrefix("\u{25CF}") || row.hasPrefix("\u{2237}") || row.hasPrefix("\u{2190}") { return true }
+    guard row.hasPrefix("\u{276F}") else { return false }
+    return !row.dropFirst().trimmingCharacters(in: .whitespacesAndNewlines.union(.init(charactersIn: "\u{00A0}"))).isEmpty
+  }
+
+  /// `classify` for the screen of a CLI Main, where a resumed transcript is redrawn above the input box (#1453): the phrase-only dialogs (trust,
+  /// MCP consent, bypass, login expired) and a numbered `❯` row are dropped only when they are history, that is, when a later message starts
+  /// between them and a normal input box. Without one they stay live, so a bare login screen still raises. The dialogs with a shape of their own keep `classify`'s answer.
+  public static func liveClassify(_ rows: [String]) -> Screen {
+    let s = classify(rows)
+    switch s {
+    case .trust, .mcpConsent, .bypassDisclaimer, .loginExpired, .unknownSelection:
+      let live = liveRows(rows)
+      return live.count == rows.count ? s : classify(live)
+    default: return s
+    }
+  }
+
   /// `classify` for a worker, whose screen is a conversation: a resumed thread may well quote these phrases. A dialog
   /// needs its shape, not just its words: a selection cursor for the question dialogs, and for "not logged in" a line
   /// that is that message, not a sentence that mentions it. Rows that only quote the development-channels warning or a
@@ -222,14 +255,14 @@ public enum DialogMatcher {
       if c.contains(Strings.devTitle), !hasCursor { return false }
       return !(mentionsResumeError(c) && !isResumeError(c))
     }
-    let s = classify(shown)
+    let s = liveClassify(shown)  // an old login line or `❯ 1.` prompt above a normal input box is history, not a screen to wait on (#1453)
     let cleaned = shown.map(clean)
     switch s {
     case .trust, .mcpConsent, .bypassDisclaimer:
       return cleaned.contains(where: isIndexedCursor) ? s : .none
     case .loginExpired:
       let isMessage = cleaned.contains { row in
-        Strings.login.contains { row.hasPrefix($0) || row.contains("· \($0)") }
+        Strings.login.contains { row.hasPrefix($0) || row.lowercased().contains("· \($0)".lowercased()) }
       }
       return isMessage ? s : .none
     default:
@@ -302,7 +335,7 @@ public enum DialogMatcher {
     // Not logged in is not a Select at all (real 2.1.318): the input box stays and the footer row below its last rule ends
     // with `Not logged in · Run /login`. Only that row counts; the same words in output are above the box.
     if !cleaned.contains(where: { $0.first == Strings.pointer }),
-      cleaned.contains(where: { row in Strings.login.contains { row.hasSuffix("\u{00B7} \($0)") } })
+      cleaned.contains(where: { row in Strings.login.contains { row.lowercased().hasSuffix("\u{00B7} \($0)".lowercased()) } })
     {
       return .loginExpired
     }
@@ -317,7 +350,7 @@ public enum DialogMatcher {
     // the phrase is part of the dialog: one of its rows, below the rule, not a line that merely quotes it
     let phraseRows = cleaned.filter { row in
       Strings.trust.contains(where: row.contains) || Strings.mcpConsent.contains(where: row.contains)
-        || row.contains(Strings.bypass) || Strings.login.contains(where: { row.hasPrefix($0) || row.contains("\u{00B7} \($0)") })
+        || row.contains(Strings.bypass) || Strings.login.contains(where: { row.hasPrefix($0) || row.lowercased().contains("\u{00B7} \($0)".lowercased()) })
     }
     return phraseRows.isEmpty ? .none : s
   }

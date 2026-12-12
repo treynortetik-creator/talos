@@ -41,6 +41,22 @@ struct SupervisorStallTests {
     "needsYou \(String(describing: r.sup.status.needsYou)), \(r.agentsSummary), audit: \(r.audit)"
   }
 
+  /// #1453: a resumed Main whose pane keeps the old "Login expired" transcript line above a normal input box is quiet: no sign-in
+  /// needs-you, however long it stays, so an update that waits on `main needs the owner` goes ahead.
+  @Test(arguments: bothHosts)
+  func aStaleLoginExpiredLineInTheResumedTranscriptIsNoStall(kind: HostKind) throws {
+    let r = try Rig(kind, scenario: "resumed-stale-login.sh", timings: Self.timings())
+    defer { r.teardown() }
+    try coldStartConfirmed(r)
+    #expect(r.wait(30) { r.screenContains("Login expired") }, "control: the stale line is on the pane")
+    for _ in 0..<12 {
+      r.clock.advance(20)
+      r.sup.tickNow()
+      #expect(r.sup.status.needsYou == nil, "a quiet Main, so Update now applies; audit: \(r.audit)")
+    }
+    #expect(count(loginKey, in: r.audit) == 0, "audit: \(r.audit)")
+  }
+
   @Test(arguments: bothHosts)
   func aStuckWarningTheLoginDialogTookIsBackWhenTheDialogIsAnswered(kind: HostKind) throws {
     let r = try Rig(kind, scenario: "stuck-then-login.sh", timings: Self.timings())

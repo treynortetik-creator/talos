@@ -20,7 +20,7 @@ public enum BoxFrame {
     // a todo list on screen (real-2.1.325-status/todo-busy)
     #"^ctrl\+t to hide tasks$"#,
     #"^Not logged in$"#,
-    #"^Run /login$"#,
+    #"(?i)^Run /login$"#,
     #"^[◐◑◒◓○●◔◕] (?:low|medium|high|xhigh|max)$"#,
     #"^/effort$"#,
     // the hint after a cleared draft and the tmux notice (real-2.1.318/input-e-cleared, input-e-idle-placeholder)

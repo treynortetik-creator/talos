@@ -4,7 +4,7 @@
 // useComposerSend, useComposerKeyboard, useComposerAttachments) and the parts in ComposerToolbar, ComposerChips and
 // ComposerNotices.
 import { ownValue } from '@talos-app/protocol'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { type MouseEvent, useCallback, useEffect, useRef, useState } from 'react'
 import { useTalosClient } from '../../lib/client.ts'
 import { useStorage } from '../../lib/storageContext.tsx'
 import { SlashPicker, useSlashPicker } from '../session/SlashPicker.tsx'
@@ -81,13 +81,21 @@ export function Composer({ threadId, placeholder }: { threadId: string; placehol
   useEffect(() => {
     if (!uploading) setNote((n) => (n?.text.startsWith('Waiting for the upload') ? null : n))
   }, [uploading])
+  const focusPadding = (event: MouseEvent<HTMLDivElement>) => {
+    if (event.target === event.currentTarget) taRef.current?.focus({ preventScroll: true })
+  }
   return (
     <div
       className="composer-root relative mx-auto w-full max-w-[760px] shrink-0 px-3 pt-2 pb-[max(0.5rem,var(--safe-b))]"
       data-testid="composer"
     >
       <SlashPicker picker={picker} onChoose={(it) => void choose(it)} />
-      <div className="rounded-bubble border border-line bg-surface p-1.5 focus-within:border-text-2">
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: the card extends the textarea's pointer target */}
+      {/* biome-ignore lint/a11y/useKeyWithClickEvents: the textarea itself remains the keyboard target */}
+      <div
+        className="composer-card rounded-bubble border border-line bg-surface p-1.5 focus-within:border-text-2"
+        onClick={focusPadding}
+      >
         {note && <NoteLine note={note} />}
         {error && <ErrorLine error={error} />}
         {tooLong && (
@@ -111,6 +119,7 @@ export function Composer({ threadId, placeholder }: { threadId: string; placehol
           setText={setText}
           clearNote={() => setNote(null)}
           taRef={taRef}
+          focusPadding={focusPadding}
           syncFromDom={syncFromDom}
           onKeyDown={onKeyDown}
           onPaste={att.onPaste}

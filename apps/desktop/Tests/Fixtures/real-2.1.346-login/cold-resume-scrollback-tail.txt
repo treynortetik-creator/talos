@@ -1,0 +1,115 @@
+⏺ No reply is owed. The rc0122 message is a PDF with the note "pdf test
+  openaction" and no question, so I haven't sent anything there. This was the
+  second and final block the hook allows, so I'm stopping here.
+
+✻ Sautéed for 3s · done 5:49 AM
+
+← talos-app: 5 messages you sent may not have been answered: the session…
+
+∷ Login expired · Please run /login
+
+← talos-app · owner: reply with the word ok
+
+⏺ I replied "ok" in General, as asked (id m_example). The tool
+  reports it as sent; I haven't checked that it arrived.
+
+  The system notice says five messages I sent may not have been answered when the
+  session stopped. I haven't re-sent any of them. I can't tell from here which
+  five, or whether they matter now. Do you want me to re-send any of them? If so,
+  tell me which ones, or say "all" and I'll go through the list.
+
+✻ Cogitated for 4s · done 9:01 AM
+
+← talos-app · owner: reply with the word ok, and in a second paragraph list the …
+
+⏺ I replied in General with "ok" and the numbers one to ten, each on its own line
+  (id m_example). The tool reports it as sent; I haven't
+  checked that it arrived.
+⏺ The owner sent openaction-alert.pdf in rc0122 with the note "pdf test
+  openaction". It's saved at
+  /home/alex/.config/talos/app/media/md_example.pdf. I
+  haven't opened it. A PDF with an OpenAction entry can run code when opened, and
+  this is a test file, so I'm leaving it unopened. I haven't replied because
+  there's no question.
+
+∷ Ran 4 stop hooks (ctrl+o to expand)
+  ⎿  Stop hook reported a problem
+     You have not replied on talos-app yet. The message came from talos-app
+     (chat_id rc0122) and the person CANNOT SEE this terminal: to them, this turn
+     produced silence.
+
+     Deciding to reply is not replying, and drafting the answer in your response
+     text is not replying. Call the reply tool now with the substance, then
+     finish.
+
+     If no reply is owed (a scheduled job, an internal note), or you already
+     replied some other way, say so in one line and stop. This blocks at most once
+     more, then gives up.
+
+⏺ No reply is owed. The rc0122 message is a PDF with the note "pdf test
+  openaction" and no question, so I haven't sent anything there. This was the
+  second and final block the hook allows, so I'm stopping here.
+
+✻ Sautéed for 3s · done 5:49 AM
+
+← talos-app: 5 messages you sent may not have been answered: the session…
+
+∷ Login expired · Please run /login
+
+← talos-app · owner: reply with the word ok
+
+  Called talos-app (ctrl+o to expand)
+
+⏺ I replied "ok" in General, as asked (id m_example). The tool
+  reports it as sent; I haven't checked that it arrived.
+
+  The system notice says five messages I sent may not have been answered when the
+  session stopped. I haven't re-sent any of them. I can't tell from here which
+  five, or whether they matter now. Do you want me to re-send any of them? If so,
+  tell me which ones, or say "all" and I'll go through the list.
+
+✻ Cogitated for 4s · done 9:01 AM
+
+← talos-app · owner: reply with the word ok, and in a second paragraph list the …
+
+  Called talos-app (ctrl+o to expand)
+
+⏺ I replied in General with "ok" and the numbers one to ten, each on its own line
+  (id m_example). The tool reports it as sent; I haven't
+  checked that it arrived.
+
+✻ Baked for 3s · done 9:17 AM
+
+← talos-app: A message from device d_example failed its sig…
+
+⏺ A message from device d_example failed its signature check and was
+  dropped, so I didn't act on anything from it. If that device isn't one you
+  paired, check the device list in the Talos app.
+
+✻ Cooked for 3s · done 10:20 AM
+
+← talos-app: A message from device d_example failed its sig…
+
+← talos-app: A message from device d_example failed its sig…
+
+⏺ Two more messages from device d_example failed the signature check
+  and were dropped, so that's three in total. I haven't acted on any of them. If
+  you don't recognize this device, revoke it in the Talos app's device list.
+
+✻ Sautéed for 1s · done 10:20 AM
+
+← talos-app: A message from device d_example failed its sig…
+
+⏺ Another message from device d_example failed the signature check
+  and was dropped, making four so far. I haven't acted on any of them. If you
+  don't recognize this device, revoke it in the Talos app's device list.
+
+✻ Worked for 1s · done 10:20 AM
+
+──────────────────────────────────────────────────────────────────────────────────
+❯ 
+──────────────────────────────────────────────────────────────────────────────────
+  Haiku 5.5 | █░░░░░░░░░ 15% | handoff: 18h
+  ⏵⏵ auto mode on (shift+tab to cycle)
+
+

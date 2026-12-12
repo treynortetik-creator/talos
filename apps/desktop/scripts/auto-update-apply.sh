@@ -171,7 +171,8 @@ fi
 case "$MODE" in
   restore) [ "$ARCHIVE" = 1 ] || [ -n "$TO" ] || { echo "auto-update-apply: --restore needs --to" >&2; exit 64; }
     [ -z "$COMMIT" ] || [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "auto-update-apply: --commit needs a full commit id" >&2; exit 64; } ;;
-  prepare) [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "auto-update-apply: --commit needs a full commit id" >&2; exit 64; } ;;
+  prepare) [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "auto-update-apply: --commit needs a full commit id" >&2; exit 64; }
+    [ -z "$NEWV" ] || [[ "$NEWV" =~ $SEMVER_RE ]] || { echo "auto-update-apply: --version is X.Y.Z" >&2; exit 64; } ;;
   prepare-archive)
     [ -n "$TARBALL" ] && [[ "$PIN" =~ ^[0-9a-f]{64}$ ]] && [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] && [[ "$NEWV" =~ $SEMVER_RE ]] \
       && { [ "$TAG" = "$NEWV" ] || [ "$TAG" = "v$NEWV" ] || [ "$TAG" = "mac-v$NEWV" ]; } \
@@ -247,6 +248,23 @@ fetch_release() {  # fetch_release <what to fetch>...
     fetch --quiet "$REPO_URL" "$@"
 }
 say() { echo "auto-update-apply: $*"; }
+
+# Name the release in `git describe` (the bridge's "bridge up" line): fetch ONLY the release's own tag, mac-v<version>, when --version was
+# given and the clone lacks it, and keep it only when it names the release's commit. Never fatal: a missing tag costs a plainer name.
+release_tag() {
+  [ -n "$NEWV" ] || return 0
+  local ref="refs/tags/mac-v$NEWV" peeled
+  # a tag of this name that is already here (an older fetch, or the `--tags` fallback) is checked too: one that names another commit goes
+  if g rev-parse --verify --quiet "$ref" >/dev/null 2>&1; then
+    peeled="$(g rev-parse --verify --quiet "$ref^{commit}" 2>/dev/null)"
+    [ "$peeled" = "$COMMIT" ] && return 0
+    g tag -d "mac-v$NEWV" >/dev/null 2>&1 || return 0
+  fi
+  fetch_release --no-tags "$ref:$ref" >/dev/null 2>&1 || true   # --no-tags: a fetch by address would also follow the other tags
+  peeled="$(g rev-parse --verify --quiet "$ref^{commit}" 2>/dev/null)" || return 0
+  [ "$peeled" = "$COMMIT" ] || g tag -d "mac-v$NEWV" >/dev/null 2>&1 || true
+  return 0
+}
 
 # The outcome, written whole (temp file, then rename) so a reader never sees half of it.
 result() {  # result <ok true|false> [why] [restored true|false]
@@ -607,6 +625,7 @@ if [ "$MODE" = prepare ]; then
   g checkout --quiet --detach "$COMMIT" || undo checkout
   [ "$(g rev-parse HEAD)" = "$COMMIT" ] || undo checkout
   say "the checkout is on $COMMIT (it was on $OLD_REF)"
+  release_tag
   deps || undo deps
   DONE=1
   result true

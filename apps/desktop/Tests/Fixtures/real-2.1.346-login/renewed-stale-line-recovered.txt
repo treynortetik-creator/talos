@@ -1,0 +1,34 @@
+
+∷ Login expired · Please run /login
+
+← talos-app · owner: reply with the word ok
+
+  Called talos-app (ctrl+o to expand)
+
+⏺ I replied "ok" in General, as asked (id m_example). The tool
+  reports it as sent; I haven't checked that it arrived.
+
+  The system notice says five messages I sent may not have been answered when the
+  session stopped. I haven't re-sent any of them. I can't tell from here which
+  five, or whether they matter now. Do you want me to re-send any of them? If so,
+  tell me which ones, or say "all" and I'll go through the list.
+
+✻ Cogitated for 4s · done 9:01 AM
+
+← talos-app · owner: reply with the word ok, and in a second paragraph list the …
+
+  Called talos-app (ctrl+o to expand)
+
+⏺ I replied in General with "ok" and the numbers one to ten, each on its own line
+  (id m_example). The tool reports it as sent; I haven't
+  checked that it arrived.
+
+✻ Baked for 3s · done 9:17 AM
+
+──────────────────────────────────────────────────────────────────────────────────
+❯ 
+──────────────────────────────────────────────────────────────────────────────────
+  Haiku 5.5 | █░░░░░░░░░ 14% | handoff: 16h
+  ⏵⏵ auto mode on (shift+tab to cycle)
+
+

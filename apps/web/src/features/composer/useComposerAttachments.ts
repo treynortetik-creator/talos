@@ -205,7 +205,7 @@ export function useComposerAttachments(o: {
     }
   }
   const choosePicker = (which: keyof typeof pickers) => {
-    choseOnce.current = true
+    choseOnce.current = menuOpen
     // The picker opens FIRST, inside the tap: closing the menu first can cost iOS the gesture, and the first tap did nothing.
     if (nativePicker()) void chooseNative(which)
     else pickers[which].current?.click()

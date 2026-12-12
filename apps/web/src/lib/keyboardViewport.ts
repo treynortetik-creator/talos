@@ -77,7 +77,7 @@ export function editingInside(el: HTMLElement, doc: Document = document): boolea
   return a instanceof HTMLElement && a !== el && el.contains(a) && a.matches(EDITABLE)
 }
 
-type Win = Pick<Window, 'addEventListener' | 'removeEventListener' | 'innerWidth'>
+type Win = Pick<Window, 'addEventListener' | 'removeEventListener' | 'innerWidth' | 'visualViewport'>
 type Raf = (cb: () => void) => unknown
 
 /** Wires the layout flag, the lift and the reveal. Returns the cleanup. `win`, `doc` and `raf` are injectable for tests. */
@@ -111,7 +111,11 @@ export function installKeyboardLayout(
     raf(() =>
       raf(() => {
         if (mine !== gen) return
-        const open = touch() && keyboardOpenFromLayout(baseline(), root.clientHeight)
+        const fullHeight = baseline()
+        const open = touch() && keyboardOpenFromLayout(fullHeight, root.clientHeight)
+        // The height before the keyboard came up tells us the orientation even when a short portrait view is wider than tall.
+        const visibleHeight = win.visualViewport?.height ?? root.clientHeight
+        root.toggleAttribute('data-kb-compact', open && win.innerWidth > fullHeight && visibleHeight < 300)
         if (open) {
           root.dataset.kb = 'open'
           clearLift()
@@ -138,6 +142,7 @@ export function installKeyboardLayout(
     gen++
     clearLift()
     delete root.dataset.kb
+    root.removeAttribute('data-kb-compact')
   }
 }
 

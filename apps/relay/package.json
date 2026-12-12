@@ -10,14 +10,14 @@
     "test:e2e": "playwright test --pass-with-no-tests"
   },
   "dependencies": {
-    "@hono/node-server": "2.1.5",
+    "@hono/node-server": "2.1.6",
     "@simplewebauthn/server": "14.0.3",
     "@talos-app/integrations": "workspace:*",
     "@talos-app/protocol": "workspace:*",
     "better-sqlite3": "13.0.3",
     "canonicalize": "5.1.0",
-    "fast-xml-parser": "5.11.2",
-    "hono": "4.13.14",
+    "fast-xml-parser": "5.12.1",
+    "hono": "4.13.16",
     "pino": "10.4.0",
     "rss-parser": "3.13.0",
     "ulid": "3.0.2",

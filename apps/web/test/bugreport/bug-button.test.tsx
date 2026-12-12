@@ -86,6 +86,13 @@ describe('Report a bug button', () => {
     expect(screen.queryByTestId('bug-button')).toBeNull()
   })
 
+  it('the empty screen corner button keeps its floating look', () => {
+    render(<BugCornerButton />)
+    const corner = screen.getByTestId('bug-button')
+    expect(corner.className).toMatch(/shadow-md/)
+    expect(corner.hasAttribute('data-no-capture')).toBe(true)
+  })
+
   it('?bugbtn=a still decides this load when storage refuses the write', () => {
     const set = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new Error('denied')

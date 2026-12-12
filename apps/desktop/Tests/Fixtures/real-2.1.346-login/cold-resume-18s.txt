@@ -1,0 +1,34 @@
+
+← talos-app: A message from device d_example failed its sig…
+
+⏺ A message from device d_example failed its signature check and was
+  dropped, so I didn't act on anything from it. If that device isn't one you
+  paired, check the device list in the Talos app.
+
+✻ Cooked for 3s · done 10:20 AM
+
+← talos-app: A message from device d_example failed its sig…
+
+← talos-app: A message from device d_example failed its sig…
+
+⏺ Two more messages from device d_example failed the signature check
+  and were dropped, so that's three in total. I haven't acted on any of them. If
+  you don't recognize this device, revoke it in the Talos app's device list.
+
+✻ Sautéed for 1s · done 10:20 AM
+
+← talos-app: A message from device d_example failed its sig…
+
+⏺ Another message from device d_example failed the signature check
+  and was dropped, making four so far. I haven't acted on any of them. If you
+  don't recognize this device, revoke it in the Talos app's device list.
+
+✻ Worked for 1s · done 10:20 AM
+
+──────────────────────────────────────────────────────────────────────────────────
+❯ 
+──────────────────────────────────────────────────────────────────────────────────
+  Haiku 5.5 | █░░░░░░░░░ 15% | handoff: 18h
+  ⏵⏵ auto mode on (shift+tab to cycle)
+                           MCP server blocked by enterprise policy: computer-use
+

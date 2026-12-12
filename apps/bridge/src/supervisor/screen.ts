@@ -194,7 +194,10 @@ export function liveDialog(rows: string[], region = 24): Screen {
   const block = bottom.slice(rule + 1)
   const cleaned = block.map(clean)
   // not logged in is no Select at all: the input box stays, and the row below its last rule ends with `· Run /login`
-  if (!cleaned.some(isHighlighted) && cleaned.some((r) => STRINGS.login.some((l) => r.endsWith(`· ${l}`))))
+  if (
+    !cleaned.some(isHighlighted) &&
+    cleaned.some((r) => STRINGS.login.some((l) => r.toLowerCase().endsWith(`· ${l}`.toLowerCase())))
+  )
     return { kind: 'login_expired' }
   if (cleaned.filter(isHighlighted).length !== 1) return { kind: 'none' }
   const footer = cleaned.some(
@@ -208,7 +211,7 @@ export function liveDialog(rows: string[], region = 24): Screen {
       STRINGS.trust.some((p) => r.includes(p)) ||
       STRINGS.mcpConsent.some((p) => r.includes(p)) ||
       r.includes(STRINGS.bypass) ||
-      STRINGS.login.some((p) => r.startsWith(p) || r.includes(`· ${p}`)),
+      STRINGS.login.some((p) => r.startsWith(p) || r.toLowerCase().includes(`· ${p}`.toLowerCase())),
   )
   return phrase ? s : { kind: 'none' }
 }

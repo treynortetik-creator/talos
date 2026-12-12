@@ -82,9 +82,7 @@ for (const size of sizes.slice(0, 1)) {
           await expect(page.getByTestId('stop-line').getByRole('status')).toContainText('is working')
         })
 
-        test('the bug button (in the message box) and jump-to-latest, when shown, stay off the newest message at the bottom', async ({
-          page,
-        }) => {
+        test('jump-to-latest clears the composer and returns to the newest message', async ({ page }) => {
           await open(page)
           await setWorking(page)
           // enough rows that the timeline scrolls and its end is the newest message
@@ -107,17 +105,19 @@ for (const size of sizes.slice(0, 1)) {
           const timeline = page.getByTestId('timeline')
           await expect(timeline.locator('[data-msg-id="m_bar_29"]')).toHaveCount(1)
           expect(await timeline.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true)
-          await timeline.evaluate((el) => {
-            el.scrollTop = el.scrollHeight
-          })
-          const last = timeline.locator('[data-msg-id], [data-testid="timeline-card"]').last()
-          await expect(last).toBeVisible()
           const composer = page.getByTestId('composer')
-          await expect(composer).toBeVisible()
-          const lastBox = await box(last)
-          expect(overlaps(await box(composer), lastBox), 'composer on the newest message').toBe(false)
           const jump = page.getByTestId('jump-to-latest')
-          if (await jump.isVisible()) expect(overlaps(await box(jump), lastBox)).toBe(false)
+          await timeline.evaluate((el) => {
+            el.scrollTop = 0
+          })
+          await expect(jump).toBeVisible()
+          expect(overlaps(await box(composer), await box(jump)), 'jump-to-latest on the composer').toBe(false)
+
+          await jump.click()
+          await expect(jump).toHaveCount(0)
+          const last = timeline.locator('[data-msg-id="m_bar_29"]')
+          await expect(last).toBeInViewport()
+          expect(overlaps(await box(composer), await box(last)), 'composer on the newest message').toBe(false)
         })
       })
     }

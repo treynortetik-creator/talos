@@ -1,7 +1,6 @@
 // Where the Report a bug button (placement B, the default) sits, measured in a real browser. Nothing floats over content
-// (Pantheon, 2026-11-14): on a phone thread it is one of the message box's buttons, beside + (also with a four-line
-// draft), never on jump-to-latest or the newest message, and the timeline keeps no room for it; off a thread it is a slot in the phone's tab bar, which still fits an
-// iPhone SE; on a computer it is a row in the sidebar's footer. The first try, a fixed button, covered all of those.
+// On a phone thread the action is in the header menu. Off a thread it is a tab-bar slot that fits an iPhone SE.
+// On desktop it is also in the sidebar's utility menu.
 // Screenshots land in test-results/shots/<project>-bug-*.png (test/bugreport/shots with TALOS_SHOTS=1).
 import { expect, type Locator, type Page } from '@playwright/test'
 import { test } from '../helpers/ios-readback.ts'
@@ -91,6 +90,11 @@ test('in a thread: the composer action clears jump-to-latest and the newest mess
   expect(apart(await box(attach), await box(lastRow))).toBe(true)
   await page.screenshot({ path: shot('bug-thread-bottom', info.project.name) })
 
+  if (!phone(page)) {
+    const sidebarEntry = await bugControls(page)
+    await expect(sidebarEntry).toHaveCount(1)
+    await expect(sidebarEntry).toBeVisible()
+  }
   await openBugReport(page)
   await expect(page.getByRole('dialog', { name: 'Report a bug' })).toBeVisible()
 })

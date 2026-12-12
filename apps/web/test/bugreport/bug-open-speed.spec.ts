@@ -40,18 +40,20 @@ async function openThread(page: Page, n: number) {
  * moment ("capturing", or the Annotator's ok / failed).
  */
 const timeToSheet = async (page: Page) => {
-  // + is tapped first, outside the timing: the clock starts at the menu item's tap
+  // The clock starts at the report action, after its menu is open.
   const item = await openBugMenu(page)
   return item.evaluate(
-    (btn) =>
+    (button) =>
       new Promise<{ ms: number; frames: number; picture: string }>((resolve) => {
+        if (!(button instanceof HTMLButtonElement)) throw new Error('report button not drawn')
         const t0 = performance.now()
         let frames = 0
-        ;(btn as HTMLButtonElement).click()
+        button.click()
         const tick = () => {
           const sheet = document.querySelector('[data-bug-reporter]')
           if (!sheet) {
-            frames++
+            // On phones the menu closes before capture so the picture shows the chat behind it.
+            if (!document.querySelector('[data-testid="phone-menu"]')) frames++
             requestAnimationFrame(tick)
             return
           }

@@ -125,6 +125,7 @@ if [ "$rc" = 0 ] && head_is "$B" && [ "$(res)" = '{"v":1,"ok":true,"step":"prepa
   && grep -q "^pnpm install --frozen-lockfile (call 1, in ${B:0:7})" "$STUBLOG" && ! grep -q '^install' "$STUBLOG"; then
   ok "prepare: the checkout is on the release's commit with its packages installed, and nothing is swapped yet"
 else bad "prepare: exit $rc, head $(git -C "$T/co" rev-parse --short HEAD), result $(res), log: $(cat "$STUBLOG")"; fi
+. "$HERE/scripts/auto-update-apply-tag-cases.sh"   # the release tag is fetched, and only it
 # a Mac with no pnpm (bun only, as a bare Mac running the prebuilt app): the packages come from bun, with the install-js.sh flags
 STUB2="$T/stub2"; mkdir -p "$STUB2"; cp "$STUB/osascript" "$STUB/open" "$STUB2/"
 printf '#!/bin/bash\necho "bun $* (hooks=${TALOS_NO_HOOKS:-}, in $(git rev-parse --short HEAD 2>/dev/null))" >> "$STUBLOG"\nexit ${BUN_RC:-0}\n' > "$STUB2/bun"; chmod +x "$STUB2"/*

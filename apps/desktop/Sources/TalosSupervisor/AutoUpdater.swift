@@ -820,7 +820,7 @@ public final class AutoUpdater: @unchecked Sendable {
     guard writePending(p) else { return refuseApply(m, .install) }
     phase = .final(r, QuietWait(), owner: owner, ref: ref)  // owned from here: `settlePending` leaves it alone
     let out = runApply(
-      ["--prepare", "--checkout", r.checkout, "--commit", m.gitSha, "--repo-url", options.repoURL, "--result", preparePath], deps: true,
+      ["--prepare", "--checkout", r.checkout, "--commit", m.gitSha, "--version", m.version, "--repo-url", options.repoURL, "--result", preparePath], deps: true,
       timeout: options.prepareTimeout)
     let res = readResult(preparePath)
     guard out.ok, res?.ok == true else {

@@ -139,4 +139,4 @@ export const useBugReport = create<State>((set, get) => ({
 }))
 
 /** Opens the reporter from anywhere (palette, Help). */
-export const openBugReport = (): Promise<void> => useBugReport.getState().start()
+export const openBugReport = (trigger?: HTMLElement | null): Promise<void> => useBugReport.getState().start(trigger)

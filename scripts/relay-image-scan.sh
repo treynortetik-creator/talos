@@ -51,13 +51,14 @@ if [ -s "$HITS" ]; then
 fi
 # The generic personal-data rules over app (not a git checkout; node_modules is skipped by that script's own rule). One
 # exception, because the repo's own check exempts third_party/ for the same reason: the e-mail rule fires on author addresses in
-# the licence banners of third-party code the web build bundles (app/web/assets/*.js, *.js.map, *.css). Only that rule on only
+# the licence banners and minified strings of third-party code the web build bundles (app/web/assets/*.js, *.mjs and their
+# .map files, *.css; the pdf.js worker is an .mjs). Only that rule on only
 # those files is ignored (found by the rule's text, not its line number); every other hit fails. Its paths are relative to app.
 EMAIL_LINE="$(grep -n -F '[A-Za-z0-9._%+-]+@' "$HERE/denylist.generic.txt" | head -n 1 | cut -d: -f1)"
 rc=0
 CHECK_NO_GIT=1 bash "$HERE/check-no-personal.sh" "$APP" >/dev/null 2>"$HITS" || rc=$?
 if [ "$rc" -ne 0 ]; then
-  grep -E '^\[' "$HITS" | grep -vE "^\[denylist\.generic\.txt rule line ${EMAIL_LINE:-0}\] web/assets/[^:]+\.(js|js\.map|css):[0-9]+$" | sed 's#\] #] app/#' >"$KEEP" || true
+  grep -E '^\[' "$HITS" | grep -vE "^\[denylist\.generic\.txt rule line ${EMAIL_LINE:-0}\] web/assets/[^:]+\.(m?js|m?js\.map|css):[0-9]+$" | sed 's#\] #] app/#' >"$KEEP" || true
   if [ "$rc" -ne 1 ] || [ -s "$KEEP" ]; then
     echo "relay-image-scan: FAILED (check-no-personal.sh, exit $rc)" >&2
     if [ -s "$KEEP" ]; then cat "$KEEP" >&2; else cat "$HITS" >&2; fi

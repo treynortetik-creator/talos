@@ -298,7 +298,7 @@ extension Supervisor {
     if l.expectsDevDialog, !l.dialogAnswered { return false }
     guard let rows = host.visibleRows() else { return false }
     let live = DialogMatcher.liveDialog(rows)
-    if DialogMatcher.classify(rows).isDialog || live != .none { return false }
+    if DialogMatcher.liveClassify(rows).isDialog || live != .none { return false }
     return Self.claudeIsReady(rows: rows, live: live, warningLive: DialogMatcher.liveDevChannels(rows))
       || now - l.startedAt >= timings.noticeWait
   }

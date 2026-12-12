@@ -77,6 +77,39 @@ function rig(height = 852, width = 393, touch = true) {
 }
 
 describe('installKeyboardLayout', () => {
+  it('compacts only when a landscape touch keyboard leaves less than 300 px visible', () => {
+    const landscape = rig(390, 844)
+    const visual = { height: 300 }
+    Object.defineProperty(landscape.target, 'visualViewport', { value: visual })
+    const compact = (r: ReturnType<typeof rig>) => r.root.hasAttribute('data-kb-compact')
+    expect(compact(landscape)).toBe(false)
+    landscape.resizeTo(250)
+    landscape.frames()
+    expect(landscape.root.dataset.kb).toBe('open')
+    expect(compact(landscape)).toBe(false)
+    visual.height = 190
+    landscape.resizeTo(190)
+    landscape.frames()
+    expect(compact(landscape)).toBe(true)
+    landscape.resizeTo(390)
+    landscape.frames()
+    expect(compact(landscape)).toBe(false)
+    landscape.off()
+
+    const portrait = rig(390, 320)
+    portrait.resizeTo(190)
+    portrait.frames()
+    expect(portrait.root.dataset.kb).toBe('open')
+    expect(compact(portrait)).toBe(false)
+    portrait.off()
+
+    const desktop = rig(390, 844, false)
+    desktop.resizeTo(190)
+    desktop.frames()
+    expect(compact(desktop)).toBe(false)
+    desktop.off()
+  })
+
   it('a mouse window shrunk by a keyboard-sized amount is not a keyboard', () => {
     const r = rig(852, 393, false)
     r.resizeTo(500)

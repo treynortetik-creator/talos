@@ -153,7 +153,8 @@ test.describe('on-screen keyboard', () => {
       Array.from({ length: 30 }, (_, i) => long(i)),
     )
     const timeline = page.getByTestId('timeline')
-    await page.getByLabel('Message', { exact: true }).focus()
+    const field = page.getByLabel('Message', { exact: true })
+    await field.focus()
     await keyboard(page, 200)
     await expect(page.locator('html')).toHaveAttribute('data-kb', 'open')
     await frames(page)
@@ -161,6 +162,26 @@ test.describe('on-screen keyboard', () => {
     await expect(page.getByTestId('thread-tabs')).toHaveCount(0)
     // 190 px is all there is. With a 66 px header up the thread gets almost none of it.
     expect((await timeline.boundingBox())?.height ?? 0, 'timeline height').toBeGreaterThan(90)
+
+    const attach = page.getByRole('button', { name: 'Attach', exact: true })
+    const send = page.getByRole('button', { name: 'Send', exact: true })
+    const [box, plus, arrow] = await Promise.all([field.boundingBox(), attach.boundingBox(), send.boundingBox()])
+    if (!box || !plus || !arrow) throw new Error('Composer controls are missing')
+    expect(plus.y).toBe(arrow.y)
+    expect(plus.x + plus.width).toBeLessThanOrEqual(box.x)
+    expect(box.x + box.width).toBeLessThanOrEqual(arrow.x)
+    expect(box.y).toBeGreaterThanOrEqual(plus.y)
+    expect(box.y + box.height).toBeLessThanOrEqual(plus.y + plus.height)
+
+    await field.fill('First line\nSecond line\nThird line')
+    const draft = await field.evaluate((el) => ({
+      height: el.clientHeight,
+      twoLines: Number.parseFloat(getComputedStyle(el).lineHeight) * 2,
+      scrollHeight: el.scrollHeight,
+    }))
+    expect(draft.height).toBeGreaterThan(box.height)
+    expect(Math.abs(draft.height - draft.twoLines)).toBeLessThanOrEqual(1)
+    expect(draft.scrollHeight).toBeGreaterThan(draft.height)
   })
 })
 

@@ -294,11 +294,12 @@ describe('the fence', () => {
     const a2 = await runNow('job-a')
     expect(b2.note.content).toContain('BETA-RESULT')
     expect(b2.note.content).toContain('BETA-NOTES')
-    expect(b2.note.content).not.toContain('ALPHA')
+    // Look for the markers with their hyphen: a run id is random base32 and can spell BETA by chance (r_01M9MXCC3NTBETA0…).
+    expect(b2.note.content).not.toContain('ALPHA-')
     expect(a2.note.content).toContain('ALPHA-NOTES')
-    expect(a2.note.content).not.toContain('BETA')
-    expect(JSON.stringify(readMem('job-a'))).not.toContain('BETA')
-    expect(JSON.stringify(readMem('job-b'))).not.toContain('ALPHA')
+    expect(a2.note.content).not.toContain('BETA-')
+    expect(JSON.stringify(readMem('job-a'))).not.toContain('BETA-')
+    expect(JSON.stringify(readMem('job-b'))).not.toContain('ALPHA-')
   })
 
   test('memory on for one job gives nothing to a job that has it off', async () => {
@@ -306,7 +307,7 @@ describe('the fence', () => {
     await setMemory('job-a', true)
     await runNow('job-a', { summary: 'ALPHA-RESULT', notepad: 'ALPHA-NOTES' })
     const { note, done } = await runNow('job-b', { notepad: 'BETA-NOTES' })
-    expect(note.content).not.toContain('ALPHA')
+    expect(note.content).not.toContain('ALPHA-')
     expect(note.content).not.toContain('--- memory')
     expect(done).toContain('memory is off')
     expect(existsSync(memFile('job-b'))).toBe(false)

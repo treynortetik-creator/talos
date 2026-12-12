@@ -1,5 +1,9 @@
 # Changelog
 
+## The Mac app says version 0.1.26
+
+- This release is 0.1.26. A resumed conversation that still shows an old "Login expired" line above a normal input box is no longer taken for a sign-in screen, so Talos stops saying Claude is signed out, and a waiting update goes ahead (#1453). The line counts as old only when newer messages follow it; a sign-in error as the last message, a "Not logged in" line under the input box, or the sign-in screen itself still asks you to sign in. Updating a Mac that runs the agent from a Talos code folder now also fetches the release's own tag, so the log names the release (for example mac-v0.1.26) instead of the previous one plus a commit count. A Mac on 0.1.25 with a stale "Login expired" line keeps the false sign-in flag until it updates to 0.1.26; if updating is blocked by it, install 0.1.26 by hand. Everything in 0.1.25 is here too.
+
 ## The Mac app says version 0.1.25
 
 - This release is 0.1.25. Updating a Mac whose agent runs in the background (the SDK runtime) now restarts everything onto the new version: the bridge, the background helper and your Main agent. Before, the update said "Talos updated" while all three kept running the old code until the Mac restarted (#1449). Talos now checks that each one started after the update and runs the new code, and if the background helper cannot be restarted it tells you and goes back to the previous version instead of saying "updated". Restart your agent in the Mac menu now works on the SDK runtime too, whatever terminal setting you have, while your agent is running or stuck starting: it asks first if your agent is in the middle of work, restarts the background helper (so background thread sessions restart too) and says so if Main does not come back (#1419). Known limit: if the update is undone after the restart, the app that comes back is the previous version, which cannot restart the helper again on this first hop, so restart your Mac then. A Mac already on 0.1.24 with the SDK runtime is still running old code: this update restarts it for you, so choose Update now; if you cannot update, restart your Mac, or choose Restart your agent in the menu after installing 0.1.25 by hand. Everything in 0.1.24 is here too.
@@ -33,7 +37,7 @@
 - PDF attachments show a preview in chat. Tap it to page through and zoom, open the Talos PDF viewer in a browser tab, or download the file separately.
 ## A roomier chat composer
 
-- Write and send from one card on phones and computers. Use **+** to attach files or report a problem, and **Browse turns** in the chat header to jump to an earlier message.
+- Tap the empty space in the chat card to start writing. In Safari on iPhone or iPad, **+** opens the system attachment picker. Find **Report a bug** in the header menu, or in Talos’s **+** menu when it’s available. Use **Browse turns** in the chat header to jump to an earlier message.
 
 ## Two new starter skills
 

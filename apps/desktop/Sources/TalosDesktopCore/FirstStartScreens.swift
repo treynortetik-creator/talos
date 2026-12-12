@@ -90,7 +90,7 @@ public enum FirstStartScreens {
     guard rows[(box.upperBound + 1)...].filter({ !$0.trimmingCharacters(in: .whitespaces).isEmpty }).count <= 3 else { return false }
     let above = rows[box.lowerBound - 2]
     guard above.hasPrefix(String(repeating: " ", count: 20)) else { return false }
-    return above.trimmingCharacters(in: .whitespaces).hasSuffix("Not logged in \u{00B7} Run /login")
+    return above.trimmingCharacters(in: .whitespaces).lowercased().hasSuffix("Not logged in \u{00B7} Run /login".lowercased())
   }
 
   /// The key that brings the cursor to the row labelled `wanted` (Enter once it is there), or nil when that row, or the cursor, is not

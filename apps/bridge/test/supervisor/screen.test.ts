@@ -268,3 +268,14 @@ describe('a draft in the input box, by its colours', () => {
     expect(draftPresent([rule, '\u276F\u00A0\u001b[2m\u001b[31mTry\u001b[0m', rule])).toBe(true)
   })
 })
+
+describe('a stale or live login line on the real 2.1.346 panes (#1453)', () => {
+  const login = (name: string) => rows(`real-2.1.346-login/${name}`)
+  it('a renewed login with the old line above a normal box is no dialog', () => {
+    expect(liveDialog(login('renewed-stale-line-recovered.txt')).kind).toBe('none')
+    expect(liveDialog(login('renewed-line-scrolled-out.txt')).kind).toBe('none')
+  })
+  it('a `Not logged in · run /login` status line under the box is a live login, in any case', () => {
+    expect(liveDialog(rows('synthetic/login-expired-reconstructed.txt')).kind).toBe('login_expired')
+  })
+})

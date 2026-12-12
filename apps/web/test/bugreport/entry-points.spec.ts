@@ -5,7 +5,8 @@
 import { expect, type Page } from '@playwright/test'
 import { BUG_WEBHOOK_URL_RULE } from '@talos-app/protocol'
 import { test } from '../helpers/ios-readback.ts'
-import { isPhoneWidth, openPhoneMenu } from '../helpers/phone.ts'
+import { isPhoneWidth } from '../helpers/phone.ts'
+import { openBugReport } from './open.ts'
 
 test.use({ bypassCSP: true, serviceWorkers: 'block' })
 
@@ -21,8 +22,7 @@ test('from the thread menu (computer) or the menu (phone): the reporter opens wi
 }, info) => {
   await open(page)
   if (isPhoneWidth(page)) {
-    await openPhoneMenu(page)
-    await page.getByTestId('menu-report-bug').click()
+    await openBugReport(page)
   } else {
     await page.getByRole('button', { name: 'Thread menu' }).click()
     const menu = page.getByRole('menu', { name: 'Thread menu' })

@@ -36,13 +36,16 @@ import './phone.css'
 
 const SessionSheet = lazy(async () => ({ default: (await import('../session/SessionSheet.tsx')).SessionSheet }))
 
+const phoneOpener = (which: Exclude<PhonePanel, null>) =>
+  document.querySelector<HTMLElement>(`[data-phone-opener="${which}"]`)
+
 /** Focus goes back to whatever opened the panel; a swipe has no button, so the header's own button takes it. */
 function returnFocus(which: Exclude<PhonePanel, null>) {
   return (e: Event) => {
     e.preventDefault()
     // Reopened during the exit animation: the new panel already owns focus, and pulling it back would dismiss it.
     if (usePhonePanel.getState().open) return
-    document.querySelector<HTMLElement>(`[data-phone-opener="${which}"]`)?.focus()
+    phoneOpener(which)?.focus()
   }
 }
 
@@ -75,7 +78,7 @@ export function PhoneChrome() {
   // A ref-shaped getter: focus goes back to the header button, unless a panel is open again by then (see returnFocus).
   const sessionOpener = useRef({
     get current(): HTMLElement | null {
-      return usePhonePanel.getState().open ? null : document.querySelector<HTMLElement>('[data-phone-opener="session"]')
+      return usePhonePanel.getState().open ? null : phoneOpener('session')
     },
   }).current as React.RefObject<HTMLElement | null>
 
@@ -340,11 +343,13 @@ function MenuBody({ onClose, onEditThread }: { onClose: () => void; onEditThread
         <button
           type="button"
           data-testid="menu-report-bug"
+          data-no-capture=""
           className={cn(link({ isActive: false }), 'w-full text-left')}
           onClick={() => {
+            const opener = phoneOpener('menu')
             onClose()
-            // the picture is of the screen behind the menu: wait until the menu has gone before taking it
-            void whenGone('[data-testid="phone-menu"]').then(openBugReport)
+            // Take the picture after the menu closes, and return to its header button when the report closes.
+            void whenGone('[data-testid="phone-menu"]').then(() => openBugReport(opener))
           }}
         >
           <GreekIcon name="bug" />

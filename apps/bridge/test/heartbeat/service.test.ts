@@ -351,7 +351,8 @@ describe("how long a heartbeat may be off comes from the job's own times", () =>
     expect((await requestAfterOff(100)).cursor).toEqual({ n: 1 })
   })
 
-  test('130 hours off is cold: the source starts over', async () => {
+  // skip: QUARANTINED 2026-12-12, failed in the 0.1.24 main check lane (b3cf976) at load ~19 on 18 cores while a full Swift suite ran beside CI; passes alone at load 6; FOLLOWUPS Q-LOAD, fixer Lemnos
+  test.skip('130 hours off is cold: the source starts over', async () => {
     expect((await requestAfterOff(130)).cursor).toBeNull()
   })
 })

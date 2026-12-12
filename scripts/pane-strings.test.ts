@@ -48,7 +48,7 @@ const ALLOWED: Allowed[] = [
   { file: 'apps/desktop/Sources/TalosDesktopCore/BoxFrame.swift', line: '"Run /login"', why: SCREEN, row: 'detect' },
   {
     file: 'apps/desktop/Sources/TalosDesktopCore/FirstStartScreens.swift',
-    line: 'Run /login")',
+    line: 'Run /login".lowercased(',
     why: SCREEN,
     row: 'detect',
   },

@@ -51,6 +51,56 @@ for (const [name, size] of [
   })
 }
 
+test('on a phone, the field keeps a 44 px target when the draft is empty', async ({ page }) => {
+  await page.setViewportSize({ width: 393, height: 852 })
+  await page.goto('/t/general')
+  const field = page.getByLabel('Message', { exact: true })
+  await expect(field).toBeVisible()
+  const box = await field.boundingBox()
+  expect(box?.height).toBeGreaterThanOrEqual(44)
+})
+
+test('on a phone, tapping card padding or the gap between buttons focuses the draft', async ({ page }) => {
+  await page.setViewportSize({ width: 393, height: 852 })
+  await page.goto('/t/general')
+  const field = page.getByLabel('Message', { exact: true })
+  const row = page.getByTestId('composer-row')
+  const card = row.locator('..')
+  const tap = async (target: typeof row, x: number, y: number) => {
+    const position = { x, y }
+    if (await page.evaluate(() => matchMedia('(pointer: coarse)').matches)) await target.tap({ position })
+    else await target.click({ position })
+  }
+  const actions = await row.boundingBox()
+  if (!actions) throw new Error('composer not drawn')
+  await expect(field).not.toBeFocused()
+  await tap(card, 4, 4)
+  await expect(field).toBeFocused()
+  await field.blur()
+  await tap(row, actions.width / 2, actions.height / 2)
+  await expect(field).toBeFocused()
+  await field.blur()
+  await page.getByRole('button', { name: 'Send', exact: true }).click({ force: true })
+  await expect(field).not.toBeFocused()
+})
+
+test('tapping an attachment thumbnail leaves the draft unfocused on iPhone', async ({ page }, info) => {
+  test.skip(info.project.name !== 'iphone', 'touch focus on iPhone')
+  await page.goto('/t/general')
+  await page.getByTestId('pick-files').setInputFiles({
+    name: 'sample.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGP8z8DAwMDAxMDAwMDAAAANHQEDasKb6QAAAABJRU5ErkJggg==',
+      'base64',
+    ),
+  })
+  const field = page.getByRole('textbox', { name: 'Message', exact: true })
+  await expect(field).not.toBeFocused()
+  await page.getByTestId('chip-thumb').tap()
+  await expect(field).not.toBeFocused()
+})
+
 // Send is always on screen in its place (the owner, 2026-11-20: "there's no button to hit Send"). With nothing to send it is
 // drawn dimmed and does nothing; typing turns it on where it already is, so the row keeps its height on a phone and the box
 // keeps its width on a computer.

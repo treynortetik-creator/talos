@@ -454,6 +454,31 @@ html.kb-lift .composer-root {
 html[data-kb] .composer-box {
   max-height: min(6.5rem, 25dvh);
 }
+/* Above a landscape keyboard, the composer controls share one row. Notices and chips still span the card. */
+html[data-kb-compact] .composer-root {
+  padding-block: 2px;
+}
+html[data-kb-compact] .composer-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  padding-block: 2px;
+}
+html[data-kb-compact] .composer-card > :not(.composer-box, .composer-row) {
+  grid-column: 1 / -1;
+}
+html[data-kb-compact] .composer-row {
+  display: contents;
+}
+html[data-kb-compact] .composer-box {
+  order: 1;
+  min-height: 0;
+  max-height: 2lh;
+  margin-block: 0;
+}
+html[data-kb-compact] .composer-send {
+  order: 2;
+}
 /* Landscape phone with the keyboard up leaves ~190 px: the header and banners give way to the box. */
 @media (max-height: 520px) {
   html[data-kb] .kb-hide-short,

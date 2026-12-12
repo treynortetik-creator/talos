@@ -61,11 +61,15 @@ const inside = async (loc: Locator, page: Page, label: string) => {
 
 /** Safari uses its combined iOS picker, which comes from the plain files input. */
 async function pick(page: Page, project: string, which: 'photos' | 'files', onMenu?: () => Promise<unknown>) {
-  await page.getByRole('button', { name: 'Attach' }).click()
-  await expect(page.getByRole('dialog', { name: 'Composer actions' })).toBeVisible()
-  await onMenu?.()
   const chooser = page.waitForEvent('filechooser')
-  await page.getByTestId(`attach-${project === 'iphone' ? 'files' : which}`).click()
+  await page.getByRole('button', { name: 'Attach' }).click()
+  if (project === 'iphone') {
+    await expect(page.getByRole('dialog', { name: 'Composer actions' })).toHaveCount(0)
+  } else {
+    await expect(page.getByRole('dialog', { name: 'Composer actions' })).toBeVisible()
+    await onMenu?.()
+    await page.getByTestId(`attach-${which}`).click()
+  }
   return chooser
 }
 

@@ -12,7 +12,7 @@ extension Supervisor {
     let read = host.visibleRows()
     let rows = read ?? []
     let unread = read == nil
-    let screen = DialogMatcher.classify(rows)
+    let screen = DialogMatcher.liveClassify(rows)  // a resumed transcript's old "Login expired" line is no dialog (#1453)
     if case .devChannels(let d) = screen { l.devDialogSeen = d }
     if !unread { mainSignInWatch(rows, now: options.awake()) }
     if !unread { mainFirstStart(rows, launch: &l) }
