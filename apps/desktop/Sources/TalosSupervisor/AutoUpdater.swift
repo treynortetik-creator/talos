@@ -185,7 +185,7 @@ public final class AutoUpdater: @unchecked Sendable {
   private var timer: DispatchSourceTimer?
   private var saidOff = false
   /// Install this update with the setting off (#1323, `installOnce`): this release only; it ends when the updater is idle again.
-  var once = false
+  var once = false; var dirtyDetail: String?  // dirtyDetail: the first files the last --preflight named on a .dirty refusal
   private var saidNoKey = false
   /// When the swap of this process's own pending update was asked to stop (over `applyCap`).
   var stopAskedAt: Double?
@@ -761,7 +761,7 @@ public final class AutoUpdater: @unchecked Sendable {
   private func refuse(_ m: ReleaseManifest, _ why: AutoUpdate.Failure) {
     audit("refused", ["version": m.version, "why": why.rawValue])
     noteFailed(m.version)
-    let line = AutoUpdate.failedLine(m.version, why: why, old: options.appVersion ?? "this version")
+    let line = AutoUpdate.failedLine(m.version, why: why, old: options.appVersion ?? "this version", detail: dirtyDetail)
     fail(line)
     sayOnce(m.version + "|" + why.rawValue, line)
   }
@@ -889,7 +889,7 @@ public final class AutoUpdater: @unchecked Sendable {
   private func refuseApply(_ m: ReleaseManifest, _ why: AutoUpdate.Failure) {
     audit("apply_refused", ["version": m.version, "why": why.rawValue])
     noteFailed(m.version)
-    let line = AutoUpdate.failedLine(m.version, why: why, old: options.appVersion ?? "this version")
+    let line = AutoUpdate.failedLine(m.version, why: why, old: options.appVersion ?? "this version", detail: dirtyDetail)
     fail(line)
     sayOnce(m.version + "|" + why.rawValue, line)
   }

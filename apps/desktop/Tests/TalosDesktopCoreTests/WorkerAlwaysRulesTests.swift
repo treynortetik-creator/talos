@@ -216,7 +216,10 @@ struct MainAlwaysRulesTests {
     let d = try home([("Bash", "git push:*", "main")], granted: [("Bash", "git status", "main")])
     defer { try? FileManager.default.removeItem(atPath: d) }
     let r = GuardsSettings.applyingToMain(to: ["--x"], talosHome: d)
-    #expect(r.args == ["--settings", #"{"deniedMcpServers":[{"serverName":"computer-use"}]}"#, "--x"], "\(r.args)")
+    #expect(r.args.count == 3 && r.args[0] == "--settings" && r.args[2] == "--x", "\(r.args)")
+    // the deny and the quiet-notice keys (issue 1439), and no allow rule
+    let inline = r.args.count == 3 ? SettingsJSON.object(Data(r.args[1].utf8)) : nil
+    #expect(inline?["permissions"] == nil && inline?["deniedMcpServers"] != nil, "\(r.args)")
     let own = GuardsSettings.applyingToMain(to: ["--settings", "/home/alex/mine.json"], talosHome: d)
     #expect(allowedFlags(own.args) == nil, "\(own.args)")
   }

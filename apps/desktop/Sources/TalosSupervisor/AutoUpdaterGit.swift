@@ -68,8 +68,12 @@ extension AutoUpdater {
     try? FileManager.default.removeItem(atPath: preflightPath)
     let out = runApply(["--preflight", "--checkout", co, "--result", preflightPath], deps: false, timeout: options.gitTimeout)
     let res = readResult(preflightPath)
-    if out.ok, res?.ok == true { return nil }
-    audit("preflight_refused", ["exit": "\(out.status)", "why": res?.why ?? "none"])
+    if out.ok, res?.ok == true {
+      dirtyDetail = nil
+      return nil
+    }
+    dirtyDetail = res?.why == AutoUpdate.Failure.dirty.rawValue ? AutoUpdate.dirtyDetail(fromScriptError: out.err) : nil
+    audit("preflight_refused", ["exit": "\(out.status)", "why": res?.why ?? "none"].merging(dirtyDetail.map { ["files": $0] } ?? [:]) { a, _ in a })
     return res?.why.flatMap(AutoUpdate.Failure.init(rawValue:)) ?? .checkout
   }
 

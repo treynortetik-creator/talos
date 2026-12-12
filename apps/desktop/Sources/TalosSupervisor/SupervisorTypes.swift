@@ -390,6 +390,8 @@ extension Supervisor {
     var paneGone: Double?
     var panePressedFor: String?
     var paneAnswered: String?
+    /// The screen (`PaneSelect.Screen.bound`) a one-time notice was last answered on (`QuietNotice`): never answered twice, then a card.
+    var quietPressedFor: String?
     var paneUnsent: String?
     var paneUnsentUntil: Double = 0
     var paneControlsSeen: [String] = []

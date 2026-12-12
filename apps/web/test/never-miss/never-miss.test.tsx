@@ -339,6 +339,29 @@ describe('O2: a card that can live a day says which day it expires', () => {
       vi.useRealTimers()
     }
   })
+  it('a channel card made at 00:33 that runs a week shows its date, in a zone the clock can read or not (0.1.24)', () => {
+    const made = Date.parse('2026-12-12T00:33:00.954Z')
+    const iso = '2026-12-19T00:33:00.954Z'
+    expect(formatExpiry(iso, 'UTC', made)).toBe('2026-12-19 00:33')
+    // an agent config whose zone is empty or unknown (the tester's VM): the clock fell back to UTC, and the day must too
+    expect(formatExpiry(iso, '', made)).toBe('2026-12-19 00:33')
+    expect(formatExpiry(iso, 'Not/AZone', made)).toBe('2026-12-19 00:33')
+    expect(formatExpiry('2026-12-14T00:33:00.954Z', '', made)).toBe('Mon 00:33')
+    expect(formatExpiry('2026-12-13T00:33:00.954Z', '', made)).toBe('tomorrow 00:33')
+  })
+  it('the card shows it: a channel card with a week to live and an unreadable zone shows the date, not "00:33"', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(Date.parse('2026-12-12T00:34:00Z'))
+      const card = makeCard({ origin: 'background', expires_at: '2026-12-19T00:33:00.954Z' })
+      const s = setup({ cards: [card] })
+      s.store.setState((st) => ({ ...st, config: { ...st.config, timezone: '' } as never }))
+      renderWith(<LiveCard id={card.id} />, s)
+      expect(screen.getByTestId('card-expiry').textContent).toBe('Expires 2026-12-19 00:33 if untouched')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
   it('an unreadable instant is empty, and a bad zone falls back instead of throwing', () => {
     expect(formatExpiry('nope', 'UTC', now)).toBe('')
     expect(() => formatExpiry('2026-11-01T21:00:00Z', 'Not/AZone', now)).not.toThrow()

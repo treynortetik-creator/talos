@@ -18,7 +18,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { denyingComputerUse, mainLaunchArgs } from '../src/guards/main-launch.ts'
+import { denyingComputerUse, mainLaunchArgs, quietingNotices } from '../src/guards/main-launch.ts'
 import {
   OS_SANDBOX_DENY_READ,
   OS_SANDBOX_DENY_WRITE,
@@ -124,7 +124,10 @@ describe('with the lock off nothing changes', () => {
   test('Main: the same arguments as before, and no MCP file, launcher or working folder', () => {
     const w = world({ lock: false, user: { mcpServers: { a: npx() } } })
     const r = main(w)
-    expect(r).toEqual({ args: ['--settings', JSON.stringify(denyingComputerUse({})), '--x'], warnings: [] })
+    expect(r).toEqual({
+      args: ['--settings', JSON.stringify(quietingNotices(denyingComputerUse({}))), '--x'],
+      warnings: [],
+    })
     expect(existsSync(join(w.talosHome, 'guards'))).toBe(false)
     expect(existsSync(join(w.talosHome, 'sandbox'))).toBe(false)
   })

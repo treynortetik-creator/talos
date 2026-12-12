@@ -122,7 +122,7 @@ public enum PaneTabs {
     while let l = t.last, l.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { t.removeLast() }
     guard let last = t.last.map(DialogMatcher.clean) else { return nil }
     if DialogMatcher.liveDialog(t) != .none || DialogMatcher.takesNoKeys(t) { return nil }
-    if footers.contains(last) { return readQuestion(t, freeTextAt: freeTextAt).map(Page.question) }
+    if DialogMatcher.footer(last, in: footers) { return readQuestion(t, freeTextAt: freeTextAt).map(Page.question) }
     return readReview(t).map(Page.review)
   }
 

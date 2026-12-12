@@ -1,6 +1,7 @@
 // Setup and recovery CLI (audit D47, D54-D56, D59, D62): status --json, doctor/status proving the relay accepts this
 // Mac, enroll's live-bridge check, QR and 401 hint, start, logs, and the redacted report. Real CLI against the real
 // bridge on FakeRelay; FakeRelay refuses an unknown bridge key with a 401 exactly as the real relay does.
+
 import { afterEach, describe, expect, test } from 'bun:test'
 import {
   appendFileSync,
@@ -26,6 +27,7 @@ import { redact } from '../src/redact.ts'
 import { STATUS_KEYS } from '../src/status-file.ts'
 import { startCliHubStub } from './cli-hub-stub.ts'
 import { type Harness, startHarness, tempHome, waitFor, writeKit } from './helpers.ts'
+import { quietInline } from './quiet-inline.ts'
 
 let h: Harness | undefined
 afterEach(async () => {
@@ -231,7 +233,7 @@ describe('D54 talos-app start', () => {
     expect(calls[0]?.cmd).toEqual([
       '/opt/bin/claude',
       '--settings',
-      '{"deniedMcpServers":[{"serverName":"computer-use"}]}',
+      quietInline(),
       '--model',
       'opus',
       '--continue',
@@ -272,7 +274,7 @@ describe('D54 talos-app start', () => {
     expect(own.err).not.toContain("Claude Code's own computer use is NOT turned off")
     rmSync(settings)
     const none = (await run([])).cmd
-    expect(none.slice(1, 3)).toEqual(['--settings', '{"deniedMcpServers":[{"serverName":"computer-use"}]}'])
+    expect(none.slice(1, 3)).toEqual(['--settings', quietInline()])
   })
 
   test('with the extra lock on, a link made after the first check and before the spawn refuses the start; nothing is spawned', async () => {
@@ -328,9 +330,7 @@ describe('D54 talos-app start', () => {
     expect(seen[0]).toBe('1')
     expect(seen[1]).toBe('legacy')
     expect(statSync(seen[2] as string).ino).toBe(statSync(dir).ino) // macOS /var is a symlink: compare the folders
-    expect(seen[3]).toBe(
-      '--settings {"deniedMcpServers":[{"serverName":"computer-use"}]} --x --dangerously-load-development-channels server:talos-app',
-    )
+    expect(seen[3]).toBe(`--settings ${quietInline()} --x --dangerously-load-development-channels server:talos-app`)
   })
 
   test('no .mcp.json entry: says to run repair-agent-folder and starts nothing', async () => {

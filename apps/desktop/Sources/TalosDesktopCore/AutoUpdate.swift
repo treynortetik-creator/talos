@@ -159,8 +159,24 @@ public enum AutoUpdate {
     return parts.dropLast().contains { $0 == "AppTranslocation" }
   }
 
-  public static func failedLine(_ version: String, why: Failure, old: String) -> String {
-    "Talos couldn't update to \(oneLine(version)): \(why.words). It's still on \(oneLine(old))."
+  /// `detail` (the first files the clean check named, see `dirtyDetail`) is added only to a `.dirty` refusal.
+  public static func failedLine(_ version: String, why: Failure, old: String, detail: String? = nil) -> String {
+    let extra = (why == .dirty ? detail.map(oneLine).flatMap { $0.isEmpty ? nil : " (\($0))" } : nil) ?? ""
+    return "Talos couldn't update to \(oneLine(version)): \(why.words)\(extra). It's still on \(oneLine(old))."
+  }
+
+  /// The few file names the apply script's clean check printed on stderr ("...has changes of its own[ (or hides some)]: a, b and 2
+  /// more; nothing was changed"), cut to 120 characters; nil when the text has no such list.
+  public static func dirtyDetail(fromScriptError err: String) -> String? {
+    guard let r = err.range(of: "has changes of its own") else { return nil }
+    var rest = Substring(err[r.upperBound...])
+    if let nl = rest.firstIndex(of: "\n") { rest = rest[..<nl] }
+    if rest.hasPrefix(" (or hides some)") { rest = rest.dropFirst(" (or hides some)".count) }
+    guard rest.hasPrefix(": ") else { return nil }
+    rest = rest.dropFirst(2)
+    if let e = rest.range(of: "; nothing was changed") { rest = rest[..<e.lowerBound] }
+    let t = oneLine(String(rest))
+    return t.isEmpty ? nil : String(t.prefix(120))
   }
 
   /// Why an update did not happen, in the owner's words. The raw value is what the audit log, the apply script's result file and the

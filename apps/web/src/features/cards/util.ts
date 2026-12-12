@@ -28,24 +28,31 @@ export function formatClock(iso: string, timeZone = 'UTC'): string {
 export function formatExpiry(iso: string, timeZone: string, nowMs: number): string {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return ''
-  const clock = formatClock(iso, timeZone)
-  const day = (t: number): string | null => {
-    try {
-      return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(t)
-    } catch {
-      return null
-    }
-  }
+  // an empty or unknown zone (formatClock reads it as UTC) is UTC for the day and the weekday too: a clock alone would hide a week
+  const zone = usableZone(timeZone)
+  const clock = formatClock(iso, zone)
+  const day = (t: number) =>
+    new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(t)
   const a = day(d.getTime())
   const b = day(nowMs)
-  if (a === null || b === null || a === b) return clock
+  if (a === b) return clock
   const days = Math.round((Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / 86_400_000)
   if (days === 1) return `tomorrow ${clock}`
   if (days > 1 && days < 7) {
-    const wd = new Intl.DateTimeFormat('en-GB', { timeZone, weekday: 'short' }).format(d)
+    const wd = new Intl.DateTimeFormat('en-GB', { timeZone: zone, weekday: 'short' }).format(d)
     return `${wd} ${clock}`
   }
   return `${a} ${clock}`
+}
+
+/** `timeZone` when Intl knows it, else UTC. */
+function usableZone(timeZone: string): string {
+  try {
+    new Intl.DateTimeFormat('en-GB', { timeZone })
+    return timeZone
+  } catch {
+    return 'UTC'
+  }
 }
 
 /** "now", "4 min", "3 h", "2 d". */

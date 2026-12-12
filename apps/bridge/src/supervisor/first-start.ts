@@ -126,7 +126,10 @@ export function firstStartScreen(rows: string[]): FirstStartScreen {
     if (onOption && options.every((o, i) => o === FIRST_START.themeOptions[i])) return { kind: 'theme', rows: cleaned }
     return { kind: 'unknown' }
   }
-  if (one && cleaned.some((r) => r.startsWith('Enter to confirm') || r.includes('Esc to cancel')))
+  if (
+    one &&
+    cleaned.some((r) => r.toLowerCase().startsWith('enter to confirm') || r.toLowerCase().includes('esc to cancel'))
+  )
     return { kind: 'unknown' }
   return { kind: 'none' }
 }

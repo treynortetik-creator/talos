@@ -96,8 +96,8 @@ public enum PaneSelect {
     if let menu = UsageLimitScreen.readMenu(tail) { return readUsageLimit(menu) }
     // the known dialogs are never these
     if DialogMatcher.liveDialog(tail) != .none { return nil }
-    if toolFooters.contains(footer) { return readTool(tail) }
-    if questionFooters.contains(footer), let question = readQuestion(tail, freeTextAt: freeTextAt) { return question }
+    if DialogMatcher.footer(footer, in: toolFooters) { return readTool(tail) }
+    if DialogMatcher.footer(footer, in: questionFooters), let question = readQuestion(tail, freeTextAt: freeTextAt) { return question }
     // the fallback: a numbered menu with no reader of its own, read whole (`PaneGeneric.swift`)
     // (a one-time notice whose title ends in an ellipsis is read by `QuietNotice`, which answers it the no-change way)
     return freeTextAt == nil ? (readGeneric(tail) ?? QuietNotice.read(tail)) : nil
@@ -121,7 +121,7 @@ public enum PaneSelect {
   public static func isMultiQuestion(_ all: [String]) -> Bool {
     var tail = all
     while let l = tail.last, l.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { tail.removeLast() }
-    guard let f = tail.last.map(DialogMatcher.clean), questionFooters.contains(f) || PaneTabs.footers.contains(f) else { return false }
+    guard let f = tail.last.map(DialogMatcher.clean), DialogMatcher.footer(f, in: questionFooters) || DialogMatcher.footer(f, in: PaneTabs.footers) else { return false }
     return tail.suffix(30).contains { r in
       let t = DialogMatcher.clean(r)
       return (t.hasPrefix("\u{2190}") && t.contains("\u{2610}")) || (t.contains("\u{2610}") && t.contains("Submit"))

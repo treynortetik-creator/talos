@@ -83,6 +83,9 @@ extension Supervisor {
       l.paneUnsent = nil
     }
     guard now - l.paneSince >= timings.promptSettle else { return }
+    // one of Claude Code's one-time notices (`QuietNotice`): the row that changes nothing, once per screen; when that did not take (or the screen
+    // stays) it is offered as a card like any other menu
+    if let row = QuietNotice.safeRow(s), l.quietPressedFor != s.bound, pressQuietNotice(s, row, launch: &l) { return }
     let seen = options.wallClock() / 1000
     if let o = l.paneOffer, !l.paneDisturbed, l.paneBound == s.bound, let expires = ISOTime.parse(o.expires_at), seen < expires { return }
     // a menu nobody names may be one the owner just opened at the keys (a picker): before every new card, none while a client may be typing
@@ -98,6 +101,23 @@ extension Supervisor {
     l.paneBound = s.bound
     l.panePressedFor = nil
     audit("main_pane_offered", ["session": l.sessionId, "kind": o.kind.rawValue])
+  }
+
+  /// Presses the no-change row of a one-time notice on Main's pane through the checked path a tap takes (a fresh read of this exact screen, never
+  /// while a client may be typing), once per screen. True when the key went (or may have: no second key); false leaves the screen to be offered.
+  private func pressQuietNotice(_ s: PaneSelect.Screen, _ row: Int, launch l: inout Launch) -> Bool {
+    guard genericCardCanGuardMain(), !clientsMayBeTyping() else { return false }
+    l.quietPressedFor = s.bound
+    let label = s.rows[row].label
+    let seen = options.wallClock() / 1000
+    let offer = DialogOffer(
+      id: DialogOffer.newId(), kind: .genericSelect, subject: s.displaySubject, options: PaneSelect.offered(s), cursor: nil, free_text: nil,
+      seen_at: ISOTime.string(seen), expires_at: ISOTime.string(seen + Self.paneLifetime))
+    l.paneBound = s.bound
+    let r = pressPane(offer, row, text: nil, launch: &l)
+    audit("main_notice_answered", ["session": l.sessionId, "answer": label, "result": "\(r)"])
+    if case .delivered = r { return true }
+    return false
   }
 
   /// The popup item for Main's tool permission or question, while it is offered and not past its time.

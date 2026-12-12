@@ -267,7 +267,9 @@ public struct NeedsYouPopupContent: Equatable, Sendable {
   public static func failureText(_ why: PopupNothing, threadName: String) -> String {
     let name = threadLabel(threadName)
     switch why {
-    case .screenChanged, .notOffered: return "Nothing pressed: \(name)'s \(screenChangedWords)"
+    case .screenChanged: return "Nothing pressed: \(name)'s \(screenChangedWords)"
+    // not a screen that changed: the question this button belongs to is not on offer now (gone, a newer one, run out of time), and a click on it can press nothing
+    case .notOffered: return "Nothing pressed: \(name)'s question is not on offer any more. A new popup comes if it still needs you."
     case .alreadyAnswered(let by): return "Already answered on \(by.map(DialogVisibleText.show) ?? "another device")"
     case .noWindow: return "Nothing opened: Talos could not open the sign-in window. Choose Sign in to Claude again in the Talos menu."
     case .typing: return "You were typing in \(name)'s session, so Talos left it alone."

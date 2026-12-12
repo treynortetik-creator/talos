@@ -1,5 +1,6 @@
 // A thread session's launch (the Mac's WorkerSpec, WorkerFence, PrivilegeCeiling, SubThreadFolder, GuardsSettings), built from
 // temp folders. Nothing is launched.
+
 import { afterEach, describe, expect, it } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import {
@@ -43,6 +44,7 @@ import {
   workerFilesDenyRules,
   workerFolderProblem,
 } from '../../src/supervisor/worker-policy.ts'
+import { QUIET_NOTICE_SETTINGS } from '../../src/supervisor/worker-quiet-settings.ts'
 import {
   argvLooksLikeMain,
   buildWorkerSpec,
@@ -538,7 +540,13 @@ describe('Main and the guards', () => {
     const talos = tmp()
     const plain = mainArgsWithGuards(['--x'], talos)
     expect(plain.warning).toBeNull()
-    expect(plain.args).toEqual(['--settings', '{"deniedMcpServers":[{"serverName":"computer-use"}]}', '--x'])
+    // the deny rides inline with the quiet-notice keys (issue 1439; a key the owner's own settings set is left out), and nothing else
+    expect(plain.args.length).toBe(3)
+    expect(plain.args[0]).toBe('--settings')
+    expect(plain.args[2]).toBe('--x')
+    const inline = JSON.parse(plain.args[1] as string) as Record<string, unknown>
+    expect(inline.deniedMcpServers).toEqual([{ serverName: 'computer-use' }])
+    expect(Object.keys(inline).filter((k) => k !== 'deniedMcpServers' && !(k in QUIET_NOTICE_SETTINGS))).toEqual([])
     mkdirSync(join(talos, 'guards'))
     writeFileSync(join(talos, 'guards', 'settings.json'), '{}')
     expect(mainArgsWithGuards(['--x'], talos).args).toEqual([

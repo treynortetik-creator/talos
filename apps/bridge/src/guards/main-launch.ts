@@ -14,6 +14,7 @@ import { NYX_DENY, NYX_MAIN_FILE, NYX_SERVER, nyxEntry } from '../nyx-agents/ent
 import { isApproved } from '../nyx-agents/files.ts'
 import { claudeJsonHome } from '../supervisor/worker-mcp.ts'
 import { settingsFileRules } from '../supervisor/worker-policy.ts'
+import { QUIET_NOTICE_SETTINGS } from '../supervisor/worker-quiet-settings.ts'
 import {
   type OsSandboxPieces,
   osSandboxRecheck,
@@ -89,6 +90,26 @@ export function denyingComputerUse(settings: Json): Json {
   for (const n of MCP_ALWAYS_DENIED)
     if (!denied.some((d) => (d as { serverName?: unknown } | null)?.serverName === n)) denied.push({ serverName: n })
   return { ...settings, deniedMcpServers: denied }
+}
+
+/**
+ * `settings` with Claude Code's harmless one-time notices turned off (issue 1439, as for a thread session: QUIET_NOTICE_SETTINGS), each key only
+ * when the settings do not already say something for it, so a value in the guards file stays. Main's own `--settings` (the owner's) is never
+ * touched. The fullscreen-renderer offer that stopped Main is `tui`; the one that still shows is answered "Not now" by the Mac (QuietNotice).
+ */
+export function quietingNotices(settings: Json, ownerSet: ReadonlySet<string> = new Set()): Json {
+  const out: Json = { ...settings }
+  for (const [k, v] of Object.entries(QUIET_NOTICE_SETTINGS)) if (!(k in out) && !ownerSet.has(k)) out[k] = v
+  return out
+}
+
+/**
+ * The quiet keys the owner's own user settings (`<Claude Code's config folder>/settings.json`) already set. `--settings` outranks that file, so
+ * a key written here would silently replace the owner's choice on Main, his interactive session. Read only; a missing or unreadable file sets none.
+ */
+export function ownerQuietKeys(read: (path: string) => string | null, claudeDir: string): Set<string> {
+  const o = object(read(join(claudeDir, 'settings.json')))
+  return new Set(o ? Object.keys(QUIET_NOTICE_SETTINGS).filter((k) => k in o) : [])
 }
 
 /** `settings` with the stored Always allow rules of Main added to `permissions.allow` (a union); the settings as they were when there are none. */
@@ -186,6 +207,10 @@ export function mainLaunchArgs(args: string[], talosHome: string, given: LaunchI
       }
     })
   const write = io.write ?? ((p: string, d: string) => writeFileAtomic(p, d, 0o600))
+  const owned = ownerQuietKeys(
+    read,
+    io.claudeDir ?? (io.env ?? process.env).CLAUDE_CONFIG_DIR ?? join(io.userHome ?? homedir(), '.claude'),
+  )
   const file = guardsFile(talosHome)
   const launch = mainLaunchPath(talosHome)
   const guards = read(file)
@@ -343,7 +368,7 @@ export function mainLaunchArgs(args: string[], talosHome: string, given: LaunchI
     return {
       args: [
         '--settings',
-        JSON.stringify(sandboxed(allowingStored(denyingComputerUse({}), always))),
+        JSON.stringify(sandboxed(allowingStored(quietingNotices(denyingComputerUse({}), owned), always))),
         ...(mcp?.flags ?? []),
         ...nyxFlags,
         ...(mcp?.args ?? args),
@@ -365,7 +390,10 @@ export function mainLaunchArgs(args: string[], talosHome: string, given: LaunchI
   const deny = [...had, ...[...supervisorDenyRules(talosHome), ...lockDeny, ...nyxDeny].filter((r) => !had.includes(r))]
   const current = { ...g, permissions: { ...perms, deny } }
   try {
-    write(launch, JSON.stringify(sorted(sandboxed(allowingStored(denyingComputerUse(current), always)))))
+    write(
+      launch,
+      JSON.stringify(sorted(sandboxed(allowingStored(quietingNotices(denyingComputerUse(current), owned), always)))),
+    )
   } catch (e) {
     const why = `${launch} could not be written (${(e as Error).message}): ${MAIN_LAUNCH_NOT_DENIED}`
     if (pieces) return { args, warnings: [], refusal: `${why}; and ${SANDBOX_NOT_ON}, so Main is not started` }

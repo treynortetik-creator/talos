@@ -162,8 +162,9 @@ function readSelect(
   // the footer and nothing after it
   const after = block.slice(last + 1).filter((r) => !isBlank(r))
   if (after.length !== 1) return null
-  const f = trimWS(after[0] as string)
-  if (!f.startsWith('Enter to confirm') || !f.includes('Esc to cancel')) return null
+  // Claude Code 2.1.346 draws this footer in lower case (`enter to confirm · esc to cancel`), as the Mac's matcher reads it
+  const f = trimWS(after[0] as string).toLowerCase()
+  if (!f.startsWith('enter to confirm') || !f.includes('esc to cancel')) return null
   const header = block.slice(0, first)
   let subject: string | null
   if (kind === 'bypass') {

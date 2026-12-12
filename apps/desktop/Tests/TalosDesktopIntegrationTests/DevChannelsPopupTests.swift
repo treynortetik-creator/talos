@@ -77,6 +77,23 @@ struct DevChannelsPopupTests {
     #expect(keys.presses == ["ENTER", "ENTER"], "\(keys.keys)")
   }
 
+  /// Claude Code 2.1.346 draws a Select's footer in lower case. The popup's click on Accept must still press the warning's first row, once, and
+  /// seal the launch: a footer matched by its case left the click pressing nothing ("Main's screen changed") while Main waited for an Enter by hand.
+  @Test func aClickOnAcceptPressesTheWarningWhoseFooterIsInLowerCase() throws {
+    let keys = KeyLog()
+    defer { keys.remove() }
+    var env = keyed(keys)
+    env["FAKE_FOOTER"] = "lower"
+    let r = try Rig(.direct, scenario: "dev-dialog-keys.sh", env: env, launchConfirmed: false)
+    defer { r.teardown() }
+    r.start()
+    let item = try #require(r.waitForPopup(), "no popup item: audit \(r.audit)")
+    let res = r.popupClick(item, choice: 0)
+    #expect(res == .pressed(choice: 0, label: "I am using this for local development"), "\(String(describing: res)) audit \(r.audit)")
+    #expect(keys.presses == ["ENTER"], "\(keys.keys)")
+    #expect(r.sealed, "the click sealed the launch")
+  }
+
   /// Nothing seals from a call that is not the popup's click on Accept: another dialog id, a label that is not the row, the login "open"
   /// action. (A press of the button without a mouse event is stopped in the view: NeedsYouPopupGuiTests.)
   @Test func aCallThatIsNotAClickOnTheOfferedAcceptSealsNothing() throws {

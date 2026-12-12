@@ -280,7 +280,11 @@ clean() {
   # -z: no quoting (a quoted "caf\303\251/.gitignore" would not end in the name); a newline in a name only splits it, and the last piece
   # still ends in .gitignore. Matched without case.
   out="$(g ls-files -z --others --ignored --exclude-per-directory=.gitignore 2>/dev/null | "$TR" '\0' '\n'; p=("${PIPESTATUS[@]}"); [ "${p[0]}" = 0 ] && [ "${p[1]}" = 0 ])" || return 1
-  bad="$bad"$'\n'"$(printf '%s\n' "$out" | "$AWK" '{ l = tolower($0) } l ~ /(^|\/)\.gitignore$/ && l !~ /(^|\/)node_modules\//')" || return 1
+  # Claude Code writes types/.gitignore (a lone *) inside the plugin after a CLI start: not planted, when the tracked .gitignore ignores that folder.
+  local tyd=plugins/talos-app-mod/.claude-plugin/types/ tyskip=""
+  # The repo's root .gitignore names the folder, or the plugin's own tracked one does (it has since the plugin began).
+  { "$GREP" -qxF "$tyd" "$CHECKOUT/.gitignore" || "$GREP" -qxF .claude-plugin/types/ "$CHECKOUT/plugins/talos-app-mod/.gitignore"; } 2>/dev/null && tyskip="$tyd.gitignore"
+  bad="$bad"$'\n'"$(printf '%s\n' "$out" | "$AWK" -v skip="$tyskip" '{ l = tolower($0) } l ~ /(^|\/)\.gitignore$/ && l !~ /(^|\/)node_modules\// && $0 != skip')" || return 1
   out="$(g ls-files -v 2>/dev/null)" || return 1
   bad="$bad"$'\n'"$(printf '%s\n' "$out" | "$AWK" '/^[a-zS] / { print substr($0, 3) }')" || return 1
   CLEAN_WHAT="$(printf '%s\n' "$bad" | "$AWK" 'length { n++; gsub(/[^ -~]/, "?"); if (n <= 3) w = w (n > 1 ? ", " : "") $0 } END { if (n > 3) w = w " and " n - 3 " more"; print w }')" || return 1

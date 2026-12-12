@@ -145,6 +145,8 @@
     "real-2.1.325-status/todo-busy-120.txt": ["box-empty"],
     "real-2.1.325-status/todo-busy-30.txt": ["box-empty"],
     "real-2.1.325-status/todo-busy-60.txt": ["box-empty"],
+    "real-2.1.346-main/main-devchannel-pane.txt": ["dev_channels"],
+    "real-2.1.346-main/main-fullscreen-notice-pane.txt": [],
     "real-dev-channels/dev-channels-capture.txt": ["dev_channels"],
     "real-first-start-2.1.322/api-key.txt": [],
     "real-first-start-2.1.322/login-method.txt": [],

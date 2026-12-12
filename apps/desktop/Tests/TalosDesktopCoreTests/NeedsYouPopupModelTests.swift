@@ -233,7 +233,9 @@ struct NeedsYouPopupWordsTests {
 
   @Test func theFailureWords() {
     #expect(NeedsYouPopupContent.failureText(.screenChanged, threadName: "Garden") == "Nothing pressed: Garden's screen changed, so Talos left it alone. A new popup comes if it still needs you.")
-    #expect(NeedsYouPopupContent.failureText(.notOffered, threadName: "Garden") == "Nothing pressed: Garden's screen changed, so Talos left it alone. A new popup comes if it still needs you.")
+    // the two say different things: one is a screen that changed, the other a question that is not on offer
+    #expect(NeedsYouPopupContent.failureText(.notOffered, threadName: "Garden") == "Nothing pressed: Garden's question is not on offer any more. A new popup comes if it still needs you.")
+    #expect(NeedsYouPopupContent.failureText(.notOffered, threadName: "Garden") != NeedsYouPopupContent.failureText(.screenChanged, threadName: "Garden"))
     #expect(NeedsYouPopupContent.failureText(.alreadyAnswered(by: "Ada's iPhone"), threadName: "Garden") == "Already answered on Ada's iPhone")
     #expect(NeedsYouPopupContent.failureText(.alreadyAnswered(by: nil), threadName: "Garden") == "Already answered on another device")
     #expect(NeedsYouPopupContent.failureText(.alreadyAnswered(by: "iPh\u{200B}one"), threadName: "Garden") == "Already answered on iPh⟦U+200B⟧one")

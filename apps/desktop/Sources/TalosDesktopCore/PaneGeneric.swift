@@ -121,7 +121,8 @@ extension PaneSelect {
   /// Every part of the menu read whole: `❯ 1. …`, `2. …` with nothing but blank rows under an option, one frame rule and some text of its own
   /// above them, then a select footer.
   static func genericShape(_ tail: [String]) -> GenericShape? {
-    guard let footer = tail.last.map(DialogMatcher.clean), genericFooters.contains(footer) else { return nil }
+    // the words only, not their case: Claude Code 2.1.346 draws a Select's footer in lower case
+    guard let footer = tail.last.map(DialogMatcher.clean)?.lowercased(), genericFooters.contains(where: { $0.lowercased() == footer }) else { return nil }
     var end = tail.count - 1
     while end > 0, isBlank(tail[end - 1]) { end -= 1 }
     // exactly one frame rule above the menu, so a rule printed inside it can never move where it starts

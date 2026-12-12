@@ -1,0 +1,34 @@
+✻ Brewed for 2s · done 12:30 AM
+
+← talos-app · owner: on 0.1.23; call your talos-app peer-send tool once, text pr…
+
+  Called talos-app, did not run 1 other call (ctrl+o to expand)
+  ⎿  talos-app - peer_send (MCP)(text: "probe-0123")
+  ⎿  1 action not run · rejected
+  ⎿  2 agent types available
+  ⎿  1 skill available
+
+⏺ The peer probe was not sent. The tool refused it with the message "Denied via
+  channel talos-app", and I reported that word for word in General (id
+  m_01M9KTQFNNQA81QD1RN65R4ZHF). The tool says the reply was sent; I haven't
+  checked that it arrived.
+
+✻ Cogitated for 5s · done 12:33 AM
+
+※ recap: Current task: answering owner messages in the Talos app threads and
+  running peer probes when asked. Next: the owner needs to say whether they want
+  the peer probe retried, since the last one was denied. (turn off recaps in
+  /config)
+
+──────────────────────────────────────────────────────────────────────────────────
+  Try the new fullscreen renderer?
+
+  · Flicker-free output
+  · Mouse support: click to move your cursor or expand results
+  · Selected text auto-copies to your clipboard
+
+  ❯ 1. Yes, try it
+    2. Not now
+
+  enter to confirm · esc to cancel
+

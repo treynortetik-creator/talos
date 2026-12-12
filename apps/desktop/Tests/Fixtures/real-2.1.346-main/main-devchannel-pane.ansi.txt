@@ -1,0 +1,34 @@
+
+[38;2;255;107;128m──────────────────────────────────────────────────────────────────────────────────
+[39m  [1m[38;2;255;107;128mWARNING:[0m [1m[38;2;255;107;128mLoading[0m [1m[38;2;255;107;128mdevelopment[0m [1m[38;2;255;107;128mchannels[0m
+
+  --dangerously-load-development-channels is for local channel development only.
+  Do not use this option to run channels you have downloaded off the internet.
+
+  Please use --channels to run a list of approved channels.
+
+  [38;2;153;153;153mChannels:[39m [38;2;153;153;153mserver:talos-app[39m
+
+  [38;2;177;185;249m❯[39m [38;2;153;153;153m1.[39m [38;2;177;185;249mI[39m [38;2;177;185;249mam[39m [38;2;177;185;249musing[39m [38;2;177;185;249mthis[39m [38;2;177;185;249mfor[39m [38;2;177;185;249mlocal[39m [38;2;177;185;249mdevelopment[39m
+    [38;2;153;153;153m2.[39m Exit
+
+  [38;2;153;153;153menter[39m [38;2;153;153;153mto[39m [38;2;153;153;153mconfirm[39m [38;2;153;153;153m·[39m [38;2;153;153;153mesc[39m [38;2;153;153;153mto[39m [38;2;153;153;153mcancel[39m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

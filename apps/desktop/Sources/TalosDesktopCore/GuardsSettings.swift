@@ -88,6 +88,20 @@ public enum GuardsSettings {
     return obj
   }
 
+  /// `settings` with Claude Code's harmless one-time notices turned off (issue 1439, as for a thread session: `WorkerSpec.quietNoticeSettings`), each key
+  /// only when the settings do not already say something for it, so a value in the guards' file stays. The owner's own `--settings` is never touched.
+  /// A key in `owned` is left out too: the owner's own settings set it, and `--settings` outranks them. The twin of `quietingNotices` in guards/main-launch.ts.
+  public static func quietingNotices(_ settings: [String: Any], owned: Set<String> = []) -> [String: Any] {
+    settings.merging(WorkerSpec.quietNoticeSettings.filter { !owned.contains($0.key) }) { mine, _ in mine }
+  }
+
+  /// The quiet keys the owner's own user settings (`<claudeDir>/settings.json`) already set, so Main, his interactive session, never has them
+  /// replaced. Read only; a file that is missing or not JSON sets none.
+  public static func ownerQuietKeys(claudeDir: String, read: (String) -> Data?) -> Set<String> {
+    guard let data = read(claudeDir + "/settings.json"), let o = SettingsJSON.object(data) else { return [] }
+    return Set(WorkerSpec.quietNoticeSettings.keys.filter { o[$0] != nil })
+  }
+
   /// The main session's args: one `--settings` (Claude Code reads one) that turns Claude Code's own computer use off
   /// (`WorkerMcp.alwaysDenied`; Talos's screen tools replace it) and carries the guards when installed. With the guards, their
   /// settings plus the deny are written to `mainLaunchPath` and that file is passed; without, the deny is passed as JSON text.
@@ -116,10 +130,13 @@ public enum GuardsSettings {
     notice: ((String) -> Void)? = nil,
     read: (String) -> Data? = { FileManager.default.contents(atPath: $0) },
     write: (Data, String) throws -> Void = { try AtomicFile.write($0, to: $1) },
-    nyx: NyxEntry.Env? = nil
+    nyx: NyxEntry.Env? = nil,
+    ownerClaudeDir: String? = nil
   ) -> (args: [String], warnings: [String], refusal: String?) {
     let file = path(talosHome: talosHome)
     let guards = read(file)
+    // Claude Code's config folder (nil: not asked, so no key is held back)
+    let owned = ownerClaudeDir.map { ownerQuietKeys(claudeDir: $0, read: read) } ?? []
     let launch = mainLaunchPath(talosHome: talosHome)
     let allowFlags = { () -> [String] in
       let rules = WorkerAlwaysRules.mainRules(talosHome: talosHome, asFlags: true)
@@ -182,11 +199,11 @@ public enum GuardsSettings {
     let alwaysAll = WorkerAlwaysRules.mainRules(talosHome: talosHome)
     let always = lockedAlwaysRules(alwaysAll, lockOn: pieces != nil)
     let pathRulesOff = always.count < alwaysAll.count
-    var settings = carrying(denyingComputerUse(obj))
+    var settings = carrying(quietingNotices(denyingComputerUse(obj), owned: owned))
     var warnings: [String] = []
     if !always.isEmpty {
       let expected = WorkerAlwaysRules.allowStrings(obj["permissions"]) + always
-      let allowing = WorkerAlwaysRules.adding(always, to: obj).map { carrying(denyingComputerUse($0)) }
+      let allowing = WorkerAlwaysRules.adding(always, to: obj).map { carrying(quietingNotices(denyingComputerUse($0), owned: owned)) }
       let problem = allowing.map { WorkerAlwaysRules.allowProblem($0, expected: expected) } ?? "permissions.allow is not a list of rules"
       if let allowing, problem == nil {
         settings = allowing

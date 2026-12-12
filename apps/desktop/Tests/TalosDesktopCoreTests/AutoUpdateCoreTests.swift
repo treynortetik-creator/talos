@@ -313,6 +313,19 @@ struct AutoUpdateCoreTests {
     #expect(AutoUpdate.failedLine("1.5.0", why: .olderRelease, old: "1.4.0") == "Talos couldn\u{2019}t update to 1.5.0: the new version is older than the Talos code folder. It\u{2019}s still on 1.4.0.".replacingOccurrences(of: "\u{2019}", with: "'"))
   }
 
+  @Test func aDirtyRefusalNamesTheFirstFilesTheScriptReported() {
+    let err = "auto-update-apply: the checkout /home/alex/talos has changes of its own (or hides some): plugins/x/.gitignore, a.txt and 4 more; nothing was changed\n"
+    #expect(AutoUpdate.dirtyDetail(fromScriptError: err) == "plugins/x/.gitignore, a.txt and 4 more")
+    #expect(AutoUpdate.dirtyDetail(fromScriptError: "auto-update-apply: the checkout /home/alex/talos has changes of its own: b.txt; nothing was changed") == "b.txt")
+    #expect(AutoUpdate.dirtyDetail(fromScriptError: "something else") == nil)
+    #expect(AutoUpdate.dirtyDetail(fromScriptError: "has changes of its own: \(String(repeating: "x", count: 500)); nothing was changed")?.count ?? 999 <= 120)
+    #expect(
+      AutoUpdate.failedLine("1.5.0", why: .dirty, old: "1.4.0", detail: "a.txt")
+        == "Talos couldn't update to 1.5.0: the Talos code folder has changes of its own (a.txt). It's still on 1.4.0.")
+    #expect(AutoUpdate.failedLine("1.5.0", why: .install, old: "1.4.0", detail: "a.txt") == AutoUpdate.failedLine("1.5.0", why: .install, old: "1.4.0"))
+    #expect(!AutoUpdate.failedLine("1.5.0", why: .dirty, old: "1.4.0", detail: "a\nb").contains("\n"))
+  }
+
   @Test func aSwapThatRefusedACheckoutItWillNotTouchIsNotRestoredAgain() {
     let p = AutoUpdate.Pending(
       version: "1.5.0", old_version: "1.4.0", checkout: "/home/alex/talos", old_ref: "main", old_head: String(repeating: "a", count: 40),

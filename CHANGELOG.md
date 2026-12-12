@@ -1,5 +1,9 @@
 # Changelog
 
+## The Mac app says version 0.1.24
+
+- This release is 0.1.24. Updates are no longer refused for good after Claude Code writes its generated plugin types folder into the Talos kit on a CLI start: the updater now treats that folder as not a change, and when an update is refused for changes of its own, the message now names the first few files. A Mac that is already stuck does not recover by itself, because the update check that refuses runs from the app you have installed: install 0.1.24 by hand, or delete plugins/talos-app-mod/.claude-plugin/types/.gitignore in the Talos code folder and check for updates right away, before starting a CLI session. On a Mac, Main's "I am using this for local development" button works again, Main answers Claude Code's fullscreen renderer offer with Not now by itself (and keeps any setting you chose yourself), and a permission card that expires on another day shows that day. Everything in 0.1.23 is here too.
+
 ## The Mac app says version 0.1.23
 
 - This release is 0.1.23. A new thread agent no longer stops on Claude Code's one-time notices (the fullscreen renderer offer and the auto-compact question): Talos answers them the no-change way, and anything it cannot safely answer becomes a card. Talos's own MCP server is approved in advance only in Talos's own agent folder, never in a project folder. Permission cards now show the day they expire, and a hook's card closes when its wait runs out. Everything in 0.1.22 is here too.

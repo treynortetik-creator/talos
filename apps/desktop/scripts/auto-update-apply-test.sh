@@ -72,7 +72,7 @@ stub_install() {
 # the kit: every tree carries a stand-in plugin-release.py (logs its arguments, exits ENSURE_RC when set) and the real _talos_py.sh; commit K swaps in the real one
 ENSURE_STUB="$T/ensure-stub.py"; mkdir -p "$SRC/kit/scripts"; cp "$HERE/../../kit/scripts/_talos_py.sh" "$SRC/kit/scripts/"
 printf 'import os, sys\nif sys.argv[1:2] == ["paths"]:\n    print("vendor=" + os.environ.get("STUB_VENDOR", "")); sys.exit(0)\nif os.environ.get("STUBLOG"): open(os.environ["STUBLOG"], "a").write("kit-ensure " + " ".join(sys.argv[1:]) + "\\n")\nif os.environ.get("ENSURE_RC"): print(os.environ.get("ENSURE_MSG") or "stand-in ensure refused"); sys.exit(int(os.environ["ENSURE_RC"]))\n' > "$ENSURE_STUB"; cp "$ENSURE_STUB" "$SRC/kit/scripts/plugin-release.py"
-stub_install A; echo '{}' > "$SRC/package.json"; printf 'node_modules/\ndist/\n__pycache__/\n.env.*\n' > "$SRC/.gitignore"
+stub_install A; echo '{}' > "$SRC/package.json"; printf 'node_modules/\ndist/\n__pycache__/\n.env.*\nplugins/talos-app-mod/.claude-plugin/types/\n' > "$SRC/.gitignore"
 git -C "$SRC" add -A; git -C "$SRC" commit -qm A; A="$(git -C "$SRC" rev-parse HEAD)"
 stub_install B; echo '{"v":2}' > "$SRC/package.json"
 git -C "$SRC" add -A; git -C "$SRC" commit -qm B; B="$(git -C "$SRC" rev-parse HEAD)"

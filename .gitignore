@@ -45,3 +45,5 @@ apps/.build/
 /.dd/
 # release-install-test.sh: its copies of install.sh, removed at the end of each run
 apps/desktop/scripts/.install-under-test-*
+# Claude Code's generated plugin types (written after a CLI start, with a .gitignore of * inside)
+plugins/talos-app-mod/.claude-plugin/types/

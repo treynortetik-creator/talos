@@ -27,6 +27,7 @@ import {
 import { isSearchCommand } from '../src/guards/search-words.ts'
 import { DEFAULT_ASK_RULES } from '../src/permission/ask-rules.ts'
 import { fenceDenyRules } from '../src/supervisor/worker-policy.ts'
+import { quietInline } from './quiet-inline.ts'
 
 const root = mkdtempSync('/tmp/gd')
 afterAll(() => rmSync(root, { recursive: true, force: true }))
@@ -1755,7 +1756,7 @@ describe('the guards reach every start', () => {
     runInstallGuards(install, ['--remove'], { out: () => {}, err: () => {} })
     const plain = withGuardsSettings(['--x'], home)
     expect(plain.flags[0]).toBe('--settings')
-    expect(JSON.parse(plain.flags[1] as string)).toEqual({ deniedMcpServers: [{ serverName: 'computer-use' }] })
+    expect(plain.flags[1]).toBe(quietInline())
     expect(plain.flags.slice(2)).toEqual(['--x'])
     runInstallGuards(install, [], { out: () => {}, err: () => {} })
     expect(withGuardsSettings(['--x'], home)).toEqual({

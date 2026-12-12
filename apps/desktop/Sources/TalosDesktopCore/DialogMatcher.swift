@@ -114,6 +114,19 @@ public enum DialogMatcher {
 
   static func isHighlighted(_ cleaned: String) -> Bool { cleaned.first == Strings.pointer }
 
+  /// Whether `footer` is one of `list`, whatever the case (Claude Code 2.1.346 draws Select footers in lower case).
+  static func footer(_ footer: String, in list: [String]) -> Bool {
+    let l = footer.lowercased()
+    return list.contains { $0.lowercased() == l }
+  }
+
+  /// A Select's footer row: `Enter to confirm · Esc to cancel`. Claude Code 2.1.346 draws it in lower case (`enter to confirm · esc to cancel`, the
+  /// tester's screenshot of the renderer offer), so the words are matched without regard to case.
+  static func isSelectFooter(_ cleaned: String) -> Bool {
+    let l = cleaned.lowercased()
+    return l.hasPrefix("enter to confirm") || l.contains("esc to cancel")
+  }
+
   /// `❯ 2. Something`: a cursor in front of a numbered option.
   static func isIndexedCursor(_ cleaned: String) -> Bool {
     guard isHighlighted(cleaned) else { return false }
@@ -230,7 +243,7 @@ public enum DialogMatcher {
   public static func liveDevChannels(_ rows: [String], region: Int = 24) -> Bool {
     var tail = rows
     while let l = tail.last, l.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { tail.removeLast() }
-    guard let last = tail.last, clean(last).hasPrefix("Enter to confirm") || clean(last).contains("Esc to cancel") else { return false }
+    guard let last = tail.last, isSelectFooter(clean(last)) else { return false }
     let bottom = Array(tail.suffix(region))
     guard let title = bottom.lastIndex(where: { clean($0).contains(Strings.devTitle) }) else { return false }
     let block = Array(bottom[title...])
@@ -294,7 +307,7 @@ public enum DialogMatcher {
       return .loginExpired
     }
     guard cleaned.filter({ $0.first == Strings.pointer }).count == 1 else { return .none }
-    let footer = cleaned.contains { $0.hasPrefix("Enter to confirm") || $0.contains("Esc to cancel") }
+    let footer = cleaned.contains(where: isSelectFooter)
     guard footer || cleaned.contains(where: isIndexedCursor) else { return .none }
     let s = classify(block)
     switch s {

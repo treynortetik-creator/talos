@@ -25,7 +25,8 @@ struct MainComputerUseDeniedTests {
     defer { r.teardown() }
     startPlain(r)
     let start = try #require(r.starts.last)
-    #expect(start.contains(#"--settings {"deniedMcpServers":[{"serverName":"computer-use"}]}"#), "\(start)")
+    // the deny rides in the inline settings with the quiet-notice keys (issue 1439), keys sorted
+    #expect(start.contains("--settings {") && start.contains(#""deniedMcpServers":[{"serverName":"computer-use"}]"#) && start.contains(#""tui":"default""#), "\(start)")
   }
 
   @Test func withTheGuardsMainReadsTheMergedFileBesideThem() throws {

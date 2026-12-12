@@ -22,6 +22,28 @@ struct QuietNoticeTests {
     #expect(s.rows[row].label == "Not now" && s.rows[row].number == 2)
   }
 
+  /// The screen the tester's Claude Code 2.1.346 drew (renderer-offer-346): bullets under the title, a frame rule above, and the footer in lower
+  /// case. Read by its words, not by the case of its footer; and only the row that changes nothing is chosen, never `Yes, try it`.
+  @Test func theRendererQuestionWithALowerCaseFooterIsReadAndAnsweredNotNow() throws {
+    let s = try #require(PaneSelect.read(rows: try Self.screen("renderer-offer-346")))
+    #expect(s.rows.map(\.label) == ["Yes, try it", "Not now"])
+    let row = try #require(QuietNotice.safeRow(s))
+    #expect(s.rows[row].label == "Not now" && s.rows[row].number == 2)
+    // the same words with a Yes row only, or a second "Not now" row: nothing is chosen (it stays a card)
+    let two = try Self.screen("renderer-offer-346", swap: [("Yes, try it", "Not now")])
+    if let t = PaneSelect.read(rows: two) { #expect(QuietNotice.safeRow(t) == nil) }
+  }
+
+  /// The tester's own VM (Tests/Fixtures/real-2.1.346-main): Main's pane with the renderer offer under a long screen of earlier output. The log
+  /// said `stall:an unknown question` and nothing was pressed; now it is read, and only `Not now` is the row to press.
+  @Test func theRealRendererOfferOnMainsPaneIsReadAndNotNowIsTheRow() throws {
+    let rows = try RealScreens.rows("main-fullscreen-notice-pane", in: "real-2.1.346-main")
+    let s = try #require(PaneSelect.read(rows: rows))
+    #expect(s.rows.map(\.label) == ["Yes, try it", "Not now"])
+    let row = try #require(QuietNotice.safeRow(s))
+    #expect(s.rows[row].label == "Not now" && s.rows[row].number == 2)
+  }
+
   @Test func theCompactQuestionIsAnsweredKeepEvenThoughItsTitleEndsInAnEllipsis() throws {
     let s = try #require(PaneSelect.read(rows: try Self.screen("autocompact-offer")))
     let row = try #require(QuietNotice.safeRow(s))

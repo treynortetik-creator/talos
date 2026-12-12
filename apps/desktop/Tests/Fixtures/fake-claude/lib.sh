@@ -16,7 +16,8 @@ show_dialog() {  # $1 = channels line, $2 = which row is highlighted (1 or 2)
   printf ' Channels: %s\n\n' "$ch"
   printf ' %s1. I am using this for local development\n' "$a"
   printf ' %s2. Exit\n\n' "$b"
-  printf ' Enter to confirm · Esc to cancel\n'
+  if [ "${FAKE_FOOTER:-}" = lower ]; then printf ' enter to confirm · esc to cancel\n'  # Claude Code 2.1.346 draws a Select's footer in lower case
+  else printf ' Enter to confirm · Esc to cancel\n'; fi
 }
 
 # One whole screen in a single write, so a read of the pane never catches it half drawn (blank).

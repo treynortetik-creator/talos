@@ -144,7 +144,7 @@ public enum DialogReader {
     guard (first...last).allSatisfy({ block[$0].count < maxRow }) else { return nil }
     // the footer and nothing after it
     let after = block[(last + 1)...].filter { !isBlank($0) }
-    guard after.count == 1, let f = after.first?.trimmingCharacters(in: .whitespaces), f.hasPrefix("Enter to confirm"), f.contains("Esc to cancel")
+    guard after.count == 1, let f = after.first?.trimmingCharacters(in: .whitespaces).lowercased(), f.hasPrefix("enter to confirm"), f.contains("esc to cancel")
     else { return nil }
     let header = Array(block[0..<first])
     let subject: String?

@@ -1,7 +1,7 @@
 // The supervisor's wiring for Main's first start with nobody at the pane (first-start.ts), split out of cli.ts's runSupervisor:
 // the status and one-line state it publishes, root's launch approval read at each start, the security notes kept for the
 // owner, the tray's token handed to each launch, and the restart a new token makes.
-import { existsSync } from 'node:fs'
+import { existsSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type { MainLaunchConfig, MainStatus } from '@talos-app/protocol'
 import { writeFileAtomic } from '../fsutil.ts'
@@ -9,6 +9,7 @@ import { isTalosFolder, launchIsApproved } from './launch-approval.ts'
 import type { MainRuntime } from './main-runtime.ts'
 import {
   MAIN_ACCOUNT_FILE,
+  MAIN_STATE_FILE,
   type MainStateExtras,
   mainStateText,
   writeFirstStartNotes,
@@ -53,8 +54,10 @@ export function firstStartWiring(
         `${JSON.stringify({ ...s, supervisor: { pid: process.pid, updated: new Date().toISOString() } })}\n`,
       )
       // the one line the Windows tray reads (main-state.ts), from the same status. A Mac whose Main's pane is the app's writes none:
-      // health/monitor.ts and worker/hub-hold.ts read "a Mac writes none" and fall back to the heartbeat
+      // health/monitor.ts and worker/hub-hold.ts read "a Mac writes none" and fall back to the heartbeat. A line an earlier start of this
+      // supervisor left (a `main=stopped` from before the app took the pane) is removed, or it would read stopped over a live Main for good
       if (s.paneRunBy !== 'app') writeMainState(home, mainStateText(s, extras))
+      else rmSync(join(home, MAIN_STATE_FILE), { force: true })
       // #300's account facts are not the tray's line: written whoever runs the pane, so the app's home keeps them
       if (extras?.account) writeFileAtomic(join(home, MAIN_ACCOUNT_FILE), `${JSON.stringify(extras.account)}\n`, 0o600)
     },

@@ -22,7 +22,8 @@ struct ComputerUseDeniedTests {
     #expect(r.args.count == 4 && r.args[0] == "--settings")
     let obj = try #require(SettingsJSON.object(Data(r.args[1].utf8)))
     #expect(denied(obj) == ["computer-use"])
-    #expect(obj.count == 1)
+    // the deny and the quiet-notice keys (issue 1439), nothing else
+    #expect(Set(obj.keys) == Set(["deniedMcpServers"]).union(WorkerSpec.quietNoticeSettings.keys))
   }
 
   @Test func withGuardsTheMergedFileSitsBesideThemAndKeepsEverything() throws {

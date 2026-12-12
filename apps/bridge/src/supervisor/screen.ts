@@ -154,7 +154,12 @@ export const resumeMissing = (rows: string[]): boolean => rows.map(clean).some(i
 export function liveDevChannels(rows: string[], region = DEV_CHANNEL_SCREEN.titleWithinRows): boolean {
   const tail = trimRight(rows)
   const last = clean(tail[tail.length - 1] ?? '')
-  if (!last.startsWith(DEV_CHANNEL_SCREEN.liveFooters[0]) && !last.includes(DEV_CHANNEL_SCREEN.liveFooters[1]))
+  // Claude Code 2.1.346 draws the footer in lower case (the Mac's matcher reads it without regard to case)
+  const lastLower = last.toLowerCase()
+  if (
+    !lastLower.startsWith(DEV_CHANNEL_SCREEN.liveFooters[0].toLowerCase()) &&
+    !lastLower.includes(DEV_CHANNEL_SCREEN.liveFooters[1].toLowerCase())
+  )
     return false
   const bottom = tail.slice(-region)
   let title = -1
@@ -192,7 +197,9 @@ export function liveDialog(rows: string[], region = 24): Screen {
   if (!cleaned.some(isHighlighted) && cleaned.some((r) => STRINGS.login.some((l) => r.endsWith(`· ${l}`))))
     return { kind: 'login_expired' }
   if (cleaned.filter(isHighlighted).length !== 1) return { kind: 'none' }
-  const footer = cleaned.some((r) => r.startsWith('Enter to confirm') || r.includes('Esc to cancel'))
+  const footer = cleaned.some(
+    (r) => r.toLowerCase().startsWith('enter to confirm') || r.toLowerCase().includes('esc to cancel'),
+  )
   if (!footer && !cleaned.some(isIndexedCursor)) return { kind: 'none' }
   const s = classify(block)
   if (!['trust', 'mcp_consent', 'bypass_disclaimer', 'login_expired'].includes(s.kind)) return { kind: 'none' }

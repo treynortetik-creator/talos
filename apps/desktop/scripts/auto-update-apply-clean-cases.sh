@@ -23,3 +23,20 @@ for gi in apps/desktop/scripts/.gitignore apps/desktop/scripts/.GITIGNORE "apps/
 done
 fresh; echo 'evil.sh' >> "$T/co/.git/info/exclude"; echo x > "$T/co/evil.sh"; prepare; rc=$?
 [ "$rc" = 20 ] && [ "$(res)" = '{"v":1,"ok":false,"step":"prepare","why":"dirty"}' ] && ok "a file hidden by .git/info/exclude is seen by the clean check" || bad "hidden by exclude: exit $rc, result $(res)"
+# Claude Code's generated plugin types (a types folder with its own .gitignore of *, written inside the kit after one CLI start): the repo
+# ignores the folder, so neither it nor that nested .gitignore is a change. The same file under a folder the repo does not ignore still is.
+ty=plugins/talos-app-mod/.claude-plugin/types
+fresh; mkdir -p "$T/co/$ty"; echo 'export {}' > "$T/co/$ty/x.d.ts"; echo '*' > "$T/co/$ty/.gitignore"; pre; rc=$?
+[ "$rc" = 0 ] && [ "$(res)" = '{"v":1,"ok":true,"step":"preflight"}' ] && ok "preflight: Claude Code's generated plugin types folder is not a change" || bad "plugin types: exit $rc, result $(res), $(cat "$T/out.log")"
+fresh; mkdir -p "$T/co/$ty/sub"; echo '*' > "$T/co/$ty/sub/.gitignore"; pre; pre_refused "a .gitignore below the ignored types folder" dirty
+fresh; mkdir -p "$T/co/plugins/talos-app-mod/types"; echo '*' > "$T/co/plugins/talos-app-mod/types/.gitignore"; pre; pre_refused "a self-hiding .gitignore in a similar folder" dirty
+# The 0.1.23 -> 0.1.24 shape: the root .gitignore does not name the folder, only the plugin's own tracked .gitignore does.
+only_plugin() { git -C "$T/co" rm -q --cached .gitignore 2>/dev/null; printf 'node_modules/\ndist/\n__pycache__/\n.env.*\n' > "$T/co/.gitignore"
+  printf '.claude-plugin/types/\n' > "$T/co/plugins/talos-app-mod/.gitignore"; git -C "$T/co" add .gitignore plugins/talos-app-mod/.gitignore
+  git -C "$T/co" -c user.email=t@t -c user.name=t commit -qm plugin-ignore; }
+fresh; mkdir -p "$T/co/plugins/talos-app-mod"; only_plugin; mkdir -p "$T/co/$ty"; echo 'export {}' > "$T/co/$ty/x.d.ts"; echo '*' > "$T/co/$ty/.gitignore"; pre; rc=$?
+[ "$rc" = 0 ] && [ "$(res)" = '{"v":1,"ok":true,"step":"preflight"}' ] && ok "preflight: the types folder is not a change when only the plugin's own .gitignore names it" || bad "plugin-only ignore: exit $rc, result $(res), $(cat "$T/out.log")"
+# no tracked .gitignore names the folder: its .gitignore is refused
+fresh; mkdir -p "$T/co/plugins/talos-app-mod"; only_plugin; : > "$T/co/plugins/talos-app-mod/.gitignore"; git -C "$T/co" -c user.email=t@t -c user.name=t commit -qam unname
+mkdir -p "$T/co/$ty"; echo '*' > "$T/co/$ty/.gitignore"; pre; rc=$?
+[ "$rc" = 20 ] && [ "$(res)" = '{"v":1,"ok":false,"step":"preflight","why":"dirty"}' ] && ok "preflight: a types/.gitignore that no tracked .gitignore names is refused" || bad "unnamed types folder: exit $rc, result $(res), $(cat "$T/out.log")"
