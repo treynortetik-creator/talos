@@ -236,10 +236,10 @@ struct TmuxHealthTests {
   @Test func aHungTmuxThatStartedAHelperLeavesNoHelperBehind() throws {
     let s = try Scratch()
     try s.stub("case \"$1\" in -V) echo 'tmux 3.8' ;; *) sleep 30 & echo $! > '\(s.root)/helper'; wait ;; esac")
-    #expect(!s.check(timeout: 0.5).works)
+    #expect(!s.check(timeout: 0.5 * waitScale).works)  // long enough for the stub to start its helper on a loaded machine
     let pid = try #require(Int32(String(contentsOfFile: s.root + "/helper", encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
     var gone = false
-    for _ in 0..<40 where !gone { gone = kill(pid, 0) != 0; if !gone { Thread.sleep(forTimeInterval: 0.1) } }
+    for _ in 0..<Int(40 * waitScale) where !gone { gone = kill(pid, 0) != 0; if !gone { Thread.sleep(forTimeInterval: 0.1) } }
     #expect(gone, "the whole group is ended, not just the shell")
     if !gone { kill(pid, SIGKILL) }
   }

@@ -285,7 +285,9 @@ export class CardLedger {
     if (!row) return { ok: false, code: 'card_not_pending', reason: 'unknown_card' }
     if (row.state === 'expired') return { ok: false, code: 'card_expired', reason: 'expired', row }
     if (row.state !== 'pending') return { ok: false, code: 'card_not_pending', reason: `state_${row.state}`, row }
-    if (nowMs >= Date.parse(row.expires_at)) {
+    // `!(now < expiry)`, not `now >= expiry`: an expiry that cannot be read is NaN, and every comparison with NaN is false,
+    // which would leave the card open for good
+    if (!(nowMs < Date.parse(row.expires_at))) {
       const newlyExpired = this.expire(row.id)
       return { ok: false, code: 'card_expired', reason: 'expired', row: this.get(row.id) as LedgerRow, newlyExpired }
     }

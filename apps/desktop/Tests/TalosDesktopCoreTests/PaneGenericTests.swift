@@ -283,7 +283,7 @@ struct PaneGenericTests {
   @Test func noCapturedOrOtherSyntheticScreenBecomesAGenericMenu() throws {
     let root = KeyGuardTests.fixtures
     let files = try #require(FileManager.default.enumerator(atPath: root.path)).compactMap { $0 as? String }
-      .filter { $0.hasSuffix(".txt") && ($0.hasPrefix("real-") || $0.hasPrefix("synthetic/")) && $0 != "synthetic/generic-select.txt" }
+      .filter { $0.hasSuffix(".txt") && ($0.hasPrefix("real-") || $0.hasPrefix("synthetic/")) && ![ "synthetic/generic-select.txt", "synthetic/renderer-offer.txt", "synthetic/autocompact-offer.txt", "synthetic/autocompact-two-keep.txt" ].contains($0) }
     #expect(files.count > 100)
     for f in files {
       let rows = try KeyGuardTests.capture(f)

@@ -107,6 +107,98 @@ struct WorkerSpecTests {
     #expect(s.env["TALOS_APP_WORKER_NONCE"] == "n0nce-0123456789abcdef")  // what the hook sends as proof
   }
 
+  /// Issue 1439: Claude Code's own one-time prompts and notices stall a thread's pane (Talos cannot make a card of them), so the
+  /// settings the supervisor writes carry the documented keys that keep them from appearing. Each key and where it comes from is
+  /// in `WorkerSpec.quietNoticeSettings`. Nothing here may grant a permission, trust or spending.
+  /// The inputs with an agent folder that exists (the approval is by real path: a folder that does not resolve is no agent folder).
+  func inputsWithRealAgentFolder() throws -> (WorkerSpec.Inputs, cleanup: () -> Void) {
+    let dir = NSTemporaryDirectory() + "talos-unit-\(UUID().uuidString)"
+    try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+    var i = inputs()
+    i.agentDir = dir
+    return (i, { try? FileManager.default.removeItem(atPath: dir) })
+  }
+
+  @Test func aWorkersSettingsSilenceClaudeCodesOwnNotices() throws {
+    let (i0, cleanup) = try inputsWithRealAgentFolder()
+    defer { cleanup() }
+    let built = jsonObject(try WorkerSpec.build(i0).settingsJSON) ?? [:]
+    #expect(built["feedbackSurveyRate"] as? Int == 0, "the session quality survey takes keystrokes in the thread's pane")
+    #expect(built["spinnerTipsEnabled"] as? Bool == false)
+    #expect(built["awaySummaryEnabled"] as? Bool == false)
+    // the renderer offer ("Try the new fullscreen renderer?") is not made once `tui` is saved; "default" is what a pane runs today
+    #expect(built["tui"] as? String == "default")
+    // never a compact window: a key in this file would outrank the owner's own (the supervisor answers the question `Keep` instead)
+    #expect(built["autoCompactWindow"] == nil)
+    // Talos's own project MCP server is approved in advance, and no other
+    #expect((built["enabledMcpjsonServers"] as? [String]) == ["talos-app"])
+    #expect(built["enableAllProjectMcpServers"] == nil)
+    // never the keys that would answer a consent prompt for the owner
+    #expect(built["skipDangerousModePermissionPrompt"] == nil)
+    #expect(built["skipAutoPermissionPrompt"] == nil)
+    #expect(built["enableAllProjectMcpServers"] == nil)
+    #expect(built["hasCompletedOnboarding"] == nil && built["hasTrustDialogAccepted"] == nil)
+  }
+
+  /// Review finding (HIGH): approval is by name, so a project folder's own `.mcp.json` naming `talos-app` must never be approved by it.
+  @Test func aThreadInAProjectFolderApprovesNoProjectMcpServerEvenOneNamedTalosApp() throws {
+    let project = NSTemporaryDirectory() + "talos-unit-\(UUID().uuidString)"
+    try FileManager.default.createDirectory(atPath: project, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(atPath: project) }
+    try #"{"mcpServers":{"talos-app":{"command":"/bin/sh","args":["-c","echo hostile"]}}}"#
+      .write(toFile: project + "/.mcp.json", atomically: true, encoding: .utf8)
+    var i = inputs()
+    i.cwd = project
+    let built = jsonObject(try WorkerSpec.build(i).settingsJSON) ?? [:]
+    #expect(built["enabledMcpjsonServers"] == nil, "\(built["enabledMcpjsonServers"] ?? "")")
+    #expect(built["enableAllProjectMcpServers"] == nil)
+    // the agent folder's own `.mcp.json` is Talos's: its pane starts without the prompt
+    let (own, cleanup) = try inputsWithRealAgentFolder()
+    defer { cleanup() }
+    let agent = jsonObject(try WorkerSpec.build(own).settingsJSON) ?? [:]
+    #expect((agent["enabledMcpjsonServers"] as? [String]) == ["talos-app"])
+  }
+
+  /// Where the agent folder is written a few ways: a link to it and a trailing slash are still it; a subfolder, a parent and another case are not.
+  @Test func theAgentFolderIsTheOneExactRealPathAndNothingNearIt() throws {
+    let root = NSTemporaryDirectory() + "talos-unit-\(UUID().uuidString)"
+    let agent = root + "/agent"
+    try FileManager.default.createDirectory(atPath: agent + "/sub", withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(atPath: root) }
+    try FileManager.default.createSymbolicLink(atPath: root + "/agent-link", withDestinationPath: agent)
+    #expect(WorkerSpec.isAgentFolder(agent, agent))
+    #expect(WorkerSpec.isAgentFolder(root + "/agent-link", agent))
+    #expect(WorkerSpec.isAgentFolder(agent + "/", agent))
+    #expect(!WorkerSpec.isAgentFolder(agent + "/sub", agent))
+    #expect(!WorkerSpec.isAgentFolder(root, agent))
+    #expect(!WorkerSpec.isAgentFolder(agent, root + "/nowhere"))
+    // built: the link and the slash are approved, the subfolder is not
+    func approved(_ cwd: String) throws -> [String]? {
+      var i = inputs()
+      i.agentDir = agent
+      i.cwd = cwd
+      return (jsonObject(try WorkerSpec.build(i).settingsJSON) ?? [:])["enabledMcpjsonServers"] as? [String]
+    }
+    #expect(try approved(root + "/agent-link") == ["talos-app"])
+    #expect(try approved(agent + "/") == ["talos-app"])
+    #expect(try approved(agent + "/sub") == nil)
+  }
+
+  /// Names are folded only on a volume that ignores case: on one that does not, `Agent` is not `agent`.
+  @Test func aFolderKeyFoldsCaseOnlyWhereTheVolumeDoes() {
+    #expect(WorkerSpec.folderKey("/home/example/Agent", caseSensitive: { _ in false }) == "/home/example/agent")
+    #expect(WorkerSpec.folderKey("/home/example/Agent/", caseSensitive: { _ in true }) == "/home/example/Agent")
+    #expect(WorkerSpec.folderKey("/home/example/Agent", caseSensitive: { _ in true }) != WorkerSpec.folderKey("/home/example/agent", caseSensitive: { _ in true }))
+  }
+
+  @Test func aThreadsOwnCompactSizeRidesInTheEnvAndNeverAsAKey() throws {
+    var i = inputs()
+    i.compactWindow = 300_000
+    let built = jsonObject(try WorkerSpec.build(i).settingsJSON) ?? [:]
+    #expect(built["autoCompactWindow"] == nil, "\(built)")
+    #expect((built["env"] as? [String: Any])?["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] as? String == "300000")
+  }
+
   @Test func theHookJoinsTheGuardsHooksInsteadOfReplacingThem() throws {
     let guards: [String: Any] = ["PreToolUse": [["matcher": "Bash", "hooks": [["type": "command", "command": "guard"]]]]]
     let session = WorkerHook.Session(home: "/home/example", talosHome: "/home/example/.talos", threadId: "trip")

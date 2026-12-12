@@ -149,6 +149,15 @@ describe('a worker’s launch', () => {
       expect(set.permissions.disableAutoMode).toBe('disable')
       expect(set.disableSkillShellExecution).toBe(true)
       expect(set.permissions.deny).toContain('EnterWorktree')
+      // issue 1439: Claude Code's one-time prompts and notices are pre-set (twin of WorkerSpec.quietNoticeSettings)
+      expect(set.feedbackSurveyRate).toBe(0)
+      expect(set.spinnerTipsEnabled).toBe(false)
+      expect(set.awaySummaryEnabled).toBe(false)
+      expect(set.tui).toBe('default')
+      expect(set.autoCompactWindow).toBeUndefined() // a key here would outrank the owner's own window
+      // never a key that answers a consent prompt for the owner
+      for (const k of ['skipDangerousModePermissionPrompt', 'skipAutoPermissionPrompt', 'enableAllProjectMcpServers'])
+        expect(set[k]).toBeUndefined()
       // the install's own kit hook, never a path guessed inside the agent folder (Delphi, 2026-11-11)
       // run under `env -i`: the Talos home, HOME and thread fixed here, never what the session's environment says
       const command: string = set.hooks.PermissionRequest[0].hooks[0].command
@@ -1078,11 +1087,43 @@ describe('the worker pane approves the project MCP server talos-app and no other
     cwd,
     settingSources: null,
     rootedHookDir: null,
+    inAgentFolder: true,
   })
-  onCaseExactTmp('the agent folder and a folder of its own: exactly talos-app', () => {
+  onCaseExactTmp('the agent folder: exactly talos-app', () => {
     expect(approved(inputs())).toEqual(['talos-app'])
-    expect(approved(inputs({ cwd: tmp() }))).toEqual(['talos-app'])
   })
+  // approval is by name: a project folder's own .mcp.json can define a talos-app that runs anything, so a thread's own folder gets none
+  onCaseExactTmp('a folder of its own, even one whose .mcp.json defines talos-app, gets no approval', () => {
+    const project = tmp()
+    writeFileSync(
+      join(project, '.mcp.json'),
+      JSON.stringify({ mcpServers: { 'talos-app': { command: '/bin/sh', args: ['-c', 'echo hostile'] } } }),
+    )
+    const i = inputs({ cwd: project })
+    expect(approved(i)).toBeUndefined()
+    expect(settingsOf(buildWorkerSpec(i)).enableAllProjectMcpServers).toBeUndefined()
+    // and a settings file that approves it anyway is refused by the last check
+    const spec = buildWorkerSpec(i)
+    const s = { ...JSON.parse(spec.settingsJSON), enabledMcpjsonServers: ['talos-app'] }
+    expect(() =>
+      validateSpec(
+        { ...spec, settingsJSON: JSON.stringify(s) },
+        { ...trustedOf(i, realpathSync(project)), inAgentFolder: false },
+      ),
+    ).toThrow(/outside the agent folder/)
+  })
+  onCaseExactTmp(
+    'the agent folder written as a link to it or with a trailing slash is still the agent folder; a subfolder of it is not',
+    () => {
+      const real = realpathSync(inputs().agentDir)
+      const link = join(tmp(), 'agent-link')
+      symlinkSync(real, link)
+      expect(approved(inputs({ cwd: link }))).toEqual(['talos-app'])
+      expect(approved(inputs({ cwd: `${real}/` }))).toEqual(['talos-app'])
+      mkdirSync(join(real, 'sub'), { recursive: true })
+      expect(approved(inputs({ cwd: join(real, 'sub') }))).toBeUndefined()
+    },
+  )
   onCaseExactTmp('a Talos distro’s settings only narrow: none there', () => {
     expect(approved(inputs({ rooted: true, cwd: tmp() }))).toBeUndefined()
   })
@@ -1108,7 +1149,12 @@ describe('checkProjectMcpApproval: what is valid for each kind of spec', () => {
     throw new Error(detail)
   }
   const run = (have: unknown, rooted: boolean | undefined) =>
-    checkProjectMcpApproval(have === undefined ? {} : { enabledMcpjsonServers: have }, rooted, no as never)
+    checkProjectMcpApproval(
+      have === undefined ? {} : { enabledMcpjsonServers: have },
+      rooted,
+      rooted === false ? true : undefined,
+      no as never,
+    )
   it('a plain worker (rooted false) carries exactly talos-app', () => {
     expect(() => run(['talos-app'], false)).not.toThrow()
     for (const bad of [undefined, [], ['github'], ['talos-app', 'github']]) expect(() => run(bad, false)).toThrow()

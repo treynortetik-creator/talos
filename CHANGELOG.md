@@ -1,5 +1,9 @@
 # Changelog
 
+## The Mac app says version 0.1.23
+
+- This release is 0.1.23. A new thread agent no longer stops on Claude Code's one-time notices (the fullscreen renderer offer and the auto-compact question): Talos answers them the no-change way, and anything it cannot safely answer becomes a card. Talos's own MCP server is approved in advance only in Talos's own agent folder, never in a project folder. Permission cards now show the day they expire, and a hook's card closes when its wait runs out. Everything in 0.1.22 is here too.
+
 ## The Mac app says version 0.1.22
 
 - This release is 0.1.22. The tmux that comes with the Mac app no longer crashes on start on macOS versions before 27, so agents in each thread run again instead of falling back to running directly. Builds now check that tmux starts before they ship. Updates now follow on from the release you have, so moving from 0.1.20 works. Everything in 0.1.21 is here too.

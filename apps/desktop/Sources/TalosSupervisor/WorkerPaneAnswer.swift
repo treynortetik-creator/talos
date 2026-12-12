@@ -8,7 +8,10 @@ import TalosDesktopCore
 ///
 /// Who may get here: a card answer only after `isAuthentic` (the owner's signature from a paired device, over this card, for this sighting, once), a
 /// popup click only from the popup button's action behind `NeedsYouPopupView.isRealClick`. An agent, a worker, a synthetic or Accessibility press
-/// and an unsigned file never reach it.
+/// and an unsigned file never reach it. ONE other caller, with no tap: `pressQuietNotice` (WorkerPaneOffer.swift) for the two one-time Claude Code
+/// notices `QuietNotice` names (the fullscreen-renderer offer, the compact-near-400k question). It presses only the row that changes nothing
+/// (`Not now`, `Keep`), never `Yes` or `Apply`, only when the screen has exactly one such row, once per screen, through the same bound-screen
+/// key check as a tap; a screen that is not exactly that is a card for the owner, never a key.
 extension WorkerManager {
   func pressPane(_ id: String, _ offer: DialogOffer, _ choice: Int, _ chosen: String, text: String?) -> AnswerOutcome {
     guard let bound = rt[id]?.offer.paneBound, offer.options.indices.contains(choice), ExactText.equal(offer.options[choice], chosen) else { return .nothing() }

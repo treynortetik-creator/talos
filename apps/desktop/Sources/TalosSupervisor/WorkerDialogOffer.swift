@@ -42,6 +42,8 @@ struct OfferState {
   /// The tool permission's or the question's screen this offer was made for (`PaneSelect.Screen.bound`): every key of an answer is checked against it
   /// (`PaneAnswerDriver`, `KeyGuard.Intent.pane`). nil for the dialogs `DialogReader` reads. Memory only: a relaunch never presses on a record from disk.
   var paneBound: String?
+  /// The screen (`PaneSelect.Screen.bound`) a one-time notice was last answered on (`QuietNotice`): never answered twice, then a card.
+  var quietPressedFor: String?
   /// What the pane showed at the last look (`PaneSelect.Screen.bound`), since when (awake clock), and since when it has shown none. A tool permission's
   /// prompt is settled by its OWN rows holding still, not the whole screen: the activity dot above it never stops blinking.
   var paneSeen: String?

@@ -1,0 +1,11 @@
+⏺ Ready when you are.
+
+────────────────────────────────────────────────────────────
+ Try the new fullscreen renderer?
+
+ It draws without flicker and keeps long conversations smooth.
+
+❯ 1. Yes, try it
+  2. Not now
+
+Enter to select · ↑/↓ to navigate · Esc to cancel

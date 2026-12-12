@@ -1,7 +1,7 @@
 # Main or a thread session on a tool permission or the agent's own question (pane-prompts rows 8 and 9), drawn from the REAL 2.1.318 captures
 # (../real-2.1.318: bash-permission, askuser-select) and the synthetic screens beside them (../synthetic). Every key from the pane is logged
 # (FAKE_DLG_KEYLOG): DIGIT:<n>, UP, DOWN, ENTER, ESC, CHAR:<c>, and TEXT:<what was in the field> at the Enter that ends a typed answer.
-#   FAKE_PANE=tool|tool-other|question|multi|garbled|generic|question329|tool329 (the 329 ones: the REAL 2.1.329 captures; its free-text row is 4 and the focused footer differs)    which screen. `tool-other` is another command (../synthetic/bash-permission-other.txt).
+#   FAKE_PANE=renderer|compact (the one-time notices of issue 1439, ../synthetic) |tool|tool-other|question|multi|garbled|generic|question329|tool329 (the 329 ones: the REAL 2.1.329 captures; its free-text row is 4 and the focused footer differs)    which screen. `tool-other` is another command (../synthetic/bash-permission-other.txt).
 #   FAKE_PANE_STICKY=1     a key is logged and the screen stays as it was (a redraw that lags, or a prompt that does not go away)
 #   FAKE_PANE_BLINK=<file> while that file is there the pane shows no prompt (a redraw); then the same screen is back
 #   FAKE_PANE_SWAP=<file>  when that file appears the screen becomes the OTHER command's tool permission, as if another prompt took its place
@@ -31,6 +31,9 @@ case "$kind" in
   multi) file="$S/askuser-multi.txt" ;;
   garbled) file="$S/bash-permission-garbled.txt" ;;
   generic) file="$S/generic-select.txt" ;;
+  renderer) file="$S/renderer-offer.txt"; kind=generic ;;
+  compact) file="$S/autocompact-offer.txt"; kind=generic ;;
+  compact-two) file="$S/autocompact-two-keep.txt"; kind=generic ;;
 esac
 stty -echo -icanon min 1 time 0 2>/dev/null
 draw "$file"

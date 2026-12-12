@@ -50,6 +50,7 @@ import {
 import { hookStateFile, stateRuleSpot } from './thread-state-seed.ts'
 import { addAlwaysAllow, allowProblem, guardsAllowRules, workerAllowRules } from './worker-allow.ts'
 import { hookSharedState, STATE_HOOK, workerHookDir } from './worker-hook.ts'
+import { QUIET_NOTICE_SETTINGS, WORKER_SETTINGS_KEYS } from './worker-quiet-settings.ts'
 
 export {
   HOOK_LANG,
@@ -63,7 +64,7 @@ export {
 }
 
 import type { WorkerMcpPlan } from './worker-mcp.ts'
-import { checkMcpArgs, checkMcpSettings, connectorsOff, mcpArgs, projectMcp } from './worker-mcp-spec.ts'
+import { checkMcpArgs, checkMcpSettings, connectorsOff, isAgentFolder, mcpArgs, projectMcp } from './worker-mcp-spec.ts'
 
 /**
  * A best-effort layer: a thread session's shell is not to run `talos-app post`, since a post from there speaks in any thread
@@ -277,6 +278,8 @@ export type Trusted = {
   parentDeny?: readonly string[]
   /** The session's folder is not the agent folder: only `user` settings may load. */
   outsideAgentFolder?: boolean
+  /** The supervisor's own read: the session's real folder is the agent folder (`isAgentFolder`). Absent: not known. */
+  inAgentFolder?: boolean
   /**
    * A Talos distro (rooted-kit.ts rootedHookDir): the permission hook the settings run must be root's own file under this folder,
    * never a copy (Fable R2-3). Absent or null: a box that is no Talos distro.
@@ -523,24 +526,6 @@ function guardsPresent(talosHome: string): boolean {
 export const workerStatusLineCommand = (i: WorkerInputs): string =>
   usageRecorderCommand(i.permissionHook.python, workerUsagePath(i.talosHome, i.threadId))
 
-/** The top-level keys buildWorkerSpec writes: a rooted session's settings hold no other (Fable R4-2). */
-const WORKER_SETTINGS_KEYS = new Set([
-  'enabledPlugins',
-  'env',
-  'pluginConfigs',
-  'effortLevel',
-  'disableClaudeAiConnectors',
-  'deniedMcpServers',
-  'hooks',
-  'permissions',
-  'disableSkillShellExecution',
-  'statusLine',
-  'sandbox',
-  'autoContinueAtUsageLimit',
-  'autoMemoryDirectory',
-  'autoMemoryEnabled',
-])
-
 /**
  * The permission keys a rooted session's settings may carry: deny and ask only narrow, and defaultMode is the mode the supervisor
  * set from Main's, held to Main's ceiling by validateSpec's own check; disableAutoMode is the supervisor's own "disable" (and
@@ -697,6 +682,7 @@ export function buildWorkerSpec(i: WorkerInputs): WorkerSpec {
     env: { TELEGRAM_STATE_DIR: noChannel, IMESSAGE_STATE_DIR: noChannel, ...compactWindowEnv(i.compactWindow) },
   })
   if (i.effort !== null) settings.effortLevel = i.effort
+  Object.assign(settings, QUIET_NOTICE_SETTINGS)
   settings.autoContinueAtUsageLimit = i.autoContinueAtLimit ?? AUTO_CONTINUE_AT_LIMIT_DEFAULT // always written: a missing key reads as on
   if (i.autoMemory) Object.assign(settings, i.autoMemory)
   // Claude Code's own computer use is off for every session; a list also turns off the browser server
@@ -778,7 +764,9 @@ export function buildWorkerSpec(i: WorkerInputs): WorkerSpec {
       padding: 0,
     },
   }
-  if (!i.rooted) settings = projectMcp.apply(settings) // Talos's own project server, no other
+  // Talos's own project server, no other, and only where the folder is the agent folder (approval is by name: see worker-mcp-spec.ts)
+  const inAgentFolder = isAgentFolder(cwd, i.agentDir)
+  if (!i.rooted && inAgentFolder) settings = projectMcp.apply(settings)
   // the opt-in OS sandbox rides in the same file (the switch is on: the supervisor built it for this start)
   if (i.osSandbox) settings = withOsSandbox(settings, i.osSandbox)
   // an MCP server of the thread folder the owner has not approved there is not launched
@@ -801,6 +789,7 @@ export function buildWorkerSpec(i: WorkerInputs): WorkerSpec {
     mcp,
     settingSources: i.settingSources ?? null,
     outsideAgentFolder: i.cwd !== null && i.settingSources !== undefined,
+    inAgentFolder,
     osSandbox: i.osSandbox ?? null,
     ...(i.rooted ? { stateScript: rootedStateScript(i.permissionHook.script) } : {}),
     ...(i.autoContinueAtLimit === undefined ? {} : { autoContinueAtLimit: i.autoContinueAtLimit }),
@@ -937,7 +926,12 @@ export function validateSpec(spec: WorkerSpec, trusted: Trusted): void {
       state: trusted.rootedHook?.state ?? null,
     })
   }
-  projectMcp.check(settings, trusted.rootedHookDir === undefined ? undefined : trusted.rootedHookDir !== null, no)
+  projectMcp.check(
+    settings,
+    trusted.rootedHookDir === undefined ? undefined : trusted.rootedHookDir !== null,
+    trusted.inAgentFolder,
+    no,
+  )
   // a setting that switches every hook off drops the guards' hook and the permission relay: wider than Main
   if (settings.disableAllHooks !== undefined && settings.disableAllHooks !== false) no('escalation', 'disableAllHooks')
   const plugins = (settings.enabledPlugins ?? {}) as Json

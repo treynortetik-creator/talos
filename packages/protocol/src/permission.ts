@@ -336,6 +336,11 @@ export type ComposePermissionCardInput = {
   card_id: string
   thread_id: string
   now: number
+  /**
+   * How long the card stays open, in ms. Default PERMISSION_CARD_TTL_S (a channel card). A hook card is closed by the bridge's
+   * own backstop much sooner, so it passes that time here and its "Expires" line tells the truth.
+   */
+  ttl_ms?: number
   /** The bridge already saw this request id in this session (Claude Code drops channel verdicts for it). */
   repeated?: boolean
   /**
@@ -407,7 +412,7 @@ export function composePermissionCard(input: ComposePermissionCardInput): CardT 
     payload_hash: `sha256:${'0'.repeat(64)}`,
     state: 'pending',
     created_at: new Date(input.now).toISOString(),
-    expires_at: new Date(input.now + PERMISSION_CARD_TTL_S * 1000).toISOString(),
+    expires_at: new Date(input.now + (input.ttl_ms ?? PERMISSION_CARD_TTL_S * 1000)).toISOString(),
   }
   // Beside the card, outside the binding: bindingFrom() does not pick it, so the hash below is the same with or without it.
   if (input.explain) card.explain = { status: 'pending' }

@@ -2,6 +2,7 @@
 // A plan with a list is `--strict-mcp-config --mcp-config=<file> --no-chrome` with the connectors off. With the extra lock on (the OS
 // sandbox) the file is Talos's own locked one (protocol lockedWorkerMcpConfigPath), and a plan with no list (`all`) is only
 // `--strict-mcp-config --mcp-config=<file>`: the owner's servers are all in it, so no deny rule, plugin switch or connector switch goes with it.
+import { realpathSync } from 'node:fs'
 import {
   lockedWorkerMcpConfigPath,
   MCP_CONNECTOR_DENY,
@@ -16,31 +17,55 @@ type Json = Record<string, unknown>
 type No = (code: WorkerSpecError, detail: string) => never
 
 /**
- * The project MCP servers a worker pane approves in advance (settings `enabledMcpjsonServers`): Talos's own server and nothing else.
- * An agent folder nobody approved would otherwise stop the pane on Claude Code's "approve a project MCP server" prompt, and the
- * session never reads its inbox (a real SDK-to-CLI run). Any other project server still asks. A Talos distro's settings only narrow,
- * so it carries none.
+ * The project MCP servers a worker pane approves in advance (settings `enabledMcpjsonServers`): Talos's own server and nothing else, and
+ * ONLY in the agent folder, whose `.mcp.json` is Talos's own. An agent folder nobody approved would otherwise stop the pane on Claude
+ * Code's "approve a project MCP server" prompt, and the session never reads its inbox (a real SDK-to-CLI run). Approval is by NAME, so in
+ * a thread's own folder it would also approve a `.mcp.json` entry called `talos-app` that runs anything: there the server comes from
+ * the generated `--mcp-config`, which needs no approval. Any other project server still asks. A Talos distro's settings only narrow, so
+ * it carries none.
  */
 export const PROJECT_MCP_APPROVED: readonly string[] = [WORKER_MCP_APP]
 
-/** `settings` with the project-server approval a plain worker carries. */
+/** `settings` with the project-server approval a plain worker in the agent folder carries. */
 export const withProjectMcpApproval = (settings: Json): Json => ({
   ...settings,
   enabledMcpjsonServers: [...PROJECT_MCP_APPROVED],
 })
 
 /**
- * The last check on a spec's `enabledMcpjsonServers`. Wherever it is present it is exactly PROJECT_MCP_APPROVED (never wider, never another
- * server). `rooted` is the supervisor's own word: true on a Talos distro (settings only narrow: none), false on a plain worker (must carry
- * it), undefined in the planner's internal call, which does not know the distro (present must be exact, absent is allowed).
+ * Whether the session's folder (`cwd`, already its real path) is the agent folder: the two real paths equal, exactly (no case folding,
+ * so a folder that only differs in case is another folder), a subfolder is not. An agent folder that cannot be resolved is none.
  */
-export function checkProjectMcpApproval(settings: Json, rooted: boolean | undefined, no: No): void {
+export function isAgentFolder(cwd: string, agentDir: string): boolean {
+  try {
+    const trim = (p: string) => (p.length > 1 ? p.replace(/\/+$/, '') : p)
+    return trim(realpathSync(cwd)) === trim(realpathSync(agentDir))
+  } catch {
+    return false
+  }
+}
+
+/**
+ * The last check on a spec's `enabledMcpjsonServers`. Wherever it is present it is exactly PROJECT_MCP_APPROVED (never wider, never another
+ * server). `rooted` is the supervisor's own word: true on a Talos distro (settings only narrow: none), false on a plain worker.
+ * `inAgentFolder` is the supervisor's own read of the folder (`isAgentFolder`): a plain worker carries it exactly there and nowhere else.
+ * undefined in the planner's internal call, which knows neither (present must be exact, absent is allowed).
+ */
+export function checkProjectMcpApproval(
+  settings: Json,
+  rooted: boolean | undefined,
+  inAgentFolder: boolean | undefined,
+  no: No,
+): void {
   const have = settings.enabledMcpjsonServers
   if (have !== undefined && JSON.stringify(have) !== JSON.stringify(PROJECT_MCP_APPROVED))
     no('forbidden_env', 'enabledMcpjsonServers must approve talos-app and no other project server')
   if (rooted === true && have !== undefined)
     no('forbidden_env', 'a Talos distro’s settings carry no enabledMcpjsonServers')
-  if (rooted === false && have === undefined) no('forbidden_env', 'enabledMcpjsonServers must approve talos-app')
+  if (rooted === false && inAgentFolder === true && have === undefined)
+    no('forbidden_env', 'enabledMcpjsonServers must approve talos-app in the agent folder')
+  if (rooted === false && inAgentFolder === false && have !== undefined)
+    no('forbidden_env', 'enabledMcpjsonServers must not approve talos-app outside the agent folder')
 }
 
 /** The two uses of the project-server approval in worker-spec.ts: written into the settings, and held by the last check. */

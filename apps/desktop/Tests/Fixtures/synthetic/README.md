@@ -59,3 +59,5 @@ SYNTHETIC screens, not captures: each is a real capture from `../real-2.1.318` w
   are made from it in the tests.
 - `perm-subagent-rm-quotes-login.txt`: `../real-2.1.322/perm-subagent-rm-120x40.txt` with one row, `  Select login method:`, added at line 13, as a transcript
   that quotes the sign-in question above a real permission prompt: the prompt must still be told (`PromptRelayTests`).
+- `renderer-offer.txt`, `autocompact-offer.txt`: written by hand (issue 1439), not captures. Claude Code 2.1.346's one-time "Try the new fullscreen renderer?" (`1. Yes, try it` / `2. Not now`) and "Auto will now compact near 400k tokens…" (`Apply` / `Keep 1M`) questions, drawn from the words in the owner's report. The body text and footers are guesses; replace with captures when one is made. For `QuietNoticeTests` and the worker's automatic "no change" answer.
+- `autocompact-two-keep.txt`: written by hand (issue 1439), not a capture: `autocompact-offer.txt` with a third row that could also be the "keep" one, so Talos cannot tell which is the no-change answer and must offer a card, pressing nothing.

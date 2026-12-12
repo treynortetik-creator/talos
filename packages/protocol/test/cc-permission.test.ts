@@ -37,7 +37,7 @@ const req = (over: Partial<Record<'request_id' | 'tool_name' | 'description' | '
   input_preview: '{"command": "pnpm test"}',
   ...over,
 })
-const compose = (r = req(), extra: { repeated?: boolean; client_version?: string } = {}) =>
+const compose = (r = req(), extra: { repeated?: boolean; client_version?: string; ttl_ms?: number } = {}) =>
   composePermissionCard({
     request: r,
     card_id: CARD_ID,
@@ -103,6 +103,10 @@ describe('composePermissionCard', () => {
     const c = compose()
     expect(PERMISSION_CARD_TTL_S).toBe(604_800)
     expect(Date.parse(c.expires_at) - Date.parse(c.created_at)).toBe(604_800_000)
+  })
+  it('a card composed with a lifetime expires then (the hook path passes its backstop time)', () => {
+    const c = compose(undefined, { ttl_ms: 3_700_000 })
+    expect(Date.parse(c.expires_at) - Date.parse(c.created_at)).toBe(3_700_000)
   })
   it('risk: low for every tool (a tap approves): Bash, Write, Edit, NotebookEdit, MCP tools, unknown and read-only', () => {
     for (const t of ['Bash', 'Write', 'Edit', 'NotebookEdit', 'mcp__github__create_pr', 'SomeNewTool', 'Read', 'Glob'])

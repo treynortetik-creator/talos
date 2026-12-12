@@ -17,7 +17,15 @@ import {
   signNativeGrant,
 } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
-import { eventually, HARNESS_START_MS, type Harness, sleep, startHarness, waitFor } from './helpers.ts'
+import {
+  eventually,
+  HARNESS_START_MS,
+  type Harness,
+  pushCardResolvePastRelay,
+  sleep,
+  startHarness,
+  waitFor,
+} from './helpers.ts'
 
 setDefaultTimeout(t(30_000)) // a test that starts a harness says HARNESS_START_MS plus its own waits itself
 
@@ -727,6 +735,25 @@ describe('Approve binds what the notification showed', () => {
       })
       expect(h.relay.frames.some((x) => x.direction === 'from_bridge' && x.frame.type === 'error')).toBe(false)
     })
+
+    for (const via of ['the app tap', 'the notification tap'] as const) {
+      test(`an Allow after the card ran out (${via}) is refused as expired and no verdict reaches Claude Code`, async () => {
+        const sent: unknown[] = []
+        const card = await permissionCard(async (v) => void sent.push(v))
+        // a channel card keeps the 7 days (only a hook card is closed sooner, by the bridge's own backstop)
+        expect(Date.parse(card.expires_at) - Date.parse(card.created_at)).toBe(604_800_000)
+        // the card ran out a millisecond ago on this Mac's clock; the relay (a fake that lets it through) cannot save it
+        h.bridge.ctx.store.db
+          .query('UPDATE cards SET expires_at = ? WHERE id = ?')
+          .run(new Date(Date.now() - 1).toISOString(), card.id)
+        const f =
+          via === 'the app tap' ? await pushCardResolvePastRelay(h, card, card.payload_hash) : await approve(card)
+        expect((await errorFor(f.id)).code).toBe('card_expired')
+        expect(h.bridge.ctx.ledger.get(card.id)?.state).toBe('expired')
+        expect(sent).toHaveLength(0)
+        expect(h.bridge.ctx.permission.openCount).toBe(0)
+      })
+    }
 
     test('the control: an Allow that reaches Claude Code is not refused', async () => {
       const sent: unknown[] = []

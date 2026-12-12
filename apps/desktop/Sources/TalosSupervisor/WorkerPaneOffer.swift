@@ -48,6 +48,12 @@ extension WorkerManager {
     // a different screen in place of the offered one: that offer ends (a tap for it presses nothing) and a new sighting follows once it holds still
     if r.offer.isPane, r.offer.paneBound != s.bound, r.entry.dialog != nil, r.offer.enterUnsentFor == nil { endOffer(id) }
     if t - (rt[id]?.offer.paneSince ?? t) >= options.dialogSettle {
+      // one of Claude Code's one-time notices (`QuietNotice`): answered the no-change way here, at most once per screen; when that did not
+      // take (or the screen stays), it is offered as a card like any other menu, so it never ends up unnoticed
+      if let row = QuietNotice.safeRow(s), r.offer.quietPressedFor != s.bound {
+        rt[id]?.offer.quietPressedFor = s.bound
+        if pressQuietNotice(id, s, row) { return true }
+      }
       offerPane(id, s)
     } else {
       rt[id]?.offer.cardComing = true
@@ -90,5 +96,19 @@ extension WorkerManager {
     rt[id]?.offer.enterUnsentFor = nil
     rt[id]?.offer.paneBound = s.bound
     dirty = true
+  }
+
+  /// Presses the no-change row of a one-time notice through the same checked path a card's tap takes (every key against a fresh read of this
+  /// exact screen, never while a client may be typing). True when the key went and the screen took it.
+  func pressQuietNotice(_ id: String, _ s: PaneSelect.Screen, _ row: Int) -> Bool {
+    let label = s.rows[row].label
+    let t = now()
+    let offer = DialogOffer(
+      id: DialogOffer.newId(), kind: .genericSelect, subject: s.displaySubject, options: PaneSelect.offered(s), cursor: nil, free_text: nil,
+      seen_at: ISOTime.string(t), expires_at: ISOTime.string(t + options.cardLifetime))
+    rt[id]?.offer.paneBound = s.bound
+    let out = pressPane(id, offer, row, label, text: nil)
+    audit("worker_notice_answered thread=\(id) answer=\(label) outcome=\(out.outcome)")
+    return out.outcome == .pressed
   }
 }

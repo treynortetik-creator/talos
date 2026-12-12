@@ -42,15 +42,17 @@ import { renderHookCall } from './hook-render.ts'
 import { noteMainHook } from './main-hook-note.ts'
 import { hostedMainPids } from './main-sdk-proof.ts'
 import { parseQuestions, parseSdkQuestions } from './question.ts'
-import type {
-  ChannelRequest,
-  HookDecision,
-  HookOffer,
-  HookRequest,
-  Pending,
-  PreCheck,
-  RelayNote,
-  ResolveOutcome,
+import {
+  type ChannelRequest,
+  HOOK_BACKSTOP_LEAD_MS,
+  HOOK_MAX_WAIT_MS,
+  type HookDecision,
+  type HookOffer,
+  type HookRequest,
+  type Pending,
+  type PreCheck,
+  type RelayNote,
+  type ResolveOutcome,
 } from './relay-types.ts'
 import { sdkSessionOk } from './sdk-ask.ts'
 import { ResultWatch, safeTranscriptPath } from './transcript-watch.ts'
@@ -64,11 +66,6 @@ export type VerdictSender = (verdict: PermissionVerdictT) => Promise<void>
  * second card would be a double). Claude Code starts both at the same moment, so the twin is normally there already.
  */
 const HOOK_RELAY_GRACE_MS = 1_500
-/**
- * Backstop only: Claude Code ends the hook when the prompt is answered at the Mac or blocked by its own countdown, and the hook's
- * socket closing closes the card. This covers a hook that is somehow neither answered nor ended.
- */
-const HOOK_MAX_WAIT_MS = 3_700_000
 const HOOK_MAX_OPEN = 16
 /** How often a hook card's transcript is looked at for its call's result. */
 const RESULT_WATCH_MS = 1_000
@@ -834,6 +831,7 @@ export class PermissionRelay {
       card_id: newId('c'),
       thread_id: req.thread ?? ctx.config.config.default_thread,
       now: nowMs,
+      ttl_ms: this.hookMaxWaitMs, // the card's expiry is when the backstop below closes it
       client_version: PERMISSION_MIN_CLIENT_VERSION,
       deny_note: true, // this card's Deny goes to the hook, whose deny answer can carry the owner's words
       // a rule Claude Code offered, plain enough to show: the card offers "for this session" too (permission.ts refuses an offer it cannot show whole)
@@ -880,7 +878,8 @@ export class PermissionRelay {
       }
       this.hookWaiters.set(card.id, settle)
       signal.addEventListener('abort', onAbort, { once: true })
-      timer = ctx.clock.setTimeout(() => this.closeHookCard(card.id, 'timeout'), this.hookMaxWaitMs)
+      const due = nowMs + this.hookMaxWaitMs - HOOK_BACKSTOP_LEAD_MS // just before the card's expiry: no tie with the ledger's timer
+      timer = ctx.clock.setTimeout(() => this.closeHookCard(card.id, 'timeout'), Math.max(0, due - ctx.clock.now()))
     })
     // Not awaited: the send can take many seconds, and a tap, a timeout or the hook leaving must be heard meanwhile.
     // The send starts here, before runHook returns (the Promise executor runs at once, and a synchronous throw from it becomes a

@@ -263,6 +263,29 @@ public struct WorkerSpec: Equatable, Sendable {
     return m.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "._[]-".contains($0)) }
   }
 
+  /// Claude Code's own one-time prompts and notices, turned off in the settings a thread session gets (issue 1439): Talos cannot
+  /// make a card of them, so one on a thread's pane stalled that thread and Main answered in its place. Only keys the Claude Code
+  /// docs (code.claude.com/docs/en/settings-reference) list as taking effect from any settings file, each of which only HIDES
+  /// something and answers no question for the owner:
+  /// - `feedbackSurveyRate` 0: the "How is Claude doing this session?" survey, which takes keystrokes in the pane (docs: "Set 0 to
+  ///   keep the survey from appearing").
+  /// - `spinnerTipsEnabled` false: the tips under the spinner.
+  /// - `awaySummaryEnabled` false: the recap shown when the owner returns to the terminal.
+  /// - `tui` "default": the classic renderer (a pane runs it today). Docs, "Fullscreen by default": the startup dialog "Try the new
+  ///   fullscreen renderer?" is offered only to a session that has no saved `tui` setting. `QuietNotice` answers `Not now` if it shows anyway.
+  /// - NOT `autoCompactWindow`: a key in the `--settings` file outranks the owner's own `~/.claude/settings.json`, so it would silently replace a
+  ///   window the owner set. The one-time "compact near 400k" question is answered `Keep` by the supervisor instead (`QuietNotice`).
+  /// Left alone on purpose, because setting them would answer a consent prompt for the owner: `skipDangerousModePermissionPrompt`
+  /// (the bypass confirmation), `skipAutoPermissionPrompt` (auto mode is off for workers anyway), `enableAllProjectMcpServers`,
+  /// and the folder-trust and onboarding state in `~/.claude.json` (trust is the supervisor's `FolderTrust`, a card otherwise).
+  /// No documented key hides the "what's new" notice; it is not covered here.
+  static var quietNoticeSettings: [String: Any] { [
+    "feedbackSurveyRate": 0,
+    "spinnerTipsEnabled": false,
+    "awaySummaryEnabled": false,
+    "tui": "default",
+  ] }
+
   public static func build(_ i: Inputs) throws -> WorkerSpec {
     guard isThreadId(i.threadId) else { throw BuildError.badThread(i.threadId) }
     guard isUUID(i.sessionId) else { throw BuildError.badSessionId(i.sessionId) }
@@ -361,6 +384,11 @@ public struct WorkerSpec: Equatable, Sendable {
     // shell from skills or custom commands, which runs with no prompt at all (Hestia's third review, F2 and F3)
     settings["disableAutoMode"] = "disable"
     settings["disableSkillShellExecution"] = true
+    settings.merge(Self.quietNoticeSettings) { _, new in new }
+    // Talos's own project MCP server is approved in advance, and ONLY in the agent folder (its `.mcp.json` is Talos's own): its prompt would
+    // stop that pane. Never for a thread folder: approval is by NAME, and a project's `.mcp.json` (or one above it, up to its git root) can
+    // define its own `talos-app` with any command. A thread folder gets Talos's server from the generated `--mcp-config`, which needs no approval.
+    if Self.isAgentFolder(cwd, i.agentDir) { settings["enabledMcpjsonServers"] = [WorkerMcp.appName] }
     // Claude Code's own computer use is off for every session; a list also turns off the browser server
     settings["deniedMcpServers"] = (connectorsOff ? WorkerMcp.neverOpen : WorkerMcp.alwaysDenied).map { ["serverName": $0] }
     if connectorsOff { settings["disableClaudeAiConnectors"] = true }
@@ -569,7 +597,16 @@ public struct WorkerSpec: Equatable, Sendable {
 
   /// The identity of a folder for "one worker per folder": realpath, no trailing slash, case-folded (APFS). `cwd` as
   /// given when it doesn't resolve.
-  public static func folderKey(_ cwd: String) -> String {
+  public static func folderKey(_ cwd: String) -> String { folderKey(cwd, caseSensitive: volumeIsCaseSensitive) }
+
+  /// Whether the volume holding `path` tells `Foo` from `foo` (`volumeSupportsCaseSensitiveNamesKey`). Unreadable: false (names are folded).
+  static func volumeIsCaseSensitive(_ path: String) -> Bool {
+    (try? URL(fileURLWithPath: path).resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]))?.volumeSupportsCaseSensitiveNames ?? false
+  }
+
+  /// `folderKey` with the volume's case rule given: names are folded only on a volume that ignores case, so `~/Talos-Agent` is not the agent
+  /// folder `~/talos-agent` on one that does not.
+  static func folderKey(_ cwd: String, caseSensitive: (String) -> Bool) -> String {
     let r: String
     if let p = realpath(cwd, nil) {
       r = String(cString: p)
@@ -577,7 +614,20 @@ public struct WorkerSpec: Equatable, Sendable {
     } else {
       r = cwd
     }
-    return r.lowercased().replacingOccurrences(of: "/+$", with: "", options: .regularExpression)
+    let trimmed = r.replacingOccurrences(of: "/+$", with: "", options: .regularExpression)
+    return caseSensitive(r) ? trimmed : trimmed.lowercased()
+  }
+
+  /// Whether the session's folder is the agent folder: the two real paths equal EXACTLY (a link to it, a trailing slash, yes; another case,
+  /// a subfolder or a parent, no; an agent folder that does not resolve is none). The one fact Talos's own MCP server is approved by.
+  public static func isAgentFolder(_ cwd: String, _ agentDir: String) -> Bool {
+    func real(_ p: String) -> String? {
+      guard let r = realpath(p, nil) else { return nil }
+      defer { free(r) }
+      return String(cString: r).replacingOccurrences(of: "/+$", with: "", options: .regularExpression)
+    }
+    guard let a = real(cwd), let b = real(agentDir) else { return false }
+    return a == b
   }
 
   /// The folder re-check before every start (docs/OPTION-C.md: the bridge checks a thread folder only when it changes,

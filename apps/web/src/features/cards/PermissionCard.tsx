@@ -43,7 +43,7 @@ import { IconAlert } from '../../ui/icons.tsx'
 import { Button } from '../../ui/index.ts'
 import { Textarea } from '../../ui/textarea.tsx'
 import { useVisualViewport } from './useVisualViewport.ts'
-import { formatClock, revealHidden } from './util.ts'
+import { formatExpiry, revealHidden } from './util.ts'
 
 /** How much of the call the compact card in the thread shows; the sheet shows all of it. */
 const PREVIEW_CHARS = 160
@@ -219,7 +219,7 @@ export function PermissionCardLive(props: Props) {
       ) : null}
       {card.deny_note && props.onDenyWithNote ? <DenyNote busy={busy} onSend={props.onDenyWithNote} /> : null}
       <p className="mt-2 font-mono text-xs text-text-2" data-testid="card-expiry">
-        Expires {formatClock(new Date(cardExpiryMs(card)).toISOString(), timeZone)} if untouched
+        Expires {formatExpiry(new Date(cardExpiryMs(card)).toISOString(), timeZone, now)} if untouched
       </p>
       {open && allowable ? (
         <ApprovalSheet {...props} summaryValue={summary?.value} onClose={() => setOpen(false)} />

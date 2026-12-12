@@ -27,6 +27,7 @@ import { t } from '@talos-app/testkit'
 import { pgidOf } from '../src/hub/server.ts'
 import { foldWhitespace } from '../src/permission/hook-render.ts'
 import { TOO_LONG_AGENT_CHANGE } from '../src/permission/relay.ts'
+import { HOOK_MAX_WAIT_MS } from '../src/permission/relay-types.ts'
 import { eventually, type Harness, sleep, startHarness, waitFor } from './helpers.ts'
 
 // the waits of one test (the harness's start, an owner answer, the hook's reply) add up past bun's 5 s default
@@ -308,6 +309,15 @@ describe('no decision unless the owner answered', () => {
     const err = await x.relay.expectFrame('error', (e) => e.code === 'card_expired', { direction: 'to_app' })
     expect(err.code).toBe('card_expired')
     expect(x.bridge.ctx.permission.openCount).toBe(0)
+  })
+
+  test('a hook card says when the backstop closes it: its expiry is creation plus the ceiling, and the ledger agrees', async () => {
+    const x = await start()
+    const call = rawCall(x.home, permLine())
+    const card = await cardWith(x, 'rm -rf')
+    expect(Date.parse(card.expires_at) - Date.parse(card.created_at)).toBe(HOOK_MAX_WAIT_MS)
+    expect(x.bridge.ctx.ledger.get(card.id)?.expires_at).toBe(card.expires_at)
+    call.close()
   })
 
   test('the hook goes away (killed, or the owner answered at the Mac): the card closes and nothing can answer it', async () => {

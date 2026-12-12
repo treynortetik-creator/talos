@@ -682,6 +682,7 @@ export function workerPlanner(given: PlannerInputs) {
         mcp,
         settingSources: sources,
         outsideAgentFolder: !isAgentFolder,
+        inAgentFolder: isAgentFolder,
         rootedHookDir: rootedDir,
         ...rootedTrust(rooted ? hook : null, inputs, i.agentDir),
       })

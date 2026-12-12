@@ -1001,7 +1001,7 @@ describe('every place a job leaves steps out says NOT RUN', () => {
         const r = swiftRepo(jobs)
         expect(await r.start([...noStatus, '--jobs', 'desktop'], { TALOS_CI_FORCE_DESKTOP: '1' }).done, why).toBe(1)
         const lines = notRun(r.log('desktop'))
-        expect(lines).toHaveLength(16)
+        expect(lines).toHaveLength(17) // ci.sh's steps, tmux-probe-test.sh included (#1435)
         expect(lines.every((l) => l.endsWith(`(${why})`))).toBe(true)
         expect(lines.some((l) => l.startsWith('NOT RUN: guards-test.sh(auto-update-apply-test.sh,'))).toBe(true)
         expect(side(r, 'desktop')).toBe(`${lines.join('\n')}\n`)

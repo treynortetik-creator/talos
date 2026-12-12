@@ -1,0 +1,11 @@
+⏺ Ready when you are.
+
+────────────────────────────────────────────────────────────
+ Auto will now compact near 400k tokens…
+
+ Choose what your 1M models do.
+
+❯ 1. Apply
+  2. Keep 1M
+
+Enter to confirm · Esc to cancel

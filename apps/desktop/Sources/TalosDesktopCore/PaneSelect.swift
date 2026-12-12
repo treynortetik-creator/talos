@@ -99,7 +99,8 @@ public enum PaneSelect {
     if toolFooters.contains(footer) { return readTool(tail) }
     if questionFooters.contains(footer), let question = readQuestion(tail, freeTextAt: freeTextAt) { return question }
     // the fallback: a numbered menu with no reader of its own, read whole (`PaneGeneric.swift`)
-    return freeTextAt == nil ? readGeneric(tail) : nil
+    // (a one-time notice whose title ends in an ellipsis is read by `QuietNotice`, which answers it the no-change way)
+    return freeTextAt == nil ? (readGeneric(tail) ?? QuietNotice.read(tail)) : nil
   }
 
   /// The usage-limit menu as a card's screen: only when the footer says Esc cancels it (the one key every button starts with), and with the numbered

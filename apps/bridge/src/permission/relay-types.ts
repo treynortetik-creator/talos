@@ -92,3 +92,11 @@ export type RelayNote = {
 }
 /** A Main-session hook card with a session offer that no relay card has been paired with yet (a relay request for the same call is then not made). */
 export type HookOffer = { tool: string; json: string; at: number }
+
+/**
+ * Backstop only: Claude Code ends the hook when the prompt is answered at the Mac or blocked by its own countdown, and the hook's
+ * socket closing closes the card. This covers a hook that is somehow neither answered nor ended.
+ */
+export const HOOK_MAX_WAIT_MS = 3_700_000
+/** The backstop fires this much before the card's own expiry, so the two never tie. */
+export const HOOK_BACKSTOP_LEAD_MS = 10

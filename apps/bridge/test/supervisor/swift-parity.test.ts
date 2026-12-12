@@ -58,7 +58,9 @@ import {
   STATE_HOOK,
   workerHookDir,
 } from '../../src/supervisor/worker-hook.ts'
+import { PROJECT_MCP_APPROVED } from '../../src/supervisor/worker-mcp-spec.ts'
 import { stateFileAllowRules, stateFileDenyRules } from '../../src/supervisor/worker-policy.ts'
+import { QUIET_NOTICE_SETTINGS } from '../../src/supervisor/worker-quiet-settings.ts'
 import {
   HOOK_CLEAN_LINE,
   HOOK_LANG,
@@ -753,6 +755,34 @@ describe('Main auto-memory and the usage-limit switch in the worker settings', (
     expect(swift('TalosDesktopCore/WorkerSpec.swift')).toContain(
       'settings[AutoContinueAtLimit.settingsKey] = i.autoContinueAtLimit',
     )
+  })
+  it('both sides pre-set the same Claude Code notices and prompts (issue 1439), and never a consent key', () => {
+    const mac = swift('TalosDesktopCore/WorkerSpec.swift')
+    for (const [k, v] of Object.entries(QUIET_NOTICE_SETTINGS)) {
+      const swiftValue = typeof v === 'string' ? `"${v}"` : String(v)
+      expect(mac).toContain(`"${k}": ${swiftValue}`)
+    }
+    // neither side writes a compact window (it would outrank the owner's own)
+    expect(mac).not.toMatch(/"autoCompactWindow"/)
+    for (const k of ['skipDangerousModePermissionPrompt', 'skipAutoPermissionPrompt', 'enableAllProjectMcpServers']) {
+      expect(mac).not.toMatch(new RegExp(`settings\\["${k}"\\]|"${k}":`))
+      expect(Object.keys(QUIET_NOTICE_SETTINGS)).not.toContain(k)
+    }
+    // Talos's own project MCP server, and only it, on the Mac as on a plain Linux worker, and ONLY in the agent folder (the condition, not
+    // just the line: approval is by name, so a project folder's own .mcp.json naming talos-app would be approved)
+    expect(mac).toContain(
+      'if Self.isAgentFolder(cwd, i.agentDir) { settings["enabledMcpjsonServers"] = [WorkerMcp.appName] }',
+    )
+    expect(mac).not.toMatch(/settings\["enabledMcpjsonServers"\] = \[WorkerMcp\.appName\]\s*\n/)
+    const linux = readFileSync(join(import.meta.dir, '../../src/supervisor/worker-spec.ts'), 'utf8')
+    expect(linux).toContain('if (!i.rooted && inAgentFolder) settings = projectMcp.apply(settings)')
+    expect(linux).toContain('const inAgentFolder = isAgentFolder(cwd, i.agentDir)')
+    // the same rule on both: the two real paths equal exactly, a trailing slash aside
+    const spec = readFileSync(join(import.meta.dir, '../../src/supervisor/worker-mcp-spec.ts'), 'utf8')
+    expect(spec).toContain('trim(realpathSync(cwd)) === trim(realpathSync(agentDir))')
+    expect(mac).toContain('return a == b')
+    expect(mac).toContain('guard let a = real(cwd), let b = real(agentDir) else { return false }')
+    expect(PROJECT_MCP_APPROVED).toEqual(['talos-app'])
   })
   it('the Mac audits under the bridge event names', () => {
     const plan = swift('TalosSupervisor/WorkerLaunchPlan.swift')
