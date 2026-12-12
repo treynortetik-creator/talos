@@ -12,7 +12,7 @@
     "@talos-app/testkit": "workspace:*"
   },
   "devDependencies": {
-    "@modelcontextprotocol/server-basic-vanillajs": "2.0.3",
-    "@modelcontextprotocol/server-system-monitor": "2.0.3"
+    "@modelcontextprotocol/server-basic-vanillajs": "2.0.4",
+    "@modelcontextprotocol/server-system-monitor": "2.0.4"
   }
 }
