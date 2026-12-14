@@ -25,3 +25,29 @@ Rules (spec section 9, WP0 seam; frozen):
 - Each module owns its directory: WP1 `core/`, WP2 `auth/`, WP3 `hooks/`, WP4 `voice/`.
 - `voice/` is archived (2026-11-19, docs/archived/voice.md): the module's code is gone, but its migration files stay and still
   run, so the tables (`voice_usage`, `voice_dictation_usage`) exist on every relay and a restored module finds them.
+
+## Snapshots and the way back
+
+Before the first pending migration of a boot, the relay takes SQLite's exclusive lock on its database and copies it to
+`<DATA_DIR>/snapshots/relay-<UTC stamp>-before-v<version>.sqlite` (`VACUUM INTO`: one consistent read; the file is written
+under a temporary name and renamed, so a snapshot is always whole). `<version>` is the NEW build, the one about to migrate.
+What a snapshot holds is its last applied migration (`module/name`): the log line and `snapshots` print it. The newest 3 are
+kept, and the one just written is never deleted. A brand-new database, or a boot with nothing pending, takes none. The
+snapshots directory counts toward `VOLUME_SOFT_CAP_MB`.
+
+- The relay refuses to migrate, with a log line and a non-zero exit, when another process has the database open (an old deploy
+  still draining on the same volume keeps serving), when the volume has less free space than the database plus a margin, or when
+  the copy cannot be made. Nothing has changed in any of those cases; the platform's retry picks it up.
+- A migration that fails closes the database, puts the snapshot back, deletes that snapshot, logs it and exits non-zero. So does
+  a start-up check that fails after the migrations ran (a module's registration, or the DATA_KEY check). The runtime's sweeps and
+  timers start only after every registration, so nothing but the migrations wrote since the copy. The restore takes the exclusive
+  lock again first and does nothing if another process has opened the database since. If the restore itself fails, that is logged
+  and the original error is still the one the process dies with.
+- By hand: `node dist/snapshot.js snapshots` lists them with what each holds; `node dist/snapshot.js restore-snapshot [name]`
+  restores the newest, or the named one (`DATA_DIR` as for the relay). It takes the same exclusive lock and refuses, changing
+  nothing, while the relay or anything else has the database open: stop it first (on Railway, stop the deploy, then use a shell
+  on the volume). The live database is replaced and its current state is not kept, so copy it first if you want it. Then start
+  the build that ran BEFORE the failed update, the one that matches the snapshot's last migration, not the build named in the file:
+  that build would migrate the database again.
+- Design after T3 Code's service launcher (back up before an update, restore when the new version fails, drop the backup once it
+  holds). Not built: a trial run of the new version after it listens.

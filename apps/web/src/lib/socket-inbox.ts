@@ -28,17 +28,25 @@ export function createSocketInbox(c: SocketCtx) {
    * Saves the queue so a change made offline survives a closed tab. A save the storage refuses is not forgotten: the queue
    * stays in memory (it is what is sent), and the save is tried again on the next change and on a timer until it lands.
    */
-  function saveInboxQueue() {
+  function saveInboxQueue(): Promise<void> {
     if (c.inboxSaveTimer) {
       clearTimeout(c.inboxSaveTimer)
       c.inboxSaveTimer = null
     }
-    const writing = [...c.inboxQueue] // what is saved is what the queue holds now, not what it held at an earlier failure
-    void storage.put('cache', INBOX_QUEUE, writing).catch(() => {
+    // Another tab of the same profile shares this storage: its saved changes stay, unless this tab settled them.
+    return (async () => {
+      let other: Array<[string, InboxPatch]> = []
+      try {
+        const q = await storage.get<Array<[string, InboxPatch]>>('cache', INBOX_QUEUE)
+        if (Array.isArray(q)) other = q.filter(([id]) => !c.inboxQueue.has(id) && !c.inboxSettledIds.has(id))
+      } catch {}
+      const writing = [...other, ...c.inboxQueue] // what the queue holds now, not what it held at an earlier failure
+      await storage.put('cache', INBOX_QUEUE, writing)
+    })().catch(() => {
       if (c.closed || c.inboxSaveTimer) return
       c.inboxSaveTimer = setTimeout(() => {
         c.inboxSaveTimer = null
-        if (!c.closed) saveInboxQueue()
+        if (!c.closed) void saveInboxQueue()
       }, INBOX_SAVE_RETRY_MS)
     })
   }
@@ -114,7 +122,8 @@ export function createSocketInbox(c: SocketCtx) {
     const newest = c.inboxQueue.get(f.eventId) === f.patch
     if (newest) {
       c.inboxQueue.delete(f.eventId)
-      saveInboxQueue()
+      c.inboxSettledIds.add(f.eventId)
+      void saveInboxQueue()
       if (outcome === 'refused') takeBack(f.eventId, f.patch)
       c.inboxBefore.delete(f.eventId)
     } else if (outcome === 'acked') {

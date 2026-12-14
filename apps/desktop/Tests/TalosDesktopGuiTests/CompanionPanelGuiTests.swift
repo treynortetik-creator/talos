@@ -749,7 +749,7 @@ struct CompanionPanelGuiTests {
     fx.controller.startRoundsForTest()
     #expect(fx.controller.isWalking)
     fx.spin(0.8)
-    #expect(p.frame.origin.x != home.x, "he is walking")
+    #expect(fx.controller.spriteOriginForTest?.x != home.x, "he is walking")
     #expect(p.frame.origin.y == home.y)
     fx.controller.hoverForTest(true)
     #expect(!fx.controller.isWalking)
@@ -767,7 +767,8 @@ struct CompanionPanelGuiTests {
     // A pointer that reaches him mid-walk stops it.
     fx.controller.startRoundsForTest()
     #expect(fx.controller.isWalking)
-    fx.pointer = CGPoint(x: p.frame.midX, y: p.frame.midY)
+    let me = try #require(fx.controller.spriteOriginForTest)
+    fx.pointer = CGPoint(x: me.x + p.frame.width / 2, y: me.y + p.frame.height / 2)  // on HIM, not on the wide panel's middle
     fx.spin(0.4)
     #expect(!fx.controller.isWalking)
     #expect(p.frame.origin == home)
@@ -781,7 +782,7 @@ struct CompanionPanelGuiTests {
     let home = p.frame
     fx.controller.startRoundsForTest()
     fx.spin(0.8)
-    #expect(p.frame.origin != home.origin, "he is out walking")
+    #expect(fx.controller.spriteOriginForTest != home.origin, "he is out walking")
     fx.pointer = CGPoint(x: home.midX, y: home.midY)  // rests on his home spot: the cut leaves him where he stands
     fx.spin(0.4)
     #expect(!fx.controller.isWalking)
@@ -825,7 +826,7 @@ struct CompanionPanelGuiTests {
     fx.controller.startRoundsForTest()
     fx.spin(0.8)
     #expect(fx.controller.isWalking)
-    let midWalk = p.frame
+    let midWalk = CGRect(origin: try #require(fx.controller.spriteOriginForTest), size: p.frame.size)
     try #require(midWalk != home, "setup: he is out walking")
     // On his screen (compose anchors only there) but over neither the mid-walk frame nor his home frame.
     let corner = fx.screens[0].frame
@@ -837,26 +838,78 @@ struct CompanionPanelGuiTests {
     #expect(anchor != midWalk, "not where he was mid-step")
   }
 
-  @Test func aWalkNeverMovesHimMoreThanFortyFiveTimesOrOffTheScreen() throws {
+  @Test func aWalkStaysOnTheScreenAndEndsInsideEightSecondsPlusTheGetUp() throws {
     _ = NSApplication.shared
     let fx = CompanionFixture(enabled: true)
     defer { fx.done() }
     let p = try #require(fx.controller.spritePanelForTest)
-    var xs = Set<CGFloat>()
+    let home = p.frame.origin
     fx.controller.startRoundsForTest()
     let start = Date()
-    // The walk is one step per tick along a path of at most 23 places, so how long it lasts follows from the count checked
-    // below; the loop's cap only ends a hang on a busy machine.
-    while fx.controller.isWalking && Date().timeIntervalSince(start) < 60 {
-      xs.insert(p.frame.origin.x)
+    while fx.controller.isWalking && Date().timeIntervalSince(start) < 20 {
       #expect(fx.screens[0].visibleFrame.contains(p.frame))
+      #expect(p.frame.origin.y == home.y, "he walks along his line")
       fx.spin(0.05)
     }
-    #expect(xs.count <= 24, "moves in 8 pt steps out and back: at most 23 distinct places")
     #expect(!fx.controller.isWalking)
-    // The loop above has no time limit, so the time a walk may take is pinned where it comes from: one step per tick, at most
-    // 46 steps (23 places out and back), so the whole walk is under 8 s whatever the machine is doing.
-    #expect(46 * CompanionController.walkTick < 8, "a walk would take \(46 * CompanionController.walkTick) s")
+    #expect(Date().timeIntervalSince(start) < CompanionWalkPlan.ceiling + 1, "8 s of walking, a second of slack for the run loop")
+    #expect(p.frame.origin == home)
+  }
+
+  @Test func duringAWalkThePanelSpansThePathAndIgnoresTheMouseAndAfterwardsBothAreBack() throws {
+    _ = NSApplication.shared
+    let fx = CompanionFixture(enabled: true)
+    defer { fx.done() }
+    let p = try #require(fx.controller.spritePanelForTest)
+    let home = p.frame
+    let ignored = p.ignoresMouseEvents
+    fx.controller.startRoundsForTest()
+    fx.spin(0.5)
+    #expect(fx.controller.walkSpansPath)
+    #expect(p.ignoresMouseEvents, "clicks pass through the empty path")
+    #expect(p.frame.width >= home.width + CompanionPlacement.walkCycle, "the panel covers the whole way out")
+    #expect(p.frame.minY == home.minY && p.frame.height == home.height)
+    #expect(p.frame.contains(CGRect(origin: try #require(fx.controller.spriteOriginForTest), size: home.size)))
+    fx.untilWalkEnds()
+    #expect(!fx.controller.walkSpansPath)
+    #expect(p.frame == home, "normal size at rest")
+    #expect(p.ignoresMouseEvents == ignored)
+    #expect(fx.controller.spriteViewForTest?.frame.origin == .zero)
+  }
+
+  @Test func aWalkStoppedMidLegLeavesNoTimerNoSlideAndThePanelAtRest() throws {
+    _ = NSApplication.shared
+    let fx = CompanionFixture(enabled: true)
+    defer { fx.done() }
+    let p = try #require(fx.controller.spritePanelForTest)
+    let home = p.frame
+    let ignored = p.ignoresMouseEvents
+    let timersBefore = fx.controller.activeTimerCount
+    fx.controller.startRoundsForTest()
+    fx.spin(1.0)
+    fx.controller.stopWalkForTest()
+    #expect(!fx.controller.walkSpansPath)
+    #expect(p.frame == home, "exactly the rest origin and size, on the spot")
+    #expect(p.ignoresMouseEvents == ignored)
+    let layer = try #require(fx.controller.spriteViewForTest?.layer)
+    #expect(layer.animation(forKey: "walk") == nil && CATransform3DIsIdentity(layer.transform), "no slide left on the layer")
+    fx.spin(0.5)
+    #expect(p.frame == home)
+    #expect(fx.controller.activeTimerCount <= timersBefore)
+  }
+
+  @Test func aDisplayChangeMidWalkRestoresThePanel() throws {
+    _ = NSApplication.shared
+    let fx = CompanionFixture(enabled: true)
+    defer { fx.done() }
+    let p = try #require(fx.controller.spritePanelForTest)
+    let size = p.frame.size
+    let ignored = p.ignoresMouseEvents
+    fx.controller.startRoundsForTest()
+    fx.spin(0.5)
+    fx.controller.screensChangedForTest()
+    #expect(!fx.controller.isWalking && !fx.controller.walkSpansPath)
+    #expect(p.frame.size == size && p.ignoresMouseEvents == ignored)
   }
 
   // MARK: system

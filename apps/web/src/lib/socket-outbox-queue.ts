@@ -42,12 +42,34 @@ export function createOutboxQueue(c: SocketCtx) {
       const q = await storage.get<Array<[string, InboxPatch]>>('cache', INBOX_QUEUE)
       c.inboxQueue = new Map(Array.isArray(q) ? q : [])
     } catch {}
-    c.outboxOrder = Math.max(0, ...c.outbox.map((e) => e.order))
-    restoreRows()
-    c.refreshQueued()
+    c.outboxOrder = 0
+    restoreRows(c.outbox)
     if (foreign > 0) noticeRemoved(foreign)
     if (removed > 0) c.addSystemRow(VOICE_NOTE_REMOVED_NOTE, newId('m'))
   }
+
+  /** Another tab may have queued a message and closed while we were offline. Leave its signed bytes and ids intact:
+   * the relay deduplicates by client message id when several tabs reconnect together. */
+  async function mergeSharedOutbox() {
+    const { epoch, key } = c
+    if (!key) return
+    // Remember both sides of the read so a concurrent discard, ack, re-sign or new send stays authoritative.
+    const known = new Set(c.outbox.map((e) => e.clientMsgId))
+    const stored = await storage.all<OutboxEntry>('outbox')
+    if (c.epoch !== epoch || c.key !== key) return
+    for (const e of c.outbox) known.add(e.clientMsgId)
+    const added: OutboxEntry[] = []
+    for (const e of stored) {
+      if (e.kind !== 'message' || known.has(e.clientMsgId) || signedFor(e.bytes) !== key.deviceId) continue
+      known.add(e.clientMsgId)
+      added.push(e)
+    }
+    if (!added.length) return
+    // Order counters are per tab. Break ties by the frame's creation id.
+    c.outbox = c.outbox.concat(added).sort((a, b) => a.order - b.order || a.id.localeCompare(b.id))
+    restoreRows(added)
+  }
+
   /**
    * Deletes the archived voice entries from the saved queue (and the recordings kept for upload), and takes the rows shown
    * for the notes out of the timeline. Returns how many voice notes (not live-call questions) there were.
@@ -81,14 +103,12 @@ export function createOutboxQueue(c: SocketCtx) {
       newId('m'),
     )
   }
-  /**
-   * After a session expired the cached chats were cleared, but the queue was kept: give every waiting message
-   * its row back, so the owner can see it, and tap to retry one that fails.
-   */
-  function restoreRows() {
+  /** Give each recovered message a row so the owner can see it and tap to retry one that fails. */
+  function restoreRows(entries: OutboxEntry[]) {
     const have = (threadId: string, id: string) =>
       c.rowsOf(store.getState().messages, threadId).some((m) => m.id === id)
-    for (const e of c.outbox) {
+    for (const e of entries) {
+      c.outboxOrder = Math.max(c.outboxOrder, e.order)
       if (have(e.threadId, e.clientMsgId)) continue
       try {
         const f = JSON.parse(e.bytes) as Record<string, unknown>
@@ -106,6 +126,8 @@ export function createOutboxQueue(c: SocketCtx) {
         } as MessageT)
       } catch {}
     }
+    for (const e of entries) if (e.held) c.markFailed(e.clientMsgId, 'retry') // still waiting for the owner's tap
+    c.refreshQueued()
   }
   async function dropFromOutbox(frameId: string) {
     const e = c.outbox.find((x) => x.id === frameId)
@@ -186,6 +208,7 @@ export function createOutboxQueue(c: SocketCtx) {
 
   c.dropFromOutbox = dropFromOutbox
   c.loadOutbox = loadOutbox
+  c.mergeSharedOutbox = mergeSharedOutbox
   c.markWritten = markWritten
   c.noticeRemoved = noticeRemoved
   c.onAcked = onAcked

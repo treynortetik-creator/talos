@@ -14,6 +14,8 @@ import { type Chunk, type Heading, LARGE_BYTES, siblingImages, splitDoc } from '
 import { MD_TEXT } from './markdownViewerText.ts'
 import { mediaUrl, useMediaGate } from './media.ts'
 
+const FIND_MAX = 10_000
+
 type Mode = 'rendered' | 'source'
 
 /** The file's text, once the media gate says the bytes are there. */
@@ -90,7 +92,7 @@ function ChunkView({
   )
 }
 
-const seg =
+export const seg =
   'min-h-11 px-3 text-sm text-text-2 hover:text-text focus-visible:outline-2 focus-visible:outline-focus aria-pressed:bg-surface-2 aria-pressed:font-semibold aria-pressed:text-text'
 
 /** The document: toolbar (Rendered / Source, Contents), the outline, and the text. `tall` fills its parent; otherwise it is a short scroll box. */
@@ -115,6 +117,80 @@ export function MarkdownDoc({
   const sentinel = useRef<HTMLDivElement>(null)
   const large = text.length > LARGE_BYTES
   const more = shown < chunks.length
+  const [finding, setFinding] = useState(false)
+  const [query, setQuery] = useState('')
+  const [at, setAt] = useState(0)
+  const [pendingFind, setPendingFind] = useState<{ chunk: number; k: number } | null>(null)
+  const findBtn = useRef<HTMLButtonElement>(null)
+  const findInput = useRef<HTMLInputElement>(null)
+  // Every match in every part (the whole text is in memory, drawn or not), as { part, nth-in-part }.
+  const matches = useMemo(() => {
+    const out: { chunk: number; k: number }[] = []
+    const q = query.toLowerCase()
+    if (!finding || !q) return out
+    for (let c = 0; c < chunks.length && out.length < FIND_MAX; c++) {
+      const t = (chunks[c]?.text ?? '').toLowerCase()
+      let k = 0
+      for (let i = t.indexOf(q); i >= 0 && out.length < FIND_MAX; i = t.indexOf(q, i + q.length))
+        out.push({ chunk: c, k: k++ })
+    }
+    return out
+  }, [finding, query, chunks])
+  const stepTo = useCallback(
+    (i: number) => {
+      const m = matches[i]
+      if (!m) return
+      setAt(i)
+      setMode('rendered')
+      setShown((n) => Math.max(n, m.chunk + 1))
+      setPendingFind(m)
+    },
+    [matches],
+  )
+  // A new query lands on its first match.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only a changed query re-aims at the first match
+  useEffect(() => {
+    if (query && matches.length) stepTo(0)
+  }, [query])
+  const step = (d: number) => {
+    if (matches.length) stepTo((at + d + matches.length) % matches.length)
+  }
+  const closeFind = () => {
+    setFinding(false)
+    setQuery('')
+    setPendingFind(null)
+    requestAnimationFrame(() => findBtn.current?.focus())
+  }
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once the part holding the match is drawn
+  useEffect(() => {
+    if (!pendingFind) return
+    const box = region.current?.querySelector<HTMLElement>(`[data-chunk="${pendingFind.chunk}"]`)
+    if (!box) return
+    const q = query.toLowerCase()
+    const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT)
+    let seen = 0
+    let hit: Range | null = null
+    for (let n = walker.nextNode(); n && !hit; n = walker.nextNode()) {
+      const t = (n.nodeValue ?? '').toLowerCase()
+      for (let i = t.indexOf(q); i >= 0; i = t.indexOf(q, i + q.length)) {
+        if (seen++ === pendingFind.k) {
+          hit = document.createRange()
+          hit.setStart(n, i)
+          hit.setEnd(n, i + q.length)
+          break
+        }
+      }
+    }
+    const target = hit?.startContainer.parentElement ?? box
+    target.scrollIntoView({ block: 'center' })
+    if (hit) {
+      const sel = window.getSelection()
+      sel?.removeAllRanges()
+      sel?.addRange(hit)
+    }
+    setPendingFind(null)
+  }, [pendingFind, shown, mode])
+
   const byChunk = useMemo(() => chunks.map((_, i) => headings.filter((h) => h.chunk === i)), [chunks, headings])
 
   // The next part is drawn when the end of the drawn text comes into view.
@@ -161,18 +237,67 @@ export function MarkdownDoc({
             {MD_TEXT.source}
           </button>
         </fieldset>
+        <button
+          ref={findBtn}
+          type="button"
+          aria-expanded={finding}
+          onClick={() => {
+            setFinding(true)
+            requestAnimationFrame(() => findInput.current?.focus())
+          }}
+          className={cn(seg, 'ml-auto')}
+        >
+          {MD_TEXT.find}
+        </button>
         {headings.length >= 3 && (
           <button
             type="button"
             aria-expanded={toc}
             aria-controls={`${prefix}-toc`}
             onClick={() => setToc((v) => !v)}
-            className={cn(seg, 'ml-auto')}
+            className={seg}
           >
             {MD_TEXT.contents}
           </button>
         )}
       </div>
+      {finding && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-line bg-surface px-2">
+          <input
+            ref={findInput}
+            type="search"
+            value={query}
+            aria-label={MD_TEXT.findAria(att.name)}
+            onChange={(e) => {
+              setQuery(e.target.value)
+              setAt(0)
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                step(e.shiftKey ? -1 : 1)
+              } else if (e.key === 'Escape') {
+                e.stopPropagation()
+                closeFind()
+              }
+            }}
+            className="min-h-11 min-w-0 flex-1 rounded border border-line bg-surface px-2 text-sm text-text focus-visible:outline-2 focus-visible:outline-focus"
+          />
+          <span aria-live="polite" data-testid="md-find-count" className="text-xs text-text-2">
+            {!query ? '' : matches.length ? MD_TEXT.findCount(at + 1, matches.length) : MD_TEXT.findNone}
+          </span>
+          {matches.length >= FIND_MAX && <span className="text-xs text-text-2">{MD_TEXT.findCapped(FIND_MAX)}</span>}
+          <button type="button" onClick={() => step(-1)} disabled={!matches.length} className={seg}>
+            {MD_TEXT.findPrev}
+          </button>
+          <button type="button" onClick={() => step(1)} disabled={!matches.length} className={seg}>
+            {MD_TEXT.findNext}
+          </button>
+          <button type="button" onClick={closeFind} className={seg}>
+            {MD_TEXT.findClose}
+          </button>
+        </div>
+      )}
       {toc && (
         <nav
           id={`${prefix}-toc`}

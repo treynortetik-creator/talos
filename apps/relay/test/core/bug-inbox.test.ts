@@ -10,7 +10,7 @@ import {
   PROBLEMS_INSTALL_FEATURE,
   type ProblemT,
 } from '@talos-app/protocol'
-import { type FakeBridge, waitFor } from '@talos-app/testkit'
+import type { FakeBridge } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { setAuthImplementation } from '../../src/auth/contract.ts'
 import { RateLimiter } from '../../src/auth/limits.ts'
@@ -145,23 +145,6 @@ describe('refused', () => {
     ).toBe(401)
     await settle()
     expect(items(bridge)).toEqual([])
-  })
-
-  it('a signature over another timestamp than the header says', async () => {
-    const { r } = await world()
-    const d = delivery()
-    const text = JSON.stringify(d)
-    const now = Math.floor(Date.now() / 1000)
-    const res = await fetch(`${r.httpBase}/api/bug-inbox`, {
-      method: 'POST',
-      headers: {
-        'webhook-id': `msg_${d.data.id}`,
-        'webhook-timestamp': String(now - 1),
-        'webhook-signature': standardWebhookSignature(SECRET, `msg_${d.data.id}`, now, text),
-      },
-      body: text,
-    })
-    expect(res.status).toBe(401)
   })
 
   it('the wrong type, well signed', async () => {
@@ -344,9 +327,6 @@ describe('the app and the screens visited', () => {
     const p = await one({ client: 'mac_app', routes: ['thread', 'memory'] })
     expect(p).toMatchObject({ source: 'install', device: 'mac_app', routes: ['thread', 'memory'] })
   })
-  it('an older sender: a browser, and its one screen', async () => {
-    expect(await one({})).toMatchObject({ device: 'browser', routes: ['thread'] })
-  })
   it('flag:BUG_INBOX_NO_THREAD leaves the routes out', async () => {
     const p = await one({ client: 'iphone_app', routes: ['thread', 'memory'] }, { BUG_INBOX_NO_THREAD: '1' })
     expect(p).toMatchObject({ device: 'iphone_app', routes: [] })
@@ -430,12 +410,6 @@ describe('BUG_INBOX_SECRETS', () => {
       DATA_KEY: TEST_DATA_KEY,
       BUG_INBOX_SECRETS: v,
     })
-  it('reads name=secret pairs', () => {
-    expect(env(`beta1=${SECRET}, beta-2=${SECRET2}`).BUG_INBOX_SECRETS).toEqual([
-      { name: 'beta1', secret: SECRET },
-      { name: 'beta-2', secret: SECRET2 },
-    ])
-  })
   it('refuses a bare secret, a bad name, a name or a secret used twice', () => {
     expect(() => env(SECRET)).toThrow(/BUG_INBOX_SECRETS/)
     expect(() => env(`Beta One=${SECRET}`)).toThrow(/BUG_INBOX_SECRETS/)

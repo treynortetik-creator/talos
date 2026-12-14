@@ -117,10 +117,11 @@ describe('copyToInbox: the unit', () => {
       expect(() => copy(s, source), source).toThrow(InboxError)
     expect(existsSync(inboxPath(s.root, 'trip'))).toBe(false)
   })
-  test('a link already at the destination is replaced, never written through', () => {
+  test('a link already at the destination of our own folder is replaced, never written through', () => {
     const s = setup()
     const dir = inboxPath(s.root, 'trip')
     mkdirSync(dir, { recursive: true, mode: 0o700 })
+    writeFileSync(join(dir, INBOX_MARKER), '') // a folder Talos made (a shared folder keeps the link: see below)
     const victim = join(tmp('ib-victim-'), 'v.txt')
     writeFileSync(victim, 'keep me')
     symlinkSync(victim, join(dir, 'md_one.png'))
@@ -513,4 +514,48 @@ describe('a thread that is deleted loses its inbox; an archived one keeps it', (
     await waitFor(() => !existsSync(gone))
     expect(existsSync(kept)).toBe(true)
   })
+})
+
+test('placing a file preserves an existing file in an unmarked shared folder', () => {
+  const base = tmp('inbox-collision-')
+  const mediaDir = join(base, 'media')
+  const root = join(base, 'shared')
+  const folder = join(root, 'trip')
+  mkdirSync(folder, { recursive: true })
+  mkdirSync(mediaDir)
+  const name = 'md_01K0000000000000000000000A.txt'
+  const original = join(folder, name)
+  writeFileSync(original, 'existing notes')
+  const source = join(mediaDir, name)
+  writeFileSync(source, 'attachment')
+  expect(existsSync(join(folder, INBOX_MARKER))).toBe(false)
+  try {
+    copyToInbox({ root, mediaDir, thread: 'trip', source })
+  } catch (e) {
+    if (!(e instanceof InboxError)) throw e
+  }
+  expect(readFileSync(original, 'utf8')).toBe('existing notes')
+})
+
+test('placing a file never replaces a link or a folder already in an unmarked shared folder', () => {
+  const base = tmp('inbox-collision-link-')
+  const mediaDir = join(base, 'media')
+  const root = join(base, 'shared')
+  const folder = join(root, 'trip')
+  mkdirSync(folder, { recursive: true })
+  mkdirSync(mediaDir)
+  const target = join(base, 'elsewhere.txt')
+  writeFileSync(target, 'someone else')
+  const linked = 'md_01K0000000000000000000000B.txt'
+  symlinkSync(target, join(folder, linked))
+  writeFileSync(join(mediaDir, linked), 'attachment')
+  expect(() => copyToInbox({ root, mediaDir, thread: 'trip', source: join(mediaDir, linked) })).toThrow(InboxError)
+  expect(lstatSync(join(folder, linked)).isSymbolicLink()).toBe(true)
+  expect(readFileSync(target, 'utf8')).toBe('someone else')
+  const dirName = 'md_01K0000000000000000000000C.txt'
+  mkdirSync(join(folder, dirName))
+  writeFileSync(join(mediaDir, dirName), 'attachment')
+  expect(() => copyToInbox({ root, mediaDir, thread: 'trip', source: join(mediaDir, dirName) })).toThrow(InboxError)
+  expect(lstatSync(join(folder, dirName)).isDirectory()).toBe(true)
+  expect(readdirSync(folder).filter((f) => f.endsWith('.tmp'))).toEqual([])
 })

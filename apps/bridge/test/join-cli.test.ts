@@ -24,6 +24,7 @@ import {
   JOIN_CODE_RE,
   signJoinMarker,
   verifyJoin,
+  verifyJoinReplace,
 } from '@talos-app/protocol'
 import { bridgeChildEnv, t, waitScale } from '@talos-app/testkit'
 import { runCli } from '../src/cli.ts'
@@ -40,7 +41,7 @@ const CODE = 'AbCdEfGhIjKlMnOpQrSt_-'
 
 type Seen = {
   url: string
-  body: { v: number; host: string; code: string; pubkey: string; sig: string }
+  body: { v: number; host: string; code: string; pubkey: string; sig: string; replace_sig?: string }
   envFileAtCall: string
 }
 
@@ -188,7 +189,12 @@ describe('talos-app join', () => {
       400,
       "This invite names a different address than the server's own. Ask the person who sent it to check the server's address setting and send a new invite.",
     ],
-    ['has_mac', { ok: false, reason: 'has_mac' }, 409, 'That server already has a Mac connected.'],
+    [
+      'has_mac',
+      { ok: false, reason: 'has_mac' },
+      409,
+      'That server already has a Mac connected. If this is that Mac and you want it on a new key, join again with --replace. If that Mac is lost, the person who runs the server can set up an invite that replaces it.',
+    ],
     ['invalid', { ok: false, reason: 'invalid' }, 403, "That doesn't look like a Talos invite link."],
     [
       'not our answer (a web page)',
@@ -666,7 +672,7 @@ describe('talos-app join', () => {
     await plantMarker(s.home, { id: s.swapId, phase: 'saved', old_key_id: s.idA, new_key_id: s.idB })
     const b = okRelay(s.home)
     // a join for the SAME server: no roll back, nothing about the swap undone
-    const again = await run(['join', '--link', `https://b.example.com/join#c=${CODE}`, '--replace', '--json'], {
+    const again = await run(['join', '--link', `https://b.example.com/join#c=${CODE}`, '--json'], {
       fetch: b.f,
       home: s.home,
     })
@@ -3810,7 +3816,7 @@ describe('talos-app join: the running bridge is restarted onto the new key (#141
     mkdirSync(join(home2, 'agent-request.json')) // the request cannot be written here
     const failed = await plain(['join', '--link', `https://b.example.com/join#c=${CODE}`, '--replace'], home2)
     expect(failed.out.join('\n')).toBe('Joined b.example.com. Restart Talos to use the new key.')
-    const json = await plain([...link('b'), '--replace'], home2) // the same server again: nothing moved, nothing said
+    const json = await plain(link('b'), home2) // the same server again, no --replace: nothing moved, nothing said
     expect(json.json).toEqual({ ok: true, host: 'b.example.com', fp: expect.any(String) })
   })
 
@@ -3874,5 +3880,120 @@ describe('talos-app join: the running bridge is restarted onto the new key (#141
     const r = await run([...link('b'), '--replace'], { fetch: ok(home).f, home })
     expect(r.json).toMatchObject({ ok: true, restart: 'failed' })
     expect(readFileSync(join(home, 'bridge.env'), 'utf8')).toContain('https://b.example.com')
+  })
+})
+
+describe('talos-app join --replace on the server this Mac is already on', () => {
+  const link = `https://b.example.com/join#c=${CODE}`
+  /** A Mac whose key was made for server a, with its address now b: a join to b makes a fresh key (not the one in use) on the same host. */
+  async function macOnB() {
+    const home = tempHome()
+    const first = fakeRelay(
+      () => home,
+      () => ({ ok: true, fp: 'x' }),
+    )
+    expect(
+      (await run(['join', '--link', `https://a.example.com/join#c=${CODE}`, '--json'], { fetch: first.f, home })).code,
+    ).toBe(0)
+    const envPath = join(home, 'bridge.env')
+    writeFileSync(envPath, readFileSync(envPath, 'utf8').replace('https://a.example.com', 'https://b.example.com'))
+    const current = JSON.parse(readFileSync(join(home, 'bridge.key'), 'utf8')).public as string
+    return { home, current }
+  }
+
+  test('--replace sends the proof of the key in use: it verifies against that key and names this host, this code and the new key', async () => {
+    const { home, current } = await macOnB()
+    const relay = fakeRelay(
+      () => home,
+      () => ({ ok: true, fp: 'x' }),
+    )
+    const r = await run(['join', '--link', link, '--replace', '--json'], { fetch: relay.f, home })
+    expect(r.json.ok).toBe(true)
+    const body = (relay.seen[0] as Seen).body
+    expect(body.pubkey).not.toBe(current)
+    expect(body.replace_sig).toBeString()
+    expect(await verifyJoinReplace(current, 'b.example.com', CODE, body.pubkey, body.replace_sig as string)).toBe(true)
+    // it is a proof for THIS new key, not any key
+    expect(await verifyJoinReplace(current, 'b.example.com', CODE, current, body.replace_sig as string)).toBe(false)
+  })
+
+  test('a Mac joined normally to this server and told --replace there: a NEW key, vouched for by the key in use', async () => {
+    const home = tempHome()
+    const first = fakeRelay(
+      () => home,
+      () => ({ ok: true, fp: 'x' }),
+    )
+    await run(['join', '--link', link, '--json'], { fetch: first.f, home })
+    const current = JSON.parse(readFileSync(join(home, 'bridge.key'), 'utf8')).public as string
+    const again = fakeRelay(
+      () => home,
+      () => ({ ok: true, fp: 'x' }),
+    )
+    expect((await run(['join', '--link', link, '--replace', '--json'], { fetch: again.f, home })).json.ok).toBe(true)
+    const body = (again.seen[0] as Seen).body
+    expect(body.pubkey).not.toBe(current)
+    expect(await verifyJoinReplace(current, 'b.example.com', CODE, body.pubkey, body.replace_sig as string)).toBe(true)
+    expect(JSON.parse(readFileSync(join(home, 'bridge.key'), 'utf8')).public).toBe(body.pubkey)
+  })
+
+  test('after a same-server --replace there is nothing to undo: the old key is dead on the relay, so none is kept or offered', async () => {
+    const home = tempHome()
+    const relay = fakeRelay(
+      () => home,
+      () => ({ ok: true, fp: 'x' }),
+    )
+    await run(['join', '--link', link, '--json'], { fetch: relay.f, home })
+    expect((await run(['join', '--link', link, '--replace', '--json'], { fetch: relay.f, home })).json.ok).toBe(true)
+    const keyNow = readFileSync(join(home, 'bridge.key'), 'utf8')
+    const env = readFileSync(join(home, 'bridge.env'), 'utf8')
+    expect(env).not.toMatch(/TALOS_APP_RELAY_URL_PREV=(?!-\s*$)/m) // unset or a dash: the app offers no undo
+    expect(existsSync(join(home, 'bridge.key.replaced'))).toBe(false)
+    const undo = await run(['join', '--undo', '--json'], { fetch: relay.f, home })
+    expect(undo.json).toEqual({ ok: false, why: 'There is nothing to undo.' })
+    expect(readFileSync(join(home, 'bridge.key'), 'utf8')).toBe(keyNow)
+  })
+
+  test('without --replace no proof is sent', async () => {
+    const { home } = await macOnB()
+    const relay = fakeRelay(
+      () => home,
+      () => ({ ok: false, reason: 'has_mac' }),
+      409,
+    )
+    await run(['join', '--link', link, '--json'], { fetch: relay.f, home })
+    expect((relay.seen[0] as Seen).body.replace_sig).toBeUndefined()
+  })
+
+  test('moving to another server with --replace sends no proof (the old key is for another relay)', async () => {
+    const home = tempHome()
+    const a = fakeRelay(
+      () => home,
+      () => ({ ok: true, fp: 'x' }),
+    )
+    await run(['join', '--link', `https://a.example.com/join#c=${CODE}`, '--json'], { fetch: a.f, home })
+    const b = fakeRelay(
+      () => home,
+      () => ({ ok: true, fp: 'x' }),
+    )
+    await run(['join', '--link', link, '--replace', '--json'], { fetch: b.f, home })
+    expect((b.seen[0] as Seen).body.replace_sig).toBeUndefined()
+  })
+
+  test('has_mac after --replace says the server would not switch the key, names the owner path and an older server; the files stay as they were', async () => {
+    const { home } = await macOnB()
+    const keyBefore = readFileSync(join(home, 'bridge.key'), 'utf8')
+    const envBefore = readFileSync(join(home, 'bridge.env'), 'utf8')
+    const relay = fakeRelay(
+      () => home,
+      () => ({ ok: false, reason: 'has_mac' }),
+      409,
+    )
+    const r = await run(['join', '--link', link, '--replace', '--json'], { fetch: relay.f, home })
+    expect(r.json).toEqual({
+      ok: false,
+      why: "That server already has a Mac connected and wouldn't switch it to this Mac's new key. If that Mac is lost, the person who runs the server can set up an invite that replaces it. A server on an older Talos may need updating first.",
+    })
+    expect(readFileSync(join(home, 'bridge.key'), 'utf8')).toBe(keyBefore)
+    expect(readFileSync(join(home, 'bridge.env'), 'utf8')).toBe(envBefore)
   })
 })

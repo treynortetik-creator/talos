@@ -26,6 +26,8 @@ export type SchedulesSlice = {
   revs: Record<string, string>
   /** True once the copy saved on this device has been looked for (found or not), so "no list yet" is not shown while it loads. */
   cacheChecked: boolean
+  /** True while the list shown is only the copy saved on this device: the Mac has not answered yet, so it may predate a job. */
+  stale?: boolean
 }
 
 export function initialSchedulesSlice(): SchedulesSlice {

@@ -2,8 +2,9 @@
 // thread with its own session shows THAT worker's, never main's: live or busy = its current reading; parked, starting,
 // stopped or unknown = its last known reading (dimmed); no reading ever = "not running". Weekly usage is account-wide and
 // always comes from main's state, so it is not part of this.
-import type { SessionStateT, WorkerStatusItemT } from '@talos-app/protocol'
+import { leadThreadFor, type SessionStateT, type WorkerStatusItemT } from '@talos-app/protocol'
 import { useStore } from 'zustand'
+import { useTalos } from '../../lib/client.ts'
 import { useThreadSessionView } from '../thread-sessions/store.ts'
 import { contextUsed } from './logic.ts'
 import { useSessionController } from './store.ts'
@@ -29,13 +30,11 @@ export function resolveThreadContext(a: {
 
 export function useThreadContext(threadId: string | undefined): ThreadContext {
   const ctl = useSessionController()
+  const config = useTalos((s) => s.config)
+  // the thread whose session answers: itself when dedicated, else its dedicated parent; undefined means main
+  const lead = threadId && config ? leadThreadFor(config, threadId) : undefined
   const main = useStore(ctl.store, (s) => s.state)
-  const worker = useStore(ctl.store, (s) => (threadId ? s.threadStates[threadId] : undefined))
-  const view = useThreadSessionView(threadId ?? '')
-  return resolveThreadContext({
-    main,
-    worker,
-    dedicated: threadId !== undefined && view.dedicated,
-    workerState: view.worker?.state,
-  })
+  const worker = useStore(ctl.store, (s) => (lead ? s.threadStates[lead] : undefined))
+  const view = useThreadSessionView(lead ?? '')
+  return resolveThreadContext({ main, worker, dedicated: lead !== undefined, workerState: view.worker?.state })
 }

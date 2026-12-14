@@ -39,7 +39,7 @@ struct WorkerPromptReviewTests {
   @Test(arguments: [(60.0, false), (1.0, true)])
   func aPromptWaitsWhileAClientTypedLately(quiet: Double, notices: Bool) throws {
     let trigger = TestTemp.base + "prm-\(UUID().uuidString.prefix(6))"
-    let (r, log) = try rig(["FAKE_REAL_START": "empty", "FAKE_REAL_SWITCH": trigger, "FAKE_REAL_THEN": "bash-permission"])
+    let (r, log) = try rig(["FAKE_REAL_ENTER_DELAY": "0.5", "FAKE_REAL_START": "empty", "FAKE_REAL_SWITCH": trigger, "FAKE_REAL_THEN": "bash-permission"])
     defer {
       r.teardown()
       unlink(trigger)
@@ -48,6 +48,11 @@ struct WorkerPromptReviewTests {
     r.mgr.startTicking()
     try r.wake("trip")
     #expect(r.wait(10) { r.up("trip") }, "\(r.why("trip"))")
+    // The wake's pointer is typed and entered on its own; the picker is the owner's and must open after that Enter's check has made its
+    // last look (`EnterDetection.slowDelay`), or the supervisor rightly says the Enter may have answered it. The fixture redraws 0.5 s
+    // late after an Enter, as a loaded machine does, so the window is real on every run, not only on a slow one.
+    #expect(r.wait(10) { r.typedLines.count == 1 }, "the pointer went in: \(r.typedLines)")
+    usleep(UInt32((EnterDetection.slowDelay + 1.5) * waitScale * 1_000_000))
     let client = try attachClient(socket: r.socket, session: "t-trip", home: r.root + "/home") { t, c in r.wait(t, c) }
     defer {
       if client.isRunning { client.terminate() }

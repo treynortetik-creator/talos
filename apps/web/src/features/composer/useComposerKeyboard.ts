@@ -1,11 +1,15 @@
 // Keys in the box: the `/` picker takes its keys first; Enter sends on a desktop keyboard (Shift+Enter is a newline, and
 // on a phone Enter is always a newline).
 
+import { ownValue } from '@talos-app/protocol'
 import { type Dispatch, type KeyboardEvent, type RefObject, type SetStateAction, useRef } from 'react'
+import { useTalosClient } from '../../lib/client.ts'
 import type { Storage as AppStorage } from '../../lib/storage.ts'
 import type { PickerItem, useSlashPicker } from '../session/SlashPicker.tsx'
 import { loadDraft, saveDraft } from './composerStore.ts'
 import type { Note } from './useComposerSend.ts'
+
+const MAX_RECALL_PAGES = 5
 
 export function useComposerKeyboard(o: {
   picker: ReturnType<typeof useSlashPicker>
@@ -20,7 +24,18 @@ export function useComposerKeyboard(o: {
   // The thread the box shows now. A picked command can take minutes at the Mac; by then the box may be another thread's.
   const threadNow = useRef(threadId)
   threadNow.current = threadId
+  // A pick that has not answered yet: a second Enter (or a click) on the same row must not run the command again.
+  const picking = useRef(false)
   const choose = async (item: PickerItem) => {
+    if (picking.current) return
+    picking.current = true
+    try {
+      await chooseNow(item)
+    } finally {
+      picking.current = false
+    }
+  }
+  const chooseNow = async (item: PickerItem) => {
     const before = taRef.current?.value ?? ''
     const r = await picker.pick(item)
     // What the pick does to the box applies only to the words it was picked from. Anything written while it ran stays,
@@ -49,6 +64,77 @@ export function useComposerKeyboard(o: {
     setNote(r.note && r.note.text !== 'Sent.' ? r.note : null)
   }
 
+  // Prompt history (T3 Code's composer history): Up from an empty box recalls the owner's own sent text in this thread,
+  // newest first; Down walks back to the empty draft. `at` is the place in the list (-1 = not walking) and `shown` the
+  // words put in the box: any difference from the box means it was edited, which leaves history.
+  const client = useTalosClient()
+  const store = client.store
+  const walk = useRef<{ at: number; shown: string; thread: string }>({ at: -1, shown: '', thread: threadId })
+  const sentPrompts = (thread: string = threadNow.current) =>
+    (ownValue(store.getState().messages, thread) ?? [])
+      .filter((m) => m.author === 'owner' && m.via !== 'share' && m.kind === 'text' && !!m.text)
+      .map((m) => m.text as string)
+  // This device holds only a thread's newest rows (a busy thread's last prompt can lie beyond them; a new device holds
+  // none), so an Up with no prompt at hand asks for older rows, a few pages at most, and recalls the newest prompt found.
+  const looking = useRef(false)
+  const recallOlder = async (thread: string) => {
+    if (looking.current) return
+    looking.current = true
+    try {
+      for (let page = 0; page < MAX_RECALL_PAGES && sentPrompts(thread).length === 0; page++) {
+        const held = ownValue(store.getState().messages, thread) ?? []
+        const first = held.reduce<number | undefined>(
+          (n, m) => (m.seq === undefined ? n : n === undefined ? m.seq : Math.min(n, m.seq)),
+          undefined,
+        )
+        const res = await client.loadHistory(thread, first)
+        if (!res.hasMore || res.stale || res.unavailable) break
+      }
+    } catch {
+      // no older rows to be had: the box stays as it is
+    } finally {
+      looking.current = false
+    }
+    // Words typed, or another thread opened, while the rows loaded: leave the box alone
+    const ta = taRef.current
+    const newest = sentPrompts(thread).at(-1)
+    if (!ta || newest === undefined || threadNow.current !== thread || ta.value !== '' || walk.current.at >= 0) return
+    const list = sentPrompts(thread)
+    walk.current = { at: list.length - 1, shown: newest, thread }
+    ta.value = newest
+    setText(newest)
+    ta.setSelectionRange(newest.length, newest.length)
+  }
+  const recall = (e: KeyboardEvent<HTMLTextAreaElement>): boolean => {
+    if (e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return false
+    const up = e.key === 'ArrowUp'
+    if (!up && e.key !== 'ArrowDown') return false
+    const ta = e.currentTarget
+    const w = walk.current
+    if (w.thread !== threadNow.current) walk.current = { at: -1, shown: '', thread: threadNow.current }
+    if (w.at >= 0 && ta.value !== w.shown) w.at = -1 // edited: out of history
+    if (w.at < 0 && (!up || ta.value !== '')) return false
+    // Inside a recalled multi-line prompt the arrows move the caret until it is on the first (Up) or last (Down) line
+    if (w.at >= 0 && ta.selectionStart !== ta.selectionEnd) return false
+    if (w.at >= 0 && up && ta.value.slice(0, ta.selectionStart).includes('\n')) return false
+    if (w.at >= 0 && !up && ta.value.slice(ta.selectionEnd).includes('\n')) return false
+    const list = sentPrompts()
+    if (up && list.length === 0) {
+      void recallOlder(threadNow.current)
+      return true
+    }
+    let next: number
+    if (up) next = w.at < 0 ? list.length - 1 : Math.max(w.at - 1, 0)
+    else next = w.at + 1 >= list.length ? -1 : w.at + 1
+    const words = next < 0 ? '' : (list[next] ?? '')
+    w.at = next
+    w.shown = words
+    ta.value = words
+    setText(words)
+    ta.setSelectionRange(words.length, words.length)
+    return true
+  }
+
   const fill = (text: string) => {
     setText(text)
     taRef.current?.focus()
@@ -58,10 +144,23 @@ export function useComposerKeyboard(o: {
     if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
     // Tab completes the highlighted row into the box (Shift+Tab leaves the box, as it always did)
     const complete = e.shiftKey ? undefined : (it: PickerItem) => fill(`/${it.cmd.name} `)
-    const coarse = window.matchMedia?.('(pointer: coarse)').matches === true
+    // A VM or remote desktop can report a coarse primary pointer on a computer with a mouse; a fine pointer anywhere
+    // means a hardware keyboard is at hand, so Enter sends (#1319).
+    const coarse =
+      window.matchMedia?.('(pointer: coarse)').matches === true &&
+      window.matchMedia?.('(any-pointer: fine)').matches !== true
     // Shift+Enter, and Enter on a soft keyboard, is a newline even with the Commands list open: the list never takes it
     const newline = e.key === 'Enter' && (e.shiftKey || coarse)
+    // A held Enter repeats keydown: only the first press picks a row
+    if (e.key === 'Enter' && e.repeat && picker.open && picker.items.length > 0) {
+      e.preventDefault()
+      return
+    }
     if (!newline && picker.onKey(e.key, (it) => void choose(it), complete)) {
+      e.preventDefault()
+      return
+    }
+    if (recall(e)) {
       e.preventDefault()
       return
     }

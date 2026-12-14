@@ -45,6 +45,7 @@ import { fileSdkStore } from '../../src/sdk-thread/store.ts'
 import { makeSdkLink, restartAfterSignIn } from '../../src/supervisor/sdk-wiring.ts'
 import type { LoginPty } from '../../src/supervisor/signin.ts'
 import { signInDriverFor } from '../../src/supervisor/signin-wiring.ts'
+import { updateCheckRows } from '../../src/supervisor/update-check.ts'
 import type { WorkerEvent } from '../../src/worker-lifecycle/index.ts'
 import { hostPart } from './host-part.ts'
 
@@ -2418,4 +2419,88 @@ it('tells the owner when a completed envelope carries a refusal', async () => {
   })
   await flush()
   expect(r.posts).toEqual([['trip', expect.stringContaining('safety filter')]])
+})
+
+describe('no stale busy: what the update check reads of an SDK session (issue 1484)', () => {
+  const SPEC_OLD = `sha256:${'a'.repeat(64)}`
+  const SPEC_NEW = `sha256:${'b'.repeat(64)}`
+  /** What `talos-app update-check --dry` says of the stored entry, when an update would change its launch. */
+  const verdict = (r: Rig): string | undefined => {
+    const e = stored(r)?.entry
+    if (!e) return undefined
+    const entry = {
+      ...e,
+      launched: { cwd: '/home/alex/trip', model: 'inherit', mcp_allow: [], spec_hash: SPEC_OLD },
+    } as WorkerEntryT
+    const plan = (() => ({
+      launch: { session: 't-trip', argv: ['claude'], cwd: '/x', env: {} },
+      settingsJSON: '{}',
+      cwd: '/x',
+      specHash: SPEC_NEW,
+    })) as never
+    return updateCheckRows({
+      entries: { trip: entry },
+      threads: [{ ...FAKE_THREAD, id: 'trip' }],
+      agentDir: null,
+      baseEnv: {},
+      plan,
+    })[0]?.state
+  }
+
+  it('a session in a turn is busy (the control: the check can say busy)', async () => {
+    const r = mk()
+    await r.runner.notify('trip')
+    await flush()
+    expect(stored(r)?.entry).toMatchObject({ state: 'busy' })
+    expect(verdict(r)).toBe('busy (would wait)')
+  })
+
+  it('an idle session, its turn ended, is not busy: no turn mark is left behind', async () => {
+    const r = mk()
+    await r.runner.notify('trip')
+    await flush()
+    r.sdk.last().finishTurn()
+    await flush()
+    expect(stored(r)?.entry).toMatchObject({ state: 'live', turn_started_at: null })
+    expect(verdict(r)).toBe('spec changed')
+  })
+
+  it('a stream error in a turn leaves no busy mark: the session is parked', async () => {
+    const r = mk()
+    await r.runner.notify('trip')
+    await flush()
+    r.sdk.last().fail(new Error('socket closed'))
+    await flush()
+    expect(stored(r)?.entry).toMatchObject({ state: 'parked', turn_started_at: null })
+    expect(verdict(r)).toBeUndefined() // not running: nothing for an update to wait on
+  })
+
+  it('a crash in a turn leaves no busy mark', async () => {
+    const r = mk()
+    await r.runner.notify('trip')
+    await flush()
+    r.sdk.last().exit(137)
+    await flush()
+    expect(stored(r)?.entry).toMatchObject({ state: 'parked', turn_started_at: null })
+    expect(verdict(r)).toBeUndefined()
+  })
+
+  it('a bridge that died in a turn leaves a busy entry, and the next bridge clears it at restore', async () => {
+    const first = mk()
+    await first.runner.notify('trip')
+    await flush()
+    // the turn had called a tool, so the next bridge does not run it again (a text-only turn is run once more: a live turn, not a stale one)
+    first.sdk.last().say({
+      type: 'assistant',
+      message: { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: {} }] },
+    })
+    await flush()
+    first.runner.detach() // writes nothing: the file still says busy, as after a kill
+    expect(verdict(first)).toBe('busy (would wait)')
+    const next = mk({ store: first.store })
+    await next.runner.restore()
+    await flush()
+    expect(stored(next)?.entry).toMatchObject({ state: 'parked', turn_started_at: null })
+    expect(verdict(next)).toBeUndefined()
+  })
 })

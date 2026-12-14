@@ -5,6 +5,7 @@ tags: [example, recurring, writing]
 created: 2026-01-12
 updated: 2026-01-12
 status: living
+description: The Friday playbook for writing the weekly status rollup.
 ---
 
 # Weekly Status Rollup

@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { t as scaled } from '../packages/testkit/src/time-factor.ts'
-import { REPO, run, sandbox } from './root-install-harness.ts'
+import { firstInstall, REPO, run, sandbox } from './root-install-harness.ts'
 
 const BUNDLED = join(REPO, 'apps', 'chronos')
 const cfgOf = (home: string) => join(home, '.config', 'chronos', 'config.json')
@@ -65,8 +65,8 @@ describe('root install.sh: Chronos comes with Talos', () => {
   it(
     'a second run changes nothing and says so',
     () => {
-      const sb = sandbox()
-      expect(run(sb, ['--no-app', '--yes', '--no-load'], {}, { chronos: true }).code).toBe(0)
+      const { sb, first } = firstInstall(['--no-app', '--yes', '--no-load'], {}, { chronos: true })
+      expect(first.code).toBe(0)
       // no Chronos flag the second time: Chronos is current, so nothing runs (a Chronos flag would start an add-only run)
       const r = run(sb, ['--no-app', '--yes'], {}, { chronos: true })
       expect(r.code, r.out).toBe(0)
@@ -78,8 +78,8 @@ describe('root install.sh: Chronos comes with Talos', () => {
   it(
     'a Chronos flag on an agent whose Chronos is current is acted on, never dropped',
     () => {
-      const sb = sandbox()
-      expect(run(sb, ['--no-app', '--yes', '--no-load'], {}, { chronos: true }).code).toBe(0)
+      const { sb, first } = firstInstall(['--no-app', '--yes', '--no-load'], {}, { chronos: true })
+      expect(first.code).toBe(0)
       const r = run(sb, ['--no-app', '--yes', '--no-load', '--set-chronos-workspace'], {}, { chronos: true })
       expect(r.code, r.out).toBe(0)
       expect(r.out).toContain('added to the existing agent')
@@ -91,8 +91,8 @@ describe('root install.sh: Chronos comes with Talos', () => {
   it(
     'an agent made before Chronos came with Talos gets it on the next run',
     () => {
-      const sb = sandbox()
-      expect(run(sb, ['--no-app', '--yes']).code).toBe(0) // the harness's --no-chronos: an agent without Chronos
+      const { sb, first } = firstInstall(['--no-app', '--yes'])
+      expect(first.code).toBe(0) // the harness's --no-chronos: an agent without Chronos
       expect(existsSync(cfgOf(sb.home))).toBe(false)
       const r = run(sb, ['--no-app', '--yes', '--no-load'], {}, { chronos: true })
       expect(r.code, r.out).toBe(0)
@@ -105,8 +105,8 @@ describe('root install.sh: Chronos comes with Talos', () => {
   it(
     'an agent on the old Chronos clone moves to this copy: Chronos is installed again, config and jobs kept, the clone left',
     () => {
-      const sb = sandbox()
-      expect(run(sb, ['--no-app', '--yes', '--no-load'], {}, { chronos: true }).code).toBe(0)
+      const { sb, first } = firstInstall(['--no-app', '--yes', '--no-load'], {}, { chronos: true })
+      expect(first.code).toBe(0)
       // as an older install left it: the kit's record names its clone in ~/.local/share/talos/chronos
       const old = join(sb.home, '.local', 'share', 'talos', 'chronos')
       mkdirSync(old, { recursive: true })
@@ -138,8 +138,8 @@ describe('root install.sh: Chronos comes with Talos', () => {
   it(
     'a Chronos the owner set up by hand (a config, no record) is left alone by a plain rerun',
     () => {
-      const sb = sandbox()
-      expect(run(sb, ['--no-app', '--yes']).code).toBe(0)
+      const { sb, first } = firstInstall(['--no-app', '--yes'])
+      expect(first.code).toBe(0)
       mkdirSync(join(sb.home, '.config', 'chronos'), { recursive: true })
       const mine = '{"workspace": "/somewhere/else", "notify": ""}\n'
       writeFileSync(cfgOf(sb.home), mine)
@@ -203,8 +203,8 @@ describe('root install.sh: Chronos comes with Talos', () => {
     it(
       'a feature flag on an existing agent (--with-vault) leaves it alone',
       () => {
-        const sb = sandbox()
-        expect(run(sb, ['--no-app', '--yes']).code).toBe(0)
+        const { sb, first } = firstInstall(['--no-app', '--yes'])
+        expect(first.code).toBe(0)
         handMade(sb.home)
         const vault = join(sb.root, 'vault')
         const r = run(sb, ['--no-app', '--yes', '--with-vault', vault], {}, { chronos: true })
@@ -217,8 +217,8 @@ describe('root install.sh: Chronos comes with Talos', () => {
     it(
       '--reinstall-chronos is the choice: it moves to this copy, its config and jobs kept',
       () => {
-        const sb = sandbox()
-        expect(run(sb, ['--no-app', '--yes']).code).toBe(0)
+        const { sb, first } = firstInstall(['--no-app', '--yes'])
+        expect(first.code).toBe(0)
         handMade(sb.home)
         const r = run(sb, ['--no-app', '--yes', '--no-load', '--reinstall-chronos'], {}, { chronos: true })
         expect(r.code, r.out).toBe(0)
@@ -233,8 +233,8 @@ describe('root install.sh: Chronos comes with Talos', () => {
     it.each([['a moved Talos checkout (its kit is there)', true]])(
       "a record at %s counts as Talos's own: moved to this copy, not left on a dead folder",
       (_name, exists) => {
-        const sb = sandbox()
-        expect(run(sb, ['--no-app', '--yes', '--no-load'], {}, { chronos: true }).code).toBe(0)
+        const { sb, first } = firstInstall(['--no-app', '--yes', '--no-load'], {}, { chronos: true })
+        expect(first.code).toBe(0)
         const oldTalos = join(sb.root, 'old-talos')
         if (exists) {
           mkdirSync(join(oldTalos, 'kit'), { recursive: true })
@@ -254,8 +254,8 @@ describe('root install.sh: Chronos comes with Talos', () => {
     it(
       'a record at a folder that is gone (an unplugged disk) says nothing about whose it was: left alone, not moved',
       () => {
-        const sb = sandbox()
-        expect(run(sb, ['--no-app', '--yes', '--no-load'], {}, { chronos: true }).code).toBe(0)
+        const { sb, first } = firstInstall(['--no-app', '--yes', '--no-load'], {}, { chronos: true })
+        expect(first.code).toBe(0)
         const gone = join(sb.root, 'unplugged', 'work', 'apps', 'chronos')
         writeFileSync(recordOf(sb.home), `${gone}\n`)
         const r = run(sb, ['--no-app', '--yes'], {}, { chronos: true })
@@ -270,8 +270,8 @@ describe('root install.sh: Chronos comes with Talos', () => {
     it(
       "a Chronos of the owner's own path (recorded) is not moved back by a plain rerun",
       () => {
-        const sb = sandbox()
-        expect(run(sb, ['--no-app', '--yes', '--no-load'], {}, { chronos: true }).code).toBe(0)
+        const { sb, first } = firstInstall(['--no-app', '--yes', '--no-load'], {}, { chronos: true })
+        expect(first.code).toBe(0)
         const own = join(sb.root, 'my-chronos')
         mkdirSync(own, { recursive: true })
         writeFileSync(recordOf(sb.home), `${own}\n`)

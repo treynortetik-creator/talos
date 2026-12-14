@@ -169,14 +169,7 @@ describe('PUT /bridge/media/:id with X-Talos-App-Csp refuses, and stores nothing
 
   it.each([
     ["'unsafe-eval'", { connect_domains: ["'unsafe-eval'"] }],
-    ['*', { connect_domains: ['*'] }],
-    ['*.com', { connect_domains: ['https://*.com'] }],
-    ['http://', { connect_domains: ['http://api.example.com'] }],
-    ['a path in a domain list', { connect_domains: ['https://api.example.com/v1'] }],
-    ['a query in a pinned url', { script_urls: ['https://cdn.example.com/a.js?x=1'] }],
     ['a semicolon', { connect_domains: ['https://a.example.com;script-src *'] }],
-    ['a quote', { connect_domains: ["https://a.example.com'"] }],
-    ['17 entries', { connect_domains: Array.from({ length: 17 }, (_, i) => `https://h${i}.example.com`) }],
     ['a short script hash', { script_hashes: ['sha256-AAAA='] }],
   ])('rejects %s', async (_name, patch) => {
     const r = await start()

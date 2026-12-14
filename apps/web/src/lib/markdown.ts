@@ -9,6 +9,7 @@ import DOMPurify, { type Config } from 'dompurify'
 import MarkdownIt from 'markdown-it'
 import type * as TemmlModule from 'temml'
 import shortcodes from './emoji-shortcodes.json' with { type: 'json' }
+import { type FileRef, parseFileRef } from './fileRef.ts'
 
 const md = new MarkdownIt({ html: false, linkify: true, breaks: true, typographer: false })
 
@@ -434,6 +435,12 @@ function hookOnce() {
     a.textContent = text
     img.parentNode?.replaceChild(a, img)
   })
+  // The sanitizer drops a relative href before the hook below sees it, so the cited file is read first.
+  DOMPurify.addHook('beforeSanitizeAttributes', (node) => {
+    if (node.tagName !== 'A') return
+    const ref = parseFileRef(node.getAttribute('href') ?? '')
+    if (ref) fileRefs.set(node, ref)
+  })
   DOMPurify.addHook('afterSanitizeAttributes', (node) => {
     // `href` is only a link on <a>. MathML elements take one too, and a formula must never become a link.
     if (node.tagName !== 'A' && node.hasAttribute('href')) node.removeAttribute('href')
@@ -453,6 +460,13 @@ function hookOnce() {
       const href = node.getAttribute('href') ?? ''
       if (!/^(?:https?:|mailto:)/i.test(href)) {
         node.removeAttribute('href')
+        const ref = fileRefs.get(node)
+        if (ref) {
+          node.setAttribute('data-md-file', ref.path)
+          if (ref.line) node.setAttribute('data-md-line', String(ref.line))
+          node.setAttribute('role', 'link')
+          node.setAttribute('tabindex', '0')
+        }
         return
       }
       node.setAttribute('target', '_blank')
@@ -460,6 +474,8 @@ function hookOnce() {
     }
   })
 }
+
+const fileRefs = new WeakMap<Element, FileRef>()
 
 /** The allow-list pass on its own, for tests that feed it hostile HTML directly. */
 export function sanitizeMarkdownHtml(html: string): string {

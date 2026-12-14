@@ -100,15 +100,16 @@ public struct CompanionAtlas: Equatable, Sendable {
   public static let knownClips: [String] = [
     "idle", "running-right", "running-left", "waving", "jumping", "failed", "waiting", "running", "review", "talking", "statue",
     "landed", "sit", "nap", "stretch", "scratch", "stumble", "tinker", "sleep", "wake", "wake-low", "idle-loop", "idle-look", "needs-loop",
-    "needs-beckon", "needs-tap",
+    "needs-beckon", "needs-tap", "sleep-loop",
   ]
 
-  /// The clip that plays on a rest for as long as nothing else does, when the art has it: Idle's breathing loop and Needs you's rock. nil
-  /// for every other rest (and for art without the loops sheet): those hold their still.
+  /// The clip that plays on a rest for as long as nothing else does, when the art has it: Idle's breathing loop, Needs you's rock and
+  /// the sleeper's slow breathing. Art without the clip holds the still of that rest. nil for every other rest (and for art without the loops sheet): those hold their still.
   public static func restLoopName(_ rest: CompanionRest) -> String? {
     switch rest {
     case .idle: return "idle-loop"
     case .holdStill("waiting"): return "needs-loop"
+    case .nap: return "sleep-loop"
     default: return nil
     }
   }

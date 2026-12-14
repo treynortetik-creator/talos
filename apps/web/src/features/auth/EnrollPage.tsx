@@ -20,6 +20,7 @@ import { Button, Input } from '../../ui/index.ts'
 import { markFirstRun } from '../agent-config/firstRun.ts'
 import { Card, EnrollDeadEnd } from './EnrollCards.tsx'
 import { EnrollError, parseSetupLink, runEnrollment } from './passkeys.ts'
+import { CONFIRM_WAIT_MS, readPending, usePendingConfirm } from './pendingConfirm.ts'
 import { useSession } from './session.ts'
 import { useLeaveIfPaired } from './stillPaired.ts'
 
@@ -28,7 +29,7 @@ type Step =
   | { kind: 'paste'; error?: string }
   | { kind: 'ready' }
   | { kind: 'running' }
-  | { kind: 'confirm'; words: string[]; deviceId: string }
+  | { kind: 'confirm'; words: string[]; deviceId: string; deadline: number }
   | { kind: 'timeout'; words: string[]; deviceId: string }
   | { kind: 'denied' }
   | { kind: 'expired' }
@@ -37,12 +38,17 @@ type Step =
 
 const http = createHttp()
 
-/**
- * How long the page waits for the computer's y/N before it says so (audit D56). One deadline for every screen, and never longer
- * than the Mac app offers the four words for (`PairingSession.defaultPinWait`, 55 s; the page's clock starts a little earlier than
- * the Mac's, so the page is the first to say so). A test holds the two together.
- */
-export const CONFIRM_WAIT_MS = 50_000
+const toTimeout = (s: Step): Step =>
+  s.kind === 'confirm' ? { kind: 'timeout', words: s.words, deviceId: s.deviceId } : s
+
+export { CONFIRM_WAIT_MS }
+
+/** This device is pinned: open the queue, refresh /api/me, and note the agent's first device (even when the pinned frame never came). */
+async function markPaired(client: SocketClient) {
+  client.setPinned?.(true)
+  await useSession.getState().refresh()
+  if (useSession.getState().me?.first_run) markFirstRun()
+}
 
 export function EnrollPage() {
   const nav = useNavigate()
@@ -60,7 +66,8 @@ export function EnrollPage() {
   const [copyFailed, setCopyFailed] = useState(false)
   const [step, setStep] = useState<Step>(() => {
     if (ios && !installed) return { kind: 'ios-install' }
-    return parseSetupLink(location.hash) ? { kind: 'ready' } : { kind: 'paste' }
+    const link = parseSetupLink(location.hash)
+    return readPending(link) ?? (link ? { kind: 'ready' } : { kind: 'paste' })
   })
 
   const run = useRef(0) // which attempt is current: a new code makes an older attempt's answer stale
@@ -78,6 +85,8 @@ export function EnrollPage() {
       clearTimeout(homeTimer.current) // the redirect belongs to the pairing that scheduled it, not to this new link
       setCode(c)
       setPasted('')
+      setCopied(false) // the clipboard still holds the previous link
+      setCopyFailed(false)
       setStep(ios && !installed ? { kind: 'ios-install' } : { kind: 'ready' })
     }
     addEventListener('hashchange', onHash)
@@ -85,6 +94,7 @@ export function EnrollPage() {
   }, [ios, installed])
   useEffect(() => () => clearTimeout(homeTimer.current), [])
 
+  usePendingConfirm(step, code, client.start)
   // Not with a link in hand: pairing again with a new link is something the owner asked for.
   useLeaveIfPaired(step.kind === 'paste' && !code, client.deviceKey, () => nav('/', { replace: true }))
 
@@ -93,9 +103,16 @@ export function EnrollPage() {
     setStep({ kind: 'running' })
     const mine = ++run.current
     try {
-      const { words, deviceId } = await runEnrollment(c, client as SocketClient)
+      const { words, deviceId, alreadyPinned } = await runEnrollment(c, client as SocketClient)
       if (run.current !== mine) return
-      setStep({ kind: 'confirm', words, deviceId })
+      if (alreadyPinned) {
+        await markPaired(client as SocketClient)
+        if (run.current !== mine) return
+        setStep({ kind: 'done' })
+        homeTimer.current = setTimeout(() => nav('/', { replace: true }), 1500)
+        return void (client as SocketClient).start({ pinned: true })
+      }
+      setStep({ kind: 'confirm', words, deviceId, deadline: Date.now() + CONFIRM_WAIT_MS })
       void (client as SocketClient).start({ pinned: false })
     } catch (e) {
       if (run.current !== mine) return
@@ -114,16 +131,14 @@ export function EnrollPage() {
   // offers the words a few seconds longer than this page waits: a "y" already on its way still finishes setup, and nothing promises it.
   const deviceId = step.kind === 'confirm' || step.kind === 'timeout' ? step.deviceId : null
   const timedOut = step.kind === 'timeout'
+  const deadline = step.kind === 'confirm' ? step.deadline : 0 // absolute, so a reload gives up when the first load would have
   useEffect(() => {
     if (!deviceId) return
     let alive = true
     const finish = async (ok: boolean) => {
       if (!alive) return
       if (!ok) return setStep({ kind: 'denied' })
-      client.setPinned?.(true)
-      await useSession.getState().refresh()
-      // the agent's first device, never set up: /api/me says so even when the device.pinned frame never reached this page
-      if (useSession.getState().me?.first_run) markFirstRun()
+      await markPaired(client as SocketClient)
       setStep({ kind: 'done' })
       homeTimer.current = setTimeout(() => nav('/', { replace: true }), 1500)
     }
@@ -132,22 +147,19 @@ export function EnrollPage() {
     })
     const poll = setInterval(async () => {
       try {
-        const me = await http.get<{ device_pinned: boolean }>('/api/me')
-        if (me.device_pinned) void finish(true)
+        const me = await http.get<{ device_pinned: boolean; device_id?: string }>('/api/me')
+        // Only this page's key counts: a session pinned to another device is not this device paired.
+        if (me.device_pinned && me.device_id === deviceId) void finish(true)
       } catch {}
     }, 3000)
-    const giveUp = timedOut
-      ? undefined
-      : setTimeout(() => {
-          setStep((s) => (s.kind === 'confirm' ? { kind: 'timeout', words: s.words, deviceId: s.deviceId } : s))
-        }, CONFIRM_WAIT_MS)
+    const giveUp = timedOut ? undefined : setTimeout(() => setStep(toTimeout), Math.max(0, deadline - Date.now()))
     return () => {
       alive = false
       off()
       clearInterval(poll)
       if (giveUp) clearTimeout(giveUp)
     }
-  }, [deviceId, timedOut, client, nav])
+  }, [deviceId, timedOut, deadline, client, nav])
 
   const copyLink = async () => {
     const ok = await platform.clipboard.write(location.href)
@@ -155,6 +167,12 @@ export function EnrollPage() {
     setCopyFailed(!ok)
   }
   const paste = async (text: string | null) => {
+    // #937: null means the browser would not let us read the clipboard (we never saw the link), so don't call it invalid.
+    if (text === null)
+      return setStep({
+        kind: 'paste',
+        error: "Your browser wouldn't let Talos read the clipboard. Paste the setup link into the field below instead.",
+      })
     const c = text ? parseSetupLink(text) : null
     if (!c) return setStep({ kind: 'paste', error: "That doesn't look like a setup link." })
     setCode(c)

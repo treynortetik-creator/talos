@@ -30,6 +30,7 @@ type: person
 created: {d}
 updated: {d}
 status: stub
+description: Who the owner of this agent is; a stub until it is filled in.
 ---
 # Me
 

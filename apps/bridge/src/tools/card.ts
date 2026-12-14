@@ -21,7 +21,7 @@ import { CARD_EXPIRY_S, MAX_PENDING_CARDS } from '../heartbeat/cards.ts'
 import { WAKE_ENDED_TEXT } from '../heartbeat/prompt.ts'
 import { assertFrameFits, type DurableResult, RelayRejectedError } from '../transport.ts'
 import { mintRisk } from '../trust.ts'
-import { ALWAYS_LOAD, fail, needStr, ok, str, ToolError, threadArg, threadProps } from './common.ts'
+import { ALWAYS_LOAD, fail, needStr, ok, postThreadArg, str, ToolError, threadProps } from './common.ts'
 import { OWN_THREAD, type ToolRecord, WORKER_NO_THREAD } from './define.ts'
 import { snapshotUnanswered, uploadAll } from './send.ts'
 
@@ -114,7 +114,7 @@ export const card: ToolRecord = {
       // kind:'permission' cards come only from Claude Code's own permission prompts (docs/CLAUDE-CODE.md C3.2). An
       // allowlist, so a kind added to Card later is refused here until someone decides the agent may mint it.
       if (!isAgentCardKind(args.kind)) throw new ToolError(`kind must be one of ${AGENT_CARD_KINDS.join(', ')}`)
-      const threadId = threadArg(ctx, args)
+      const threadId = postThreadArg(ctx, args)
       // before the first await (the heartbeat lookup, the uploads): a message the owner sends meanwhile is not answered by this card
       const answeredIds = snapshotUnanswered(ctx, threadId)
       const origin = args.origin

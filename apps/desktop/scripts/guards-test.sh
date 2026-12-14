@@ -7,6 +7,10 @@ FAIL=0
 ok() { echo "  ok   $1"; }
 bad() { echo "  FAIL $1"; FAIL=1; }
 warn() { echo "  warn $1"; } # reported, never fails by default (docs/CI-LOCAL.md, "The personal-data scan")
+# lap <section>: one `[step] Ns exit N: guards-test.sh: <section>` line, the same shape as ci.sh's, for the time since the last lap
+# (exit 1 when a check in it failed), so CI shows which section of this script is slow.
+LAP_T=$(date +%s); LAP_FAIL=0
+lap() { echo "[step] $(($(date +%s) - LAP_T))s exit $((FAIL - LAP_FAIL > 0 ? 1 : 0)): guards-test.sh: $1"; LAP_T=$(date +%s); LAP_FAIL=$FAIL; }
 
 # Positive controls first: the gates must be able to pass, or "fails" below proves nothing.
 # 0a. clean tests are green. ci.sh has just run them on this tree (TALOS_DESKTOP_TESTS_GREEN, its stamp of the tree and the canary
@@ -17,12 +21,14 @@ if [ -n "$STAMP" ] && [ "${TALOS_DESKTOP_TESTS_GREEN:-}" = "$STAMP" ]; then ok "
 elif bash ../../scripts/ci-swift-retry.sh bash scripts/test.sh >"$CTL_OUT" 2>&1; then ok "control: test.sh green with the canary off"
 else bad "control: test.sh is red with the canary off"; grep -E '✘|error:|Expectation failed|LEAK GUARD|^↳' "$CTL_OUT" | grep -vE '^↳ (Testing Library|Target Platform)' | head -40; fi
 rm -f "$CTL_OUT"
+lap "0a control test.sh"
 # 0b. a clean build passes (selftest included)
 CTL="$(mktemp -d)"
 export TALOS_IDENTITY_NAME="talos-test-no-such-identity"   # never touch (or depend on) the owner's real identity
 export TALOS_SIGN_ID=-   # ad hoc on purpose: build-app.sh refuses a silent ad hoc fallback
 if bash scripts/build-app.sh --out "$CTL" >/dev/null 2>&1; then ok "control: build-app.sh green"; else bad "control: build-app.sh red without any fault"; fi
 APP="$CTL/Talos.app"
+lap "0b control build-app.sh"
 # 0b2. the built app carries the thread sessions' permission hook and its helper: the kit's own text, read-only, inside the signature
 for f in permission-relay.py _talos_common.py thread-state.py compaction-guard.py; do
   B="$APP/Contents/Resources/talos-hooks/$f"
@@ -44,6 +50,7 @@ UOUT="$("$APP/Contents/MacOS/Talos" --update-check --no-such-flag 2>&1)"; URC=$?
 if [ "$URC" = 2 ] && [ "$(printf '%s\n' "$UOUT" | wc -l | tr -d ' ')" = 1 ] && ! printf '%s' "$UOUT" | grep -q "no-such-flag"; then ok "Talos --update-check with an unknown argument: exit 2, one line, the argument not echoed"; else bad "Talos --update-check usage error: exit $URC, output: $UOUT"; fi
 # the app's source for the hook is the bundle, never the checkout it was built from
 if grep -q 'o.permissionHook = WorkerHook.appSource' Sources/TalosDesktop/SupervisorController.swift && ! grep -rnE 'kit/hooks|kitPath' Sources >/dev/null; then ok "the hook's source is the app bundle, and no source names kit/hooks"; else bad "a source still names the checkout's kit/hooks for the permission hook"; fi
+lap "0b2 built app: hooks, selftest, tamper, update-check"
 # 0c. the clone the app was built from is stamped as its physical path (the app refuses a link), and the script says so
 WANT="$(cd ../.. && pwd -P)"
 GOT="$(/usr/libexec/PlistBuddy -c "Print :TalosCheckout" "$APP/Contents/Info.plist" 2>/dev/null || true)"
@@ -70,9 +77,17 @@ if PATH="$QR/bin:$PATH" APP_VERSION=1.0.0 TALOS_HOOKS_SRC="$HERE/../../kit/hooks
 else bad "build-app.sh failed in a clone path with quotes and spaces"; tail -5 "$QR/build.log"; fi
 rm -rf "$QR"
 
-# 1. a deliberately failing swift-testing case must make test.sh exit non-zero
-if TALOS_CANARY_FAIL=1 bash scripts/test.sh >/dev/null 2>&1; then bad "canary: test.sh stayed green with a failing test"; else ok "canary: failing test turns test.sh red"; fi
+lap "0c-0d clone path stamps"
+# 1. a deliberately failing swift-testing case must make test.sh exit non-zero. Only that case runs (--filter, as 1b does): the whole
+#    suite had run a second time here (520 s of CI's 716 s) and ci.sh's own test.sh step has just run it. A filter that matches no test
+#    exits 0, so a wrong name still makes this red.
+CN_OUT="$(mktemp "${TMPDIR:-/tmp}/talos-leak-canary-XXXXXX")"
+TALOS_CANARY_FAIL=1 bash scripts/test.sh --filter CanaryTests >"$CN_OUT" 2>&1; CNRC=$?
+# red for the canary's own reason: its text must be there, so a build failure or a missing command (exit 127) is not "ok"
+if [ "$CNRC" != 0 ] && grep -q 'canary: this failure is expected' "$CN_OUT"; then ok "canary: failing test turns test.sh red"; else bad "canary: test.sh exit $CNRC without the canary's own failure"; tail -8 "$CN_OUT"; fi
+rm -f "$CN_OUT"
 
+lap "1 canary test.sh"
 # 1b. the run's leak guard (Tests/TalosTestSupport/LeakGuard.swift): a test that leaves the env and the umask changed makes test.sh exit 1,
 #     the output names the key and says LEAK GUARD, and the env value is nowhere in it. The test is skipped unless the flag is set.
 LG_OUT="$(mktemp "${TMPDIR:-/tmp}/talos-leak-canary-XXXXXX")"
@@ -81,11 +96,13 @@ if [ "$LGRC" = 1 ] && grep -q 'LEAK GUARD' "$LG_OUT" && grep -q 'env TALOS_LEAK_
 if grep -q 'leak-canary-secret-value' "$LG_OUT"; then bad "leak guard: the env value is in the output"; else ok "leak guard: the env value never reaches the output"; fi
 rm -f "$LG_OUT"
 
+lap "1b leak guard test.sh"
 # 2. build-app.sh must fail when --selftest fails
 OUT="$(mktemp -d)"
 if TALOS_SELFTEST_FORCE_FAIL=1 bash scripts/build-app.sh --out "$OUT" >/dev/null 2>&1; then bad "build-app.sh passed although --selftest failed"; else ok "build-app.sh fails when --selftest fails"; fi
 rm -rf "$OUT"
 
+lap "2 selftest-fail build"
 # 2b. build-app.sh must fail when any companion sheet is absent (the character would fall back to the app icon at runtime)
 CART="$(mktemp -d)"; cp -R Resources/companion "$CART/companion"; rm "$CART/companion/talos-2x.png"
 OUT="$(mktemp -d)"
@@ -97,12 +114,14 @@ OUT="$(mktemp -d)"
 if TALOS_COMPANION_SRC="$CART/companion" bash scripts/build-app.sh --out "$OUT" >/dev/null 2>&1; then bad "build-app.sh passed with christmas/talos-2x.png missing"; else ok "build-app.sh fails when a Christmas companion sheet is missing"; fi
 rm -rf "$CART" "$OUT"
 
+lap "2b companion sheets builds"
 # 2c. the same for the menu-bar pictures
 MART="$(mktemp -d)"; cp -R Resources/menubar "$MART/menubar"; rm "$MART/menubar/talos-ok-2x.png"
 OUT="$(mktemp -d)"
 if TALOS_MENUBAR_SRC="$MART/menubar" bash scripts/build-app.sh --out "$OUT" >/dev/null 2>&1; then bad "build-app.sh passed with talos-ok-2x.png missing"; else ok "build-app.sh fails when a menu-bar picture is missing"; fi
 rm -rf "$MART" "$OUT"
 
+lap "2c menu-bar build"
 # 2d. the same for the thread sessions' permission hook: a kit without it fails the build
 HK="$(mktemp -d)"; cp ../../kit/hooks/_talos_common.py "$HK/"
 OUT="$(mktemp -d)"
@@ -114,6 +133,7 @@ OUT="$(mktemp -d)"
 if TALOS_HOOKS_SRC="$HK" bash scripts/build-app.sh --out "$OUT" >/dev/null 2>&1; then bad "build-app.sh passed with compaction-guard.py missing"; else ok "build-app.sh fails when a thread-state hook file is missing"; fi
 rm -rf "$HK" "$OUT"
 
+lap "2d hook builds"
 # 2e. the bundled hook is the checked-out commit's, never the working tree's: an edit left in kit/hooks (a thread session working in the
 #     checkout edits files there without a prompt) fails the build and names the file; with the file put back the build passes again (0b).
 #     The edit is made on a copy's inode and the committed text is put back whatever happens.
@@ -129,6 +149,7 @@ if [ -e "$OUT/Talos.app/Contents/_CodeSignature" ]; then bad "an app was signed 
 if git -C ../.. diff --quiet -- kit/hooks; then ok "the kit hooks are as committed again"; else bad "guards-test left kit/hooks changed"; fi
 rm -rf "$OUT"
 
+lap "2e kit hook edit build"
 # 2b. the Mac popup's answer button asks the controller only after the real-click check (a scripted press of the button must do nothing)
 if awk '/func answerClicked/ {f=1} f && /isRealClick\(/ {g=1} f && /onClick\(/ {if (g) ok=1; exit} END {exit !ok}' Sources/TalosDesktop/NeedsYouPopup.swift; then ok "answerClicked checks isRealClick before onClick"; else bad "answerClicked reaches onClick without isRealClick first"; fi
 # and that check reads the event's source (process id and source state), so a click a program posted is not the owner's
@@ -136,6 +157,7 @@ if awk '/static func isRealClick\(/ {f=1} f && /eventSourceUnixProcessID/ {p=1} 
   && grep -qF 'onButton && sourcePid == 0 && sourceStateId == hidSystemStateId' Sources/TalosDesktopCore/NeedsYouPopupModel.swift; then ok "isRealClick reads the event source and the pure check uses it"; else bad "isRealClick does not check where the click came from"; fi
 if [ "$(grep -c 'onClick(' Sources/TalosDesktop/NeedsYouPopup.swift | tr -d ' ')" -le 3 ] && ! grep -n 'coordinator.click' Sources/TalosDesktop/NeedsYouPopup.swift | grep -v 'onClick' | grep -v 'self?.coordinator.click(dialogId: id, button: i)' | grep -q .; then ok "coordinator.click is reached only from the panel's onClick"; else bad "coordinator.click has another caller"; fi
 
+lap "2b popup source checks"
 # 3. no absolute home paths and no real hosts in apps/desktop. A "real host" is a plausible hostname (dotted labels, an
 #    alphabetic TLD); only the IANA-reserved names (RFC 2606 / 6761: example.com/net/org and subdomains, .example, .invalid,
 #    .test, .localhost), a few project hosts and the official sign-in and install pages the setup screen offers are
@@ -169,6 +191,7 @@ TC="$APP/Contents/Resources/tmux.conf"
 tmux_ok() { [ -f "$TC" ] || return 1; for want in "remain-on-exit on" "status off" "history-limit 50000" "default-terminal" "mouse on"; do grep -q "$want" "$TC" || return 1; done; }
 if tmux_ok; then ok "tmux.conf bundled with 4.6 settings"; else bad "tmux.conf missing or incomplete in bundle"; fi
 
+lap "3-6 source and plist checks"
 # 7. signing: no identity present -> ad hoc (cdhash); the identity script behaves on the no-identity path
 if codesign -d -r- "$APP" 2>&1 | grep -q 'cdhash'; then ok "no identity: ad hoc signature (cdhash)"; else bad "expected ad hoc signature"; fi
 KC="$(mktemp -d)/guard.keychain-db"; security create-keychain -p guardpw "$KC" >/dev/null 2>&1
@@ -184,6 +207,7 @@ if [ "$N" = 0 ]; then ok "--remove deletes it"; else bad "--remove left $N certi
 security delete-keychain "$KC" >/dev/null 2>&1; unset TALOS_KEYCHAIN TALOS_KEYCHAIN_PASSWORD
 rm -rf "$CTL"
 
+lap "7 signing identity"
 # 8. CI path gating (scripts/ci-desktop-gate.sh at the repo root)
 GATE="$HERE/../../scripts/ci-desktop-gate.sh"
 G="$(mktemp -d)"; git -C "$G" init -q -b main; git -C "$G" config user.email t@example.com; git -C "$G" config user.name t
@@ -209,34 +233,14 @@ git -C "$G" reset -q --hard "$BASE"; git -C "$G" mv apps/desktop/b.txt other/b.t
 if gate; then ok "rename out of apps/desktop -> runs"; else bad "gate fooled by a rename out of apps/desktop"; fi
 rm -rf "$G"
 
+lap "8 CI path gating"
 # The updater's last step and install.sh --check-only (temp repos and zips, stub pnpm/osascript/open; nothing real is touched).
-AU_OUT="$(mktemp)"
-if bash scripts/auto-update-apply-test.sh >"$AU_OUT" 2>&1; then ok "auto-update-apply-test.sh: $(grep -c '^  ok' "$AU_OUT") cases green"
-else bad "auto-update-apply-test.sh is red"; grep 'FAIL' "$AU_OUT" | head -20; fi
-rm -f "$AU_OUT"
-RP_OUT="$(mktemp)"
-if bash scripts/release-publish-test.sh >"$RP_OUT" 2>&1; then ok "release-publish-test.sh: $(grep -c '^  ok' "$RP_OUT") cases green"
-else bad "release-publish-test.sh is red"; grep 'FAIL' "$RP_OUT" | head -20; fi
-rm -f "$RP_OUT"
-PL_OUT="$(mktemp)"
-if bash scripts/path-leak-test.sh >"$PL_OUT" 2>&1; then ok "path-leak-test.sh: $(grep -c '^  ok' "$PL_OUT") cases green"
-else bad "path-leak-test.sh is red"; grep 'FAIL' "$PL_OUT" | head -20; fi
-rm -f "$PL_OUT"
-KA_OUT="$(mktemp)"
-if bash scripts/keychain-acl-check-test.sh >"$KA_OUT" 2>&1; then ok "keychain-acl-check-test.sh: $(grep -c '^  ok' "$KA_OUT") cases green"
-else bad "keychain-acl-check-test.sh is red"; grep 'FAIL' "$KA_OUT" | head -20; fi
-rm -f "$KA_OUT"
-NC_OUT="$(mktemp)"
-if bash scripts/nested-code-test.sh >"$NC_OUT" 2>&1; then ok "nested-code-test.sh: $(grep -c '^  ok' "$NC_OUT") cases green"
-else bad "nested-code-test.sh is red"; grep 'FAIL' "$NC_OUT" | head -20; fi
-BM_OUT="$(mktemp)"
-if bash scripts/bundle-modes-check-test.sh >"$BM_OUT" 2>&1; then ok "bundle-modes-check-test.sh: $(grep -c '^ok' "$BM_OUT") cases green"
-else bad "bundle-modes-check-test.sh is red"; grep 'FAIL' "$BM_OUT" | head -20; fi
-rm -f "$BM_OUT"
-RS_OUT="$(mktemp "${TMPDIR:-/tmp}/talos-rpath-out-XXXXXX")"
-if bash scripts/rpath-scrub-test.sh >"$RS_OUT" 2>&1; then ok "rpath-scrub-test.sh: $(grep -c '^  ok' "$RS_OUT") cases green"
-else bad "rpath-scrub-test.sh is red"; grep 'FAIL' "$RS_OUT" | head -20; fi
-rm -f "$RS_OUT"
-rm -f "$NC_OUT"
+# The sub-tests, in parallel (sub-tests-run.sh), biggest measured first: auto-update-apply 141 s, keychain-acl-check 28 s, release-publish
+# 25 s, the rest under 2 s. They share nothing: each makes its own mktemp folder (the updater test also its own HOME) and writes nowhere
+# else; none opens a keychain, tmux socket, port, lock or this script's $OUT. keychain-acl-check-test.sh is about the keychain but only
+# greps tracked files and temp git repos (it never calls `security`), so it collides with nothing. A script that did would go after `--`,
+# which runs it alone, once the others are done.
+if bash scripts/sub-tests-run.sh "$HERE/scripts" auto-update-apply-test.sh keychain-acl-check-test.sh release-publish-test.sh path-leak-test.sh nested-code-test.sh bundle-modes-check-test.sh rpath-scrub-test.sh --; then :; else FAIL=1; fi
+lap "sub-tests"
 
 exit $FAIL

@@ -247,7 +247,7 @@ function buildHealthyOnce(path: string) {
       .run(`route-${i}`, 'general', '{}', 1, 2, 0)
   for (let i = 0; i < 3; i++)
     s.db
-      .query('INSERT INTO fts_files(media_id, ord, state) VALUES (?,?,?)')
+      .query('INSERT INTO fts_files_v2(media_id, ord, state) VALUES (?,?,?)')
       .run(`md_search_file_${i}_abcdefghij`, i + 1, 'done')
   s.db.exec('CREATE TABLE junk(x)')
   for (let i = 0; i < 1500; i++) s.db.query('INSERT INTO junk VALUES (?)').run('y'.repeat(500))
@@ -290,7 +290,7 @@ function indexCheckOutcome(path: string): { rows?: string[]; code?: string; fts?
   const db = new Database(path)
   try {
     db.exec('BEGIN')
-    db.run("INSERT INTO msg_fts(msg_fts) VALUES('integrity-check')")
+    db.run("INSERT INTO msg_fts_v2(msg_fts_v2) VALUES('integrity-check')")
     outcome.fts = 'ok'
   } catch (e) {
     outcome.fts = (e as { code?: string }).code ?? 'unknown'
@@ -303,7 +303,7 @@ function indexCheckOutcome(path: string): { rows?: string[]; code?: string; fts?
 
 /**
  * Garbles 40 bytes inside one block of the search index until the check answers the way `accept` wants, and returns that
- * answer. The damage is by structure, not by file offset: each block of FTS5's own data table (`msg_fts_data`, the segment
+ * answer. The damage is by structure, not by file offset: each block of FTS5's own data table (`msg_fts_v2_data`, the segment
  * blocks, ids above the averages (1) and structure (10) records) is read through SQL, its bytes are found in the file by
  * content, and only those payload bytes are overwritten, so every page header and cell stays well formed and the damage is
  * in the search index alone. (Writing at fixed page offsets assumed one SQLite's page layout: on a newer one, Bun's bundled
@@ -320,7 +320,7 @@ function garbleSearchIndex<O extends { rows?: string[]; code?: string }>(
     const db = new Database(path)
     try {
       return (
-        db.query('SELECT block AS b FROM msg_fts_data WHERE id > 10 ORDER BY id').all() as Array<{ b: Uint8Array }>
+        db.query('SELECT block AS b FROM msg_fts_v2_data WHERE id > 10 ORDER BY id').all() as Array<{ b: Uint8Array }>
       ).map((r) => Buffer.from(r.b))
     } finally {
       db.close()
@@ -350,15 +350,15 @@ function garbleSearchIndex<O extends { rows?: string[]; code?: string }>(
   throw new Error('no search block could be damaged in that way')
 }
 /**
- * quick_check's answer when the damage is in the search index and nowhere else: every line names the FTS5 index msg_fts. SQLite
- * words it differently by version (3.44-3.50: "malformed inverted index for FTS5 table main.msg_fts"; newer, e.g. 3.54:
- * 'fts5: corruption found reading blob N from table "msg_fts"'), so the lines are matched by what they name, not their words.
+ * quick_check's answer when the damage is in the search index and nowhere else: every line names the FTS5 index msg_fts_v2. SQLite
+ * words it differently by version (3.44-3.50: "malformed inverted index for FTS5 table main.msg_fts_v2"; newer, e.g. 3.54:
+ * 'fts5: corruption found reading blob N from table "msg_fts_v2"'), so the lines are matched by what they name, not their words.
  * The bridge itself never reads these lines (history-recover.ts drops the search tables and checks again).
  */
 const ftsOnly = (rows: readonly string[] | undefined): boolean =>
   Array.isArray(rows) &&
   rows.length > 0 &&
-  rows.every((r) => /\bmsg_fts\b/.test(r) && /fts5/i.test(r) && !/\bmessages\b/.test(r))
+  rows.every((r) => /\bmsg_fts_v2\b/.test(r) && /fts5/i.test(r) && !/\bmessages\b/.test(r))
 /**
  * `PRAGMA quick_check` checks FTS5 tables from SQLite 3.44.0 on. Bun uses the system SQLite on macOS, and macOS 15 ships 3.43.2:
  * there a damaged search index answers `ok`, so these cases cannot make the damage they test (garbleSearchIndex finds no page).
@@ -505,12 +505,12 @@ describe('what is moved and what is not', () => {
       await waitFor(
         () => {
           search.tick()
-          return !h?.bridge.ctx.store.kvGet('search_dirty')
+          return !h?.bridge.ctx.store.kvGet('search_dirty_v2')
         },
         10_000,
         'the search rebuild',
       )
-      expect(count(h, 'msg_fts')).toBe(2000)
+      expect(count(h, 'msg_fts_v2')).toBe(2000)
       expect(h.bridge.ctx.store.db.query('PRAGMA quick_check').all()).toEqual([{ quick_check: 'ok' }])
       expect(ownerNotices(h)).toHaveLength(0)
     },
@@ -543,7 +543,7 @@ describe('what is moved and what is not', () => {
       const opened = openHistoryOrKeepAside(path, { ...nullLogger, warn: (m: string) => warned.push(m) }, NOW, {})
       expect(opened.keptAs).toBeUndefined()
       expect(warned).toContain('search tables were damaged; dropped, a rebuild is queued')
-      expect(opened.store.kvGet('search_dirty')).toBe('1')
+      expect(opened.store.kvGet('search_dirty_v2')).toBe('1')
       opened.store.close()
       h = await startHarness({ home })
       expect(quarantined(home)).toHaveLength(0)
@@ -553,13 +553,15 @@ describe('what is moved and what is not', () => {
       await waitFor(
         () => {
           search.tick()
-          return !h?.bridge.ctx.store.kvGet('search_dirty')
+          return !h?.bridge.ctx.store.kvGet('search_dirty_v2')
         },
         10_000,
         'the search rebuild',
       )
-      expect(count(h, 'msg_fts')).toBe(2000)
-      expect(() => h?.bridge.ctx.store.db.run("INSERT INTO msg_fts(msg_fts) VALUES('integrity-check')")).not.toThrow()
+      expect(count(h, 'msg_fts_v2')).toBe(2000)
+      expect(() =>
+        h?.bridge.ctx.store.db.run("INSERT INTO msg_fts_v2(msg_fts_v2) VALUES('integrity-check')"),
+      ).not.toThrow()
       expect(ownerNotices(h)).toHaveLength(0)
     },
     HARNESS_START_MS + t(35_000),
@@ -571,7 +573,7 @@ describe('what is moved and what is not', () => {
       const home = tempHome('talos-hist-')
       const path = join(home, 'history.sqlite')
       buildHealthy(path)
-      smashPage(path, rootOf(path, 'msg_fts_data'))
+      smashPage(path, rootOf(path, 'msg_fts_v2_data'))
       h = await startHarness({ home })
       expect(quarantined(home)).toHaveLength(1)
       await waitFor(() => ownerNotices(h as Harness).length === 1, 5000, 'the owner notice')
@@ -600,12 +602,12 @@ describe('what is moved and what is not', () => {
       await waitFor(
         () => {
           search.tick()
-          return !h?.bridge.ctx.store.kvGet('search_dirty')
+          return !h?.bridge.ctx.store.kvGet('search_dirty_v2')
         },
         10_000,
         'the search rebuild',
       )
-      expect(count(h, 'msg_fts')).toBe(2000)
+      expect(count(h, 'msg_fts_v2')).toBe(2000)
       expect(ownerNotices(h)).toHaveLength(0)
     },
     HARNESS_START_MS + t(35_000),
@@ -622,8 +624,10 @@ describe('what is moved and what is not', () => {
       // read the file without openHistory: the drop and the mark are all that happened
       const db = new Database(path)
       try {
-        expect(db.query("SELECT 1 FROM sqlite_master WHERE name = 'msg_fts'").get()).toBeNull()
-        expect((db.query("SELECT value FROM kv WHERE key = 'search_dirty'").get() as { value: string }).value).toBe('1')
+        expect(db.query("SELECT 1 FROM sqlite_master WHERE name = 'msg_fts_v2'").get()).toBeNull()
+        expect((db.query("SELECT value FROM kv WHERE key = 'search_dirty_v2'").get() as { value: string }).value).toBe(
+          '1',
+        )
       } finally {
         db.close()
       }
@@ -643,7 +647,7 @@ describe('what is moved and what is not', () => {
       expect(dropSearchTables(path)).toBe(false)
       const after = new Database(path)
       try {
-        expect(after.query("SELECT 1 FROM sqlite_master WHERE name = 'msg_fts'").get()).not.toBeNull() // still there
+        expect(after.query("SELECT 1 FROM sqlite_master WHERE name = 'msg_fts_v2'").get()).not.toBeNull() // still there
       } finally {
         after.close()
       }
@@ -1006,7 +1010,7 @@ describe('what is moved and what is not', () => {
         ftsCheck: (db) => {
           inside.push(db.inTransaction, (db.query('PRAGMA busy_timeout').get() as { timeout: number }).timeout)
           db.run('CREATE TABLE written_by_the_check (x)') // anything the step wrote is rolled back
-          db.run("INSERT INTO msg_fts(msg_fts) VALUES('integrity-check')")
+          db.run("INSERT INTO msg_fts_v2(msg_fts_v2) VALUES('integrity-check')")
         },
       })
       try {

@@ -169,8 +169,10 @@ struct JoinRunnerTests {
   }
 
   /// The command and its child both ignore the polite stop, so only the time limit's second, hard stop of the whole group ends the child.
+  /// The limit runs from the spawn, and the fake must get as far as ignoring the polite stop and starting its child before it falls:
+  /// on a loaded machine a shell takes seconds to start, so the limit is stretched by `waitScale` like every other wait here.
   @Test func aHangingCommandTimesOutAndEverythingItStartedEnds() throws {
-    let (r, f) = try run("hang", timeout: 4)
+    let (r, f) = try run("hang", timeout: 4 * waitScale)
     defer { f.remove() }
     #expect(r.outcome == .timedOut)
     #expect(r.details.contains("took too long"))

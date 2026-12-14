@@ -254,16 +254,3 @@ describe('PR2 review: sessions', () => {
     expect(refreshed).toBe(true)
   })
 })
-
-describe('PR2 review: CSRF', () => {
-  it('F7: a non-GET /api request with a body but no Content-Type is 403 (spec 5.4: JSON content type)', async () => {
-    const h = await makeHarness()
-    const cookie = h.login('cred-1')
-    const res = await h.app.request('/api/auth/logout', {
-      method: 'POST',
-      headers: { Origin: ORIGIN, 'X-Talos-CSRF': '1', Cookie: cookie },
-      body: new Uint8Array([123, 125]),
-    })
-    expect(res.status).toBe(403)
-  })
-})

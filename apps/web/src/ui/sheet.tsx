@@ -1,7 +1,12 @@
 import * as DialogPrimitive from '@radix-ui/react-dialog'
-import type { ComponentProps } from 'react'
+import { type ComponentProps, useEffect } from 'react'
 import { cn } from './cn.ts'
 import { OVERLAY_LAYER } from './layers.ts'
+
+let lastClosedAt = -Infinity
+/** A tap this soon after a sheet closed is probably a double tap's second half, landing on what was under the sheet. */
+export const GHOST_TAP_MS = 500
+export const sheetJustClosed = () => Date.now() - lastClosedAt < GHOST_TAP_MS
 
 // A sheet is a dialog that slides in from an edge. Bottom on phones, right on desktop.
 export const Sheet = DialogPrimitive.Root
@@ -10,6 +15,17 @@ export const SheetTitle = DialogPrimitive.Title
 /** The control that opens the sheet: focus goes back to it when the sheet closes. */
 export const SheetTrigger = DialogPrimitive.Trigger
 export const SheetDescription = DialogPrimitive.Description
+
+/** Lives only while the sheet's content is mounted, so its cleanup is the moment the sheet closed. */
+function MarkClosed() {
+  useEffect(
+    () => () => {
+      lastClosedAt = Date.now()
+    },
+    [],
+  )
+  return null
+}
 
 export function SheetContent({
   className,
@@ -32,6 +48,7 @@ export function SheetContent({
         data-side={side}
         {...props}
       >
+        <MarkClosed />
         {children}
       </DialogPrimitive.Content>
     </DialogPrimitive.Portal>

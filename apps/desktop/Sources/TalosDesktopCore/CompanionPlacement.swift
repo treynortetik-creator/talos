@@ -153,21 +153,28 @@ public enum CompanionPlacement {
 
   /// How far a short wander goes out, in points.
   public static let wanderReach: CGFloat = 64
-  /// How far a Rounds walk goes out, in points.
-  public static let roundsReach: CGFloat = 176
+  /// How far a Rounds walk goes out, in points: three walk cycles.
+  public static let roundsReach: CGFloat = 192
+  /// How far one cycle of the running clip carries him, in points. A leg is a whole number of cycles so it ends with the feet together.
+  public static let walkCycle: CGFloat = 64
 
-  /// The walk (spec 2.4): up to `reach` (`roundsReach` for Rounds) out and back along his line, 8 pt a step, so at most 44 moves. Faces the way he is
-  /// going, toward the middle of the visible area. Returns the x positions for each step, ending on the start.
+  /// The walk (spec 2.4): up to `reach` (`roundsReach` for Rounds) out and back along his line, toward the middle of the visible area.
+  /// The way out is cut down to a whole number of walk cycles (64 pt), so each leg ends on the first cell of the clip; with room for
+  /// less than one cycle there is no walk. Returns the two places he walks to, the far end and then the start again: each is a leg,
+  /// and `CompanionWalkPlan` times them.
   public static func roundsPath(start: CGPoint, size: CGSize, in v: CGRect, reach: CGFloat = roundsReach) -> (xs: [CGFloat], facingRight: Bool) {
     let roomRight = v.maxX - (start.x + size.width)
     let roomLeft = start.x - v.minX
     let right = roomRight >= roomLeft
-    let dist = min(reach, max(0, right ? roomRight : roomLeft))
-    let steps = Int(dist / 8)
-    var xs: [CGFloat] = []
-    for i in 1...max(steps, 1) where steps > 0 { xs.append(start.x + (right ? 1 : -1) * CGFloat(i * 8)) }
-    if steps > 0 { for i in stride(from: steps - 1, through: 0, by: -1) { xs.append(start.x + (right ? 1 : -1) * CGFloat(i * 8)) } }
-    return (xs, right)
+    let dist = legDistance(room: right ? roomRight : roomLeft, reach: reach)
+    guard dist > 0 else { return ([], right) }
+    return ([start.x + (right ? dist : -dist), start.x], right)
+  }
+
+  /// The way out for `room` points of free screen: at most `reach`, rounded down to a multiple of `walkCycle`, 0 under one cycle.
+  public static func legDistance(room: CGFloat, reach: CGFloat) -> CGFloat {
+    let d = min(reach, max(0, room))
+    return (d / walkCycle).rounded(.down) * walkCycle
   }
 
   /// Where a stopped walk leaves him. Home, his saved spot, unless the pointer is over where he stands or over home: moving the

@@ -7,6 +7,7 @@ import {
   dedicatedSettings,
   EFFORT_MAY_ASK_NOTE,
   effortKeepsCache,
+  leadThreadFor,
   modelSwitchNotes,
   type SessionInventoryT,
   type SessionStateT,
@@ -27,13 +28,12 @@ import { PendingWakes } from '../thread-sessions/PendingWakes.tsx'
 import { useWorkersStatus, WORKER_STATE_TEXT } from '../thread-sessions/store.ts'
 import { connectionRefusalOf } from '../threads/manage/useThreadPatch.ts'
 import { AddPlugin } from './AddPlugin.tsx'
+import { favoritesFirst, toggleFavoriteModel, useFavoriteModels } from './favoriteModels.ts'
 import {
   CTX_LAST_KNOWN_TEXT,
   compactTokens,
   groupCommands,
   INSTALL_HINT,
-  type Phase,
-  phaseOf,
   resetsAt,
   resetWords,
   routeBadge,
@@ -268,18 +268,30 @@ function Controls({
   const can = (c: (typeof caps)[number]) => caps.includes(c)
   const efforts: string[] = [...(inventory?.efforts.length ? inventory.efforts : DOCUMENTED_EFFORTS)]
   if (!efforts.includes('auto')) efforts.push('auto')
-  const models = ctl.allowedModels()
+  const favorites = useFavoriteModels()
+  const models = favoritesFirst(ctl.allowedModels(), favorites)
   const label = (v: string) => inventory?.models.find((m) => m.value === v)?.label ?? titleCase(v)
   const note = (v: string) => inventory?.models.find((m) => m.value === v)?.note
   const notes = modelSwitchNotes('default')
-  const showStop = can('stop') && state.busy === true && Boolean(state.turn_id)
+  // Stop is scoped to the session answering this thread: Main's, or its worker's own live turn; never a parked one
+  const { kind } = useThreadContext(threadId)
+  const config = useTalos((s) => s.config)
+  const lead = config ? leadThreadFor(config, threadId) : undefined
+  const workerState = useStore(ctl.store, (s) => (lead ? s.threadStates[lead] : undefined))
+  const showStop = can('stop') && state.busy === true && Boolean(state.turn_id) && kind === 'main'
+  // decided from the scoped state alone: workers.status can lag a resume
+  const workerStop =
+    lead !== undefined &&
+    workerState?.capabilities.includes('stop') === true &&
+    workerState.busy === true &&
+    Boolean(workerState.turn_id)
   const modelOk = can('model') && can('command') && models.length > 0
   const effortOk = can('effort') && can('command')
 
   return (
     <div className="flex flex-col gap-4" data-testid="session-controls">
       <div className="flex flex-wrap gap-2">
-        {showStop && (
+        {(showStop || workerStop) && (
           <Button
             variant="danger"
             className="border border-danger"
@@ -340,27 +352,38 @@ function Controls({
                   const current = isCurrentModel(v, state)
                   return (
                     <div key={v}>
-                      <button
-                        type="button"
-                        role="radio"
-                        aria-checked={current}
-                        disabled={busyCtl}
-                        onClick={() => {
-                          setMenu(false)
-                          void ctl.command(threadId, 'model', v)
-                        }}
-                        className={cn(
-                          'flex min-h-11 w-full items-center justify-between gap-3 rounded-button px-4 text-left text-sm hover:bg-surface-2 disabled:opacity-50',
-                          current && 'bg-surface-2 font-semibold',
-                        )}
-                      >
-                        <span>{label(v)}</span>
-                        {note(v) ? (
-                          <span className="text-xs text-text-2">{note(v)}</span>
-                        ) : current ? (
-                          <span className="text-xs text-text-2">Current</span>
-                        ) : null}
-                      </button>
+                      <div className="flex items-stretch">
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={current}
+                          disabled={busyCtl}
+                          onClick={() => {
+                            setMenu(false)
+                            void ctl.command(threadId, 'model', v)
+                          }}
+                          className={cn(
+                            'flex min-h-11 min-w-0 flex-1 items-center justify-between gap-3 rounded-button px-4 text-left text-sm hover:bg-surface-2 disabled:opacity-50',
+                            current && 'bg-surface-2 font-semibold',
+                          )}
+                        >
+                          <span>{label(v)}</span>
+                          {note(v) ? (
+                            <span className="text-xs text-text-2">{note(v)}</span>
+                          ) : current ? (
+                            <span className="text-xs text-text-2">Current</span>
+                          ) : null}
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={favorites.includes(v)}
+                          aria-label={`${favorites.includes(v) ? 'Unstar' : 'Star'} ${label(v)}`}
+                          onClick={() => toggleFavoriteModel(v)}
+                          className="grid size-11 shrink-0 place-items-center rounded-button text-text-2 hover:bg-surface-2"
+                        >
+                          {favorites.includes(v) ? '★' : '☆'}
+                        </button>
+                      </div>
                       {credits && <p className="m-0 px-4 pb-1 text-xs text-warn">{credits}</p>}
                     </div>
                   )
@@ -570,12 +593,11 @@ export function SessionPanel({ threadId, inline }: { threadId: string; inline?: 
   const ctl = useSessionController()
   const state = useStore(ctl.store, (s) => s.state)
   const inventory = useStore(ctl.store, (s) => s.inventory)
-  const modOnline = useStore(ctl.store, (s) => s.modOnline)
+  const phase = useStore(ctl.store, (s) => s.phase)
   const now = useStore(ctl.store, (s) => s.now)
   const last = useStore(ctl.store, (s) => s.last)
   // An agent Stop is announced by its own row (docs/SUBAGENTS.md 6.2), never here as well.
   const waiting = useStore(ctl.store, (s) => Object.values(s.pending).some((p) => !p.agentId))
-  const phase: Phase = phaseOf(state, modOnline, now)
 
   // Calm results fade; an error stays until the next action.
   useEffect(() => {
@@ -668,7 +690,7 @@ export function SessionPanel({ threadId, inline }: { threadId: string; inline?: 
           className="min-h-11 text-sm text-accent-text underline"
           data-testid="session-settings-link"
         >
-          Commands, tools and plugins: Settings › Your agent
+          Commands, tools and plugins: Settings › Advanced › Models and tools
         </Link>
       )}
     </div>

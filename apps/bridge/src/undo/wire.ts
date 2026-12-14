@@ -10,13 +10,14 @@ import { UndoPoints } from './points.ts'
 import { UndoService } from './service.ts'
 
 export function wireUndo(ctx: BridgeContext, opts: BridgeOptions['undo']): void {
+  const points = new UndoPoints(ctx.store.db)
   const undo = new UndoService({
-    points: new UndoPoints(ctx.store.db),
+    points,
     undoDir: ctx.paths.undo,
     clock: ctx.clock,
     log: ctx.log,
     ...(opts?.snapshot ? { snapshot: opts.snapshot } : {}),
-    recorded: (ids) => ctx.undoMarks?.recorded(ids),
+    changed: (ids) => ctx.undoMarks?.changed(ids),
   })
   // a test names the folder (or none); production reads TALOS_AGENT_DIR, which install-mcp records
   const given = opts && 'agentDir' in opts ? opts.agentDir : agentDirFromEnv(process.env)
@@ -31,5 +32,5 @@ export function wireUndo(ctx: BridgeContext, opts: BridgeOptions['undo']): void 
     handOvers: new HandOvers(),
   }
   ctx.undoCards = new UndoCards(ctx)
-  ctx.undoMarks = new UndoMarks(ctx)
+  ctx.undoMarks = new UndoMarks(ctx, points)
 }

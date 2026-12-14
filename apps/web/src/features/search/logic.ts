@@ -1,5 +1,11 @@
 // Search UI logic that needs no React (docs/V2-FEATURES.md V3.3).
-import { foldForSearch, type MessageT, type SearchFiltersT, type SearchHitT } from '@talos-app/protocol'
+import {
+  foldForSearch,
+  type MessageT,
+  parseQueryTerms,
+  type SearchFiltersT,
+  type SearchHitT,
+} from '@talos-app/protocol'
 
 export const MIN_CHARS = 2
 export const DEBOUNCE_MS = 300
@@ -66,10 +72,12 @@ export function searchCached(
   sort: 'relevance' | 'newest',
   limit = 50,
 ): SearchHitT[] {
-  const terms = foldForSearch(q).split(/\s+/).filter(Boolean)
-  if (terms.length === 0) return []
+  const parsed = parseQueryTerms(q).map((t) => ({ text: foldForSearch(t.text), neg: t.neg }))
+  const terms = parsed.filter((t) => !t.neg && t.text).map((t) => t.text)
+  const excluded = parsed.filter((t) => t.neg && t.text).map((t) => t.text)
+  if (terms.length === 0) return [] // nothing positive to find (the bridge answers an all-negative query the same way)
   const after = filters.after ? Date.parse(filters.after) : null
-  const rows: Array<{ m: MessageT; text: string; where: 'text' | 'transcript' | 'attachment_name' }> = []
+  const rows: Array<{ m: MessageT; text: string; where: 'text' | 'transcript' | 'attachment_name' | 'card' }> = []
   for (const list of Object.values(messages)) {
     for (const m of list) {
       if (filters.thread_ids.length && !filters.thread_ids.includes(m.thread_id)) continue
@@ -77,20 +85,34 @@ export function searchCached(
       if (filters.from === 'agent' && m.author !== 'agent' && m.author !== 'system') continue
       if (after !== null && Date.parse(m.created_at) < after) continue
       if (filters.has_file && !m.attachments?.some((a) => a.role === 'attachment' && a.kind !== 'voice_note')) continue
-      const candidates: Array<[string, 'text' | 'transcript' | 'attachment_name']> = [
-        [m.text ?? '', 'text'],
+      // the bridge's card column: card and hook rows' text (kept out of `text`), an app row's label and tool name
+      const cardish = m.kind === 'event' || m.kind === 'card' || m.author === 'hook'
+      const appText = m.kind === 'app' && m.app ? [m.app.label, m.app.tool].filter(Boolean).join('\n') : ''
+      const candidates: Array<[string, 'text' | 'transcript' | 'attachment_name' | 'card']> = [
+        [cardish ? '' : (m.text ?? ''), 'text'],
+        // a shared page's title, text and link are searchable like the bridge's `share` column; not the owner's words under From: You
+        [
+          filters.from === 'owner' || !m.share_content
+            ? ''
+            : [m.share_content.title, m.share_content.text, m.share_content.url].filter(Boolean).join('\n'),
+          'text',
+        ],
         [m.transcript?.text ?? '', 'transcript'],
         [
-          (m.attachments ?? [])
-            .filter((a) => a.role !== 'voice_reply')
-            .map((a) => a.name)
-            .join('\n'),
+          // a share's attached files are page material: not the owner's words under From: You (#1527; the bridge's share_names)
+          filters.from === 'owner' && m.share_content
+            ? ''
+            : (m.attachments ?? [])
+                .filter((a) => a.role !== 'voice_reply')
+                .map((a) => a.name)
+                .join('\n'),
           'attachment_name',
         ],
+        [cardish ? (m.text ?? '') : appText, 'card'],
       ]
       for (const [text, where] of candidates) {
         const f = foldForSearch(text)
-        if (text && terms.every((t) => f.includes(t))) {
+        if (text && terms.every((t) => f.includes(t)) && !excluded.some((t) => f.includes(t))) {
           rows.push({ m, text, where })
           break
         }

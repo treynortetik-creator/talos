@@ -950,7 +950,11 @@ def sweep_dead_claims(cfg, jid):
 
 def other_run_live(cfg, job, ds, at=None):
     """True when a job with `times` has a live claim under a key other than `ds`: one run of a job at a time."""
-    return is_times(job) and not job.get("once") and any(k != ds for k in live_claims(cfg, job["id"], at))
+    if not (is_times(job) and not job.get("once")):
+        return False
+    at = at or now()
+    # an orphaned claim (no owner file at all, older than stale_claim_min) does not block: due and claim agree. A session claim keeps blocking
+    return any(k != ds and not claim_orphaned(cfg, claim_path(cfg, job["id"], k), at) for k in live_claims(cfg, job["id"], at))
 
 
 def settle_run_now(cfg, job, ds, at=None, own=None):
@@ -1093,17 +1097,14 @@ def proc_alive(pid, start=None):
     return bool(cur) and (not start or cur == start)
 
 
-def sweep_stale_claim(cfg, cp, at=None):
-    """Remove a claim (and its owner file) that belongs to a run that died. Age is measured from the owner file's `claimed_at`
-    against the scheduler's clock when there is one, otherwise from the directory's mtime. True when it swept."""
+def claim_stale(cfg, cp, at=None):
+    """True when the claim at `cp` belongs to a run that died and `sweep_stale_claim` would remove it. A READ: it removes nothing. Age is
+    measured from the owner file's `claimed_at` against the scheduler's clock when there is one, otherwise from the directory's mtime."""
     at = at or now()
     if not os.path.isdir(cp):
         return False
     if held_claim(cp) is not None:       # its own date ends it, with no stale age added
-        if not held_claim_over(cp):
-            return False
-        remove_claim(cp)
-        return not os.path.isdir(cp)
+        return held_claim_over(cp)
     age = None
     try:
         with open(cp + ".owner.json", encoding="utf-8") as fh:
@@ -1121,10 +1122,36 @@ def sweep_stale_claim(cfg, cp, at=None):
             age = time.time() - os.path.getmtime(cp)
         except OSError:
             return False
-    if age > cfg["stale_claim_min"] * 60:
-        remove_claim(cp)
-        return not os.path.isdir(cp)
-    return False
+    return age > cfg["stale_claim_min"] * 60
+
+
+def claim_orphaned(cfg, cp, at=None):
+    """True for a stale claim that has NO owner file: a tick died after claiming, before recording itself. Only such a claim may be swept or
+    ignored under another key. A session claim has an owner file and no pid, so it stays live until its own key's `claim` sweeps it."""
+    return os.path.isdir(cp) and not os.path.exists(cp + ".owner.json") and claim_stale(cfg, cp, at)
+
+
+def sweep_stale_claim(cfg, cp, at=None):
+    """Remove a claim (and its owner file) that belongs to a run that died (see `claim_stale`). True when it swept."""
+    if not claim_stale(cfg, cp, at):
+        return False
+    remove_claim(cp)
+    return not os.path.isdir(cp)
+
+
+def sweep_stale_claims(cfg, jid, at=None):
+    """Sweep every orphaned claim (see `claim_orphaned`) of the job, of any key: a tick that died after claiming a slot leaves one that
+    would otherwise block every later slot. Claims with an owner file are left to their own key."""
+    try:
+        names = os.listdir(cfg["state_dir"])
+    except OSError:
+        return
+    rx = re.compile(r"^claim-%s-\d{4}-\d{2}-\d{2}(?:T\d{4})?\Z" % re.escape(jid))
+    for n in names:
+        if rx.match(n):
+            cp = os.path.join(cfg["state_dir"], n)
+            if claim_orphaned(cfg, cp, at):
+                sweep_stale_claim(cfg, cp, at)
 
 
 def report_path(cfg, jid, ds):
@@ -1251,6 +1278,18 @@ def job_is_due_today(job, at):
     return job.get("enabled") is True and is_due_day(job, at.date())
 
 
+def job_in_fire_window(job, at):
+    """Is `at` inside [fire, fire + catch-up window) of one of the job's CURRENT fires (yesterday's or today's; the one-shot's own date)?
+    No grace: a live session goes first. Guards an unattended claim from a timer armed against an older schedule."""
+    win = datetime.timedelta(minutes=window_minutes(job))
+    if job.get("once"):
+        fires = [fire_dt(job, parse_once(job["once"]).date())]
+    else:
+        days = (at.date() - datetime.timedelta(days=1), at.date())
+        fires = [f for d in days for _k, f in slots(job, d)] if is_times(job) else [fire_dt(job, d) for d in days if is_due_day(job, d)]
+    return any(f <= at < f + win for f in fires)
+
+
 # --------------------------------------------------------------------------- claim / done
 def claim(cfg, jid, unattended=False, at=None, ds=None):
     """Atomic claim. Returns CLAIMED, ALREADY_DONE, RUNNING_ELSEWHERE, NOT_DUE, HELD (approval_required and the job's content
@@ -1269,6 +1308,8 @@ def claim(cfg, jid, unattended=False, at=None, ds=None):
         return "NO_SUCH_JOB"
     if unattended and not job_is_due_today(job, at):
         return "NOT_DUE"
+    if unattended and not job_in_fire_window(job, at):
+        return "NOT_DUE"            # a timer armed before a schedule edit: the job's current fire time and catch-up window decide, not the timer's
     if unattended and (os.path.exists(cfg["pause_all"]) or is_paused(cfg, jid)):
         return "NOT_DUE"            # a timer firing in a live session honours the pause switches, like the tick and `api claim` do
     if is_held(cfg, job):
@@ -1289,6 +1330,7 @@ def claim(cfg, jid, unattended=False, at=None, ds=None):
     os.makedirs(cfg["state_dir"], exist_ok=True)
     cp = claim_path(cfg, jid, ds)
     sweep_stale_claim(cfg, cp, at)
+    sweep_stale_claims(cfg, jid, at)     # also the job's other keys: an ownerless claim left by a dead tick must not block later slots
     sweep_dead_claims(cfg, jid)
     if os.path.exists(ran_path(cfg, jid, ds)) or prior_form_done(cfg, job, ds):
         return "ALREADY_DONE"
@@ -1312,7 +1354,14 @@ def _default_ds(cfg, jid):
     if is_times(job):
         live = live_claims(cfg, jid)
         return live[-1] if live else date_key(job, now())       # the run that is going, else the latest slot that has started
-    return day_str(now().date())
+    today = day_str(now().date())
+    # A run claimed yesterday that finishes after midnight must finish ITS claimed date, not today's.
+    dates = [k for k in live_claims(cfg, jid) if len(k) == 10]
+    if today in dates or not dates:
+        return today
+    if len(dates) == 1:
+        return dates[0]
+    raise ValueError("ambiguous run: %s has live claims for %s; pass the date" % (jid, ", ".join(dates)))
 
 
 def release(cfg, jid, ds=None):

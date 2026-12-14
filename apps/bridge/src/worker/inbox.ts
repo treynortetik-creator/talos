@@ -15,6 +15,7 @@ import {
   constants,
   fchmodSync,
   fstatSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -137,6 +138,16 @@ function markAsOurs(dir: string): void {
   }
 }
 
+/** True when anything (a file, a link, a folder) is at `path`. */
+function presentAt(path: string): boolean {
+  try {
+    lstatSync(path)
+    return true
+  } catch {
+    return false
+  }
+}
+
 /** True when `dir` holds the marker as a plain file. A link there does not count. */
 function isOurs(dir: string): boolean {
   try {
@@ -204,6 +215,9 @@ export function copyToInbox(o: { root: string; mediaDir: string; thread: string;
   const folder = openFolder(o.root, o.thread, true)
   if (!folder) throw new InboxError('no inbox folder')
   const dest = join(folder.path, name)
+  // a folder Talos did not make is shared: anything already there (a file, a link) is somebody else's, never replaced
+  const shared = !isOurs(folder.path)
+  if (shared && presentAt(dest)) throw new InboxError(`${name} is already in a folder Talos did not make`)
   let bytes: Uint8Array
   let fd: number
   try {
@@ -219,19 +233,25 @@ export function copyToInbox(o: { root: string; mediaDir: string; thread: string;
   } finally {
     closeSync(fd)
   }
-  // written under a temp name, then renamed into place: a link already at `dest` is replaced, never written through
+  // written under a temp name, then moved into place: in our own folder a link already at `dest` is replaced, never written
+  // through; in a shared folder nothing at `dest` is ever replaced
   const tmp = join(folder.path, `.${Math.random().toString(36).slice(2)}.tmp`)
   folder.recheck('write')
   const out = openSync(tmp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600)
   try {
-    writeSync(out, bytes)
-    fchmodSync(out, 0o600)
-  } finally {
-    closeSync(out)
-  }
-  try {
+    try {
+      writeSync(out, bytes)
+      fchmodSync(out, 0o600)
+    } finally {
+      closeSync(out)
+    }
     folder.recheck('rename')
-    renameSync(tmp, dest)
+    if (shared) {
+      // no replace, atomically: link() fails when anything appeared at `dest` since the check above
+      linkSync(tmp, dest)
+      folder.recheck('unlink')
+      unlinkSync(tmp)
+    } else renameSync(tmp, dest)
   } catch (e) {
     try {
       folder.recheck('unlink')
@@ -239,6 +259,8 @@ export function copyToInbox(o: { root: string; mediaDir: string; thread: string;
     } catch {
       // the folder is not ours any more, or the file is gone: leave it
     }
+    if ((e as NodeJS.ErrnoException).code === 'EEXIST')
+      throw new InboxError(`${name} is already in a folder Talos did not make`)
     throw e
   }
   return dest

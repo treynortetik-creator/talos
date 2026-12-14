@@ -18,12 +18,15 @@ import type { BridgeContext } from './context.ts'
 import { writeJsonAtomic } from './fsutil.ts'
 import { RESET_REFUSAL, signedBeforeReset } from './history-recover.ts'
 import { say } from './owner-words.ts'
-import { queueControl, stoppedAfter } from './supervisor/control-file.ts'
+import { isStopping, refuseWhenStopping } from './stopping.ts'
+import { replaceControl, stoppedAfter } from './supervisor/control-file.ts'
 import { supportsPhoneMainControl } from './supervisor/lock.ts'
 
 type Of<T extends Frame['type']> = Extract<Frame, { type: T }>
 type Result = { ok: boolean; code?: ErrorCodeT; text: string }
 
+/** How far before the owner's signed tap the relay's received_at may read and still be believed (clock drift between phone and relay). */
+const RELAY_SKEW_MS = 3_000
 const KEEP_RESULTS = 100
 const INDEX_KEY = 'arc:index'
 const key = (controlId: string) => `arc:${controlId}`
@@ -183,29 +186,56 @@ export async function onAgentRecover(
         finish()
         return
       }
-      // A queued tap can predate receipt on the bridge. Never move it into the future
-      // using the relay stamp. Only the signed timestamp above orders signed taps.
+      // A queued Start can predate receipt on the bridge: the relay's stamp may move it EARLIER, so a Start that was delayed past
+      // a local Stop is refused. The relay's received_at is unsigned and its clock may be off, so it counts only when it is
+      // plausible: the relay cannot have received the tap before the owner signed it (less RELAY_SKEW_MS for clock drift
+      // between phone and relay). A stamp earlier than that is a wrong relay clock and is ignored; the Start then ages from
+      // the bridge's receipt. Either way it can only make a Start older, never newer. A Stop is stamped with the bridge's own
+      // receipt, and the Stop marker is written at claim time (applyControl), so no relay clock can backdate those.
       const relayAt = Date.parse((raw.relay as { received_at?: string } | undefined)?.received_at ?? '')
-      const requestedAt = Number.isFinite(relayAt) ? Math.min(receivedAt, relayAt) : receivedAt
+      const relayPlausible = Number.isFinite(relayAt) && relayAt >= stamp - RELAY_SKEW_MS
+      const requestedAt = parsed.data === 'start' && relayPlausible ? Math.min(receivedAt, relayAt) : receivedAt
       if (parsed.data === 'start' && stoppedAfter(ctx.paths.home, requestedAt)) {
         record(ctx, f.control_id, { ok: false, text: 'Main stayed stopped because a newer Stop is standing.' })
         finish()
         return
       }
+      refuseWhenStopping(ctx)
       ctx.store.db
         .transaction(() => {
           ctx.store.kvSet(key(f.control_id), 'pending')
           ctx.store.kvSet('main-control:last-ts', String(stamp))
         })
         .immediate()
-      if (!(await queueControl(ctx.paths.home, parsed.data, requestedAt))) {
+      let outcome: Awaited<ReturnType<typeof replaceControl>>
+      try {
+        // Last word wins and nothing waits: this frame is a barrier on the inbound lanes. The stop check runs under the lock,
+        // so a bridge that began closing while we waited for it publishes nothing.
+        outcome = await replaceControl(ctx.paths.home, parsed.data, requestedAt, () => refuseWhenStopping(ctx))
+      } catch (e) {
+        if (isStopping(e)) {
+          // nothing was published: give the reservation back so the relay's replay on the next bridge can run it
+          try {
+            ctx.store.kvDelete(key(f.control_id))
+            ctx.store.kvSet('main-control:last-ts', String(last))
+          } catch {
+            // the store is already closing
+          }
+        }
+        throw e
+      }
+      if (outcome === 'busy') {
         record(ctx, f.control_id, { ok: false, text: 'Another supervisor request is pending. Try again.' })
         finish()
         return
       }
-      text = `Asked the supervisor to ${parsed.data} Main.`
+      text =
+        outcome === 'replaced'
+          ? `Asked the supervisor to ${parsed.data} Main. This replaces your earlier request, which it had not taken yet.`
+          : `Asked the supervisor to ${parsed.data} Main.`
     }
   } catch (e) {
+    if (isStopping(e)) throw e
     ctx.log.warn('agent request not written', { error: (e as Error).message })
     record(ctx, f.control_id, {
       ok: false,

@@ -96,6 +96,22 @@ extension SupervisorController {
     o.auditLogPath = Self.auditPath
     o.bundledCommit = Bundle.main.object(forInfoDictionaryKey: "TalosSourceCommit") as? String
     o.applyScript = Bundle.main.path(forResource: "auto-update-apply", ofType: "sh")
+    // `stale`: the launch catch-up's look, where a thread session's stale hold falls through (#1484)
+    let lookAll: @Sendable (Double?) -> [String] = { stale in
+      var why: [UpdateWaitReason] = []
+      var threadPanes: [Int32] = []
+      if let m = box.manager {
+        let w = m.autoUpdateLook(staleHoldAfter: stale)
+        why += w.notQuiet
+        threadPanes += w.panes
+      }
+      let main = sup.autoUpdateLook()
+      why += main.notQuiet
+      // background work is told apart by whose pane it runs under: an Update now waits for both (Main's and a thread's, up to the same 2 hours), and only Update now anyway skips a thread's
+      why += ProcTable.waitReasons(mainPane: main.pane, threadPanes: threadPanes)
+      return why.map(\.logToken)
+    }
+    let looks = AutoUpdater.Hooks.looks(lookAll)
     var hooks = AutoUpdater.Hooks(
       settings: {
         // a desktop.json that cannot be read is never "on": the defaults stand in for it only so the app can say so
@@ -112,22 +128,10 @@ extension SupervisorController {
           stamped: plist, record: AgentFolderSetup.recordedCheckout(in: AutoSetup.recordFolders(home: NSHomeDirectory())),
           accepted: KeychainCloneAcceptance().accepted(), unsafe: unsafe)
       },
-      look: {
-        var why: [UpdateWaitReason] = []
-        var threadPanes: [Int32] = []
-        if let m = box.manager {
-          let w = m.autoUpdateLook()
-          why += w.notQuiet
-          threadPanes += w.panes
-        }
-        let main = sup.autoUpdateLook()
-        why += main.notQuiet
-        // background work is told apart by whose pane it runs under: an Update now waits for both (Main's and a thread's, up to the same 2 hours), and only Update now anyway skips a thread's
-        why += ProcTable.waitReasons(mainPane: main.pane, threadPanes: threadPanes)
-        return why.map(\.logToken)
-      },
+      look: looks.look,
       post: { text in sup.postAutoUpdateLine(text) },
       env: { box.manager?.loginEnvironment() ?? env })
+    hooks.catchupLook = looks.catchup
     hooks.threadName = { id in box.manager?.displayName(ofThread: id) ?? id }
     let look = cloneLook()
     hooks.unacceptedClone = {

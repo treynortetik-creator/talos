@@ -135,6 +135,11 @@ describe('the pane stop line wording rules', () => {
   })
 })
 
+it('tells the owner to retry a blocking limit with HTTP 429', () => {
+  const result = ok({ terminal_reason: 'blocking_limit', api_error_status: 429, is_error: true })
+  expect(sdkStopLine(result, AGENT)).toBe(SDK_STOP_LINE.rate(AGENT))
+})
+
 describe('the recorded fixtures', () => {
   const lines = async (name: string) => {
     const out: Array<string | null> = []

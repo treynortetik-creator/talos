@@ -128,6 +128,8 @@ export type SocketCtx = {
   outbox: OutboxEntry[]
   outboxOrder: number
   inboxQueue: Map<string, InboxPatch>
+  /** Items whose queued change this tab saw settled: another tab's saved copy of them is not kept. */
+  inboxSettledIds: Set<string>
   /** What an inbox row held before the changes still queued for it, so a change the relay refuses can be taken back. */
   inboxBefore: Map<string, { state: InboxItemT['state']; snooze_until?: string }>
   /**
@@ -149,6 +151,18 @@ export type SocketCtx = {
   wakeTimer: ReturnType<typeof setTimeout> | null
   /** The nonce the pending probe's pong must carry. Null when no probe is pending. */
   probeNonce: string | null
+  /** The replacement socket dialled beside a probe (socket-candidate.ts): not `ws` until its `ready` beats the probe. */
+  cand: WebSocket | null
+  /** Gives up on `cand` when it is not ready in time. */
+  candTimer: ReturnType<typeof setTimeout> | null
+  /** When `cand` was dialled (ms): an adopted candidate keeps the handshake time it has left. */
+  candAt: number
+  /** Dials the candidate when the probe's pong is still missing after RESUME_RACE_GRACE_MS. */
+  raceTimer: ReturnType<typeof setTimeout> | null
+  /** Makes a candidate the current dial (socket-candidate.ts): the old socket went, and what was dialled beside it carries on. */
+  adoptCand: (sock: WebSocket) => void
+  /** When the page was last hidden (ms), until it is shown again. */
+  hiddenAt: number | null
   /** Starts over the reconnect backoff when this socket has stayed up STABLE_MS. */
   stableTimer: ReturnType<typeof setTimeout> | null
   /** The nonce and send time of the latest keepalive ping, and the send and arrival time of the last one answered. */
@@ -202,11 +216,11 @@ export type SocketCtx = {
   onHiddenFlush: () => void
   // socket-dispatch.ts
   dispatch: (frame: Frame, isCatchup?: boolean) => void
-  addSystemRow: (text: string, id: string, threadId?: string) => void
+  addSystemRow: (text: string, id: string, threadId?: string, at?: string) => void
   noteUnknown: ReturnType<typeof createUnknownNotes>
   // socket-inbox.ts
   applyInboxPatch: (eventId: string, patch: InboxPatch) => void
-  saveInboxQueue: () => void
+  saveInboxQueue: () => Promise<void>
   flushInbox: () => void
   inboxSettled: (frameId: string, outcome?: InboxOutcome) => boolean
   inboxSocketGone: (sock: WebSocket | null) => void
@@ -221,6 +235,7 @@ export type SocketCtx = {
   readsOnReady: (frame: FrameOf<'ready'>) => void
   // socket-outbox-queue.ts
   loadOutbox: (deviceId?: string) => Promise<void>
+  mergeSharedOutbox: () => Promise<void>
   noticeRemoved: (n: number) => void
   dropFromOutbox: (frameId: string) => Promise<void>
   onAcked: (frameId: string) => Promise<void>
@@ -255,7 +270,8 @@ export type SocketCtx = {
   // socket-connection.ts
   canSend: () => boolean
   send: (fields: Record<string, unknown>) => void
-  connect: () => void
+  /** `true`: dial a candidate beside the current socket (see socket-candidate.ts) instead of replacing it. */
+  connect: (candidate?: boolean) => void
   stopPing: () => void
   rejectAllPending: (err: Error) => void
   socketGone: (sock: WebSocket | null) => void
@@ -368,6 +384,7 @@ export function createSocketCtx(opts: SocketClientOptions): SocketCtx {
     outbox: [],
     outboxOrder: 0,
     inboxQueue: new Map(),
+    inboxSettledIds: new Set(),
     inboxBefore: new Map(),
     readQueue: new Map(),
     unreadSeqs: new Map(),
@@ -379,6 +396,12 @@ export function createSocketCtx(opts: SocketClientOptions): SocketCtx {
     probing: false,
     wakeTimer: null,
     probeNonce: null,
+    cand: null,
+    candAt: 0,
+    raceTimer: null,
+    adoptCand: () => {},
+    candTimer: null,
+    hiddenAt: null,
     stableTimer: null,
     dialAt: 0,
     pingMs: 25_000,

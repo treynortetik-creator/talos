@@ -7,13 +7,18 @@
 // transaction (join-store.ts), used or expired, a Mac already enrolled, and burn-the-code-and-store-the-key. A code used by the
 // SAME key is answered ok again with the same fingerprint, so a lost response is recoverable; any other key is told `used`.
 // The code is never logged. A wrong code and a wrong signature are the same answer.
+//
+// A relay that already has a Mac answers `has_mac`, unless the caller shows it may replace that Mac: (a) the same key as the one enrolled
+// (its join signature already proves it holds it); (b) `replace_sig`, made by the enrolled key over host, code and the NEW key, so it is
+// good for this one invite and this one new key only; (c) the owner set JOIN_CODE_REPLACES to the first 8 hex of this one invite's hash. A wrong or
+// missing proof is just `has_mac`. The swap is one transaction that burns the code, deletes the old keys and stores the new one.
 import { Buffer } from 'node:buffer'
-import { bridgeKeyFingerprintFromB64, routes as R, verifyJoin } from '@talos-app/protocol'
+import { bridgeKeyFingerprintFromB64, routes as R, verifyJoin, verifyJoinReplace } from '@talos-app/protocol'
 import { type Context, Hono } from 'hono'
 import { bodyTimeout, limitBody } from '../core/body-guard.ts'
 import type { AppEnv } from '../services.ts'
 import { implFor } from './impl.ts'
-import { findJoinCodeHash } from './join-store.ts'
+import { findJoinCodeHash, type Retire, replaceArmed, sameText } from './join-store.ts'
 import { authState } from './state.ts'
 import { relayHost } from './util.ts'
 
@@ -50,7 +55,7 @@ joinRoutes.post(
     }
     const b = R.bridgeJoin.req.safeParse(raw)
     if (!b.success) return c.json({ ok: false, reason: 'invalid' }, 400)
-    const { code, pubkey, sig, host } = b.data
+    const { code, pubkey, sig, host, replace_sig } = b.data
 
     const codeHash = findJoinCodeHash(core.db, code)
     if (!codeHash) return refuse('invalid')
@@ -66,9 +71,22 @@ joinRoutes.post(
     }
     if (!(await verifyJoin(pubkey, host, code, sig))) return refuse('invalid')
 
-    const r = core.redeemJoin(codeHash, pubkey)
+    // Only a relay that has a Mac needs a reason to let a join replace it, and never while the env key is forced (it would win back).
+    let retire: Retire | undefined
+    const active =
+      core.hasBridgeKey() && !(services.env.BRIDGE_PUBKEY_FORCE && services.env.BRIDGE_PUBKEY) ? core.activeKey() : null
+    if (active) {
+      if (replaceArmed(codeHash, services.env.JOIN_CODE_REPLACES)) retire = 'owner'
+      else if (sameText(active.publicKeyB64, pubkey)) retire = { keyId: active.keyId }
+      else if (replace_sig && (await verifyJoinReplace(active.publicKeyB64, host, code, pubkey, replace_sig)))
+        retire = { keyId: active.keyId }
+    }
+    const r = core.redeemJoin(codeHash, pubkey, retire)
     if (!r.ok) return refuse(r.reason)
     services.log.info({ key_id: r.keyId }, 'bridge key enrolled by join code')
+    // a replaced key: its open socket closes now, as after /bridge/rotate. Only a call that really swapped: an answer to a late replay of an
+    // old, spent join is ok too, and must not close the socket of the key the Mac has now.
+    if (r.replaced) services.onBridgeKeyRotated?.(r.keyId)
     return c.json({ ok: true, fp: bridgeKeyFingerprintFromB64(pubkey) })
   },
 )

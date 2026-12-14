@@ -2,13 +2,19 @@
 // bridge notice, and does not get the "security check" mascot.
 import type { MessageT } from '@talos-app/protocol'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MessageView } from '../../src/features/threads/MessageView.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
 import { createMetaStore, MetaProvider } from '../../src/lib/connectionMeta.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
 import { StorageProvider } from '../../src/lib/storageContext.tsx'
 import { setup } from '../cards/helpers.tsx'
+
+// The mascot draws only in the Mac app's window (owner, 2026-12-13): these tests are about the mascot, so they run as the Mac app.
+vi.mock('../../src/lib/native/detect.ts', async (orig) => ({
+  ...(await orig<typeof import('../../src/lib/native/detect.ts')>()),
+  detectShell: () => 'desktop' as const,
+}))
 
 afterEach(cleanup)
 

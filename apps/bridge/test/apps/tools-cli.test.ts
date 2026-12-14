@@ -159,6 +159,20 @@ describe('talos-app apps', () => {
     expect(await c.run(['apps', 'revoke', 'probe'])).toBe(1) // already declined: nothing approved matches
     expect(await c.run(['apps', 'revoke'])).toBe(2)
   })
+  it('revoke accepts the documented name and source selector', async () => {
+    const home = tmp()
+    const fx = await approvedFixture(home)
+    const { writeCatalog } = await import('../../src/apps/catalog.ts')
+    const project = await approvedFixture(tmp(), { source: 'project' })
+    writeCatalog(fx.P, { ...fx.cat, servers: [...fx.cat.servers, ...project.cat.servers] })
+    const c = cli(home)
+    const code = await c.run(['apps', 'revoke', 'probe@local'])
+    const after = readCatalog(fx.P)
+    expect([code, after.ok && after.catalog?.servers.map((s) => s.resources[0]?.state)]).toEqual([
+      0,
+      ['declined', 'approved'],
+    ])
+  })
   it('strict on|off flips the catalog switch and bumps rev; bad usage is 2', async () => {
     const home = tmp()
     await approvedFixture(home)

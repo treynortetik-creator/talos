@@ -12,7 +12,6 @@ const long = { timeout: 10_000 }
 const settle = (ms = 100) => act(() => new Promise<void>((r) => setTimeout(r, ms)))
 
 beforeEach(() => {
-  vi.resetModules()
   window.matchMedia = ((query: string) => ({
     matches: false,
     media: query,
@@ -48,7 +47,9 @@ async function coldStart(url: string, snapshot: Card[], arm?: string) {
   client.store.setState((s) => ({ ...s, cards: snapshot, connection: 'connecting' }))
   const resolve = vi.spyOn(client, 'resolveCard')
   // Since the decision to keep the arm out of URLs, the native shell arms the card in memory (onNativePushAction).
-  if (arm) (await import('../../src/features/cards/arm.tsx')).armCard(arm)
+  const { armCard, resetArmForTests } = await import('../../src/features/cards/arm.tsx')
+  resetArmForTests()
+  if (arm) armCard(arm)
   render(<App client={client} storage={createMemoryStorage()} />)
   /** `ready` lands: the connection state first, then the cards, as socketClient.ts:859-860 does it. */
   const ready = (cards: Card[]) =>
@@ -67,15 +68,6 @@ describe('I5-R14 a tap on a card the phone has not received yet', () => {
     await settle()
     expect(window.location.pathname).toBe(`/card/${fresh.id}`)
     await ready([older, fresh])
-    await cardSend(long)
-    expect(window.location.pathname).toBe(`/card/${fresh.id}`)
-  })
-
-  it('control: with an empty snapshot Open waits and opens the card', async () => {
-    const fresh = makeCard()
-    const { ready } = await coldStart(`/card/${fresh.id}`, [])
-    await settle()
-    await ready([fresh])
     await cardSend(long)
     expect(window.location.pathname).toBe(`/card/${fresh.id}`)
   })
@@ -113,6 +105,7 @@ describe('I5-R16 moving around the app', () => {
 
   /** The real Gate (no VITE_FAKE), a fake iPhone shell, a fake relay that holds this phone's token. */
   async function signedInOnAPhone() {
+    vi.resetModules() // App reads VITE_FAKE when the module loads.
     vi.stubEnv('VITE_FAKE', '0')
     vi.stubGlobal('top', globalThis) // jsdom's window.top is not vitest's global; isNativeShell asks for the top frame
     const asked = { register: 0 }

@@ -178,7 +178,7 @@ export function securityRunner(
   }
 
   // ---- values ----
-  const decode = (account: string, payload: string): string => {
+  const decode = (_account: string, payload: string): string => {
     try {
       return new TextDecoder('utf-8', { fatal: true }).decode(b64urlDecode(payload))
     } catch {
@@ -423,12 +423,27 @@ export const serverIdOf = (server: string, source: string): string =>
 export class ServerSecrets {
   constructor(private readonly kc: KeychainRunner) {}
 
-  async hmacKey(id: string): Promise<Uint8Array> {
-    const have = await this.kc.read(`${id}/hmac-key`)
+  /** Key creations in flight, so two first callers for one server share one key rather than each writing their own. */
+  private readonly creating = new Map<string, Promise<Uint8Array>>()
+
+  hmacKey(id: string): Promise<Uint8Array> {
+    const running = this.creating.get(id)
+    if (running) return running
+    const p = this.loadOrCreateKey(id).finally(() => this.creating.delete(id))
+    this.creating.set(id, p)
+    return p
+  }
+
+  private async loadOrCreateKey(id: string): Promise<Uint8Array> {
+    const account = `${id}/hmac-key`
+    const have = await this.kc.read(account)
     if (have) return b64urlDecode(have)
-    const key = new Uint8Array(randomBytes(32))
-    await this.kc.write(`${id}/hmac-key`, b64urlEncode(key))
-    return key
+    await this.kc.write(account, b64urlEncode(new Uint8Array(randomBytes(32))))
+    // use what is persisted. Both stores overwrite, so two processes creating the first key at once can still each keep their
+    // own until the next scan: that only re-asks for approval (fails closed), never matches a different config
+    const kept = await this.kc.read(account)
+    if (!kept) throw new KeychainError('the server key was not saved', 'unavailable', 'read')
+    return b64urlDecode(kept)
   }
 
   /** HMAC-SHA256 (hex) over the JCS form of the reported config. Two callers with the same config get the same value. */

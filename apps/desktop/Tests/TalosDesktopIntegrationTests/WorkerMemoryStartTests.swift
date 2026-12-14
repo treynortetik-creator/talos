@@ -68,14 +68,15 @@ struct WorkerMemoryStartTests {
     #expect(j["autoMemoryEnabled"] as? Bool == false && j["autoMemoryDirectory"] == nil)
   }
 
-  @Test func aRelativeFolderInMainsSettingsLeavesTheKeysOutAndSaysSo() throws {
+  @Test func aRelativeFolderInMainsSettingsTurnsMemoryOffAndSaysSo() throws {
     let r = try rig()
     defer { r.teardown() }
     try FileManager.default.createDirectory(atPath: r.root + "/home/.claude", withIntermediateDirectories: true)
     try #"{"autoMemoryDirectory":"mem"}"#.write(toFile: r.root + "/home/.claude/settings.json", atomically: true, encoding: .utf8)
     try start(r)
     let j = try settings(r)
-    #expect(j["autoMemoryEnabled"] == nil && j["autoMemoryDirectory"] == nil)
+    // B6: an unknown Main setting writes false (it used to leave the key out, which gave a private second memory)
+    #expect(j["autoMemoryEnabled"] as? Bool == false && j["autoMemoryDirectory"] == nil)
     #expect(audit(r).contains("worker_memory_dir_unknown thread=trip"), "\(audit(r))")
   }
 }

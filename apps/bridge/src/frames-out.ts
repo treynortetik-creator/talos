@@ -186,7 +186,7 @@ export const configSyncFrame = (
 
 export const inboxUpdateFrame = (
   now: number,
-  a: { event_id: string; state?: 'done'; priority?: 'high' | 'normal' | 'low'; agent_summary?: string },
+  a: { event_id: string; state?: 'done' | 'new'; priority?: 'high' | 'normal' | 'low'; agent_summary?: string },
 ): Of<'inbox.update'> => ({ ...env(now), type: 'inbox.update', ...a })
 
 export const devicePinnedFrame = (

@@ -456,7 +456,7 @@ def eval_github(cfg, t, ts, now):
                  ("author", user), ("state", it.get("state")), ("url", it.get("html_url")),
                  ("created", it.get("created_at") or it.get("published_at")),
                  ("text", "\n" + str(it.get("body") or "")[:1500])]
-        events.append(_ev("github", k, "%s %s: %s" % (repo, ev, title), lines, ("seen", k, now)))
+        events.append(_ev("github", "%s#%s" % (repo, k), "%s %s: %s" % (repo, ev, title), lines, ("seen", k, now)))
     newest = sorted(keep.items(), key=lambda kv: kv[1], reverse=True)[:200]
     ts2["seen"] = dict(newest)
     return events, ts2, {"baseline": False, "count": len(rows)}

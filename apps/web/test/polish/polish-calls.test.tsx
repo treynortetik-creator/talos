@@ -15,6 +15,12 @@ import { shortAge } from '../../src/lib/format.ts'
 import { makeCard, makeItem, renderWith, setup } from '../cards/helpers.tsx'
 import { statusOf } from '../health/status.ts'
 
+// The mascot draws only in the Mac app's window (owner, 2026-12-13): the Health error's mascot is asserted, so run as the Mac app.
+vi.mock('../../src/lib/native/detect.ts', async (orig) => ({
+  ...(await orig<typeof import('../../src/lib/native/detect.ts')>()),
+  detectShell: () => 'desktop' as const,
+}))
+
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()

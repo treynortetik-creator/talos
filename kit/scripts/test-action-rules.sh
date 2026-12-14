@@ -362,8 +362,8 @@ printf 'rules:\n  - id: my-allow-rm\n    decision: allow\n    tool: Bash\n    co
 expect allow "a user allow still carves an exception out of a starter never" "$(run Bash /tmp 'rm -rf ~')"
 rm -f "$XDG_CONFIG_HOME/talos/action-rules.yaml"
 # a hung check (stdin held open past the alarm) ASKS in a live session and DENIES when unattended, and is never allowed
-live="$(sleep 4 | ( cd "$A" && TALOS_GUARD_TIMEOUT_S=1 python3 hooks/action-rules.py check 2>/dev/null ))"
-un="$(sleep 4 | ( cd "$A" && CHRONOS_RUN=1 TALOS_GUARD_TIMEOUT_S=1 python3 hooks/action-rules.py check 2>/dev/null ))"
+live="$( cd "$A" && TALOS_GUARD_TIMEOUT_S=1 python3 hooks/action-rules.py check 2>/dev/null < <(sleep 4))"
+un="$( cd "$A" && CHRONOS_RUN=1 TALOS_GUARD_TIMEOUT_S=1 python3 hooks/action-rules.py check 2>/dev/null < <(sleep 4))"
 expect ask  "action-rules: a timeout asks in a live session" "$(verdict "$live")"
 grep -q 'timed out checking' <<<"$live" && ok || no "the timeout ask has no timeout reason" "$live"
 expect deny "action-rules: a timeout denies when unattended" "$(verdict "$un")"
@@ -595,7 +595,7 @@ out="$( cd "$A" && printf '%s' "$CALLJ" | lim env TALOS_GUARD_TIMEOUT_S=2 python
 { [ "$rc" = 0 ] && [ "$(printf '%s\n' "$out" | grep -c permissionDecision)" = 1 ] && grep -q 'cannot read its rules' <<<"$out"; } && ok || no "a hanging unreadable-log write: want exit 0 and one verdict (rc=$rc)" "$out"
 rm -f "$SDOFF/action-rules-unreadable.jsonl" "$UFILE"
 rm -f "$SDOFF/guard-timeouts.jsonl"; mkfifo "$SDOFF/guard-timeouts.jsonl"
-out="$( cd "$A" && sleep 4 | lim env TALOS_GUARD_TIMEOUT_S=1 python3 "$SB/acct.py" "$HOME" check 2>/dev/null )"; rc=$?
+out="$( cd "$A" && lim env TALOS_GUARD_TIMEOUT_S=1 python3 "$SB/acct.py" "$HOME" check 2>/dev/null < <(sleep 4) )"; rc=$?
 { [ "$rc" = 0 ] && [ "$(printf '%s\n' "$out" | grep -c permissionDecision)" = 1 ] && grep -q 'timed out checking' <<<"$out"; } && ok || no "a hanging timeout-log write: want exit 0 and one verdict (rc=$rc)" "$out"
 rm -f "$SDOFF/guard-timeouts.jsonl"
 # the bridge not reachable: the answer is the same and the notice is kept for later (not marked as sent)

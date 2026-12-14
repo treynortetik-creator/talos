@@ -127,10 +127,51 @@ function CrashReport({ error }: { error: Error }) {
   )
 }
 
-export class RowErrorBoundary extends Component<Props, State> {
-  override state: State = { error: null }
-  static getDerivedStateFromError(error: Error): State {
+type RowProps = Props & {
+  /** The row's render-relevant revision. A failed row retries when this changes (corrected content under the same id),
+   *  and stays on the fallback while it does not, so unchanged bad data cannot loop. */
+  resetKey?: string
+}
+type RowState = State & { failedKey: string | undefined }
+
+/** The parts of a message or card that change what its row renders. A failed row retries only when this string changes. */
+export function rowRevision(row: {
+  id: string
+  edited_at?: string
+  text?: string
+  kind?: string
+  state?: string
+  payload_hash?: string
+  body?: string
+  title?: string
+  transcript?: { text: string; status: string }
+  attachments?: readonly unknown[]
+  resolution?: { at: string }
+}): string {
+  return [
+    row.id,
+    row.edited_at,
+    row.kind,
+    row.state,
+    row.payload_hash,
+    row.resolution?.at,
+    row.transcript?.status,
+    row.transcript?.text,
+    row.attachments?.length,
+    row.title,
+    row.body,
+    row.text,
+  ].join('\u0001')
+}
+
+export class RowErrorBoundary extends Component<RowProps, RowState> {
+  override state: RowState = { error: null, failedKey: undefined }
+  static getDerivedStateFromError(error: Error): Partial<RowState> {
     return { error }
+  }
+  static getDerivedStateFromProps(props: RowProps, state: RowState): Partial<RowState> | null {
+    if (!state.error) return state.failedKey === props.resetKey ? null : { failedKey: props.resetKey }
+    return state.failedKey === props.resetKey ? null : { error: null, failedKey: props.resetKey }
   }
   override componentDidCatch(error: Error) {
     console.error('[talos] message render error', error)

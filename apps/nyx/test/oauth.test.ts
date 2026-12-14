@@ -63,15 +63,15 @@ describe('401 and the cookie never being an identity', () => {
 
 describe('registration (DCR)', () => {
   const post = (b: unknown) => fetch(a.base + '/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) });
-  it('accepts Claude callback exactly and loopback http on any port, for localhost, 127.0.0.1 and [::1]', async () => {
-    for (const u of ['https://claude.ai/api/mcp/auth_callback', 'http://localhost:41234/callback', 'http://127.0.0.1:1/cb', 'http://[::1]:60000/callback']) {
+  it('accepts the Claude callbacks (claude.ai and claude.com) exactly and loopback http on any port, for localhost, 127.0.0.1 and [::1]', async () => {
+    for (const u of ['https://claude.ai/api/mcp/auth_callback', 'https://claude.com/api/mcp/auth_callback', 'http://localhost:41234/callback', 'http://127.0.0.1:1/cb', 'http://[::1]:60000/callback']) {
       const r = await post({ redirect_uris: [u], token_endpoint_auth_method: 'none', client_name: 'x' });
       expect(r.status, u).toBe(201);
       const j = await r.json(); expect(j.client_secret).toBeUndefined(); expect(j.token_endpoint_auth_method).toBe('none');
     }
   });
   it('refuses every other redirect (Case B: nowhere else a code can go)', async () => {
-    for (const u of ['https://evil.example/cb', 'https://claude.com/api/mcp/auth_callback', 'https://claude.ai/api/mcp/auth_callback/x', 'https://claude.ai/api/mcp/auth_callback?x=1',
+    for (const u of ['https://evil.example/cb', 'https://claude.com/api/mcp/auth_callback/x', 'http://claude.com/api/mcp/auth_callback', 'https://www.claude.com/api/mcp/auth_callback', 'https://claude.ai/api/mcp/auth_callback/x', 'https://claude.ai/api/mcp/auth_callback?x=1',
       'http://claude.ai/api/mcp/auth_callback', 'http://example.com/cb', 'http://127.0.0.1.evil.example/cb', 'http://user@127.0.0.1:5/cb', 'http://127.0.0.1:5/cb#f', 'javascript:alert(1)', 'myapp://cb']) {
       const r = await post({ redirect_uris: [u], token_endpoint_auth_method: 'none' });
       expect(r.status, u).toBe(400);

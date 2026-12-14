@@ -768,6 +768,7 @@ bash scripts/test-install.sh     # install.sh / uninstall.sh in a fake HOME, wit
 bash scripts/test-pre-tool-guard.sh
 bash scripts/test-hooks.sh       # claim gate, append-only guard, agent log, statusline, channel debt, check-vault, hands-free, timeline guard, symlink containment, fail-open vs fail-closed
 bash scripts/test-timeline-guard.sh   # the timeline guard alone (test-hooks.sh runs it too)
+bash scripts/test-mem-index.sh    # the memory indexer: re-embed only changed chunks, --rescan, chunker-version rescan, old-index upgrade, link-only sections, timeline split (no venv, no model)
 bash scripts/test-recall.sh      # memory search without a venv: lexical arm, banners, exclusions
 bash scripts/test-notify.sh      # talos.sh (thread, --file, word cap, failing post)
 bash scripts/test-privacy.sh     # no secrets, personal emails, home paths or long ids in the kit

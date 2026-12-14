@@ -361,6 +361,28 @@ class Hook(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         return json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"]
 
+    def test_done_after_midnight_finishes_the_claimed_date(self):
+        self.e.set_jobs([job("night", time="23:50", days="daily", in_session=True)])
+        def call(verb, now, *args):
+            r = self.e.run([sys.executable, CLI, verb, "night", *args], CHRONOS_NOW=now)
+            if verb == "done":
+                self.assertEqual(r.returncode, 0, r.stderr)
+            return r.stdout.strip()
+        self.assertEqual(call("claim", "2026-10-05T23:50", "--unattended"), "CLAIMED")
+        call("done", "2026-10-06T00:02")
+        self.assertEqual(call("claim", "2026-10-06T23:50", "--unattended"), "CLAIMED")
+
+    def test_armed_timer_observes_a_later_schedule_edit(self):
+        now = "2026-10-05T08:30"
+        self.assertIn('- live: "30 8 * * 1,3"', self.ctx(CHRONOS_NOW="2026-10-05T07:00"))
+        from api_helpers import apply_ok, sched
+        apply_ok(self.e, {"op": "update", "id": "live",
+                 "base_etag": sched(self.e, "live", now="2026-10-05T07:05")["etag"],
+                 "set": {"runner": "session", "when": {"type": "daily", "time": "12:00"}}},
+                 now="2026-10-05T07:05")
+        r = self.e.run([sys.executable, CLI, "claim", "live", "--unattended"], CHRONOS_NOW=now)
+        self.assertEqual(r.stdout.strip(), "NOT_DUE")
+
     def test_arms_only_in_session_jobs_and_flags_overdue(self):
         c = self.ctx(CHRONOS_NOW="2026-10-05T09:00")           # a Monday, past 08:30
         self.assertIn('- live: "30 8 * * 1,3"', c)
@@ -847,6 +869,23 @@ class GmailGithubTriggers(unittest.TestCase):
              "created_at": "2026-10-%02dT00:00:00Z" % n, "body": "please look"}
         d.update(kw)
         return d
+
+    def test_pull_requests_with_the_same_number_keep_both_payloads(self):
+        repos = ["owner/first", "owner/second"]
+        self.e.set_jobs([event_job("reviews", [
+            {"type": "github", "repo": repo, "event": "pr"} for repo in repos
+        ])])
+        self.fake_gh([])
+        self.assertEqual(self.fire()[0], [])
+        self.fake_gh([self.gh_item(1)])
+        hits, _ = self.fire()
+        self.assertEqual(len(hits), 2)
+        payloads = []
+        for _, _, path, _ in hits:
+            with open(path) as stream:
+                payloads.append(stream.read())
+        for repo in repos:
+            self.assertTrue(any("repo: " + repo in p for p in payloads), repo)
 
     def test_github_pull_requests(self):
         self.e.set_jobs([event_job("prs", [{"type": "github", "repo": "octo/hello", "event": "pr"}])])

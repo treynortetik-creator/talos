@@ -14,7 +14,6 @@ import {
   cleanDialogText,
   clipUnits,
   composeDialogCard,
-  DIALOG_LABEL_MAX,
   DIALOG_SUBJECT_MAX,
   dialogVisibleText,
   newId,
@@ -26,6 +25,7 @@ import type { BridgeContext } from '../context.ts'
 import { threadRef } from '../context.ts'
 import { cardCreateFrame, cardUpdateFrame } from '../frames-out.ts'
 import { assertFrameFits } from '../transport.ts'
+import { distinctLabels } from './distinct-labels.ts'
 import {
   NO_ANSWER_YET,
   NOT_WAITING_TEXT,
@@ -162,7 +162,7 @@ export class QuestionAsks {
       // the question is only SHOWN: hidden and control characters become visible markers, it is clipped, and it is never refused (the answer
       // goes back by position, so what the card says plays no part in it)
       const subject = clipUnits(dialogVisibleText(q.question).trim(), DIALOG_SUBJECT_MAX)
-      const options = q.options.map((o) => clipUnits(o, DIALOG_LABEL_MAX))
+      const options = distinctLabels(q.options)
       if (q.allowCustomAnswer !== false) options.push(OTHER_LABEL)
       const dialog: WorkerDialogT = {
         id: `${DIALOG_PREFIX}${newUlid()}`,
@@ -251,7 +251,8 @@ export class QuestionAsks {
 
   /** An SDK ask's answer went out: the tapped cards read "Sent" if the runner took it, "no longer waiting" if not. */
   private afterAnswer(ask: Ask) {
-    if (!ask.ack || ask.tapped.length === 0) return
+    if (ask.tapped.length === 0) return
+    if (!ask.ack) return this.settleTapped(ask, true)
     ask.ack().then(
       (taken) => this.settleTapped(ask, taken),
       () => this.settleTapped(ask, false),
@@ -374,30 +375,13 @@ export class QuestionAsks {
     const label = choice === p.free_text ? text : ask.questions[index]?.options[choice]
     if (label === undefined) return
     ask.answers.set(index, label)
-    if (ask.ack) {
-      // an SDK ask: the card stays as tapped until the runner says whether it took the answer
-      ask.tapped.push(row)
-      if (ask.answers.size < ask.questions.length) return
-      const answers = this.collect(ask, undefined)
-      ask.sent = true
-      this.close(ask, 'answered')
-      ask.finish({ decision: 'answer', reason: 'owner', answers })
-      this.afterAnswer(ask)
-      return
-    }
-    ctx.ledger.finish(row.id, true)
-    ctx.transport
-      .sendDurable(
-        cardUpdateFrame(ctx.clock.now(), {
-          card_id: row.id,
-          state: 'done',
-          result: { ok: true, text: SENT_TEXT, at: new Date(ctx.clock.now()).toISOString() },
-        }),
-      )
-      .catch((e) => ctx.log.warn('card.update not sent', { error: (e as Error).message }))
+    // the card stays as tapped until the answers are released (a SDK ask: until the runner takes them); a withdrawn ask settles it unsent
+    ask.tapped.push(row)
     if (ask.answers.size < ask.questions.length) return
     const answers = this.collect(ask, undefined)
+    ask.sent = true
     this.close(ask, 'answered')
     ask.finish({ decision: 'answer', reason: 'owner', answers })
+    this.afterAnswer(ask)
   }
 }

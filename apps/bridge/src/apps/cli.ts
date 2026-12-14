@@ -175,7 +175,9 @@ export async function cmdApps(env: BridgeEnv, argv: string[], io: CliIO, deps: A
       for (const s of cat.servers)
         for (const r of s.resources)
           if (
-            (s.server === target || (target.length >= 6 && r.approval_key.startsWith(target))) &&
+            (s.server === target ||
+              `${s.server}@${s.source}` === target ||
+              (target.length >= 6 && r.approval_key.startsWith(target))) &&
             r.state === 'approved'
           ) {
             r.state = 'declined'

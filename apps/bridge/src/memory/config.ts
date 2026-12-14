@@ -47,8 +47,10 @@ export function throughDenied(agentReal: string, real: string): boolean {
 
 export type ParseResult = { ok: true; config: MemoryConfig } | { ok: false; message: string }
 
+type RootMatch = (root: Pick<MemoryRootCfg, 'id' | 'label'>) => boolean
+
 /** Validates the file's shape and its paths. `home` is $TALOS_APP_HOME (the agent dir may not be it). */
-export function parseMemoryConfig(raw: unknown, home: string): ParseResult {
+export function parseMemoryConfig(raw: unknown, home: string, replacing?: RootMatch): ParseResult {
   const bad = (message: string): ParseResult => ({ ok: false, message })
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return bad('memory.json is not an object')
   const o = raw as Record<string, unknown>
@@ -89,8 +91,11 @@ export function parseMemoryConfig(raw: unknown, home: string): ParseResult {
     try {
       real = realpathSync(resolve(agentReal, x.path))
       if (!statSync(real).isDirectory()) return bad(`${at}.path is not a folder`)
-    } catch {
-      return bad(`${at}.path ${x.path} does not exist`)
+    } catch (error) {
+      // Only set-root can replace a missing directory. It validates the complete result again before writing.
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || !replacing?.({ id: x.id, label: x.label }))
+        return bad(`${at}.path ${x.path} does not exist`)
+      real = resolve(agentReal, x.path)
     }
     if (!within(agentReal, real)) return bad(`${at}.path leaves agent_dir`)
     if (throughDenied(agentReal, real)) return bad(`${at}.path goes through a protected folder`)
@@ -121,12 +126,13 @@ function safeReal(p: string): string {
 
 export function loadMemoryConfig(
   home: string,
+  replacing?: RootMatch,
 ): (ParseResult & { missing?: false }) | { ok: false; missing: true; message: string } {
   const p = memoryJsonPath(home)
   if (!existsSync(p)) return { ok: false, missing: true, message: 'no memory.json' }
   const raw = readJsonFile(p)
   if (raw === undefined) return { ok: false, message: 'memory.json is not valid JSON' }
-  return parseMemoryConfig(raw, home)
+  return parseMemoryConfig(raw, home, replacing)
 }
 
 export function writeMemoryConfig(home: string, c: MemoryConfig): void {

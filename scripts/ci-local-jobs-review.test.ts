@@ -1,5 +1,5 @@
 // Regression tests for the faster local CI. Each test pins one bug that was found and fixed. Same
-// approach as ci-local-jobs.test.ts: the real script in a clone of a small repo, a fake `gh` that records statuses, and
+// approach as ci-local-jobs.*.test.ts: the real script in a clone of a small repo, a fake `gh` that records statuses, and
 // fake `pnpm` and `bun` that source $HOME/fake-hook, so a test can act inside a real step without replacing the script's
 // own functions. Nothing here runs a real suite. A fake home means real slots and locks are never touched.
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process'

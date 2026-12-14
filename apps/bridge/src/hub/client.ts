@@ -285,6 +285,7 @@ export class HubClient {
         const wasUp = this.welcomed
         this.welcomed = false
         if (wasUp) {
+          this.plainHello = false // the plain hello was for that hub; the next one may be newer
           this.downAt = this.now()
           this.refusals = 0 // a later outage starts from the first step, not already backed off
           this.saidRefusal = ''

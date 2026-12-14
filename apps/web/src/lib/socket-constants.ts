@@ -49,6 +49,18 @@ export function overFrameLimit(frame: string): boolean {
  * within the same wait by the keepalive anyway.
  */
 export const WAKE_PROBE_MS = 10_000
+/**
+ * Hidden for at least this long, the page coming back opens a second socket beside the probe of the first (a socket that died
+ * while the phone slept gives no close event, and its probe takes WAKE_PROBE_MS to say so). A shorter absence, a tab flick,
+ * only probes: it must not churn sockets.
+ */
+export const RESUME_RACE_AFTER_MS = 10_000
+/**
+ * The candidate is dialled only if the probe's pong has not come back this long after the ping. A healthy socket (a desktop tab
+ * switch) answers well inside it and costs nothing more than the ping; a dead one is replaced about 8 s sooner than the probe
+ * deadline.
+ */
+export const RESUME_RACE_GRACE_MS = 1500
 /** How long a config.patch waits for the Mac to apply it after the relay stored it. */
 export const CONFIG_APPLY_MS = 20_000
 

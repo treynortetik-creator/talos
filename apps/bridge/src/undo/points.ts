@@ -71,6 +71,8 @@ export type PruneOpts = {
   undoDir: string
   env?: Record<string, string | undefined>
   keep?: typeof UNDO_RETENTION
+  /** Called only after the guarded delete removed this message’s row. */
+  onDrop?: (messageId: string) => void
   run?: RunAsync
   /** How long one git call may take (tests make it short). */
   gitTimeoutMs?: number
@@ -203,13 +205,15 @@ export class UndoPoints {
         }
         if (!gone) continue
         // only the row as it was read: one recorded again for the same message while this ran is a new point
-        this.db
+        const { changes } = this.db
           .query(
             `DELETE FROM undo_points WHERE message_id = ? AND created_at = ? AND state = ?
              AND commit_id IS ? AND path IS ?`,
           )
           .run(row.message_id, row.created_at, row.state, row.commit_id, row.path)
+        if (!changes) continue
         dropped++
+        o.onDrop?.(row.message_id)
       }
     }
     return dropped

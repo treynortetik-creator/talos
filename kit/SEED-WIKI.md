@@ -407,7 +407,7 @@ For each merged entity:
    | vendor or partner **organisation** | `wiki/partners/` | `vendor` or `partner`; a person at one is `person` |
    | the user's own employer | `wiki/` root | `org` |
    | topic | `wiki/concepts/` | `concept` |
-3. **Frontmatter: `title`, `type`, `created`, `updated`.**
+3. **Frontmatter: `title`, `type`, `created`, `updated`, `description`.** `description:` is one line saying what the note is and why you would open it; quote it if it holds `:` or `#`.
 4. **`observed:` → the note.** For `people/` and `partners/`, use the **dossier pattern** —
    compiled summary on top, append-only evidence below. Grunt output is already shaped for
    it. **Do not flatten it into prose; that discards the provenance the crawl just paid for.**

@@ -29,9 +29,12 @@
 import { closeSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs'
 import { join, sep } from 'node:path'
 import {
+  CONTEXT_WINDOW_MAX,
+  CONTEXT_WINDOW_MIN,
   MAX_THREAD_SESSION_STATES,
   type SessionStateT,
   USAGE_FILE_MAX_BYTES,
+  USAGE_FUTURE_SKEW_MS,
   type WorkersFileT,
   windowFromContextFile,
   workerContextPath,
@@ -39,6 +42,7 @@ import {
 import { claudeConfigDir } from '../claude-dir.ts'
 import { removeFile, writeJsonAtomic } from '../fsutil.ts'
 import { realFileSync } from '../real-file.ts'
+import { SDK_CONTEXT_FILE, type SdkContextFile } from '../sdk-thread/context-meter.ts'
 
 /** Read this much of the end of a transcript first, then this much if no reply was in it (one tool result can be huge). */
 const TAIL_BYTES = [256 * 1024, 4 * 1024 * 1024] as const
@@ -184,6 +188,7 @@ export class WorkerContextFeed {
   private cache = new Map<string, Cached>()
   private found = new Map<string, Found>()
   private windows = new Map<string, CachedWindow>()
+  private own = new Map<string, { key: string; file: SdkContextFile | undefined }>()
   /** The last good window per thread, for the session id it was reported for (see the KNOWN LIMITATION above). */
   private kept = new Map<string, KeptWindow>()
 
@@ -212,7 +217,13 @@ export class WorkerContextFeed {
       if (live.size >= MAX_THREAD_SESSION_STATES) break
       live.add(thread)
       const path = this.pathOf(thread, claudeDir, e.cwd, e.session_id)
-      const reading = path ? this.read(thread, path) : undefined
+      const fromTranscript = path ? this.read(thread, path) : undefined
+      // an SDK thread's own messages (sdk-thread/context-meter.ts) count too: the newer of the two wins, the messages on a tie
+      const own = e.runtime === 'sdk' ? this.readOwn(thread, e.session_id) : undefined
+      const useOwn = own !== undefined && (!fromTranscript?.at || Date.parse(fromTranscript.at) <= own.at)
+      const reading: ContextReading | undefined = useOwn
+        ? { tokens: own.tokens, at: new Date(own.at).toISOString() }
+        : fromTranscript
       const state: SessionStateT = {
         session_id: e.session_id,
         scope: { thread_id: thread },
@@ -228,7 +239,7 @@ export class WorkerContextFeed {
         if (e.turn_started_at) state.turn_id = e.turn_started_at // the turn a Stop names
       }
       if (reading) {
-        const reported = this.reportedWindow(thread, e.session_id)
+        const reported = (useOwn ? own.window : undefined) ?? this.reportedWindow(thread, e.session_id)
         const window =
           reported !== undefined && reading.tokens <= reported
             ? reported
@@ -246,7 +257,7 @@ export class WorkerContextFeed {
     }
     // a thread that is gone (deleted, switched back to shared, no session) leaves nothing behind
     for (const thread of this.sent.keys()) if (!live.has(thread)) removeFile(this.keptPath(thread))
-    for (const m of [this.sent, this.cache, this.found, this.windows, this.kept])
+    for (const m of [this.sent, this.cache, this.found, this.windows, this.kept, this.own])
       for (const t of [...m.keys()]) if (!live.has(t)) m.delete(t)
   }
 
@@ -342,6 +353,39 @@ export class WorkerContextFeed {
     if (cache) this.windows.set(thread, out)
     else this.windows.delete(thread)
     return out
+  }
+
+  /** The numbers the SDK runner took from its own messages for this session (sdk-context.json), or undefined: none, another session's, not a plain small file, a bad shape. */
+  private readOwn(thread: string, sessionId: string): SdkContextFile | undefined {
+    const path = join(this.o.talosHome, 'workers', thread, SDK_CONTEXT_FILE)
+    const key = `${sessionId}:${statKey(path)}`
+    const hit = this.own.get(thread)
+    if (hit && hit.key === key) return hit.file
+    let file: SdkContextFile | undefined
+    try {
+      const st = lstatSync(path)
+      if (st.isFile() && st.size <= USAGE_FILE_MAX_BYTES) {
+        const raw = JSON.parse(readFileSync(path, 'utf8')) as Partial<SdkContextFile> | null
+        const now = (this.o.now ?? Date.now)()
+        if (
+          raw?.v === 1 &&
+          raw.session_id === sessionId &&
+          typeof raw.tokens === 'number' &&
+          Number.isFinite(raw.tokens) &&
+          raw.tokens >= 0 &&
+          typeof raw.at === 'number' &&
+          Number.isFinite(raw.at) &&
+          raw.at <= now + USAGE_FUTURE_SKEW_MS &&
+          (raw.window === undefined ||
+            (Number.isInteger(raw.window) && raw.window >= CONTEXT_WINDOW_MIN && raw.window <= CONTEXT_WINDOW_MAX))
+        )
+          file = raw as SdkContextFile
+      }
+    } catch {
+      // missing or not JSON: the transcript's reading stands
+    }
+    this.own.set(thread, { key, file })
+    return file
   }
 
   private read(thread: string, path: string): ContextReading | undefined {

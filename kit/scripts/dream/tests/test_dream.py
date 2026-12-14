@@ -227,6 +227,21 @@ class TestCollect(unittest.TestCase):
         coll = jl(self.collect("--no-recall", "--date", "2026-10-18") + "/collect.json")
         self.assertGreaterEqual(coll["note_count"], 5)
 
+    def test_neighbour_with_a_cleaned_file_name_is_skipped(self):
+        # recall.py marks a hit "file_altered" when the printed name is not the real name; the printed name could be a
+        # DIFFERENT real note, so collect must not use it as a neighbour (no crash, no read of another file).
+        w("scripts/recall.py", "import json, sys\n"
+          "qs = [a for a in sys.argv[2:] if not a.startswith('-')]\n"
+          "ok = {'file': 'wiki/concepts/gamma.md', 'via': ['lexical'], 'snippet': 'plain neighbour text', 'links': None}\n"
+          "bad = {'file': 'wiki/concepts/beta.md', 'file_altered': True, 'via': ['lexical'], 'snippet': 'altered neighbour text', 'links': None}\n"
+          "print(json.dumps({'semantic': None, 'batch': {q: [bad, ok] for q in qs}}))\n")
+        run_dir = self.collect()
+        shard = jl(run_dir + "/shards/shard-01.json")
+        seen = [(n["path"], nb["path"], nb["excerpt"]) for n in shard["notes"] for nb in n["neighbours"]]
+        self.assertTrue(seen, "the unaltered neighbour must still be used")
+        self.assertTrue(all("altered neighbour text" not in x[2] for x in seen), seen)
+        self.assertTrue(any("plain neighbour text" in x[2] for x in seen), seen)
+
     def test_refuses_to_recollect_an_applied_night(self):
         self.collect("--no-recall")
         w("memory/dream/%s/applied.json" % TODAY, "{}")

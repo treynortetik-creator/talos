@@ -71,6 +71,8 @@ public struct OnboardingFlow: Equatable, Sendable {
   public enum Event: Equatable, Sendable {
     case getStarted
     case toolsAsked
+    /// After the tries to bring Apple's window forward: true, it runs but stayed behind Talos's window; false, it is in front (or not up).
+    case appleWindowBehind(Bool)
     case toolsInstalling(pct: Int?)
     case toolsNeedSpace(have: Int64)
     case toolsDone
@@ -104,11 +106,15 @@ public struct OnboardingFlow: Equatable, Sendable {
     case agentUp(hasServer: Bool, thisMacPinned: Bool)
     /// Talos did not come up (the plain reason).
     case agentFailed(String)
+    /// The start was refused because Claude is signed out (#1432): the readiness screen's own sign-in step, not a failed start.
+    case agentNeedsSignIn
     case startAgainPressed
     /// This Mac's own chat window is signed in (the page itself said so), or it could not be.
     case macPaired
     case macFailed(String)
     case macTryAgain
+    /// "Set up without a server" on the failed Connect this Mac screen.
+    case setUpWithoutServer
     case choosePhone
     case chooseThisMacOnly
     /// "Join a server" on the phone step: the screen with the invite field (`JoinScreen` runs inside it).
@@ -162,6 +168,8 @@ public struct OnboardingFlow: Equatable, Sendable {
   public private(set) var signIn: SignIn = .idle
   /// Apple's step was shown in this run (the download then finished behind it, and the owner has not yet seen the finished screen).
   public private(set) var toolsShown = false
+  /// Apple's window runs but could not be brought in front: step 1 then says where it is instead of asking for a click.
+  public private(set) var appleBehind = false
   public private(set) var pair: Pair = .starting
   public private(set) var start: Start = .idle
   public private(set) var mac: Mac = .working
@@ -181,10 +189,14 @@ public struct OnboardingFlow: Equatable, Sendable {
 
   public private(set) var needsInviteChoice: Bool
   public private(set) var joinedDuringSetup = false
-  private var choseLocalSetup = false
+  /// The owner chose to go on without a server ("I don't have an invite", or "Set up without a server"): nothing after that waits for or
+  /// connects to one, whether or not an old one is still known.
+  public private(set) var choseLocalSetup = false
 
-  public init(needsInviteChoice: Bool = false) {
+  /// `choseLocalSetup`: the owner chose, earlier in this setup, to go on without a server (kept across a relaunch by `OnboardingMarker`).
+  public init(needsInviteChoice: Bool = false, choseLocalSetup: Bool = false) {
     self.needsInviteChoice = needsInviteChoice
+    self.choseLocalSetup = choseLocalSetup
   }
 
   /// An already set-up Mac (its `desktop.json` exists) never sees the new screens: they are for a Mac with no agent yet.
@@ -239,7 +251,13 @@ public struct OnboardingFlow: Equatable, Sendable {
       guard step == .ready || step == .appleTools, case .running = download else { return [] }
       step = .appleTools
       tools = .asking
+      appleBehind = false
       toolsShown = true
+      return []
+
+    case .appleWindowBehind(let behind):
+      guard step == .appleTools, case .asking = tools else { return [] }
+      appleBehind = behind
       return []
 
     case .toolsNeedSpace(let have):
@@ -252,6 +270,7 @@ public struct OnboardingFlow: Equatable, Sendable {
     case .toolsInstalling(let pct):
       guard step == .appleTools else { return [] }
       tools = .installing(pct: pct.map { min(100, max(0, $0)) })
+      appleBehind = false
       return []
 
     case .toolsDone:
@@ -413,6 +432,13 @@ public struct OnboardingFlow: Equatable, Sendable {
       start = .failed(message)
       return []
 
+    case .agentNeedsSignIn:
+      guard step == .readiness, start == .starting else { return [] }
+      start = .idle
+      signIn = .idle
+      claude = .signIn
+      return []
+
     case .startAgainPressed:
       guard step == .readiness, case .failed = start else { return [] }
       start = .starting
@@ -432,6 +458,12 @@ public struct OnboardingFlow: Equatable, Sendable {
       guard step == .thisMac, case .failed = mac else { return [] }
       mac = .working
       return [.startMacPairing]
+
+    case .setUpWithoutServer:
+      guard offersSetUpWithoutServer else { return [] }
+      choseLocalSetup = true
+      step = .hello
+      return [.finish]
 
     case .choosePhone:
       guard step == .phone else { return [] }
@@ -596,6 +628,14 @@ public struct OnboardingFlow: Equatable, Sendable {
     public var label: String
     public var tone: RowTone
     public var detail: String
+  }
+
+  /// "Set up without a server" is offered: Connect this Mac failed, or Talos started but cannot reach its server (the wait ended with
+  /// `startNoServer`), which no Try again cures when the server is gone.
+  public var offersSetUpWithoutServer: Bool {
+    if step == .thisMac, case .failed = mac { return true }
+    if step == .readiness, case .failed(let why) = start, why == OnboardingCopy.startNoServer { return true }
+    return false
   }
 
   /// The three rows of the readiness screen, in order: Claude, Phone, Folder.

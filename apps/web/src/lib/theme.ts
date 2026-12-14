@@ -40,8 +40,80 @@ export function getTextSize(): TextSize {
   return 'default'
 }
 
+// Code typography: its own font and pixel size for source and code fences, apart from the general text size above.
+// Only locally installed monospace families are offered (nothing is downloaded). Unset leaves tokens.css's own.
+const CODE_FONT_KEY = 'talos-code-font'
+const CODE_SIZE_KEY = 'talos-code-size'
+export type CodeFont = 'default' | 'system' | 'menlo' | 'courier'
+export const CODE_FONTS: Array<{ id: CodeFont; label: string; stack: string }> = [
+  { id: 'default', label: 'Talos mono', stack: '' },
+  { id: 'system', label: 'System mono', stack: 'ui-monospace, "SF Mono", Menlo, Consolas, monospace' },
+  { id: 'menlo', label: 'Menlo', stack: 'Menlo, Monaco, monospace' },
+  { id: 'courier', label: 'Courier', stack: '"Courier New", Courier, monospace' },
+]
+export const CODE_SIZES = [11, 12, 13, 14, 16, 18] as const
+export const DEFAULT_CODE_SIZE = 12
+
+export function getCodeFont(): CodeFont {
+  try {
+    const v = localStorage.getItem(CODE_FONT_KEY)
+    if (CODE_FONTS.some((f) => f.id === v && v !== 'default')) return v as CodeFont
+  } catch {}
+  return 'default'
+}
+export function getCodeSize(): number {
+  try {
+    const n = Number(localStorage.getItem(CODE_SIZE_KEY))
+    if ((CODE_SIZES as readonly number[]).includes(n)) return n
+  } catch {}
+  return DEFAULT_CODE_SIZE
+}
+function applyCodeType() {
+  const root = document.documentElement
+  const stack = CODE_FONTS.find((f) => f.id === getCodeFont())?.stack
+  if (stack) root.style.setProperty('--code-font', stack)
+  else root.style.removeProperty('--code-font')
+  const size = getCodeSize()
+  if (size === DEFAULT_CODE_SIZE) root.style.removeProperty('--code-size')
+  else root.style.setProperty('--code-size', `${size}px`)
+}
+export function setCodeFont(font: CodeFont) {
+  try {
+    if (font === 'default') localStorage.removeItem(CODE_FONT_KEY)
+    else localStorage.setItem(CODE_FONT_KEY, font)
+  } catch {}
+  applyCodeType()
+  for (const s of subs) s()
+}
+export function setCodeSize(size: number) {
+  try {
+    if (size === DEFAULT_CODE_SIZE) localStorage.removeItem(CODE_SIZE_KEY)
+    else localStorage.setItem(CODE_SIZE_KEY, String(size))
+  } catch {}
+  applyCodeType()
+  for (const s of subs) s()
+}
+export function resetCodeType() {
+  setCodeFont('default')
+  setCodeSize(DEFAULT_CODE_SIZE)
+}
+/** Font and size together, as one snapshot string so useSyncExternalStore sees a stable value. */
+export function useCodeType(): { font: CodeFont; size: number } {
+  const snap = useSyncExternalStore(
+    (cb) => {
+      subs.add(cb)
+      return () => void subs.delete(cb)
+    },
+    () => `${getCodeFont()}|${getCodeSize()}`,
+    () => `default|${DEFAULT_CODE_SIZE}`,
+  )
+  const [font, size] = snap.split('|')
+  return { font: font as CodeFont, size: Number(size) }
+}
+
 export function applyTheme(choice: ThemeChoice = getTheme(), size: TextSize = getTextSize()) {
   const root = document.documentElement
+  applyCodeType()
   if (size === 'default') root.style.removeProperty('font-size')
   else root.style.fontSize = `${TEXT_SIZE_PERCENT[size]}%`
   if (choice === 'system') root.removeAttribute('data-theme')

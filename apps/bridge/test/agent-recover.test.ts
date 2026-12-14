@@ -2,7 +2,17 @@
 // then hands the request to the Mac app as $TALOS_APP_HOME/agent-request.json. The agent is never involved. Real inbound
 // over the FakeRelay; the frames that a real relay would refuse are pushed past it.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import {
+  closeSync,
+  constants,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import {
   AgentRequestFile,
@@ -14,9 +24,13 @@ import {
   signOwnerFrame,
   verifyOwnerFrame,
 } from '@talos-app/protocol'
-import { mkFrame } from '@talos-app/testkit'
+import { mkFrame, t } from '@talos-app/testkit'
+import { onAgentRecover } from '../src/agent-recover.ts'
+import { loadFlock } from '../src/app-managed.ts'
 import { buildGuardConfig, guardDecision } from '../src/guards/rules.ts'
+import { BridgeStopping } from '../src/stopping.ts'
 import * as supervisor from '../src/supervisor/cli.ts'
+import { replaceControl } from '../src/supervisor/control-file.ts'
 import { type Harness, sleep, startHarness, tempHome } from './helpers.ts'
 
 let h: Harness | undefined
@@ -66,6 +80,160 @@ describe('agent.recover at the bridge', () => {
       }
     }
     expect(existsSync(requestFile(hh))).toBe(false)
+  })
+
+  const tap = async (hh: Harness, action: string, extra: Record<string, unknown> = {}) => {
+    const f = await hh.app.sign({ ...mkFrame('agent.recover'), control_id: newUlid(), action, ...extra })
+    hh.relay.sendToBridge(f)
+    return hh.relay.expectFrame('agent.recover.result', (x) => x.control_id === f.control_id, { timeoutMs: 1500 })
+  }
+  const idle = { stop: async () => {}, start: async () => {} }
+
+  test('a Start sent after an unclaimed Stop replaces it: answered at once, Main ends running (#701)', async () => {
+    const hh = await up()
+    expect(supervisor.takeLock(hh.home)).toBe(true)
+    const path = join(hh.home, supervisor.SUPERVISOR_FILES.control)
+    expect((await tap(hh, 'stop')).ok).toBe(true)
+    const start = await tap(hh, 'start')
+    expect(start.ok).toBe(true)
+    expect(start.text).toContain('replaces your earlier request')
+    expect(readFileSync(path, 'utf8')).toBe('start\n')
+    await supervisor.applyControl(hh.home, supervisor.claimControl(path), idle)
+    expect(supervisor.stopMarkerKind(hh.home)).toBe('none')
+    expect(existsSync(path)).toBe(false)
+  })
+
+  test('Stop, Start, Stop with the supervisor not claiming: the last Stop wins, Main ends stopped (#701 R1-1)', async () => {
+    const hh = await up()
+    expect(supervisor.takeLock(hh.home)).toBe(true)
+    const path = join(hh.home, supervisor.SUPERVISOR_FILES.control)
+    // S1 was claimed and is being applied (phase stopping: the supervisor claims nothing more until it ends)
+    expect((await tap(hh, 'stop')).ok).toBe(true)
+    await supervisor.applyControl(hh.home, supervisor.claimControl(path), idle)
+    expect(supervisor.stopMarkerKind(hh.home)).toBe('owner')
+    await sleep(5) // timing-ok: the Start must be stamped after the Stop marker
+    expect((await tap(hh, 'start')).ok).toBe(true)
+    expect(readFileSync(path, 'utf8')).toBe('start\n') // waiting behind the claimed Stop
+    const s2 = await tap(hh, 'stop')
+    expect(s2.ok).toBe(true)
+    expect(readFileSync(path, 'utf8')).toBe('stop\n') // S2 took the Start's place
+    await supervisor.applyControl(hh.home, supervisor.claimControl(path), idle)
+    expect(supervisor.stopMarkerKind(hh.home)).toBe('owner')
+  })
+
+  test('agent.recover never waits for the slot: a busy lock is answered at once and the next frame is not held up (#701 R1-2)', async () => {
+    const hh = await up()
+    expect(supervisor.takeLock(hh.home)).toBe(true)
+    const flock = await loadFlock()
+    const fd = openSync(hh.home, constants.O_RDONLY | constants.O_DIRECTORY)
+    try {
+      expect(flock?.(fd, 2 | 4)).toBe(0) // a CLI writer sitting in its claim wait
+      // each tap's answer must arrive inside expectFrame's 1.5 s: the first fix's 5 s poll cannot
+      const first = await tap(hh, 'stop')
+      const second = await tap(hh, 'stop')
+      expect(first.ok).toBe(false)
+      expect(second.ok).toBe(false)
+      expect(first.text).toContain('pending')
+    } finally {
+      flock?.(fd, 8)
+      closeSync(fd)
+    }
+  })
+
+  test('a claim and a replace racing: the claimed word is never replaced, the new word waits for the next claim', async () => {
+    const hh = await up()
+    const path = join(hh.home, supervisor.SUPERVISOR_FILES.control)
+    for (let i = 0; i < 40; i++) {
+      expect(await replaceControl(hh.home, 'stop', Date.now())).toMatch(/queued|replaced/)
+      const [claimed, outcome] = await Promise.all([
+        Promise.resolve().then(() => supervisor.claimControl(path)),
+        replaceControl(hh.home, 'start', Date.now()),
+      ])
+      // either the claim got the Stop (then Start waits in the slot) or the Start replaced it (the claim reads Start)
+      if (claimed === 'stop') expect(readFileSync(path, 'utf8')).toBe('start\n')
+      else {
+        expect(claimed).toBe('start')
+        expect(outcome).toBe('replaced')
+        expect(existsSync(path)).toBe(false)
+      }
+      rmSync(path, { force: true })
+    }
+  })
+
+  test('a bridge that began closing publishes nothing, and the reservation is given back (#701 R1-3, R2-2)', async () => {
+    const hh = await up()
+    expect(supervisor.takeLock(hh.home)).toBe(true)
+    const path = join(hh.home, supervisor.SUPERVISOR_FILES.control)
+    const ctx = hh.bridge.ctx
+    const before = String(Date.now() - 60_000)
+    ctx.store.kvSet('main-control:last-ts', before)
+    const g = await hh.app.sign({
+      ...mkFrame('agent.recover'),
+      control_id: newUlid(),
+      action: 'stop',
+      ts: new Date().toISOString(),
+    })
+    // closing flips as the reservation is written, so the throw comes from the check under the lock, after the reservation
+    const write = ctx.store.kvSet.bind(ctx.store)
+    ctx.store.kvSet = (k, value) => {
+      write(k, value)
+      if (k === 'main-control:last-ts' && value !== before) ctx.closing = true
+    }
+    let threw: unknown
+    try {
+      await onAgentRecover(ctx, g as never, g as never, Date.now(), () => {}).catch((e) => {
+        threw = e
+      })
+    } finally {
+      ctx.store.kvSet = write
+      ctx.closing = false
+    }
+    expect(threw).toBeInstanceOf(BridgeStopping)
+    expect(existsSync(path)).toBe(false)
+    expect(ctx.store.kvGet(`arc:${g.control_id}`)).toBeUndefined()
+    expect(ctx.store.kvGet('main-control:last-ts')).toBe(before)
+  })
+
+  test('a relay clock behind by 10 s does not make a Start look older than the Stop before it (#701 R2-1)', async () => {
+    const hh = await up()
+    expect(supervisor.takeLock(hh.home)).toBe(true)
+    const path = join(hh.home, supervisor.SUPERVISOR_FILES.control)
+    // a Stop was claimed 1 s ago
+    writeFileSync(
+      join(hh.home, supervisor.SUPERVISOR_FILES.stopped),
+      supervisor.stopMarkerText('stop', new Date(Date.now() - 1000)),
+    )
+    const f = await hh.app.sign({
+      ...mkFrame('agent.recover'),
+      control_id: newUlid(),
+      action: 'start',
+      ts: new Date().toISOString(),
+    })
+    hh.relay.sendToBridge({
+      ...f,
+      relay: { seq: 1, received_at: new Date(Date.now() - 10_000).toISOString() },
+    } as never)
+    const res = await hh.relay.expectFrame('agent.recover.result', (x) => x.control_id === f.control_id, {
+      timeoutMs: 1500,
+    })
+    expect(res.ok).toBe(true)
+    expect(supervisor.claimControl(path)).toBe('start')
+  })
+
+  test('a Stop is stamped at the bridge’s receipt and the marker at claim time: the relay’s unsigned received_at never backdates either (#701 R1-5)', async () => {
+    const hh = await up()
+    expect(supervisor.takeLock(hh.home)).toBe(true)
+    const path = join(hh.home, supervisor.SUPERVISOR_FILES.control)
+    const before = Date.now()
+    const lagging = new Date(before - 120_000).toISOString()
+    const f = await hh.app.sign({ ...mkFrame('agent.recover'), control_id: newUlid(), action: 'stop' })
+    hh.relay.sendToBridge({ ...f, relay: { seq: 1, received_at: lagging } } as never)
+    await hh.relay.expectFrame('agent.recover.result', (x) => x.control_id === f.control_id, { timeoutMs: 1500 })
+    expect(statSync(path).mtimeMs).toBeGreaterThanOrEqual(before - 1)
+    await supervisor.applyControl(hh.home, supervisor.claimControl(path), idle)
+    expect(
+      Date.parse(readFileSync(join(hh.home, supervisor.SUPERVISOR_FILES.stopped), 'utf8').split('\n')[0] ?? ''),
+    ).toBeGreaterThanOrEqual(before - 1)
   })
 
   test('a slow phone can start Main after an earlier local Stop', async () => {
@@ -164,7 +332,7 @@ describe('agent.recover at the bridge', () => {
     hh.relay.sendToBridge({ ...signed, action: 'restore_last_good' }) // changed after signing
     const { osig: _dropped, ...unsigned } = signed
     hh.relay.sendToBridge({ ...unsigned, id: newUlid() }) // never signed
-    await sleep(300)
+    await sleep(t(300)) // a negative check: give a wrongly accepted frame time to land
     expect(existsSync(requestFile(hh))).toBe(false)
     expect(results(hh, control_id)).toHaveLength(0)
   })

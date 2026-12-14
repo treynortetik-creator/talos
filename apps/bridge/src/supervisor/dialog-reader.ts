@@ -3,7 +3,19 @@
 // their tests document where each rule came from (real 2.1.318 and 2.1.319 captures, apps/desktop/Tests/Fixtures). Pure
 // functions over rows, built on screen.ts. Columns and lengths count code points, where the Swift counts characters: the
 // captures have no combining marks, and a row that had them would only read as longer.
-import { classify, clean, isFrameRule, liveDevChannels, liveDialog, STRINGS, stripEscapes } from './screen.ts'
+import { ACCOUNT_SWITCH_CHOICE_PREFIX } from '@talos-app/protocol'
+import {
+  ACCOUNT_SWITCH,
+  type AccountPair,
+  classify,
+  clean,
+  isFrameRule,
+  liveAccountSwitch,
+  liveDevChannels,
+  liveDialog,
+  STRINGS,
+  stripEscapes,
+} from './screen.ts'
 
 // Swift's CharacterSet.whitespaces, .whitespacesAndNewlines and .controlCharacters, so a trim here trims what the Mac's does.
 const WS = '\\p{Zs}\\t'
@@ -23,7 +35,7 @@ const ESC = '\u001b'
  * `dev_channels` is the development-channels startup question: Main's own copy is published as `supervisor.main_dialog` by the Mac;
  * a thread session's copy is read off its pane here. `bypass` is the Bypass Permissions disclaimer (no subject).
  */
-export type DialogKind = 'trust' | 'mcp_consent' | 'login' | 'dev_channels' | 'bypass'
+export type DialogKind = 'trust' | 'mcp_consent' | 'login' | 'dev_channels' | 'bypass' | 'account_switch'
 
 export type Dialog = {
   kind: DialogKind
@@ -36,6 +48,8 @@ export type Dialog = {
   options: string[]
   /** The row of the `❯` cursor in `options`; null for login. */
   cursor: number | null
+  /** The account-switch Select only: the account the session started as and the one Claude is signed in as now. */
+  accounts?: AccountPair
 }
 
 const MAX_OPTIONS = 6
@@ -61,6 +75,8 @@ export function readDialog(rows: string[], escapedRows?: string[], mcpNames: rea
     if (a.length !== b.length || a.some((r, i) => r !== b[i])) return null
   }
   switch (liveDialog(rows).kind) {
+    case 'account_switch':
+      return readAccountSwitch(rows, escapedRows)
     case 'login_expired':
       return { kind: 'login', subject: null, options: [], cursor: null }
     case 'trust':
@@ -118,15 +134,19 @@ function wrappedMcpName(header: string[], h: number, first: string, known: reado
   return known.includes(joined) ? valid(joined) : null
 }
 
-function readSelect(
-  kind: 'trust' | 'mcp_consent' | 'bypass',
+type Shape = { block: string[]; first: number; last: number; c: number; options: string[] }
+
+/**
+ * The Select under row `top`: one `❯` cursor row, every sibling aligned under its text, two to six distinct short labels, and then exactly one
+ * more row with text, the footer (`footerOk` takes it lower-cased and trimmed). With the coloured capture, the colours must fit too.
+ */
+function selectShape(
   rows: string[],
   escaped: string[] | undefined,
-  mcpNames: readonly string[] = [],
-): Dialog | null {
-  const rule = rows.findLastIndex(isFrameRule)
-  if (rule < 0) return null
-  const top = rule + 1
+  top: number,
+  footerOk: (f: string) => boolean,
+  maxRow = MAX_ROW,
+): Shape | null {
   const block = rows.slice(top)
   const cursors = block.flatMap((r, i) => (cursorColumn(r) !== null ? [i] : []))
   if (cursors.length !== 1) return null
@@ -158,13 +178,28 @@ function readSelect(
   // A label that wraps goes on a continuation row aligned like an option, which would read as one more option. The first row of
   // a wrapped label runs to the pane's width (80 columns at the least, in the Terminals viewer), and the longest real row is 56
   // characters: a longer row is a dialog nobody captured, and is refused.
-  for (let i = first; i <= last; i++) if (len(block[i] as string) >= MAX_ROW) return null
+  for (let i = first; i <= last; i++) if (len(block[i] as string) >= maxRow) return null
   // the footer and nothing after it
   const after = block.slice(last + 1).filter((r) => !isBlank(r))
   if (after.length !== 1) return null
+  if (!footerOk(trimWS(after[0] as string).toLowerCase())) return null
+  if (escaped !== undefined && !intensityOK(escaped, top, first, last, c)) return null
+  return { block, first, last, c, options }
+}
+
+function readSelect(
+  kind: 'trust' | 'mcp_consent' | 'bypass',
+  rows: string[],
+  escaped: string[] | undefined,
+  mcpNames: readonly string[] = [],
+): Dialog | null {
+  const rule = rows.findLastIndex(isFrameRule)
+  if (rule < 0) return null
+  const top = rule + 1
   // Claude Code 2.1.346 draws this footer in lower case (`enter to confirm · esc to cancel`), as the Mac's matcher reads it
-  const f = trimWS(after[0] as string).toLowerCase()
-  if (!f.startsWith('enter to confirm') || !f.includes('esc to cancel')) return null
+  const shape = selectShape(rows, escaped, top, (f) => f.startsWith('enter to confirm') && f.includes('esc to cancel'))
+  if (shape === null) return null
+  const { block, first, c, options } = shape
   const header = block.slice(0, first)
   let subject: string | null
   if (kind === 'bypass') {
@@ -190,8 +225,72 @@ function readSelect(
           : wrappedMcpName(header, h, name, mcpNames)
     } else return null
   }
-  if (escaped !== undefined && !intensityOK(escaped, top, first, last, c)) return null
   return { kind, subject, options, cursor: c - first }
+}
+
+const asOf = (p: AccountPair) => `${p.started} → ${p.current}`
+
+/**
+ * The account-switch Select, read exactly: the title, a blank row, `Started as <A>` and `Logged in as <B>` and nothing else above the rows,
+ * then its four rows in their order, with the two accounts in the Copy and Continue rows the same as in the two lines above, and the footer. A
+ * long account makes the rows run to the pane's width, so the width rule of the other Selects is off: a label that wrapped is not the
+ * four rows, and is refused here.
+ */
+function readAccountSwitch(rows: string[], escaped: string[] | undefined): Dialog | null {
+  const pair = liveAccountSwitch(rows)
+  const title = rows.findLastIndex((r) => clean(r) === ACCOUNT_SWITCH.title)
+  if (pair === null || title < 0) return null
+  const shape = selectShape(
+    rows,
+    escaped,
+    title + 1,
+    (f) => f.startsWith(ACCOUNT_SWITCH.footerStart) && f.includes(ACCOUNT_SWITCH.footerEnd),
+    Number.POSITIVE_INFINITY,
+  )
+  if (shape === null) return null
+  const wanted = [
+    'Exit Claude Code',
+    'Change login',
+    `Copy to ${pair.current} and continue`,
+    `${ACCOUNT_SWITCH_CHOICE_PREFIX}${asOf(pair)}`,
+  ]
+  if (shape.options.length !== wanted.length || !shape.options.every((o, i) => o === wanted[i])) return null
+  const header = shape.block.slice(0, shape.first).filter((r) => !isBlank(r))
+  if (header.length !== 2) return null
+  return {
+    kind: 'account_switch',
+    subject: asOf(pair),
+    options: shape.options,
+    cursor: shape.c - shape.first,
+    accounts: pair,
+  }
+}
+
+export type AccountConfirm = { options: string[]; cursor: number; continueRow: number }
+
+/**
+ * The screen right after the account-switch choice, read loosely because it has not been captured: a Select (read whole like the others, with
+ * its `Enter to confirm` footer, from the plain capture only: the colours of a screen nobody captured are not guessed) with exactly one row that is `Continue`. Never the account-switch Select itself. Null when it cannot be read,
+ * and then nothing is pressed.
+ */
+export function readAccountConfirm(rows: string[]): AccountConfirm | null {
+  if (readAccountSwitch(rows, undefined) !== null) return null
+  const shape = selectShape(rows, undefined, rows.findLastIndex(isFrameRule) + 1, (f) =>
+    f.startsWith('enter to confirm'),
+  )
+  if (shape === null) return null
+  const hits = shape.options.flatMap((o, i) => (/^(?:yes, )?continue$/i.test(o) ? [i] : []))
+  if (hits.length !== 1) return null
+  return { options: shape.options, cursor: shape.c - shape.first, continueRow: hits[0] as number }
+}
+
+/**
+ * Whether the confirm screen is about the account question just answered: its text names one of that question's two accounts, or has the word
+ * "account". A Select that says neither is some other question that happens to have a Continue row.
+ */
+export function confirmNamesAccount(rows: readonly string[], accounts: AccountPair): boolean {
+  const text = rows.join('\n')
+  return text.includes(accounts.started) || text.includes(accounts.current) || /account/i.test(text)
 }
 
 /** "Accessing workspace:", a blank row, ONE row of text, a blank row: that row. Two rows are a wrapped path. */

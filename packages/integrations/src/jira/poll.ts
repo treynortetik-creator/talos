@@ -15,7 +15,18 @@ const MAX_PAGES = 3
 const HARD_MAX_PAGES = 20
 // A drain's window keeps this much overlap (clock skew between us and Jira, search-index lag); event dedup absorbs the repeats.
 const DRAIN_OVERLAP_MS = 60_000
-const FIELDS = ['summary', 'status', 'assignee', 'reporter', 'issuetype', 'priority', 'updated', 'created', 'comment']
+const FIELDS = [
+  'summary',
+  'status',
+  'assignee',
+  'creator',
+  'reporter',
+  'issuetype',
+  'priority',
+  'updated',
+  'created',
+  'comment',
+]
 
 // `drain` is set after a poll that stopped at its page cap with more waiting: the next window starts 1 minute before `since`
 // instead of 5, so the cap's worth of updates is not read over and over and the rest is read from where it stopped.

@@ -34,6 +34,7 @@ import {
 } from '../worker-lifecycle/index.ts'
 import { type ExpiryLine, watchAuthExpiry } from './auth-expiry.ts'
 import { childConfigDir } from './checks.ts'
+import { SdkContextRecorder } from './context-meter.ts'
 import { workerRuntime } from './default-runtime.ts'
 import { createOwnerCardSink, type OwnerCardDeps } from './owner-card.ts'
 import { ownerStopTurn } from './owner-stop.ts'
@@ -109,6 +110,7 @@ export function createSdkRunner(p: SdkWiringPieces) {
     ? watchAuthExpiry(p.authExpired, (t, text) => void p.post(t, text).catch(() => {}))
     : null
   const usage = new SdkUsageRecorder({ home: p.home, clock: p.clock, audit: p.audit })
+  const context = new SdkContextRecorder({ home: p.home, now: () => p.clock.now() })
   const ledger = new TokenLedger({ home: p.home, now: () => p.clock.now(), audit: p.audit })
   const ownerCard = p.hubSock
     ? createOwnerCardSink({
@@ -161,6 +163,8 @@ export function createSdkRunner(p: SdkWiringPieces) {
       expired?.(t, m)
       noteInit(p.home, t, m) // what a start shows of Nyx, for an agent the owner added it to
       usage.onMessage(t, s, m, q)
+      context.onMessage(t, s, m) // the thread's context meter (context-meter.ts)
+      context.syncWindow(t, s, m, q) // its window is the session's own, as /context says it (#1533)
     },
     turnUsage: createTurnUsageHook({
       ledger,

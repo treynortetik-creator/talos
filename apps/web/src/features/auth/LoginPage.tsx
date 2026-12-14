@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
-import { useTalos } from '../../lib/client.ts'
+import { useTalos, useTalosClient } from '../../lib/client.ts'
 import {
   hostSteps,
   LINUX_PAIR,
@@ -21,6 +21,7 @@ import { Wordmark } from '../../ui/Wordmark.tsx'
 import { HELP_PATH } from '../help/path.ts'
 import { signInWithPasskey } from './passkeys.ts'
 import { pendingWipe, retryPendingWipe } from './session.ts'
+import { useLeaveIfPaired } from './stillPaired.ts'
 
 export function LoginPage() {
   const nav = useNavigate()
@@ -65,12 +66,16 @@ export function LoginPage() {
   const shell = inShell()
   const macApp = getShell() !== null
   const from = (loc.state as { from?: string } | null)?.from ?? '/'
+  const target = from.startsWith('/') && !from.startsWith('//') ? from : '/'
+  // Another tab may have finished pairing while this one sat here: a signed-in, paired browser has no business signing in.
+  const client = useTalosClient() as { deviceKey?: () => Promise<unknown> }
+  useLeaveIfPaired(!shell, client.deviceKey, () => nav(target, { replace: true }))
   const go = async () => {
     setBusy(true)
     setError(null)
     try {
       await signInWithPasskey(storage)
-      nav(from.startsWith('/') && !from.startsWith('//') ? from : '/', { replace: true })
+      nav(target, { replace: true })
     } catch (e) {
       const body = e instanceof HttpError ? (e.body as { error?: string } | null) : null
       setError(

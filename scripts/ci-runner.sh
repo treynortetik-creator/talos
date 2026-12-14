@@ -208,10 +208,10 @@ ci_split_checks() {
 # The split over machines (docs/CI-MACHINES.md): one commit for every machine of this run, and which machine runs what. Lemnos
 # keeps planning its own skips (ci-local.sh), so with every switch off the run is today's. A switch on sends work elsewhere and
 # Lemnos folds it in (remote_parts); shadow runs it there as well, only recorded (ci-part/*), and Lemnos runs it too.
-# ci_known_tools <list>: the tools test-parallel.ts knows (only tmux), comma-joined, from a list split on commas and spaces
+# ci_known_tools <list>: the tools a machine may say it has (only tmux; test-parallel.ts's macos is the plan's own word), comma-joined, from a list split on commas and spaces
 ci_known_tools() { printf '%s\n' "$1" | tr ', ' '\n\n' | grep -x tmux | sort -u | paste -sd, -; }
 ci_plan() {
-  local marker sha parts="" delphi="" cyclops="" hestia="" check=1 titan="" titan_prefix="" remote_jobs="" fallback="" shard_tools="" t1 t2
+  local marker sha parts="" delphi="" cyclops="" titan_shard="" hestia="" check=1 titan="" titan_prefix="" remote_jobs="" fallback="" shard_tools="" t1 t2
   ci_guard || return 1
   case "${GITHUB_EVENT_NAME:-}" in
     pull_request) sha="$PR_HEAD_SHA" ;;
@@ -230,6 +230,18 @@ ci_plan() {
     [ "${CI_DELPHI:-}" != on ] || parts="bridge-shard-1:delphi vitest:delphi"
     case "${CI_CYCLOPS:-}" in on | shadow) cyclops=bridge-shard-2 ;; esac
     [ "${CI_CYCLOPS:-}" != on ] || parts="${parts:+$parts }bridge-shard-2:cyclops"
+    # Titan's half of the bridge rest (docs/CI-MACHINES.md, "CI_TITAN_SHARD"): pile 1 on titan-b, Lemnos runs pile 2 itself. The
+    # machine of the part is the job's name, titan-shard. Delphi and Cyclops hold the same two piles: with either switch on or
+    # shadow, this one is off (a line says so).
+    case "${CI_TITAN_SHARD:-}" in '' | off) ;;
+      on | shadow)
+        if [ -n "$delphi$cyclops" ]; then echo "::warning::plan: CI_TITAN_SHARD=$CI_TITAN_SHARD, but CI_DELPHI or CI_CYCLOPS also takes a bridge pile; taken as off" >&2
+        else
+          titan_shard=bridge-shard-1
+          [ "$CI_TITAN_SHARD" != on ] || parts="${parts:+$parts }bridge-shard-1:titan-shard"
+        fi ;;
+      *) echo "::warning::plan: CI_TITAN_SHARD '$CI_TITAN_SHARD' is not off, shadow or on; taken as off" >&2 ;;
+    esac
   fi
   [ "${CI_HESTIA:-}" != on ] || hestia=linux
   # The tools of the machine that runs each bridge shard (docs/CI-MACHINES.md, "Tools a test file needs"), so every machine
@@ -246,6 +258,9 @@ ci_plan() {
     case "${CI_CYCLOPS:-}" in on) t2="$(ci_known_tools "${CI_TOOLS_CYCLOPS:-}")" ;; shadow) [ "$mode" = on ] || t2="$(ci_known_tools "${CI_TOOLS_CYCLOPS:-}")" ;; esac
     shard_tools="$t1|$t2"
   fi
+  # Titan's pile 1 has Titan's tools (CI_TOOLS_TITAN, known tools only, never macos); Lemnos's pile 2 has tmux and macos, so a
+  # macOS-only file (test-parallel.ts --macos-only) is always Lemnos's.
+  [ -z "$titan_shard" ] || shard_tools="$(ci_known_tools "${CI_TOOLS_TITAN:-}")|tmux,macos"
   # Titan (phase B): image. on: local-ci/image on Titan, left out on Lemnos (remote_jobs), taken over if Titan does not answer
   # (fallback); shadow: report-ci/image only. A dispatch: only the jobs its list has (or all).
   ci_wants() { [ "${GITHUB_EVENT_NAME:-}" != workflow_dispatch ] || [ -z "${INPUT_JOBS:-}" ] || case ",$INPUT_JOBS," in *",$1,"*) true ;; *) false ;; esac; }
@@ -273,9 +288,9 @@ ci_plan() {
     case "${rn%%$'\t'*}" in '' | 0 | *[!0-9]*) ;; *) echo "::warning::plan: CI_TITAN_CHECK=on, but the newest check shadow has ${rn%%$'\t'*} test(s) skipped on Titan outside the macOS-only list: they run nowhere now (${rn#*$'\t'})" >&2 ;; esac
   fi
   # Titan has the whole check: Delphi's and Cyclops's parts (on or shadow) would be for a check Lemnos no longer runs
-  if [ "$check_titan" = ci-part ] && [ -n "$delphi$cyclops" ]; then
-    echo "::warning::plan: CI_TITAN_CHECK=on, so check's parts on Delphi and Cyclops do not run; a take-back runs them on Lemnos" >&2
-    parts="" delphi="" cyclops="" shard_tools=""
+  if [ "$check_titan" = ci-part ] && [ -n "$delphi$cyclops$titan_shard" ]; then
+    echo "::warning::plan: CI_TITAN_CHECK=on, so check's parts on Delphi, Cyclops and Titan's shard do not run; a take-back runs them on Lemnos" >&2
+    parts="" delphi="" cyclops="" titan_shard="" shard_tools=""
   fi
   # The hostile nightly runs everything on Lemnos, where its conditions are made: no part goes to another machine. With
   # CI_TITAN_HOSTILE=shadow (docs/CI-MACHINES.md, "The hostile nightly on Titan"), Titan also runs check
@@ -289,7 +304,7 @@ ci_plan() {
       shadow) [ -z "$check_titan" ] || hc=report-ci ;;
       *) echo "::warning::plan: CI_TITAN_HOSTILE '$CI_TITAN_HOSTILE' is not off or shadow; taken as off (the hostile nightly runs everything on Lemnos)" >&2 ;;
     esac
-    parts="" delphi="" cyclops="" hestia="" titan="" titan_prefix="" remote_jobs="" fallback="" shard_tools="" check_titan="$hc" check_wait=""
+    parts="" delphi="" cyclops="" titan_shard="" hestia="" titan="" titan_prefix="" remote_jobs="" fallback="" shard_tools="" check_titan="$hc" check_wait=""
     # on Titan's second runner (titan-b, label talos-ci-linux-b): a push landing during the hostile run must not queue its
     # gating Titan jobs behind these on the first runner. They still share Titan's heavy lock (one flock for the VM).
     [ -z "$hc" ] || linux_label=talos-ci-linux-b
@@ -303,9 +318,9 @@ ci_plan() {
   case "${CI_NIGHTLY_LANES:-}" in '' | on | off) ;; *) echo "::warning::plan: CI_NIGHTLY_LANES '$CI_NIGHTLY_LANES' is not on or off; taken as off (the nightly runs as before)" >&2 ;; esac
   if [ "${CI_HOSTILE:-}" != 1 ]; then
     if [ "${GITHUB_EVENT_NAME:-}" = push ] && [ "${CI_PUSH_MODE:-}" = quick ]; then
-      parts="" delphi="" cyclops="" hestia="" titan="" titan_prefix="" remote_jobs="" fallback="" shard_tools="" check_titan="" check_wait="" linux_label=""
+      parts="" delphi="" cyclops="" titan_shard="" hestia="" titan="" titan_prefix="" remote_jobs="" fallback="" shard_tools="" check_titan="" check_wait="" linux_label=""
     elif [ "${GITHUB_EVENT_NAME:-}" = schedule ] && [ "${CI_NIGHTLY_LANES:-}" = on ]; then
-      parts="" delphi="" cyclops="" hestia="" titan="" titan_prefix="" remote_jobs="" fallback="" shard_tools="" check_titan="" check_wait="" linux_label=""
+      parts="" delphi="" cyclops="" titan_shard="" hestia="" titan="" titan_prefix="" remote_jobs="" fallback="" shard_tools="" check_titan="" check_wait="" linux_label=""
       lanes=1
       if ! declare -F ci_online > /dev/null || ci_online talos-ci-linux-b; then linux_titan=nightly
       else linux_titan_off="${CI_ONLINE_WHY:-its runner is not online}"; echo "plan: the Linux lane is titan-b's, but no runner labelled talos-ci-linux-b is online ($linux_titan_off): linux-titan is not started; its contexts are posted as not tested" >&2; fi
@@ -315,10 +330,10 @@ ci_plan() {
   # the other machines' runners cannot see this machine's marker, so nothing is handed to them and their jobs do not run
   if [ "${GITHUB_EVENT_NAME:-}" = schedule ] && [ -z "${CI_DISPATCH_NIGHTLY:-}" ] && . "$HERE/ci-runner/schedule.sh" &&
     marker="$(ci_dispatch_marker "$([ "${CI_HOSTILE:-}" = 1 ] && echo hostile || echo nightly)")" && [ -e "$marker" ]; then
-    parts="" delphi="" cyclops="" hestia="" titan="" titan_prefix="" remote_jobs="" fallback="" shard_tools="" check_titan="" check_wait="" linux_label="" linux_titan="" linux_titan_off=""
+    parts="" delphi="" cyclops="" titan_shard="" hestia="" titan="" titan_prefix="" remote_jobs="" fallback="" shard_tools="" check_titan="" check_wait="" linux_label="" linux_titan="" linux_titan_off=""
   fi
-  printf 'sha=%s\nremote_parts=%s\ndelphi=%s\ncyclops=%s\nhestia=%s\ntitan=%s\ntitan_prefix=%s\nremote_jobs=%s\nfallback=%s\nshard_tools=%s\ncheck_titan=%s\ncheck_wait=%s\nlinux_label=%s\n' \
-    "$sha" "$parts" "$delphi" "$cyclops" "$hestia" "$titan" "$titan_prefix" "$remote_jobs" "$fallback" "$shard_tools" "$check_titan" "$check_wait" "$linux_label"
+  printf 'sha=%s\nremote_parts=%s\ndelphi=%s\ncyclops=%s\ntitan_shard=%s\nhestia=%s\ntitan=%s\ntitan_prefix=%s\nremote_jobs=%s\nfallback=%s\nshard_tools=%s\ncheck_titan=%s\ncheck_wait=%s\nlinux_label=%s\n' \
+    "$sha" "$parts" "$delphi" "$cyclops" "$titan_shard" "$hestia" "$titan" "$titan_prefix" "$remote_jobs" "$fallback" "$shard_tools" "$check_titan" "$check_wait" "$linux_label"
   # the nightly's lanes only: the Linux lane on titan-b, or why it is not started
   [ -z "$lanes" ] || printf 'linux_titan=%s\nlinux_titan_off=%s\n' "$linux_titan" "$linux_titan_off"
 }
@@ -495,10 +510,12 @@ ci_run() {
       export TALOS_RELEASE_DRYRUN=1
     fi
   else
-    # A dispatch is the owner asking by hand: every job runs (--full), whatever the diff says. This is also the full run that keeps
-    # a chain of "skipped: no <job> inputs changed" honest; ci-local.sh skips on a push or a PR only.
+    # A dispatch is the owner asking by hand, and it plans like a push run (the skips, the quick desktop steps): NOT --full. A release
+    # (the dispatch with release=true, CI_RELEASE=1) and the nightly (the schedule branch above) are the full runs: they keep a chain of
+    # "skipped: no <job> inputs changed" honest. ci-local.sh also takes CI_RELEASE=1 as --full, so the flag here only says it twice.
     # with a planned commit, that commit: the branch may have moved since plan, and a dispatch has no newer run to test it
-    args=(--ref "${CI_PLAN_SHA:-$INPUT_REF}" --full)
+    args=(--ref "${CI_PLAN_SHA:-$INPUT_REF}")
+    [ "${CI_RELEASE:-}" != 1 ] || args+=(--full)
     [ -z "${INPUT_JOBS:-}" ] || [ -n "${CI_RUN_JOBS:-}" ] || args+=(--jobs "$INPUT_JOBS")
   fi
   # The split (docs/CI-MACHINES.md): every machine tests the commit the plan fixed (--sha)

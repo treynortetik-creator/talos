@@ -1,19 +1,20 @@
 // The WebSocket: connect, hello/ready, ping and pong, reconnect backoff, the session probe, and the wire send
 // helper.
-import {
-  CARD_CODE_FEATURE,
-  newId,
-  newUlid,
-  parseFrame,
-  QUIET_LINES_FEATURE,
-  WIDE_FEATURES_FEATURE,
-  WS_CLOSE,
-} from '@talos-app/protocol'
+import { newId, newUlid, parseFrame, WS_CLOSE } from '@talos-app/protocol'
 import { NoAnswerError } from './client.ts'
-import { endReasonOf, HttpError } from './http.ts'
 import { releaseAllAcks } from './reloadHold.ts'
+import {
+  adoptCandidate,
+  detachCandidate,
+  discardCandidate,
+  forgetCandidate,
+  promoteCandidate,
+  sendHello,
+  startCandidate,
+} from './socket-candidate.ts'
 import { MAX_CLOCK_OFFSET_MS } from './socket-constants.ts'
 import type { SocketCtx } from './socket-ctx.ts'
+import { probeSession, scheduleReconnect } from './socket-retry.ts'
 import { armStable } from './socket-stable.ts'
 import { unknownOfFrame, unknownOfOpenCards, unknownOfParsed, unknownOfReady } from './unknownFrames.ts'
 
@@ -37,7 +38,7 @@ const DIAL_TIMEOUT_CODE = 4001
 const RESTART_WINDOW_MS = 30_000
 
 export function createSocketConnection(c: SocketCtx) {
-  const { WS, baseMs, http, info, isOnline, isVisible, maxMs, now, pending, rnd, set, setMeta, store } = c
+  const { WS, isOnline, now, pending, set, setMeta, store } = c
 
   const canSend = () => c.ws?.readyState === WS?.OPEN && c.ready
 
@@ -53,45 +54,39 @@ export function createSocketConnection(c: SocketCtx) {
     return `${l.protocol === 'https:' ? 'wss:' : 'ws:'}//${l.host}/ws`
   }
 
-  function connect() {
-    if (c.closed || !WS || !c.key || c.ws) return
+  /** `candidate`: dial beside the live socket (the resume race), which stays current until this one's `ready` beats its probe. */
+  function connect(candidate = false) {
+    if (c.closed || !WS || !c.key) return
+    if (candidate ? c.cand || !c.ws || !c.ready : c.ws) return
     if (!isOnline()) {
+      if (candidate) return
       set(() => ({ connection: 'offline' }))
       setMeta({ networkOffline: true })
       return
     }
-    setMeta({ networkOffline: false, retryAt: null })
-    set(() => ({ connection: 'connecting' }))
+    if (!candidate) {
+      setMeta({ networkOffline: false, retryAt: null })
+      set(() => ({ connection: 'connecting' }))
+    }
     const sock = new WS(wsUrl())
-    c.ws = sock
-    c.ready = false
-    c.dialAt = now()
-    // The handshake timer: from here until `ready`, whether the socket is still connecting or open and waiting. A dial that
-    // hangs gets no close event from the browser for minutes; the bridge has the same rule (relay-client.ts).
-    c.dialTimer = setTimeout(() => {
-      c.dialTimer = null
-      if (c.closed || c.ws !== sock || c.ready) return
-      // Already closing: the server's own close (a 4401 or 4403 must still stop the session) is on its way and wins.
-      if (sock.readyState === WS?.CLOSING || sock.readyState === WS?.CLOSED) return
-      giveUpOn(sock, DIAL_TIMEOUT_CODE, 'no handshake', false)
-    }, c.handshakeGiveUpMs)
+    if (candidate) {
+      startCandidate(c, sock)
+    } else {
+      c.ws = sock
+      c.ready = false
+      c.dialAt = now()
+      // The handshake timer: from here until `ready`, whether the socket is still connecting or open and waiting. A dial that
+      // hangs gets no close event from the browser for minutes; the bridge has the same rule (relay-client.ts).
+      c.dialTimer = setTimeout(() => {
+        c.dialTimer = null
+        if (c.closed || c.ws !== sock || c.ready) return
+        // Already closing: the server's own close (a 4401 or 4403 must still stop the session) is on its way and wins.
+        if (sock.readyState === WS?.CLOSING || sock.readyState === WS?.CLOSED) return
+        giveUpOn(sock, DIAL_TIMEOUT_CODE, 'no handshake', false)
+      }, c.handshakeGiveUpMs)
+    }
     sock.onopen = () => {
-      if (c.ws !== sock) return
-      sock.send(
-        JSON.stringify({
-          v: 1,
-          type: 'hello',
-          id: newUlid(),
-          ts: new Date(now()).toISOString(),
-          role: 'app',
-          device_id: c.key?.deviceId,
-          last_seq: store.getState().lastSeq,
-          visible: isVisible(),
-          // this build reads a features list of up to FEATURES_MAX: the relay then sends the bridge's whole list; and it draws a pairing code
-          // (CardCodeSheet), so the relay may send this socket a `card.code` after its own tap
-          client: { ...info, features: [WIDE_FEATURES_FEATURE, QUIET_LINES_FEATURE, CARD_CODE_FEATURE] },
-        }),
-      )
+      if (c.ws === sock || c.cand === sock) sendHello(c, sock)
     }
     sock.onmessage = (ev) => {
       if (typeof ev.data !== 'string') return
@@ -107,6 +102,11 @@ export function createSocketConnection(c: SocketCtx) {
         return
       }
       const frame = res.frame
+      // A candidate says nothing that counts until its `ready`; that one, if the probe has not answered first, makes it current.
+      if (c.cand === sock) {
+        if (frame.type !== 'ready') return
+        promoteCandidate(c, sock)
+      }
       // Let go of but left open for its inbox answers (inboxLetGo): nothing else on it is ours any more.
       if (c.ws !== sock) {
         c.inboxAnswerOnOld(sock, frame)
@@ -121,7 +121,10 @@ export function createSocketConnection(c: SocketCtx) {
         c.lastPong = now()
         c.pongs++
         // The answer to the probe of this socket (its own nonce: a frame the browser held while the page slept proves nothing).
-        if (c.probeNonce !== null && frame.nonce === c.probeNonce) endProbe()
+        if (c.probeNonce !== null && frame.nonce === c.probeNonce) {
+          endProbe()
+          discardCandidate(c) // the old link is alive: the one dialled beside its probe is not needed
+        }
         // The answer to the latest keepalive ping: what the stable reset counts as proof that the link was alive (below).
         if (c.keepaliveNonce !== null && frame.nonce === c.keepaliveNonce) {
           c.answeredPingAt = c.keepaliveSentAt
@@ -169,12 +172,17 @@ export function createSocketConnection(c: SocketCtx) {
     sock.onclose = (ev) => {
       // Every frame the relay sent on it has arrived: an inbox change still unanswered there goes out again.
       c.inboxSocketClosed(sock)
+      if (c.cand === sock) return candidateClosed(ev)
       if (c.ws !== sock) return
       const wasReady = c.ready
       c.ws = null
       releaseAllAcks() // what was written to it will be written again on the next socket, which takes its own holds
+      const next = ev.code === 4401 || ev.code === 4403 ? null : detachCandidate(c)
       socketGone(sock)
       if (c.closed) return
+      // only a socket that was up opens the window: a 1012 at every dial (a proxy, a broken relay) must not redial for ever
+      if (ev.code === WS_CLOSE.RESTARTING && wasReady) c.restartUntil = now() + RESTART_WINDOW_MS
+      if (next) return c.adoptCand(next) // the dial beside it carries on: no backoff wait, no new socket (and no drop to log)
       setMeta({ lastCloseCode: ev.code })
       noteDrop(ev.code, ev.reason, wasReady)
       if (ev.code === 4401 || ev.code === 4403) {
@@ -182,31 +190,34 @@ export function createSocketConnection(c: SocketCtx) {
         setMeta({ authFailed: true, authReason: ev.reason ? ev.reason : null })
         return
       }
-      // only a socket that was up opens the window: a 1012 at every dial (a proxy, a broken relay) must not redial for ever
-      if (ev.code === WS_CLOSE.RESTARTING && wasReady) c.restartUntil = now() + RESTART_WINDOW_MS
-      scheduleReconnect()
+      scheduleReconnect(c)
       // An expired session is refused with HTTP 401 before the upgrade, which a browser only reports as close code 1006.
-      if (!wasReady && c.attempt >= 2) void probeSession()
+      if (!wasReady && c.attempt >= 2) void probeSession(c)
     }
     sock.onerror = () => {}
   }
 
-  /** After repeated refused connections, ask /api/me whether the session is gone; if so stop and flag authFailed. */
-  async function probeSession() {
-    if (c.probing) return
-    c.probing = true
-    try {
-      await http.get('/api/me')
-    } catch (e) {
-      if (e instanceof HttpError && e.status === 401 && !c.closed) {
-        if (c.retryTimer) clearTimeout(c.retryTimer)
-        c.retryTimer = null
-        set(() => ({ connection: 'offline' }))
-        setMeta({ authFailed: true, authReason: endReasonOf(e.body), retryAt: null })
-      }
-    } finally {
-      c.probing = false
+  /**
+   * The candidate closed by itself. Usually it only failed to dial and the live socket's probe decides alone. A 4401 or 4403 is the
+   * session ending: the live socket is let go (it is as dead as the session) and the client stops, as for that code on any socket.
+   */
+  function candidateClosed(ev: { code: number; reason: string }) {
+    forgetCandidate(c)
+    if (ev.code !== 4401 && ev.code !== 4403) return
+    const old = c.ws
+    c.ws = null
+    if (old) {
+      releaseAllAcks()
+      if (!c.inboxLetGo(old))
+        try {
+          old.close()
+        } catch {}
+      socketGone(old)
     }
+    if (c.closed) return
+    noteDrop(ev.code, ev.reason, false)
+    set(() => ({ connection: 'offline' }))
+    setMeta({ lastCloseCode: ev.code, authFailed: true, authReason: ev.reason ? ev.reason : null })
   }
 
   function startPing(ms: number) {
@@ -243,10 +254,12 @@ export function createSocketConnection(c: SocketCtx) {
     socketGone(sock)
     noteDrop(code, reason, wasReady)
     setMeta({ lastCloseCode: code })
-    scheduleReconnect()
+    scheduleReconnect(c)
   }
 
   function endProbe() {
+    if (c.raceTimer) clearTimeout(c.raceTimer)
+    c.raceTimer = null
     if (c.wakeTimer) clearTimeout(c.wakeTimer)
     c.wakeTimer = null
     c.probeNonce = null
@@ -254,6 +267,7 @@ export function createSocketConnection(c: SocketCtx) {
   /** The probe, the handshake timer and the stable timer belong to one socket: they end when it does (it closed, was replaced, went offline, or the client closed). */
   function clearLinkTimers() {
     endProbe()
+    discardCandidate(c)
     if (c.dialTimer) clearTimeout(c.dialTimer)
     c.dialTimer = null
     if (c.stableTimer) clearTimeout(c.stableTimer)
@@ -263,27 +277,6 @@ export function createSocketConnection(c: SocketCtx) {
   function stopPing() {
     if (c.pingTimer) clearInterval(c.pingTimer)
     c.pingTimer = null
-  }
-
-  function scheduleReconnect() {
-    if (c.closed) return
-    if (c.retryTimer) clearTimeout(c.retryTimer)
-    if (!isOnline()) {
-      set(() => ({ connection: 'offline' }))
-      setMeta({ networkOffline: true, retryAt: null })
-      return
-    }
-    // The relay said 1012 ("restarting", a deploy): it is back in about a second, so for 30 s retry on a short fixed delay
-    // that does not grow the backoff and does not show "unreachable".
-    const restarting = now() < c.restartUntil
-    set(() => ({ connection: restarting ? 'connecting' : 'unreachable' }))
-    const delay = restarting ? 250 + rnd() * 500 : Math.min(maxMs, baseMs * 2 ** c.attempt) * (0.75 + rnd() * 0.5)
-    if (!restarting) c.attempt++
-    setMeta({ retryAt: now() + delay })
-    c.retryTimer = setTimeout(() => {
-      c.retryTimer = null
-      connect()
-    }, delay)
   }
 
   /**
@@ -310,6 +303,7 @@ export function createSocketConnection(c: SocketCtx) {
     }
   }
 
+  c.adoptCand = (sock) => adoptCandidate(c, sock, (s) => giveUpOn(s, DIAL_TIMEOUT_CODE, 'no handshake', false))
   c.canSend = canSend
   c.connect = connect
   c.rejectAllPending = rejectAllPending

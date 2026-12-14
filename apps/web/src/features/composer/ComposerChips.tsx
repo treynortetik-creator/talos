@@ -13,7 +13,7 @@ export function useChipUpkeep(o: {
   setNote: Dispatch<SetStateAction<Note | null>>
 }) {
   const { chips, chipsRef, leftNote, setNote } = o
-  // The chip list scrolls while the keyboard is up (app.css caps it then): a new or failed chip is brought into view.
+  // The chip list scrolls while the keyboard is up (app.css caps it): a new or failed chip is brought into view.
   // biome-ignore lint/correctness/useExhaustiveDependencies: chips changing is the trigger
   useEffect(() => {
     const ul = chipsRef.current

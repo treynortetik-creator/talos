@@ -171,6 +171,7 @@ export function createSocketSchedules(d: SocketSchedulesDeps): SchedulesClient {
       d.setSlice({
         snapshot,
         status: 'ready',
+        stale: false,
         error: null,
         revs: Object.fromEntries(snapshot.schedules.map((s) => [s.id, `${s.etag}|${s.state_rev}`])),
       })

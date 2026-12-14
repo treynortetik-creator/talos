@@ -30,6 +30,7 @@ export function MemoryFoldersSection({ readOnly }: SectionProps) {
   const [data, setData] = useState<MemoryFolders | null>(null)
   const [picked, setPicked] = useState<Set<string>>(new Set())
   const [note, setNote] = useState<{ text: string; bad: boolean } | null>(null)
+  const [listError, setListError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const mf = client.memoryFolders
 
@@ -45,16 +46,15 @@ export function MemoryFoldersSection({ readOnly }: SectionProps) {
     mf.list().then(
       (d) => {
         if (!alive) return
+        setListError(null)
         setData(d)
         setPicked(new Set(d.chosen.filter((n) => d.folders.some((f) => f.name === n))))
       },
       (e) =>
         alive &&
-        setNote({
-          text:
-            e instanceof TalosClientError && e.code === 'mac_offline' ? MEMORY_FOLDERS_TEXT.offline : String(e.message),
-          bad: true,
-        }),
+        setListError(
+          e instanceof TalosClientError && e.code === 'mac_offline' ? MEMORY_FOLDERS_TEXT.offline : String(e.message),
+        ),
     )
     return () => {
       alive = false
@@ -101,6 +101,7 @@ export function MemoryFoldersSection({ readOnly }: SectionProps) {
           {MEMORY_FOLDERS_TEXT.offline}
         </p>
       ) : data === null ? (
+        !listError &&
         !note && (
           <p role="status" className="m-0 text-sm text-text-2">
             {MEMORY_FOLDERS_TEXT.loading}
@@ -118,14 +119,15 @@ export function MemoryFoldersSection({ readOnly }: SectionProps) {
                   type="checkbox"
                   className="size-5 accent-accent"
                   checked={picked.has(f.name)}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    setNote(null)
                     setPicked((p) => {
                       const next = new Set(p)
                       if (e.target.checked) next.add(f.name)
                       else next.delete(f.name)
                       return next
                     })
-                  }
+                  }}
                 />
                 <span className="min-w-0 flex-1 truncate">{f.name}</span>
                 <span className="shrink-0 text-sm text-text-2">{MEMORY_FOLDERS_TEXT.notes(f.notes)}</span>
@@ -138,6 +140,11 @@ export function MemoryFoldersSection({ readOnly }: SectionProps) {
             </Button>
           </div>
         </>
+      )}
+      {listError && (
+        <p role="alert" className="m-0 text-sm text-danger">
+          {listError}
+        </p>
       )}
       {note && (
         <p

@@ -240,34 +240,24 @@ export class WorkerStore {
     })
   }
 
-  /**
-   * Did the session of `lead` answer in `thread` at or after `at`? For its own thread, `answeredSince`. For a sub-thread it
-   * answers as the parent's lead: an agent message in that sub-thread, or a card the lead raised there. A post in the lead's
-   * own thread does not answer a sub-thread's message.
-   */
+  /** A lead can post in several threads. Only replies and cards in the message's thread count. */
   answeredIn(lead: string, thread: string, at: number): boolean {
-    if (thread === lead) return this.answeredSince(lead, at)
     const message = this.db
       .query(`SELECT 1 FROM messages WHERE thread_id = ? AND author = 'agent' AND created_at >= ? LIMIT 1`)
       .get(thread, new Date(at).toISOString())
     if (message) return true
-    return !!this.db
+    const card = this.db
       .query(
         'SELECT 1 FROM card_raisers r JOIN cards c ON c.id = r.card_id WHERE r.thread_id = ? AND c.thread_id = ? AND r.at >= ? LIMIT 1',
       )
       .get(lead, thread, at)
+    if (card) return true
+    // A RESULT or BLOCK to main answers a hand-off TASK in the lead's own thread.
+    return thread === lead && leadAnsweredSince(this.db, lead, at)
   }
 
-  /** Did the thread's agent say anything (a message, a card, or a hand-off answer) at or after `at`? */
   answeredSince(threadId: string, at: number): boolean {
-    const message = this.db
-      .query(`SELECT 1 FROM messages WHERE thread_id = ? AND author = 'agent' AND created_at >= ? LIMIT 1`)
-      .get(threadId, new Date(at).toISOString())
-    if (message) return true
-    if (this.db.query('SELECT 1 FROM card_raisers WHERE thread_id = ? AND at >= ? LIMIT 1').get(threadId, at))
-      return true
-    // A RESULT or BLOCK to main is the lead's answer to a hand-off TASK, though it is posted as a system row
-    return leadAnsweredSince(this.db, threadId, at)
+    return this.answeredIn(threadId, threadId, at)
   }
 
   settleClaims(messageIds: readonly string[], now: number): void {

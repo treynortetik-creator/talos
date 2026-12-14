@@ -10,6 +10,7 @@ export function createOutboxFlush(c: SocketCtx) {
 
   // Each pass takes the callers whose newly saved entries are in its snapshot.
   let liveSends: LiveSends = new Map()
+  let mergedConnection = 0
 
   function flushNewEntry(clientMsgId: string): Promise<boolean> {
     return new Promise((resolve) => {
@@ -32,6 +33,7 @@ export function createOutboxFlush(c: SocketCtx) {
   async function sendQueued(began: number, callers: LiveSends): Promise<boolean> {
     for (const e of c.outbox.slice().sort((a, b) => a.order - b.order)) {
       if (!c.canSend()) break
+      if (liveSends.has(e.clientMsgId)) continue // saved during the shared read: the next pass has its caller
       if (meta.getState().failed[e.clientMsgId]) continue // waits for the owner's tap
       if (writtenOn.get(e.clientMsgId) === c.connection) continue // already on this connection, waiting for its ack
       // A frame the relay would drop the connection over (1009) is never sent: an old build could have stored one, and it
@@ -72,6 +74,17 @@ export function createOutboxFlush(c: SocketCtx) {
     const began = c.epoch
     try {
       if (!c.canSend() || !store.getState().devicePinned) return
+      const connection = c.connection
+      if (mergedConnection !== connection) {
+        try {
+          await c.mergeSharedOutbox()
+          mergedConnection = connection
+        } catch {
+          // A failed read must not strand the local queue or wait for another reconnect.
+          if (c.epoch === began) scheduleFlushRetry()
+        }
+        if (c.epoch !== began || c.connection !== connection || !c.canSend() || !store.getState().devicePinned) return
+      }
       if (!(await sendQueued(began, callers))) return
       c.refreshQueued()
     } finally {

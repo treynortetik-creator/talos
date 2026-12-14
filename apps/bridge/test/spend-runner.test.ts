@@ -253,6 +253,30 @@ describe('the switch and the wiring', () => {
     expect(process.env.TALOS_APP_NO_SPEND_METER).toBe('1')
   })
 
+  test('claude only in <home>/.local/bin is found; PATH wins; neither logs one fixed line; the flag stays silent', () => {
+    const home = join(dir, 'home')
+    mkdirSync(join(home, '.local', 'bin'), { recursive: true })
+    copyFileSync(FAKE, join(home, '.local', 'bin', 'claude'))
+    chmodSync(join(home, '.local', 'bin', 'claude'), 0o755)
+    const bare = join(dir, 'bare')
+    mkdirSync(bare)
+    expect(resolveSpendClaude({ PATH: bare }, home)).toBe(join(home, '.local', 'bin', 'claude'))
+    expect(resolveSpendClaude({ PATH: bare })).toBeUndefined()
+    const onPath = join(dir, 'on-path')
+    mkdirSync(onPath)
+    copyFileSync(FAKE, join(onPath, 'claude'))
+    chmodSync(join(onPath, 'claude'), 0o755)
+    expect(resolveSpendClaude({ PATH: onPath }, home)).toBe(join(onPath, 'claude'))
+    const lines: string[] = []
+    const log = { info: (m: string) => lines.push(m) } as never
+    const empty = join(dir, 'empty-home')
+    mkdirSync(empty)
+    expect(createSpendMeterFromEnv({ PATH: bare }, log, undefined, empty)).toBeUndefined()
+    expect(lines).toEqual(['spend meter: off, no claude found'])
+    expect(createSpendMeterFromEnv({ PATH: bare, TALOS_APP_NO_SPEND_METER: '1' }, log, undefined, home)).toBeUndefined()
+    expect(lines).toHaveLength(1)
+  })
+
   test('with a claude on PATH the meter runs it, once after its first delay, and close() ends the run', async () => {
     const bin = join(dir, 'bin')
     mkdirSync(bin)

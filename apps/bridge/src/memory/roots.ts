@@ -49,9 +49,10 @@ const realDir = (p: string | undefined): string | null => {
   }
 }
 
-/** A root the picker manages: a plain top-level folder, by name. Anything else in memory.json (a nested path, `.`) is kept as
+/** A root the picker manages: a plain top-level folder, by name (a backslash is a separator only on Windows). Anything else in memory.json (a nested path, `.`) is kept as
  * it is on every save and never shown as picked. */
-const plain = (path: string) => path !== '' && path !== '.' && path !== '..' && !/[/\\]/.test(path)
+const plain = (path: string) =>
+  path !== '' && path !== '.' && path !== '..' && !(process.platform === 'win32' ? /[/\\]/ : /\//).test(path)
 
 export class MemoryRoots {
   readonly available = true

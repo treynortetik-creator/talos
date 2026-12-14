@@ -517,7 +517,7 @@ struct AgentRequestRulesIntegrationTests {
     r.startPlain()
 
     try r.bridgeGoesDown()
-    #expect(r.tickUntil { r.recovered == [.restoreFailed] }, "events: \(r.recovered), audit: \(r.audit)")
+    #expect(r.tickUntil { r.recovered == [.restoreSkipped] }, "events: \(r.recovered), audit: \(r.audit)")
     r.sup.drain()
     #expect(r.posts.isEmpty, "nothing was run: \(r.posts)")
     #expect(r.backgroundRuns.count == 0, "and no phone post was started (it would find that program too)")

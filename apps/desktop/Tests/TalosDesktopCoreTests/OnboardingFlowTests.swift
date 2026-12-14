@@ -144,6 +144,27 @@ struct OnboardingFlowTests {
     #expect(f.step == .ready)  // carried on by itself
   }
 
+  @Test func appleBehindOurWindowSwitchesTheStepOnlyWhileItAsksAndClearsAfter() {
+    var f = at([.getStarted])
+    f.apply(.appleWindowBehind(true))
+    #expect(!f.appleBehind, "not on Apple's step yet: nothing to say")
+    f.apply(.toolsAsked)
+    f.apply(.appleWindowBehind(true))
+    #expect(f.appleBehind)
+    f.apply(.appleWindowBehind(false))
+    #expect(!f.appleBehind)
+    f.apply(.appleWindowBehind(true))
+    f.apply(.toolsAsked)
+    #expect(!f.appleBehind, "asked again: the new window is looked for afresh")
+    f.apply(.appleWindowBehind(true))
+    f.apply(.toolsInstalling(pct: nil))
+    #expect(!f.appleBehind, "installing is its own screen: the line is gone")
+    f.apply(.appleWindowBehind(true))
+    #expect(!f.appleBehind, "a late answer does not bring it back")
+    f.apply(.toolsDone)
+    #expect(f.step == .ready, "Continue's way on (Apple's folder exists) is untouched")
+  }
+
   @Test func theFinishedGettingReadyScreenShowsAfterAppleToolsAndNeverSkipsToSignIn() {
     var f = at([.getStarted, .toolsAsked])
     var steps: [OnboardingFlow.Step] = [f.step]

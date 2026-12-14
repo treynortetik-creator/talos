@@ -14,6 +14,8 @@ export type SearchHitsState =
       hits: SearchHitT[]
       total: number
       offline: boolean
+      /** The Mac's index is still building or stale, so results may be missing. */
+      indexing?: boolean
       more?: () => void
       paging?: boolean
       refresh?: boolean
@@ -76,6 +78,7 @@ export function useSearchHits(text: string, opts: { threadId?: string; limit?: n
             hits,
             total: page.totalEstimate,
             offline: false,
+            ...(page.index !== 'ready' ? { indexing: true } : {}),
             ...(page.nextCursor || refresh ? { more, paging: pending, refresh } : {}),
             ...(pageError ? { pageError } : {}),
           })

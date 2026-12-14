@@ -10,7 +10,7 @@ import { sha256 } from './util.ts'
 export const JOIN_CODE_TTL_MS = 7 * 24 * 3600_000
 
 export type JoinOutcome =
-  | { ok: true; keyId: string }
+  | { ok: true; keyId: string; replaced?: true } // replaced: THIS call swapped the enrolled Mac's key for keyId
   | { ok: false; reason: 'used' | 'expired' | 'invalid' | 'has_mac' | 'revoked' }
 
 type Row = {
@@ -53,13 +53,38 @@ export function findJoinCodeHash(db: Database.Database, code: string): string | 
   return found
 }
 
+/** Two hex or base64url strings, equal or not, in constant time. */
+export function sameText(a: string, b: string): boolean {
+  const x = Buffer.from(a)
+  const y = Buffer.from(b)
+  return x.length === y.length && timingSafeEqual(x, y)
+}
+
+/** Whether the owner's JOIN_CODE_REPLACES names the code stored under `codeHash` (its first 8 hex characters). */
+export function replaceArmed(codeHash: string, replaces: string | undefined): boolean {
+  return replaces !== undefined && sameText(codeHash.slice(0, 8), replaces)
+}
+
+/** What lets a join go past a Mac already enrolled: the caller showed the key the relay trusts, or the owner set the code to replace. */
+export type Retire = { keyId: string } | 'owner'
+
 /**
  * Redeems the code stored under `codeHash` for `pubkeyB64`, whose signature the caller has already checked.
  * `hasBridgeKey` says whether a Mac is already enrolled (an active key row, or the BRIDGE_PUBKEY seed).
+ * `retire` lets the join replace that Mac: `{ keyId }` is the key the caller showed (it must STILL be the active key when the
+ * transaction runs), `'owner'` is the owner's own say-so for this code. Replacing deletes every stored key and stores the new one in the
+ * same transaction as the burn, so there is no moment when both are trusted.
  */
 export function redeemJoinCode(
   db: Database.Database,
-  args: { codeHash: string; pubkeyB64: string; now: number; hasBridgeKey: () => boolean },
+  args: {
+    codeHash: string
+    pubkeyB64: string
+    now: number
+    hasBridgeKey: () => boolean
+    activeKeyId?: () => string | null
+    retire?: Retire
+  },
 ): JoinOutcome {
   const keyId = bridgeKeyId(b64urlDecode(args.pubkeyB64))
   return db.transaction((): JoinOutcome => {
@@ -70,17 +95,24 @@ export function redeemJoinCode(
       return row.consumed_by_pubkey === args.pubkeyB64 ? { ok: true, keyId } : { ok: false, reason: 'used' }
     if (row.revoked_at !== null) return { ok: false, reason: 'revoked' }
     if (args.now >= row.expires_at) return { ok: false, reason: 'expired' }
-    if (args.hasBridgeKey()) return { ok: false, reason: 'has_mac' }
+    const replacing = args.hasBridgeKey()
+    if (replacing) {
+      const active = args.activeKeyId?.() ?? null
+      const allowed =
+        args.retire === 'owner' || (args.retire !== undefined && active !== null && sameText(active, args.retire.keyId))
+      if (!allowed) return { ok: false, reason: 'has_mac' }
+    }
     const burned = db
       .prepare(
         'update auth_join_codes set consumed_at = ?, consumed_by_pubkey = ? where code_hash = ? and consumed_at is null',
       )
       .run(args.now, args.pubkeyB64, args.codeHash)
     if (burned.changes !== 1) return { ok: false, reason: 'used' }
+    if (replacing) db.prepare('delete from auth_bridge_keys').run() // the old key and any key in its grace stop now
     db.prepare(
       `insert into auth_bridge_keys (key_id, pubkey, status, created_at, valid_until) values (?, ?, 'active', ?, null)
        on conflict(key_id) do update set status = 'active', valid_until = null`,
     ).run(keyId, args.pubkeyB64, args.now)
-    return { ok: true, keyId }
+    return replacing ? { ok: true, keyId, replaced: true } : { ok: true, keyId }
   })()
 }

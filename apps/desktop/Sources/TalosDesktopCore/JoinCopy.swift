@@ -8,6 +8,20 @@ public enum JoinCopy {
   public static let firstRunTitle = "Have an invite link?"
   public static let body = "Paste the link from your email or Slack message to connect this Mac. If you need an invite, ask the person who invited you to Talos."
   public static let withoutInvite = "I don't have an invite"
+  /// On the invite screen, only when going on without an invite would set an earlier server setup aside (`OldRelayLeftovers`). `folder` is the
+  /// real place as the owner sees it (the hidden Talos folder, `~/.config/talos/app/app-old-<date>`).
+  public static func oldServerWarning(folder: String) -> String {
+    "Talos found an earlier server connection on this Mac. If you go on without an invite, it is set aside in the hidden folder \(folder) and nothing is deleted. Phones paired with this Mac will stop connecting until they are paired again."
+  }
+  /// On the next setup screen after that move.
+  public static func oldServerMoved(folder: String) -> String {
+    "Talos moved the old server setup to the hidden folder \(folder); nothing was deleted. Phones paired with this Mac will stop connecting until they are paired again."
+  }
+  public static let oldServerNotMoved = "Talos could not set the old server setup aside, so it was left where it was. This Mac is set up without a server."
+  public static let oldServerLeftInPlace = "Talos left an old server setup in place because it may still be in use. This Mac is set up without a server."
+  public static func oldServerStuck(folder: String) -> String {
+    "Talos could not put some old server files back. They are in the hidden folder \(folder). This Mac is set up without a server."
+  }
   public static let fieldLabel = "Invite link"
   public static let fieldHint = "Paste the invite link"
   public static func confirm(host: String) -> String { "Join \(host)?" }
@@ -73,7 +87,8 @@ public enum JoinCopy {
     [
       choiceTitle, choiceBody, title, firstRunTitle, body, withoutInvite, fieldLabel, fieldHint, confirm(host: "talos.example.com"), joinButton, back,
       joining(host: "talos.example.com"), joined(host: "talos.example.com"), startButton, closeButton, tryAgain, switchButton, keepButton,
-      goBack(host: "talos.example.com"), askDiscard(why: "A sentence."), discardButton, notNow, discarding, undoNeededButton, rejoinButton, askUndo(to: "talos.example.com", from: "other.example.com"), askUndo(to: "talos.example.com", from: nil), stay(host: "other.example.com"), stay(host: nil), undoing, undone(host: "talos.example.com"), copyDetails, copied, startedNote, restartNote, restartButton, settingsButton,
+      goBack(host: "talos.example.com"), askDiscard(why: "A sentence."), discardButton, notNow, discarding, undoNeededButton, rejoinButton, askUndo(to: "talos.example.com", from: "other.example.com"), askUndo(to: "talos.example.com", from: nil), stay(host: "other.example.com"), stay(host: nil), undoing, undone(host: "talos.example.com"), copyDetails, copied, oldServerWarning(folder: "~/.config/talos/app/app-old-2026-12-13"), oldServerMoved(folder: "~/.config/talos/app/app-old-2026-12-13"), oldServerNotMoved,
+      oldServerLeftInPlace, oldServerStuck(folder: "~/.config/talos/app/app-old-2026-12-13"), startedNote, restartNote, restartButton, settingsButton,
       notALink, noCode, timedOut, unreadable, cannotRun, repairStuck,
     ]
   }

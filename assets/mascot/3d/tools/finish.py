@@ -48,8 +48,9 @@ def decode_ids(a):
     return ids
 
 
-def contour(ids, lw_px):
-    """anti-aliased contour coverage 0..1"""
+def contour(ids, lw_px, outer_k=1.0):
+    """anti-aliased contour coverage 0..1. `outer_k` scales the width of the OUTER line only (a part meeting the background);
+    lines between two parts keep their own width."""
     h, w = ids.shape
     lwp = lw_px[ids]                                   # per-pixel line width (px); background = inf
     R = int(math.ceil(np.nanmax(lw_px[np.isfinite(lw_px)]) / 2 + 1))
@@ -64,6 +65,8 @@ def contour(ids, lw_px):
             sid = P[pad + dy:pad + dy + h, pad + dx:pad + dx + w]
             slw = Lp[pad + dy:pad + dy + h, pad + dx:pad + dx + w]
             m = np.minimum(lwp, slw)
+            if outer_k != 1.0:
+                m = np.where((sid == 0) | (ids == 0), m * outer_k, m)
             c = np.clip(m / 2 - d + 0.5, 0, 1) * (sid != ids)
             np.maximum(cov, c, out=cov)
     return cov
@@ -81,10 +84,10 @@ def area_down(rgba, k):
     return np.clip(np.round(out), 0, 255).astype(np.uint8)
 
 
-def compose_frame(col_p, id_p, lw_px, k):
+def compose_frame(col_p, id_p, lw_px, k, outer_k=1.0):
     col = load(col_p)
     ids = decode_ids(load(id_p))
-    cov = contour(ids, lw_px)[..., None]
+    cov = contour(ids, lw_px, outer_k)[..., None]
     rgb = col[..., :3] * (1 - cov) + CREAM * cov
     al = np.maximum(col[..., 3:4], cov * 255.0)
     # where the colour pass is transparent and the line covers, rgb is cream (not black-premultiplied)
@@ -93,11 +96,13 @@ def compose_frame(col_p, id_p, lw_px, k):
 
 
 _LW = None
+_OUTER_K = 1.0
 
 
-def _init(lw):
-    global _LW
+def _init(lw, outer_k=1.0):
+    global _LW, _OUTER_K
     _LW = lw
+    _OUTER_K = outer_k
 
 
 def _compose_job(job):
@@ -106,11 +111,11 @@ def _compose_job(job):
     if is_layer or not os.path.exists(id_p):
         out = area_down(load(col_p), k)
     else:
-        out = compose_frame(col_p, id_p, _LW, k)
+        out = compose_frame(col_p, id_p, _LW, k, _OUTER_K)
     Image.fromarray(out, 'RGBA').save(out_p, optimize=True)
 
 
-def cmd_compose(rdir, fdir, clips=None, cell=512, sub='raw'):
+def cmd_compose(rdir, fdir, clips=None, cell=512, sub='raw', outer_k=1.0):
     info = json.load(open(os.path.join(rdir, 'ids.json')))
     ppb = info['px_per_bu']
     n_ids = 256
@@ -129,7 +134,7 @@ def cmd_compose(rdir, fdir, clips=None, cell=512, sub='raw'):
             if f.endswith('.png'):
                 os.remove(os.path.join(dst, f))
         jobs = [(os.path.join(src, f), os.path.join(src, 'id', f), os.path.join(dst, f), clip.endswith('-glow'), cell) for f in frames]
-        with Pool(min(6, os.cpu_count() or 2), initializer=_init, initargs=(lw_px,)) as pool:
+        with Pool(min(6, os.cpu_count() or 2), initializer=_init, initargs=(lw_px, outer_k)) as pool:
             pool.map(_compose_job, jobs)
         print(f'compose {clip}: {len(frames)} frames -> {dst}', flush=True)
 

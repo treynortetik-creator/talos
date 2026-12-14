@@ -12,14 +12,14 @@ const BACKOFF_CAP_S = 3600
 
 type PollState = { cursor: string | null; next_at: number; fail_count: number }
 
-function stateOf(rt: HooksRuntime, id: string): PollState {
+export function stateOf(rt: HooksRuntime, id: string): PollState {
   const r = rt.services.db
     .prepare('select cursor, next_at, fail_count from hooks_poll_state where conn_id = ?')
     .get(id) as PollState | undefined
   return r ?? { cursor: null, next_at: 0, fail_count: 0 }
 }
 
-function saveState(rt: HooksRuntime, id: string, s: PollState, lastError: string | null): void {
+export function saveState(rt: HooksRuntime, id: string, s: PollState, lastError: string | null): void {
   rt.services.db
     .prepare(
       `insert into hooks_poll_state (conn_id, cursor, next_at, fail_count, last_error) values (?, ?, ?, ?, ?)

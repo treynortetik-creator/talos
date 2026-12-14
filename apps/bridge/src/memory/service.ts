@@ -199,20 +199,22 @@ export class MemoryBrowser implements MemoryService {
     }
   }
 
-  /** Re-reads memory.json when it changed; a change rebuilds scope, watchers and index. */
-  private syncConfig(force = false) {
+  /** Returns true when it reloads memory.json and refreshes the scope, watchers and index. */
+  private syncConfig(force = false): boolean {
     const m = memoryJsonMtime(this.o.home)
-    if (!force && m === this.cfgSeenMtime) return
+    const changed = m !== this.cfgSeenMtime
+    if (!force && !changed) return false
     this.cfgSeenMtime = m
     const r = loadMemoryConfig(this.o.home)
     this.closeWatchers()
     if (!r.ok) {
       this.cfg = null
       this.scope = null
-      this.cfgError = 'missing' in r && r.missing ? null : r.message
+      const error = r.missing ? null : r.message
       this.files.clear()
-      if (this.cfgError) this.o.log.warn('memory.json is not usable', { error: this.cfgError })
-      return
+      if (error && (changed || error !== this.cfgError)) this.o.log.warn('memory.json is not usable', { error })
+      this.cfgError = error
+      return true
     }
     this.cfg = r.config
     this.cfgError = null
@@ -222,6 +224,7 @@ export class MemoryBrowser implements MemoryService {
       this.armWatch()
       this.kick()
     } else this.files.clear()
+    return true
   }
 
   enabled(): boolean {
@@ -283,8 +286,9 @@ export class MemoryBrowser implements MemoryService {
   private armPoll() {
     this.pollTimer = this.o.clock.setTimeout(() => {
       if (this.stopped) return
-      this.syncConfig()
-      if (this.cfg?.enabled) {
+      // A missing folder can return without changing memory.json.
+      const reloaded = this.syncConfig(this.cfgError !== null)
+      if (!reloaded && this.cfg?.enabled) {
         this.walkNow()
         this.kick()
       }

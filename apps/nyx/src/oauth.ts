@@ -20,18 +20,24 @@ import { FixedWindow, KeyedWindows } from './limits.ts';
 import { sessionOf } from './deps.ts';
 
 export const SCOPES = ['nyx', 'chart:read'];
-const scopesFor = (d: Deps) => d.relayCallback ? [...SCOPES, 'pages:read'] : SCOPES;
+const scopesFor = (d: Deps) => d.relayCallbacks.length ? [...SCOPES, 'pages:read'] : SCOPES;
 export const CLAUDE_CALLBACK = 'https://claude.ai/api/mcp/auth_callback';
+/** Claude's callback after its announced move to claude.com; Anthropic asks servers to allow both. */
+export const CLAUDE_COM_CALLBACK = 'https://claude.com/api/mcp/auth_callback';
 /** The loopback host names a redirect may use, exactly as URL parsing gives them. */
 export const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
 
-/** The only redirect addresses Nyx will ever send a code to: the exact Claude or configured relay callback, or loopback HTTP. */
-export function redirectAllowed(uri: string, relayCallback?: string): boolean {
-  if (uri === CLAUDE_CALLBACK || uri === relayCallback) return true;
+/** The only redirect addresses Nyx will ever send a code to: the exact Claude (claude.ai or claude.com) or a configured relay callback, or loopback HTTP. */
+export function redirectAllowed(uri: string, relayCallbacks: readonly string[] = []): boolean {
+  if (uri === CLAUDE_CALLBACK || uri === CLAUDE_COM_CALLBACK || relayCallbacks.includes(uri)) return true;
   let u: URL;
   try { u = new URL(uri); } catch { return false; }
   return u.protocol === 'http:' && LOOPBACK.has(u.hostname) && !u.username && !u.password && !u.hash && !u.search && u.pathname.startsWith('/') && uri === u.href;
 }
+
+/** A client is cut off once any address it registered is no longer allowed. Registration accepts only allowed addresses, so this happens only
+ *  when its relay leaves NYX_RELAY_CALLBACK: then every grant it holds (any scope) stops at once, and its codes and refresh tokens are refused. */
+export const clientCutOff = (uris: readonly string[] | null | undefined, relayCallbacks: readonly string[]) => !!uris?.some((u) => !redirectAllowed(u, relayCallbacks));
 
 const cleanName = (s: unknown) => (typeof s === 'string' ? s.replace(/[\x00-\x1f\x7f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g, ' ').trim().slice(0, 100) : '') || 'An app';
 
@@ -57,7 +63,9 @@ export class NyxProvider implements OAuthServerProvider {
         if (x.grant_types && !x.grant_types.every((g) => g === 'authorization_code' || g === 'refresh_token')) throw new InvalidClientMetadataError('Unsupported grant_types.');
         if (x.response_types && !x.response_types.every((g) => g === 'code')) throw new InvalidClientMetadataError('Unsupported response_types.');
         const uris = x.redirect_uris.map(String);
-        if (uris.length < 1 || uris.length > 5 || !uris.every(uri => redirectAllowed(uri, d.relayCallback))) throw new InvalidClientMetadataError('Each redirect_uri must be a permitted callback address.');
+        if (uris.length < 1 || uris.length > 5 || !uris.every(uri => redirectAllowed(uri, d.relayCallbacks))) throw new InvalidClientMetadataError('Each redirect_uri must be a permitted callback address.');
+        // One relay per client: the /read gate keys a grant to its client's relay, so a client naming two could outlive dropping one.
+        if (uris.filter((uri) => d.relayCallbacks.includes(uri)).length > 1) throw new InvalidClientMetadataError('A client may name at most one relay callback.');
         const name = cleanName(x.client_name);
         try {
           await withUser(d.pool, null, (c) => c.query('select nyx.oauth_client_put($1,$2,$3)', [x.client_id, uris, name]));
@@ -72,7 +80,7 @@ export class NyxProvider implements OAuthServerProvider {
 
   async authorize(client: OAuthClientInformationFull, params: AuthorizationParams, res: Response): Promise<void> {
     const d = this.d;
-    if (!redirectAllowed(params.redirectUri, d.relayCallback)) throw new InvalidRequestError('Unregistered redirect_uri');
+    if (!redirectAllowed(params.redirectUri, d.relayCallbacks)) throw new InvalidRequestError('Unregistered redirect_uri');
     if (!params.resource) throw new InvalidTargetError('The resource parameter is required.');
     if (params.resource.href.replace(/\/$/, '') !== d.resource || params.resource.hash) throw new InvalidTargetError('Unknown resource.');
     const scopes = params.scopes && params.scopes.length ? params.scopes : ['nyx'];
@@ -109,6 +117,7 @@ export class NyxProvider implements OAuthServerProvider {
 
   async exchangeAuthorizationCode(client: OAuthClientInformationFull, code: string, _v?: string, redirectUri?: string, resource?: URL): Promise<OAuthTokens> {
     if (resource && resource.href.replace(/\/$/, '') !== this.d.resource) throw new InvalidTargetError('Unknown resource.');
+    if (clientCutOff(client.redirect_uris, this.d.relayCallbacks)) throw new InvalidGrantError('Invalid or used code.');
     const refresh = randomBytes(32).toString('base64url');
     const r = await withUser(this.d.pool, null, async (c) => (await c.query('select * from nyx.oauth_code_redeem($1,$2,$3,$4)', [hashToken(code), client.client_id, redirectUri ?? null, hashToken(refresh)])).rows[0] as { user_id: string; scope: string; resource: string } | undefined);
     if (!r) throw new InvalidGrantError('Invalid or used code.');
@@ -117,6 +126,7 @@ export class NyxProvider implements OAuthServerProvider {
 
   async exchangeRefreshToken(client: OAuthClientInformationFull, refreshToken: string, scopes?: string[], resource?: URL): Promise<OAuthTokens> {
     if (resource && resource.href.replace(/\/$/, '') !== this.d.resource) throw new InvalidTargetError('Unknown resource.');
+    if (clientCutOff(client.redirect_uris, this.d.relayCallbacks)) throw new InvalidGrantError('Invalid refresh token.'); // checked before anything rotates
     const next = randomBytes(32).toString('base64url');
     let r: { user_id: string; scope: string; resource: string } | undefined;
     try {
@@ -144,8 +154,13 @@ export class NyxProvider implements OAuthServerProvider {
       if (dev) info = { token, clientId: 'dev', scopes: [dev.scope ?? 'nyx'], expiresAt: dev.exp ?? Math.floor(d.clock.now() / 1000) + 60, resource: new URL(d.resource), extra: { userId: dev.userId } };
     }
     if (!info) throw new InvalidTokenError('Invalid token.');
-    // Disabled, or a Google-only person no longer on the allow-list: 401, not an empty 200.
-    const ok = await withUser(d.pool, null, async (c) => (await c.query('select nyx.person_ok($1,$2) as ok', [info!.extra!.userId, [...d.allowedEmails]])).rows[0].ok as boolean);
+    // Disabled, or a Google-only person no longer on the allow-list: 401, not an empty 200. A client whose relay left the list: 401 too, whatever the scope.
+    const ok = await withUser(d.pool, null, async (c) => {
+      if (!(await c.query('select nyx.person_ok($1,$2) as ok', [info!.extra!.userId, [...d.allowedEmails]])).rows[0].ok) return false;
+      if (info!.clientId === 'dev') return true; // the dev bearer has no registered client
+      const client = await c.query('select redirect_uris from nyx.oauth_client_get($1)', [info!.clientId]);
+      return !clientCutOff(client.rows[0]?.redirect_uris as string[] | undefined, d.relayCallbacks);
+    });
     if (!ok) throw new InvalidTokenError('Invalid token.');
     return info;
   }
@@ -176,7 +191,7 @@ export function authServerMetadata(d: Deps) {
     authorization_response_iss_parameter_supported: true,
   };
 }
-export const protectedResourceMetadata = (d: Deps) => ({ resource: d.resource, authorization_servers: [d.issuer], scopes_supported: d.relayCallback ? ['nyx', 'pages:read'] : ['nyx'], bearer_methods_supported: ['header'], resource_name: 'Nyx' });
+export const protectedResourceMetadata = (d: Deps) => ({ resource: d.resource, authorization_servers: [d.issuer], scopes_supported: d.relayCallbacks.length ? ['nyx', 'pages:read'] : ['nyx'], bearer_methods_supported: ['header'], resource_name: 'Nyx' });
 
 export interface OAuthApp { handler: (req: http.IncomingMessage, res: http.ServerResponse) => void; provider: NyxProvider }
 
@@ -219,7 +234,7 @@ export function createOAuthApp(d: Deps, mcp: (req: Request, res: Response) => Pr
     const uri = typeof req.query.redirect_uri === 'string' ? req.query.redirect_uri : undefined;
     const client = id ? await provider.clientsStore.getClient(id) : undefined;
     const target = uri ?? (client?.redirect_uris.length === 1 ? client.redirect_uris[0] : undefined);
-    const ok = client && target && redirectAllowed(target, d.relayCallback) &&
+    const ok = client && target && redirectAllowed(target, d.relayCallbacks) &&
       client.redirect_uris.some(r => redirectUriMatches(target, r));
     if (!ok) return startAgain(res);
     next();
@@ -234,7 +249,7 @@ export function createOAuthApp(d: Deps, mcp: (req: Request, res: Response) => Pr
   const reads = ['/read/search', '/read/open'];
   app.use(reads, (_req, res, next) => {
     res.set('cache-control', 'private, no-store');
-    if (!d.relayCallback) { res.sendStatus(404); return; }
+    if (!d.relayCallbacks.length) { res.sendStatus(404); return; }
     next();
   });
   app.get(reads, bearer({ requiredScopes: ['pages:read'] }), (req, res) => hostedRead(d, req, res));
@@ -246,7 +261,7 @@ export function createOAuthApp(d: Deps, mcp: (req: Request, res: Response) => Pr
     const auth = (req as Request & { auth?: AuthInfo }).auth;
     const scopes = auth?.scopes ?? [];
     if (!scopes.includes('nyx')) {
-      if (!scopes.includes('pages:read') || !d.relayCallback) {
+      if (!scopes.includes('pages:read') || !d.relayCallbacks.length) {
         res.set('www-authenticate', `Bearer error="insufficient_scope", scope="nyx", resource_metadata="${prmUrl}"`);
         res.status(403).json({ error: 'insufficient_scope' });
         return;

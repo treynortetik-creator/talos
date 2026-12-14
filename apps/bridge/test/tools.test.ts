@@ -426,4 +426,30 @@ describe('tools', () => {
     h = await startHarness()
     expect((await h.bridge.callTool('nope', {})).isError).toBe(true)
   })
+
+  test('thread history includes the choices sent with a question', async () => {
+    h = await startHarness()
+    const question = 'Which pickup window works?'
+    const choices = ['Tuesday morning', 'Friday afternoon']
+    const sent = await h.bridge.callTool('reply', { thread_id: 'general', text: question, choices })
+    expect(sent.isError).toBeFalsy()
+    const frame = await h.relay.expectFrame('reply', (f) => f.message.text === question, { direction: 'from_bridge' })
+    expect(h.bridge.ctx.store.getMessage(frame.message.id)?.choices).toEqual(choices)
+    const history = text(await h.bridge.callTool('read_thread', { thread_id: 'general' }))
+    expect(history).toContain(question)
+    for (const choice of choices) expect(history).toContain(choice)
+  })
+
+  test('inbox triage emits a non-done state when reopening a completed event', async () => {
+    h = await startHarness()
+    const event_id = 'e_01JBF3V7Q8K2M4N6P8R0S2T4V6'
+    const finish = await h.bridge.callTool('inbox_triage', { event_id, done: true })
+    expect(finish.isError).toBeFalsy()
+    const reopen = await h.bridge.callTool('inbox_triage', { event_id, done: false, priority: 'high' })
+    expect(reopen.isError).toBeFalsy()
+    const frames = h.relay.rec.of('inbox.update', 'from_bridge').filter((f) => f.event_id === event_id)
+    expect(frames[0]?.state).toBe('done')
+    expect(frames[1]?.priority).toBe('high')
+    expect(['new', 'read']).toContain(frames[1]?.state ?? '')
+  })
 })

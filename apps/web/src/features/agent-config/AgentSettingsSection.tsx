@@ -3,7 +3,7 @@
 import { type ReactNode, useEffect, useId, useMemo, useState } from 'react'
 import { Link } from 'react-router'
 import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
-import { capital, useHostWords } from '../../lib/hostWords.ts'
+import { capital, hostWords, useHost } from '../../lib/hostWords.ts'
 import { Button, Input } from '../../ui/index.ts'
 import type { SettingsSectionProps } from '../contracts.ts'
 import { connectionRefusal, friendlyPatchError } from '../threads/manage/useThreadPatch.ts'
@@ -22,7 +22,11 @@ function zones(): string[] {
   }
 }
 
-export function AgentSettingsSection({ readOnly, readOnlyWhy = 'mac' }: SettingsSectionProps) {
+export function AgentSettingsSection({
+  readOnly,
+  readOnlyWhy = 'mac',
+  page = 'all',
+}: SettingsSectionProps & { page?: 'all' | 'names' | 'agent' }) {
   const client = useTalosClient()
   // The draft and the config it started from live in a store outside this component (draftStore.ts), so leaving the
   // screen keeps them. When the config moves under an edit (another section here, another device, the agent), the
@@ -42,7 +46,8 @@ export function AgentSettingsSection({ readOnly, readOnlyWhy = 'mac' }: Settings
   const dirty = Object.keys(patch).length > 0
   const browserZone = useMemo(() => Intl.DateTimeFormat().resolvedOptions().timeZone, [])
   const zoneList = useMemo(zones, [])
-  const words = useHostWords()
+  const host = useHost()
+  const words = hostWords(host)
 
   if (!config || !draft) return <p className="p-4 text-text-2">Waiting for {words.computer} to share its settings…</p>
   const locked = readOnly
@@ -87,102 +92,113 @@ export function AgentSettingsSection({ readOnly, readOnlyWhy = 'mac' }: Settings
 
   return (
     <section aria-label="Agent settings" className="w-full space-y-6" data-readonly={locked}>
-      <h2 className="m-0 font-display text-xl font-semibold">Agent</h2>
+      <h2 className="m-0 font-display text-xl font-semibold">{page === 'names' ? 'Names' : 'Agent'}</h2>
       {locked && readOnlyWhy === 'mac' ? (
         <p role="status" className="rounded-card border border-line p-3 text-sm text-text-2">
           {capital(words.computer)} is offline, so these settings are read-only until it's back.
         </p>
       ) : null}
 
-      <Group title="Names">
-        <Field label="Agent name" error={issues.agentName}>
-          {(id) => (
-            <Input
-              id={id}
-              disabled={locked}
-              value={draft.agentName}
-              maxLength={32}
-              onChange={(e) => set({ agentName: e.target.value })}
-            />
-          )}
-        </Field>
-        <Field label="Your name" error={issues.ownerName}>
-          {(id) => (
-            <Input
-              id={id}
-              disabled={locked}
-              value={draft.ownerName}
-              maxLength={40}
-              onChange={(e) => set({ ownerName: e.target.value })}
-            />
-          )}
-        </Field>
-      </Group>
-
-      <Group title="Set up my agent">
-        <SetupAgent />
-      </Group>
-
-      <Group title="If the agent is stuck">
-        <AgentRecover />
-      </Group>
-
-      <Group title="Threads">
-        <p className="m-0 text-sm text-text-2">
-          Names, order, icons, colors and archiving live in Manage threads. Each thread's own settings (notifications,
-          live-call context, its own agent) are in that thread's settings.
-        </p>
-        <Link
-          to="/threads?manage=1"
-          data-testid="manage-threads-link"
-          className="inline-flex min-h-11 items-center font-medium text-accent-text underline"
-        >
-          Manage threads
-        </Link>
-      </Group>
-
-      <Group title="Where things go">
-        <Field label="Default thread">
-          {(id) => (
-            <Select
-              id={id}
-              disabled={locked}
-              value={draft.defaultThread}
-              onChange={(v) => set({ defaultThread: v })}
-              options={threads.filter((t) => !t.archived).map((t) => [t.id, t.name])}
-            />
-          )}
-        </Field>
-      </Group>
-
-      <Group title="Time">
-        <Field label="Timezone" error={issues.timezone}>
-          {(id) => (
-            <>
+      {(page !== 'agent' || Boolean(patch.agent || patch.owner)) && (
+        <Group title="Names">
+          <Field label="Agent name" error={issues.agentName}>
+            {(id) => (
               <Input
                 id={id}
-                list="zone-list"
                 disabled={locked}
-                value={draft.timezone}
-                autoCapitalize="off"
-                spellCheck={false}
-                onChange={(e) => set({ timezone: e.target.value })}
+                value={draft.agentName}
+                maxLength={32}
+                onChange={(e) => set({ agentName: e.target.value })}
               />
-              <datalist id="zone-list">
-                {zoneList.map((z) => (
-                  <option key={z} value={z} />
-                ))}
-              </datalist>
-              {browserZone && browserZone !== draft.timezone ? (
-                <Button variant="ghost" disabled={locked} onClick={() => set({ timezone: browserZone })}>
-                  Use this device's timezone ({browserZone})
-                </Button>
-              ) : null}
-            </>
+            )}
+          </Field>
+          <Field label="Your name" error={issues.ownerName}>
+            {(id) => (
+              <Input
+                id={id}
+                disabled={locked}
+                value={draft.ownerName}
+                maxLength={40}
+                onChange={(e) => set({ ownerName: e.target.value })}
+              />
+            )}
+          </Field>
+        </Group>
+      )}
+
+      {(page !== 'names' || Boolean(patch.default_thread || patch.timezone)) && (
+        <>
+          <Group title="Set up my agent">
+            <SetupAgent />
+          </Group>
+
+          {page === 'agent' && host === 'mac' && (
+            <p className="m-0 text-sm text-text-2">
+              On your Mac, open Talos Settings → Your agent → Keep it working when I quit Talos.
+            </p>
           )}
-        </Field>
-        <p className="m-0 text-xs text-text-2">Quiet hours are in Settings, Notifications. They use this timezone.</p>
-      </Group>
+          <Group title="If the agent is stuck">
+            <AgentRecover />
+          </Group>
+
+          <Group title="Threads">
+            <p className="m-0 text-sm text-text-2">
+              Names, order, icons, colors and archiving live in Manage threads. Each thread's own settings
+              (notifications, live-call context, its own agent) are in that thread's settings.
+            </p>
+            <Link
+              to="/threads?manage=1"
+              data-testid="manage-threads-link"
+              className="inline-flex min-h-11 items-center font-medium text-accent-text underline"
+            >
+              Manage threads
+            </Link>
+          </Group>
+
+          <Group title="Where things go">
+            <Field label="Default thread">
+              {(id) => (
+                <Select
+                  id={id}
+                  disabled={locked}
+                  value={draft.defaultThread}
+                  onChange={(v) => set({ defaultThread: v })}
+                  options={threads.filter((t) => !t.archived).map((t) => [t.id, t.name])}
+                />
+              )}
+            </Field>
+          </Group>
+
+          <Group title="Time">
+            <Field label="Timezone" error={issues.timezone}>
+              {(id) => (
+                <>
+                  <Input
+                    id={id}
+                    list="zone-list"
+                    disabled={locked}
+                    value={draft.timezone}
+                    autoCapitalize="off"
+                    spellCheck={false}
+                    onChange={(e) => set({ timezone: e.target.value })}
+                  />
+                  <datalist id="zone-list">
+                    {zoneList.map((z) => (
+                      <option key={z} value={z} />
+                    ))}
+                  </datalist>
+                  {browserZone && browserZone !== draft.timezone ? (
+                    <Button variant="ghost" disabled={locked} onClick={() => set({ timezone: browserZone })}>
+                      Use this device's timezone ({browserZone})
+                    </Button>
+                  ) : null}
+                </>
+              )}
+            </Field>
+            <p className="m-0 text-xs text-text-2">Quiet hours in Notifications &amp; voice use this timezone.</p>
+          </Group>
+        </>
+      )}
 
       {edited ? (
         <p role="status" data-testid="agent-unsaved" className="m-0 text-sm font-medium text-warn">
@@ -237,7 +253,7 @@ function Field({
 }) {
   const id = useId()
   return (
-    <div className="flex flex-col gap-1 text-sm text-text-2">
+    <div className="flex min-w-0 flex-col gap-1 text-sm text-text-2">
       <label htmlFor={id}>{label}</label>
       {children(id)}
       {error ? (
@@ -265,7 +281,7 @@ function Select({
   return (
     <select
       id={id}
-      className="min-h-11 rounded-button border border-line bg-surface px-3 text-md text-text disabled:opacity-50"
+      className="min-h-11 w-full min-w-0 max-w-full truncate rounded-button border border-line bg-surface px-3 text-md text-text disabled:opacity-50"
       disabled={disabled}
       value={value}
       onChange={(e) => onChange(e.target.value)}

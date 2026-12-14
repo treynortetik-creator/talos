@@ -3,6 +3,7 @@
 // the handler stayed parked in its body read, so its slot was never given back.
 import { connect, type Socket } from 'node:net'
 import { signBridgeHttp } from '@talos-app/protocol'
+import { fakeClock, waitFor } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { resetAuthImplementation } from '../../src/auth/contract.ts'
 import { frameGate, UNVERIFIED_FRAMES_PER_IP } from '../../src/core/upload-gate.ts'
@@ -18,8 +19,6 @@ afterEach(async () => {
   r = null
   resetAuthImplementation()
 })
-
-const pause = (ms: number) => new Promise((res) => setTimeout(res, ms))
 
 /** Opens a POST /bridge/post that declares 200 KB (over the small-body bypass), sends 1 KB, then stalls. */
 async function stalledPost(relay: RealRelay): Promise<{ socket: Socket; head: Promise<string> }> {
@@ -54,28 +53,26 @@ describe('a pool slot comes back when the read ends without the body finishing',
     r = await startRealRelay()
     const gate = frameGate(r.relay.services)
     const held = await Promise.all([stalledPost(r), stalledPost(r), stalledPost(r)])
-    await pause(300)
-    expect(gate.inFlight).toBe(3)
+    await waitFor(() => gate.inFlight === 3, 3000, 'three body reads in flight')
     for (const h of held) h.socket.destroy()
-    await pause(500)
-    expect(gate.inFlight).toBe(0)
+    await waitFor(() => gate.inFlight === 0, 3000, 'slot release on disconnect')
   })
 
   it('the 15 s deadline answers 408 and the slot is returned (pool full, then free again)', async () => {
-    r = await startRealRelay()
+    const clock = fakeClock(new Date().toISOString())
+    r = await startRealRelay({ clock })
     const gate = frameGate(r.relay.services)
     const held = await Promise.all(Array.from({ length: UNVERIFIED_FRAMES_PER_IP }, () => stalledPost(r as RealRelay)))
-    await pause(300)
-    expect(gate.inFlight).toBe(UNVERIFIED_FRAMES_PER_IP)
+    await waitFor(() => gate.inFlight === UNVERIFIED_FRAMES_PER_IP, 3000, 'the address pool is full')
     // this address is full: the next one is refused straight away
     const over = await stalledPost(r)
     expect(await over.head).toContain('429')
+    clock.advance(15_000)
     for (const h of held) expect(await h.head).toContain('408')
-    await pause(300) // the client sockets stay open on purpose: the slot must not depend on them closing
-    expect(gate.inFlight).toBe(0)
+    // The clients keep their bodies unfinished. The deadline must release the slots.
+    await waitFor(() => gate.inFlight === 0, 3000, 'slot release on deadline')
     const again = await stalledPost(r)
-    await pause(300)
-    expect(gate.inFlight).toBe(1) // accepted, not 429
+    await waitFor(() => gate.inFlight === 1, 3000, 'the next request takes a slot')
     again.socket.destroy()
   })
 })

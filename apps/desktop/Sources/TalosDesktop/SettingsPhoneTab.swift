@@ -73,7 +73,7 @@ extension SettingsView {
     }
   }
 
-  private var offer: SignInHelp.Offer { SignInHelp.offer(hasRelay: web.hasRelay, page: web.pageState) }
+  private var offer: SignInHelp.Offer { SignInHelp.offer(hasRelay: web.hasRelay, page: web.pageState, devicePinned: web.devicePinned) }
 
   private var macHeadline: String {
     switch offer {

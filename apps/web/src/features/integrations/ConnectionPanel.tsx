@@ -1,10 +1,11 @@
 // Screen 5 of the wizard and the connection page: status line, Pause, Edit filters, Recent deliveries, Rotate secret,
 // Disconnect (spec 7.7).
 import { useId, useState } from 'react'
+import { Link } from 'react-router'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { Badge, Button, Dialog, DialogContent, DialogDescription, DialogTitle, Input } from '../../ui/index.ts'
 import { copyText, relativeTime, useNow } from '../cards/util.ts'
-import { type Conn, type Spec, statusWord, useDeliveries } from './data.ts'
+import { type Conn, type Spec, statusWord, useConnections, useDeliveries } from './data.ts'
 import { filterLabel, IDENTITY_LINE, identityOf } from './slackBot.ts'
 import { withAgent } from './template.tsx'
 
@@ -37,7 +38,6 @@ export function ConnectionPanel({
     ...conn.filters,
   }))
   const [showDeliveries, setShowDeliveries] = useState(false)
-  const [secret, setSecret] = useState<string | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const deliveries = useDeliveries(conn.id)
@@ -91,16 +91,12 @@ export function ConnectionPanel({
           Recent deliveries
         </Button>
         {canRotate ? (
-          <Button
-            variant="outline"
-            onClick={() =>
-              act(async () => {
-                setSecret((await client.api.connections.rotate(conn.id)).secret)
-              })
-            }
+          <Link
+            className="inline-flex min-h-11 items-center text-accent-text underline"
+            to="/settings/advanced?section=connection-keys"
           >
-            Rotate secret
-          </Button>
+            Manage connection keys
+          </Link>
         ) : null}
         <Button variant="danger" onClick={() => setConfirmDelete(true)}>
           Disconnect
@@ -159,18 +155,6 @@ export function ConnectionPanel({
         <p role="alert" className="text-sm text-danger">
           {error}
         </p>
-      ) : null}
-
-      {secret ? (
-        <div className="rounded-card border border-line p-3" role="status">
-          <p className="text-sm text-text">New secret (shown once). The old one keeps working for 24 hours.</p>
-          <code className="block break-all font-mono text-sm text-text" data-testid="rotated-secret">
-            {secret}
-          </code>
-          <Button variant="outline" onClick={() => void copyText(secret)}>
-            Copy
-          </Button>
-        </div>
       ) : null}
 
       {showFilters ? (
@@ -243,5 +227,60 @@ export function ConnectionPanel({
         </DialogContent>
       </Dialog>
     </section>
+  )
+}
+
+export function ConnectionKeys() {
+  const connections = useConnections()
+  if (connections.loading) return <p>Loading connected apps…</p>
+  if (connections.error)
+    return (
+      <p role="alert">
+        Couldn't load connected apps. <Button onClick={connections.reload}>Retry</Button>
+      </p>
+    )
+  const eligible = connections.data?.filter((c) => !NO_ROTATE.has(c.integration)) ?? []
+  return (
+    <section aria-label="Connection keys" className="space-y-4">
+      {eligible.length ? (
+        eligible.map((c) => <ConnectionKey key={c.id} conn={c} />)
+      ) : (
+        <p>No connected apps offer key rotation.</p>
+      )}
+    </section>
+  )
+}
+
+function ConnectionKey({ conn }: { conn: Conn }) {
+  const client = useTalosClient()
+  const [secret, setSecret] = useState<string | null>(null)
+  const [error, setError] = useState(false)
+  async function rotate() {
+    setError(false)
+    try {
+      setSecret((await client.api.connections.rotate(conn.id)).secret)
+    } catch {
+      setError(true)
+    }
+  }
+  return (
+    <div>
+      <h3>{conn.name}</h3>
+      <Button variant="outline" onClick={rotate}>
+        Rotate secret
+      </Button>
+      {error && <p role="alert">Couldn’t rotate the secret.</p>}
+      {secret ? (
+        <div className="rounded-card border border-line p-3" role="status">
+          <p className="text-sm text-text">New secret (shown once). The old one keeps working for 24 hours.</p>
+          <code className="block break-all font-mono text-sm text-text" data-testid="rotated-secret">
+            {secret}
+          </code>
+          <Button variant="outline" onClick={() => void copyText(secret)}>
+            Copy
+          </Button>
+        </div>
+      ) : null}
+    </div>
   )
 }

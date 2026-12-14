@@ -9,7 +9,7 @@ import { useTalos } from '../../lib/client.ts'
 import { cn } from '../../ui/cn.ts'
 import { useMediaQuery } from '../settings/useMedia.ts'
 import { toggleSessionDock, useSessionDockOpen } from './dockPref.ts'
-import { CTX_LAST_KNOWN_TEXT, CTX_NOT_RUNNING_TEXT, chipParts, phaseOf } from './logic.ts'
+import { CTX_LAST_KNOWN_TEXT, CTX_NOT_RUNNING_TEXT, chipParts } from './logic.ts'
 import { spendChip, spendWords } from './spend.ts'
 import { useSessionController } from './store.ts'
 import { useThreadContext } from './threadContext.ts'
@@ -26,10 +26,9 @@ export function useSessionSupported(): boolean {
 export function SessionChip({ threadId }: { threadId?: string }) {
   const ctl = useSessionController()
   const state = useStore(ctl.store, (s) => s.state)
-  const modOnline = useStore(ctl.store, (s) => s.modOnline)
+  const phase = useStore(ctl.store, (s) => s.phase)
   const view = useThreadContext(threadId)
   const parts = chipParts(state, view)
-  const phase = phaseOf(state, modOnline)
   if (!parts) return null
   // No role or label of its own: the button's name is built from the text on screen, so it can never disagree with it. Text
   // that CSS hides at this width (display: none) is left out of the name too.
@@ -89,11 +88,11 @@ export function SessionTrigger({ threadId }: { threadId: string }) {
   const dockOpen = useSessionDockOpen()
   const ctl = useSessionController()
   const state = useStore(ctl.store, (s) => s.state)
-  const modOnline = useStore(ctl.store, (s) => s.modOnline)
+  const phase = useStore(ctl.store, (s) => s.phase)
   const view = useThreadContext(threadId)
   const parts = chipParts(state, view)
   const hasChip = parts !== undefined
-  const offline = phaseOf(state, modOnline) === 'offline'
+  const offline = phase === 'offline'
   // What the chip shows, as words, for the name of the button when the mod has lapsed (a dot alone says nothing aloud).
   const reading = [
     parts?.week !== undefined ? `wk ${parts.week}% used` : null,

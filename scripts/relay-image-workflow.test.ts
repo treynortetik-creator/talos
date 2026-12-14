@@ -12,7 +12,13 @@ const yml = readFileSync(join(here, '../.github/workflows/relay-image.yml'), 'ut
 const lines = yml.split('\n')
 const code = lines.filter((l) => !/^\s*#/.test(l)).join('\n')
 
-type Step = { name: string; id: string; ifExpr: string; run: string; text: string }
+type Step = {
+  name: string
+  id: string
+  ifExpr: string
+  run: string
+  text: string
+}
 // Steps of the one job: blocks starting at "      - " (6 spaces) until the next one.
 const steps: Step[] = []
 {
@@ -54,7 +60,7 @@ const pushes = (s: Step) => /docker push|docker login/.test(s.run)
 describe('triggers, repository, permissions', () => {
   it('runs on a published release and by hand with a version, and on nothing else', () => {
     const on = /^on:\n((?: {2}.*\n|\n)+)/m.exec(yml)?.[1] ?? ''
-    expect(on).toMatch(/^ {2}release:\n {4}types: \[published\]/m)
+    expect(on).toMatch(/^ {2}release:\n {4}types: \[published, released\]/m)
     expect(on).toMatch(/^ {2}workflow_dispatch:\n {4}inputs:\n {6}version:/m)
     expect(on.match(/^ {2}[a-z_]+:/gm)).toEqual(['  release:', '  workflow_dispatch:'])
   })
@@ -127,7 +133,7 @@ describe('order and guards', () => {
   })
   it('the version tag is refused when it exists', () => {
     const p = steps.find((s) => /docker push/.test(s.run) && !/:stable/.test(s.run))
-    const exists = steps.find((s) => /docker manifest inspect/.test(s.run))
+    const exists = steps.find((s) => s.id === 'tag')
     expect(exists).toBeTruthy()
     expect(steps.indexOf(exists as Step)).toBeLessThan(steps.indexOf(p as Step))
   })
@@ -140,6 +146,56 @@ describe('order and guards', () => {
     expect(stable[0].ifExpr).toContain("steps.newest.outputs.stable == 'true'")
     expect(step('newest').run).toMatch(/sort -V/)
     expect(steps.indexOf(step('newest'))).toBeLessThan(steps.indexOf(stable[0]))
+  })
+  it('every step that pushes or tags :stable (or any moving tag) is gated on the release not being a prerelease', () => {
+    const moving = steps.filter((s) =>
+      /(docker (push|tag)\b|imagetools create)[^\n]*(:stable|stable|:latest)/i.test(s.run),
+    )
+    expect(moving.length).toBeGreaterThan(0)
+    for (const s of moving) expect(s.ifExpr, s.name).toContain("steps.version.outputs.prerelease == 'false'")
+    expect(step('newest').ifExpr).toContain("steps.version.outputs.prerelease == 'false'")
+    // The only other docker push is the version tag, and it pushes "$VERSION" alone.
+    const others = steps.filter((s) => /docker push/.test(s.run) && !moving.includes(s))
+    expect(others.map((s) => s.id)).toEqual(['push'])
+    expect(step('push').run).toMatch(/docker push "\$IMAGE:\$VERSION"/)
+  })
+  it('the scan has no prerelease gate and runs on every build, before the login', () => {
+    const scan = steps.find((s) => /relay-image-scan\.sh/.test(s.run)) as Step
+    expect(scan.ifExpr).toBe("steps.version.outputs.publish == 'true' && steps.version.outputs.mode == 'build'")
+    expect(scan.ifExpr).not.toMatch(/prerelease/)
+    for (const id of ['push']) expect(step(id).ifExpr).not.toMatch(/prerelease/)
+  })
+  it('build, scan, tag and push are build-mode only (a promote never builds or pushes the version tag)', () => {
+    for (const s of steps.filter(
+      (x) =>
+        /docker (build|create)\b|docker push "\$IMAGE:\$VERSION"|docker manifest|docker buildx imagetools inspect "\$IMAGE:\$VERSION" --format '\{\{\.Manifest/.test(
+          x.run,
+        ) && x.id !== 'promote',
+    ))
+      expect(s.ifExpr, s.name).toContain("steps.version.outputs.mode == 'build'")
+  })
+  it('the stable step compares exactly the prerelease value the version step writes: false for a release, true for an RC', () => {
+    const stable = steps.find((x) => /docker push "\$IMAGE:stable"/.test(x.run)) as Step
+    const cmp = /steps\.version\.outputs\.prerelease == '(\w+)'/.exec(stable.ifExpr)?.[1]
+    expect(cmp).toBe('false')
+    const full = runStep('version', rel('mac-v0.1.31'), { code: 0 }).out.prerelease
+    const rc = runStep('version', rel('mac-v0.1.31', { PRERELEASE: 'true' }), { code: 0 }).out.prerelease
+    const promoted = runStep('version', rel('mac-v0.1.31', { ACTION: 'released' }), { code: 0 }).out.prerelease
+    const disp = {
+      EVENT_NAME: 'workflow_dispatch',
+      TAG: '',
+      DRAFT: '',
+      PRERELEASE: '',
+      ACTION: '',
+      INPUT_VERSION: '0.1.31',
+    }
+    const dFull = runStep('version', disp, { code: 0, out: 'false false' }).out.prerelease
+    const dRc = runStep('version', disp, { code: 0, out: 'false true' }).out.prerelease
+    expect([full, promoted, dFull]).toEqual([cmp, cmp, cmp])
+    expect([rc, dRc]).toEqual(['true', 'true'])
+  })
+  it('the summary notes a release candidate', () => {
+    expect(steps[steps.length - 1].run).toMatch(/release candidate/)
   })
   it('ends with a summary of the version, the digest and whether :stable moved', () => {
     const last = steps[steps.length - 1].run
@@ -155,35 +211,44 @@ afterAll(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
 })
 /**
- * A docker that answers from env and writes each call to a log: `manifest inspect` prints MANIFEST_OUT and exits MANIFEST_CODE,
- * `pull` exits PULL_CODE, `image inspect` prints the facts (id, revision, version) of the image built here (talos-relay:build) or
- * of the registry's one, or REPO_DIGESTS for a RepoDigests format; `push` prints a digest line with PUSH_DIGEST.
+ * A docker that answers from env and writes each call to a log. `buildx imagetools inspect` is the registry read: with a
+ * Manifest.Digest format it prints MANIFEST_OUT and exits MANIFEST_CODE (or STABLE_DIGEST for a :stable ref); with a json format it
+ * prints IMAGE_JSON (exit JSON_CODE). `buildx imagetools create` just succeeds. `image inspect` prints BUILT_FACTS (id, revision,
+ * version) of the image built here. `pull` and `push` are logged so a test can assert they never happen: `push` prints a digest line.
  */
 const DOCKER = `#!/bin/sh
 echo "$*" >> "$DOCKER_LOG"
 for a; do last="$a"; done
 case "$1 $2" in
-  "manifest inspect") printf '%s\\n' "$MANIFEST_OUT"; exit "\${MANIFEST_CODE:-0}" ;;
-  "image inspect")
-    case "$*" in *RepoDigests*) printf '%s\\n' "$REPO_DIGESTS"; exit 0 ;; esac
-    if [ "$last" = talos-relay:build ]; then printf '%s\\n' "$BUILT_FACTS"; else printf '%s\\n' "$HAVE_FACTS"; fi
+  "buildx imagetools")
+    if [ "$3" = inspect ]; then
+      case "$*" in
+        *Manifest.Digest*)
+          case "$4" in *:stable) printf '%s\\n' "$STABLE_DIGEST"; exit 0 ;; esac
+          printf '%s\\n' "$MANIFEST_OUT"; exit "\${MANIFEST_CODE:-0}" ;;
+        *json*) printf '%s\\n' "$IMAGE_JSON"; exit "\${JSON_CODE:-0}" ;;
+      esac
+    fi
     exit 0 ;;
+  "image inspect") printf '%s\\n' "$BUILT_FACTS"; exit 0 ;;
 esac
 case "$1" in
-  pull) exit "\${PULL_CODE:-0}" ;;
   push) echo "$last: digest: $PUSH_DIGEST size: 1234"; exit 0 ;;
 esac
 exit 0
 `
-function runStep(id: string, env: Record<string, string>, gh: { code: number; out?: string }) {
+function runStep(id: string, env: Record<string, string>, gh: { code: number; out?: string }, wantSummary = false) {
   const d = mkdtempSync(join(tmpdir(), 'relay-image-'))
   dirs.push(d)
   writeFileSync(join(d, 'gh'), `#!/bin/sh\nprintf '%s' "$GH_OUT"\nexit ${gh.code}\n`)
   chmodSync(join(d, 'gh'), 0o755)
   writeFileSync(join(d, 'docker'), DOCKER)
   chmodSync(join(d, 'docker'), 0o755)
+  writeFileSync(join(d, 'git'), '#!/bin/sh\nprintf "%s\\n" "$WANT_REV"\n')
+  chmodSync(join(d, 'git'), 0o755)
   writeFileSync(join(d, 'out'), '')
   writeFileSync(join(d, 'docker.log'), '')
+  writeFileSync(join(d, 'summary'), '')
   const r = spawnSync('bash', ['-c', step(id).run], {
     cwd: d,
     env: {
@@ -192,6 +257,7 @@ function runStep(id: string, env: Record<string, string>, gh: { code: number; ou
       GH_OUT: gh.out ?? '',
       DOCKER_LOG: join(d, 'docker.log'),
       REPO: 'example/talos',
+      ...(wantSummary ? { GITHUB_STEP_SUMMARY: join(d, 'summary') } : {}),
       ...env,
     },
     encoding: 'utf8',
@@ -203,7 +269,8 @@ function runStep(id: string, env: Record<string, string>, gh: { code: number; ou
       .map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]),
   )
   const docker = readFileSync(join(d, 'docker.log'), 'utf8').split('\n').filter(Boolean)
-  return { status: r.status, out, text: r.stdout + r.stderr, docker }
+  const summary = wantSummary ? readFileSync(join(d, 'summary'), 'utf8') : ''
+  return { status: r.status, out, text: r.stdout + r.stderr, docker, summary }
 }
 const rel = (tag: string, extra: Record<string, string> = {}) => ({
   EVENT_NAME: 'release',
@@ -211,6 +278,7 @@ const rel = (tag: string, extra: Record<string, string> = {}) => ({
   DRAFT: 'false',
   PRERELEASE: 'false',
   INPUT_VERSION: '',
+  ACTION: 'published',
   ...extra,
 })
 
@@ -218,11 +286,37 @@ describe('the version step', () => {
   it('a published mac-v release gives its version and tag', () => {
     const r = runStep('version', rel('mac-v0.1.8'), { code: 0 })
     expect(r.status).toBe(0)
-    expect(r.out).toMatchObject({ publish: 'true', version: '0.1.8', tag: 'mac-v0.1.8' })
+    expect(r.out).toMatchObject({
+      publish: 'true',
+      version: '0.1.8',
+      tag: 'mac-v0.1.8',
+    })
+    expect(r.out).toMatchObject({
+      prerelease: 'false',
+      tags: '0.1.8 stable',
+      mode: 'build',
+    })
+  })
+  it('a prerelease (release candidate) is built with the version tag ONLY', () => {
+    const r = runStep('version', rel('mac-v0.1.30', { PRERELEASE: 'true' }), {
+      code: 0,
+    })
+    expect(r.status).toBe(0)
+    expect(r.out).toMatchObject({
+      publish: 'true',
+      version: '0.1.30',
+      prerelease: 'true',
+      tags: '0.1.30',
+      mode: 'build',
+    })
+  })
+  it('a skipped build writes "no image built: <reason>" to the run summary', () => {
+    const r = runStep('version', rel('mac-v0.1.8', { DRAFT: 'true' }), { code: 0 }, true)
+    expect(r.summary).toBe('no image built: this is a draft\n')
   })
   it.each([
-    ['a prerelease', rel('mac-v0.1.8', { PRERELEASE: 'true' })],
     ['a draft', rel('mac-v0.1.8', { DRAFT: 'true' })],
+    ['an unreadable prerelease flag', rel('mac-v0.1.8', { PRERELEASE: '' })],
     ['a suffix', rel('mac-v0.1.8-rc1')],
     ['a leading zero', rel('mac-v01.2.3')],
     ['two parts', rel('mac-v0.1')],
@@ -232,26 +326,66 @@ describe('the version step', () => {
     const r = runStep('version', env, { code: 0 })
     expect(r.status).toBe(0)
     expect(r.out.publish).toBe('false')
-    expect(r.text).toMatch(/not published|no image/i)
+    expect(r.text).toMatch(/no image built: /)
   })
-  const dispatch = { EVENT_NAME: 'workflow_dispatch', TAG: '', DRAFT: '', PRERELEASE: '', INPUT_VERSION: '0.1.6' }
-  it('a dispatch for a published release gives its version and tag', () => {
+  const dispatch = {
+    EVENT_NAME: 'workflow_dispatch',
+    TAG: '',
+    DRAFT: '',
+    PRERELEASE: '',
+    ACTION: '',
+    INPUT_VERSION: '0.1.6',
+  }
+  it('a "released" event (a prerelease made a full release) is a PROMOTE, never a build', () => {
+    const r = runStep('version', rel('mac-v0.1.30', { ACTION: 'released' }), {
+      code: 0,
+    })
+    expect(r.status).toBe(0)
+    expect(r.out).toMatchObject({
+      publish: 'true',
+      version: '0.1.30',
+      prerelease: 'false',
+      mode: 'promote',
+    })
+  })
+  it('a "released" event that still says prerelease is skipped, not promoted', () => {
+    const r = runStep('version', rel('mac-v0.1.30', { ACTION: 'released', PRERELEASE: 'true' }), { code: 0 })
+    expect(r.out.publish).toBe('false')
+  })
+  it('a "published" full release stays a build (a free tag is built as before)', () => {
+    expect(runStep('version', rel('mac-v0.1.31'), { code: 0 }).out.mode).toBe('build')
+  })
+  it('a dispatch for a published full release is a promote', () => {
     const r = runStep('version', dispatch, { code: 0, out: 'false false' })
     expect(r.status).toBe(0)
-    expect(r.out).toMatchObject({ publish: 'true', version: '0.1.6', tag: 'mac-v0.1.6' })
+    expect(r.out).toMatchObject({
+      publish: 'true',
+      version: '0.1.6',
+      tag: 'mac-v0.1.6',
+      mode: 'promote',
+    })
   })
   it('a dispatch looks the release up (not just the tag)', () => {
     expect(step('version').run).toMatch(/gh api "repos\/\$REPO\/releases\/tags\/mac-v\$VERSION"/)
   })
+  it('a dispatch for a prerelease builds the version tag only', () => {
+    const r = runStep('version', dispatch, { code: 0, out: 'false true' })
+    expect(r.status).toBe(0)
+    expect(r.out).toMatchObject({
+      publish: 'true',
+      version: '0.1.6',
+      prerelease: 'true',
+      tags: '0.1.6',
+      mode: 'build',
+    })
+  })
   it.each([
-    ['a prerelease', 'false true'],
     ['a draft', 'true false'],
     ['a draft prerelease', 'true true'],
-  ])('a dispatch for %s: says so, exits 0, publishes nothing', (_n, out) => {
+  ])('a dispatch for %s fails (it cannot be built), never a green skip', (_n, out) => {
     const r = runStep('version', dispatch, { code: 0, out })
-    expect(r.status).toBe(0)
-    expect(r.out.publish).toBe('false')
-    expect(r.text).toMatch(/not published/i)
+    expect(r.status).not.toBe(0)
+    expect(r.out.publish).not.toBe('true')
   })
   it('a dispatch for a tag with no release (a draft reads as none) or an unreadable answer fails', () => {
     for (const gh of [{ code: 1 }, { code: 0, out: '' }, { code: 0, out: 'maybe false' }]) {
@@ -261,7 +395,14 @@ describe('the version step', () => {
     }
   })
   it('a dispatch with a bad version fails', () => {
-    const env = { EVENT_NAME: 'workflow_dispatch', TAG: '', DRAFT: '', PRERELEASE: '', INPUT_VERSION: 'main' }
+    const env = {
+      EVENT_NAME: 'workflow_dispatch',
+      TAG: '',
+      DRAFT: '',
+      PRERELEASE: '',
+      ACTION: '',
+      INPUT_VERSION: 'main',
+    }
     const r = runStep('version', env, { code: 0 })
     expect(r.status).not.toBe(0)
     expect(r.out.publish).not.toBe('true')
@@ -301,18 +442,23 @@ describe('the newest-release step', () => {
   })
 })
 
+/** A registry image config as `imagetools inspect --format '{{json .Image}}'` prints it: an index maps platforms, a single image is flat. */
+const labels = (rev: string, ver: string) => ({
+  config: { Labels: { 'org.opencontainers.image.revision': rev, 'org.opencontainers.image.version': ver } },
+})
+const indexJson = (rev: string, ver: string) =>
+  JSON.stringify({ 'linux/amd64': labels(rev, ver), 'unknown/unknown': { config: { Labels: {} } } })
+const flatJson = (rev: string, ver: string) => JSON.stringify(labels(rev, ver))
+
 describe('the version-tag step: free, this release again, or another image', () => {
   const IMAGE = 'ghcr.io/example/talos-relay'
   const sha = 'a'.repeat(40)
   const digest = `sha256:${'d'.repeat(64)}`
   const built = `sha256:${'1'.repeat(64)} ${sha} 0.1.8`
+  const there = { MANIFEST_CODE: '0', MANIFEST_OUT: digest }
   const tagStep = (extra: Record<string, string>) =>
-    runStep(
-      'tag',
-      { IMAGE, VERSION: '0.1.8', BUILT_FACTS: built, REPO_DIGESTS: `${IMAGE}@${digest}`, ...extra },
-      { code: 0 },
-    )
-  const pushedHere = (r: { docker: string[] }) => r.docker.filter((c) => /^(push|tag) /.test(c))
+    runStep('tag', { IMAGE, VERSION: '0.1.8', BUILT_FACTS: built, ...extra }, { code: 0 })
+  const touched = (r: { docker: string[] }) => r.docker.filter((c) => /^(push|tag|pull|build) /.test(c))
 
   it('a free tag is pushed', () => {
     const r = tagStep({ MANIFEST_CODE: '1', MANIFEST_OUT: 'manifest unknown' })
@@ -325,51 +471,57 @@ describe('the version-tag step: free, this release again, or another image', () 
     expect(r.status).not.toBe(0)
     expect(r.out.push).toBeUndefined()
   })
-  it('the tag already holds the very image built here (the same id): nothing is pushed, its digest goes on to :stable', () => {
-    const r = tagStep({ HAVE_FACTS: `sha256:${'1'.repeat(64)} <no value> <no value>` })
-    expect(r.status).toBe(0)
-    expect(r.out).toEqual({ push: 'false', digest })
-    expect(pushedHere(r)).toEqual([])
-  })
-  it("the tag holds this release's image from an earlier run (same commit, same version): nothing is pushed, :stable may move", () => {
-    const r = tagStep({ HAVE_FACTS: `sha256:${'2'.repeat(64)} ${sha} 0.1.8` })
-    expect(r.status).toBe(0)
-    expect(r.out).toEqual({ push: 'false', digest })
-    expect(r.text).toMatch(/earlier run/)
-    expect(pushedHere(r)).toEqual([])
-    expect(r.docker).toContain(`pull --quiet ${IMAGE}:0.1.8`)
+  it("the tag holds this release's image from an earlier run (same commit, same version): nothing is pushed or pulled, :stable may move", () => {
+    for (const json of [indexJson(sha, '0.1.8'), flatJson(sha, '0.1.8')]) {
+      const r = tagStep({ ...there, IMAGE_JSON: json })
+      expect(r.status).toBe(0)
+      expect(r.out).toEqual({ push: 'false', digest })
+      expect(r.text).toMatch(/earlier run/)
+      expect(touched(r)).toEqual([])
+    }
   })
   it.each([
-    ['another commit', `sha256:${'2'.repeat(64)} ${'b'.repeat(40)} 0.1.8`],
-    ['another version', `sha256:${'2'.repeat(64)} ${sha} 0.1.9`],
-    ['no labels', `sha256:${'2'.repeat(64)} <no value> <no value>`],
-    ['nothing readable', ''],
-  ])('the tag holds another image (%s): refused, nothing pushed, no digest for :stable', (_n, have) => {
-    const r = tagStep({ HAVE_FACTS: have })
+    ['another commit', indexJson('b'.repeat(40), '0.1.8')],
+    ['another version', indexJson(sha, '0.1.9')],
+    ['no labels', JSON.stringify({ 'linux/amd64': { config: { Labels: null } } })],
+    ['no config', JSON.stringify({})],
+  ])('the tag holds another image (%s): refused, nothing pushed, no digest for :stable', (_n, json) => {
+    const r = tagStep({ ...there, IMAGE_JSON: json })
     expect(r.status).not.toBe(0)
     expect(r.text).toMatch(/never overwritten/)
     expect(r.out).toEqual({})
-    expect(pushedHere(r)).toEqual([])
+    expect(touched(r)).toEqual([])
   })
-  it('a built image with no commit label matches only by id, never by two empty labels', () => {
-    const r = tagStep({ BUILT_FACTS: `sha256:${'1'.repeat(64)}`, HAVE_FACTS: `sha256:${'2'.repeat(64)}` })
+  it('a moved tag says which commit the tag was built from, which one the release is, and that an RC fix needs a new version', () => {
+    const r = tagStep({ ...there, IMAGE_JSON: indexJson('b'.repeat(40), '0.1.8') })
+    expect(r.status).not.toBe(0)
+    expect(r.text).toContain(`${IMAGE}:0.1.8 was built from ${'b'.repeat(40)} but mac-v0.1.8 now points at ${sha}`)
+    expect(r.text).toMatch(/needs a new version number \(as 0\.1\.29 to 0\.1\.30\)/)
+  })
+  it('a built image with no commit label never matches', () => {
+    const r = tagStep({ ...there, BUILT_FACTS: `sha256:${'1'.repeat(64)}`, IMAGE_JSON: indexJson('', '0.1.8') })
     expect(r.status).not.toBe(0)
     expect(r.out).toEqual({})
   })
-  it('an existing tag that cannot be pulled, or has no digest, is refused', () => {
-    expect(tagStep({ PULL_CODE: '1', HAVE_FACTS: `x ${sha} 0.1.8` }).status).not.toBe(0)
-    const r = tagStep({ HAVE_FACTS: `x ${sha} 0.1.8`, REPO_DIGESTS: `ghcr.io/other/talos-relay@${digest}` })
+  it('an existing tag whose config cannot be read, or that has no digest, is refused', () => {
+    expect(tagStep({ ...there, JSON_CODE: '1', IMAGE_JSON: '' }).status).not.toBe(0)
+    const r = tagStep({ MANIFEST_CODE: '0', MANIFEST_OUT: 'not a digest', IMAGE_JSON: indexJson(sha, '0.1.8') })
     expect(r.status).not.toBe(0)
     expect(r.out.digest).toBeUndefined()
   })
   it('the push step runs only for a free tag; :stable and the summary take the existing digest when nothing was pushed', () => {
     expect(step('push').ifExpr).toContain("steps.tag.outputs.push == 'true'")
     const stable = steps.find((s) => /docker push "\$IMAGE:stable"/.test(s.run)) as Step
-    const either = /^ {10}DIGEST: \$\{\{ steps\.push\.outputs\.digest \|\| steps\.tag\.outputs\.digest \}\}$/m
-    expect(stable.text).toMatch(either)
-    expect(steps[steps.length - 1].text).toMatch(either)
+    const three =
+      /^ {10}DIGEST: \$\{\{ steps\.push\.outputs\.digest \|\| steps\.tag\.outputs\.digest \|\| steps\.promote\.outputs\.digest \}\}$/m
+    expect(stable.text).toMatch(three)
+    expect(steps[steps.length - 1].text).toMatch(three)
   })
-  /** The :stable step's own bash, against the stub docker. */
+})
+
+describe('the :stable step: a pushed image from the build, any existing one by a registry-side copy', () => {
+  const IMAGE = 'ghcr.io/example/talos-relay'
+  const digest = `sha256:${'d'.repeat(64)}`
   const runStable = (env: Record<string, string>) => {
     const stable = steps.find((s) => /docker push "\$IMAGE:stable"/.test(s.run)) as Step
     const d = mkdtempSync(join(tmpdir(), 'relay-image-'))
@@ -384,18 +536,83 @@ describe('the version-tag step: free, this release again, or another image', () 
     })
     return { status: r.status, docker: readFileSync(join(d, 'docker.log'), 'utf8').split('\n').filter(Boolean) }
   }
-  it(':stable is moved from the existing tag by its digest when nothing was pushed, and from the build when it was', () => {
-    const again = runStable({ DIGEST: digest, PUSHED: 'false' })
-    expect(again.status).toBe(0)
-    expect(again.docker).toEqual([`tag ${IMAGE}@${digest} ${IMAGE}:stable`, `push ${IMAGE}:stable`])
+  const inspect = `buildx imagetools inspect ${IMAGE}:stable --format {{.Manifest.Digest}}`
+  it('nothing pushed here (a promote, or a rerun): a registry-side copy by the exact digest; no pull, no push, no tag, no build', () => {
+    for (const PUSHED of ['false', '']) {
+      const r = runStable({ DIGEST: digest, PUSHED, STABLE_DIGEST: digest })
+      expect(r.status).toBe(0)
+      expect(r.docker).toEqual([`buildx imagetools create -t ${IMAGE}:stable ${IMAGE}@${digest}`, inspect])
+    }
+  })
+  it('a :stable that did not land on the digest exits 1', () => {
+    const r = runStable({ DIGEST: digest, PUSHED: '', STABLE_DIGEST: `sha256:${'e'.repeat(64)}` })
+    expect(r.status).toBe(1)
+  })
+  it('the version tag pushed here: :stable goes from the build image, and must land on the pushed digest', () => {
     const fresh = runStable({ DIGEST: digest, PUSHED: 'true' })
     expect(fresh.status).toBe(0)
     expect(fresh.docker[0]).toBe(`tag talos-relay:build ${IMAGE}:stable`)
+    expect(runStable({ DIGEST: digest, PUSHED: 'true', PUSH_DIGEST: `sha256:${'e'.repeat(64)}` }).status).not.toBe(0)
   })
   it(':stable never moves without a digest', () => {
-    const r = runStable({ DIGEST: '', PUSHED: 'false' })
+    const r = runStable({ DIGEST: '', PUSHED: '' })
     expect(r.status).not.toBe(0)
     expect(r.docker).toEqual([])
+  })
+})
+
+describe('promote: verify the existing image, never build, pull or push', () => {
+  const IMAGE = 'ghcr.io/example/talos-relay'
+  const want = 'c'.repeat(40)
+  const digest = `sha256:${'d'.repeat(64)}`
+  const ok = { MANIFEST_CODE: '0', MANIFEST_OUT: digest, IMAGE_JSON: indexJson(want, '0.1.30') }
+  const run = (extra: Record<string, string>) =>
+    runStep('promote', { IMAGE, VERSION: '0.1.30', WANT_REV: want, ...ok, ...extra }, { code: 0 }, true)
+  const touched = (r: { docker: string[] }) => r.docker.filter((c) => /^(push|tag|build|pull|manifest|create) /.test(c))
+
+  it('a matching revision label (an index, or a single image): its digest goes on; no build, pull, push or tag', () => {
+    for (const IMAGE_JSON of [indexJson(want, '0.1.30'), flatJson(want, '0.1.30')]) {
+      const r = run({ IMAGE_JSON })
+      expect(r.status).toBe(0)
+      expect(r.out).toEqual({ digest })
+      expect(touched(r)).toEqual([])
+      expect(r.docker.some((c) => /^buildx imagetools create/.test(c))).toBe(false)
+    }
+  })
+  it('the label is read from the digest it just resolved, not from the moving tag', () => {
+    const r = run({})
+    expect(r.docker).toContain(`buildx imagetools inspect ${IMAGE}@${digest} --format {{json .Image}}`)
+  })
+  it.each([
+    ['another commit', indexJson('b'.repeat(40), '0.1.30')],
+    ['another version', indexJson(want, '0.1.29')],
+    ['no revision label', indexJson('', '0.1.30')],
+  ])('a label that does not match (%s) fails loudly, says why in the summary, gives no digest', (_n, IMAGE_JSON) => {
+    const r = run({ IMAGE_JSON })
+    expect(r.status).toBe(1)
+    expect(r.text).toMatch(/the :0\.1\.30 image was built from .*, the release is c{40}; not promoting/)
+    expect(r.summary).toMatch(/not promoting/)
+    expect(r.out).toEqual({})
+    expect(touched(r)).toEqual([])
+  })
+  it('a missing :X.Y.Z fails with the summary line, and builds nothing', () => {
+    const r = run({ MANIFEST_CODE: '1', MANIFEST_OUT: 'manifest unknown' })
+    expect(r.status).toBe(1)
+    expect(r.summary).toBe('no :0.1.30 image to promote; the RC build is missing\n')
+    expect(touched(r)).toEqual([])
+  })
+  it('an answer that is neither there nor not there, an unreadable config, or no digest, fails', () => {
+    expect(run({ MANIFEST_CODE: '1', MANIFEST_OUT: 'unauthorized: authentication required' }).status).toBe(1)
+    expect(run({ JSON_CODE: '1' }).status).toBe(1)
+    expect(run({ MANIFEST_OUT: 'not a digest' }).status).toBe(1)
+  })
+  it('the promote steps run only in promote mode, and :stable waits for the newest-release check', () => {
+    expect(step('promote').ifExpr).toContain("mode == 'promote'")
+    const stable = steps.find((x) => /imagetools create/.test(x.run)) as Step
+    expect(stable.ifExpr).toContain("steps.newest.outputs.stable == 'true'")
+    expect(steps.indexOf(step('newest'))).toBeLessThan(steps.indexOf(stable))
+    expect(steps.indexOf(step('promote'))).toBeLessThan(steps.indexOf(stable))
+    expect(step('promote').run).not.toMatch(/docker (build|push|tag|pull)\b/)
   })
 })
 

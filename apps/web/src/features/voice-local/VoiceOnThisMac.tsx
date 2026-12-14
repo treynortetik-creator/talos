@@ -41,13 +41,19 @@ export function VoiceOnThisMac({ readOnly, pollMs = 2000 }: { readOnly: boolean;
   const [st, setSt] = useState<VoiceLocalStatus | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const preview = useRef<HTMLAudioElement | null>(null)
+  const stopPreview = useCallback(() => {
+    preview.current?.pause()
+    preview.current = null
+  }, [])
   const alive = useRef(true)
   useEffect(() => {
     alive.current = true
     return () => {
       alive.current = false
+      stopPreview()
     }
-  }, [])
+  }, [stopPreview])
 
   const run = useCallback(async (f: () => Promise<VoiceLocalStatus>) => {
     setError(null)
@@ -77,13 +83,42 @@ export function VoiceOnThisMac({ readOnly, pollMs = 2000 }: { readOnly: boolean;
   const installing = st?.phase === 'installing' || st?.phase === 'removing'
   useEffect(() => {
     if (!on || !vl || !installing) return
-    const t = setInterval(() => {
+    // Only while the tab is visible: one ask at a time, and one at once on return.
+    let inflight = false
+    let gen = 0
+    const poll = () => {
+      if (inflight) return
+      inflight = true
+      const mine = gen
       vl.status().then(
-        (s) => alive.current && setSt(s),
-        () => {},
+        (s) => {
+          inflight = false
+          if (alive.current && mine === gen) setSt(s)
+        },
+        () => {
+          inflight = false
+        },
       )
-    }, pollMs)
-    return () => clearInterval(t)
+    }
+    let t: ReturnType<typeof setInterval> | null = null
+    const stop = () => {
+      if (t !== null) clearInterval(t)
+      t = null
+      gen++ // a reply to an ask made before hiding is stale
+      inflight = false
+    }
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        poll()
+        if (t === null) t = setInterval(poll, pollMs)
+      } else stop()
+    }
+    if (document.visibilityState === 'visible') t = setInterval(poll, pollMs)
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      stop()
+      document.removeEventListener('visibilitychange', onVisible)
+    }
   }, [on, vl, installing, pollMs])
 
   if (feature === 'off' || !vl) {
@@ -100,6 +135,7 @@ export function VoiceOnThisMac({ readOnly, pollMs = 2000 }: { readOnly: boolean;
   const lowDisk = st !== null && st.freeMb < st.needMb
   const play = async () => {
     if (!st) return
+    stopPreview()
     const s = await run(() => vl.sample(st.voice))
     if (!alive.current) return
     const id = s?.media?.media_id
@@ -108,10 +144,20 @@ export function VoiceOnThisMac({ readOnly, pollMs = 2000 }: { readOnly: boolean;
       return
     }
     const a = new Audio(`${mediaUrl(id)}?c=2`)
-    a.addEventListener?.('error', () => {
+    preview.current = a
+    a.addEventListener('ended', () => {
+      if (preview.current === a) preview.current = null
+    })
+    a.addEventListener('error', () => {
+      if (preview.current !== a) return
       if ('fetchMedia' in client) (client as SocketClient).fetchMedia(id) // the relay's copy has gone: the Mac sends it again
     })
-    void a.play().catch(() => setError("The sample couldn't be played here."))
+    void a.play().catch(() => {
+      // Pausing a pending play can reject its promise after another sample has started.
+      if (preview.current !== a) return
+      preview.current = null
+      setError("The sample couldn't be played here.")
+    })
   }
 
   return (
@@ -195,7 +241,7 @@ export function VoiceOnThisMac({ readOnly, pollMs = 2000 }: { readOnly: boolean;
         </div>
       )}
 
-      {st?.hasCommand && (
+      {st && (st.hasCommand || st.engine === 'openai') && (
         <div className="flex flex-col gap-1">
           <label htmlFor="voice-local-engine" className="text-sm font-medium">
             Which voice reads aloud
@@ -207,11 +253,14 @@ export function VoiceOnThisMac({ readOnly, pollMs = 2000 }: { readOnly: boolean;
             onChange={(e) => void run(() => vl.set({ engine: e.target.value as 'auto' | 'local' | 'openai' }))}
             className="min-h-11 rounded-button border border-line bg-surface px-3 text-text disabled:opacity-50"
           >
-            {ENGINES.map(([v, label]) => (
-              <option key={v} value={v}>
-                {label}
-              </option>
-            ))}
+            {ENGINES.map(([v, label]) => {
+              const unavailable = v === 'openai' && !st.hasCommand
+              return (
+                <option key={v} value={v} disabled={unavailable}>
+                  {unavailable ? `${label} (unavailable)` : label}
+                </option>
+              )
+            })}
           </select>
           {ready && st.engine === 'auto' && <p className="m-0 text-xs text-text-2">{VOICE_LOCAL_TEXT.ownFirst}</p>}
         </div>
@@ -226,6 +275,11 @@ export function VoiceOnThisMac({ readOnly, pollMs = 2000 }: { readOnly: boolean;
         <p role="alert" className="m-0 text-sm text-danger">
           {error}
         </p>
+      )}
+      {error && !st && (
+        <Button onClick={() => void run(() => vl.status())} disabled={disabled} className="self-start">
+          Try again
+        </Button>
       )}
       <p className="m-0 text-xs text-text-2">{VOICE_LOCAL_TEXT.privacy}</p>
     </section>

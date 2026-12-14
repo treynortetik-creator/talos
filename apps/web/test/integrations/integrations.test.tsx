@@ -1,6 +1,6 @@
 import { listSetupSpecs } from '@talos-app/integrations/catalog'
 import { checkConfigPatch, SetupSpec, type SetupSpecT, verifyOwnerFrame } from '@talos-app/protocol'
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ConnectionDetail, IntegrationsScreen, IntegrationWizard } from '../../src/features/integrations/index.tsx'
@@ -386,11 +386,11 @@ describe('IntegrationWizard', () => {
     expect(screen.queryByText('Step 3 of 5')).toBeNull() // nothing was created: the gate stops the flow at screen 2
   })
 
-  it('renders every catalog entry through all 5 screens (fake mode)', async () => {
-    const real = listSetupSpecs()
-    expect(real.length).toBeGreaterThanOrEqual(18)
-    const outline: Record<string, string[]> = {}
-    for (const entry of real) {
+  // integrations.spec.ts covers the full catalog in the browser.
+  it('walks through setup for a work tile, a webhook, and a mail integration', async () => {
+    for (const id of ['slack', 'github', 'gmail']) {
+      const entry = listSetupSpecs().find((spec) => spec.id === id)
+      if (!entry) throw new Error(`Missing setup spec for ${id}`)
       const client = setup()
       client.store.setState((s) =>
         s.config
@@ -453,11 +453,9 @@ describe('IntegrationWizard', () => {
       })
       await userEvent.click(await screen.findByRole('button', { name: 'Looks right' }))
       screens.push((await screen.findByRole('heading', { level: 2 })).textContent ?? '')
-      outline[entry.id] = screens
+      expect(screens).toEqual(['What should reach you?', 'Connect', 'Test', 'Connected'])
       unmount()
     }
-    for (const steps of Object.values(outline)) expect(steps.slice(1)).toEqual(['Connect', 'Test', 'Connected'])
-    expect(outline).toMatchSnapshot()
   })
 })
 
@@ -528,12 +526,18 @@ describe('ConnectionDetail', () => {
   it('Rotate secret shows the new secret once, with the 24-hour note', async () => {
     const { client, created } = await connected()
     renderWith(<ConnectionDetail connectionId={created.id} />, client)
+    expect((await screen.findByRole('link', { name: 'Manage connection keys' })).getAttribute('href')).toBe(
+      '/settings/advanced?section=connection-keys',
+    )
+    cleanup()
+    const { ConnectionKeys } = await import('../../src/features/integrations/ConnectionPanel.tsx')
+    renderWith(<ConnectionKeys />, client)
     await userEvent.click(await screen.findByRole('button', { name: 'Rotate secret' }))
     expect((await screen.findByTestId('rotated-secret')).textContent).toMatch(/^whsec_/)
     expect(screen.getByText(/old one keeps working for 24 hours/)).toBeTruthy()
   })
 
-  it.each(['gmail', 'gmail_work', 'gcal', 'forward', 'linear', 'calendly'] as const)(
+  it.each(['gmail', 'forward', 'linear'] as const)(
     'Rotate secret is hidden for %s, with a one-line reason',
     async (integration) => {
       const client = setup()

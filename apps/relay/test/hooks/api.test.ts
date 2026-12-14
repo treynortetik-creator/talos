@@ -2,7 +2,7 @@ import { signStandard } from '@talos-app/integrations'
 import { Connection, ConnectionCreated, Delivery, SetupSpec } from '@talos-app/protocol'
 import { afterEach, describe, expect, it } from 'vitest'
 import { resetAuthImplementation } from '../../src/auth/contract.ts'
-import { insertConn } from '../../src/hooks/store.ts'
+import { getConn, insertConn } from '../../src/hooks/store.ts'
 import { framesOf, setup } from './harness.ts'
 
 afterEach(() => resetAuthImplementation())
@@ -309,6 +309,30 @@ describe('Apps Script claim', () => {
 })
 
 describe('credentials', () => {
+  it('clears a saved generic title mapping when the owner empties the field', async () => {
+    const s = setup()
+    const c = await s.create('generic')
+    const save = async (map_title: string) =>
+      (await s.api('POST', `/api/connections/${c.id}/credentials`, { fields: { map_title } })).json()
+    expect(await save('/issue/title')).toMatchObject({ ok: true })
+    expect(await save('')).toMatchObject({ ok: true })
+    await s.send('generic', c.id, c.secret, { title: 'Top level', issue: { title: 'Nested' } })
+    await s.drain()
+    expect(s.eventBodies().map((e) => e.title)).toEqual(['Top level'])
+  })
+
+  it('removes only explicitly cleared webhook mappings from the saved settings', async () => {
+    const s = setup()
+    const c = await s.create('zapier', {
+      fields: { map_title: '/issue/title', map_summary: '/issue/body', map_url: '/issue/url' },
+    })
+    const res = await s.api('POST', `/api/connections/${c.id}/credentials`, {
+      fields: { map_summary: '', map_url: '' },
+    })
+    expect(await res.json()).toMatchObject({ ok: true })
+    expect(getConn(s.rt, c.id)?.extra).toEqual({ map_title: '/issue/title' })
+  })
+
   it('stores secret fields encrypted and checks patterns', async () => {
     const s = setup({ fetch: (async () => new Response('[]', { status: 200 })) as typeof fetch })
     const c = await s.create('github')

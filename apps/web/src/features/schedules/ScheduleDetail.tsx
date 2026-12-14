@@ -92,8 +92,10 @@ export function ScheduleDetailScreen() {
   const row = useTalos((s) => s.schedules.snapshot?.schedules.find((x) => x.id === id))
   const snapLoaded = useTalos((s) => s.schedules.snapshot !== null)
   const status = useTalos((s) => s.schedules.status)
+  const stale = useTalos((s) => s.schedules.stale === true)
   if (!row) {
-    if (snapLoaded || status === 'error') return <Navigate to="/schedules" replace />
+    // a saved list that predates the job is not proof it is gone: wait for the Mac's list (an error still ends the wait)
+    if ((snapLoaded && !stale) || status === 'error') return <Navigate to="/schedules" replace />
     return (
       <p role="status" className="p-6 text-text-2">
         Loading…

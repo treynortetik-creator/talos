@@ -25,6 +25,8 @@ export function useThreadForm(thread: ThreadT | undefined, defaultName?: string,
   // what the draft started from: a Save sends only the fields changed from it, so a name, color or topic changed elsewhere
   // meanwhile (the phone, the agent) is not overwritten with this draft's old copy
   const seed = useRef({ name, icon, color, topic, notify })
+  // the newest notification pick: an older request settling later must not roll back or overwrite a newer selection
+  const notifyPick = useRef(0)
   const trimmed = name.trim()
   const nameOk = trimmed.length >= 1 && trimmed.length <= 40
   const full = !thread && threads.length >= MAX_THREADS
@@ -34,7 +36,7 @@ export function useThreadForm(thread: ThreadT | undefined, defaultName?: string,
     const was = thread ? seed.current : undefined
     const changed = (k: keyof typeof seed.current, v: string) => !was || was[k] !== v
     const out: ThreadT = { ...t }
-    if (!system && changed('name', name)) out.name = trimmed
+    if (!system && changed('name', trimmed)) out.name = trimmed
     if (!was || was.notify !== notify) out.notify = notify
     if (rich) {
       if (changed('icon', icon)) {
@@ -93,9 +95,11 @@ export function useThreadForm(thread: ThreadT | undefined, defaultName?: string,
   const pickNotify = async (n: Notify) => {
     if (!thread) return setNotify(n) // a thread being created sends it with Create
     const before = notify
+    const pick = ++notifyPick.current
     setNotify(n)
     setNotifyErr(null)
     const ok = await apply((latest) => latest.map((t) => (t.id === thread.id ? { ...t, notify: n } : t)))
+    if (pick !== notifyPick.current) return // a newer pick owns the pill and the error now
     if (ok) seed.current.notify = n // saved: no longer a change for Save to send
     if (!ok) {
       setNotify(before)

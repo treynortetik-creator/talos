@@ -2,7 +2,7 @@
 // body). GitHub sends no timestamp, so there is no replay window; replays are stopped by the `X-GitHub-Delivery` dedup
 // key (kept 90 days by the relay). `./index.ts` (WP3) calls `webhookVerify` and `normalizeWebhook`; keep the signatures.
 import type { NormalizedEventT } from '@talos-app/protocol'
-import { clean, isRecord, makeEvent, parseJson, toIso } from '../generic/common.ts'
+import { clean, getPointer, isRecord, makeEvent, parseJson, toIso } from '../generic/common.ts'
 import { hmacSha256, safeEqual } from '../standard-webhooks.ts'
 import type { NormalizeConnection, RawDelivery, VerifyConnection, VerifyRequest, VerifyResult } from '../types.ts'
 
@@ -151,6 +151,11 @@ export function normalizeWebhook(raw: RawDelivery, conn: NormalizeConnection): N
           issue.updated_at,
         ),
       ]
+    if (action === 'edited') {
+      const previousBody = getPointer(p, '/changes/body/from')
+      if (previousBody !== null && typeof previousBody !== 'string') return []
+      if (mentions(previousBody, me)) return []
+    }
     if ((action === 'opened' || action === 'edited') && mentions(issue.body, me))
       return [
         mk(

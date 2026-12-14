@@ -428,11 +428,13 @@ struct WorkerUnknownAdopt {
     try r.fault("has-session", "hold")
     r.mgr.startTicking()
     try r.wake("trip")
-    usleep(1_500_000)
+    // Wait for the drop itself, never a fixed time for it: on a loaded machine the tick that first holds the start can run late, and a
+    // fault cleared before the hold has aged past `capHold` lets the start through (the flake this replaces). `r.wait` scales by `waitScale`.
+    // The thread is failed, not a quiet park: that is where the owner sees a start that did not happen.
+    #expect(r.wait(10) { r.state("trip") == "failed" }, "\(String(describing: r.state("trip")))")
     r.clearFault("has-session")
-    usleep(800_000)
+    usleep(UInt32(800_000 * waitScale))
     #expect(r.starts.isEmpty, "\(r.starts)")
-    // and it is not a quiet park: the thread is failed, which is where the owner sees a start that did not happen
     #expect(r.state("trip") == "failed", "\(String(describing: r.state("trip")))")
   }
 

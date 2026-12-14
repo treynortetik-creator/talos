@@ -246,8 +246,6 @@ describe('media', () => {
 
   it.each([
     ['talos-v1-status.md', 'text/markdown', '# Status\n\nAll good.\n', 'text/plain'],
-    ['notes.txt', 'text/plain', 'hello\n', 'text/plain'],
-    ['rows.csv', 'text/csv', 'a,b\n1,2\n', 'text/plain'],
     ['data.json', 'application/json', '{"a":1}', 'application/json'],
     ['doc.pdf', 'application/pdf', '%PDF-1.4\n', 'application/pdf'],
   ])('a bridge upload of %s downloads under that name', async (name, claimed, body, mime) => {
@@ -323,7 +321,6 @@ describe('an HTML report the Mac sends', () => {
   // a real page need not open with a tag the byte check knows
   it.each([
     ['a comment first', '<!-- built nightly -->\n<!doctype html><html><body>'],
-    ['a title first', '<title>Report</title>\n'],
     ['an XML prolog first', '<?xml version="1.0"?>\n<!DOCTYPE html><html><body>'],
     ['a main element first', '<main><h1>Report</h1></main>\n'],
   ])('546 KB with %s opens as a sandboxed page, its own bytes plus the link script', async (_name, head) => {

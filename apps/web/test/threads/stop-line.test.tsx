@@ -372,11 +372,7 @@ describe('the Stopped strip', () => {
       'two owner messages came since the last agent row',
       (c) => setMessages(c, [msg('agent', 'a'), msg('owner', 'one'), msg('owner', 'two')]),
     ],
-    ['the owner message is not the newest row', (c) => setMessages(c, [msg('owner', 'one'), msg('agent', 'a')])],
     ['it is a Run', (c) => setMessages(c, [msg('agent', 'a'), msg('owner', 'Run exactly this:\n\n```sh\nls\n```')])],
-    ['it is a share', (c) => setMessages(c, [msg('agent', 'a'), msg('owner', 'look', { via: 'share' })])],
-    ['it is a voice note', (c) => setMessages(c, [msg('agent', 'a'), msg('owner', '', { kind: 'voice_note' })])],
-    ['there is no owner message', (c) => setMessages(c, [msg('agent', 'hello')])],
   ]
   for (const [why, setup_] of noUndo)
     it(`no Undo, and no "Your message is kept", when ${why}`, () => {

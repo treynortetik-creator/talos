@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // `bun test`, one process per test file, a few at a time:
 //   bun run apps/bridge/scripts/test-parallel.ts [--jobs N] [--file-timeout SECONDS] [--only PREFIX | --skip PREFIX]
-//     [--shard K/N [--pile-tools T1|T2|... [--needs]]] [--files LIST] [dir]
+//     [--shard K/N [--pile-tools T1|T2|... [--macos-only LIST] [--needs]]] [--files LIST] [dir]
 // Bun 1.3 runs every file in one process, one after another. The bridge suite spends nearly all of its time waiting on
 // real child processes and timers, so files side by side finish in a fraction of the time (docs/CI-LOCAL.md has the numbers).
 //
@@ -25,13 +25,18 @@
 // --shard K/N runs pile K of N: after --only and --skip, the files are sorted biggest first (name breaks a tie) and dealt
 // greedily, each to the lightest pile so far, so on the same commit every machine deals the same piles, and the N piles are
 // every file once (docs/CI-MACHINES.md: check's rest files, half on one machine and half on another). An empty pile is green.
+// The weight of a file is its measured seconds from scripts/file-seconds.tsv ("<path from the bridge root>\t<seconds>", the sum of
+// each file's test times in a check log; refresh it from one) when `dir` is the bridge package itself; a file the table lacks
+// weighs its size times the table's seconds per byte, so a new file is still dealt. Without the table, or for another `dir`, the weight is the size.
 //
 // Tools a file needs: a `// ci-requires: tmux` line in its first 20 lines (a comma list; only the tools in KNOWN_TOOLS, so a
 // typo is an error, not a file that quietly needs nothing). --pile-tools gives each pile the tools of the machine that runs it
 // ("tmux|": pile 1 has tmux, pile 2 nothing; docs/CI-MACHINES.md, "Tools a test file needs"). A file that needs a tool is dealt
 // only among the piles that have it, the rest as before, so the same input deals the same piles on every machine. A needing
 // file that no pile can take is dealt as any other: the machine that gets it refuses its pile (--needs says what a pile
-// needs, runs nothing) and Lemnos runs that pile instead. Without --pile-tools the piles are exactly what they were.
+// needs, runs nothing) and Lemnos runs that pile instead. The tool `macos` is no line in a file: --macos-only LIST names (one
+// path per line, from the folder under test) the files that mean something only on macOS (scripts/ci-local/macos-only.sh), and
+// each of those needs `macos`, so a pile without it (a Linux machine's) never gets one. Without --pile-tools the piles are exactly what they were.
 //
 // There is no retry: a file that fails fails (the owner's rule; scripts/ci-no-retries.test.ts). The old --retry-failed is read as the folder to test and refused.
 //
@@ -65,7 +70,7 @@ function removeTmp(dir: string): void {
 }
 
 // Bun's own default: *.test.*, *_test.*, *.spec.*, *_spec.* with these extensions, anywhere but node_modules. A test in
-// scripts/test-parallel.test.ts compares this list with what `bun test` itself picks up.
+// Keep this list in step with what `bun test` itself picks up (no test compares them now).
 const TEST_FILE = /(\.test|_test|\.spec|_spec)\.(js|jsx|ts|tsx|mjs|cjs|mts|cts)$/
 // scaled by TALOS_TEST_TIME_FACTOR (scripts/gate.sh: 3 on a machine with 4 cores or fewer), as the file's wall-clock limit is
 const TIME_FACTOR = (() => {
@@ -100,7 +105,7 @@ export function findTestFiles(root: string): string[] {
 }
 
 /** The tools a `// ci-requires:` line may name. */
-export const KNOWN_TOOLS = ['tmux']
+export const KNOWN_TOOLS = ['tmux', 'macos']
 
 /** The tools a test file needs, from a `// ci-requires: a, b` line in its first 20 lines; an unknown or empty list throws. */
 export function requires(text: string): string[] {
@@ -121,17 +126,44 @@ export function requires(text: string): string[] {
   return []
 }
 
-/** Pile k (1-based) of n: the files sorted by size, biggest first, then by name, each dealt to the lightest pile so far (the
- * first such pile on a tie). Every machine deals the same piles from the same files, and the piles are disjoint and complete.
+/** Each file's weight for dealing: its measured seconds from the table (`<path>\t<seconds>` lines), or, for a file the table lacks,
+ * its size times the seconds per byte of the files it does have. With no file in the table, the weight is the size. */
+export function weigh(
+  files: { name: string; size: number; needs?: string[] }[],
+  tableText: string,
+): { name: string; size: number; needs?: string[]; weight: number }[] {
+  const table = new Map<string, number>()
+  for (const line of tableText.split('\n')) {
+    const [name, secs] = line.split('\t')
+    const n = Number(secs)
+    if (name && secs !== undefined && Number.isFinite(n) && n >= 0) table.set(name, n)
+  }
+  let seconds = 0
+  let bytes = 0
+  for (const f of files) {
+    const s = table.get(f.name)
+    if (s !== undefined) {
+      seconds += s
+      bytes += f.size
+    }
+  }
+  const perByte = bytes > 0 ? seconds / bytes : 0
+  return files.map((f) => ({ ...f, weight: bytes > 0 ? (table.get(f.name) ?? f.size * perByte) : f.size }))
+}
+
+/** Pile k (1-based) of n: the files sorted by weight (measured seconds from `weigh`, else size), biggest first, then by name,
+ * each dealt to the lightest pile so far (the first such pile on a tie). Every machine deals the same piles from the same files,
+ * and the piles are disjoint and complete.
  * With pileTools (one tool list per pile), a file that needs tools is dealt only among the piles that have them all; one that
  * no pile can take is dealt among all of them, as a file that needs nothing. */
 export function shard(
-  files: { name: string; size: number; needs?: string[] }[],
+  files: { name: string; size: number; weight?: number; needs?: string[] }[],
   k: number,
   n: number,
   pileTools?: string[][],
 ): string[] {
-  const sorted = [...files].sort((a, b) => b.size - a.size || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+  const w = (f: { size: number; weight?: number }) => f.weight ?? f.size
+  const sorted = [...files].sort((a, b) => w(b) - w(a) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
   const piles = Array.from({ length: n }, (_, i) => ({ weight: 0, names: [] as string[], tools: pileTools?.[i] ?? [] }))
   for (const f of sorted) {
     const needs = pileTools ? (f.needs ?? []) : []
@@ -139,7 +171,7 @@ export function shard(
     const from = able.length > 0 ? able : piles
     let light = from[0] as (typeof piles)[number]
     for (const p of from) if (p.weight < light.weight) light = p
-    light.weight += f.size
+    light.weight += w(f)
     light.names.push(f.name)
   }
   return piles[k - 1]?.names ?? []
@@ -324,7 +356,8 @@ async function main(argv: string[]): Promise<number> {
   const skip = flag(only.rest, '--skip')
   const sh = flag(skip.rest, '--shard')
   const pt = flag(sh.rest, '--pile-tools')
-  const list = flag(pt.rest, '--files')
+  const mo = flag(pt.rest, '--macos-only')
+  const list = flag(mo.rest, '--files')
   const fileTimeout = flag(list.rest, '--file-timeout')
   const needsOnly = fileTimeout.rest.includes('--needs')
   const rest = fileTimeout.rest.filter((a) => a !== '--needs')
@@ -395,20 +428,46 @@ async function main(argv: string[]): Promise<number> {
       return 64
     }
   }
+  // --macos-only: the files that mean something only on macOS, one per line from `root`; each needs the tool `macos`
+  const macosOnly = new Set<string>()
+  if (mo.value !== undefined) {
+    if (!existsSync(mo.value)) {
+      console.error(`test-parallel: --macos-only: no such file: ${mo.value}`)
+      return 64
+    }
+    for (const l of readFileSync(mo.value, 'utf8').split('\n')) if (l !== '') macosOnly.add(l)
+  }
   const needs = new Map<string, string[]>()
   for (const f of found) {
     try {
-      needs.set(f, requires(readFileSync(join(root, f), 'utf8')))
+      const own = requires(readFileSync(join(root, f), 'utf8'))
+      needs.set(f, macosOnly.has(f) && !own.includes('macos') ? [...own, 'macos'] : own)
     } catch (e) {
       console.error(`test-parallel: ${f}: ${(e as Error).message}`)
       return 64
     }
   }
+  // the measured seconds of the bridge's own files (see the header); another folder (a test's fixtures) is dealt by size
+  const secondsTable = join(dirname(import.meta.path), 'file-seconds.tsv')
+  const weights = new Map<string, number>()
+  {
+    const sized = found.map((name) => ({ name, size: statSync(join(root, name)).size }))
+    const useTable = root === resolve(dirname(import.meta.path), '..') && existsSync(secondsTable)
+    for (const f of useTable
+      ? weigh(sized, readFileSync(secondsTable, 'utf8'))
+      : sized.map((x) => ({ ...x, weight: x.size })))
+      weights.set(f.name, f.weight)
+  }
   const files =
     shardN === 1
       ? found
       : shard(
-          found.map((name) => ({ name, size: statSync(join(root, name)).size, needs: needs.get(name) })),
+          found.map((name) => ({
+            name,
+            size: statSync(join(root, name)).size,
+            weight: weights.get(name),
+            needs: needs.get(name),
+          })),
           shardK,
           shardN,
           pileTools,
@@ -426,9 +485,9 @@ async function main(argv: string[]): Promise<number> {
   }
   const start = performance.now()
   const tmp = mkdtempSync(join(tmpdir(), 'bun-tests-'))
-  // Biggest file first: a big file is a long one, and a long file started last is the whole run's tail (docs/CI-LOCAL.md).
-  const size = (f: string) => statSync(join(root, f)).size
-  const queue = [...files].sort((a, b) => size(b) - size(a) || (a < b ? -1 : 1))
+  // Longest file first (measured seconds, else size): a long file started last is the whole run's tail (docs/CI-LOCAL.md).
+  const weight = (f: string) => weights.get(f) ?? 0
+  const queue = [...files].sort((a, b) => weight(b) - weight(a) || (a < b ? -1 : 1))
   const results: Result[] = []
   const pool = async (list: string[], each: (file: string) => Promise<void>) => {
     const q = [...list]

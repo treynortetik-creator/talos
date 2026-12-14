@@ -9,7 +9,6 @@ const long = { timeout: 10_000 }
 const settle = (ms = 100) => act(() => new Promise<void>((r) => setTimeout(r, ms)))
 
 beforeEach(() => {
-  vi.resetModules()
   window.matchMedia = ((query: string) => ({
     matches: false,
     media: query,

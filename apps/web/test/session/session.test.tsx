@@ -1,6 +1,6 @@
 // CC-C3: the session store, sheet panel, header chip and composer `/` picker, against the scripted fake session.
 import { SessionControlFrame, type SessionStateT } from '@talos-app/protocol'
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -73,6 +73,17 @@ function mount(opts: FakeClientOptions = {}, ui?: (client: ReturnType<typeof set
 const sentControls = (c: ReturnType<typeof setup>) => c.sent.filter((f) => f.type === 'session.control')
 
 describe('modOnline (injectable clock)', () => {
+  it('keeps controls live for a fresh heartbeat on the corrected clock', async () => {
+    const client = mount()
+    await screen.findByTestId('session-controls')
+    const offset = -120_000
+    await act(async () => {
+      client.store.setState({ clockOffset: offset })
+      client.session.patch({ at: new Date(Date.now() + offset).toISOString() })
+    })
+    expect(screen.queryByTestId('session-controls')).toBeTruthy()
+  })
+
   const base = (over: Partial<SessionStateT> = {}): SessionStateT =>
     ({
       session_id: 's',
@@ -102,6 +113,22 @@ describe('modOnline (injectable clock)', () => {
     await wait(40)
     expect(ctl.store.getState().modOnline).toBe(false)
     off()
+  })
+  it('expires a heartbeat on the next tick when a slow device learns the relay time', () => {
+    vi.useFakeTimers()
+    const client = setup()
+    const ctl = createSessionController(client, { now: () => t0, tickMs: 1000 })
+    const off = ctl.start()
+    try {
+      client.emit('session.state', { state: base() })
+      expect(ctl.store.getState().modOnline).toBe(true)
+      client.store.setState({ clockOffset: 120_000 })
+      vi.advanceTimersByTime(1000)
+      expect(ctl.store.getState().modOnline).toBe(false)
+    } finally {
+      off()
+      vi.useRealTimers()
+    }
   })
   it('maps results to calm or plain outcomes', () => {
     expect(
@@ -369,7 +396,6 @@ describe('failures show the result text', () => {
   it.each([
     ['model_switch_denied', 'Your PreModelSwitch hook refused: no Opus before noon.'],
     ['control_stale', 'That tap is more than 2 minutes old. Try again.'],
-    ['turn_mismatch', 'That turn already ended. Nothing was stopped.'],
     ['capability_missing', 'This Claude Code cannot do that.'],
   ] as const)('%s', async (code, text) => {
     const client = mount()
@@ -395,6 +421,32 @@ describe('failures show the result text', () => {
     const o = await ctl.compact('general')
     expect(o).toMatchObject({ kind: 'error', text: 'The Mac did not answer' })
     expect(Object.keys(ctl.store.getState().pending)).toHaveLength(0)
+  })
+  it('keeps a newer model refusal when a timed-out compact answers', async () => {
+    const client = setup()
+    const ctl = createSessionController(client, { timeoutMs: 1000 })
+    const off = ctl.start()
+    try {
+      await Promise.resolve()
+      client.session.mute(true)
+      vi.useFakeTimers()
+      const first = ctl.compact('general')
+      await vi.advanceTimersByTimeAsync(1001)
+      expect((await first).kind).toBe('error')
+      const frame = sentControls(client)[0]!
+      const newer = await ctl.command('general', 'model', 'unlisted')
+      expect(newer.code).toBe('model_not_allowed')
+      client.emit('session.control.result', {
+        control_id: frame.control_id as string,
+        ok: true,
+        text: 'Compacted.',
+        at: new Date().toISOString(),
+      })
+      expect(ctl.store.getState().last?.text).toBe(newer.text)
+    } finally {
+      off()
+      vi.useRealTimers()
+    }
   })
   it('refuses on the phone, before sending, what the policy would refuse', async () => {
     const client = setup()
@@ -644,4 +696,58 @@ describe('how old the weekly reading is', () => {
     await waitFor(() => expect(screen.getByTestId('meter-week')).toHaveTextContent('as of 20 min ago'))
     expect(screen.getByTestId('meter-week').getAttribute('data-stale')).toBe('true')
   })
+
+  it('reopens suggestions for a freshly typed slash after Escape', async () => {
+    mount({}, () => <Composer threadId="general" />)
+    const box = screen.getByLabelText('Message')
+    await userEvent.type(box, '/')
+    await screen.findByRole('listbox')
+    await userEvent.keyboard('{Escape}{Backspace}')
+    expect(box).toHaveValue('')
+    await userEvent.type(box, '/')
+    expect(screen.queryByRole('listbox')).not.toBeNull()
+  })
+
+  it('shows the final compact result after a transport acknowledgement timeout', async () => {
+    const { RequestTimeoutError } = await import('../../src/lib/client.ts')
+    const send = vi.fn().mockRejectedValue(new RequestTimeoutError('internal', 'Talos did not answer. Try again.'))
+    const client = mount({}, (c) => {
+      c.sendOwnerFrame = send
+      return <SessionPanel threadId="general" />
+    })
+    await userEvent.click(await screen.findByRole('button', { name: 'Compact' }))
+    const line = screen.getByTestId('session-outcome')
+    expect(line.querySelector('[data-kind="error"]')).toBeTruthy()
+    await act(async () =>
+      client.emit('session.control.result', {
+        control_id: send.mock.calls[0]![0].control_id,
+        ok: true,
+        text: 'Compacted.',
+        at: new Date().toISOString(),
+      }),
+    )
+    expect(line.textContent).toBe('Compacted.')
+  })
+})
+
+it('submits a highlighted compact once while Enter is held', async () => {
+  const { fireEvent } = await import('@testing-library/react')
+  const client = mount({}, () => <Composer threadId="general" />)
+  client.session.mute(true)
+  const send = vi.spyOn(client, 'sendOwnerFrame')
+  const box = screen.getByLabelText('Message')
+  await userEvent.type(box, '/compa')
+  await screen.findByText('/compact')
+  fireEvent.keyDown(box, { key: 'Enter' })
+  fireEvent.keyDown(box, { key: 'Enter', repeat: true })
+  await Promise.all(send.mock.results.map((r) => r.value))
+  const frames = sentControls(client)
+  for (const f of frames)
+    client.emit('session.control.result', {
+      control_id: f.control_id as string,
+      ok: true,
+      text: 'Compacted.',
+      at: new Date().toISOString(),
+    })
+  expect(frames.map((f) => f.action)).toEqual(['compact'])
 })

@@ -1,7 +1,7 @@
 // The sign-in alert is the owner's only warning on the compat path. It must reach the phone however the screens look: a
 // visible tab, a socket someone else keeps open, or the chat master switch being off. The REAL CorePush and the REAL hub.
 import type { AgentConfigT } from '@talos-app/protocol'
-import { fakeClock, sleep, waitFor } from '@talos-app/testkit'
+import { fakeClock, sleep, t, waitFor } from '@talos-app/testkit'
 import { afterEach, describe, expect, it } from 'vitest'
 import { setAuthImplementation } from '../../src/auth/contract.ts'
 import { DEFAULT_AGENT_CONFIG } from '../../src/core/default-config.ts'
@@ -82,7 +82,7 @@ describe('a socket the session never earned cannot report a visible screen', () 
     )
     const limited = await kit(r).connectedApp({ visible: true })
     await waitFor(() => r.runtime.hub.appCount() === 1, 3000, 'socket authed')
-    await sleep(100) // the visibility report has been processed by now
+    await sleep(t(100)) // the visibility report has been processed by now
     expect(r.runtime.hub.anyVisible()).toBe(false)
     await limited.close()
   })

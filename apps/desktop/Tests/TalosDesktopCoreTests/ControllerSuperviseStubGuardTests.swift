@@ -65,6 +65,15 @@ struct ControllerSuperviseStubGuardTests {
     #expect(builders >= 8, "the scan found \(builders) suites: it is not reading the sources")
   }
 
+  /// #1487: an owner's press runs the start under a pty through `ownerRun`; a scratch suite must never reach the real one.
+  @Test func theScratchWorldStubsTheOwnerPtyRunnerToo() throws {
+    let text = try String(contentsOf: Self.support, encoding: .utf8)
+    let scope = try #require(text.range(of: "struct ScratchWorld")).lowerBound
+    let body = String(text[scope...].prefix(3200))
+    #expect(body.contains("SuperviseAgentHost.shared.ownerRun = { _, _, _ in"), "ScratchWorld must stub the owner's pty runner")
+    #expect(body.components(separatedBy: "SuperviseAgentHost.shared.ownerRun").count >= 4, "ownerRun is put back after the suite")
+  }
+
   @Test func theScratchWorldAlsoStopsTheHelperPollWhenTheSuiteEnds() throws {
     let text = try String(contentsOf: Self.support, encoding: .utf8)
     let scope = try #require(text.range(of: "struct ScratchWorld")).lowerBound

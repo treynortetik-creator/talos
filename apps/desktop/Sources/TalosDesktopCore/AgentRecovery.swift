@@ -37,6 +37,8 @@ public enum AgentRecovery {
     /// The automatic restore ran. `restarted` is false when the owner pressed Stop while it ran, or the app no longer holds the session (it quit or detached).
     case restored(Reason, RestoreResult, restarted: Bool)
     case restoreFailed
+    /// The restore never ran: there is no `talos-app` to run it with. Nothing was changed and nothing was restarted.
+    case restoreSkipped
     case ignoredOwnerStopped
     case ignoredTooSoon
   }

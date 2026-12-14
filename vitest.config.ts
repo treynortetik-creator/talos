@@ -18,6 +18,10 @@ const LEAK_GUARD = fileURLToPath(new URL('./vitest.leak-guard.ts', import.meta.u
 
 const OFF_PUSH_LANE = process.env.TALOS_LINUX_LANE === '1' ? [] : ['**/windows-distro.test.ts']
 
+// Globs (comma-separated) of test files the scripts project leaves out, set by scripts/ci-local/jobs-check.sh (step_vitest). A command-line
+// --exclude does nothing here: Vitest applies it to the root config, not to `test.projects`.
+const CI_SKIP = (process.env.TALOS_VITEST_SKIP ?? '').split(',').filter(Boolean)
+
 // Spec 2 names `vitest.workspace.ts`; Vitest 3.2+ replaced workspace files with `test.projects`
 // (see "Spec calls made" in the WP0 PR). The bridge is excluded: it runs under `bun test`.
 // Every project gets the same 30 s test budget: the testkit's positive waits scale 3x (TALOS_TEST_WAIT_SCALE), so the runner's 5 s
@@ -99,7 +103,7 @@ export default defineConfig({
           testTimeout: TEST_MS,
           hookTimeout: HOOK_MS,
           include: ['**/*.test.ts'],
-          exclude: [...configDefaults.exclude, ...OFF_PUSH_LANE],
+          exclude: [...configDefaults.exclude, ...OFF_PUSH_LANE, ...CI_SKIP],
           // the shared heavy lock's variables never reach a test (scripts/test-env-clean.ts)
           setupFiles: ['./test-env-clean.ts', LEAK_GUARD],
         },

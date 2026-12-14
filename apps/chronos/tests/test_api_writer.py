@@ -91,6 +91,37 @@ class Apply(unittest.TestCase):
     def tearDown(self):
         self.e.cleanup()
 
+    def test_rejected_delete_preserves_the_registered_prompt(self):
+        self.e.set_jobs([job("alpha"), job("other", notify="typo")])
+        original = job_files(self.e, "alpha")[1]
+        change = {"op": "delete", "id": "alpha", "base_etag": sched(self.e, "alpha")["etag"]}
+        v = validated(self.e, change)
+        _, result = api(self.e, ["apply"], {"change": v["normalized"], "expected_etag": None}, expect=1)
+        self.assertEqual(err(result)["code"], "schedule_invalid")
+        record, prompt, _ = job_files(self.e, "alpha")
+        self.assertEqual(record["id"], "alpha")
+        self.assertEqual(prompt, original)
+
+    def test_accepted_session_one_shot_has_a_runner_at_fire_time(self):
+        self.assertEqual(self.e.cfg["session_runner"], "hook")
+        at = "2026-10-06T10:00"
+        change = create_change("reminder", runner="session", when={"type": "once", "at": at})
+        proposal = subprocess.run([sys.executable, CLI, "api", "validate"],
+                                  env=self.e.env(CHRONOS_NOW="2026-10-05T09:00"),
+                                  input=json.dumps(change), capture_output=True, text=True)
+        if proposal.returncode:
+            self.assertEqual(json.loads(proposal.stdout)["error"]["code"], "schedule_invalid")
+            return
+        self.assertTrue(apply_ok(self.e, change)["ok"])
+        hook = self.e.run([sys.executable, HOOK], CHRONOS_NOW=at)
+        self.assertEqual(hook.returncode, 0, hook.stderr)
+        armed = "reminder" in json.loads(hook.stdout)["hookSpecificOutput"]["additionalContext"]
+        offered, _ = api(self.e, ["due", "--for", "session"], now=at)
+        tick, background = self.e.due(at)
+        self.assertEqual(tick.returncode, 0, tick.stderr)
+        self.assertTrue(armed or any(x["id"] == "reminder" for x in offered["due"])
+                        or "reminder|2026-10-06" in background, (offered["due"], background))
+
     def test_history_lists_both_prompt_revisions_saved_in_one_second(self):
         from unittest.mock import patch
         import chronos_write as writer

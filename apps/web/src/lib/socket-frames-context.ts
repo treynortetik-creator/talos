@@ -31,7 +31,7 @@ export type FrameContext = {
   findMessage: (id: string) => MessageT | undefined
   clearFailed: (clientMsgId: string) => void
   markFailed: (clientMsgId: string, kind: 'retry' | 'final') => void
-  addSystemRow: (text: string, id: string, threadId?: string) => void
+  addSystemRow: (text: string, id: string, threadId?: string, at?: string) => void
   emit: (type: string, frame: Record<string, unknown>, meta?: { catchup?: boolean }) => void
   settleConfig: (id: string, err?: TalosClientError) => boolean
   configWaiters: Map<

@@ -147,6 +147,8 @@ function ZoomStage({ att, onClose }: { att: AttachmentRefT; onClose: () => void 
     let start: { t: Transform; mid: { x: number; y: number }; dist: number } | null = null
     let moved = false
     let lastTap = 0
+    let lastTapPos = { x: 0, y: 0 }
+    let lastType = ''
     const snapshot = () => {
       const p = [...pts.values()]
       const a = p[0]
@@ -164,6 +166,7 @@ function ZoomStage({ att, onClose }: { att: AttachmentRefT; onClose: () => void 
       try {
         stage.setPointerCapture(e.pointerId)
       } catch {}
+      lastType = e.pointerType
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY })
       if (pts.size === 1) moved = false
       start = snapshot()
@@ -191,14 +194,19 @@ function ZoomStage({ att, onClose }: { att: AttachmentRefT; onClose: () => void 
       // Double-tap on touch toggles fit / 2x (mouse uses dblclick).
       if (e.pointerType === 'touch' && !moved && pts.size === 0 && onImage(e)) {
         const now = e.timeStamp
-        if (now - lastTap < 300) {
+        const near = Math.hypot(e.clientX - lastTapPos.x, e.clientY - lastTapPos.y) <= 30
+        if (now - lastTap < 300 && near) {
           lastTap = 0
           zoomTo(tf.current.s > 1.01 ? 1 : DOUBLE_ZOOM, e.clientX, e.clientY, true)
-        } else lastTap = now
+        } else {
+          lastTap = now
+          lastTapPos = { x: e.clientX, y: e.clientY }
+        }
       }
     }
     const onDblClick = (e: MouseEvent) => {
-      if (!onImage(e)) return
+      // Touch double taps are handled on pointerup; Chromium's synthetic dblclick would toggle straight back.
+      if (lastType === 'touch' || !onImage(e)) return
       zoomTo(tf.current.s > 1.01 ? 1 : DOUBLE_ZOOM, e.clientX, e.clientY, true)
     }
     // Backdrop click closes (via the Radix close button); a drag that ends on the backdrop must not.

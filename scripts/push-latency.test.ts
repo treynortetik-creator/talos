@@ -4,7 +4,16 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
-import { latencies, main, type Push, parseWaits, readPushes, table } from './push-latency.ts'
+import {
+  latencies,
+  main,
+  type Push,
+  parseWaits,
+  readPushes,
+  reviewLandings,
+  reviewTimes,
+  table,
+} from './push-latency.ts'
 
 const dirs: string[] = []
 afterAll(() => {
@@ -174,5 +183,72 @@ describe('main', () => {
     expect(main(['--logs', dir])).toBe(1)
     expect(main(['--last', '0'])).toBe(2)
     expect(main(['--nope'])).toBe(2)
+  })
+})
+
+describe('review gate time', () => {
+  const review = { createdAt: iso(T0), headRefOid: A, statusCheckRollup: [], comments: [] }
+  const comment = (s: number, body: string) => ({ createdAt: iso(T0 + s), body })
+  const check = (start: number, end: number, conclusion = 'SUCCESS') => ({
+    __typename: 'CheckRun',
+    startedAt: iso(T0 + start),
+    completedAt: iso(T0 + end),
+    conclusion,
+  })
+
+  it('reads the PR that landed from the burn subject, ignoring issue references and duplicate picks', () => {
+    expect(
+      reviewLandings(
+        `12\tFix #9 (#7, cherry-pick of abc1234 into burn)\n11\tFix #9\n10\tFix (#7, squash of def1234 into burn)\n9\tTitle (#1277) (#1280, squash into burn)`,
+        5,
+      ),
+    ).toEqual([
+      { number: '7', revision: 'abc1234', at: 12 },
+      { number: '1280', revision: undefined, at: 9 },
+    ])
+  })
+
+  it('splits overlapping checks at the first start and last finish', () => {
+    const pr = { ...review, statusCheckRollup: [check(1, 2, 'SKIPPED'), check(10, 35), check(12, 20)] }
+    expect(reviewTimes(pr, A, T0 + 40)).toEqual(['10s', '25s', '5s', '40s'])
+  })
+
+  it('uses the matching LAND verdict even when the branch has moved', () => {
+    const pr = {
+      ...review,
+      headRefOid: B,
+      statusCheckRollup: [check(2, 35)],
+      comments: [comment(22, `LAND 12 ${A}`), comment(34, `LAND on ${B}`)],
+    }
+    expect(reviewTimes(pr, A.slice(0, 9), T0 + 40)).toEqual(['22s', '-', '18s', '40s'])
+  })
+
+  it('ends the queue at the LAND verdict when every check was skipped', () => {
+    const pr = {
+      ...review,
+      statusCheckRollup: [check(1, 2, 'SKIPPED')],
+      comments: [comment(12, `Narrow check (delphi) @ ${A.slice(0, 9)}: **LAND**.`)],
+    }
+    expect(reviewTimes(pr, undefined, T0 + 40)).toEqual(['12s', '-', '28s', '40s'])
+  })
+
+  it('does not take a FIX comment that says "do not land" for the LAND verdict', () => {
+    for (const body of [
+      `FIX ${A}: do not land until the test is red first`,
+      `FIX @ ${A}: please don't land this`,
+      `Review of ${A}: not land-ready, never land`,
+    ]) {
+      const pr = { ...review, comments: [comment(12, body)] }
+      expect(reviewTimes(pr, undefined, T0 + 40)).toEqual(['-', '-', '-', '40s'])
+    }
+  })
+
+  it('shows the signed land time when the verdict was posted after the burn commit', () => {
+    const pr = { ...review, comments: [comment(44, `LAND on ${A}`)] }
+    expect(reviewTimes(pr, A, T0 + 40)).toEqual(['44s', '-', '-4s', '40s'])
+  })
+
+  it('leaves missing stages blank even when the total is known', () => {
+    expect(reviewTimes(review, A, T0 + 40)).toEqual(['-', '-', '-', '40s'])
   })
 })

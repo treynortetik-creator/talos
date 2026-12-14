@@ -27,7 +27,11 @@ export async function createTestDb(o: { fakeNow?: boolean } = {}): Promise<TestD
   await boot.query(`create database ${name}`);
   await boot.end();
   const adminUrl = `${ADMIN_BASE}/${name}`;
+  // A pool with no 'error' listener turns one idle connection ended by the server into an uncaught exception, which fails the whole run
+  // with every test green (the 0.1.29 release run). The listener names the database so a stray termination shows up in the log.
+  const onIdleError = (which: string) => (e: Error) => console.error(`test db ${name}: ${which} pool lost an idle connection:`, e.message);
   const admin = new pg.Pool({ connectionString: adminUrl, max: 4 });
+  admin.on('error', onIdleError('admin'));
   await migrate(admin, APP_PASSWORD);
   if (o.fakeNow ?? true) {
     await admin.query(`create or replace function nyx.now() returns timestamptz language sql stable set search_path = pg_catalog as $$
@@ -38,6 +42,7 @@ export async function createTestDb(o: { fakeNow?: boolean } = {}): Promise<TestD
   u.password = APP_PASSWORD;
   const appUrl = u.toString();
   const app = new pg.Pool({ connectionString: appUrl, max: 6 });
+  app.on('error', onIdleError('app'));
   return {
     name, admin, app, appUrl,
     async drop() {

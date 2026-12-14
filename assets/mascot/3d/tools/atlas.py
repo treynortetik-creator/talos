@@ -14,12 +14,14 @@ How a frame is made (the same Talos model and rig, nothing redrawn):
      1x: half of that, rendered again, never resized.
   2. One window of the final cell size is cut from every frame, positioned so the lowest planted foot of the idle pose lands on the
      anchor row. One window for every frame of every clip, so clips can be swapped in place.
-  3. A separate outer cream stroke is drawn at final cell size: 3 px at 2x, 2 px at 1x (1.5 pt and 2 pt), because the part line
-     that comes with the render is only about 1.3 px wide.
+  3. A separate outer cream stroke is drawn at final cell size: 1.5 px at 2x, 1 px at 1x (0.75 pt and 1 pt; half the first
+     version), and the render's own outer line (a part meeting the background, about 1.3 px) is halved too (OUTER_K). The lines between
+     parts are not touched.
   4. Mini (the tondo) is cut from separate bust renders with heavier part lines, the gear hidden, clipped to a circle with a cream ring.
 Everything is deterministic: same blend, same numbers, same bytes.
 """
 import argparse
+import io
 import json
 import os
 import re
@@ -48,7 +50,9 @@ CREAM = np.array([0xF3, 0xE6, 0xCF], np.float32)
 CELL_PT = (96, 104)                       # the panel, in points
 SCALES = {2: (192, 208), 1: (96, 104)}    # cell px per scale
 ANCHOR = {2: (96, 200), 1: (48, 100)}     # feet anchor (x centre, y of the sole line) per scale; companion.json carries the 2x one
-STROKE = {2: 3, 1: 2}                     # outer keyline px per scale (1.5 pt and 2 pt)
+STROKE = {2: 1.5, 1: 1.0}                 # outer keyline px per scale (0.75 pt and 1 pt): half of the first version (3 and 2)
+OUTER_K = 0.5                             # the render's own outer line (part against background) is this fraction of its old width; inner part lines keep theirs
+STROKE_ROWS = 1                           # opaque (alpha >= 128) rows the stroke adds below the sole, at both scales
 COLS = 8
 MINI = {2: 88, 1: 44}
 MINI_RING = {2: 3, 1: 2}
@@ -75,7 +79,11 @@ CORE_PARTS = {'core'}                     # the orange core of the badge: the mi
 # frames with the feet off the ground keep the shared window; every other frame is lifted or dropped (whole pixels) so its
 # lowest foot sits on the anchor row. A walking figure turned from the camera has one foot nearer, hence lower, and a squash sinks
 # the root: without this the sole wanders by several pixels and he would bob across the desktop.
-AIRBORNE = {'jumping': {1, 2}}
+# The walks keep the shared window for every cell: the gait is authored with its own ground (planted feet on the idle sole row), and the near foot
+# lifts, so "lowest foot on the anchor row" would drop the whole figure by the lift on those cells. The sleeping loop keeps the window of its
+# own lowest cell (see hold_y0), so the 2 px rise of each breath survives and cell 0 stands within a row of the settle's last cell.
+AIRBORNE = {'jumping': {1, 2}, 'running-right': set(range(8)), 'running-left': set(range(8))}
+HOLD_ANCHOR = {'sleep-loop'}
 
 
 def blender():
@@ -106,8 +114,8 @@ def render_pass(clips, rdir, cell, sup):
     return meta
 
 
-def compose(rdir, fdir, clips, cell, line_k=1.0):
-    """finish.compose, optionally with every part line `line_k` times heavier"""
+def compose(rdir, fdir, clips, cell, line_k=1.0, outer_k=1.0):
+    """finish.compose, optionally with every part line `line_k` times heavier and the outer line (against the background) `outer_k` times as wide"""
     if line_k != 1.0:
         heavy = rdir + '-heavy'
         shutil.rmtree(heavy, ignore_errors=True)
@@ -119,7 +127,7 @@ def compose(rdir, fdir, clips, cell, line_k=1.0):
         json.dump(info, open(os.path.join(heavy, 'ids.json'), 'w'))
         rdir = heavy
     os.makedirs(fdir, exist_ok=True)
-    finish.cmd_compose(rdir, fdir, clips, cell)
+    finish.cmd_compose(rdir, fdir, clips, cell, outer_k=outer_k)
 
 
 def load(path):
@@ -177,6 +185,59 @@ def window_origin(meta, ref_frame, scale):
     return int(round(ox)) - ax, sole_row(ref_frame) - ay
 
 
+def frame_y0(name, c, full, y0, sc, fy0s):
+    """top of the cell window for cell c of clip `name` (fy0s holds the ones already placed; fy0s[(name, 'shift')] the walks' lift)"""
+    if c in AIRBORNE.get(name, set()):
+        return y0 + fy0s.get((name, 'shift'), 0)
+    if name in HOLD_ANCHOR:
+        return fy0s[(name, 'hold')]
+    return sole_row(full) - ANCHOR[sc][1]
+
+
+def hold_y0(frames, sc):
+    """one window top for every cell of a clip that keeps its own vertical motion (the sleeping loop): the lowest cell's sole sits 1 row below the
+    anchor row at 1x (a whole 2x px lower at 2x, where the keyline border has room) and the highest 1 px above it, so every cell is within a row
+    of where `sleep`'s last cell stands"""
+    return max(sole_row(load(fp)) for fp in frames) - ANCHOR[sc][1] - (1 if sc == 2 else 0)
+
+
+def walk_shift(frames, y0, sc):
+    """rows the walk's window moves up so its planted (lowest) sole sits on the anchor row: the gait's ground is the idle ground, but the walking
+    foot is turned toward the way he goes, so its dome reaches a few px lower than the idle feet do. One constant for the whole clip, so the
+    planted feet stay put and the body keeps the bob it was authored with."""
+    return max(sole_row(load(fp)) for fp in frames) - (y0 + ANCHOR[sc][1])
+
+
+def cells_for(names, work, cell2=CELL2_RENDER):
+    """a preview: render and finish just these atlas clips (by atlas name, e.g. 'running-right', 'sleep-loop') exactly as build_main would
+    (same window, anchoring, stroke) and return {scale: {name: [RGBA cell, ...]}}; nothing is written"""
+    rows = {r[0]: r for r in TC.ATLAS_ROWS}
+    dclips = ['d_idle'] + [rows[n][3] for n in names]
+    out = {}
+    for sc in (2, 1):
+        cell = cell2 if sc == 2 else cell2 // 2
+        rdir = os.path.join(work, 'r%dx' % sc)
+        fdir = os.path.join(work, 'f%dx' % sc)
+        meta = render_pass(dclips, rdir, cell, SUPER[sc])
+        compose(rdir, fdir, dclips, cell, outer_k=OUTER_K)
+        w, h = SCALES[sc]
+        x0, y0 = window_origin(meta, load(frames_of(fdir, 'd_idle')[0]), sc)
+        out[sc] = {}
+        fy0s = {}
+        for n in names:
+            cells = []
+            if n in AIRBORNE and n != 'jumping':
+                fy0s[(n, 'shift')] = walk_shift(frames_of(fdir, rows[n][3]), y0, sc)
+            if n in HOLD_ANCHOR:
+                fy0s[(n, 'hold')] = hold_y0(frames_of(fdir, rows[n][3]), sc)
+            for c, fp in enumerate(frames_of(fdir, rows[n][3])):
+                full = load(fp)
+                fy0s[(n, c)] = frame_y0(n, c, full, y0, sc, fy0s)
+                cells.append(tidy(with_stroke(cut(full, x0, fy0s[(n, c)], w, h), STROKE[sc])))
+            out[sc][n] = cells
+    return out
+
+
 def build_main(work, out, cell2, only=None):
     """only='life' / 'loops': render just the antics sheet / the idle life loops (d_idle for the window, then those clips) and write only
     that sheet: a preview in a minute instead of the full build"""
@@ -190,7 +251,7 @@ def build_main(work, out, cell2, only=None):
         rdir = os.path.join(work, 'r%dx' % sc)
         fdir = os.path.join(work, 'f%dx' % sc)
         meta = render_pass(clips_, rdir, cells[sc], SUPER[sc])
-        compose(rdir, fdir, clips_, cells[sc])
+        compose(rdir, fdir, clips_, cells[sc], outer_k=OUTER_K)
         w, h = SCALES[sc]
         ref = load(frames_of(fdir, 'd_idle')[0])
         x0, y0 = window_origin(meta, ref, sc)
@@ -201,11 +262,15 @@ def build_main(work, out, cell2, only=None):
         fy0s = {}
         for name, atlas, row, clip, ncols, loop, still, seq in rows_:
             fl = frames_of(fdir, clip)
+            if name in AIRBORNE and name != 'jumping':
+                fy0s[(name, 'shift')] = walk_shift(fl, y0, sc)
+            if name in HOLD_ANCHOR:
+                fy0s[(name, 'hold')] = hold_y0(fl, sc)
             if len(fl) != ncols:
                 raise SystemExit('%s: %d frames rendered, table says %d' % (clip, len(fl), ncols))
             for c, fp in enumerate(fl):
                 full = load(fp)
-                fy0 = y0 if c in AIRBORNE.get(name, set()) else sole_row(full) - ANCHOR[sc][1]
+                fy0 = frame_y0(name, c, full, y0, sc, fy0s)
                 fy0s[(name, c)] = fy0
                 fr = tidy(with_stroke(cut(full, x0, fy0, w, h), STROKE[sc]))
                 sheets[(atlas, sc)][row * h:(row + 1) * h, c * w:(c + 1) * w] = fr
@@ -221,9 +286,42 @@ def build_main(work, out, cell2, only=None):
         for k, name in enumerate(TC.EMBER_ROWS):
             es[:, k * w:(k + 1) * w] = tidy(cut(load(efl[k]), x0, fy0s[(name, rows[name][6])], w, h))
         sheets[('ember', sc)] = es
+    seam_sleep_loop(sheets)
     for (atlas, sc), arr in sheets.items():
-        Image.fromarray(arr, 'RGBA').save(os.path.join(out, '%s-%dx.png' % (atlas, sc)), optimize=True)
+        save_png(Image.fromarray(arr, 'RGBA'), os.path.join(out, '%s-%dx.png' % (atlas, sc)))
     return infos
+
+
+def seam_sleep_loop(sheets, scales=(2, 1)):
+    """the sleeping loop's cell 0 is a byte-exact copy of the cell `sleep` ends on (nap's still, talos-life), so falling asleep flows into the
+    loop with no pop. The Mac app pins sleep's last cell == sleep-loop cell 0 exactly (CompanionRealArtTests). Works on built sheets only, so
+    the committed PNGs and a fresh build agree."""
+    rows = {r[0]: r for r in TC.ATLAS_ROWS}
+    if 'nap' not in rows or 'sleep-loop' not in rows:
+        return
+    _, la, lr, _, _, _, lstill, _ = rows['nap']
+    _, ka, kr, _, _, _, _, _ = rows['sleep-loop']
+    for sc in scales:
+        if (la, sc) not in sheets or (ka, sc) not in sheets:
+            continue
+        w, h = SCALES[sc]
+        sheets[(ka, sc)][kr * h:(kr + 1) * h, 0:w] = sheets[(la, sc)][lr * h:(lr + 1) * h, lstill * w:(lstill + 1) * w]
+
+
+def save_png(img, path):
+    """write a PNG; when the Python `zopfli` module is installed (pip install --user zopfli) the bytes go through its lossless pass (same pixels,
+    about 15-25% smaller, deterministic). Without it the plain PIL optimize=True file is written and the sheets may exceed the size limits
+    (tools/check_atlas.py says so)"""
+    buf = io.BytesIO()
+    img.save(buf, 'PNG', optimize=True)
+    data = buf.getvalue()
+    try:
+        import zopfli.png
+        data = zopfli.png.optimize(data)
+    except ImportError:
+        pass
+    with open(path, 'wb') as fh:
+        fh.write(data)
 
 
 def circle_mask(size, r_out, r_in=None):
@@ -302,7 +400,7 @@ def build_mini(work, out, cell2):
             rgb = np.where(oa[..., None] > 1e-4, (fr[..., :3] * fa[..., None] + CREAM * (oa - fa)[..., None]) / np.maximum(oa, 1e-4)[..., None], 0)
             cell_img = np.concatenate([np.clip(np.round(rgb), 0, 255), np.round(oa[..., None] * 255)], -1).astype(np.uint8)
             sheet[:, c * size:(c + 1) * size] = tidy(cell_img)
-        Image.fromarray(sheet, 'RGBA').save(os.path.join(out, 'mini-%dx.png' % sc), optimize=True)
+        save_png(Image.fromarray(sheet, 'RGBA'), os.path.join(out, 'mini-%dx.png' % sc))
         # mini-ember: 4 columns like mini, one cell per state in MINI_EMBER_STATES (the statue's column stays empty), clipped to the ring
         efl = frames_of(fdir, 'd_bust_ember-glow')
         if len(efl) != len(TC.MINI_EMBER_STATES):
@@ -313,7 +411,7 @@ def build_mini(work, out, cell2):
             gl[..., 3] = np.round(gl[..., 3].astype(np.float32) * inner).astype(np.uint8)
             c = TC.MINI_STATES.index(state)
             es[:, c * size:(c + 1) * size] = tidy(gl)
-        Image.fromarray(es, 'RGBA').save(os.path.join(out, 'mini-ember-%dx.png' % sc), optimize=True)
+        save_png(Image.fromarray(es, 'RGBA'), os.path.join(out, 'mini-ember-%dx.png' % sc))
 
 
 def manifest():
@@ -386,7 +484,7 @@ def cmd_measure():
         cell = 512
         rdir = os.path.join(work, 'r'); fdir = os.path.join(work, 'f')
         meta = render_pass(MAIN_CLIPS, rdir, cell, 2)
-        compose(rdir, fdir, MAIN_CLIPS, cell)
+        compose(rdir, fdir, MAIN_CLIPS, cell, outer_k=OUTER_K)
         ref = load(frames_of(fdir, 'd_idle')[0])
         sole = sole_row(ref)
         ox = meta['origin_px'][0]

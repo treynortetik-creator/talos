@@ -673,3 +673,66 @@ it('opens Main at its newest trace page and follows live activity while older hi
     vi.useRealTimers()
   }
 })
+
+it('shows the outcome of the newest run across schedules', async () => {
+  const c = seed()
+  c.schedules.setData(
+    snap({
+      health: health(),
+      schedules: [
+        job({ id: 'older', thread_id: 'trip', ...base, last_run: { ...ok, status: 'failed' } }),
+        job({
+          id: 'newer',
+          thread_id: 'trip',
+          ...base,
+          last_run: { ...ok, ds: '2026-10-06', started_at: '2026-10-06T07:31:00-04:00' },
+        }),
+      ],
+    }),
+  )
+  await c.schedules.listSchedules()
+  page(c)
+  expect(screen.getByTestId('overview-now').textContent).toContain('last run ok')
+})
+
+it('keeps the acknowledged notification selection after an older refusal', async () => {
+  const c = seed()
+  let refuse!: (reason: Error) => void
+  vi.spyOn(c, 'patchConfig').mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        refuse = reject
+      }),
+  )
+  page(c, 'trip', 'settings')
+  await userEvent.click(screen.getByRole('button', { name: 'Off' }))
+  const latest = screen.getByRole('button', { name: 'Needs you only' })
+  await userEvent.click(latest)
+  expect(cfg(c).threads.find((t) => t.id === 'trip')?.notify).toBe('needs_you')
+  await act(async () => refuse(new Error('earlier change refused')))
+  expect(latest.getAttribute('aria-pressed')).toBe('true')
+})
+
+describe('saving a padded thread name', () => {
+  it('preserves a later rename after saving a padded name', async () => {
+    const c = seed()
+    page(c, 'trip', 'settings')
+    const name = screen.getByLabelText('Name')
+    await userEvent.clear(name)
+    await userEvent.type(name, ' Travel ')
+    const save = screen.getByRole('button', { name: 'Save' })
+    await userEvent.click(save)
+    const savedName = () => cfg(c).threads.find((t) => t.id === 'trip')?.name
+    expect(savedName()).toBe('Travel')
+    await act(() =>
+      c.patchConfig({
+        threads: cfg(c).threads.map((t) =>
+          t.id === 'trip' ? { id: t.id, order: t.order, name: 'Journey' } : { id: t.id, order: t.order },
+        ),
+      }),
+    )
+    expect(savedName()).toBe('Journey')
+    await userEvent.click(save)
+    expect(savedName()).toBe('Journey')
+  })
+})

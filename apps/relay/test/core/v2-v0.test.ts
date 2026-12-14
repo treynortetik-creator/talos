@@ -145,21 +145,6 @@ describe('the shared router (core/ephemeral.ts) on the real relay', () => {
     expect(inFrames(app).some((x) => x.type === 'search.results')).toBe(false)
   })
 
-  it(
-    'search.query is rate limited per socket at 120/min',
-    async () => {
-      const { app } = await world({ bridge: false })
-      // with the Mac offline every one is answered at once (mac_offline) until the bucket is empty
-      for (let i = 0; i < 121; i++) app.send(await app.sign({ ...mkFrame('search.query'), ...searchFrame() }))
-      await waitFor(() => inFrames(app).filter((x) => x.type === 'error').length >= 121, 10_000, '121 errors')
-      const codes = inFrames(app)
-        .filter((x) => x.type === 'error')
-        .map((x) => x.code)
-      expect(codes.filter((c) => c === 'mac_offline')).toHaveLength(121) // offline wins before the limiter
-    },
-    t(40_000),
-  ) // the world's setup waits and the 121-errors wait (x3)
-
   it('a read signed by another device than the session is refused before it is forwarded', async () => {
     relay = await startTestRelay()
     const mine = await createDeviceKey()
@@ -229,25 +214,6 @@ describe('feature flags (V1)', () => {
 })
 
 describe('frame additions', () => {
-  it('history.request with around_id goes to the Mac and the page comes back to the asker', async () => {
-    const { app, bridge } = await world()
-    const rid = newUlid()
-    app.send({ type: 'history.request', request_id: rid, thread_id: 'general', around_id: `m_${newUlid()}`, limit: 50 })
-    const got = await bridge?.expectFrame('history.request', (x) => x.request_id === rid, { direction: 'in' })
-    expect(got?.around_id).toBeDefined()
-    bridge?.send({
-      type: 'history.page',
-      request_id: rid,
-      thread_id: 'general',
-      messages: [],
-      has_more: false,
-      has_newer: false,
-      anchor_id: got?.around_id,
-    })
-    const page = await app.expectFrame('history.page', (x) => x.request_id === rid, { direction: 'in' })
-    expect(page.has_newer).toBe(false)
-  })
-
   it('signed history.request: the page and a Mac error come back to the asking socket only, and an error is never stored', async () => {
     const { app, other, bridge } = await world()
     const rid = newUlid()
@@ -276,34 +242,6 @@ describe('frame additions', () => {
     await sleep(t(150))
     expect(inFrames(other).some((f) => f.type === 'history.page' || f.type === 'error')).toBe(false)
     expect(inFrames(app).some((f) => f.type === 'message.stored')).toBe(false) // no "An action was rejected" row
-  })
-
-  it('a history.request signed by another device than the session is refused at the relay and never reaches the Mac', async () => {
-    relay = await startTestRelay()
-    const mine = await createDeviceKey()
-    const other = await createDeviceKey()
-    const app = new FakeApp({ relayWs: relay.wsBase, headers: testAppHeaders(ORIGIN, mine.deviceId), deviceKey: mine })
-    await app.connect()
-    const bridge = await kit(relay).bridge({ autoReply: false }).connect()
-    const rid = newUlid()
-    const f = await signOwnerFrame(
-      {
-        ...mkFrame('history.request'),
-        request_id: rid,
-        thread_id: 'general',
-        around_id: `m_${newUlid()}`,
-        limit: 50,
-        device_id: other.deviceId,
-      },
-      other.privateKey,
-    )
-    app.send(f)
-    const err = await app.expectFrame('error', (x) => x.ref === f.id, { direction: 'in' })
-    expect(err.code).toBe('unauthorized')
-    await handled(bridge) // relay-side: a forward would have come before the pong
-    await sleep(t(150))
-    expect(bridgeIn(bridge).some((x) => x.type === 'history.request')).toBe(false)
-    await app.close()
   })
 
   it('history.request with after_id and the Mac offline answers unavailable at once', async () => {

@@ -555,3 +555,29 @@ describe('BSUP-3: a message the relay sent twice is handled once', () => {
     r.close()
   })
 })
+
+test('reading an update resend emits a valid seen receipt for the owner message', async () => {
+  const hh = await hub()
+  const ctx = hh.bridge.ctx
+  const { updateCopy } = await import('../src/router/update-resend.ts')
+  const { parseFrame, newId } = await import('@talos-app/protocol')
+  const id = newId('m')
+  const copy = updateCopy(ownerNote(id))
+  seed(hh, copy)
+  const receipts: Array<{ id: string; valid: boolean }> = []
+  const send = ctx.transport.sendEphemeral.bind(ctx.transport)
+  ctx.transport.sendEphemeral = (frame) => {
+    if (frame.type === 'receipt')
+      receipts.push({
+        id: frame.message_id,
+        valid: parseFrame(frame, { direction: 'bridge_to_relay' }).ok,
+      })
+    return send(frame)
+  }
+  try {
+    expect(readInbound(ctx, 'trip').messages.map((m) => m.meta.message_id)).toEqual([copy.meta.message_id])
+    expect(receipts).toEqual([{ id, valid: true }])
+  } finally {
+    ctx.transport.sendEphemeral = send
+  }
+})

@@ -1,7 +1,7 @@
 // `talos-app supervise launchd`: the plist and install/status/off through a FAKE launchctl and a temp LaunchAgents folder.
 // Nothing here runs the real launchctl or touches the real com.talos.supervise, com.talos.fleet-supervise or com.talos.relay-local.
 import { afterEach, describe, expect, it } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { desktopJsonPath } from '../../src/app-managed.ts'
@@ -10,6 +10,7 @@ import { superviseHost } from '../../src/supervisor/host-platform.ts'
 import {
   agentPath,
   cmdSuperviseLaunchd,
+  OLD_HELPER_REPLACED_LINE,
   plistEnvKeys,
   plistHome,
   STAND_IN_LABEL,
@@ -872,5 +873,176 @@ describe('R2-2: the refusal starts with one plain line the app can show', () => 
     await t.run('install', '--app')
     expect(t.err[0] ?? '').toMatch(/^The background helper /)
     expect(t.err[0] ?? '').not.toMatch(/launchd|launchctl|LaunchAgent|supervise|plist|\//i)
+  })
+})
+
+describe('#1393: an old kit’s helper does not block the app’s install', () => {
+  const appHomeIs = (s: ReturnType<typeof setup>, home: string) => {
+    mkdirSync(join(desktopJsonPath(s.userHome), '..'), { recursive: true })
+    writeFileSync(desktopJsonPath(s.userHome), JSON.stringify({ env: { TALOS_APP_HOME: home } }))
+  }
+  /** What an old kit left behind: loaded, no mark, another checkout's cli, a home that is gone. */
+  const oldKit = (s: ReturnType<typeof setup>, o: { cli?: string; home?: string } = {}) => {
+    const gone = o.home ?? join(s.userHome, 'old-kit-home-gone')
+    const cli = o.cli ?? join(s.userHome, 'talos-src/apps/bridge/src/cli.ts')
+    mkdirSync(s.unitDir, { recursive: true })
+    const text = `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>Label</key><string>${SUPERVISE_LABEL}</string><key>ProgramArguments</key><array><string>/home/alex/.bun/bin/bun</string><string>${cli}</string><string>supervise</string></array><key>EnvironmentVariables</key><dict><key>TALOS_APP_HOME</key><string>${gone}</string></dict><key>KeepAlive</key><true/></dict></plist>\n`
+    writeFileSync(s.plistPath, text)
+    s.loaded.set(SUPERVISE_LABEL, 6001)
+    return text
+  }
+  const copyDir = (s: ReturnType<typeof setup>) => join(s.logDir, 'old-helpers')
+  const aside = (s: ReturnType<typeof setup>) => (existsSync(copyDir(s)) ? readdirSync(copyDir(s)) : [])
+  it('--app boots out an old-kit helper, sets its plist aside and installs ours', async () => {
+    const s = setup()
+    appHomeIs(s, s.home)
+    const old = oldKit(s)
+    s.calls.length = 0
+    s.err.length = 0
+    expect(await s.run('install', '--app')).toBe(0)
+    expect(s.err).toEqual([])
+    const c = ctl(s)
+    expect(c.findIndex((x) => x.startsWith('bootout'))).toBeGreaterThanOrEqual(0)
+    expect(c.findIndex((x) => x.startsWith('bootout'))).toBeLessThan(c.findIndex((x) => x.startsWith('bootstrap')))
+    expect(plistHome(readFileSync(s.plistPath, 'utf8'))).toBe(s.home)
+    const kept = aside(s)
+    expect(kept).toHaveLength(1)
+    expect(readFileSync(join(copyDir(s), kept[0] ?? ''), 'utf8')).toBe(old)
+    expect(s.loaded.has(SUPERVISE_LABEL)).toBe(true)
+  })
+  it('--app leaves a helper alone when its cli is this checkout’s and its home exists and is someone else’s', async () => {
+    const s = setup()
+    const b = join(s.userHome, 'Talos-other')
+    mkdirSync(b, { recursive: true })
+    appHomeIs(s, s.home)
+    const old = oldKit(s, { cli: s.cli, home: b })
+    s.calls.length = 0
+    expect(await s.run('install', '--app')).toBe(1)
+    expect(readFileSync(s.plistPath, 'utf8')).toBe(old)
+    expect(ctl(s).some((x) => x.startsWith('bootout') || x.startsWith('bootstrap'))).toBe(false)
+    expect(aside(s)).toEqual([])
+  })
+  it('a plain install, no --app, still refuses the old-kit helper', async () => {
+    const s = setup()
+    const old = oldKit(s)
+    s.calls.length = 0
+    s.err.length = 0
+    expect(await s.run('install')).toBe(1)
+    expect(s.err.join('\n')).toContain('another Talos home')
+    expect(readFileSync(s.plistPath, 'utf8')).toBe(old)
+    expect(ctl(s).some((x) => x.startsWith('bootout') || x.startsWith('bootstrap'))).toBe(false)
+  })
+  it('--app still refuses a home that is not the app’s, old-kit helper or not', async () => {
+    const s = setup()
+    const b = join(s.userHome, 'Talos-elsewhere')
+    mkdirSync(b, { recursive: true })
+    appHomeIs(s, s.home)
+    const old = oldKit(s)
+    s.calls.length = 0
+    expect(await s.runFor(b, 'install', '--app')).toBe(1)
+    expect(readFileSync(s.plistPath, 'utf8')).toBe(old)
+    expect(ctl(s).some((x) => x.startsWith('bootout'))).toBe(false)
+  })
+  it('R1-2a: no mark and another checkout’s cli is replaced by --app even when its home exists', async () => {
+    const s = setup()
+    const b = join(s.userHome, 'Talos-other')
+    mkdirSync(b, { recursive: true })
+    appHomeIs(s, s.home)
+    oldKit(s, { home: b })
+    s.calls.length = 0
+    expect(await s.run('install', '--app')).toBe(0)
+    expect(plistHome(readFileSync(s.plistPath, 'utf8'))).toBe(s.home)
+    expect(aside(s)).toHaveLength(1)
+  })
+  it('R1-2b: the copy exists before the old helper is booted out', async () => {
+    const s = setup()
+    appHomeIs(s, s.home)
+    const old = oldKit(s)
+    const inner = s.deps.launchctl as NonNullable<SuperviseLaunchdDeps['launchctl']>
+    const atBootout: string[][] = []
+    s.deps.launchctl = async (a) => {
+      if (a[0] === 'bootout') atBootout.push(aside(s).map((f) => readFileSync(join(copyDir(s), f), 'utf8')))
+      return inner(a)
+    }
+    expect(await s.run('install', '--app')).toBe(0)
+    expect(atBootout).toEqual([[old]])
+  })
+  it('R1-2c: when the old helper will not go in time, its copy exists with the old text', async () => {
+    const s = setup({ lockStaysFor: 10 * 60_000 })
+    appHomeIs(s, s.home)
+    const old = oldKit(s)
+    expect(await s.run('install', '--app')).toBe(1)
+    expect(s.err.join('\n')).toContain('still stopping')
+    const kept = aside(s)
+    expect(kept).toHaveLength(1)
+    expect(readFileSync(join(copyDir(s), kept[0] ?? ''), 'utf8')).toBe(old)
+  })
+  it('R1-4: a home on an unmounted volume is not gone: a helper with this checkout’s cli is left alone', async () => {
+    const s = setup()
+    const volumes = join(s.root, 'Volumes')
+    mkdirSync(volumes, { recursive: true })
+    s.deps.volumesRoot = volumes
+    appHomeIs(s, s.home)
+    const old = oldKit(s, { cli: s.cli, home: join(volumes, 'Away', 'Talos') })
+    s.calls.length = 0
+    expect(await s.run('install', '--app')).toBe(1)
+    expect(readFileSync(s.plistPath, 'utf8')).toBe(old)
+    expect(ctl(s).some((x) => x.startsWith('bootout') || x.startsWith('bootstrap'))).toBe(false)
+    expect(aside(s)).toEqual([])
+  })
+  it('R1-4: a home missing on a mounted volume is still gone and is replaced', async () => {
+    const s = setup()
+    const volumes = join(s.root, 'Volumes')
+    mkdirSync(join(volumes, 'Here'), { recursive: true })
+    s.deps.volumesRoot = volumes
+    appHomeIs(s, s.home)
+    oldKit(s, { cli: s.cli, home: join(volumes, 'Here', 'Talos') })
+    expect(await s.run('install', '--app')).toBe(0)
+    expect(aside(s)).toHaveLength(1)
+  })
+  it('R1-3: the copy is outside LaunchAgents, named by date-time, and the audit line names it', async () => {
+    const s = setup()
+    appHomeIs(s, s.home)
+    oldKit(s)
+    expect(await s.run('install', '--app')).toBe(0)
+    expect(readdirSync(s.unitDir).filter((f) => f !== SUPERVISE_PLIST)).toEqual([])
+    const kept = aside(s)
+    expect(kept).toHaveLength(1)
+    expect(kept[0]).toMatch(/^com\.talos\.supervise\.\d{8}T\d{6}\.plist$/)
+    expect(readFileSync(join(s.home, 'supervisor.log'), 'utf8')).toContain(join(copyDir(s), kept[0] ?? ''))
+  })
+  it('R1-1 notice: the install says in one plain line that it replaced an older helper, and the audit names its home and the copy', async () => {
+    const s = setup()
+    appHomeIs(s, s.home)
+    oldKit(s)
+    expect(await s.run('install', '--app')).toBe(0)
+    expect(OLD_HELPER_REPLACED_LINE).toBe('Replaced an older Talos background helper; the old setup was saved.')
+    expect(s.out).toContain('Replaced an older Talos background helper; the old setup was saved.')
+    expect(s.out.filter((l) => l.includes('Replaced an older'))).toHaveLength(1)
+    const rows = readFileSync(join(s.home, 'supervisor.log'), 'utf8')
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(l))
+      .filter((r) => r.event === 'old_helper_replaced')
+    expect(rows).toHaveLength(1)
+    expect(rows[0].old_home).toBe(join(s.userHome, 'old-kit-home-gone'))
+    expect(rows[0].copy).toBe(join(copyDir(s), aside(s)[0] ?? ''))
+  })
+  it('R1-1 notice: no line when nothing was replaced (a failed bootout)', async () => {
+    const s = setup({ failBootout: SUPERVISE_LABEL })
+    appHomeIs(s, s.home)
+    oldKit(s)
+    expect(await s.run('install', '--app')).toBe(1)
+    expect(s.out.join('\n')).not.toContain('Replaced an older')
+  })
+  it('a failed bootout of the old-kit helper gives one plain line first and leaves it as it was', async () => {
+    const s = setup({ failBootout: SUPERVISE_LABEL })
+    appHomeIs(s, s.home)
+    const old = oldKit(s)
+    s.err.length = 0
+    expect(await s.run('install', '--app')).toBe(1)
+    expect(s.err[0]).toMatch(/^The old background helper /)
+    expect(s.err[0]).not.toMatch(/launchd|launchctl|LaunchAgent|supervise|plist|\//i)
+    expect(readFileSync(s.plistPath, 'utf8')).toBe(old)
   })
 })

@@ -15,6 +15,7 @@ import { keyRefusal } from '../supervisor/key-guard.ts'
 import { inputBox, stripEscapes } from '../supervisor/screen.ts'
 import { sessionOfTarget } from '../term/wiring.ts'
 import { configSdkIds, writeControl } from '../worker/files.ts'
+import { askMainCommand } from './sdk-main-command.ts'
 
 /** The pane of a tmux session, as far as typing a command needs it (a real tmux in production, a fake in tests). */
 export interface PaneIO {
@@ -57,13 +58,10 @@ const BOX_ONLY = /^[\s─-╿]*$/
 const CHROME = /for shortcuts|esc to interrupt|bypass permissions|accept edits|shift\+tab/i
 const PROMPT = /^\s*[│|]\s*>/
 
-/** The rows a command printed: after the last row that holds the typed line, minus the input box and status lines. */
+/** The rows a command printed: after the last prompt echoing the full input, minus the input box and status lines. */
 export function printedRows(rows: readonly string[], line: string): string[] {
   const clean = rows.map((r) => r.replace(ANSI, '').replace(CTRL, '').trimEnd())
-  let from = -1
-  clean.forEach((r, i) => {
-    if (r.includes(line)) from = i
-  })
+  const from = clean.findLastIndex((r) => r.match(/^\s*[>❯]\s*(.*)$/u)?.[1] === line)
   // the typed line is not on the screen: what is there may be older output, so none of it is shown
   if (from < 0) return []
   return clean
@@ -137,6 +135,8 @@ export async function typeCommand(
   // an SDK thread has no pane: the command goes to its runner as a wake, and the runner answers in the thread (sdk-thread/wiring.ts)
   const lead = sdkLeadFor(ctx, f.thread_id)
   if (lead) return sendToSdkThread(ctx, { ...f, thread_id: lead })
+  // Main on the SDK has no pane either (supervisor/main-sdk.ts hosts it): Main's own threads, and the threads Main answers, go to its host
+  if (ctx.env?.mainSdk && leadThreadFor(ctx.config.config, f.thread_id) === undefined) return sendToSdkMain(ctx, f)
   const plan = io ? await findPane(ctx, io, f.thread_id) : null
   if (!io || !plan) return { result: { ok: false, code: 'worker_unavailable', text: TYPED_WORDS.notRunning } }
   const { session, paneId } = plan
@@ -169,7 +169,7 @@ export async function typeCommand(
     after: async () => {
       try {
         if (interactive) return void (await post(TYPED_WORDS.interactive, true))
-        const rows = await settle(ctx, io, plan, before)
+        const rows = await settle(ctx, io, plan, before, line)
         await post(TYPED_WORDS.ran(f.command, printedText(rows ?? [], line)), false)
       } catch (e) {
         ctx.log.warn('typed command row not posted', { error: (e as Error).message })
@@ -207,15 +207,53 @@ function sendToSdkThread(ctx: BridgeContext, f: { thread_id: string; command: st
   return { result: { ok: true, text: TYPED_WORDS.typed(line) } }
 }
 
-/** Reads the pane until two reads in a row agree (and differ from before the Enter), at most SETTLE_POLLS reads. */
-async function settle(ctx: BridgeContext, io: PaneIO, p: Plan, before: string[] | null): Promise<string[] | null> {
+/**
+ * A command for SDK Main: the host answers it as a thread runner would (slash.ts) and the bridge waits for that answer. The answer is
+ * the result (a refusal keeps the owner's text in the box) and is also posted in the thread the command came from.
+ */
+async function sendToSdkMain(
+  ctx: BridgeContext,
+  f: { thread_id: string; command: string; args?: string },
+): Promise<TypedOutcome> {
+  const line = typedCommandLine(f.command, f.args)
+  if (line.length > WAKE_COMMAND_MAX) return { result: { ok: false, code: 'args_invalid', text: TYPED_WORDS.tooLong } }
+  const answer = await askMainCommand(ctx, line)
+  return {
+    result: { ok: answer.ok, ...(answer.ok ? {} : { code: answer.code ?? 'worker_unavailable' }), text: answer.text },
+    after: async () => {
+      try {
+        await postSystemNotice(ctx, answer.text, { thread: threadRef(ctx, f.thread_id), silent: true })
+      } catch (e) {
+        ctx.log.warn('typed command row not posted', { error: (e as Error).message })
+      }
+    },
+  }
+}
+
+/**
+ * Reads the pane until two reads in a row agree (and differ from before the Enter), at most SETTLE_POLLS reads. A screen
+ * that shows only the echoed command has no result yet: it keeps polling within the same bound.
+ */
+async function settle(
+  ctx: BridgeContext,
+  io: PaneIO,
+  p: Plan,
+  before: string[] | null,
+  line: string,
+): Promise<string[] | null> {
   let prev: string | null = null
   let rows: string[] | null = null
   for (let i = 0; i < SETTLE_POLLS; i++) {
     await new Promise<void>((r) => ctx.clock.setTimeout(r, SETTLE_POLL_MS))
     rows = await io.capture(p.session, p.paneId)
     const key = rows?.join('\n') ?? null
-    if (key !== null && key === prev && key !== (before?.join('\n') ?? null)) break
+    if (
+      key !== null &&
+      key === prev &&
+      key !== (before?.join('\n') ?? null) &&
+      printedRows(rows ?? [], line).length > 0
+    )
+      break
     prev = key
   }
   return rows

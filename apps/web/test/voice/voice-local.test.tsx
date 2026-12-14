@@ -1,6 +1,8 @@
 // Settings > Voice > "Voice on this Mac (free, private)": hidden on a Mac that does not list voice-local/1 (nothing is sent),
 // otherwise status, a download with progress and a disk note, the picker, Play sample, the engine choice for an owner who has
 // a voice command of their own, and Remove.
+
+import { t } from '@talos-app/testkit'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -22,6 +24,7 @@ beforeEach(() => {
         played.push(this.src)
         return Promise.resolve()
       }
+      pause() {}
       addEventListener() {}
       removeEventListener() {}
     },
@@ -60,6 +63,25 @@ describe('Voice on this Mac', () => {
     client.fakeVoiceLocal.finish()
     expect(await screen.findByText(/^Ready\./)).toBeTruthy()
     expect(screen.getByRole('button', { name: /Remove/ })).toBeTruthy()
+  })
+
+  it('stops asking the Mac for progress while the tab is hidden, and refreshes at once on return', async () => {
+    const client = createFakeClient()
+    show(client)
+    await userEvent.click(await screen.findByRole('button', { name: /Download/ }))
+    client.fakeVoiceLocal.progress(40, 'model')
+    await waitFor(() => expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('40'))
+    const vis = vi.spyOn(document, 'visibilityState', 'get')
+    vis.mockReturnValue('hidden')
+    document.dispatchEvent(new Event('visibilitychange'))
+    const spy = vi.spyOn(client.voiceLocal!, 'status')
+    await new Promise((r) => setTimeout(r, t(80)))
+    expect(spy).not.toHaveBeenCalled()
+    client.fakeVoiceLocal.finish()
+    vis.mockReturnValue('visible')
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(await screen.findByText(/^Ready\./)).toBeTruthy()
+    vis.mockRestore()
   })
 
   it('not enough free disk: the button is off and says how much is needed', async () => {
@@ -109,7 +131,7 @@ describe('Voice on this Mac', () => {
     expect(client.fakeVoiceLocal.calls).toContain('sample:bm_george')
   })
 
-  it('an owner with their own voice command can choose which voice reads aloud; nobody else sees the choice', async () => {
+  it('shows the engine choice for a configured command and hides it by default', async () => {
     const own = createFakeClient()
     own.fakeVoiceLocal.setHasCommand(true)
     show(own)
@@ -181,4 +203,71 @@ it('does not promise the peak install space back after a pre-download failure', 
   show(client)
   const button = await screen.findByRole('button', { name: /Remove/ })
   expect(button.textContent).not.toContain('1000 MB freed')
+})
+
+it.each(['auto', 'local'] as const)(
+  'lets the owner leave a saved command preference after the command is removed by choosing %s',
+  async (engine) => {
+    const client = createFakeClient()
+    const voice = client.fakeVoiceLocal
+    voice.finish()
+    voice.setHasCommand(true)
+    await voice.set({ engine: 'openai' })
+    voice.setHasCommand(false)
+    expect(await voice.status()).toMatchObject({ phase: 'ready', using: 'say', engine: 'openai' })
+    show(client)
+    await screen.findByLabelText('Voice')
+    expect(screen.queryByLabelText('Which voice reads aloud')).toBeTruthy()
+    const command = screen.getByRole<HTMLOptionElement>('option', { name: 'My own voice command (unavailable)' })
+    expect(command.selected).toBe(true)
+    expect(command.disabled).toBe(true)
+    await userEvent.selectOptions(screen.getByLabelText('Which voice reads aloud'), engine)
+    await waitFor(() => expect(voice.status0()).toMatchObject({ engine, using: 'local' }))
+    expect(screen.queryByLabelText('Which voice reads aloud')).toBeNull()
+  },
+)
+
+it('offers recovery when only the first voice status request fails', async () => {
+  const client = createFakeClient()
+  vi.spyOn(client.fakeVoiceLocal, 'status').mockRejectedValueOnce(new Error('Temporary connection failure'))
+  show(client)
+  expect((await screen.findByRole('alert')).textContent).toContain('Temporary connection failure')
+  expect(await client.fakeVoiceLocal.status()).toMatchObject({ phase: 'not_installed' })
+  expect(screen.queryByRole('button', { name: /retry|try again|refresh|download/i })).toBeTruthy()
+
+  await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+  expect(await screen.findByRole('button', { name: /Download/ })).toBeTruthy()
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+})
+
+it('replaces a still-playing voice preview when another voice is sampled', async () => {
+  const active = new Set<EventTarget>()
+  vi.stubGlobal(
+    'Audio',
+    class extends EventTarget {
+      play() {
+        active.add(this)
+        return Promise.resolve()
+      }
+      pause() {
+        active.delete(this)
+      }
+    },
+  )
+  const client = createFakeClient()
+  client.fakeVoiceLocal.finish()
+  const view = show(client)
+  const button = await screen.findByRole('button', { name: /Play sample/ })
+  await userEvent.click(button)
+  expect(active.size).toBe(1)
+  const [first] = active
+  await userEvent.selectOptions(screen.getByLabelText('Voice'), 'bm_george')
+  await userEvent.click(button)
+  expect(client.fakeVoiceLocal.calls).toContain('sample:bm_george')
+  expect(active.size).toBe(1)
+  expect(active.has(first)).toBe(false)
+  first.dispatchEvent(new Event('ended'))
+  view.unmount()
+  expect(active.size).toBe(0)
 })

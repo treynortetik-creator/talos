@@ -45,13 +45,22 @@ final class FakeApps: AppActivating, @unchecked Sendable {
   private var _running = false
   private var _activations = 0
   private var _asked: [String] = []
+  private var _looks = 0
   var running: Bool {
     get { lock.withLock { _running } }
     set { lock.withLock { _running = newValue } }
   }
   var activations: Int { lock.withLock { _activations } }
   var asked: [String] { lock.withLock { _asked } }
-  func isRunning(bundleID: String) -> Bool { lock.withLock { _running && bundleID == AppleInstallerFront.bundleID } }
+  /// How many times the helper was looked for (a look per try, running or not).
+  var looks: Int { lock.withLock { _looks } }
+  func isRunning(bundleID: String) -> Bool {
+    lock.withLock {
+      _looks += 1
+      return _running && bundleID == AppleInstallerFront.bundleID
+    }
+  }
+  func yieldActivation(toBundleID: String) {}
   func activate(bundleID: String) -> Bool {
     lock.withLock {
       _asked.append(bundleID)
@@ -60,11 +69,22 @@ final class FakeApps: AppActivating, @unchecked Sendable {
       return true
     }
   }
+  /// Apple's helper is frontmost once it has been raised (what the real system would say after a raise that worked).
+  /// A raise that works is not enough when Talos's own window keeps the front: `stayBehind` keeps the helper from ever being frontmost.
+  var stayBehind: Bool {
+    get { lock.withLock { _stayBehind } }
+    set { lock.withLock { _stayBehind = newValue } }
+  }
+  private var _stayBehind = false
+  var frontmostBundleId: String? { lock.withLock { _activations > 0 && !_stayBehind ? AppleInstallerFront.bundleID : nil } }
 }
 
 @MainActor
 final class Counts {
   var reinstalls = 0
+  var setAsides = 0
+  /// What the faked old-relay plan would move now (a test changes it between the screen and the press).
+  var oldRelayFiles: [String] = []
   var provisions = 0
   var permissionChoices: [PermissionMode] = []
   var agentStarts = 0
@@ -73,11 +93,18 @@ final class Counts {
   var startReasons: [String] = []
   /// Held start: the start does not answer until this is set.
   var startHeld = false
+  /// The helper's refusal of the start was a sign-in one (`needsYou` dialog login); the account then also reads signed out (#1432).
+  var startNeedsSignIn = false
+  /// #1393: the background helper's last problem, and how many times "Replace the old background helper" asked the install again.
+  /// The replace does not answer until this is cleared.
+  var replaceHeld = false
+  var replaces = 0
   var copied: [(String?, String)] = []
   let mac = FakeMacPairing()
   /// The order things happened in, for "before" claims.
   var log: [String] = []
   var shown = 0
+  var relayForgotten = 0
   var closed = 0
   var markerDuringProvision: [Bool] = []
   var ignoredSpace: [Bool] = []
@@ -110,6 +137,8 @@ extension ReadyFacts {
   }
 }
 
+private final class DropCount: @unchecked Sendable { var n = 0 }
+
 /// The coordinator on scratch deps: nothing here starts claude, opens a browser or touches the network.
 @Suite("Onboarding coordinator", .serialized, .guiExclusive, .enabled(if: guiTestsEnabled))
 @MainActor
@@ -121,11 +150,12 @@ struct OnboardingCoordinatorGuiTests {
   func make(
     provisions: [ProvisionOutcome], signedIn: Bool? = true, online: @escaping () -> Bool = { true }, signIn: ClaudeSignInCoordinator = .init(),
     claude: String? = nil, tools: [OnboardingCoordinator.ToolsSignal] = [], toolsInstalling: @escaping () -> Bool = { false },
-    gate: (@MainActor () async -> Void)? = nil, relay: Bool = true, apps: FakeApps = FakeApps(), macPinned: Bool = true,
+    gate: (@MainActor () async -> Void)? = nil, relay: Bool = true, oldRelay: Bool = false, oldRelayFresh: Bool = true, oldRelayMoves: Bool = true,
+    moveOutcome: OldRelayLeftovers.Outcome = .moved(folder: "/home/alex/.config/talos/app/app-old-2026-12-13"), wire: ((inout OnboardingCoordinator.Deps) -> Void)? = nil, hOverride: String? = nil, apps: FakeApps = FakeApps(), macPinned: Bool = true,
     autoStart: Bool = true, sdk: Bool = false, pollLimit: TimeInterval = 1, settledPoll: TimeInterval = 0.25, readFailLimit: TimeInterval = 120, factsOverride: (@MainActor () -> ReadyFacts?)? = nil
   ) -> (OnboardingCoordinator, FakePairing, Counts, String) {
     let c = Counts()
-    let h = home()
+    let h = hOverride ?? home()
     let pairing = FakePairing()
     var d = OnboardingCoordinator.Deps(pairing: pairing)
     d.home = h
@@ -166,17 +196,41 @@ struct OnboardingCoordinatorGuiTests {
       c.agentStarts += 1
       c.startNeedsServer.append(needsServer)
       c.log.append("start")
+      if c.startNeedsSignIn { c.facts = .fake(signedIn: false) }
       while c.startHeld { try? await Task.sleep(nanoseconds: 10_000_000) }
       return c.startReasons.isEmpty ? nil : c.startReasons.removeFirst()
+    }
+    d.startNeedsSignIn = { c.startNeedsSignIn }
+    d.replaceHelper = {
+      c.replaces += 1
+      while c.replaceHeld { try? await Task.sleep(nanoseconds: 10_000_000) }
+      c.log.append("replace")
     }
     d.macPairing = c.mac
     d.thisMacPinned = { macPinned }
     d.copyDetails = { c.copied.append(($0, $1)) }
+    d.forgetWindowRelay = { c.relayForgotten += 1 }
     d.showTalos = {
       c.shown += 1
       c.log.append("show")
     }
-    d.hasRelay = { relay }
+    // an earlier install's relay (#1362): found until the owner presses "I don't have an invite" and the files move
+    var oldRelayThere = oldRelay
+    d.hasRelay = { relay || oldRelayThere }
+    d.freshSetup = { oldRelay && oldRelayFresh }
+    c.oldRelayFiles = [h + "/talos-home/bridge.env"]
+    func planNow() -> OldRelayLeftovers.Plan? {
+      oldRelayThere && oldRelayMoves && !c.oldRelayFiles.isEmpty
+        ? OldRelayLeftovers.Plan(files: c.oldRelayFiles, folder: h + "/talos-home/app-old-2026-12-13") : nil
+    }
+    d.oldRelayPlan = { planNow() }
+    d.setAsideOldRelay = { shown in
+      c.setAsides += 1
+      guard planNow() == shown else { return .changed }  // the real one (OldRelayLeftovers.setAside) refuses the same way
+      guard planNow() != nil else { return .nothing }
+      if case .moved = moveOutcome { oldRelayThere = false }
+      return moveOutcome
+    }
     d.requestHello = { c.hellos.append($0) }
     d.closeWindow = { c.closed += 1 }
     d.offlinePoll = 0.05
@@ -186,6 +240,7 @@ struct OnboardingCoordinatorGuiTests {
     d.askAppleAgain = { c.reinstalls += 1 }
     d.readyHold = 0.15
     d.frontInterval = 0.02
+    wire?(&d)
     let co = OnboardingCoordinator(deps: d)
     // the owner pressing Start the moment it lights, so the older tests keep reading as before; `autoStart: false` is the real screen
     if autoStart { pressStartWhenLit(co) }
@@ -310,10 +365,27 @@ struct OnboardingCoordinatorGuiTests {
     co.send(.getStarted)
     #expect(await pumpUntil(3) { co.flow.step == .appleTools })
     #expect(apps.activations == 0, "Apple's helper is not up yet: nothing to raise, and it keeps looking")
-    #expect(await pumpUntil(1) { apps.asked.count >= 3 })
+    #expect(await pumpUntil(1) { apps.looks >= 3 })
     apps.running = true  // Apple's window opened behind ours
     #expect(await pumpUntil(3) { apps.activations >= 1 }, "it is raised without the owner pressing anything")
     #expect(apps.asked.allSatisfy { $0 == "com.apple.dt.CommandLineTools.installondemand" })
+    release = true
+    #expect(await pumpUntil(5) { co.flow.step == .phone })
+  }
+
+  @Test func aHelperThatStaysBehindTalosMakesStepOneSayWhereItIsAndContinueStillCarriesOn() async throws {
+    let apps = FakeApps()
+    apps.stayBehind = true
+    var release = false
+    let (co, _, _, h) = make(provisions: [.ok], signedIn: true, tools: [.asking], gate: { while !release { try? await Task.sleep(nanoseconds: 20_000_000) } }, apps: apps)
+    defer { try? FileManager.default.removeItem(atPath: h) }
+    co.send(.getStarted)
+    #expect(await pumpUntil(3) { co.flow.step == .appleTools })
+    apps.running = true
+    #expect(await pumpUntil(8) { co.flow.appleBehind }, "it ran but never came to the front: the step says where it is")
+    apps.stayBehind = false
+    co.actions.showAppleWindow()
+    #expect(await pumpUntil(3) { !co.flow.appleBehind }, "once it is in front the usual line is back")
     release = true
     #expect(await pumpUntil(5) { co.flow.step == .phone })
   }
@@ -472,6 +544,323 @@ struct OnboardingCoordinatorGuiTests {
     #expect(c.closed == 1)
   }
 
+  @Test func anOldRelayOnAFreshSetupStillOffersTheInviteChoiceAndMovesNothingBeforeThePress() async throws {
+    let (co, pairing, c, h) = make(provisions: [.ok], signedIn: true, relay: false, oldRelay: true)
+    defer { try? FileManager.default.removeItem(atPath: h) }
+    #expect(co.flow.needsInviteChoice, "a relay found in old files does not hide the invite choice")
+    co.actions.getStarted(.ask)
+    #expect(await pumpUntil(3) { co.flow.step == .join })
+    #expect(c.setAsides == 0, "Get started and the invite screen move nothing")
+    #expect(co.extras.oldRelayWarning?.contains("app-old-2026-12-13") == true, "the screen says what would be set aside, before the press")
+    co.actions.withoutInvite()
+    #expect(c.setAsides == 1)
+    #expect(co.extras.oldRelayNote == JoinCopy.oldServerMoved(folder: "/home/alex/.config/talos/app/app-old-2026-12-13"))
+    #expect(co.extras.oldRelayWarning == nil)
+    #expect(await pumpUntil(3) { co.flow.step == .hello })
+    #expect(c.startNeedsServer == [false] && c.mac.starts == 0 && pairing.starts == 0, "no Connect this Mac step against the old relay")
+  }
+
+  @Test func withAnInviteNothingIsMoved() async throws {
+    let (co, _, c, h) = make(provisions: [.ok], signedIn: true, relay: false, oldRelay: true)
+    defer { try? FileManager.default.removeItem(atPath: h) }
+    co.actions.getStarted(.ask)
+    #expect(await pumpUntil(3) { co.flow.step == .join })
+    co.send(.joinDone)  // the Join path as it runs today: a server was joined during setup
+    #expect(c.setAsides == 0)
+    #expect(co.extras.oldRelayNote == nil)
+  }
+
+  @Test func theWarningIsAbsentWhenNothingWouldMove() async throws {
+    let (co, _, c, h) = make(provisions: [.ok], signedIn: true, relay: false, oldRelay: true, oldRelayMoves: false)
+    defer { try? FileManager.default.removeItem(atPath: h) }
+    co.actions.getStarted(.ask)
+    #expect(await pumpUntil(3) { co.flow.step == .join })
+    #expect(co.extras.oldRelayWarning == nil)
+    co.actions.withoutInvite()
+    #expect(co.extras.oldRelayNote == JoinCopy.oldServerLeftInPlace, "the old server is still known and was left alone: one plain line says why")
+    #expect(c.setAsides == 1, "the press asks; the plan said nothing moves")
+    #expect(await pumpUntil(3) { co.flow.step == .hello })
+    #expect(c.startNeedsServer == [false] && c.mac.starts == 0, "no dead end: the old server is never waited for or paired with after that choice")
+  }
+
+  @Test func everyOutcomeThatLeavesTheOldServerInPlaceStillGoesOnWithoutAServer() async throws {
+    for outcome in [OldRelayLeftovers.Outcome.notMoved, .stuck(folder: "/home/alex/x/app-old-2026-12-13", names: ["bridge.key"])] {
+      let (co, pairing, c, h) = make(provisions: [.ok], signedIn: true, relay: false, oldRelay: true, moveOutcome: outcome)
+      defer { try? FileManager.default.removeItem(atPath: h) }
+      co.actions.getStarted(.ask)
+      #expect(await pumpUntil(3) { co.flow.step == .join })
+      co.actions.withoutInvite()
+      #expect(await pumpUntil(3) { co.flow.step == .hello })
+      #expect(c.startNeedsServer == [false] && c.mac.starts == 0 && pairing.starts == 0)
+    }
+  }
+
+  @Test func whenWhatWouldMoveChangesAfterTheWarningThePressMovesNothingAndTheWarningUpdates() async throws {
+    let (co, _, c, h) = make(provisions: [.ok], signedIn: true, relay: false, oldRelay: true)
+    defer { try? FileManager.default.removeItem(atPath: h) }
+    co.actions.getStarted(.ask)
+    #expect(await pumpUntil(3) { co.flow.step == .join })
+    let first = try #require(co.extras.oldRelayWarning)
+    c.oldRelayFiles = []  // the bridge exited / the date rolled over: the plan is not the one shown
+    co.actions.withoutInvite()
+    #expect(co.flow.step == .join && co.flow.needsInviteChoice, "the owner stays on the screen")
+    #expect(co.extras.oldRelayNote == nil)
+    #expect(co.extras.oldRelayWarning == nil && first != "", "the warning was refreshed to what is true now")
+    co.actions.withoutInvite()  // the second press sees the screen as it is now
+    #expect(await pumpUntil(3) { co.flow.step == .hello })
+  }
+
+  @Test func aWarningThatWasNeverShownIsNotFollowedByAMoveThatAppearedMeanwhile() async throws {
+    let (co, _, c, h) = make(provisions: [.ok], signedIn: true, relay: false, oldRelay: true)
+    defer { try? FileManager.default.removeItem(atPath: h) }
+    c.oldRelayFiles = []
+    co.actions.getStarted(.ask)
+    #expect(await pumpUntil(3) { co.flow.step == .join })
+    #expect(co.extras.oldRelayWarning == nil)
+    c.oldRelayFiles = [h + "/talos-home/bridge.env"]  // a plan appears after the screen was drawn
+    co.actions.withoutInvite()
+    #expect(co.flow.step == .join)
+    #expect(co.extras.oldRelayWarning != nil, "now the screen says it")
+  }
+
+  @Test func aFailedMacConnectionOffersAWayOutThatGoesOnWithoutAServer() async throws {
+    let (co, _, c, h) = make(provisions: [.ok], signedIn: true, relay: true, macPinned: false)
+    defer { try? FileManager.default.removeItem(atPath: h) }
+    co.send(.getStarted)
+    #expect(await pumpUntil(3) { co.flow.step == .thisMac })
+    c.mac.onEvent?(.macFailed(OnboardingCopy.macFailed))
+    #expect(co.flow.mac == .failed(OnboardingCopy.macFailed))
+    co.actions.setUpWithoutServer()
+    #expect(co.flow.step == .hello)
+    #expect(c.shown == 1 && c.closed == 1 && c.hellos == [false])
+  }
+
+  @Test func theWayOutIsOnlyOfferedOnAFailedMacConnection() async throws {
+    let (co, _, c, h) = make(provisions: [.ok], signedIn: true, relay: true, macPinned: false)
+    defer { try? FileManager.default.removeItem(atPath: h) }
+    co.send(.getStarted)
+    #expect(await pumpUntil(3) { co.flow.step == .thisMac })
+    co.actions.setUpWithoutServer()  // still working: not failed
+    #expect(co.flow.step == .thisMac && c.shown == 0)
+  }
+
+  @Test func aSetupThatIsNotFreshKeepsTheKnownRelayAndAsksNoInviteQuestion() async throws {
+    let (co, _, c, h) = make(provisions: [.ok], signedIn: true, relay: false, oldRelay: true, oldRelayFresh: false)
+    defer { try? FileManager.default.removeItem(atPath: h) }
+    #expect(!co.flow.needsInviteChoice)
+    co.actions.getStarted(.ask)
+    #expect(c.setAsides == 0)
+  }
+
+  @Test func aFailedMoveIsToldToTheOwnerInPlainWords() async throws {
+    for (outcome, line) in [
+      (OldRelayLeftovers.Outcome.notMoved, JoinCopy.oldServerNotMoved),
+      (.stuck(folder: "/home/alex/.config/talos/app/app-old-2026-12-13", names: ["bridge.key"]), JoinCopy.oldServerStuck(folder: "/home/alex/.config/talos/app/app-old-2026-12-13")),
+    ] {
+      let (co, _, _, h) = make(provisions: [.ok], signedIn: true, relay: false, oldRelay: true, moveOutcome: outcome)
+      defer { try? FileManager.default.removeItem(atPath: h) }
+      co.actions.getStarted(.ask)
+      #expect(await pumpUntil(3) { co.flow.step == .join })
+      co.actions.withoutInvite()
+      #expect(co.extras.oldRelayNote == line)
+    }
+  }
+
+  // MARK: the real wiring (OnboardingLive.wireOldRelay) and the real setup marker (written by runDownload), leftovers on a scratch disk
+
+  private struct OldInstall {
+    let h: String
+    var talos: String { h + "/talos-home" }
+    init(_ h: String) throws {
+      self.h = h
+      try FileManager.default.createDirectory(atPath: talos, withIntermediateDirectories: true)
+    }
+    func put(_ name: String, _ body: String = "old") throws {
+      try body.write(toFile: talos + "/" + name, atomically: true, encoding: .utf8)
+    }
+    /// An earlier install: a relay, a key, phones, and a bridge that is gone; everything an hour old.
+    func plant() throws {
+      try put("bridge.env", "TALOS_APP_RELAY_URL=https://old-relay.example.com\n")
+      try put("bridge.key", "KEY")
+      try put("devices.json", "DEV")
+      try FileManager.default.createDirectory(atPath: talos + "/join-keys", withIntermediateDirectories: true)
+      try put("status.json", #"{"v":1,"pid":2147483000,"mode":"live","relay":{"connected":false},"updated_at":"2026-12-10T12:00:00Z"}"#)
+      for n in try FileManager.default.contentsOfDirectory(atPath: talos) {
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-3600)], ofItemAtPath: talos + "/" + n)
+      }
+    }
+    func has(_ n: String) -> Bool { OldRelayLeftovers.present(talos + "/" + n) }
+    var folders: [String] { ((try? FileManager.default.contentsOfDirectory(atPath: talos)) ?? []).filter { $0.hasPrefix("app-old-") } }
+  }
+
+  private func realWiring(_ install: OldInstall, dropped: @escaping () -> Void) -> (inout OnboardingCoordinator.Deps) -> Void {
+    { d in
+      OnboardingLive.wireOldRelay(
+        &d, userHome: install.h, talosHome: { install.talos }, configPath: install.h + "/desktop.json", dropRelay: dropped)
+      d.hasRelay = { install.has("bridge.env") }
+    }
+  }
+
+  @Test func throughTheRealWiringAFreshSetupShowsTheWarningAndThePressMovesTheOldFiles() async throws {
+    let h = home()
+    let install = try OldInstall(h)
+    defer { try? FileManager.default.removeItem(atPath: h) }
+    try install.plant()
+    let dropped = DropCount()
+    let (co, pairing, c, _) = make(
+      provisions: [.ok], signedIn: true, relay: false, wire: realWiring(install) { dropped.n += 1 }, hOverride: h)
+    #expect(co.flow.needsInviteChoice)
+    co.actions.getStarted(.ask)  // runDownload writes the real setup marker before the invite screen
+    #expect(OnboardingMarker.isPending(home: h))
+    #expect(await pumpUntil(3) { co.flow.step == .join })
+    let warning = try #require(co.extras.oldRelayWarning, "the marker exists, but the files are older than it: the warning shows")
+    #expect(warning.contains("~/talos-home/app-old-") && warning.contains("paired again"))
+    #expect(install.folders.isEmpty, "nothing moved before the press")
+    co.actions.withoutInvite()
+    let folder = try #require(install.folders.first)
+    for n in ["bridge.env", "bridge.key", "devices.json", "join-keys"] {
+      #expect(!install.has(n) && OldRelayLeftovers.present(install.talos + "/" + folder + "/" + n), Comment(rawValue: n))
+    }
+    #expect(install.has("status.json"), "not ours")
+    #expect(dropped.n == 1)
+    #expect(co.extras.oldRelayNote == JoinCopy.oldServerMoved(folder: "~/talos-home/" + folder))
+    #expect(await pumpUntil(3) { co.flow.step == .hello })
+    #expect(c.startNeedsServer == [false] && pairing.starts == 0 && c.mac.starts == 0)
+  }
+
+  @Test func throughTheRealWiringAKeyNewerThanTheSetupMarkerMovesNothingAndTheOwnerIsNotStuck() async throws {
+    let h = home()
+    let install = try OldInstall(h)
+    defer { try? FileManager.default.removeItem(atPath: h) }
+    try install.plant()
+    // provisioning runs after the marker is written: a Join in this setup would have made the key here
+    let (co, pairing, c, _) = make(
+      provisions: [.ok], signedIn: true, gate: { try? install.put("bridge.key", "JOINED") }, relay: false,
+      wire: realWiring(install) {}, hOverride: h)
+    co.actions.getStarted(.ask)
+    #expect(await pumpUntil(3) { co.flow.step == .join })
+    #expect(co.extras.oldRelayWarning == nil, "a file of this setup is there: nothing would move, so nothing is said")
+    co.actions.withoutInvite()
+    #expect(install.folders.isEmpty)
+    #expect(try String(contentsOfFile: install.talos + "/bridge.key", encoding: .utf8) == "JOINED")
+    #expect(install.has("bridge.env") && install.has("devices.json") && install.has("join-keys"))
+    #expect(co.extras.oldRelayNote == JoinCopy.oldServerLeftInPlace)
+    #expect(await pumpUntil(3) { co.flow.step == .hello }, "no dead end: setup goes on without a server")
+    #expect(c.startNeedsServer == [false] && pairing.starts == 0 && c.mac.starts == 0)
+  }
+
+  @Test func throughTheRealWiringAPlanThatChangedAfterTheWarningMovesNothingUntilTheOwnerSeesTheNewOne() async throws {
+    let h = home()
+    let install = try OldInstall(h)
+    defer { try? FileManager.default.removeItem(atPath: h) }
+    try install.plant()
+    let (co, _, _, _) = make(provisions: [.ok], signedIn: true, relay: false, wire: realWiring(install) {}, hOverride: h)
+    co.actions.getStarted(.ask)
+    #expect(await pumpUntil(3) { co.flow.step == .join })
+    #expect(co.extras.oldRelayWarning != nil)
+    try FileManager.default.removeItem(atPath: install.talos + "/devices.json")  // what would move is no longer what the screen listed
+    co.actions.withoutInvite()
+    #expect(co.flow.step == .join && install.folders.isEmpty && install.has("bridge.key"), "nothing moved, the owner stays")
+    co.actions.withoutInvite()  // the screen was refreshed, so this press matches what it shows
+    #expect(install.folders.count == 1 && !install.has("bridge.key"))
+    #expect(await pumpUntil(3) { co.flow.step == .hello })
+  }
+
+  // MARK: #1362 R2-1: a setup that cannot reach a server has a way out, and the choice outlives a relaunch
+
+  /// The marker closures the live wiring gives (`OnboardingLive.wireOldRelay`), over the test's own folder.
+  private func markerWiring(_ h: String) -> (inout OnboardingCoordinator.Deps) -> Void {
+    { d in
+      d.localOnlyChosen = { OnboardingMarker.isLocalOnly(home: h) }
+      d.rememberLocalOnly = { OnboardingMarker.setLocalOnly($0, home: h) }
+    }
+  }
+
+  @Test func aStartThatCannotReachTheServerOffersSetUpWithoutAServerAndItGoesOnLocalOnly() async throws {
+    let h = home()
+    let (co, _, c, _) = make(provisions: [.ok], signedIn: true, relay: true, wire: markerWiring(h), hOverride: h)
+    defer { try? FileManager.default.removeItem(atPath: h) }
+    c.startReasons = [OnboardingCopy.startNoServer]
+    co.send(.getStarted)
+    #expect(await pumpUntil(3) { if case .failed = co.flow.start { return true } else { return false } })
+    #expect(co.flow.step == .readiness && co.flow.offersSetUpWithoutServer)
+    co.actions.setUpWithoutServer()
+    #expect(co.flow.step == .hello && co.flow.choseLocalSetup)
+    #expect(c.shown == 1 && c.closed == 1 && c.hellos == [false])
+    #expect(c.startNeedsServer == [true] && c.agentStarts == 1, "no second server wait")
+    #expect(c.relayForgotten == 1, "the window lets go of the dead server before Talos is shown")
+  }
+
+  // #1362 R3-1: a setup that ends with a server (the plain path) keeps the window's relay.
+  @Test func aSetupThatEndsWithAServerKeepsTheWindowsRelay() async throws {
+    let (co, _, c, h) = make(provisions: [.ok], signedIn: true)
+    defer { try? FileManager.default.removeItem(atPath: h) }
+    co.actions.getStarted(.ask)
+    #expect(await pumpUntil(3) { co.flow.step == .phone })
+    co.actions.chooseThisMacOnly()
+    #expect(co.flow.step == .hello && c.shown == 1)
+    #expect(!co.flow.choseLocalSetup && c.relayForgotten == 0)
+  }
+
+  @Test func otherStartFailuresDoNotOfferSetUpWithoutAServer() async throws {
+    for why in ["Another agent is already using this account.", OnboardingCopy.startNoStatus, OnboardingCopy.startSlow] {
+      let (co, _, c, h) = make(provisions: [.ok], signedIn: true, relay: true)
+      defer { try? FileManager.default.removeItem(atPath: h) }
+      c.startReasons = [why]
+      co.send(.getStarted)
+      #expect(await pumpUntil(3) { if case .failed = co.flow.start { return true } else { return false } })
+      #expect(!co.flow.offersSetUpWithoutServer, Comment(rawValue: why))
+      co.actions.setUpWithoutServer()
+      #expect(co.flow.step == .readiness && !co.flow.choseLocalSetup && c.shown == 0, Comment(rawValue: why))
+    }
+  }
+
+  @Test func aLocalOnlyChoiceSurvivesARelaunchAndTheServerIsNotWaitedFor() async throws {
+    let h = home()
+    defer { try? FileManager.default.removeItem(atPath: h) }
+    let (first, _, _, _) = make(provisions: [.ok], signedIn: true, relay: false, wire: markerWiring(h), hOverride: h)
+    first.actions.getStarted(.ask)  // runDownload writes the setup marker
+    #expect(await pumpUntil(3) { first.flow.step == .join })
+    #expect(OnboardingMarker.isPending(home: h) && !OnboardingMarker.isLocalOnly(home: h))
+    first.actions.withoutInvite()
+    #expect(OnboardingMarker.isLocalOnly(home: h))
+    // the app is opened again: a relay is known (an old one), the marker says setup is going on
+    let (again, _, c2, _) = make(
+      provisions: [.ok], signedIn: true, relay: true, oldRelay: true, oldRelayFresh: false, wire: markerWiring(h), hOverride: h)
+    #expect(again.flow.choseLocalSetup && !again.flow.needsInviteChoice)
+    again.send(.getStarted)
+    #expect(await pumpUntil(3) { again.flow.step == .hello })
+    #expect(c2.startNeedsServer == [false])
+  }
+
+  @Test func clearingTheMarkerClearsTheLocalOnlyChoice() async throws {
+    let h = home()
+    defer { try? FileManager.default.removeItem(atPath: h) }
+    OnboardingMarker.set(home: h)
+    OnboardingMarker.setLocalOnly(true, home: h)
+    #expect(OnboardingMarker.isLocalOnly(home: h))
+    OnboardingMarker.clear(home: h)
+    #expect(!OnboardingMarker.isLocalOnly(home: h) && !FileManager.default.fileExists(atPath: OnboardingMarker.localOnlyPath(home: h)))
+    OnboardingMarker.setLocalOnly(true, home: h)  // a file left without its marker is not a choice of this setup
+    #expect(!OnboardingMarker.isLocalOnly(home: h))
+  }
+
+  @Test func storingTheChoiceLeavesTheMarkersTimeAlone() async throws {
+    let h = home()
+    defer { try? FileManager.default.removeItem(atPath: h) }
+    OnboardingMarker.set(home: h)
+    let old = Date(timeIntervalSince1970: 1_700_000_000)
+    try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: OnboardingMarker.path(home: h))
+    OnboardingMarker.setLocalOnly(true, home: h)
+    OnboardingMarker.set(home: h)
+    #expect(OnboardingMarker.startedAt(home: h) == old)
+  }
+
+  @Test func theFolderIsShownAsTheOwnerReadsIt() {
+    #expect(OnboardingCoordinator.shownPath("/home/alex/.config/talos/app/app-old-2026-12-13", userHome: "/home/alex") == "~/.config/talos/app/app-old-2026-12-13")
+    #expect(OnboardingCoordinator.shownPath("/srv/other/x", userHome: "/home/alex") == "/srv/other/x")
+  }
+
   @Test func yesWithAPlaceToConnectStartsThePairingAndAConnectedPhoneAsksForTheConnectedHello() async throws {
     let (co, pairing, c, h) = make(provisions: [.ok], signedIn: true, relay: true)
     defer { try? FileManager.default.removeItem(atPath: h) }
@@ -624,6 +1013,67 @@ struct OnboardingCoordinatorGuiTests {
     co.actions.startAgain()
     #expect(await pumpUntil(3) { co.flow.step == .phone })
     #expect(c.agentStarts == 2)
+  }
+
+  /// #1432 item 4: a start the helper refused because Claude is signed out leads to the app's own sign-in step (the Claude row's Sign in
+  /// button), not to the failed screen that carries the Terminal command.
+  @Test func aSignInRefusalLeadsToTheAppsOwnSignInStepNotTheTerminalCommand() async throws {
+    let (co, _, c, h) = make(provisions: [.ok], signedIn: true)
+    defer { try? FileManager.default.removeItem(atPath: h) }
+    c.startNeedsSignIn = true
+    c.startReasons = ["Talos is not signed in to Claude. Run `claude auth login` in a Terminal."]
+    co.send(.getStarted)
+    #expect(await pumpUntil(3) { co.flow.claude == .signIn })
+    #expect(co.flow.step == .readiness && co.flow.start == .idle, "no failed screen, no Terminal command: \(co.flow.start)")
+    #expect(co.flow.readinessRows.first?.detail == OnboardingCopy.rowSignIn)
+  }
+
+  /// #1393: the failed Start screen offers "Replace the old background helper" only when the helper's refusal names an older helper; the
+  /// button asks the install again (once), then starts again.
+  @Test func theReplaceButtonShowsOnlyForTheOldHelperRefusalAndAsksTheInstallThenStartsAgain() async throws {
+    let (co, _, c, h) = make(provisions: [.ok], signedIn: true)
+    defer { try? FileManager.default.removeItem(atPath: h) }
+    c.startReasons = ["The old background helper would not stop, so the app did not replace it.", "Talos is taking too long to start."]
+    co.send(.getStarted)
+    #expect(await pumpUntil(3) { if case .failed = co.flow.start { return true } else { return false } })
+    #expect(co.extras.replaceHelperOffered)
+    co.actions.replaceHelper()
+    #expect(c.replaces == 0 || c.replaces == 1)
+    #expect(await pumpUntil(3) { co.flow.step == .phone || c.agentStarts == 2 })
+    #expect(c.replaces == 1, "the install was asked again once")
+    let order = c.log.filter { $0 == "start" || $0 == "replace" }
+    #expect(order == ["start", "replace", "start"], "the replace comes before the second start: \(order)")
+    #expect(!co.extras.replaceHelperOffered)
+    // any other refusal: no button
+    let (co2, _, c2, h2) = make(provisions: [.ok], signedIn: true)
+    defer { try? FileManager.default.removeItem(atPath: h2) }
+    c2.startReasons = ["Talos is taking too long to start."]
+    co2.send(.getStarted)
+    #expect(await pumpUntil(3) { if case .failed = co2.flow.start { return true } else { return false } })
+    #expect(!co2.extras.replaceHelperOffered)
+    co2.actions.replaceHelper()
+    await pump(0.2)
+    #expect(c2.replaces == 0, "a press without the offer does nothing")
+  }
+
+  /// #1393 R1-6: while Replace runs the button says "Replacing…" and Start again does nothing; when it is done the start goes once.
+  @Test func whileTheReplaceRunsTheScreenSaysSoAndStartAgainWaits() async throws {
+    let (co, _, c, h) = make(provisions: [.ok], signedIn: true)
+    defer { try? FileManager.default.removeItem(atPath: h) }
+    c.startReasons = ["The old background helper would not stop, so the app did not replace it."]
+    co.send(.getStarted)
+    #expect(await pumpUntil(3) { if case .failed = co.flow.start { return true } else { return false } })
+    c.replaceHeld = true
+    co.actions.replaceHelper()
+    #expect(await pumpUntil(3) { co.extras.replacing })
+    #expect(!co.extras.replaceHelperOffered || co.extras.replacing)
+    let starts = c.agentStarts
+    co.actions.startAgain()
+    co.actions.replaceHelper()
+    await pump(0.2)
+    #expect(c.agentStarts == starts && c.replaces == 1, "Start again and a second Replace do nothing meanwhile")
+    c.replaceHeld = false
+    #expect(await pumpUntil(3) { !co.extras.replacing && c.agentStarts == starts + 1 })
   }
 
   @Test func copyDetailsHandsOverTheReasonOnScreenAndTheStepsName() async throws {

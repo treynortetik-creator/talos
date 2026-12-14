@@ -13,6 +13,7 @@ import {
   sdkCompactBoundary,
   sdkResult,
 } from '@talos-app/testkit'
+import { CONTEXT_ASK_MS } from '../../src/sdk-thread/context-meter.ts'
 import type { SdkQueryFn, SdkThreadPort, StoredSdk } from '../../src/sdk-thread/port.ts'
 import { SdkThreadRunner } from '../../src/sdk-thread/runner.ts'
 import { SLASH_WORDS } from '../../src/sdk-thread/slash.ts'
@@ -218,4 +219,170 @@ it('reports busy when a turn begins while the command list is being read', async
   expect(await r.runner.slash('trip', '/compact')).toEqual({ ok: false, text: SLASH_WORDS.busy })
   expect(r.runner.stateOf('trip')).toBe('running')
   expect(typed(child)).not.toContain('/compact')
+})
+
+describe('/mcp on an SDK thread (#1469)', () => {
+  const SERVERS = [
+    { name: 'echo-test', status: 'connected' },
+    { name: 'files', status: 'failed' },
+    { name: 'old', status: 'disabled' },
+  ]
+
+  it('a bare /mcp lists each server and its status, and types nothing into the session', async () => {
+    const r = mk({ mcp: SERVERS })
+    const child = await idle(r)
+    const a = await r.runner.slash('trip', '/mcp')
+    expect(a).toEqual({ ok: true, text: 'echo-test: connected\nfiles: failed\nold: disabled' })
+    expect(typed(child)).toHaveLength(1) // only the pointer
+  })
+
+  it('/mcp disable <name> and /mcp enable <name> call the SDK toggle with (name, false) and (name, true)', async () => {
+    const r = mk({ mcp: SERVERS })
+    const child = await idle(r)
+    expect(await r.runner.slash('trip', '/mcp disable echo-test')).toEqual({ ok: true, text: 'echo-test is off now.' })
+    expect(await r.runner.slash('trip', '/mcp enable echo-test')).toEqual({ ok: true, text: 'echo-test is on now.' })
+    expect(child.toggles).toEqual([
+      ['echo-test', false],
+      ['echo-test', true],
+    ])
+    expect(typed(child)).toHaveLength(1)
+  })
+
+  it('works while a turn runs: it is a control call, not a turn', async () => {
+    const r = mk({ mcp: SERVERS })
+    const child = await idle(r)
+    await r.runner.slash('trip', '/compact')
+    expect(r.runner.stateOf('trip')).toBe('running')
+    expect((await r.runner.slash('trip', '/mcp disable files')).text).toBe('files is off now.')
+    expect(child.toggles).toEqual([['files', false]])
+  })
+
+  it('a server the session does not have is answered in words, and nothing is toggled', async () => {
+    const r = mk({ mcp: SERVERS })
+    const child = await idle(r)
+    expect(await r.runner.slash('trip', '/mcp disable nope')).toEqual({
+      ok: false,
+      text: SLASH_WORDS.mcpNoServer('nope'),
+    })
+    expect(await r.runner.slash('trip', '/mcp enable')).toEqual({ ok: false, text: SLASH_WORDS.mcpUsage('enable') })
+    expect(child.toggles).toEqual([])
+  })
+
+  it('a session that is not running is answered as not running', async () => {
+    const r = mk({ mcp: SERVERS })
+    expect(await r.runner.slash('trip', '/mcp')).toEqual({ ok: false, text: SLASH_WORDS.notRunning })
+  })
+})
+
+// #1531: the SDK answers /context as a control call (getContextUsage), the way /mcp is answered. Typed into the stream as a turn its answer
+// went to the session's own transcript and never reached the thread, which showed only "Sent /context to the session.".
+describe('/context on an SDK thread (#1531)', () => {
+  const USAGE = { totalTokens: 89_000, maxTokens: 400_000, rawMaxTokens: 1_000_000, percentage: 22.25 }
+
+  it('answers with the session’s own figure and types nothing into it', async () => {
+    const r = mk({ contextUsage: USAGE })
+    const child = await idle(r)
+    const a = await r.runner.slash('trip', '/context')
+    expect(a).toEqual({ ok: true, text: 'Context: 89k of 400k tokens (22%).' })
+    expect(typed(child)).toHaveLength(1) // only the pointer
+  })
+
+  it('a session whose window is 1M reads against 1M', async () => {
+    const r = mk({ contextUsage: { ...USAGE, maxTokens: 1_000_000 } })
+    await idle(r)
+    expect((await r.runner.slash('trip', '/context')).text).toBe('Context: 89k of 1M tokens (9%).')
+  })
+
+  it('works while a turn runs: it is a control call, not a turn', async () => {
+    const r = mk({ contextUsage: USAGE })
+    await r.runner.notify('trip')
+    await flush()
+    expect(r.runner.stateOf('trip')).toBe('running')
+    expect(await r.runner.slash('trip', '/context')).toMatchObject({ ok: true })
+  })
+
+  it('a child that cannot answer takes the usual road: the line is typed in', async () => {
+    const r = mk()
+    const child = await idle(r)
+    expect(await r.runner.slash('trip', '/context')).toEqual({ ok: true, text: SLASH_WORDS.sent('context') })
+    expect(typed(child).at(-1)).toBe('/context')
+  })
+
+  // the lead's rule: when the SDK call cannot give a figure, today's road: typed in, answered "Sent /context", never an error or a 0%
+  describe('falls back to typing the line in when the call gives no figure', () => {
+    const fallbacks: Array<[string, () => unknown]> = [
+      [
+        'throws',
+        () => {
+          throw new Error('boom')
+        },
+      ],
+      ['rejects', () => Promise.reject(new Error('boom'))],
+      ['maxTokens 0', () => ({ totalTokens: 89_000, maxTokens: 0, rawMaxTokens: 0, percentage: 0 })],
+      ['maxTokens NaN', () => ({ totalTokens: 89_000, maxTokens: Number.NaN, rawMaxTokens: 0, percentage: 0 })],
+      ['maxTokens Infinity', () => ({ totalTokens: 89_000, maxTokens: Number.POSITIVE_INFINITY })],
+      ['maxTokens negative', () => ({ totalTokens: 89_000, maxTokens: -5 })],
+      ['totalTokens NaN', () => ({ totalTokens: Number.NaN, maxTokens: 400_000 })],
+      ['no object', () => undefined],
+    ]
+    for (const [name, answer] of fallbacks)
+      it(name, async () => {
+        const r = mk({ contextUsage: answer })
+        const child = await idle(r)
+        expect(await r.runner.slash('trip', '/context')).toEqual({ ok: true, text: SLASH_WORDS.sent('context') })
+        expect(typed(child).at(-1)).toBe('/context')
+      })
+
+    it('the method is missing', async () => {
+      const r = mk({ contextUsage: { totalTokens: 1, maxTokens: 2, rawMaxTokens: 2, percentage: 50 } })
+      const child = await idle(r)
+      ;(child as unknown as { getContextUsage?: unknown }).getContextUsage = undefined
+      expect(await r.runner.slash('trip', '/context')).toEqual({ ok: true, text: SLASH_WORDS.sent('context') })
+      expect(typed(child).at(-1)).toBe('/context')
+    })
+
+    it('the call hangs: after the short bound the line is typed in, not waited on for a minute', async () => {
+      const r = mk({ contextUsage: () => new Promise(() => {}) })
+      const child = await idle(r)
+      const asked = r.runner.slash('trip', '/context')
+      await flush()
+      r.clock.advance(CONTEXT_ASK_MS)
+      expect(await asked).toEqual({ ok: true, text: SLASH_WORDS.sent('context') })
+      expect(typed(child).at(-1)).toBe('/context')
+    })
+  })
+
+  it('/context with arguments is left to the session', async () => {
+    const r = mk({ contextUsage: USAGE })
+    const child = await idle(r)
+    await r.runner.slash('trip', '/context now')
+    expect(typed(child).at(-1)).toBe('/context now')
+  })
+})
+
+it('accepts a command after a transcript-only user message', async () => {
+  const r = mk()
+  const child = await idle(r)
+  child.say({
+    type: 'user',
+    shouldQuery: false,
+    parent_tool_use_id: null,
+    message: { role: 'user', content: 'Context for the next turn' },
+  })
+  await flush()
+  expect(child.turnOpen).toBe(false)
+  expect(await r.runner.slash('trip', '/review')).toMatchObject({ ok: true })
+  expect(typed(child).at(-1)).toBe('/review')
+})
+
+it('returns local slash output in the trace for an accepted command', async () => {
+  const r = mk({ commands: [{ name: 'cost' }] })
+  const child = await idle(r)
+  expect((await r.runner.slash('trip', '/cost')).ok).toBe(true)
+  expect(typed(child).at(-1)).toBe('/cost')
+  child.say({ type: 'system', subtype: 'local_command_output', content: 'Total cost: $0.04' })
+  child.finishTurn()
+  await flush()
+  expect(r.runner.stateOf('trip')).toBe('idle')
+  expect(JSON.stringify(r.trace.page('trip', 0, 50).events)).toContain('Total cost: $0.04')
 })

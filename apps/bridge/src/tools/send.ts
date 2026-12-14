@@ -110,14 +110,21 @@ export async function deliverAgentMessage(
   message: MessageT,
   extra: { silent?: boolean; settles: UnansweredSnapshot | false },
 ): Promise<string> {
-  const frame = replyFrame(ctx.clock.now(), message, extra)
+  return deliverAgentFrame(ctx, replyFrame(ctx.clock.now(), message, extra), extra.settles)
+}
+
+/** A retry can keep the original reply, including its frame id (the relay's deduplication key). */
+export async function deliverAgentFrame(
+  ctx: BridgeContext,
+  frame: ReturnType<typeof replyFrame>,
+  settles: UnansweredSnapshot | false,
+): Promise<string> {
+  const { message } = frame
   assertFrameFits(frame) // before the local history takes a message that could never be delivered
   // stored first, so the relay's ack can set its seq; taken out again only when it is certain nothing will ever deliver it (the
   // hub refused a thread session's post, the relay rejected it): a refused reply must not stay in the Mac's history as if the
   // owner had seen it. A timeout, a dropped connection or a server error may still have reached the relay, so that row stays.
   ctx.store.addMessage(message)
-  // A post settles only the messages already waiting when the tool started: the caller's snapshot, taken before any await.
-  const answeredIds = extra.settles === false ? undefined : extra.settles
   let r: Awaited<ReturnType<typeof ctx.transport.sendDurable>>
   try {
     r = await ctx.transport.sendDurable(frame)
@@ -128,7 +135,7 @@ export async function deliverAgentMessage(
   if (r.state === 'acked' && r.seq !== undefined) ctx.store.setSeq(message.id, r.seq)
   // D39: only a post in the thread settles what the owner sent; a read or a status line does not. A voice follow-up settles nothing: its
   // text went out first and settled what came before it; whatever the owner sent since is still waiting for an answer.
-  if (answeredIds) ctx.seen.answered(message.thread_id, answeredIds)
+  if (settles) ctx.seen.answered(message.thread_id, settles)
   return r.state === 'acked'
     ? `sent (id: ${message.id})`
     : `queued (id: ${message.id}); the relay is unreachable, will retry`

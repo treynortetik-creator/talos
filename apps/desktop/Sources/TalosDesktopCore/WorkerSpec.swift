@@ -376,6 +376,9 @@ public struct WorkerSpec: Equatable, Sendable {
       settings["autoMemoryEnabled"] = false
     } else if let m = i.autoMemory {
       settings.merge(m.settingsKeys) { _, new in new }
+    } else {
+      // Main's setting cannot be worked out: off, never Claude Code's default (a private second memory in the thread's own folder)
+      settings["autoMemoryEnabled"] = false
     }
     // the compact point rides in the settings env too: the owner's user settings env would otherwise win over the one in the process env
     let compact = compactWindowEnv(i.compactWindow)

@@ -87,7 +87,7 @@ export function ToolsTab({ thread }: { thread: ThreadT }) {
         <p className={note}>
           Uses the main session's tools.{' '}
           {view.offered ? 'Give this thread its own agent in the Settings tab to limit which tools it may use. ' : ''}
-          <Link to="/settings/integrations" className="text-accent-text underline">
+          <Link to="/settings/privacy-sharing?section=integrations" className="text-accent-text underline">
             Integrations
           </Link>{' '}
           lists what is connected.

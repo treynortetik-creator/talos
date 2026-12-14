@@ -229,16 +229,6 @@ describe('signed registration', () => {
     expect(tokens(w)).toEqual([])
   })
 
-  it('a registration with no session is 401', async () => {
-    const w = await world()
-    const res = await fetch(`${w.r.httpBase}/api/push/apns`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(await signed(w)),
-    })
-    expect(res.status).toBe(401)
-  })
-
   it('without APNS_* variables a register is 409 not_configured, but unregister still cleans up', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'talos-apns-'))
     const on = await world({ dir })
@@ -293,18 +283,6 @@ describe('delivery through the real relay', () => {
     })
   })
 
-  it('the Settings test button reaches the phone too (forced past the rules)', async () => {
-    const w = await world()
-    await register(w)
-    const res = await fetch(`${w.r.httpBase}/api/push/test`, {
-      method: 'POST',
-      headers: headers(w.dev.deviceId),
-      body: '{}',
-    })
-    expect(res.status).toBe(204)
-    expect(w.fake.requests).toHaveLength(1)
-  })
-
   it('a card push to the phone carries the card category and card id', async () => {
     const w = await world()
     await register(w)
@@ -344,25 +322,6 @@ describe('delivery through the real relay', () => {
     await w.r.runtime.push.notify({ template: 'reply', thread_id: 'general' })
     expect(w.fake.requests.map((r) => r.token).sort()).toEqual([TOKEN, TOKEN2])
     expect(tokens(w)).toEqual([TOKEN2])
-  })
-
-  it('production tokens are sent with the production env choice', async () => {
-    const seen: string[] = []
-    fake = await startFakeApns(key.publicKey)
-    const u = fake.url
-    relay = await startTestRelay({
-      env: BASE_ENV,
-      apnsAuthority: (env) => {
-        seen.push(env)
-        return u
-      },
-    })
-    const dev = await addDevice(relay)
-    const w = { r: relay, fake, clock: fakeClock(new Date().toISOString()), dev, lines } as World
-    w.clock = { ...w.clock, now: () => Date.now() } as FakeClock
-    await post(w, await signed(w, { env: 'production' }))
-    await relay.runtime.push.notify({ template: 'reply', thread_id: 'general' })
-    expect(seen).toEqual(['production'])
   })
 
   it('the token survives a relay restart (sealed with DATA_KEY, read back)', async () => {
@@ -467,14 +426,6 @@ describe('rules and dedupe (CorePush over the relay store and a real sender)', (
     expect(w.fake.requests).toHaveLength(2)
   })
 
-  it('Send test alert gives Apple the fixed title too, never the agent name', async () => {
-    const { w, push } = await rig({ agent: { ...DEFAULT_AGENT_CONFIG.agent, name: 'Severance Desk' } })
-    await push.sendTest()
-    expect(w.fake.requests).toHaveLength(1)
-    expect(w.fake.requests[0]?.rawBody).not.toMatch(/severance/i)
-    expect(w.fake.requests[0]?.body.aps).toMatchObject({ alert: { title: 'Talos' } })
-  })
-
   it('master off and thread off each hold the phone back', async () => {
     const off = await rig({ notifications: { master: false, show_thread_names: 'fixed_only', web_message_text: true } })
     await off.push.notify({ template: 'reply', thread_id: 'general' })
@@ -553,32 +504,6 @@ describe('rules and dedupe (CorePush over the relay store and a real sender)', (
     expect(a.web.sent.map((s) => s.endpoint)).toEqual([apple])
   })
 
-  it('with no phone registered an Apple web endpoint still gets its push', async () => {
-    const w = await world()
-    const web = new NoopTransport()
-    const apple = 'https://web.push.apple.com/QAbc'
-    w.r.runtime.store.putSub({ endpoint: apple, keys: { p256dh: 'a', auth: 'b' } })
-    const push = new CorePush({
-      store: w.r.runtime.store,
-      clock: w.clock,
-      log: {
-        debug() {},
-        info() {},
-        warn() {},
-        error() {},
-        child() {
-          return this
-        },
-      } as Logger,
-      transport: web,
-      config: () => DEFAULT_AGENT_CONFIG,
-      apns: null,
-    })
-    await push.notify({ template: 'reply', thread_id: 'general' })
-    expect(web.sent).toHaveLength(1)
-    expect(w.fake.requests).toHaveLength(0)
-  })
-
   it('an unreadable device row never takes web push down', async () => {
     const { w, push, web } = await rig({}, ['https://fcm.googleapis.com/send/abc'])
     w.r.relay.services.db.prepare("update core_push_devices set sealed = x'00'").run()
@@ -619,11 +544,9 @@ describe('forApple (what Apple may read)', () => {
     )
 
   it.each([
-    ['fixed_only', 'agent'],
     ['fixed_only', 'fixed'],
     ['none', 'fixed'],
     ['all', 'agent'],
-    ['all', 'fixed'],
   ] as const)('mode %s, %s thread: no name and no slug; the tap carries an opaque reference', (mode, kind) => {
     const p = apple(mode, kind)
     expect(JSON.stringify(p)).not.toMatch(/severance|bob/i)

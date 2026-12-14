@@ -98,13 +98,22 @@ struct CompanionAnticGuiTests {
     }
   }
 
-  @Test func theAsleepNapIsOneStillFrameWithNoAnimationNoTimerAndNoEmber() throws {
+  @Test func theAsleepNapIsOneStillFrameWithNoAnimationNoTimerAndNoEmberUnlessTheArtHasASleepLoop() throws {
     for animated in [true, false] {
       let (v, atlas) = try view(scale: 2)
       v.apply(CompanionLook(output: output(rest: .nap, state: .asleep), stillOnly: !animated, animationsAllowed: animated, mini: false))
       let nap = try #require(atlas.manifest.clip("nap"))
-      #expect(v.spriteContentsRect == atlas.manifest.contentsRect(sheet: .talosLife, col: nap.still, row: nap.row), "the nap's lying frame")
-      #expect(v.attachedAnimationCount == 0, "Asleep runs nothing (animated look: \(animated))")
+      let loop = atlas.manifest.clip("sleep-loop")
+      if let loop, animated {
+        // The sleeper breathes: one frame animation on the sprite layer, no timer, no ember, and it never stops.
+        #expect(v.isLoopingRest)
+        let a = try #require(v.spriteLayerForTest.animation(forKey: "frames") as? CAKeyframeAnimation)
+        #expect(a.repeatCount == .infinity && a.values?.count == loop.frames.count)
+      } else {
+        // Without the clip in the art, and under Reduce Motion or Low Power with it, the nap is today's lying still.
+        #expect(v.spriteContentsRect == atlas.manifest.contentsRect(sheet: .talosLife, col: nap.still, row: nap.row), "the nap's lying frame")
+        #expect(v.attachedAnimationCount == 0, "Asleep runs nothing (animated look: \(animated))")
+      }
       #expect(v.clipTimerCount == 0)
       #expect(v.emberIsHidden)
       #expect(!v.isShowingFallback)
@@ -253,7 +262,14 @@ struct CompanionAnticGuiTests {
     defer { fx.done() }
     fx.advance(60)
     #expect(fx.controller.lastOutput?.state == .idle)
-    fx.wall += 8 * 3600  // the lid closed: the wall clock ran and the uptime clock the model uses stood still (sleep is not counted)
+    // The lid closed: the wall clock ran and the uptime clock the model uses stood still (sleep is not counted). Up to 8 hours, but
+    // never past this Mac's midnight: a new day is Morning's wake-up, not the nap (the pinned instant is 16:00 UTC).
+    let cal = Calendar.current
+    let toMidnight = cal.nextDate(after: fx.wall, matching: DateComponents(hour: 0, minute: 0, second: 0), matchingPolicy: .nextTime)?
+      .timeIntervalSince(fx.wall) ?? 8 * 3600
+    let gap = min(8 * 3600, toMidnight - 120)
+    try #require(gap > 1805, "a sleep of 30 minutes or more, on the same day")
+    fx.wall += gap
     fx.controller.wakeForTest()
     #expect(fx.controller.lastOutput?.state == .asleep, "the model is told about the sleep before anything refreshes its clock")
     #expect(fx.controller.lastOutput?.rest == .nap)

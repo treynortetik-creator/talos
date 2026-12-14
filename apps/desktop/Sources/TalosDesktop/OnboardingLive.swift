@@ -9,6 +9,27 @@ import TalosSupervisor
 /// states to the flow's events.
 @MainActor
 enum OnboardingLive {
+  /// The three closures that decide what happens to an earlier install's relay files (`OldRelayLeftovers`). Nothing here runs at launch:
+  /// `freshSetup` and `oldRelayPlan` only look, and `setAsideOldRelay` is run by the owner's press of "I don't have an invite".
+  static func wireOldRelay(
+    _ deps: inout OnboardingCoordinator.Deps, userHome: String, talosHome: @escaping () -> String, configPath: String,
+    now: @escaping () -> Date = { Date() }, dropRelay: @escaping () -> Void
+  ) {
+    deps.localOnlyChosen = { OnboardingMarker.isLocalOnly(home: userHome) }
+    deps.rememberLocalOnly = { OnboardingMarker.setLocalOnly($0, home: userHome) }
+    deps.freshSetup = { !OldRelayLeftovers.present(configPath) && !OnboardingMarker.isPending(home: userHome) }
+    func existed() -> Bool { OldRelayLeftovers.desktopJsonExisted(configPath: configPath) }
+    deps.oldRelayPlan = {
+      OldRelayLeftovers.currentPlan(home: talosHome(), userHome: userHome, hasDesktopJson: existed(), now: now())
+    }
+    deps.setAsideOldRelay = { shown in
+      let out = OldRelayLeftovers.setAside(
+        home: talosHome(), userHome: userHome, hasDesktopJson: existed(), expected: shown, now: now())
+      if case .moved = out { dropRelay() }
+      return out
+    }
+  }
+
   static func coordinator(model: SupervisorController, agent: AgentFolderFlow, web: WebController = .shared) -> OnboardingCoordinator {
     let home = NSHomeDirectory()
     agent.holdStart = true
@@ -47,10 +68,17 @@ enum OnboardingLive {
     deps.appleApps = LiveApps()
     deps.askAppleAgain = { _ = ProcessRunner.run(["/usr/bin/xcode-select", "--install"], timeout: 15) }
     deps.hasRelay = { web.hasRelay }
-    deps.startTalos = { needsServer in await startTalos(model: model, needsServer: needsServer) }
+    wireOldRelay(
+      &deps, userHome: home, talosHome: { model.workersHome }, configPath: SupervisorController.configPath,
+      dropRelay: { web.configure(relayUrl: "", configEnv: model.supervisor.currentConfig().env) })
+    let mark = StartMark()
+    deps.startTalos = { needsServer in await startTalos(model: model, needsServer: needsServer, mark: mark) }
+    deps.startNeedsSignIn = { mark.signedOut(FileManager.default.contents(atPath: model.workersHome + "/" + SdkMainStop.statusFile)) }
+    deps.replaceHelper = { await model.retrySuperviseAgent() }
     deps.copyDetails = { reason, step in copyDetails(reason: reason, step: step, talosHome: model.workersHome) }
     deps.join = JoinLive.deps(model: model, configureWeb: { web.configure(relayUrl: $0, configEnv: $1) })
     deps.restartAgent = { model.restartToApply() }
+    deps.forgetWindowRelay = { web.forgetRelayForNow() }
     deps.showTalos = { web.show() }
     // the hello is asked of the bridge, never typed into a chat: pending until the bridge has taken it (HelloDelivery)
     deps.requestHello = { phone in
@@ -63,22 +91,45 @@ enum OnboardingLive {
   /// Starts the agent (unless it already runs) and waits for the supervisor's own word: running, and with a server the bridge connected to it
   /// (`status.json`). nil: up. Otherwise the plain reason.
   static func startTalos(
-    model: SupervisorController, needsServer: Bool, bound: TimeInterval = AgentStartWait.bound, interval: TimeInterval = 0.5
+    model: SupervisorController, needsServer: Bool, bound: TimeInterval = AgentStartWait.bound, interval: TimeInterval = 0.5,
+    mark: StartMark = StartMark()
   ) async -> String? {
     let sup = model.supervisor
-    return await waitForStart(
-      phase: { sup.status.phase }, unreachable: { sup.status.agentUnreachable },
-      begin: { model.beginSession(model) }, whyNot: { model.notice },
-      statusData: { FileManager.default.contents(atPath: model.workersHome + "/status.json") },
-      needsServer: needsServer, bound: bound, interval: interval,
-      // read from the supervisor's own status (it re-reads desktop.json at every start and every few seconds), never held from launch
-      mainOnSdk: { sup.status.mainRuntime == .sdk }, sdkUp: { sup.status.sdkMainUp },
-      supervisorStatus: { FileManager.default.contents(atPath: model.workersHome + "/" + supervisorStatusFile) },
-      sealFacts: {
-        .init(
-          seal: FileManager.default.contents(atPath: SdkHostFacts.sealPath(talosHome: model.workersHome)),
-          why: FileManager.default.contents(atPath: SdkHostFacts.whyPath(talosHome: model.workersHome, key: SdkHostFacts.whySealKey)).flatMap { String(data: $0, encoding: .utf8) })
-      })
+    mark.begin(status: FileManager.default.contents(atPath: model.workersHome + "/" + supervisorStatusFile))
+    // #1393: Start again asks the helper's install again first (the `--app` install replaces an older kit's helper), so a refusal from the
+    // launch-time ask does not outlive the conflict. A refusal that remains does not stop the start: the app's own supervisor can still run Main.
+    // The owner's press is taken before that ask and carried through it (#1393 R1-3).
+    return await SuperviseAgentHost.shared.startAfterHelper(retry: { _ = await model.retrySuperviseAgent() }) { carry in
+      await waitForStart(
+        phase: { sup.status.phase }, unreachable: { sup.status.agentUnreachable },
+        begin: { carry.begin { model.beginSession(model) } }, whyNot: { model.notice },
+        statusData: { FileManager.default.contents(atPath: model.workersHome + "/status.json") },
+        needsServer: needsServer, bound: bound, interval: interval,
+        // read from the supervisor's own status (it re-reads desktop.json at every start and every few seconds), never held from launch
+        mainOnSdk: { sup.status.mainRuntime == .sdk }, sdkUp: { sup.status.sdkMainUp },
+        supervisorStatus: { FileManager.default.contents(atPath: model.workersHome + "/" + supervisorStatusFile) },
+        refused: { model.sdkStartRefusal },
+        sealFacts: {
+          .init(
+            seal: FileManager.default.contents(atPath: SdkHostFacts.sealPath(talosHome: model.workersHome)),
+            why: FileManager.default.contents(atPath: SdkHostFacts.whyPath(talosHome: model.workersHome, key: SdkHostFacts.whySealKey)).flatMap { String(data: $0, encoding: .utf8) })
+        },
+        helperLine: { SuperviseAgent.plainProblemLine(SuperviseAgentHost.shared.lastProblem) })
+    }
+  }
+
+  /// What a start of the setup notes when it begins, so its failure can be read as its own: when it began and the launch the helper's status
+  /// named then. A sign-in wanted by the status counts for this start only when a launch after this mark wrote it (#1432 R1-1).
+  final class StartMark {
+    private(set) var began: Date?
+    private(set) var oldStartId: String?
+    func begin(status: Data?, at: Date = Date()) {
+      began = at
+      oldStartId = SdkMainStop.anyStartId(of: status)
+    }
+    func signedOut(_ status: Data?) -> Bool {
+      SdkMainStop.signedOut(status, notBefore: began, ignoringStartId: oldStartId)
+    }
   }
 
   /// The supervisor's own status file in the talos home (the bridge's supervisor writes it): where a start that failed on the SDK says so.
@@ -95,7 +146,8 @@ enum OnboardingLive {
     phase: () -> Supervisor.Phase, unreachable: () -> Bool, begin: () -> Bool, whyNot: () -> String, statusData: () -> Data?,
     needsServer: Bool, bound: TimeInterval, interval: TimeInterval, grace: TimeInterval = 3, now: () -> Date = Date.init,
     mainOnSdk: () -> Bool = { false }, sdkUp: () -> Bool = { false }, supervisorStatus: () -> Data? = { nil },
-    sealFacts: () -> SdkMainHold.SealFacts = { .init(seal: nil, why: nil) }
+    refused: () -> String? = { nil }, sealFacts: () -> SdkMainHold.SealFacts = { .init(seal: nil, why: nil) },
+    helperLine: () -> String? = { nil }
   ) async -> String? {
     let began = now()
     var notBefore: Date?
@@ -129,6 +181,8 @@ enum OnboardingLive {
         if case .notRunning(let why) = agent, why != nil { gaveReason = true }
         if !gaveReason { agent = sdkUp() ? .running : .starting }
       }
+      // a start the helper could not take (no helper, talos-app missing, the owner's stop) ends the wait now, in the notice's own words
+      if !(mainOnSdk() && sdkUp()), let why = refused() { return why }
       bridge = AgentStartWait.bridgeRead(statusData(), now: now(), notBefore: notBefore)
       switch AgentStartWait.verdict(agent: agent, bridgeOnline: bridge == .healthy, needsServer: needsServer) {
       case .up: return nil
@@ -141,7 +195,7 @@ enum OnboardingLive {
         guard begin() else { let n = whyNot(); return n.isEmpty ? OnboardingCopy.startNotStarted : n }
       }
       if now().timeIntervalSince(began) >= bound {
-        return AgentStartWait.timeoutReason(agent: agent, needsServer: needsServer, bridge: bridge, unreachable: unreachable())
+        return AgentStartWait.timeoutReason(agent: agent, needsServer: needsServer, bridge: bridge, unreachable: unreachable(), helperLine: helperLine())
       }
       try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
     }
@@ -270,10 +324,16 @@ enum OnboardingLive {
   }
 }
 
-/// Apple's installer helper, found and raised through the system's own running-app list. `activate` also opens the helper's bundle again,
-/// which raises a window that is behind another app's even where a plain activate is not allowed to take the front.
+/// Apple's installer helper, found and raised through the system's own running-app list. Talos yields the front to it first (macOS 14
+/// and later let an app that is not frontmost raise another only when the front app cooperates); `activate` also opens the helper's
+/// bundle again, which raises a window that is behind another app's even where a plain activate is not allowed to take the front.
 struct LiveApps: AppActivating {
   func isRunning(bundleID: String) -> Bool { !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty }
+
+  func yieldActivation(toBundleID id: String) {
+    // the two main-queue blocks (this one, then `activate`'s) run in the order they were asked
+    DispatchQueue.main.async { NSApp.yieldActivation(toApplicationWithBundleIdentifier: id) }
+  }
 
   func activate(bundleID: String) -> Bool {
     guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first else { return false }
@@ -283,6 +343,8 @@ struct LiveApps: AppActivating {
     }
     return true
   }
+
+  var frontmostBundleId: String? { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
 }
 
 /// Whether the internet answers: one quick request to GitHub (where Talos downloads from). Any HTTP reply, even an error page, means

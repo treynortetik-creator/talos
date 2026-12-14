@@ -5,7 +5,8 @@
 #
 #   bash scripts/weekly-wiki-check.sh
 #
-# In order: refresh the memory search index (skipped when search is not installed), the wiki linter, the three notes most
+# In order: refresh the memory search index (skipped when search is not installed), the wiki linter, the generated wiki indexes
+# (wiki-index.py --check, only when the wiki has any), the three notes most
 # worth filling in (deep-dive-select.py), the CLAUDE.md config lint, and how many lines in memory/, wiki/ and .learnings/ are
 # not committed yet. The first line says "clean" or what needs attention. Exit 0 when it ran; 1 only when the folder is not
 # an agent folder (the job then fails and notifies).
@@ -35,6 +36,15 @@ lint="$(python3 scripts/wiki-lint.py "$WIKI_REL" --extra-dir memory 2>&1)"; lint
 # the linter exits 1 on an empty wiki on purpose (an install check must not pass hardest when nothing was written); here an
 # empty wiki is nothing to fix, so it is said as such, not as a problem
 empty=0; [ "$lint_rc" = 1 ] && printf '%s\n' "$lint" | grep -q '^empty -- 0 notes' && { empty=1; lint_rc=0; }
+# generated wiki indexes (scripts/wiki-index.py): only when this wiki has any; --check writes nothing. Exit 1 = stale, and the
+# script names the files. Any other non-zero exit (it crashed or could not run) is said as a failed check, never as stale and
+# never as fresh.
+idx_out=""; idx_bad=0; idx_fail=0
+if [ -f scripts/wiki-index.py ]; then
+  idx_out="$(python3 scripts/wiki-index.py --check --if-generated --wiki "$WIKI_REL" 2>&1)"; idx_rc=$?
+  case "$idx_out" in "no generated"*) idx_out="" ;; esac
+  case "$idx_rc" in 0) ;; 1) idx_bad=1 ;; *) idx_fail=1 ;; esac
+fi
 # the top three candidates: the selector's numbered lines only (not its header)
 deep=""; [ -f scripts/deep-dive-select.py ] && deep="$(python3 scripts/deep-dive-select.py "$WIKI_REL" 2>/dev/null | grep -E '^ *[0-9]+\. ' | head -3)"
 cfg=""; cfg_rc=0; [ -f scripts/claude-md-lint.sh ] && { cfg="$(bash scripts/claude-md-lint.sh 2>&1)"; cfg_rc=$?; }
@@ -42,16 +52,17 @@ uncommitted="not a git repository"
 git rev-parse --is-inside-work-tree >/dev/null 2>&1 && uncommitted="$(git status --short -- memory $([ "$WIKI_TOP" = memory ] || echo "$WIKI_TOP") .learnings 2>/dev/null | wc -l | tr -d ' ') uncommitted lines"
 
 cfg_bad=0; { [ "$cfg_rc" = 0 ] && ! printf '%s\n' "$cfg" | grep -q '^FAIL'; } || cfg_bad=1
-if [ "$lint_rc" = 0 ] && [ "$cfg_bad" = 0 ] && [ -z "$index_note" ]; then
+if [ "$lint_rc" = 0 ] && [ "$cfg_bad" = 0 ] && [ -z "$index_note" ] && [ "$idx_bad" = 0 ] && [ "$idx_fail" = 0 ]; then
   if [ "$empty" = 1 ]; then summary="clean: nothing has been written to the wiki yet ($uncommitted)."
   else summary="clean: no errors from the wiki lint or the config lint; any warnings are listed below ($uncommitted)."; fi
 else
-  summary="needs attention: $([ "$lint_rc" = 0 ] || echo 'the wiki lint found problems; ')$([ "$cfg_bad" = 0 ] || echo 'the config lint found problems; ')${index_note:+$index_note; }$uncommitted"
+  summary="needs attention: $([ "$lint_rc" = 0 ] || echo 'the wiki lint found problems; ')$([ "$cfg_bad" = 0 ] || echo 'the config lint found problems; ')$([ "$idx_bad" = 0 ] || echo 'the generated wiki indexes are stale (run python3 scripts/wiki-index.py); ')$([ "$idx_fail" = 0 ] || echo 'the generated wiki index check failed (message below); ')${index_note:+$index_note; }$uncommitted"
 fi
 echo "$summary"
 echo "date: $(date)"
 echo
 echo "== wiki lint"; printf '%s\n' "$lint"
+[ -z "$idx_out" ] || { echo; echo "== wiki indexes (python3 scripts/wiki-index.py rewrites them)"; printf '%s\n' "$idx_out"; }
 [ -z "$cfg" ] || { echo; echo "== config lint (CLAUDE.md)"; printf '%s\n' "$cfg"; }
 [ -z "$deep" ] || { echo; echo "== worth filling in next"; printf '%s\n' "$deep"; }
 echo

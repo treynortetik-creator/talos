@@ -1,6 +1,6 @@
 // Read aloud on request (the play button on an agent message). The app names a message; this reads the Mac's OWN stored copy,
 // cleans it (no code, no markup), makes the audio with the owner's TTS command, uploads it as media and answers with the
-// media ref. The audio is kept per message, so a second tap is instant. A tap never waits on the synthesis: the first ask
+// media ref. The audio is kept per message and voice, so a second tap is instant. A tap never waits on the synthesis: the first ask
 // of a tap (`fresh`) starts it (or joins one already running) and waits a moment for a quick one; every follow-up ask answers
 // at once ('working' or the outcome), because these asks run on the Mac's shared read queue and must not hold up search and
 // history behind them. The app asks again until 'ready' or 'failed'. This code calls no paid service itself, but the voice
@@ -78,6 +78,7 @@ type Entry = {
   total: number
   truncated: boolean
 }
+type ReadKey = { sha: string; voice: string }
 type Failure = { reason: SpeakReason; message: string }
 type Outcome = { ok: true; entry: Entry } | ({ ok: false } & Failure)
 type Job = {
@@ -122,7 +123,7 @@ const failed = (f: Failure): SpeakBody => ({ state: 'failed', reason: f.reason, 
 export class SpeakService {
   readonly available = true
   private jobs = new Map<string, Job>()
-  /** Day-old answers being put back on the relay: one per message, never on the read queue. */
+  /** Day-old answers being put back on the relay: one per recording, never on the read queue. */
   private reuploads = new Map<string, { promise: Promise<void>; done: boolean }>()
   private running = 0
   private waiters: Array<() => void> = []
@@ -159,17 +160,25 @@ export class SpeakService {
   }
 
   /** The settings the pieces are judged by: the extension is the one the first voice in line writes. */
-  private env(): BridgeEnv {
-    return this.route ? { ...this.d.env, ttsExt: this.route.ext() } : this.d.env
+  private env(steps = this.route?.steps()): BridgeEnv {
+    return steps?.[0] ? { ...this.d.env, ttsExt: steps[0].ext } : this.d.env
   }
 
-  private waitSeconds(env: BridgeEnv, pieceCount: number): number {
+  /** The local command includes the selected voice. Hash only stable inputs, never the warm workers or their state. */
+  private voiceKey(steps = this.route?.steps()): string {
+    const { ttsCmd, ttsExt } = this.d.env
+    return sha256Hex(
+      JSON.stringify(steps?.map(({ kind, cmd, ext }) => [kind, cmd, ext]) ?? [['command', ttsCmd, ttsExt]]),
+    )
+  }
+
+  private waitSeconds(env: BridgeEnv, pieceCount: number, steps: TtsStep[] | undefined): number {
     const transcode = env.ffmpeg ? env.ttsTimeoutS : 0
     // A warm step can spend time starting and answering before the plain command has to make that piece again.
     const stepSeconds = (timeoutS: number, warm: boolean) =>
       timeoutS + (warm ? SERVE_READY_MS / 1000 + timeoutS : 0) + transcode
-    const synthesis = this.route
-      ? this.route.steps().reduce((total, step) => total + stepSeconds(step.timeoutS, Boolean(step.warm)), 0)
+    const synthesis = steps
+      ? steps.reduce((total, step) => total + stepSeconds(step.timeoutS, Boolean(step.warm)), 0)
       : stepSeconds(env.ttsTimeoutS, Boolean(this.warm))
     // After the pieces, FFmpeg can try both copy and re-encode before we make the whole message again.
     const work =
@@ -191,8 +200,9 @@ export class SpeakService {
 
   async request(f: Pick<FrameOf<'speak.request'>, 'message_id' | 'thread_id' | 'fresh'>): Promise<SpeakBody> {
     const { store } = this.d
-    const env = this.env()
-    if (this.route ? !this.route.available() : !env.ttsCmd)
+    const steps = this.route?.steps()
+    const env = this.env(steps)
+    if (steps ? !steps.length : !env.ttsCmd)
       return failed({
         reason: 'no_tts',
         message: hostSay({
@@ -221,9 +231,11 @@ export class SpeakService {
         message: 'This message is only code or formatting, so there is nothing to read aloud.',
       })
     }
-    const sha = sha256Hex(new TextEncoder().encode(say.text))
+    const voice = this.voiceKey(steps)
+    const sha = sha256Hex(JSON.stringify([voice, say.text]))
+    const jobKey = `${f.message_id}:${sha}`
     const chunks = canJoin(env) ? speakChunks(say.text) : [say.text]
-    const waitS = this.waitSeconds(env, chunks.length)
+    const waitS = this.waitSeconds(env, chunks.length, steps)
     const body = (extra: Partial<SpeakBody> & Pick<SpeakBody, 'state'>): SpeakBody => ({
       chars: Array.from(say.text).length,
       total_chars: say.total,
@@ -246,19 +258,20 @@ export class SpeakService {
     }
 
     this.forgetOld()
-    let job = this.jobs.get(f.message_id)
+    let job = this.jobs.get(jobKey)
     if (job?.outcome) {
       const o = job.outcome
       // Retry drops the remembered failure; a remembered success whose audio has since gone is stale. A running job is never dropped.
       if ((!o.ok && f.fresh) || (o.ok && !this.allKept(o.entry))) {
-        this.jobs.delete(f.message_id)
+        this.jobs.delete(jobKey)
         job = undefined
       }
     }
     if (!job) {
       // A new job past the cap is refused where the owner sees it; a job already running is always joined.
       if (this.active >= this.maxParallel + this.maxWaiting) return failed({ reason: 'busy', message: busyMessage() })
-      job = this.start(f.message_id, chunks, sha, say)
+      job = this.start(f.message_id, chunks, { sha, voice }, say)
+      this.jobs.set(jobKey, job)
     }
     // Only the first ask of a tap waits (for a quick synthesis, or the first piece of a long one). A follow-up answers now.
     if (!job.outcome && f.fresh) await this.pause(job.first)
@@ -280,7 +293,7 @@ export class SpeakService {
   private start(
     messageId: string,
     chunks: string[],
-    sha: string,
+    key: ReadKey,
     say: { text: string; total: number; truncated: boolean },
   ): Job {
     let firstOut: () => void = () => {}
@@ -293,8 +306,8 @@ export class SpeakService {
     }
     const work =
       chunks.length > 1
-        ? this.runPieces(messageId, job, firstOut, chunks, sha, say)
-        : this.run(messageId, say.text, sha, say)
+        ? this.runPieces(messageId, job, firstOut, chunks, key, say)
+        : this.run(messageId, say.text, key, say)
     job.promise = work.then(
       (o) => this.finish(job, o),
       (e) => {
@@ -310,7 +323,6 @@ export class SpeakService {
       },
     )
     void job.promise.then(firstOut) // a job that ended (either way) before its first piece settles `first` too
-    this.jobs.set(messageId, job)
     return job
   }
 
@@ -362,11 +374,15 @@ export class SpeakService {
 
   /** One synthesis; a failure in the owner's words. */
   private async make(
+    key: ReadKey,
     text: string,
     id: string,
     failed?: Set<TtsStep['kind']>,
   ): Promise<{ ok: true; tts: TtsResult & { ok: true } } | Outcome> {
     const { env, paths, log } = this.d
+    // A queued piece must never render with a different voice under the original key.
+    if (key.voice !== this.voiceKey())
+      return { ok: false, reason: 'tts_failed', message: 'The voice changed. Tap again to read with the new voice.' }
     const tts = await this.synth(env, paths, text, id, this.warm, this.route, failed)
     if (tts.ok) return { ok: true, tts }
     log.warn('read aloud failed', { reason: tts.reason })
@@ -396,7 +412,9 @@ export class SpeakService {
     }
   }
 
-  private keep(messageId: string, entry: Entry): void {
+  private keep(messageId: string, key: ReadKey, entry: Entry): void {
+    // An older job may finish after the new voice has already written its answer.
+    if (key.voice !== this.voiceKey()) return
     try {
       writeFileAtomic(this.cachePath(messageId), JSON.stringify(entry), 0o600)
     } catch (e) {
@@ -408,17 +426,17 @@ export class SpeakService {
   private async run(
     messageId: string,
     text: string,
-    sha: string,
+    key: ReadKey,
     say: { total: number; truncated: boolean },
   ): Promise<Outcome> {
     await this.slot()
     try {
-      const made = await this.make(text, newId('m').slice(2))
+      const made = await this.make(key, text, newId('m').slice(2))
       if (!('tts' in made)) return made
       const ref = await this.send(made.tts, `read-aloud.${made.tts.ext}`)
       if ('ok' in ref) return ref
-      const entry = this.entry(sha, text, say, { ref })
-      this.keep(messageId, entry)
+      const entry = this.entry(key.sha, text, say, { ref })
+      this.keep(messageId, key, entry)
       return { ok: true, entry }
     } finally {
       this.release()
@@ -452,7 +470,7 @@ export class SpeakService {
     job: Job,
     firstOut: () => void,
     chunks: string[],
-    sha: string,
+    key: ReadKey,
     say: { text: string; total: number; truncated: boolean },
   ): Promise<Outcome> {
     const { paths, log } = this.d
@@ -481,7 +499,7 @@ export class SpeakService {
           settle(
             stop
               ? { ok: false, reason: 'tts_failed', message: '' }
-              : await this.make(chunks[i] as string, `${id}-${i + 1}`, failed),
+              : await this.make(key, chunks[i] as string, `${id}-${i + 1}`, failed),
           )
         } catch (e) {
           settle({ ok: false, reason: 'tts_failed', message: (e as Error).message })
@@ -512,7 +530,7 @@ export class SpeakService {
           })
           stop = true
           await Promise.all(workers)
-          return this.run(messageId, say.text, sha, say)
+          return this.run(messageId, say.text, key, say)
         }
         const ref = await this.send(made.tts, `read-aloud-${i + 1}.${made.tts.ext}`)
         if ('ok' in ref) return putOut(ref)
@@ -542,7 +560,7 @@ export class SpeakService {
       log.warn('read aloud: the pieces could not be joined into one file; making the whole message once', { ext })
       await this.slot('next')
       try {
-        const made = await this.make(say.text, `${id}-all`)
+        const made = await this.make(key, say.text, `${id}-all`)
         if (!('tts' in made)) return made
         whole = await this.send(made.tts, `read-aloud.${made.tts.ext}`)
       } finally {
@@ -550,8 +568,8 @@ export class SpeakService {
       }
       if ('ok' in whole) return whole
     }
-    const entry = this.entry(sha, say.text, say, { ref: whole, parts: [...job.parts], done: true })
-    this.keep(messageId, entry)
+    const entry = this.entry(key.sha, say.text, say, { ref: whole, parts: [...job.parts], done: true })
+    this.keep(messageId, key, entry)
     return { ok: true, entry }
   }
 
@@ -559,7 +577,7 @@ export class SpeakService {
     return join(this.d.paths.media, `${SPEAK_CACHE_PREFIX}${messageId.replace(/^m_/, '')}.json`)
   }
 
-  /** The kept answer for this message, only while its text is unchanged and the audio is still on this Mac. */
+  /** The kept answer for this message, only while its text and voice are unchanged and the audio is still on this Mac. */
   private readCache(messageId: string, sha: string): Entry | null {
     if (!/^m_[0-9A-HJKMNP-TV-Z]{26}$/.test(messageId)) return null
     const raw = readRegularFile(this.cachePath(messageId), 64 * 1024)
@@ -599,9 +617,11 @@ export class SpeakService {
    * answer out; the app's own file recovery (a media.fetch) is the net behind it.
    */
   private reupload(messageId: string, e: Entry): { promise: Promise<void>; done: boolean } | null {
-    const cur = this.reuploads.get(messageId)
+    const recording = e.ref?.media_id
+    if (!recording) return null
+    const cur = this.reuploads.get(recording)
     if (cur?.done) {
-      this.reuploads.delete(messageId)
+      this.reuploads.delete(recording)
       return null
     }
     if (cur) return cur
@@ -612,7 +632,9 @@ export class SpeakService {
         const ids = [...(e.ref ? [e.ref.media_id] : []), ...(e.parts ?? []).map((p) => p.media_id)]
         let all = true
         for (const id of ids) if (!(await this.d.media.rehydrate(id))) all = false
-        if (all) {
+        if (this.readCache(messageId, e.sha)?.ref?.media_id !== recording) {
+          this.reuploads.delete(recording)
+        } else if (all) {
           writeFileAtomic(this.cachePath(messageId), JSON.stringify({ ...e, at: this.d.clock.now() }), 0o600)
         }
       } catch (err) {
@@ -621,7 +643,7 @@ export class SpeakService {
         t.done = true
       }
     })()
-    this.reuploads.set(messageId, t)
+    this.reuploads.set(recording, t)
     return t
   }
 }

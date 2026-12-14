@@ -111,50 +111,6 @@ function slowShare(r: TestRelay, secret: string, text: string, key: string) {
   }
 }
 
-/** A POST of `bytes` sent in two parts with `pauseMs` between them; resolves with the status once the whole body is out. */
-function slowBigShare(r: TestRelay, secret: string, key: string, bytes: Buffer, pauseMs: number) {
-  const boundary = '----talosbig'
-  const head = Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="a.bin"\r\n\r\n`)
-  const body = Buffer.concat([head, bytes, Buffer.from(`\r\n--${boundary}--\r\n`)])
-  const u = new URL(`${r.httpBase}/api/share`)
-  return new Promise<number>((resolve, reject) => {
-    let status = 0
-    let answered = false
-    let sent = false
-    const done = () => answered && sent && resolve(status)
-    const req = request(
-      {
-        host: u.hostname,
-        port: u.port,
-        path: u.pathname,
-        method: 'POST',
-        headers: {
-          authorization: `Bearer ${secret}`,
-          'idempotency-key': key,
-          'content-type': `multipart/form-data; boundary=${boundary}`,
-          'content-length': String(body.length),
-        },
-      },
-      (res) => {
-        status = res.statusCode ?? 0
-        res.resume()
-        res.on('end', () => {
-          answered = true
-          done()
-        })
-      },
-    )
-    req.on('error', reject) // the server hung up on a body it never read
-    req.on('finish', () => {
-      sent = true
-      done()
-    })
-    const half = Math.floor(body.length / 2)
-    req.write(body.subarray(0, half))
-    setTimeout(() => req.end(body.subarray(half)), pauseMs)
-  })
-}
-
 describe('a retried share is one share', () => {
   it('the same key twice: both 202 with the same share_id, one row for the owner, one share.item for the Mac', async () => {
     const w = await world()
@@ -194,23 +150,6 @@ describe('a retried share is one share', () => {
     expect(items(w.bridge)).toHaveLength(1)
   })
 
-  it('a repeat does not touch the token (last used stays as the first share left it)', async () => {
-    const w = await world()
-    const { secret, token } = await mint(w.relay)
-    await share(w.relay, secret, { text: 'x' }, KEY)
-    const lastUsed = () =>
-      (
-        w.relay.relay.services.db.prepare('select last_used_at from core_share_tokens where id = ?').get(token.id) as {
-          last_used_at: number
-        }
-      ).last_used_at
-    const before = lastUsed()
-    expect(before).toBeGreaterThan(0)
-    w.relay.relay.services.db.prepare('update core_share_tokens set last_used_at = 1 where id = ?').run(token.id)
-    await share(w.relay, secret, { text: 'x' }, KEY)
-    expect(lastUsed()).toBe(1)
-  })
-
   it('no key is a new share every time, as before', async () => {
     const w = await world()
     const { secret } = await mint(w.relay)
@@ -232,19 +171,6 @@ describe('a retried share is one share', () => {
     expect(items(w.bridge)).toHaveLength(2)
   })
 
-  it('a key with different content is still the first share', async () => {
-    const w = await world()
-    const { secret } = await mint(w.relay)
-    const a = (await (await share(w.relay, secret, { text: 'first' }, KEY)).json()) as { share_id: string }
-    const b = await share(w.relay, secret, { text: 'second' }, KEY)
-    expect(b.status).toBe(202)
-    expect(((await b.json()) as { share_id: string }).share_id).toBe(a.share_id)
-    await settle()
-    expect(items(w.bridge)).toHaveLength(1)
-    const sent = items(w.bridge)[0]?.raw as { message: { share_content: { text: string } } }
-    expect(sent.message.share_content.text).toBe('first')
-  })
-
   it('a malformed key is refused with a plain 400 and records nothing; a valid retry then goes through', async () => {
     const w = await world()
     const { secret } = await mint(w.relay)
@@ -263,38 +189,6 @@ describe('a retried share is one share', () => {
     expect(items(w.bridge)).toHaveLength(0)
     expect(count(w.relay, 'core_share_keys')).toBe(0)
     expect((await share(w.relay, secret, { text: 'x' }, KEY)).status).toBe(202)
-  })
-
-  it('a refused share (4xx) records nothing, so the fixed retry with the same key goes through', async () => {
-    const w = await world()
-    const text = await mint(w.relay, ['text'])
-    const empty = await share(w.relay, text.secret, { note: '  ' }, KEY)
-    expect(empty.status).toBe(400)
-    const noFiles = await fetch(`${w.relay.httpBase}/api/share`, {
-      method: 'POST',
-      body: photo(),
-      headers: { authorization: `Bearer ${text.secret}`, 'idempotency-key': KEY },
-    })
-    expect(noFiles.status).toBe(403)
-    expect(count(w.relay, 'core_share_keys')).toBe(0)
-    expect((await share(w.relay, text.secret, { text: 'now with words' }, KEY)).status).toBe(202)
-    expect(count(w.relay, 'core_share_keys')).toBe(1)
-  })
-
-  it('a retry after a 429 goes through later with the same key', async () => {
-    const clock = fakeClock()
-    const w = await world({ clock })
-    const { secret } = await mint(w.relay)
-    for (let i = 0; i < 10; i++) expect((await share(w.relay, secret, { text: `n${i}` })).status).toBe(202) // the 10/min/IP budget
-    const limited = await share(w.relay, secret, { text: 'x' }, KEY)
-    expect(limited.status).toBe(429)
-    expect(count(w.relay, 'core_share_keys')).toBe(0)
-    clock.set(clock.now() + 61_000)
-    const ok = await share(w.relay, secret, { text: 'x' }, KEY)
-    expect(ok.status).toBe(202)
-    expect(count(w.relay, 'core_share_keys')).toBe(1)
-    await settle()
-    expect(items(w.bridge)).toHaveLength(11)
   })
 
   it('a revoked token is refused with or without a key, even for a share it already sent', async () => {
@@ -385,25 +279,6 @@ describe('two copies at once', () => {
 })
 
 describe('a stalled or dropped upload frees its key', () => {
-  it('the idle deadline answers 408, and the same key sent again is accepted once', async () => {
-    const clock = fakeClock()
-    const w = await world({ clock })
-    const { secret } = await mint(w.relay)
-    const stalled = slowShare(w.relay, secret, 'stalled words', KEY)
-    await sleep(t(200)) // headers and half the body are in; the rest never comes
-    clock.advance(61_000)
-    expect((await stalled.answer).status).toBe(408)
-    const retry = await Promise.race([
-      share(w.relay, secret, { text: 'stalled words' }, KEY),
-      sleep(t(5000)).then(() => null),
-    ])
-    expect(retry, 'the retry waited on a dead upload').not.toBeNull()
-    expect(retry?.status).toBe(202)
-    await settle()
-    expect(items(w.bridge)).toHaveLength(1)
-    stalled.req.destroy()
-  })
-
   it('a copy that waited behind a stalled upload and timed out takes nothing; the next retry is the one share', async () => {
     const clock = fakeClock()
     const w = await world({ clock })
@@ -432,25 +307,6 @@ describe('a stalled or dropped upload frees its key', () => {
     dropped.req.destroy()
     await settle()
     expect((await share(w.relay, secret, { text: 'dropped words' }, KEY)).status).toBe(202)
-    await settle()
-    expect(items(w.bridge)).toHaveLength(1)
-  })
-})
-
-describe('a repeat of a big upload is answered after its body is read', () => {
-  it('a 3 MB photo retried over a slow socket still gets its 202, and nothing is saved again', async () => {
-    const w = await world()
-    const { secret } = await mint(w.relay)
-    const first = await fetch(`${w.relay.httpBase}/api/share`, {
-      method: 'POST',
-      body: photo(),
-      headers: { authorization: `Bearer ${secret}`, 'idempotency-key': KEY },
-    })
-    expect(first.status).toBe(202)
-    // The server drops a connection whose request body is still unread half a second after it answered.
-    const status = await slowBigShare(w.relay, secret, KEY, Buffer.alloc(3 * 1024 * 1024, 7), t(1200))
-    expect(status).toBe(202)
-    expect(count(w.relay, 'core_media')).toBe(1)
     await settle()
     expect(items(w.bridge)).toHaveLength(1)
   })

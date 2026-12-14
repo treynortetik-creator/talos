@@ -12,7 +12,9 @@ Checks:
   3. Indexed only      in _index.md but no note cross-links it (soft)
   4. Thin links        notes with fewer than 2 outbound links (stubs exempt)
   5. Frontmatter       missing or incomplete
-  6. Index integrity   notes missing from _index.md
+  6. Index integrity   notes missing from _index.md; once wiki-index.py has generated indexes in
+                         this wiki, that rule steps aside and the check is `wiki-index.py --check`
+                         (a stale generated index is a warning, named by file)
   7. Relative time     "yesterday" / "recently" / "last week" in durable notes
   8. Unfilled tokens   leftover {{PLACEHOLDER}}
   9. Stale             status: living, not updated in STALE_DAYS
@@ -23,6 +25,9 @@ Checks:
                          obey it: one separator, well-formed ascending entries,
                          nothing edited or deleted below the line (vs git HEAD)
  14. Not yet converted   people/ and partners/ notes with no separator (warning)
+ 15. Note fields         (warnings only) a missing, empty or YAML-breaking `description:`; a
+                         `verified:` that is not YYYY-MM-DD; `status: superseded` with no
+                         `superseded_by:`; a bare `superseded_by:` / `supersedes:` name matching no note
 
 WHY --extra-dir EXISTS (learned the hard way)
 ---------------------------------------------
@@ -131,7 +136,8 @@ TYPE_RE = re.compile(r"^type:\s*(\S.*?)\s*$", re.M)
 # Slugs that legitimately repeat in every directory and are never wikilink targets.
 NON_LINKABLE_SLUGS = {"index", "README", "readme"}
 STATUS_RE    = re.compile(r"^status:\s*(\S+)\s*$", re.M)
-DATE_FM_RE   = re.compile(r"^(created|updated|stale_after):\s*(\S+)\s*$", re.M)
+DATE_FM_RE   = re.compile(r"^(created|updated|stale_after|verified):\s*(\S+)\s*$", re.M)
+DESC_RE      = re.compile(r"^description:[ \t]*(.*?)[ \t]*$", re.M)
 
 # Per-note staleness. A stat card and a person profile do not rot at the same
 # rate, so a single global STALE_DAYS is always wrong for someone. A note may
@@ -197,6 +203,92 @@ def _iso_date(raw):
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(raw).strip()):
         raise ValueError("not YYYY-MM-DD: %r" % (raw,))
     return datetime.date.fromisoformat(str(raw).strip())
+
+_EMPTY_VALUE = frozenset(("", "null", "~"))
+
+
+def _plain(v):
+    """A frontmatter value without an unquoted trailing ` # comment`, and "" for the empty markers
+    (null, Null, NULL, ~) YAML reads as no value."""
+    v = v.strip()
+    if v[:1] not in ("'", '"'):
+        v = re.sub(r"(^|\s)#.*$", "", v).strip()
+    return "" if v.lower() in _EMPTY_VALUE else v
+
+
+def _fm_values(fm, key):
+    """The raw values of a frontmatter key as a list of strings: the text after `key:` (a scalar or an
+    inline list), or, when that is empty, the `- item` lines under it (indented or at column 0). [] when the key is absent or empty."""
+    lines = fm.splitlines()
+    for i, ln in enumerate(lines):
+        m = re.match(rf"^{key}:[ \t]*(.*?)[ \t]*$", ln)
+        if not m:
+            continue
+        first = _plain(m.group(1))
+        if first:
+            return [first]
+        if m.group(1).strip() and not m.group(1).lstrip().startswith("#"):
+            return []          # an explicit empty marker (null, ~): no value, and no list below it
+        out = []
+        for nxt in lines[i + 1:]:
+            b = re.match(r"^[ \t]*-(?:[ \t]+(.*?))?[ \t]*$", nxt)
+            if not b:
+                break
+            item = _plain(b.group(1) or "")
+            if item:
+                out.append(item)
+        return out
+    return []
+
+
+def _link_names(values):
+    """Note names inside superseded_by / supersedes values: [[x]], [[x|label]], [[dir/x]], a bare x,
+    or an inline [a, b] list. Normalised like the dead-link check (basename, no .md, NFC)."""
+    names = []
+    for v in values:
+        found = LINK_RE.findall(v)
+        if not found:
+            found = [p for p in re.split(r",", v.strip().strip("[]")) if p.strip()]
+        for t in found:
+            t = t.strip().strip("\"'").strip().split("|")[0].split("/")[-1].rstrip("\\").strip()
+            if t.endswith(".md"):
+                t = t[:-3]
+            t = unicodedata.normalize("NFC", t)
+            if t:
+                names.append(t)
+    return names
+
+
+def description_problems(fm):
+    """Why a note's `description:` is missing or would not survive YAML. [] when it is fine.
+
+    Conservative on purpose: a QUOTED value is never judged for its contents, and only the
+    shapes YAML really breaks on are flagged: a `: ` (or trailing colon) inside a plain value,
+    ` #` (YAML reads the rest as a comment and truncates it), a leading `[[` (a nested list, not
+    text), and a value that continues on the next line."""
+    lines = fm.splitlines()
+    for i, ln in enumerate(lines):
+        m = DESC_RE.match(ln)
+        if not m:
+            continue
+        val = m.group(1)
+        nxt = lines[i + 1] if i + 1 < len(lines) else ""
+        continued = bool(nxt[:1] in (" ", "\t") and nxt.strip())
+        if val[:1] in ("|", ">") or continued:
+            return ["description: spans more than one line (keep it to one line)"]
+        if val in ("", '""', "''"):
+            return ["description: is empty"]
+        if val[0] in ("'", '"'):
+            return []
+        if val.startswith("[["):
+            return ["description: starts with [[ (quote it, or YAML reads a nested list)"]
+        if re.search(r":(\s|$)", val):
+            return ["description: has a ':' in an unquoted value (quote it)"]
+        if re.search(r"\s#", val):
+            return ["description: has a '#' in an unquoted value (quote it, or the rest is dropped)"]
+        return []
+    return ["no description: (one line: what the note is and why you would open it)"]
+
 
 def mask_code(text):
     """Blank fenced blocks and inline spans WITHOUT moving a single offset.
@@ -530,6 +622,7 @@ def main():
     broken, thin, bad_fm, reltime, tokens, stale, expired = [], [], [], [], [], [], []
     bad_values, log_order, odd_type = [], [], []
     timeline, unconverted, oversized = [], [], []
+    note_fields = []
     today = datetime.date.today()
 
     # Harvest links OUT OF the meta files first. _index.md is how most notes are
@@ -602,7 +695,21 @@ def main():
                 try:
                     _iso_date(raw)
                 except ValueError:
-                    bad_values.append((slug, f"{key}: {raw} is not a YYYY-MM-DD date"))
+                    if key == "verified":          # a newer field: a warning, never an error
+                        note_fields.append((slug, f"verified: {raw} is not a YYYY-MM-DD date"))
+                    else:
+                        bad_values.append((slug, f"{key}: {raw} is not a YYYY-MM-DD date"))
+            if not is_example(path):
+                for why in description_problems(m.group(1)):
+                    note_fields.append((slug, why))
+                fm_text = m.group(1)
+                if (st and st.group(1) == "superseded"
+                        and not _link_names(_fm_values(fm_text, "superseded_by"))):
+                    note_fields.append((slug, "status: superseded but no superseded_by: pointing at the newer note"))
+                for key in ("superseded_by", "supersedes"):
+                    for name in _link_names(_fm_values(fm_text, key)):
+                        if name not in universe:
+                            note_fields.append((slug, f"{key}: names [[{name}]], which is not a note"))
 
         body = text[m.end():] if m else text
         # 🔴 MEASURED ON A REAL 1,150-NOTE WIKI: this rule fired 190 times, and almost
@@ -712,6 +819,27 @@ def main():
     # otherwise 'passes' against any index containing the word 'memory'.
     unindexed = [s for s in real if f'[[{s}]]' not in idx and f'[[{s}|' not in idx] if idx else []
 
+    # Check 6 once indexes are generated: ask scripts/wiki-index.py --check (the one definition of "fresh"), not the rule above.
+    # None means no generated index here, and the old rule stands exactly as before. No wiki-index.py beside this file leaves the old rule alone; only
+    # exit 1 means stale; any other failure is reported as WIKI INDEX CHECK FAILED and the old rule runs, never read as fresh.
+    stale_idx = None
+    idx_failed = []
+    helper = os.path.join(os.path.dirname(os.path.abspath(__file__)), "wiki-index.py")
+    if os.path.isfile(helper):
+        try:
+            r = subprocess.run([sys.executable, helper, "--check", "--if-generated", "--wiki", os.path.abspath(wiki)],
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=120)
+            lines = r.stdout.splitlines()
+            if r.returncode in (0, 1) and not (lines and lines[0].startswith("no generated")):
+                stale_idx = [l[len("STALE: "):] for l in lines if l.startswith("STALE: ")]
+                unindexed = []
+            elif r.returncode not in (0, 1):
+                # only exit 1 means stale: a crash, a bad call or a missing folder is its own warning, and the old rule stays on
+                msg = (r.stderr.strip() or r.stdout.strip() or "no message").splitlines()[-1]
+                idx_failed = ["wiki-index.py --check failed (exit %d): %s" % (r.returncode, msg[:160])]
+        except (OSError, subprocess.SubprocessError) as e:
+            idx_failed = ["wiki-index.py --check could not run: %s" % e]
+
     def section(title, rows, fmt):
         print(f"\n{title}: {len(rows)}")
         for r in rows[:12]:
@@ -732,6 +860,12 @@ def main():
     section("THIN (<2 outbound links)", thin, lambda r: f"{r[0]} ({r[1]})")
     section("FRONTMATTER", bad_fm, lambda r: f"{r[0]}: {r[1]}")
     section("NOT IN _index.md", unindexed, lambda s: s)
+    if idx_failed:
+        section("WIKI INDEX CHECK FAILED", idx_failed, lambda s: s + " (the old _index.md rule ran instead)")
+    if stale_idx is not None:
+        section("GENERATED INDEXES STALE", stale_idx, lambda s: s)
+        if stale_idx:
+            print("   (fix: python3 scripts/wiki-index.py)")
     section("RELATIVE TIME (use absolute dates)", reltime, lambda s: s)
     section(f"STALE (declared stale_after, or status: living untouched >{STALE_DAYS}d)", stale,
             lambda r: f"{r[0]} ({r[1]}" + ("" if isinstance(r[1], str) else "d") + ")")
@@ -741,6 +875,8 @@ def main():
     section(f"TIMELINE OVER {MAX_TIMELINE} ENTRIES (archive the oldest, leave a pointer)",
             oversized, lambda r: f"{r[0]} ({r[1]})")
     section("NOT YET CONVERTED to the dossier pattern (people/, partners/)", unconverted, lambda s: s)
+    section("NOTE FIELDS (description, verified, superseded_by / supersedes)", note_fields,
+            lambda r: f"{r[0]}: {r[1]}")
 
     # 🔴 TWO TIERS, AND THE SPLIT IS THE WHOLE DESIGN.
     #
@@ -761,9 +897,10 @@ def main():
                 ("FRONTMATTER", bad_fm), ("FRONTMATTER VALUES", bad_values),
                 ("CHANGELOG ORDER", log_order), ("TIMELINE", timeline)]
     warnings = [("UNKNOWN TYPE", odd_type), ("ORPHANS", orphans), ("INDEXED ONLY", indexed_only), ("THIN", thin),
-                ("NOT IN _index.md", unindexed), ("RELATIVE TIME", reltime),
+                ("NOT IN _index.md", unindexed), ("GENERATED INDEXES STALE", stale_idx or []), ("RELATIVE TIME", reltime),
                 ("STALE", stale), ("EXPIRED OPEN QUESTIONS", expired),
-                ("TIMELINE OVERSIZED", oversized), ("NOT CONVERTED", unconverted)]
+                ("TIMELINE OVERSIZED", oversized), ("NOT CONVERTED", unconverted),
+                ("NOTE FIELDS", note_fields)]
     err_total  = sum(len(x) for _, x in errors)
     warn_total = sum(len(x) for _, x in warnings)
     total = err_total

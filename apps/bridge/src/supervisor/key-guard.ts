@@ -12,7 +12,9 @@
 // - {type:'dialog', kind}: a key for one of the screens Talos answers. Allowed only when THAT kind's own exact reader matches the
 //   live region (below the last solid rule, or the whole pane when there is none, as the start screens are drawn): the exact option
 //   reader (readDialog, the one first-start answers by) for folder trust, MCP consent and the bypass disclaimer, first-start's reader for the theme, the
-//   security notes and the dev-channels warning. A phrase on screen never names anything by itself.
+//   security notes and the dev-channels warning; for the account-switch question (issue 1288) its own reader, and for the screen that follows its
+//   answer the loose confirm reader (a Select with exactly one `Continue` row), and only on the pane whose row-4 Enter just went (a record of
+//   this process, good for 4 s and one key), when the screen names one of that question's accounts or says "account". A phrase on screen never names anything by itself.
 // - {type:'pane', kind, bound}: the one key of an owner's tap on the card of a tool permission, the agent's question or the
 //   usage-limit menu (pane-select.ts). Allowed only while the screen, read whole, is the one the card was made for (`bound`); for
 //   a number key, only the number of a row the card has a button for (never a standing grant, never into a question's text
@@ -21,10 +23,10 @@
 //   when the pane cannot be read, nor with no intent stated.
 import { type DialogKeyKind, WORKER_POINTER_TEXT } from '@talos-app/protocol'
 import { boxAtColumn0, exactBoxText, strangeRowUnder } from './box-frame.ts'
-import { detectPrompt, readDialog } from './dialog-reader.ts'
+import { confirmNamesAccount, detectPrompt, readAccountConfirm, readDialog } from './dialog-reader.ts'
 import { firstStartScreen } from './first-start.ts'
 import { buttonNumbers, readPaneSelect, takesDigits } from './pane-select.ts'
-import { draftPresent, inputBox, isFrameRule, liveDialog, stripEscapes } from './screen.ts'
+import { type AccountPair, draftPresent, inputBox, isFrameRule, liveDialog, stripEscapes } from './screen.ts'
 import { isUsageLimit } from './usage-limit.ts'
 
 /**
@@ -101,9 +103,42 @@ function boxRefusal(escaped: string[], rows: string[], holds: 'empty' | 'ours'):
   return allowed(shapes)
 }
 
+/** How soon after the account question's answer the screen that follows may be answered (issue 1288). */
+export const ACCOUNT_CONFIRM_WINDOW_MS = 4000
+
+/** What binds the account-confirm screen to the question before it: that question's accounts and how long ago its row-4 Enter went. */
+export type AccountBind = { accounts: AccountPair; ageMs: number }
+
+/**
+ * One pane's memory of the account question's row-4 Enter, in this process only: the host of that pane keeps it, so a record never reaches
+ * another pane. It is good for ACCOUNT_CONFIRM_WINDOW_MS and for one key (`spend`).
+ */
+export class AccountSwitchRecord {
+  private rec: { at: number; accounts: AccountPair } | null = null
+  note(accounts: AccountPair, nowMs: number): void {
+    this.rec = { at: nowMs, accounts }
+  }
+  /** The record, or null when there is none. Not spent. */
+  peek(nowMs: number): AccountBind | null {
+    return this.rec ? { accounts: this.rec.accounts, ageMs: nowMs - this.rec.at } : null
+  }
+  spend(): void {
+    this.rec = null
+  }
+}
+
+/** The screen after the account question may be answered only right after that question's answer, and when it speaks of those accounts. */
+function confirmBound(rows: string[], bind: AccountBind | null | undefined): boolean {
+  if (!bind || !(bind.ageMs >= 0 && bind.ageMs <= ACCOUNT_CONFIRM_WINDOW_MS)) return false
+  return confirmNamesAccount(rows, bind.accounts)
+}
+
 /** The live region is exactly the screen `kind`, read by that kind's own exact reader. */
 function dialogLive(rows: string[], kind: DialogKeyKind): boolean {
   const region = rows.slice(regionStart(rows))
+  // the account question reads its own title and rows (no rule is needed above them), and the screen after it its own Select
+  if (kind === 'account_switch') return readDialog(rows)?.kind === 'account_switch'
+  if (kind === 'account_confirm') return readAccountConfirm(rows) !== null
   // the same exact reader first-start answers by (without the colour check: the two must agree, or a start stalls)
   if (kind === 'trust' || kind === 'mcp_consent' || kind === 'bypass') return readDialog(region)?.kind === kind
   return firstStartScreen(region).kind === kind
@@ -117,7 +152,12 @@ function paneLive(rows: string[], k: PaneKey): boolean {
 }
 
 /** Why a key meant as `intent` may not go to a pane showing `escaped` (its coloured rows; null: unread), or null: it may. */
-export function keyRefusal(escaped: readonly string[] | null, intent?: KeyIntent): KeyRefusal | null {
+export function keyRefusal(
+  escaped: readonly string[] | null,
+  intent?: KeyIntent,
+  bind?: AccountBind | null,
+  key?: string,
+): KeyRefusal | null {
   if (escaped === null) return { why: 'unreadable' }
   if (intent === undefined) return { why: 'no_intent' }
   const all = [...escaped]
@@ -130,10 +170,18 @@ export function keyRefusal(escaped: readonly string[] | null, intent?: KeyIntent
   if (intent.type === 'pane')
     return intent.kind !== 'usage_limit' && paneLive(rows, intent) ? null : { why: `not_${intent.kind}` }
   if (intent.type === 'box') return boxRefusal(all, rows, intent.holds)
-  return dialogLive(rows, intent.kind) ? null : { why: `not_${intent.kind}` }
+  if (!dialogLive(rows, intent.kind)) return { why: `not_${intent.kind}` }
+  // the account question takes an Enter only with the cursor on its fourth row ("Continue, and don't ask again"), as this read shows it
+  if (intent.kind === 'account_switch' && key === 'Enter') {
+    const d = readDialog(rows)
+    if (d?.kind !== 'account_switch' || d.cursor !== 3) return { why: 'account_switch_row' }
+  }
+  // the screen after the account question is answered only right after that question, on the same pane, and when it names those accounts
+  if (intent.kind === 'account_confirm' && !confirmBound(rows, bind)) return { why: 'account_confirm_unbound' }
+  return null
 }
 
 /** Whether a key meant as `intent` may go to a pane showing `escaped`. */
-export function keysAllowed(escaped: readonly string[] | null, intent?: KeyIntent): boolean {
-  return keyRefusal(escaped, intent) === null
+export function keysAllowed(escaped: readonly string[] | null, intent?: KeyIntent, bind?: AccountBind | null): boolean {
+  return keyRefusal(escaped, intent, bind) === null
 }

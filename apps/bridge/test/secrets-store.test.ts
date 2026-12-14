@@ -572,3 +572,12 @@ it('independent concurrent first opens can both use the working keyring', async 
   ])
   expect(stores.map(isUnavailableStore)).toEqual([false, false])
 })
+
+it('gives concurrent first scans the same fingerprint for the same config', async () => {
+  const { ServerSecrets } = await import('../src/apps/keychain.ts')
+  const store = fileSecretStore(join(tmp(), 'secrets'))
+  const secrets = new ServerSecrets(storeRunner(async () => store))
+  const fingerprint = () => secrets.fingerprint('a'.repeat(16), { command: 'example' })
+  const [first, second] = await Promise.all([fingerprint(), fingerprint()])
+  expect(first).toBe(second)
+})

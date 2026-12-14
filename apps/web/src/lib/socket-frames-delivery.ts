@@ -36,6 +36,16 @@ export function onAck(ctx: FrameContext, frame: FrameOf<'ack'>): void {
   return
 }
 
+/**
+ * The time an `error` frame says it was made, for the notice it leaves in a thread. The frame's `ts` is unsigned (a
+ * relay or the Mac sets it), so it is believed only when it reads as a time and is not ahead of this device's clock; a
+ * notice must never sort into the future. Otherwise the notice is stamped on receipt, as before.
+ */
+function frameTime(ctx: FrameContext, frame: FrameOf<'error'>): string | undefined {
+  const ms = Date.parse(frame.ts)
+  return Number.isFinite(ms) && ms <= ctx.now() ? new Date(ms).toISOString() : undefined
+}
+
 export function onError(ctx: FrameContext, frame: FrameOf<'error'>): void {
   const { set, markFailed, addSystemRow, emit, settleConfig, mediaFetchIds, pending, historyErrors, inboxSettled } = ctx
   const outbox = ctx.getOutbox()
@@ -67,7 +77,12 @@ export function onError(ctx: FrameContext, frame: FrameOf<'error'>): void {
       if (frame.code === 'device_not_pinned') set(() => ({ devicePinned: false }))
       else markFailed(held.clientMsgId, 'retry')
       if (frame.code === 'sig_invalid')
-        addSystemRow('A message failed its security check and was kept. Tap it to retry.', frame.id, held.threadId)
+        addSystemRow(
+          'A message failed its security check and was kept. Tap it to retry.',
+          frame.id,
+          held.threadId,
+          frameTime(ctx, frame),
+        )
       return
     }
     // The relay acked this message and the app let go of its signed frame; now the Mac has refused it (an unknown thread,
@@ -78,12 +93,13 @@ export function onError(ctx: FrameContext, frame: FrameOf<'error'>): void {
       ctx.ackedRefs.delete(frame.ref)
       ctx.lostIds.add(refused.clientMsgId)
       ctx.patchMessage(refused.clientMsgId, (m) => ({ ...m, receipt: 'not_delivered' as const }))
-      addSystemRow(refusedMessageNote(frame.code, frame.message), frame.id, refused.threadId)
+      addSystemRow(refusedMessageNote(frame.code, frame.message), frame.id, refused.threadId, frameTime(ctx, frame))
       if (frame.code === 'device_not_pinned') set(() => ({ devicePinned: false }))
       return
     }
   }
   if (frame.code === 'device_not_pinned') set(() => ({ devicePinned: false }))
-  else if (frame.code === 'sig_invalid') addSystemRow('A message failed its security check and was dropped.', frame.id)
+  else if (frame.code === 'sig_invalid')
+    addSystemRow('A message failed its security check and was dropped.', frame.id, undefined, frameTime(ctx, frame))
   return
 }

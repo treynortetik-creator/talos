@@ -1,0 +1,42 @@
+// The reconnect schedule and the session check after refused dials: what happens once a socket is gone.
+import { endReasonOf, HttpError } from './http.ts'
+import type { SocketCtx } from './socket-ctx.ts'
+
+/** After repeated refused connections, ask /api/me whether the session is gone; if so stop and flag authFailed. */
+export async function probeSession(c: SocketCtx) {
+  if (c.probing) return
+  c.probing = true
+  try {
+    await c.http.get('/api/me')
+  } catch (e) {
+    if (e instanceof HttpError && e.status === 401 && !c.closed) {
+      if (c.retryTimer) clearTimeout(c.retryTimer)
+      c.retryTimer = null
+      c.set(() => ({ connection: 'offline' }))
+      c.setMeta({ authFailed: true, authReason: endReasonOf(e.body), retryAt: null })
+    }
+  } finally {
+    c.probing = false
+  }
+}
+
+export function scheduleReconnect(c: SocketCtx) {
+  if (c.closed) return
+  if (c.retryTimer) clearTimeout(c.retryTimer)
+  if (!c.isOnline()) {
+    c.set(() => ({ connection: 'offline' }))
+    c.setMeta({ networkOffline: true, retryAt: null })
+    return
+  }
+  // The relay said 1012 ("restarting", a deploy): it is back in about a second, so for 30 s retry on a short fixed delay
+  // that does not grow the backoff and does not show "unreachable".
+  const restarting = c.now() < c.restartUntil
+  c.set(() => ({ connection: restarting ? 'connecting' : 'unreachable' }))
+  const delay = restarting ? 250 + c.rnd() * 500 : Math.min(c.maxMs, c.baseMs * 2 ** c.attempt) * (0.75 + c.rnd() * 0.5)
+  if (!restarting) c.attempt++
+  c.setMeta({ retryAt: c.now() + delay })
+  c.retryTimer = setTimeout(() => {
+    c.retryTimer = null
+    c.connect()
+  }, delay)
+}

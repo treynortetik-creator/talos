@@ -47,14 +47,15 @@ for f in START-HERE.md BOOTSTRAP.md SETUP-INTERVIEW.md HOMEWORK.md SEED-WIKI.md 
          notify/macos.sh notify/talos.sh scripts/talos-jobs.py scripts/test-jobs.sh scripts/test-install.sh \
          hooks/session-start.py hooks/pre-tool-guard.py hooks/_talos_common.py hooks/_talos_session.py hooks/claim-gate.py \
          hooks/append-only-guard.py hooks/agent-log.py hooks/statusline.py hooks/channel-debt.py scripts/test-hooks.sh \
-         hooks/timeline-guard.py scripts/test-timeline-guard.sh \
+         hooks/timeline-guard.py scripts/test-timeline-guard.sh scripts/test-wiki-fields.sh \
+         scripts/wiki-index.py scripts/test-wiki-index.sh \
          scripts/test-notify.sh scripts/test-privacy.sh setup/memory-search.md \
          scripts/wiki-lint.py scripts/verify-install.sh scripts/test-pre-tool-guard.sh \
          templates/_onboarding-progress.md.tmpl \
          scripts/seed-quotecheck.py scripts/deep-dive-select.py scripts/apple-notes-pull.py \
          templates/CLAUDE.md.tmpl templates/rules-ledger.md.tmpl scripts/claude-md-lint.sh \
-         scripts/recall.py scripts/test-recall.sh scripts/memory/corpus.py scripts/memory/mem_common.py \
-         scripts/memory/mem_index.py scripts/memory/mem_search.py scripts/memory/setup.sh \
+         scripts/recall.py scripts/test-recall.sh scripts/gap_log.py scripts/test-gap-log.sh scripts/memory/corpus.py scripts/memory/recall_defuse.py scripts/memory/rerank_when.py scripts/memory/mem_common.py \
+         scripts/memory/mem_index.py scripts/test-mem-index.sh scripts/memory/mem_search.py scripts/memory/setup.sh \
          scripts/memory/refresh-index.sh scripts/weekly-snapshot.sh \
          .claude/skills/talos-memory-recall/SKILL.md .claude/skills/talos-meeting-prep/SKILL.md \
          .claude/skills/talos-transcript-ingest/SKILL.md .claude/skills/talos-agora/SKILL.md .claude/agents/qa-gate.md \
@@ -378,11 +379,28 @@ else
   ok "installer suite skipped: this folder is an install (no scripts/fixtures); run it from the kit clone"
 fi
 
+suite "$KIT/scripts/test-wiki-fields.sh" \
+  "wiki note fields: description, verified, superseded_by and supersedes warnings, README template, shipped notes" \
+  "the wiki note-field suite fails -- run scripts/test-wiki-fields.sh to see which check"
+
+suite "$KIT/scripts/test-wiki-index.sh" \
+  "generated wiki indexes: per-folder index.md and root map, idempotence, --check, --dry-run, refusals, layout 2, lint check 6, weekly check" \
+  "the wiki index suite fails -- run scripts/test-wiki-index.sh to see which check"
+
 # Memory search: lexical arm, corpus rules, every fallback banner, session-start refresh. The real
 # semantic stack (a venv and a model download) is opt-in: TALOS_TEST_SEMANTIC=1 bash scripts/test-recall.sh
 suite "$KIT/scripts/test-recall.sh" \
   "memory search: lexical arm, exclusions, JSON/batch, every fallback banner, detached refresh (no venv needed)" \
   "the memory search suite fails -- run scripts/test-recall.sh to see which check"
+
+# The gap log: weak searches and flagged notes kept as leads for the dream run (silent in recall, 0600, kill switch, collect hands each lead once)
+suite "$KIT/scripts/test-gap-log.sh" \
+  "gap log: CLI, 0600 file, skip rules, kill switch, pruning and cap, defused fields, silent recall hook, leads handed once" \
+  "the gap log suite fails -- run scripts/test-gap-log.sh to see which check"
+
+suite "$KIT/scripts/test-mem-index.sh" \
+  "memory indexer: re-embeds only changed chunks, --rescan, chunker-version rescan, old-index upgrade, link-only sections dropped, timeline split (no venv, no model)" \
+  "the memory indexer suite fails -- run scripts/test-mem-index.sh to see which check"
 
 # Every shipped prompt and guard must keep the rule that matters most for a headless run. If one is ever
 # edited out, a job will start background work, the process will exit under it, and the job will silently

@@ -218,3 +218,30 @@ it('treats the first poll of a replacement RSS feed as its baseline', async () =
   expect(fx.calls.map((call) => call.url)).toEqual(['https://example.com/one', 'https://example.com/two'])
   expect(s.eventBodies().map((e) => e.title)).toEqual([])
 })
+
+it('continues polling with the working GitHub token after a replacement is refused', async () => {
+  const replacement = 'ghp_' + 'b'.repeat(36)
+  const attempts: string[] = []
+  let workingPolls = 0
+  const s = setup({
+    random: () => 0,
+    fetch: (async (_url, init) => {
+      const working = new Headers(init?.headers).get('authorization') === 'Bearer ' + TOKEN
+      attempts.push(working ? 'working' : 'replacement')
+      if (!working) return new Response(null, { status: 401 })
+      workingPolls++
+      return Response.json(workingPolls === 1 ? [] : [notif('2', 'mention', 'After failed save')])
+    }) as typeof fetch,
+  })
+  const c = await githubConn(s)
+  expect(workingPolls).toBe(1)
+  const res = await s.api('POST', `/api/connections/${c.id}/credentials`, { fields: { token: replacement } })
+  expect(await res.json()).toMatchObject({ ok: false, detail: 'GitHub answered 401' })
+  s.f.clock.advance(2 * 3600_000)
+  await s.tick()
+  expect(attempts).toHaveLength(3)
+  expect({ lastToken: attempts.at(-1), titles: s.eventBodies().map((e) => e.title) }).toEqual({
+    lastToken: 'working',
+    titles: ['After failed save'],
+  })
+})

@@ -86,7 +86,13 @@ export async function loadCached(
   try {
     const c = await storage.get<{ snapshot: ScheduleSnapshotT }>('schedules', CACHE_KEY)
     if (c?.snapshot && !client.store.getState().schedules.snapshot)
-      setSlice(client, { snapshot: c.snapshot, status: 'ready', revs: revsOf(c.snapshot), cacheChecked: true })
+      setSlice(client, {
+        snapshot: c.snapshot,
+        status: 'ready',
+        stale: true,
+        revs: revsOf(c.snapshot),
+        cacheChecked: true,
+      })
   } catch {}
   stop?.()
   // found or not, the look is over: only now may the screen say there is nothing to show

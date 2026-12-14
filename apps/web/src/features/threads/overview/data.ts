@@ -96,8 +96,9 @@ const BAD_RUN = new Set(['failed', 'timed_out', 'launch_stalled'])
 /** "2 scheduled jobs, last run ok": null when the thread has no job. */
 export function runsLine(jobs: readonly ScheduleT[]): string | null {
   if (jobs.length === 0) return null
-  const ran = jobs.flatMap((s) => (s.last_run ? [s.last_run.status] : []))
+  const ran = jobs.flatMap((s) => (s.last_run ? [s.last_run] : []))
   const head = plural(jobs.length, 'scheduled job', 'scheduled jobs')
   if (ran.length === 0) return `${head}, not run yet`
-  return `${head}, last run ${ran.some((s) => BAD_RUN.has(s)) ? 'failed' : 'ok'}`
+  const newest = ran.reduce((a, b) => (Date.parse(b.started_at ?? '') > Date.parse(a.started_at ?? '') ? b : a))
+  return `${head}, last run ${BAD_RUN.has(newest.status) ? 'failed' : 'ok'}`
 }

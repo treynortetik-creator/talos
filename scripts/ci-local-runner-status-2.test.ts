@@ -1,7 +1,7 @@
 // The runner, part 3b: what stays inside the run, and the small cases after it (split from ci-local-runner-status.test.ts so the parts run side by side; the setup below is the same).
 // scripts/ci-local.sh as the self-hosted runner uses it (docs/CI-LOCAL.md, "On the self-hosted runner"): what a cancelled run leaves behind
 // (nothing: no held lock, no stale container, no half-started colima, no status stuck pending), what a status says and links to,
-// where the scratch goes, and a Mac that slept warning by default. The same harness as ci-local-jobs.test.ts: a local
+// where the scratch goes, and a Mac that slept warning by default. The same harness as ci-local-jobs.*.test.ts: a local
 // "origin", a fake `gh` that records the statuses it is asked to post, fake `pnpm`/`docker`/`colima`/`sysctl`.
 import { type ChildProcess, execFileSync, spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'

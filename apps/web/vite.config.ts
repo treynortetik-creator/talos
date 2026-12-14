@@ -5,6 +5,7 @@ import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
 import { brandPlugin } from './vite.brand.ts'
+import { precacheFilter } from './vite.shell.ts'
 
 // Playwright's relay-backed server proxies the API, media and the socket to the test harness.
 const relay = process.env.TALOS_E2E_RELAY
@@ -37,7 +38,8 @@ export default defineConfig({
       injectManifest: {
         globPatterns: ['**/*.{js,css,html,png,svg,ico,woff2,webmanifest}'],
         globIgnores: ['**/talos-icon-1024.png'],
-        maximumFileSizeToCacheInBytes: 4_000_000,
+        // Everything built is precached except the deny-list (vite.shell.ts); those files are cached when first used (sw.ts, runtimeAssets.ts).
+        manifestTransforms: [precacheFilter()],
       },
       devOptions: { enabled: true, type: 'module', navigateFallback: 'index.html' },
     }),

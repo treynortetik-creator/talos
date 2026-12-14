@@ -69,20 +69,90 @@ const ids = (r: { hits: Array<{ message_id: string }> }) => r.hits.map((x) => x.
 
 // ---- isolation -------------------------------------------------------------------------------------------------
 
+// ---- mixed versions (#1528 review R1-1): an older build next to this one shares history.sqlite -----------------------
+
+/** What a build from before #1528 leaves behind: its own msg_fts and its own marks (search_hwm, search_dirty, ...). */
+function oldWriterIndexes(s: HistoryStore, m: MessageT): number {
+  s.db
+    .query('INSERT INTO messages (id, thread_id, seq, created_at, author, json) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(m.id, m.thread_id, null, m.created_at, m.author, JSON.stringify(m))
+  const ord = (s.db.query('SELECT ord FROM messages WHERE id = ?').get(m.id) as { ord: number }).ord
+  s.db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS msg_fts USING fts5(
+    text, share, transcript, names, files, card, share_names, share_files, tokenize = 'unicode61 remove_diacritics 2')`)
+  s.db.query('INSERT INTO msg_fts (rowid, text) VALUES (?, ?)').run(ord, m.text ?? '')
+  s.kvSet('search_hwm', String(ord)) // the old build advances ITS mark
+  return ord
+}
+
+describe('mixed versions: an older writer on the same history.sqlite', () => {
+  test('a message an older build indexed into msg_fts is still found through msg_fts_v2', async () => {
+    const s = open()
+    const svc = createSearchService(s)
+    s.addMessage(msg({ text: 'before the old writer' }))
+    while (svc.tick());
+    const m = msg({ text: 'zebrafish from the older build' })
+    oldWriterIndexes(s, m)
+    while (svc.tick());
+    expect(ids(await svc.query(q('zebrafish')))).toEqual([m.id])
+  })
+
+  test('an older build that marks or deletes fts_files rows and advances search_files_hwm cannot hide file text from v2', async () => {
+    const home = tempHome()
+    const media = join(home, 'media')
+    mkdirSync(media, { recursive: true })
+    const s = openHistory(join(home, 'h.sqlite'))
+    stores.push(s)
+    const svc = createSearchService(s, { mediaDir: media })
+    const file = join(media, `${mediaId(1)}.md`)
+    writeFileSync(file, 'marmalade schedule')
+    writeFileSync(join(media, `${mediaId(1)}.json`), JSON.stringify({ path: file }))
+    const m = msg({ kind: 'file', text: '', attachments: [att('plan.md', { media_id: mediaId(1), size: 18 })] })
+    s.addMessage(m)
+    // The older build owns these: its own list of files, its own marks. It reads the file into ITS table and marks it done,
+    // advances its mark past everything, and clears rows.
+    s.db.exec(`CREATE TABLE IF NOT EXISTS fts_files (media_id TEXT NOT NULL, ord INTEGER NOT NULL, state TEXT NOT NULL, PRIMARY KEY (ord, media_id));
+      INSERT OR REPLACE INTO fts_files SELECT media_id, ord, 'done' FROM fts_files_v2;
+      DELETE FROM fts_files WHERE ord < 0`)
+    s.kvSet('search_files_hwm', '999')
+    s.db.exec("UPDATE fts_files SET state = 'skipped'")
+    s.db.exec('DELETE FROM fts_files')
+    while (svc.tickFiles());
+    expect(ids(await svc.query(q('marmalade')))).toEqual([m.id])
+    // and what v2 keeps is untouched by that
+    expect(s.db.query('SELECT state FROM fts_files_v2').values()).toEqual([['done']])
+  })
+
+  test('a persistent older writer does not make this build rebuild on every tick', async () => {
+    const s = open()
+    const svc = createSearchService(s)
+    s.addMessage(msg({ text: 'steady state' }))
+    while (svc.tick());
+    for (let i = 0; i < 4; i++) {
+      oldWriterIndexes(s, msg({ text: `old write ${i}` })) // it recreates msg_fts and moves its marks each time
+      s.kvSet('search_dirty', '1') // and its own failure marker
+      while (svc.tick());
+      expect(s.kvGet('search_dirty_v2')).toBeUndefined()
+    }
+    const rebuilt = s.db.query('SELECT COUNT(*) AS n FROM msg_fts_v2').get() as { n: number }
+    expect(rebuilt.n).toBe(5)
+    expect(ids(await svc.query(q('old')))).toHaveLength(4)
+  })
+})
+
 describe('isolation: a message write never fails because of search', () => {
-  test('msg_fts dropped behind our back, then a write: the message is stored, search_dirty=1, reconcile rebuilds', async () => {
+  test('msg_fts_v2 dropped behind our back, then a write: the message is stored, search_dirty_v2=1, reconcile rebuilds', async () => {
     const s = open()
     const svc = createSearchService(s)
     const a = msg({ text: 'alpha release' })
     s.addMessage(a)
-    s.db.exec('DROP TABLE msg_fts')
+    s.db.exec('DROP TABLE msg_fts_v2')
     const b = msg({ text: 'beta release' })
     expect(() => s.addMessage(b)).not.toThrow()
     expect(s.page({ thread_id: 'general', limit: 10 }).messages.map((m) => m.id)).toEqual([a.id, b.id])
-    expect(s.kvGet('search_dirty')).toBe('1')
+    expect(s.kvGet('search_dirty_v2')).toBe('1')
     expect((await svc.query(q('release')).catch((e: ReadError) => e)) instanceof ReadError).toBe(true) // table gone
     while (svc.tick());
-    expect(s.kvGet('search_dirty')).toBeUndefined()
+    expect(s.kvGet('search_dirty_v2')).toBeUndefined()
     expect(ids(await svc.query(q('release')))).toEqual(expect.arrayContaining([a.id, b.id]))
   })
 
@@ -90,13 +160,13 @@ describe('isolation: a message write never fails because of search', () => {
     const path = join(tempHome(), 'h.sqlite')
     const live = openHistory(path)
     stores.push(live)
-    live.db.exec('DROP TABLE msg_fts')
+    live.db.exec('DROP TABLE msg_fts_v2')
     const headless = openHistory(path) // second opener: installSearchIndex recreates the table
     stores.push(headless)
     const m = msg({ text: 'written by a headless process' })
     expect(() => headless.addMessage(m)).not.toThrow()
-    expect(headless.db.query("SELECT 1 FROM sqlite_master WHERE name='msg_fts'").get()).not.toBeNull()
-    expect(headless.db.query('SELECT rowid FROM msg_fts WHERE msg_fts MATCH ?').all('"headless"')).toHaveLength(1)
+    expect(headless.db.query("SELECT 1 FROM sqlite_master WHERE name='msg_fts_v2'").get()).not.toBeNull()
+    expect(headless.db.query('SELECT rowid FROM msg_fts_v2 WHERE msg_fts_v2 MATCH ?').all('"headless"')).toHaveLength(1)
   })
 
   test('a crash between commit and index: reconcile indexes the message by the high-water mark', async () => {
@@ -468,7 +538,7 @@ describe('talos-app search reindex', () => {
     const home = tempHome()
     const s = openHistory(join(home, 'history.sqlite'))
     for (let i = 0; i < 12; i++) s.addMessage(msg({ text: `reindex me ${i}` }))
-    s.db.exec('DELETE FROM msg_fts') // a damaged index
+    s.db.exec('DELETE FROM msg_fts_v2') // a damaged index
     s.close()
     const lines: string[] = []
     const io = {
@@ -484,7 +554,7 @@ describe('talos-app search reindex', () => {
     expect(lines.join('\n')).toMatch(/12/)
     const again = openHistory(join(home, 'history.sqlite'))
     stores.push(again)
-    expect(again.db.query('SELECT COUNT(*) AS n FROM msg_fts').get()).toEqual({ n: 12 })
+    expect(again.db.query('SELECT COUNT(*) AS n FROM msg_fts_v2').get()).toEqual({ n: 12 })
   })
 })
 
@@ -504,6 +574,53 @@ describe('file contents (P1)', () => {
     }
     return { home, media, s, svc, put }
   }
+
+  test('an attachment added after file discovery is searchable by its contents', async () => {
+    const { s, svc, put } = setup()
+    const m = msg({ text: 'caption' })
+    s.addMessage(m)
+    svc.tickFiles()
+    s.addMessage({ ...m, attachments: [put(1, 'notes.md', 'winterberry')] })
+    indexerFor(s)?.reconcile(new Date(2026, 8, 1, 12))
+    svc.tickFiles()
+    expect(ids(await svc.query(q('notes')))).toEqual([m.id])
+    expect(ids(await svc.query(q('winterberry')))).toEqual([m.id])
+  })
+
+  test('a quoted file-content phrase must occur within one file', async () => {
+    const { s, svc, put } = setup()
+    const split = msg({ attachments: [put(1, 'one.txt', 'red'), put(2, 'two.txt', 'panda')] })
+    const exact = msg({ attachments: [put(3, 'both.txt', 'red panda')] })
+    s.addMessage(split)
+    s.addMessage(exact)
+    svc.tickFiles()
+    expect(ids(await svc.query(q('"red panda"')))).toEqual([exact.id])
+  })
+
+  test('adding a second file preserves the indexed contents of the first', async () => {
+    const { s, svc, put } = setup()
+    const first = put(1, 'first.md', 'marmalade')
+    const m = msg({ attachments: [first] })
+    s.addMessage(m)
+    svc.tickFiles()
+    const second = put(2, 'second.md', 'persimmon')
+    s.addMessage({ ...m, attachments: [first, second] })
+    expect(ids(await svc.query(q('marmalade')))).toEqual([m.id])
+    svc.tickFiles()
+    expect(ids(await svc.query(q('persimmon')))).toEqual([m.id])
+    expect(ids(await svc.query(q('marmalade')))).toEqual([m.id])
+  })
+
+  test('removing a newly added attachment before the next tick cancels its read', async () => {
+    const { s, svc, put } = setup()
+    const m = msg({ text: 'caption' })
+    s.addMessage(m)
+    svc.tickFiles()
+    s.addMessage({ ...m, attachments: [put(1, 'notes.md', 'persimmon')] })
+    s.addMessage(m)
+    svc.tickFiles()
+    expect(ids(await svc.query(q('persimmon')))).toEqual([])
+  })
 
   test('a text file is findable by its contents, as attachment_text', async () => {
     const { s, svc, put } = setup()
@@ -565,7 +682,8 @@ describe('file contents (P1)', () => {
         }),
       )
     expect(svc.tickFiles()).toBe(true)
-    const done = () => (s.db.query("SELECT COUNT(*) AS n FROM fts_files WHERE state = 'done'").get() as { n: number }).n
+    const done = () =>
+      (s.db.query("SELECT COUNT(*) AS n FROM fts_files_v2 WHERE state = 'done'").get() as { n: number }).n
     expect(done()).toBe(20)
     expect(svc.tickFiles()).toBe(true)
     expect(done()).toBe(40)
@@ -582,6 +700,25 @@ describe('file contents (P1)', () => {
     expect(ids(await svc.query(q('persimmon')))).toEqual([])
     while (svc.tickFiles());
     expect(ids(await svc.query(q('persimmon')))).toEqual([m.id])
+  })
+
+  test('file discovery skips an unreadable attachment and indexes the next message', async () => {
+    const { s, svc, put } = setup()
+    const old = msg()
+    s.addMessage(old)
+    s.db
+      .query('UPDATE messages SET json = ? WHERE id = ?')
+      .run(JSON.stringify({ ...old, attachments: [{ role: 'attachment', name: 'old.txt' }] }), old.id)
+    const good = msg({ attachments: [put(1, 'notes.md', 'winterberry')] })
+    s.addMessage(good)
+    // The live timer catches each failed tick and schedules another.
+    for (let i = 0; i < 3; i++) {
+      try {
+        svc.tickFiles()
+      } catch {}
+    }
+    expect(ids(await svc.query(q('notes')))).toEqual([good.id])
+    expect(ids(await svc.query(q('winterberry')))).toEqual([good.id])
   })
 })
 
@@ -617,7 +754,8 @@ describe('buildFtsQuery under bun:sqlite (the bridge runtime, not Node)', () => 
       let t = ''
       for (let k = 0, len = 1 + Math.floor(rnd() * 16); k < len; k++) t += alphabet[Math.floor(rnd() * alphabet.length)]
       const { match } = buildFtsQuery(t)
-      if (match) expect(() => s.db.query('SELECT rowid FROM msg_fts WHERE msg_fts MATCH ?').all(match), t).not.toThrow()
+      if (match)
+        expect(() => s.db.query('SELECT rowid FROM msg_fts_v2 WHERE msg_fts_v2 MATCH ?').all(match), t).not.toThrow()
     }
     // a cut at 200 never lands inside an emoji
     const cut = buildFtsQuery(`${'x'.repeat(199)}😀tail`)
@@ -671,23 +809,6 @@ test('File-content search omits later messages that reference the same media', a
   const found = ids(await svc.query(q('saxophone')))
   expect(found).toContain(first.client_msg_id)
   expect(found).toContain(second.client_msg_id)
-})
-
-test('opening a legacy file index preserves completed reads and discovers missing references', () => {
-  const path = join(tempHome(), 'h.sqlite')
-  const s = openHistory(path)
-  stores.push(s)
-  const attachment = att('agenda.md')
-  s.addMessage(msg({ attachments: [attachment] }))
-  s.addMessage(msg({ attachments: [attachment] }))
-  s.db.exec('DROP TABLE fts_files')
-  s.db.exec('CREATE TABLE fts_files (media_id TEXT PRIMARY KEY, ord INTEGER NOT NULL, state TEXT NOT NULL)')
-  s.db.query("INSERT INTO fts_files SELECT ?, MIN(ord), 'done' FROM messages").run(attachment.media_id)
-  s.kvSet('search_files_hwm', '2')
-  const upgraded = openHistory(path)
-  stores.push(upgraded)
-  createSearchService(upgraded, { mediaDir: tempHome() }).tickFiles()
-  expect(upgraded.db.query('SELECT state FROM fts_files ORDER BY ord').values()).toEqual([['done'], ['skipped']])
 })
 
 test('File-name search labels the result with an attachment that did not match', async () => {
@@ -749,7 +870,7 @@ test('a second restart after search table loss recovers message and file content
   const original = createSearchService(first, { mediaDir: dir })
   original.tickFiles()
   expect(ids(await original.query(q('waltz')))).toEqual([m.id])
-  first.db.exec('DROP TABLE msg_fts')
+  first.db.exec('DROP TABLE msg_fts_v2')
   first.close()
   openHistory(path).close() // restart before the first reconcile tick
   const reopened = openHistory(path)
@@ -766,8 +887,8 @@ test('a failed recovery marker write leaves table recreation retryable', async (
   const first = openHistory(path)
   const m = msg({ text: 'saxophone' })
   first.addMessage(m)
-  first.db.exec(`DROP TABLE msg_fts;
-    CREATE TRIGGER fail_marker BEFORE INSERT ON kv WHEN NEW.key = 'search_dirty'
+  first.db.exec(`DROP TABLE msg_fts_v2;
+    CREATE TRIGGER fail_marker BEFORE INSERT ON kv WHEN NEW.key = 'search_dirty_v2'
     BEGIN SELECT RAISE(ABORT, 'marker write failed'); END`)
   first.close()
 
@@ -775,7 +896,7 @@ test('a failed recovery marker write leaves table recreation retryable', async (
   expect(interrupted.getMessage(m.id)?.text).toBe('saxophone')
   const newer = msg({ text: 'piano' })
   interrupted.addMessage(newer)
-  expect(interrupted.db.query("SELECT 1 FROM sqlite_master WHERE name = 'msg_fts'").get()).toBeNull()
+  expect(interrupted.db.query("SELECT 1 FROM sqlite_master WHERE name = 'msg_fts_v2'").get()).toBeNull()
   interrupted.db.exec('DROP TRIGGER fail_marker')
   interrupted.close()
 
@@ -793,10 +914,10 @@ test('a queued search rebuild starts even if rewriting its marker would fail', a
   stores.push(first)
   const m = msg({ text: 'saxophone' })
   first.addMessage(m)
-  first.kvSet('search_dirty', '1')
-  first.db.exec(`DROP TABLE msg_fts;
+  first.kvSet('search_dirty_v2', '1')
+  first.db.exec(`DROP TABLE msg_fts_v2;
     CREATE TRIGGER fail_duplicate_marker BEFORE INSERT ON kv
-    WHEN NEW.key = 'search_dirty' AND NEW.value = '1'
+    WHEN NEW.key = 'search_dirty_v2' AND NEW.value = '1'
     BEGIN SELECT RAISE(ABORT, 'marker write failed'); END`)
 
   const reopened = openHistory(path)
@@ -823,8 +944,8 @@ test('losing the attachment index bookkeeping queues recovery without losing his
   const original = createSearchService(first, { mediaDir: dir })
   original.tickFiles()
   expect(ids(await original.query(q('waltz')))).toEqual([m.id])
-  first.db.exec(`DROP TABLE fts_files;
-    CREATE TRIGGER fail_file_marker BEFORE INSERT ON kv WHEN NEW.key = 'search_dirty'
+  first.db.exec(`DROP TABLE fts_files_v2;
+    CREATE TRIGGER fail_file_marker BEFORE INSERT ON kv WHEN NEW.key = 'search_dirty_v2'
     BEGIN SELECT RAISE(ABORT, 'marker write failed'); END`)
 
   const interrupted = openHistory(path)
@@ -832,7 +953,7 @@ test('losing the attachment index bookkeeping queues recovery without losing his
   interrupted.addMessage({ ...m, attachments: [] })
   expect(interrupted.getMessage(m.id)?.attachments).toEqual([])
   expect(createSearchService(interrupted).available).toBe(false)
-  expect(interrupted.db.query("SELECT 1 FROM sqlite_master WHERE name = 'fts_files'").get()).toBeNull()
+  expect(interrupted.db.query("SELECT 1 FROM sqlite_master WHERE name = 'fts_files_v2'").get()).toBeNull()
   interrupted.db.exec('DROP TRIGGER fail_file_marker')
 
   const reopened = openHistory(path)
@@ -844,4 +965,319 @@ test('losing the attachment index bookkeeping queues recovery without losing his
   expect(result.index).toBe('ready')
   expect(ids(result)).toEqual([])
   expect(ids(await svc.query(q('saxophone')))).toEqual([m.id])
+})
+
+test.each(['"orchard meeting"', 'orchard -cancelled'])('cached search honors query syntax for %s', async (query) => {
+  const { searchCached } = await import('../../web/src/features/search/logic.ts')
+  const s = open()
+  const keep = msg({ text: 'orchard meeting' })
+  const skip = msg({ text: 'orchard planning meeting cancelled' })
+  for (const m of [keep, skip]) s.addMessage(m)
+  const request = q(query)
+  expect(ids(await createSearchService(s).query(request))).toEqual([keep.id])
+  expect(ids({ hits: searchCached({ general: [keep, skip] }, query, request.filters, request.sort) })).toEqual([
+    keep.id,
+  ])
+})
+
+test('Owner-only search excludes text from a shared web page', async () => {
+  h = await startHarness()
+  const sent = await h.app.sendMessage('general', '', {
+    share_content: { title: 'saxophone', url: 'https://example.com/article' },
+  })
+  await h.waitNotes(1)
+  const svc = createSearchService(h.bridge.ctx.store)
+  expect(ids(await svc.query(q('saxophone')))).toContain(sent.client_msg_id)
+  const filtered = await svc.query(q('saxophone', { filters: { ...F0, from: 'owner' } }))
+  expect(ids(filtered)).not.toContain(sent.client_msg_id)
+})
+
+test('a signed share keeps the owner note searchable separately from the page', async () => {
+  h = await startHarness()
+  const sent = await h.app.sendMessage('general', 'Practice tonight', {
+    share_content: { title: 'Saxophone', text: 'Jazz scales', url: 'https://example.com/lessons' },
+  })
+  await h.waitNotes(1)
+  const svc = createSearchService(h.bridge.ctx.store)
+  const owner = { filters: { ...F0, from: 'owner' }, sort: 'newest' }
+  for (const term of ['saxophone', 'scales', 'lessons', 'practice saxophone']) {
+    const all = await svc.query(q(term))
+    expect(ids(all)).toEqual([sent.client_msg_id])
+    expect(all.hits[0]?.match_in).toBe('text')
+    const filtered = await svc.query(q(term, owner))
+    expect(filtered.hits).toEqual([])
+    expect(filtered.total_estimate).toBe(0)
+  }
+  const note = await svc.query(q('practice -saxophone', owner))
+  expect(ids(note)).toEqual([sent.client_msg_id])
+  expect(note.hits[0]?.snippet).toBe('Practice tonight')
+  expect(note.hits[0]?.marks).toEqual([[0, 8]])
+})
+
+test('reopening a combined search index rebuilds separate note and page text from history', async () => {
+  const path = join(tempHome(), 'history.sqlite')
+  const first = openHistory(path)
+  const m = msg({ text: 'Practice tonight', share_content: { title: 'Saxophone' } })
+  first.addMessage(m)
+  first.db.exec(`DROP TABLE msg_fts_v2;
+    CREATE VIRTUAL TABLE msg_fts_v2 USING fts5(text, transcript, names, files, card);
+    INSERT INTO msg_fts_v2(rowid, text) SELECT ord, 'Practice tonight Saxophone' FROM messages`)
+  first.close()
+
+  const reopened = openHistory(path)
+  stores.push(reopened)
+  const svc = createSearchService(reopened, { now: () => Date.UTC(2026, 0, 7, 12) })
+  svc.tick()
+  const owner = { filters: { ...F0, from: 'owner' } }
+  expect(ids(await svc.query(q('saxophone', owner)))).toEqual([])
+  expect(ids(await svc.query(q('practice', owner)))).toEqual([m.id])
+  expect(ids(await svc.query(q('saxophone')))).toEqual([m.id])
+})
+
+describe('shared page attachments stay out of owner-only search (#1527)', () => {
+  const setup = () => {
+    const home = tempHome()
+    const media = join(home, 'media')
+    mkdirSync(media, { recursive: true })
+    const s = openHistory(join(home, 'h.sqlite'))
+    stores.push(s)
+    const svc = createSearchService(s, { mediaDir: media, budgetMs: 30_000 })
+    const put = (n: number, name: string, body: string) => {
+      const path = join(media, `${mediaId(n)}.md`)
+      writeFileSync(path, body)
+      writeFileSync(join(media, `${mediaId(n)}.json`), JSON.stringify({ path }))
+      return att(name, { media_id: mediaId(n), size: Buffer.byteLength(body) })
+    }
+    const shared = msg({
+      text: '',
+      share_content: { title: 'Reading list' },
+      attachments: [put(1, 'saxophone-article.md', 'altissimo fingering charts')],
+    })
+    const plain = msg({ text: 'my own file', attachments: [put(2, 'clarinet-notes.md', 'chalumeau register tips')] })
+    const signed = msg({
+      text: 'Practice tonight',
+      share_content: { title: 'Lessons' },
+      attachments: [put(3, 'oboe-reeds.md', 'cane scraping')],
+    })
+    for (const m of [shared, plain, signed]) s.addMessage(m)
+    svc.tickFiles()
+    return { s, svc, shared, plain, signed }
+  }
+  const owner = { filters: { ...F0, from: 'owner' } }
+  const check = async (svc: ReturnType<typeof createSearchService>, m: ReturnType<typeof setup>) => {
+    // (a) the shared file's name, (b) its contents
+    for (const term of ['saxophone', 'altissimo', 'oboe', 'scraping']) {
+      expect(ids(await svc.query(q(term, owner)))).toEqual([])
+    }
+    expect(ids(await svc.query(q('saxophone')))).toEqual([m.shared.id])
+    expect(ids(await svc.query(q('altissimo')))).toEqual([m.shared.id])
+    expect(ids(await svc.query(q('oboe')))).toEqual([m.signed.id])
+    expect(ids(await svc.query(q('scraping')))).toEqual([m.signed.id])
+    // (c) a plain owner message with a file keeps matching
+    expect(ids(await svc.query(q('clarinet', owner)))).toEqual([m.plain.id])
+    expect(ids(await svc.query(q('chalumeau', owner)))).toEqual([m.plain.id])
+    // (d) the signed note stays findable
+    expect(ids(await svc.query(q('practice', owner)))).toEqual([m.signed.id])
+  }
+
+  test('shared file names and contents match only under any; plain owner files and notes still match', async () => {
+    const m = setup()
+    await check(m.svc, m)
+  })
+
+  test('the same holds after a full reindex', async () => {
+    const m = setup()
+    await indexerFor(m.s)?.rebuildAll(async () => {})
+    m.svc.tickFiles()
+    await check(m.svc, m)
+  })
+})
+
+test('reopening a #1519-era index (no share_files column) rebuilds so shared file names leave owner search', async () => {
+  const path = join(tempHome(), 'history.sqlite')
+  const first = openHistory(path)
+  const m = msg({ text: '', share_content: { title: 'Reading' }, attachments: [att('saxophone-article.md')] })
+  first.addMessage(m)
+  first.db.exec(`DROP TABLE msg_fts_v2;
+    CREATE VIRTUAL TABLE msg_fts USING fts5(text, share, transcript, names, files, card);
+    INSERT INTO msg_fts(rowid, names) SELECT ord, 'saxophone-article.md' FROM messages`)
+  first.close()
+
+  const reopened = openHistory(path)
+  stores.push(reopened)
+  const svc = createSearchService(reopened, { now: () => Date.UTC(2026, 0, 7, 12) })
+  svc.tick()
+  expect(ids(await svc.query(q('saxophone', { filters: { ...F0, from: 'owner' } })))).toEqual([])
+  expect(ids(await svc.query(q('saxophone')))).toEqual([m.id])
+})
+
+test('a delayed write callback indexes the latest committed transcript', async () => {
+  const path = join(tempHome(), 'h.sqlite')
+  const first = new HistoryStore(path)
+  const second = openHistory(path)
+  stores.push(first, second)
+  const m = msg({ text: 'voice memo', kind: 'voice_note' })
+  // Run the other connection between the first commit and its search callback.
+  first.onWrite(() => second.updateTranscript(m.id, { text: 'winterberry', engine: 't', status: 'done' }))
+  const svc = createSearchService(first, { now: () => new Date(2026, 8, 1, 12).getTime() })
+  first.addMessage(m)
+  expect(first.getMessage(m.id)?.transcript?.text).toBe('winterberry')
+  svc.tick()
+  const result = await svc.query(q('winterberry'))
+  expect(result.index).toBe('ready')
+  expect(ids(result)).toEqual([m.id])
+})
+
+test('a relevance cursor does not repeat a hit after a new match arrives', async () => {
+  const s = open()
+  const svc = createSearchService(s, { now: () => Date.UTC(2026, 8, 5) })
+  for (const day of [1, 2, 3])
+    s.addMessage(msg({ text: 'orchard', created_at: new Date(Date.UTC(2026, 8, day)).toISOString() }))
+  const first = await svc.query(q('orchard', { limit: 2 }))
+  expect(first.hits).toHaveLength(2)
+  expect(first.next_cursor).not.toBeNull()
+  s.addMessage(msg({ text: 'orchard', created_at: new Date(Date.UTC(2026, 8, 4)).toISOString() }))
+  const second = await svc.query(q('orchard', { limit: 2, cursor: first.next_cursor }))
+  expect(ids(second).filter((id) => ids(first).includes(id))).toEqual([])
+})
+
+test('an older build rewriting msg_fts (6 columns, share names in `names`) cannot leak shares into owner search (#1528 R1-1)', async () => {
+  const path = join(tempHome(), 'history.sqlite')
+  const s = openHistory(path)
+  stores.push(s)
+  const svc = createSearchService(s, { now: () => Date.UTC(2026, 0, 7, 12) })
+  const m = msg({ text: '', share_content: { title: 'Reading' }, attachments: [att('saxophone-article.md')] })
+  s.addMessage(m)
+  svc.tick()
+  // What a bridge still running the #1519 build does: its startRebuild drops and recreates the old layout, then indexes.
+  s.db.exec(`DROP TABLE IF EXISTS msg_fts;
+    CREATE VIRTUAL TABLE msg_fts USING fts5(text, share, transcript, names, files, card);
+    INSERT INTO msg_fts(rowid, names) SELECT ord, 'saxophone-article.md' FROM messages`)
+  expect(ids(await svc.query(q('saxophone', { filters: { ...F0, from: 'owner' } })))).toEqual([])
+  expect(ids(await svc.query(q('saxophone')))).toEqual([m.id])
+})
+
+describe('upsert pools read text by whether the message is a share now (#1528 R1-3)', () => {
+  const setup = () => {
+    const home = tempHome()
+    const media = join(home, 'media')
+    mkdirSync(media, { recursive: true })
+    const s = openHistory(join(home, 'h.sqlite'))
+    stores.push(s)
+    const svc = createSearchService(s, { mediaDir: media, budgetMs: 30_000 })
+    const path = join(media, `${mediaId(1)}.md`)
+    writeFileSync(path, 'altissimo fingering charts')
+    writeFileSync(join(media, `${mediaId(1)}.json`), JSON.stringify({ path }))
+    const file = att('notes.md', { media_id: mediaId(1), size: 26 })
+    return { s, svc, file }
+  }
+  const owner = { filters: { ...F0, from: 'owner' } }
+
+  test('an edit that turns a message into a share moves its file text out of owner search, and back', async () => {
+    const { s, svc, file } = setup()
+    const m = msg({ text: 'my file', attachments: [file] })
+    s.addMessage(m)
+    svc.tickFiles()
+    expect(ids(await svc.query(q('altissimo', owner)))).toEqual([m.id])
+    const ord = (s.db.query('SELECT ord FROM messages WHERE id = ?').get(m.id) as { ord: number }).ord
+    const idx = indexerFor(s)
+    const shared = { ...m, share_content: { title: 'Page' } }
+    idx?.upsert(ord, shared, false)
+    expect(ids(await svc.query(q('altissimo', owner)))).toEqual([])
+    expect(ids(await svc.query(q('altissimo')))).toEqual([m.id])
+    idx?.upsert(ord, m, false)
+    expect(ids(await svc.query(q('altissimo', owner)))).toEqual([m.id])
+  })
+})
+
+test('migrating from the old table: file text is read again, shared file text stays out of owner search, the old table is gone (#1528 R1-3)', async () => {
+  const dir = tempHome()
+  const media = join(dir, 'media')
+  mkdirSync(media, { recursive: true })
+  const path = join(dir, 'history.sqlite')
+  const file = join(media, `${mediaId(1)}.md`)
+  writeFileSync(file, 'altissimo fingering charts')
+  writeFileSync(join(media, `${mediaId(1)}.json`), JSON.stringify({ path: file }))
+  const first = openHistory(path)
+  const m = msg({
+    text: '',
+    share_content: { title: 'Reading' },
+    attachments: [att('article.md', { media_id: mediaId(1), size: 26 })],
+  })
+  first.addMessage(m)
+  first.db.exec(`DROP TABLE IF EXISTS msg_fts_v2;
+    CREATE VIRTUAL TABLE msg_fts USING fts5(text, share, transcript, names, files, card);
+    INSERT INTO msg_fts(rowid, names, files) SELECT ord, 'article.md', 'altissimo fingering' FROM messages`)
+  first.close()
+  const reopened = openHistory(path)
+  stores.push(reopened)
+  // once, at the first open of this layout: the old table is dropped and a rebuild is queued
+  expect(reopened.db.query("SELECT 1 FROM sqlite_master WHERE name = 'msg_fts'").get()).toBeNull()
+  expect(reopened.kvGet('search_dirty_v2')).toBe('1')
+  const svc = createSearchService(reopened, { mediaDir: media, now: () => Date.UTC(2026, 0, 7, 12) })
+  while (svc.tick());
+  while (svc.tickFiles());
+  expect(reopened.kvGet('search_dirty_v2')).toBeUndefined()
+  expect(Number(reopened.kvGet('search_hwm_v2'))).toBeGreaterThan(0)
+  expect(ids(await svc.query(q('altissimo')))).toEqual([m.id])
+  expect(ids(await svc.query(q('altissimo', { filters: { ...F0, from: 'owner' } })))).toEqual([])
+})
+
+test('cached search can find the displayed app label', async () => {
+  const { searchCached } = await import('../../web/src/features/search/logic.ts')
+  const { Message } = await import('@talos-app/protocol')
+  const fixture = await Bun.file(
+    new URL('../../../packages/protocol/fixtures/frames/reply.app_view.json', import.meta.url),
+  ).json()
+  const m = Message.parse(fixture.message)
+  expect(m.app?.label).toBe('Notes')
+  const s = open()
+  s.addMessage(m)
+  const request = q('Notes')
+  expect(ids(await createSearchService(s).query(request))).toEqual([m.id])
+  expect(ids({ hits: searchCached({ general: [m] }, request.q, request.filters, request.sort) })).toEqual([m.id])
+})
+
+test('cached hook event keeps its card match badge', async () => {
+  const { searchCached } = await import('../../web/src/features/search/logic.ts')
+  const { MATCH_IN_LABEL } = await import('@talos-app/protocol')
+  const m = msg({ author: 'hook', kind: 'event', via: 'hook', text: 'Orchard sensor offline' })
+  const s = open()
+  s.addMessage(m)
+  const request = q('orchard')
+  const remote = (await createSearchService(s).query(request)).hits[0]!
+  const local = searchCached({ general: [m] }, request.q, request.filters, request.sort)[0]!
+  expect(local.message_id).toBe(remote.message_id)
+  expect(MATCH_IN_LABEL[remote.match_in]).toBe('in card')
+  expect(MATCH_IN_LABEL[local.match_in]).toBe('in card')
+})
+
+test('a cached shared page can be found by its title', async () => {
+  const { searchCached } = await import('../../web/src/features/search/logic.ts')
+  const s = open()
+  const svc = createSearchService(s)
+  const share = msg({ text: '', via: 'share', share_content: { title: 'Orchard', url: 'https://example.com' } })
+  s.addMessage(share)
+  const request = q('orchard')
+  expect(ids(await svc.query(request))).toEqual([share.id])
+  const cached = searchCached({ general: [share] }, request.q, request.filters, request.sort)
+  expect(ids({ hits: cached })).toEqual([share.id])
+})
+
+test('Newest search offers another page after the 1,000-result limit', async () => {
+  const s = open()
+  const svc = createSearchService(s)
+  s.db.transaction(() => {
+    for (let i = 0; i < 1001; i++) s.addMessage(msg({ text: 'saxophone' }))
+  })()
+  let cursor: string | null = null
+  let seen = 0
+  for (let i = 0; i < 20; i++) {
+    const page = await svc.query(q('saxophone', { sort: 'newest', limit: 50, cursor }))
+    expect(page.hits).toHaveLength(50)
+    seen += page.hits.length
+    cursor = page.next_cursor
+  }
+  expect(seen).toBe(1000)
+  expect(cursor).toBeNull()
 })

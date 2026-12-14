@@ -15,6 +15,14 @@ struct OnboardingExtras: Equatable {
   var failureDetail: String?
   /// Copy details was pressed on the failed screen showing now.
   var detailsCopied = false
+  /// #1393: the failed Start screen offers "Replace the old background helper" (the helper's refusal names an older kit's helper).
+  var replaceHelperOffered = false
+  /// #1393: "Replace the old background helper" is running (up to two minutes): the screen says so and Start again waits.
+  var replacing = false
+  /// The invite screen: what going on without an invite would set aside (nil: nothing would move).
+  var oldRelayWarning: String?
+  /// The screen after "I don't have an invite": what was moved, or the problem.
+  var oldRelayNote: String?
 }
 
 /// The buttons and links of every screen, handed in by the coordinator (a screenshot passes empty ones).
@@ -44,7 +52,10 @@ struct OnboardingActions {
   var retryPairing: () -> Void = {}
   /// A start that failed: try again, or copy the details.
   var startAgain: () -> Void = {}
+  /// "Replace the old background helper" on a failed start whose cause is an older kit's helper.
+  var replaceHelper: () -> Void = {}
   var macTryAgain: () -> Void = {}
+  var setUpWithoutServer: () -> Void = {}
   var copyDetails: () -> Void = {}
   var showAppleWindow: () -> Void = {}
   /// Not enough free space for Apple's install: look again.
@@ -84,7 +95,7 @@ struct OnboardingRootView: View {
       case .phone: PhoneScreen(flow: flow, actions: actions)
       case .pair: PairScreen(flow: flow, actions: actions)
       case .join:
-        if let join { JoinStepScreen(flow: flow, model: join, actions: actions) }
+        if let join { JoinStepScreen(flow: flow, warning: extras.oldRelayWarning, model: join, actions: actions) }
       case .hello:
         Color.clear  // the Talos window takes over; nothing of the setup is left on screen
       }
@@ -215,9 +226,13 @@ private struct AppleToolsScreen: View {
           Text(flow.tools.isNeedSpace ? OnboardingCopy.spaceTitle : OnboardingCopy.appleTitle).font(OB.heading(28)).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
           switch flow.tools {
           case .asking:
-            muted(OnboardingCopy.appleAsking)
-            (Text(OnboardingCopy.appleClick).bold() + Text(OnboardingCopy.appleClickRest)).font(OB.body(16)).lineSpacing(4)
-              .fixedSize(horizontal: false, vertical: true)
+            if flow.appleBehind {
+              Text(OnboardingCopy.appleBehind).font(OB.body(16)).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
+            } else {
+              muted(OnboardingCopy.appleAsking)
+              (Text(OnboardingCopy.appleClick).bold() + Text(OnboardingCopy.appleClickRest)).font(OB.body(16)).lineSpacing(4)
+                .fixedSize(horizontal: false, vertical: true)
+            }
             Button(OnboardingCopy.appleNoWindow, action: actions.showAppleWindow).buttonStyle(LinkStyle())
           case .needSpace(let have):
             muted(OnboardingCopy.spaceBody(have: have))
@@ -238,7 +253,7 @@ private struct AppleToolsScreen: View {
           }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        if !flow.tools.isNeedSpace {
+        if !flow.tools.isNeedSpace && !flow.appleBehind {
           AppleWindowSketch().opacity({ if case .installing = flow.tools { return 0.45 } else { return 1 } }()).accessibilityHidden(true)
         }
       }
@@ -393,6 +408,7 @@ private struct ThisMacScreen: View {
     } footer: {
       if case .failed = flow.mac {
         Button(extras.detailsCopied ? OnboardingCopy.copiedDetails : OnboardingCopy.copyDetails, action: actions.copyDetails).buttonStyle(PillStyle(kind: .outline, padding: 20))
+        Button(OnboardingCopy.setUpWithoutServer, action: actions.setUpWithoutServer).buttonStyle(PillStyle(kind: .outline, padding: 20))
         Button(OnboardingCopy.tryAgain, action: actions.macTryAgain).buttonStyle(PillStyle()).keyboardShortcut(.defaultAction)
       }
     }
@@ -451,6 +467,8 @@ private struct PhoneScreen: View {
 
 struct JoinStepScreen: View {
   var flow: OnboardingFlow
+  /// Shown above the buttons on the invite screen when going on without an invite would set an earlier server setup aside.
+  var warning: String?
   @ObservedObject var model: JoinServerModel
   var actions: OnboardingActions
 
@@ -464,10 +482,16 @@ struct JoinStepScreen: View {
 
   var body: some View {
     OBFrame(flow: flow) {
-      JoinServerContent(
-        model: model,
-        joined: JoinServerButtons(primaryLabel: flow.needsInviteChoice ? OnboardingCopy.continueButton : JoinCopy.startButton, primary: actions.joinDone, note: nil),
-        title: flow.needsInviteChoice ? JoinCopy.firstRunTitle : JoinCopy.title, back: Self.close(actions))
+      VStack(spacing: 12) {
+        JoinServerContent(
+          model: model,
+          joined: JoinServerButtons(primaryLabel: flow.needsInviteChoice ? OnboardingCopy.continueButton : JoinCopy.startButton, primary: actions.joinDone, note: nil),
+          title: flow.needsInviteChoice ? JoinCopy.firstRunTitle : JoinCopy.title, back: Self.close(actions))
+        if let warning, flow.needsInviteChoice, case .entering = model.screen.phase {
+          Text(warning).font(OB.body(14)).foregroundStyle(OB.muted).fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 64).accessibilityIdentifier("old-server-warning")
+        }
+      }
     } footer: {
       if mayGoBack {
         Button(JoinCopy.back, action: actions.joinBack).buttonStyle(.plain).font(OB.body(14)).foregroundStyle(OB.muted).frame(minHeight: 44)
@@ -633,6 +657,7 @@ struct OnboardingWindowView: View {
 
   var body: some View {
     OnboardingRootView(flow: coordinator.flow, extras: coordinator.extras, actions: coordinator.actions, join: coordinator.join)
+      .background(PressWindowReader(site: .setup))
       .onAppear {
         OnboardingDismissal.clear(home: NSHomeDirectory())  // opened again (the menu or a launch): the earlier close is forgotten
         coordinator.windowOpened()

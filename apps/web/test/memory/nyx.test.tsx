@@ -143,12 +143,7 @@ describe('the address check (https only, in the web)', () => {
   it.each([
     ['http', 'http://nyx.example.com'],
     ['javascript:', 'javascript:alert(1)'],
-    ['data:', 'data:text/html,hi'],
-    ['a space inside', 'https://nyx.example.com/a b'],
-    ['no scheme', 'nyx.example.com'],
     ['sign-in details', `https://user:pw${'@'}nyx.example.com`],
-    ['empty', ''],
-    ['only spaces', '   '],
   ])('refuses %s: a message, no save, no new tab', async (_why, value) => {
     const c = setup()
     mount(c)

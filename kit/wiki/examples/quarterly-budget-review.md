@@ -5,6 +5,7 @@ tags: [example, finance, recurring]
 created: 2026-01-10
 updated: 2026-01-15
 status: living
+description: The quarterly reconciliation of planned against actual spend, and when it is due.
 ---
 
 # Quarterly Budget Review

@@ -428,9 +428,10 @@ HAT_BASE = V((0, 0, 4.07))
 GIFT_GRIP = ARM_SH['R'] + REST_ARM_DIR['R'] * (L_UP + L_FO + L_HA)
 bone('santa_hat', HAT_BASE, HAT_BASE + V((0, 0, 0.4)), 'head')
 bone('present', GIFT_GRIP, GIFT_GRIP + V((0, 0, 0.2)), 'hand_R')
-# the nap's floating Z's: two loose letters, world-placed (no parent), hidden unless a pose shows them (see FK / solve)
+# the nap's floating Z's: three loose letters (the third gives the sleep loop a seamless stream), world-placed (no parent), hidden unless a pose shows them (see FK / solve)
 bone('zzz_a', V((0, 0, 0)), V((0, 0, 0.1)))
 bone('zzz_b', V((0, 0, 0)), V((0, 0, 0.1)))
+bone('zzz_c', V((0, 0, 0)), V((0, 0, 0.1)))
 bone('hammer', ARM_SH['R'] + REST_ARM_DIR['R'] * (L_UP + L_FO + L_HA), ARM_SH['R'] + REST_ARM_DIR['R'] * (L_UP + L_FO + L_HA) + V((0, 0, 0.1)), 'hand_R')
 bpy.ops.object.mode_set(mode='OBJECT')
 bpy.context.view_layer.update()
@@ -709,7 +710,7 @@ _zn = TO_CAM_M.normalized(); _zu = RZi @ CAM_U
 # version took x to screen left and y toward the camera, which drew every Z backwards).
 _zx = _zu.cross(_zn).normalized(); _zu = _zn.cross(_zx).normalized()
 Z_ROT = Matrix((_zx, -_zn, _zu)).transposed()
-for _nm, _size in (('zzz_a', 0.96), ('zzz_b', 0.66)):
+for _nm, _size in (('zzz_a', 0.96), ('zzz_b', 0.66), ('zzz_c', 0.96)):
     _zo = finish(_nm, bm_poly_extrude(_z_outline(_size), 0.16), [M_BLACK], hull=0.034, smooth=False)
     place(_zo, Vector((0, 0, 0)), Z_ROT); part(_zo, _nm)
 
@@ -793,7 +794,7 @@ def ik2(A, W, L1, L2, pole):
     W2 = A + u * dist
     return E, W2
 
-FK = ['root', 'pelvis', 'torso', 'chest', 'gear', 'neck', 'head', 'crest', 'santa_hat', 'eye_R', 'eye_L', 'face_n', 'face_h', 'face_w', 'sweat', 'zzz_a', 'zzz_b']
+FK = ['root', 'pelvis', 'torso', 'chest', 'gear', 'neck', 'head', 'crest', 'santa_hat', 'eye_R', 'eye_L', 'face_n', 'face_h', 'face_w', 'sweat', 'zzz_a', 'zzz_b', 'zzz_c']
 ZZZ_HIDDEN = {'scale': (1e-4, 1e-4, 1e-4)}      # a pose that does not mention a Z has none: every older clip renders as before
 
 def solve(pose):

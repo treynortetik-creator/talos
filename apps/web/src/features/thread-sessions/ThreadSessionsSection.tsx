@@ -18,6 +18,11 @@ import type { SettingsSectionProps } from '../contracts.ts'
 import { friendlyPatchError } from '../threads/manage/useThreadPatch.ts'
 import { useThreadSessionsSupported, useWorkersStatus, workerLine } from './store.ts'
 
+export function WorkerLimits({ readOnly }: SettingsSectionProps) {
+  const status = useWorkersStatus()
+  return status ? <Limits readOnly={readOnly} /> : null
+}
+
 export function ThreadSessionsSection({ readOnly }: SettingsSectionProps) {
   const host = useHost()
   const client = useTalosClient()
@@ -88,7 +93,6 @@ export function ThreadSessionsSection({ readOnly }: SettingsSectionProps) {
               {warnOnly ? '.' : '. The main agent keeps answering.'}
             </p>
           )}
-          <Limits readOnly={readOnly} />
           {status.threads.length > 0 && (
             <ul className="m-0 flex list-none flex-col gap-1 p-0" data-testid="thread-session-rows">
               {status.threads.map((w) => {

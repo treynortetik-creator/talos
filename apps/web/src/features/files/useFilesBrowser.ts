@@ -11,7 +11,7 @@ export type DirState =
   | { state: 'error'; message: string }
 export type Viewing =
   | { path: string; state: 'loading' }
-  | { path: string; state: 'ok'; file: FilesFile; text: string; loadingMore: boolean }
+  | { path: string; state: 'ok'; file: FilesFile; text: string; loadingMore: boolean; moreError?: string }
   | { path: string; state: 'error'; message: string }
 export type Row = { path: string; name: string; kind: 'dir' | 'file'; depth: number; size?: number }
 
@@ -24,14 +24,21 @@ export const FILES_TEXT = {
   loading: 'Loading…',
   retry: 'Try again',
   empty: 'Nothing to show in this folder.',
+  emptyFolder: 'This folder is empty.',
   noMatch: 'No file here matches. Open a folder to look inside it.',
   pick: 'Pick a file to see it here.',
   more: 'Show more',
   truncated: 'The rest of this file is not shown: it is longer than the pane shows.',
   back: 'All files',
+  crumbs: 'File path',
+  siblings: (dir: string) => `Files in ${dir || 'the folder'}`,
+  lineOutOfRange: (line: number, total: number) => `Line ${line} is past the end of this file, which has ${total}.`,
   close: 'Close Files',
   offline: "Your Mac is offline, so its files can't be shown.",
   moreCount: FILES_WORDING.more,
+  showRaw: 'Show raw text',
+  showTable: 'Show table',
+  partialData: 'Partial data: more of this file is not loaded yet.',
 } as const
 
 const say = (e: unknown): string =>
@@ -75,7 +82,9 @@ export function useFilesBrowser(threadId: string) {
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set())
   const [filter, setFilter] = useState('')
   const [viewing, setViewing] = useState<Viewing | null>(null)
+  const listSeq = useRef<Record<string, number>>({}) // the newest list request per folder: an older answer is dropped
   const want = useRef<string | null>(null) // the file asked for last: an older answer that arrives late is dropped
+  const generation = useRef(0) // one per preview selection (and clear), so reopening the same file drops the older read too
   // Everything here belongs to one thread. The pane stays mounted when the thread changes, so it starts over then (in render,
   // so not even one frame shows the old thread's file), and an answer that comes back for the thread left behind is dropped.
   const current = useRef(threadId)
@@ -88,17 +97,22 @@ export function useFilesBrowser(threadId: string) {
     setFilter('')
     setViewing(null)
     want.current = null
+    listSeq.current = {}
+    generation.current++
   }
 
   const load = useCallback(
     async (path: string) => {
       if (!files || current.current !== threadId) return // a reload for a thread left behind (an upload that ended late)
+      const seq = (listSeq.current[path] ?? 0) + 1
+      listSeq.current[path] = seq
+      const newest = () => current.current === threadId && listSeq.current[path] === seq
       setDirs((d) => ({ ...d, [path]: { state: 'loading' } }))
       try {
         const listing = await files.list(threadId, path)
-        if (current.current === threadId) setDirs((d) => ({ ...d, [path]: { state: 'ok', listing } }))
+        if (newest()) setDirs((d) => ({ ...d, [path]: { state: 'ok', listing } }))
       } catch (e) {
-        if (current.current === threadId) setDirs((d) => ({ ...d, [path]: { state: 'error', message: say(e) } }))
+        if (newest()) setDirs((d) => ({ ...d, [path]: { state: 'error', message: say(e) } }))
       }
     },
     [files, threadId],
@@ -122,33 +136,54 @@ export function useFilesBrowser(threadId: string) {
     [dirs, load],
   )
 
+  /** Opens a folder in the tree along with every folder above it. */
+  const reveal = useCallback(
+    (path: string) => {
+      const parts = path.split('/')
+      const chain = parts.map((_, i) => parts.slice(0, i + 1).join('/'))
+      setOpen((o) => new Set([...o, ...chain]))
+      for (const c of chain) if (dirs[c]?.state !== 'ok') void load(c)
+    },
+    [dirs, load],
+  )
+
   const view = useCallback(
     async (path: string) => {
       if (!files) return
       want.current = path
+      const mine = ++generation.current
       setViewing({ path, state: 'loading' })
       try {
         const file = await files.read(threadId, path, 0)
-        if (want.current !== path || current.current !== threadId) return
+        if (generation.current !== mine || want.current !== path || current.current !== threadId) return
         setViewing({ path, state: 'ok', file, text: file.text ?? '', loadingMore: false })
       } catch (e) {
-        if (want.current === path && current.current === threadId) setViewing({ path, state: 'error', message: say(e) })
+        if (generation.current === mine && want.current === path && current.current === threadId)
+          setViewing({ path, state: 'error', message: say(e) })
       }
     },
     [files, threadId],
   )
 
+  const clearView = useCallback(() => {
+    want.current = null
+    generation.current++
+    setViewing(null)
+  }, [])
+
   const more = useCallback(async () => {
     const v = viewing
     if (!files || v?.state !== 'ok' || v.file.nextOffset === null || v.loadingMore) return
-    setViewing({ ...v, loadingMore: true })
+    const mine = generation.current
+    setViewing({ ...v, loadingMore: true, moreError: undefined })
     try {
       const next = await files.read(threadId, v.path, v.file.nextOffset)
-      if (want.current !== v.path || current.current !== threadId) return
+      if (generation.current !== mine || want.current !== v.path || current.current !== threadId) return
       setViewing({ ...v, file: next, text: v.text + (next.text ?? ''), loadingMore: false })
     } catch (e) {
-      if (want.current === v.path && current.current === threadId)
-        setViewing({ path: v.path, state: 'error', message: say(e) })
+      // what was read stays on screen; the failure is shown beside it and Show more asks for the same offset again
+      if (generation.current === mine && want.current === v.path && current.current === threadId)
+        setViewing({ ...v, loadingMore: false, moreError: say(e) })
     }
   }, [files, threadId, viewing])
 
@@ -164,6 +199,7 @@ export function useFilesBrowser(threadId: string) {
     filter,
     setFilter,
     toggle,
+    reveal,
     view,
     viewing,
     more,
@@ -173,10 +209,7 @@ export function useFilesBrowser(threadId: string) {
     threadId,
     /** What the pane's title line says it does. */
     subtitle: uploads ? FILES_TEXT.subtitleUploads : FILES_TEXT.subtitle,
-    clearView: () => {
-      want.current = null
-      setViewing(null)
-    },
+    clearView,
   }
 }
 

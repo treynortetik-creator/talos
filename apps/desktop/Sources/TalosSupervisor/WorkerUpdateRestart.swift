@@ -220,25 +220,54 @@ extension WorkerManager {
   /// asking the owner, no pointer owed or held, nothing in its input box, no key in an attached client for `keysQuiet`, and the pane
   /// silent, and no background work under it (a Bash tool command still going): a restart would cut it, except for a gone guard hook.
   /// Anything that cannot be read, the process table included, is not quiet.
-  func updateQuiet(_ id: String) -> Bool {
+  ///
+  /// `staleAfter` (the launch catch-up only, #1484): a draft, a key or a busy read that has held on one unchanged pane for this long,
+  /// with no key in an attached client for as long, no longer makes it not quiet (`staleHoldFellThrough`). Everything else still does.
+  func updateQuiet(_ id: String, staleAfter: Double? = nil) -> Bool {
     guard let r = rt[id], r.entry.state == "live", !r.adoptPending, r.pgid > 0 else { return false }
-    if r.entry.turn_started_at != nil || r.pendingPointer || r.enterOwed || r.owed.leftover || r.heldSince != nil { return false }
-    if r.needsYouPrompt != nil || r.promptWatch.current != nil || r.heldPrompt != nil || r.entry.dialog != nil || r.draftSince != nil { return false }
-    if r.parkDeadline != nil || r.stopDeadline != nil || r.afterPark != nil { return false }
+    // holds that never fall through: a turn, something owed, a question for the owner, a park or stop under way
+    if r.entry.turn_started_at != nil || r.pendingPointer || r.enterOwed || r.owed.leftover || r.heldSince != nil { return notStale(id) }
+    if r.needsYouPrompt != nil || r.promptWatch.current != nil || r.heldPrompt != nil || r.entry.dialog != nil { return notStale(id) }
+    if r.parkDeadline != nil || r.stopDeadline != nil || r.afterPark != nil { return notStale(id) }
+    // holds that can go stale: a draft, a busy read, keys (named in that order; the first is the one said)
+    var soft: String? = r.draftSince != nil ? "draft" : nil
+    if soft != nil, staleAfter == nil { return false }
     let t = now()
     // a restart cuts a turn: decided on the pane as it is now, not as `advance` read it earlier in the tick (a turn may have begun since,
     // with nothing sent through tmux, from a message through the bridge)
     dropTickReads()
-    if isBusy(id, now: t) { return false }  // the pane read, and silent on both clocks
+    switch busyRead(id, now: t) {  // the pane read, and silent on both clocks
+    case .quiet: break
+    case .unreadable: return notStale(id)  // a pane that cannot be read (tmux failing, a pid that is not ours) never goes stale
+    case .busy:
+      if staleAfter == nil { return false }
+      soft = soft ?? "busy"
+    }
     // work running, or a table that could not be read (WorkerBackground.swift): an ordinary update restart waits. Not one for a gone guard
     // hook (`hookGone`): every guarded call of that session is denied, so waiting behind work that may never end would leave it stuck.
-    if !updateState.hookGone.contains(id), (backgroundWork(id)?.count ?? 1) > 0 { return false }
+    if !updateState.hookGone.contains(id), (backgroundWork(id)?.count ?? 1) > 0 { return notStale(id) }
     let capture = run(tmux(id).capturePane())
-    guard capture.ok else { return false }
+    guard capture.ok else { return notStale(id) }
     let rows = TmuxCommands.parseCapture(capture.out)
-    if guardShape(rows) != .none || PointerTyper.inputBox(rows: rows) == nil || draftPresent(id, rows) { return false }
-    guard let keys = clientActivities(id, fresh: true) else { return false }
-    return !keys.contains { t - $0 < updateRestart.keysQuiet }
+    if guardShape(rows) != .none || PointerTyper.inputBox(rows: rows) == nil { return notStale(id) }
+    if draftPresent(id, rows) {
+      if staleAfter == nil { return false }
+      soft = soft ?? "draft"
+    }
+    guard let keys = clientActivities(id, fresh: true) else { return notStale(id) }
+    if keys.contains(where: { t - $0 < updateRestart.keysQuiet }) {
+      if staleAfter == nil { return false }
+      soft = soft ?? "keys"
+    }
+    guard let why = soft else { return notStale(id, quiet: true) }
+    guard let limit = staleAfter else { return false }
+    return staleHoldFellThrough(id, why: why, rows: rows, lastKey: keys.max(), now: t, limit: limit)
+  }
+
+  /// A hold that cannot go stale (or no hold): the content clock of a stale hold starts again. `quiet` is the answer.
+  private func notStale(_ id: String, quiet: Bool = false) -> Bool {
+    rt[id]?.staleHold = nil
+    return quiet
   }
 
   /// The restart under way: done once the session started again; failed once its start failed, or it never came back.

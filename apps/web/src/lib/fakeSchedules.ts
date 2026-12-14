@@ -99,6 +99,7 @@ export function createFakeSchedules(d: FakeSchedulesDeps): FakeSchedulesClient {
     d.setSlice({
       snapshot,
       status: 'ready',
+      stale: false,
       error: null,
       revs: Object.fromEntries(snapshot.schedules.map((s) => [s.id, `${s.etag}|${s.state_rev}`])),
     })

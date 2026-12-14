@@ -45,7 +45,11 @@ export function settleWorkingRows(
     // the session that answers this thread: itself, or its parent's lead for a sub-thread; none means Main speaks for it
     const lead = leadThreadFor(ctx.config.config, thread)
     if (!lead) {
-      s.delete(thread)
+      // the session lost its lead (the thread went back to shared) with a row still up: take it down, Main says its own from here
+      if (ctx.transport.sendEphemeral(statusFrame(now, thread, 'idle'))) {
+        s.delete(thread)
+        sent++
+      }
       continue
     }
     if (file.unavailable.includes(lead)) continue

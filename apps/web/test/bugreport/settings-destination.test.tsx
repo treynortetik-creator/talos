@@ -41,4 +41,10 @@ describe('Settings > Bug reports, the state line', () => {
     const state = show(new Error('404'), 'hooks.example.com')
     await waitFor(() => expect(state()).toBe('New reports go to hooks.example.com.'))
   })
+  it('does not claim reports go nowhere else when the destination lookup loses its connection', async () => {
+    const state = show(new TypeError('Failed to fetch'))
+    await waitFor(() => expect(state()).not.toBe('Checking where reports go…'))
+    expect(state()).not.toContain('nowhere else')
+    expect(state()).toMatch(/could not be verified/)
+  })
 })

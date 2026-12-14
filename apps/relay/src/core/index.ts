@@ -103,8 +103,8 @@ export function register(services: RelayServices): void {
   // built once, at start: the id is minted here, and a value the strict schema refuses (an over-long version) stops the
   // boot with its reason instead of answering 500 to every app later
   descriptors.set(services, JSON.stringify(relayDescriptor(services.db, services.env)))
-  // Services made by createRelayServices carry a runtime; the unit-test fakes do not, and need no timers.
-  findRuntime(services)?.start()
+  // The runtime is started by startRelay (index.ts) once every module has registered: its sweeps delete files, and a later
+  // registration that throws must find them still there (the database goes back to its pre-migration snapshot).
   const hub = findRuntime(services)?.hub
   hub?.onBridgeGone(() => hub.browser.bridgeGone()) // the browser views end with the Mac too
   hub?.onBridgeGone(() => hub.term.bridgeGone()) // the terminal views end with the Mac; nothing waits for its next hello

@@ -2,6 +2,7 @@
 
 name: talos-build
 description: The shared rules for building, reviewing and landing changes to this repository (Talos), on any machine. Use for every Talos build, fix, test run, review or landing - before writing code, before running a suite or a time-limited command, and before any push, handoff or worktree removal. A builder brief can say "load talos-build" instead of pasting these rules.
+disable-model-invocation: true
 version: 1.4.0
 ---
 

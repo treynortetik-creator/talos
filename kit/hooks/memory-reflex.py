@@ -76,6 +76,8 @@ MAX_NGRAM = 6
 ROBOT_PREFIXES = ("<scheduled-task", "<scheduled-cron", "<cross-session-message",
                   "<task-notification", "<system-reminder", "<command-name", "<command-message",
                   "<local-command")
+# The fixed lines the bridge types to a session so it calls read_inbound (not the owner's words, so nothing in them names a note).
+POINTER_LINE = re.compile(r"^Talos: new message (?:for the main session|in this thread)\. Call read_inbound\.$")
 SLASH = re.compile(r"^/[A-Za-z][\w:\-]*(?:\s|$)")
 
 CONNECTORS = {"of", "the", "and", "vs", "for", "de", "van", "von", "la", "di", "da", "le", "du"}
@@ -151,7 +153,7 @@ def prompt_text(data):
     if not isinstance(p, str):
         return None
     head = p.lstrip()
-    if head.startswith(ROBOT_PREFIXES) or SLASH.match(head):
+    if head.startswith(ROBOT_PREFIXES) or SLASH.match(head) or POINTER_LINE.match(head.rstrip()):
         return None
     head = owner_body(head)
     if head is None:
@@ -425,6 +427,9 @@ def reset():
             pass
     if os.environ.get("TALOS_SESSION_ROLE") == "worker":
         C.drop_thread_sent(os.environ.get("TALOS_APP_WORKER_THREAD", ""))
+    elif os.environ.get("TALOS_APP_MAIN_RUNTIME") == "sdk":
+        # SDK Main: the bridge's lookup for its owner messages keeps Main's list as thread-main.json (nothing else resets it)
+        C.drop_thread_sent("main")
 
 
 def main():

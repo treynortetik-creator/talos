@@ -103,6 +103,9 @@ export function sdkStopLine(message: SdkMessage, agent: string, failureHint?: st
   const result = message as unknown as SDKResultMessage
   if (terminalStatusFromResult(result, failureHint) !== 'failed') return null
   if (result.stop_reason === 'refusal') return title(agent, 'refusal')
+  // An explicit 429 is rate-limit evidence: a blocking_limit carrying it is a pause to wait out, not a full context window.
+  if (result.terminal_reason === 'blocking_limit' && 'api_error_status' in result && result.api_error_status === 429)
+    return SDK_STOP_LINE.rate(agent)
   const text = terminalResultError(result.terminal_reason, failureHint)
   if (text !== undefined) return SDK_STOP_LINE.reason(agent, text)
   if (isOverloadedResult(result)) return SDK_STOP_LINE.overloaded(agent)

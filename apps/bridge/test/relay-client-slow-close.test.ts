@@ -5,11 +5,11 @@
 // (modelled here like the real hub: a newer hello supersedes the older socket with 4409) then closes the healthy second
 // socket with 4409, and the client goes `superseded` for good although only one bridge exists.
 // Fails on main at 7cd80ce.
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, expect, jest, test } from 'bun:test'
+import { once } from 'node:events'
 import net from 'node:net'
 import { generateBridgeKey, newUlid } from '@talos-app/protocol'
-import { waitFor } from '@talos-app/testkit'
-import { realClock } from '../src/clock.ts'
+import { type FakeClock, fakeClock, t, waitFor } from '@talos-app/testkit'
 import { nullLogger } from '../src/log.ts'
 import { RelayClient } from '../src/relay-client.ts'
 
@@ -65,7 +65,7 @@ function fakeRelayHub() {
 }
 
 /** Forwards bytes both ways; while `stalled`, client->server bytes are held back (the close frame among them). */
-function stallingProxy(target: number) {
+function stallingProxy(target: number, clock: FakeClock) {
   const pipes: Array<{ stall(ms: number): void }> = []
   const srv = net.createServer((client) => {
     const upstream = net.connect(target, '127.0.0.1')
@@ -86,25 +86,28 @@ function stallingProxy(target: number) {
     pipes.push({
       stall(ms) {
         held = []
-        setTimeout(() => {
+        clock.setTimeout(() => {
           for (const d of held ?? []) upstream.write(d)
           held = null
         }, ms)
       },
     })
   })
+  const listening = once(srv, 'listening')
   srv.listen(0, '127.0.0.1')
   cleanups.push(() => srv.close())
   return {
     port: () => (srv.address() as net.AddressInfo).port,
     pipes,
+    listening,
   }
 }
 
 test('a slow close during restartNow() must not leave a single bridge superseded', async () => {
   const hub = fakeRelayHub()
-  const proxy = stallingProxy(hub.port)
-  await new Promise((r) => setTimeout(r, 50))
+  const clock = fakeClock(new Date().toISOString())
+  const proxy = stallingProxy(hub.port, clock)
+  await proxy.listening
   const key = await generateBridgeKey()
   let superseded = false
   let readies = 0
@@ -113,7 +116,7 @@ test('a slow close during restartNow() must not leave a single bridge superseded
     loadKeys: async () => [{ privateKey: key.privateKey, publicKeyB64: key.publicKeyB64, keyId: key.keyId }],
     client: { name: 'bughunt', version: '0' },
     agentConfigRev: () => 0,
-    clock: realClock,
+    clock,
     log: nullLogger,
     random: () => 0.5,
     events: {
@@ -130,18 +133,26 @@ test('a slow close during restartNow() must not leave a single bridge superseded
   })
   cleanups.push(() => void client.stop())
   client.start()
-  const until = async (fn: () => boolean, ms: number) => {
-    const t0 = Date.now()
-    while (!fn() && Date.now() - t0 < ms) await new Promise((r) => setTimeout(r, 20))
-  }
-  await until(() => client.connected, 3000)
+  await waitFor(() => client.connected, t(3000), 'first relay connection')
   expect(client.connected).toBe(true)
+  const oldSocket = Reflect.get(client, 'ws') as WebSocket
+  const oldClosed = new Promise<void>((resolve) => oldSocket.addEventListener('close', () => resolve(), { once: true }))
   // The network gets slow: the old socket's close frame takes 3 s to reach the relay.
   proxy.pipes[0]?.stall(3000)
-  await client.restartNow()
-  await until(() => readies >= 2, 3000)
-  // Let the delayed close land and anything it set off play out.
-  await new Promise((r) => setTimeout(r, 5000))
+  // This handshake cap uses the global timer. Keep fake time scoped to the stalled close.
+  jest.useFakeTimers()
+  try {
+    const restarting = client.restartNow()
+    jest.advanceTimersByTime(1500)
+    await restarting
+  } finally {
+    jest.useRealTimers()
+  }
+  await waitFor(() => readies >= 2, t(3000), 'second relay connection')
+  clock.advance(3000)
+  await oldClosed
+  // Give any reconnect the delayed close scheduled time to fire on the injected clock.
+  clock.advance(5000)
   expect({ superseded, connected: client.connected, hellos: hub.hellos() }).toEqual({
     superseded: false,
     connected: true,
@@ -186,16 +197,26 @@ test('a relay that hangs up right after ready gets exponential backoff, not a 1 
   cleanups.push(() => server.stop(true))
   const key = await generateBridgeKey()
   const delays: number[] = []
+  const reconnects = [
+    Promise.withResolvers<number>(),
+    Promise.withResolvers<number>(),
+    Promise.withResolvers<number>(),
+  ] as const
+  const clock = fakeClock(new Date().toISOString())
   const client = new RelayClient({
     relayUrl: `http://127.0.0.1:${server.port}`,
     loadKeys: async () => [{ privateKey: key.privateKey, publicKeyB64: key.publicKeyB64, keyId: key.keyId }],
     client: { name: 'backoff', version: '0' },
     agentConfigRev: () => 0,
-    clock: realClock,
+    clock,
     log: {
       ...nullLogger,
       info: (m, f) => {
-        if (m === 'reconnect scheduled') delays.push((f as { in_ms: number }).in_ms)
+        if (m === 'reconnect scheduled') {
+          const delay = (f as { in_ms: number }).in_ms
+          reconnects[delays.length]?.resolve(delay)
+          delays.push(delay)
+        }
       },
     },
     random: () => 0.5,
@@ -209,6 +230,8 @@ test('a relay that hangs up right after ready gets exponential backoff, not a 1 
   })
   cleanups.push(() => void client.stop())
   client.start()
-  await waitFor(() => delays.length >= 3, 10_000, 'three reconnect delays')
+  clock.advance(await reconnects[0].promise)
+  clock.advance(await reconnects[1].promise)
+  await reconnects[2].promise
   expect(delays.slice(0, 3)).toEqual([1000, 2000, 5000])
 }, 15_000)

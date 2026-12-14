@@ -1,5 +1,15 @@
 import { randomUUID } from 'node:crypto'
-import { closeSync, constants, linkSync, openSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import {
+  closeSync,
+  constants,
+  linkSync,
+  lstatSync,
+  openSync,
+  renameSync,
+  unlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import { loadFlock } from '../app-managed.ts'
 import { readSmallFile } from '../small-file.ts'
@@ -48,6 +58,61 @@ export async function queueControl(
     }
     await afterPublish?.()
     return true
+  } finally {
+    closeSync(fd)
+  }
+}
+
+/**
+ * The phone's way in: the owner's last word wins. Under the same flock, a word nobody has claimed yet is replaced by the new one
+ * in a single rename, so the supervisor sees either the old word or the new one, never neither and never both. A word the
+ * supervisor already claimed was renamed away from this name before we got here (claimControl) and is never touched; ours then
+ * waits in the slot for the next claim. Nothing here waits: a busy lock (a CLI writer is between publishing and its claim) or
+ * a slot that is not a plain file is answered at once as 'busy'.
+ * `abort` runs under the lock just before anything is published and may throw (the bridge is stopping): nothing is written then.
+ */
+export async function replaceControl(
+  home: string,
+  word: (typeof CONTROL_WORDS)[number],
+  requestedAt: number,
+  abort?: () => void,
+): Promise<'queued' | 'replaced' | 'busy'> {
+  const control = join(home, SUPERVISOR_FILES.control)
+  const flock = await loadFlock()
+  if (!flock) throw new Error('Could not lock the supervisor control file')
+  const fd = openSync(home, constants.O_RDONLY | constants.O_DIRECTORY)
+  try {
+    if (flock(fd, 2 | 4) !== 0) return 'busy'
+    abort?.()
+    const tmp = `${control}.${randomUUID()}.tmp`
+    writeFileSync(tmp, `${word}\n`, { mode: 0o600, flag: 'wx' })
+    try {
+      const stamp = new Date(requestedAt)
+      utimesSync(tmp, stamp, stamp)
+      try {
+        linkSync(tmp, control)
+        return 'queued'
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
+      }
+      let plain = false
+      try {
+        plain = lstatSync(control).isFile()
+      } catch {
+        plain = true // claimed away in the meantime: the rename below simply publishes
+      }
+      if (!plain) return 'busy'
+      // FOLLOWUP (R2-3): if the supervisor claimed the earlier word between the failed link and this rename, we publish fresh
+      // but still report 'replaced'. The word is right; only the owner-facing text is slightly off.
+      renameSync(tmp, control)
+      return 'replaced'
+    } finally {
+      try {
+        unlinkSync(tmp)
+      } catch {
+        // renamed into place
+      }
+    }
   } finally {
     closeSync(fd)
   }

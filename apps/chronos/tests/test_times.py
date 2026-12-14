@@ -820,5 +820,34 @@ class TheUiCanRevertATimesJob(Base):
         self.assertEqual(rec["time"], "07:30")
 
 
+class OwnerlessClaimDoesNotBlockLaterSlots(unittest.TestCase):
+    """#449: a tick that exited after claiming a slot, before any owner was recorded, left a claim no one sweeps by its own key."""
+    jobs = [job("daily", time="09:00", times=["09:00", "12:00"], in_session=True)]
+
+    def setUp(self):
+        self.e = Env(self.jobs)
+
+    def tearDown(self):
+        self.e.cleanup()
+
+    def test_next_day_slot_is_due_and_claimable(self):
+        dt = C.datetime
+        first = dt.datetime.fromisoformat("2026-10-05T09:10")
+        self.assertEqual(C.claim(self.e.cfg, "daily", ds="2026-10-05T0900", at=first), "CLAIMED")
+        latest = dt.datetime.fromisoformat("2026-10-06T12:15")
+        os.utime(C.claim_path(self.e.cfg, "daily", "2026-10-05T0900"), (first.timestamp(), first.timestamp()))
+        due = C.due_jobs(self.e.cfg, latest)
+        claimed = C.claim(self.e.cfg, "daily", ds="2026-10-06T1200", at=latest)
+        self.assertIn(("daily", "2026-10-06T1200"), due)
+        self.assertEqual(claimed, "CLAIMED")
+
+    def test_fresh_ownerless_claim_still_blocks(self):
+        dt = C.datetime
+        first = dt.datetime.fromisoformat("2026-10-05T09:10")
+        self.assertEqual(C.claim(self.e.cfg, "daily", ds="2026-10-05T0900", at=first), "CLAIMED")
+        later = dt.datetime.fromisoformat("2026-10-05T12:05")      # the claim's directory is fresh (real mtime): not stale
+        self.assertEqual(C.claim(self.e.cfg, "daily", ds="2026-10-05T1200", at=later), "RUNNING_ELSEWHERE")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

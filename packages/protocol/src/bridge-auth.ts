@@ -2,7 +2,7 @@
 // (HTTP). WebCrypto Ed25519 is available in Node 24, Bun and current browsers.
 import { b64urlDecode, b64urlEncode, randomBytes, utf8 } from './encoding.ts'
 import { sha256, sha256Hex } from './hash.ts'
-import { joinSigString } from './invite.ts'
+import { joinReplaceSigString, joinSigString } from './invite.ts'
 
 const subtle = () => globalThis.crypto.subtle
 
@@ -214,6 +214,20 @@ export function signJoin(privateKey: CryptoKey, relayHost: string, code: string)
 }
 export function verifyJoin(pubkeyB64: string, relayHost: string, code: string, sigB64: string) {
   return verifyString(pubkeyB64, joinSigString(relayHost, code), sigB64)
+}
+
+/** `replace_sig` for POST /bridge/join: Ed25519 by the key the relay trusts now, over the host, the code and the NEW public key. */
+export function signJoinReplace(currentPrivateKey: CryptoKey, relayHost: string, code: string, newPubkeyB64: string) {
+  return signString(currentPrivateKey, joinReplaceSigString(relayHost, code, newPubkeyB64))
+}
+export function verifyJoinReplace(
+  currentPubkeyB64: string,
+  relayHost: string,
+  code: string,
+  newPubkeyB64: string,
+  sigB64: string,
+) {
+  return verifyString(currentPubkeyB64, joinReplaceSigString(relayHost, code, newPubkeyB64), sigB64)
 }
 
 // ---- the join marker (join.swap) ----------------------------------------------------------------------------------

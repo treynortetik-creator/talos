@@ -399,13 +399,10 @@ describe("C. 'play' without 'playing', the position frozen", () => {
 })
 
 describe('D. a recovery in progress is cancelled by whatever ends the clip', () => {
-  type Ctl = { b: ReturnType<typeof browser>; other: AttachmentRefT }
-  const cancels: Array<[string, (c: Ctl) => void | Promise<void>]> = [
-    ['pause()', () => audioPlayer.pause()],
-    ['stop()', () => audioPlayer.stop()],
-    ['pause({ handOver: true }) (Drive)', () => audioPlayer.pause({ handOver: true })],
-    ['sign-out', () => audioPlayer.resetForSignOut()],
-    ['ended', (c) => c.b.end()],
+  const cancels: Array<[string, 1 | 2, () => void]> = [
+    ['stop()', 1, () => audioPlayer.stop()],
+    ['pause({ handOver: true }) (Drive)', 2, () => audioPlayer.pause({ handOver: true })],
+    ['sign-out', 2, () => audioPlayer.resetForSignOut()],
   ]
   /** Starts a clip whose Play never takes, and lets the recovery get as far as `stage` (1: one pause and play, 2: the reload). */
   async function stuckAt(stage: 1 | 2) {
@@ -423,19 +420,17 @@ describe('D. a recovery in progress is cancelled by whatever ends the clip', () 
     return b
   }
 
-  for (const stage of [1, 2] as const)
-    for (const [name, cancel] of cancels)
-      it(`${name} stops it (stage ${stage}): no restart, reload or play afterwards`, async () => {
-        const b = await stuckAt(stage)
-        await cancel({ b, other: att() })
-        await b.run(300)
-        const [plays, loads] = [b.s.plays, b.s.loads]
-        await b.run(STALL_MS * 10)
-        expect([b.s.plays, b.s.loads]).toEqual([plays, loads])
-        expect(b.s.moving).toBe(false)
-        expect(getAudioState().refused).toBe(false)
-        expect(getAudioState().playing).toBe(false)
-      })
+  it.each(cancels)('%s stops recovery at stage %i without restarting', async (_name, stage, cancel) => {
+    const b = await stuckAt(stage)
+    cancel()
+    await b.run(300)
+    const [plays, loads] = [b.s.plays, b.s.loads]
+    await b.run(STALL_MS * 10)
+    expect([b.s.plays, b.s.loads]).toEqual([plays, loads])
+    expect(b.s.moving).toBe(false)
+    expect(getAudioState().refused).toBe(false)
+    expect(getAudioState().playing).toBe(false)
+  })
 
   for (const stage of [1, 2] as const)
     it(`opening another clip takes over (stage ${stage}): the old clip's recovery does not touch it`, async () => {

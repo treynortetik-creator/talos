@@ -404,7 +404,7 @@ public enum AgentFolderSetup {
     let swaps: [(String, String)] = [
       ("To point the agent at this clone, run ./install.sh --repoint; otherwise run the install.sh in the clone it points at.", "To point it at this clone, use Adopt, which asks first."),
       ("(the default ~/talos-agent), or pass --allow-synced-folder if you know why.", "(for example ~/talos-agent)."),
-      ("Pick a new folder with --agent-dir.", "Pick a new folder."),
+      ("To keep it and start a fresh agent here, run: ./install.sh --move-existing-aside (quit the Talos app and stop agent sessions first). Or pick a new folder with --agent-dir.", "Pick a new folder."),
       ("run ./install.sh again", "press Create again"),
     ]
     return swaps.reduce(text) { $0.replacingOccurrences(of: $1.0, with: $1.1) }

@@ -14,7 +14,7 @@ import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { t as scaled } from '../packages/testkit/src/time-factor.ts'
 import { REPO, run, type Sandbox, sandbox, treeHash } from './root-install-harness.ts'
 
@@ -43,15 +43,19 @@ function sh(sb: Sandbox, cmd: string, env: Record<string, string> = {}) {
   return { code: r.status, out: `${r.stdout}${r.stderr}` }
 }
 
-/** The folder the beta user had, in a sandbox HOME. */
-function betaFolder(sb: Sandbox, opts: { stamped?: boolean } = {}): string {
-  const src = join(sb.root, 'old-kit')
+let src: string
+beforeAll(() => {
+  src = join(sandbox().root, 'old-kit')
   mkdirSync(src)
   const archive = spawnSync('bash', ['-c', `git -C "${REPO}" archive ${OLD_KIT_COMMIT} kit | tar -x -C "${src}"`], {
     encoding: 'utf8',
     env: { PATH: process.env.PATH ?? '' },
   })
   expect(archive.status, archive.stderr).toBe(0)
+})
+
+/** The folder the beta user had, freshly installed into this case's own HOME. */
+function betaFolder(sb: Sandbox, opts: { stamped?: boolean } = {}): string {
   const dir = join(sb.home, 'talos-agent')
   const kit = sh(sb, `bash "${join(src, 'kit', 'install.sh')}" --agent-dir "${dir}" --no-chronos --no-jobs`)
   expect(kit.code, kit.out).toBe(0)

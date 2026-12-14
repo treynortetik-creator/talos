@@ -465,3 +465,15 @@ describe('D38 Edit on a lost message with a file', () => {
     expect(chip?.note).toMatch(/Attach it again/)
   })
 })
+
+it('restores the notification level from the most recent mute on this device', async () => {
+  const module = () => import('../../src/features/threads/prevNotify.ts')
+  const tabA = await module()
+  vi.resetModules()
+  const tabB = await module()
+  tabA.rememberNotify('plans', 'all')
+  expect(tabA.notifyAfterUnmute('plans')).toBe('all')
+  tabB.rememberNotify('plans', 'needs_you')
+  expect(tabB.notifyAfterUnmute('plans')).toBe('needs_you')
+  expect(tabA.notifyAfterUnmute('plans')).toBe('needs_you')
+})

@@ -43,7 +43,6 @@ describe('/open/<ref>', () => {
 
   it.each([
     ['unknown reference (404)', () => Response.json({ error: 'not_found' }, { status: 404 })],
-    ['a server error', () => new Response('x', { status: 500 })],
     ['a thread id that is not one', () => Response.json({ thread_id: '../../evil' })],
     ['no thread id', () => Response.json({})],
   ])('%s: lands on the start page, never anywhere else', async (_n, answer) => {

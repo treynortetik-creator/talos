@@ -109,7 +109,8 @@ export function createSocketDispatch(c: SocketCtx) {
     return undefined
   }
 
-  function addSystemRow(text: string, id: string, threadId?: string) {
+  /** `at` is the time the notice is about (an error frame's own time); without it the notice is stamped now. */
+  function addSystemRow(text: string, id: string, threadId?: string, at?: string) {
     const thread = threadId ?? store.getState().config?.default_thread ?? 'general'
     c.upsertMessage({
       id: `m_${id}`, // an update note's id is `unknown-...`: see UPDATE_NOTE_ID_PREFIX
@@ -120,7 +121,7 @@ export function createSocketDispatch(c: SocketCtx) {
       format: 'plain',
       attachments: [],
       via: 'app',
-      created_at: new Date(now()).toISOString(),
+      created_at: at ?? new Date(now()).toISOString(),
     })
   }
 

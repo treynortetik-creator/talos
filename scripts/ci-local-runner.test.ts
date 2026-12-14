@@ -1,6 +1,6 @@
 // scripts/ci-local.sh as the self-hosted runner uses it (docs/CI-LOCAL.md, "On the self-hosted runner"): what a cancelled run leaves behind
 // (nothing: no held lock, no stale container, no half-started colima, no status stuck pending), what a status says and links to,
-// where the scratch goes, and a Mac that slept warning by default. The same harness as ci-local-jobs.test.ts: a local
+// where the scratch goes, and a Mac that slept warning by default. The same harness as ci-local-jobs.*.test.ts: a local
 // "origin", a fake `gh` that records the statuses it is asked to post, fake `pnpm`/`docker`/`colima`/`sysctl`.
 import { type ChildProcess, execFileSync, spawn, spawnSync } from 'node:child_process'
 import {
@@ -569,6 +569,16 @@ describe('ci_ios_test: the app tests on a simulator that may still be settling',
     const [simctl, xcode, lock] = r.stdout.trim().split(' ').map(Number) as [number, number, number]
     expect(lock).toBe(3600)
     expect(6 * simctl + 4 * xcode).toBeLessThan(lock)
+  })
+  it('the heavy lane wait plus the longest job still fits the run step (130 min), so the "not tested" path can fire under the runner', () => {
+    const env = cleanEnv()
+    delete env.CI_LANE_TIMEOUT
+    const r = spawnSync('bash', ['-c', `. "${script}"\necho "$CI_LANE_TIMEOUT"`], { env, encoding: 'utf8' })
+    const lane = Number(r.stdout.trim())
+    const checkJob = 2400 // check, the longest job (measured 2135-2400 s alone)
+    const setup = 600 // the run's own setup and report
+    expect(lane).toBeGreaterThan(0)
+    expect(lane + checkJob + setup).toBeLessThan(130 * 60) // ci-runner.yml: the run step's timeout-minutes
   })
   it('the listing that picks the simulator is limited too', () => {
     const b = mkdtempSync(join(tmpdir(), 'cis-'))

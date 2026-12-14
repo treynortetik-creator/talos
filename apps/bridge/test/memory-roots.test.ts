@@ -148,3 +148,17 @@ describe('saving a choice', () => {
     expect(atHome.list()).toMatchObject({ folders: [], error: MEMORY_ROOTS_WORDING.notSetUp })
   })
 })
+
+describe('a folder with a backslash in its name (POSIX)', () => {
+  // skip: on Windows a backslash is a path separator, so such a name cannot exist
+  test.skipIf(process.platform === 'win32')(
+    'saves, reports saved and lists it as chosen, so a reload shows it checked',
+    async () => {
+      note('Research\\Notes/a.md')
+      const b = await roots.set(['Research\\Notes'])
+      expect(b).toMatchObject({ saved: true, chosen: ['Research\\Notes'], enabled: true })
+      expect(written().roots.map((r: { path: string }) => r.path)).toEqual(['Research\\Notes'])
+      expect(roots.list().chosen).toEqual(['Research\\Notes'])
+    },
+  )
+})

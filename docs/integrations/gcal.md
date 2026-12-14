@@ -8,11 +8,12 @@ An Apps Script in your Google account watches the next 14 days of your default c
 | `gcal.invite`    | a new event you are invited to                 | high     |
 | `gcal.changed`   | title, time, location or your response changed | normal   |
 | `gcal.starting`  | starts within 15 minutes (once)                | high     |
-| `gcal.cancelled` | an event inside the window disappeared         | low      |
+| `gcal.cancelled` | an event or occurrence was cancelled           | low      |
 
-Install like Gmail: paste, choose `install`, **Run**, **Allow**. The first run records state silently. Signing is Standard
-Webhooks over the exact bytes sent.
+Paste the script into a new Apps Script project. Next to **Services**, click **+**, choose **Google Calendar API**
+and click **Add**. Choose `install`, then **Run** and **Allow**. The first run records state silently.
+Signing uses Standard Webhooks over the exact bytes sent.
 
-Known behaviours: the script keys an event by its id **and start time**, so a moved instance reads as a cancellation of the
-old slot; a cancelled item carries no title ("An event was cancelled") because the script keeps none; the 80-event cap never
-causes false cancellations; the state property is trimmed to stay under Google's 9 KB limit.
+The script checks up to 80 events per scan. It saves the Calendar API ID for each recurring occurrence so it can
+check whether a missing meeting was cancelled or moved beyond the scan. A cancellation carries no title because
+the script stores none. The script trims saved state to stay under Google's 9 KB property limit.

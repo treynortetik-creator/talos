@@ -1,7 +1,7 @@
 # Coding standards
 
 The one home of the failure classes: the ten that produced most review findings, plus two the reviewer eval showed are easy
-to miss (Trust, Environment). Every other file (`AGENTS.md`, the `talos-build` skill, a builder's brief, a reviewer's brief)
+to miss (Trust, Environment). Every other file (`docs/AGENT-GUIDE.md`, the `talos-build` skill, a builder's brief, a reviewer's brief)
 points here and does not copy the text. If a class changes, change it here only.
 
 **Builders:** test only the classes your change touches, and write those tests before you push. **Reviewers:** judge the

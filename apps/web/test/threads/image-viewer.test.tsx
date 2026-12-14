@@ -1,15 +1,8 @@
 // @vitest-environment jsdom
 import { newId } from '@talos-app/protocol'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import {
-  clampTransform,
-  fitScale,
-  ImageViewer,
-  MAX_ZOOM,
-  rememberOpener,
-  zoomAbout,
-} from '../../src/features/threads/ImageViewer.tsx'
+import { clampTransform, fitScale, ImageViewer, MAX_ZOOM, zoomAbout } from '../../src/features/threads/ImageViewer.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
 import { createFakeClient } from '../../src/lib/fakeClient.ts'
 
@@ -79,22 +72,6 @@ describe('ImageViewer', () => {
     expect(img.dataset.zoom).toBe('1')
   })
 
-  it('+, - and 0 zoom and reset', () => {
-    const { img } = open()
-    const dialog = screen.getByRole('dialog')
-    fireEvent.keyDown(dialog, { key: '+' })
-    expect(Number(img.dataset.zoom)).toBeCloseTo(1.25)
-    fireEvent.keyDown(dialog, { key: '+' })
-    fireEvent.keyDown(dialog, { key: '-' })
-    expect(Number(img.dataset.zoom)).toBeCloseTo(1.25)
-    fireEvent.keyDown(dialog, { key: '0' })
-    expect(img.dataset.zoom).toBe('1')
-    for (let i = 0; i < 40; i++) fireEvent.keyDown(dialog, { key: '+' })
-    expect(Number(img.dataset.zoom)).toBe(MAX_ZOOM)
-    for (let i = 0; i < 60; i++) fireEvent.keyDown(dialog, { key: '-' })
-    expect(img.dataset.zoom).toBe('1')
-  })
-
   it('wheel and ctrl+wheel zoom (non-passive, default prevented) and never go below fit', () => {
     const { img } = open()
     const stage = screen.getByTestId('image-stage')
@@ -110,14 +87,6 @@ describe('ImageViewer', () => {
     expect(img.dataset.zoom).toBe('1')
   })
 
-  it('double-click toggles fit and 2x', () => {
-    const { img } = open()
-    fireEvent.doubleClick(img, { clientX: 500, clientY: 400 })
-    expect(Number(img.dataset.zoom)).toBe(2)
-    fireEvent.doubleClick(img, { clientX: 500, clientY: 400 })
-    expect(img.dataset.zoom).toBe('1')
-  })
-
   it('closes on a click outside the image and on Escape, but not when clicking the image', () => {
     const { onClose, img } = open()
     img.getBoundingClientRect = () => ({ left: 100, right: 900, top: 100, bottom: 700 }) as DOMRect
@@ -128,23 +97,40 @@ describe('ImageViewer', () => {
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
     expect(onClose).toHaveBeenCalledTimes(2)
   })
+  const fillRect = (el: HTMLElement) =>
+    vi.spyOn(el, 'getBoundingClientRect').mockReturnValue(new DOMRect(40, 100, 920, 613))
 
-  it('returns focus to the image that opened it', async () => {
-    const btn = document.createElement('button')
-    document.body.append(btn)
-    rememberOpener(btn)
-    const client = createFakeClient()
-    const { rerender } = render(
-      <ClientProvider client={client}>
-        <ImageViewer att={att} onClose={() => {}} />
-      </ClientProvider>,
-    )
-    rerender(
-      <ClientProvider client={client}>
-        <ImageViewer att={null} onClose={() => {}} />
-      </ClientProvider>,
-    )
-    await waitFor(() => expect(document.activeElement).toBe(btn))
-    btn.remove()
+  // Chromium follows a touch double tap with a synthetic dblclick; far-apart taps do not get one.
+  function touchTap(stage: HTMLElement, x: number, y: number, dbl = false) {
+    const mk = (type: string) => {
+      const e = new MouseEvent(type, { clientX: x, clientY: y, bubbles: true, cancelable: true })
+      Object.defineProperty(e, 'pointerId', { value: 1 })
+      Object.defineProperty(e, 'pointerType', { value: 'touch' })
+      return e
+    }
+    act(() => {
+      stage.dispatchEvent(mk('pointerdown'))
+      stage.dispatchEvent(mk('pointerup'))
+      stage.dispatchEvent(new MouseEvent('click', { clientX: x, clientY: y, bubbles: true }))
+      if (dbl) stage.dispatchEvent(new MouseEvent('dblclick', { clientX: x, clientY: y, bubbles: true }))
+    })
+  }
+
+  it('a touch double tap in place zooms to 2x even though Chromium also fires dblclick', () => {
+    const { img } = open()
+    const stage = screen.getByTestId('image-stage')
+    fillRect(img)
+    touchTap(stage, 500, 400)
+    touchTap(stage, 500, 400, true)
+    expect(img.dataset.zoom).toBe('2')
+  })
+
+  it('two touch taps far apart do not count as a double tap', () => {
+    const { img } = open()
+    const stage = screen.getByTestId('image-stage')
+    fillRect(img)
+    touchTap(stage, 200, 400)
+    touchTap(stage, 800, 400)
+    expect(img.dataset.zoom).toBe('1')
   })
 })

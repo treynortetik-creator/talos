@@ -84,6 +84,8 @@ public final class AutoUpdater: @unchecked Sendable {
     public var offerClone: @Sendable (_ clone: String, _ version: String) -> Void = { _, _ in }
     /// Why the Mac is not quiet now (empty: quiet): sessions and background work.
     public var look: @Sendable () -> [String]
+    /// The launch catch-up's own look (#1484): `look`, except that a thread session's stale hold falls through. nil: `look`.
+    public var catchupLook: (@Sendable () -> [String])?
     /// A fingerprint of the unsent text in Main's box as it reads now (never the text); nil when unreadable. Same fingerprint, same text.
     public var draftFingerprint: @Sendable () -> String? = { nil }
     /// The text in Main's box may be only part of the draft (scrolled out of sight), so a copy would not be whole.

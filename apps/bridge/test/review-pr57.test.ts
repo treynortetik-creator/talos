@@ -66,7 +66,7 @@ const open = (path: string) => {
   return s
 }
 const ftsCount = (s: HistoryStore) =>
-  (s.db.query('SELECT COUNT(DISTINCT rowid) AS n FROM msg_fts').get() as { n: number }).n
+  (s.db.query('SELECT COUNT(DISTINCT rowid) AS n FROM msg_fts_v2').get() as { n: number }).n
 const msgCount = (s: HistoryStore) => (s.db.query('SELECT COUNT(*) AS n FROM messages').get() as { n: number }).n
 const rawInsert = (s: HistoryStore, m: MessageT, json: string) =>
   s.db
@@ -101,7 +101,7 @@ describe('(2) reindex next to a live LISTENER write (not a live reconcile pass)'
         get: (...a: unknown[]) => {
           const r = st.get(...a)
           armed = false
-          cli.kvSet('search_dirty', '1')
+          cli.kvSet('search_dirty_v2', '1')
           B.reconcile()
           return r
         },
@@ -170,7 +170,7 @@ describe('(2) reindex next to a live LISTENER write (not a live reconcile pass)'
       })
       // the mark never sits past an unindexed row
       const gap = cli.db
-        .query('SELECT COUNT(*) AS n FROM messages WHERE ord <= ? AND ord NOT IN (SELECT rowid FROM msg_fts)')
+        .query('SELECT COUNT(*) AS n FROM messages WHERE ord <= ? AND ord NOT IN (SELECT rowid FROM msg_fts_v2)')
         .get(B.hwm()) as { n: number }
       expect(gap.n).toBe(0)
     },

@@ -29,7 +29,7 @@ export function sdkMainControls(state: SessionStateT | undefined) {
     (state.capabilities.includes('stop') || state.capabilities.includes('compact'))
   )
 }
-export function phaseOf(state: SessionStateT | undefined, modOnline: boolean, now = Date.now()): Phase {
+export function phaseOf(state: SessionStateT | undefined, modOnline: boolean, now: number): Phase {
   if (!state) return 'absent'
   if (sdkMainControls(state)) return now - Date.parse(state.at) <= MOD_FRESH_MS ? 'live' : 'offline'
   if (state.source !== 'mod') return 'other'

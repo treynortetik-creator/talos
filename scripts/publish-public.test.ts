@@ -106,7 +106,7 @@ function world(
 }
 const FIVE = ['check', 'mod', 'image', 'desktop', 'mobile'] // browser is cut: ad-hoc live runs
 const passed = (job: string) =>
-  job === 'check' ? 'passed on delphi' : `skipped: no ${job} inputs changed since abc1234`
+  job === 'check' ? 'passed on delphi (release)' : `skipped: no ${job} inputs changed since abc1234`
 const five = (over: Record<string, [string, string]> = {}): Array<[string, string, string]> =>
   FIVE.map((j) => [`local-ci/${j}`, ...(over[j] ?? ['success', passed(j)])] as [string, string, string])
 // Every HEAD needs five green, the tip too: unless a test brings its own gh, a stub answers five successes for any commit
@@ -366,6 +366,24 @@ describe('publish-public.sh', () => {
         setGreen(m.w, m.c1)
         const r = publish(m.w, { extraEnv: m.extraEnv })
         expect(r.stderr).not.toContain('five-green')
+      }
+    })
+
+    // A plain landing-gate run leaves out the two longest installer tests: check needs the "(release)" mark or a green nightly on it
+    it('a check run without the (release) mark is refused, unless nightly-ci/check is green on the commit', () => {
+      const plain = five({ check: ['success', 'passed on delphi'] })
+      const cases: Array<[string, Array<[string, string, string]>, number]> = [
+        ['plain', plain, 2],
+        ['plain, nightly red', [...plain, ['nightly-ci/check', 'failure', 'failed on delphi']], 2],
+        ['plain, nightly green', [...plain, ['nightly-ci/check', 'success', 'passed on delphi']], 0],
+      ]
+      for (const [name, rows, status] of cases) {
+        const m = moved({})
+        writeFileSync(join(m.w.root, `status-${m.c1}`), `${rows.map((r) => r.join('\t')).join('\n')}\n`)
+        setGreen(m.w, m.c1)
+        const r = publish(m.w, { extraEnv: m.extraEnv })
+        expect(r.status, `${name}: ${r.stdout}${r.stderr}`).toBe(status)
+        if (status === 2) expect(r.stderr, name).toContain('no "(release)" mark')
       }
     })
 

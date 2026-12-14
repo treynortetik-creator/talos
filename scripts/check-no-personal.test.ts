@@ -512,6 +512,44 @@ describe('check-no-personal.sh', () => {
     expect(r.stderr).toContain('file list')
   })
 
+  // A file the scan listed that a test or a build removes before grep reaches it is gone, not unread (check:personal now runs beside
+  // the loud suites, which write into the tree): a grep that says "No such file or directory" for it is no failure, a hit in the
+  // other files is still found, and an unreadable file that still exists still fails closed.
+  describe('a file that vanishes between the listing and the grep', () => {
+    const scan = (files: Record<string, string>, victim: string, rules = '.\ti\tquillmoor\n') => {
+      const root = mkdtempSync(join(tmpdir(), 'cnp-gone-'))
+      const scripts = join(root, 'scripts')
+      mkdirSync(scripts, { recursive: true })
+      writeFileSync(join(scripts, 'check-no-personal.sh'), readFileSync(script))
+      writeFileSync(join(scripts, 'denylist.generic.txt'), readFileSync(generic))
+      writeFileSync(join(scripts, 'personal-denylist.txt'), rules)
+      for (const [f, c] of Object.entries(files)) writeFileSync(join(root, f), c)
+      // a grep that removes the victim, then runs the real one: the file was listed, and is gone when grep opens it
+      const bin = join(root, 'bin')
+      mkdirSync(bin)
+      const stub = join(bin, 'grep')
+      writeFileSync(stub, `#!/bin/sh\nrm -f "$CNP_VICTIM"\nPATH="\${PATH#*:}"\nexec grep "$@"\n`)
+      chmodSync(stub, 0o755)
+      const r = spawnSync('bash', [join(scripts, 'check-no-personal.sh'), root], {
+        encoding: 'utf8',
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, CNP_VICTIM: join(root, victim) }, // the stub holds no path: a path in a scanned file is a hit
+      })
+      return { code: r.status, out: `${r.stdout}${r.stderr}` }
+    }
+
+    it('is not a failure and not a finding', () => {
+      const r = scan({ 'a.md': 'fine\n', 'gone.md': 'fine\n' }, 'gone.md')
+      expect(r.out).toContain('ok')
+      expect(r.code).toBe(0)
+    })
+
+    it('does not hide a real match in a file that is still there', () => {
+      const r = scan({ 'a.md': 'quillmoor\n', 'gone.md': 'fine\n' }, 'gone.md')
+      expect(r.code).toBe(1)
+      expect(r.out).toContain('a.md')
+    })
+  })
+
   // Bytes, not characters: under a UTF-8 locale grep passes over a line holding a byte that is not UTF-8, so a Latin-1 line with
   // a value used to read as clean. The scan now matches bytes in the C locale for every caller, and rewrites each rule into bytes
   // (non-ASCII letters folded as byte alternations, "." as one whole character), so the result is the same in every locale.

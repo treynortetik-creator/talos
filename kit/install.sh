@@ -23,7 +23,8 @@
 # and the exit code is 0. Running ./install.sh again finishes the scheduler. Those explicit asks, and any --add-to-existing run, stay
 # loud: they exit with Chronos's own exit code (apps/chronos/install.sh lists them) or 1 for the jobs, hook and delivery steps.
 #
-#   --agent-dir DIR       where the agent will live (default ~/talos-agent). Must not exist or must be empty.
+#   --agent-dir DIR       where the agent will live (default ~/talos-agent). A fresh install needs an empty folder by default.
+#   --move-existing-aside  save an earlier folder next to the new one before installing.
 #   --chronos-path DIR    use this Chronos instead of the repository's apps/chronos (for development)
 #   --no-chronos          for the tests only: do not install Chronos and do not register jobs
 #   --no-jobs             install Chronos but do not register the Talos jobs
@@ -91,7 +92,7 @@ CHRONOS_BUNDLED="$(cd "$KIT/.." 2>/dev/null && pwd)/apps/chronos"
 if [ "${CHRONOS_TEST_MODE:-}" = 1 ] && [ -n "${TALOS_CHRONOS_BUNDLED:-}" ]; then CHRONOS_BUNDLED="$TALOS_CHRONOS_BUNDLED"; fi
 
 AGENT_DIR="$HOME/talos-agent"; CHRONOS_PATH=""
-DO_CHRONOS=1; DO_JOBS=1; FULL_JOBS=0; REINSTALL=0; SET_WS=0; MEMSEARCH=0; EMBED=auto; VAULT=""; VAULT_EXISTS=0; VOICE=0; GPOINTER=0; QWEN=0; PARAKEET=0; DIARIZE=0; RERANKER=0; NOTIFY=none; NOLOAD=0; SESSION_HOOK=1; PROTECTED_OK=0; SYNCED_OK=0; DRY=0; ADD_ONLY=0; PARENT_OK=0
+DO_CHRONOS=1; DO_JOBS=1; FULL_JOBS=0; REINSTALL=0; SET_WS=0; MEMSEARCH=0; EMBED=auto; VAULT=""; VAULT_EXISTS=0; VOICE=0; GPOINTER=0; QWEN=0; PARAKEET=0; DIARIZE=0; RERANKER=0; NOTIFY=none; NOLOAD=0; SESSION_HOOK=1; PROTECTED_OK=0; SYNCED_OK=0; DRY=0; ADD_ONLY=0; MOVE_ASIDE=0; PARENT_OK=0
 
 usage() { awk 'NR>1 { if ($0 ~ /^#/) print; else exit }' "$0" | sed 's/^# \{0,1\}//'; }
 # A flag's value is never the next flag: `--with-vault --dry-run` must not make "--dry-run" a folder name.
@@ -121,6 +122,7 @@ while [ $# -gt 0 ]; do
     --no-session-hook) SESSION_HOOK=0; shift ;;
     --allow-protected-folder) PROTECTED_OK=1; shift ;;
     --allow-synced-folder) SYNCED_OK=1; shift ;;
+    --move-existing-aside) MOVE_ASIDE=1; shift ;;
     --add-to-existing) ADD_ONLY=1; shift ;;
     --parent-will-exist) PARENT_OK=1; shift ;;
     --dry-run) DRY=1; shift ;;
@@ -201,9 +203,21 @@ case "$AGENT_DIR" in "$HOME/Desktop"/*|"$HOME/Documents"/*|"$HOME/Downloads"/*)
   say "   and until you click Allow, background runs (scheduled jobs) are silently blocked."
   say "   Put the agent outside those folders to avoid it, for example ~/agent (re-run with --agent-dir ~/agent). Continuing anyway." ;;
 esac
+saved_folder=""
 if [ "$ADD_ONLY" = 1 ]; then
   [ -f "$AGENT_DIR/.talos-version" ] || { echo "refusing: --add-to-existing needs an agent folder that already has a Talos install, and $AGENT_DIR has no .talos-version. Run the installer without --add-to-existing to create it." >&2; exit 1; }
   say "   adding to the existing Talos install (no copy)"
+elif [ "$MOVE_ASIDE" = 1 ] && [ -d "$AGENT_DIR" ]; then
+  nonempty="$("$PY" -c 'import os, sys; print(int(next(os.scandir(sys.argv[1]), None) is not None))' "$AGENT_DIR")"
+  if [ "$nonempty" = 1 ]; then
+    base="$AGENT_DIR-old-$(date +%Y%m%d-%H%M%S)"
+    # The folder is renamed, not copied: a running app or agent session would keep writing into the renamed folder.
+    say "   Quit the Talos app and stop any agent sessions that use $AGENT_DIR before this goes on: the folder is about to be renamed."
+    saved_folder="$base"; counter=0
+    while [ -e "$saved_folder" ] || [ -L "$saved_folder" ]; do
+      counter=$((counter + 1)); saved_folder="$base-$counter"
+    done
+  fi
 elif [ -e "$AGENT_DIR" ]; then
   if [ -f "$AGENT_DIR/.talos-version" ]; then
     echo "$AGENT_DIR already has a Talos install (see .talos-version). To take a newer kit version, run in Terminal:" >&2
@@ -216,11 +230,13 @@ elif [ -e "$AGENT_DIR" ]; then
     else
       echo "    bash \"$KIT/scripts/upgrade.sh\" --into \"$AGENT_DIR\" --dry-run" >&2
     fi
+    echo "Choose a new folder, or let Talos set this one aside: re-run this command with --move-existing-aside." >&2
     echo "To add Chronos or an opt-in extra to this agent instead, re-run with --add-to-existing." >&2
     exit 1
   fi
   if [ -n "$(ls -A "$AGENT_DIR" 2>/dev/null | grep -v '^\.DS_Store$' || true)" ]; then
-    echo "refusing: $AGENT_DIR exists and is not empty. Pick a new folder, or empty it first." >&2
+    echo "$AGENT_DIR is not empty. Choose a new folder, or let Talos set this one aside." >&2
+    echo "To set it aside, re-run this command with --move-existing-aside (for the root installer: ./install.sh --move-existing-aside)." >&2
     exit 1
   fi
 fi
@@ -320,6 +336,20 @@ if [ "$DO_CHRONOS" = 1 ] && [ -z "$CHRONOS_PATH" ] && [ ! -d "$CHRONOS_BUNDLED" 
   [ "$_sc" != 0 ] || CHRONOS_BUNDLED="$_sd"
 fi
 
+if [ -n "$saved_folder" ]; then
+  if [ "$DRY" = 1 ]; then
+    plan "set the earlier folder aside as $saved_folder"
+  else
+    # rename(2) cannot fall back to copying and deleting across volumes.
+    "$PY" -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' "$AGENT_DIR" "$saved_folder"
+    if [ -f "$saved_folder/.talos-version" ]; then
+      say "Talos found your earlier agent. It was saved as ${saved_folder##*/}."
+    else
+      say "Talos set your earlier folder aside as ${saved_folder##*/}. Nothing was deleted."
+    fi
+    say "AGENT_DIR_MOVED_ASIDE=$saved_folder"
+  fi
+fi
 [ "$ADD_ONLY" = 1 ] || run mkdir -p "$AGENT_DIR"
 if [ "$ADD_ONLY" = 1 ]; then
   say "   the kit is already installed here; nothing is copied"

@@ -348,12 +348,85 @@ def c_blink(i, n=3):
     return p
 
 
+# The desktop walk (running-right / running-left). The window moves 48 pt/s, i.e. 4 pt = 8 px at 2x per 83 ms cell, so a planted foot has to
+# slide BACK 8 px per cell inside the cell or it skates. One leg cycle is 8 cells (0.67 s, 64 px of window travel): each foot is planted for
+# 4 cells (+12, +4, -4, -12 px: a 24 px sweep) and swings forward, lifted, for the other 4. A foot cannot sweep more than its leg reaches
+# (hip to ankle 0.68 BU at most, about 22 px at 2x), which is why a 16-cell cycle with 8-cell stances (64 px sweeps) is out: the atlas
+# stores the 8 cells and the manifest plays them twice (16 frames, 83 ms each). The body stays fixed in the cell, crouched a little so the
+# planted legs reach, with the facing (yaw) the same in every cell. Cell 0: one foot at mid stance, the other passing it.
+WALK_PX = 8.0                    # px (2x) a planted foot moves back per cell
+WALK_PPB = 232 / 7.2             # px per BU at 2x (atlas.CELL2_RENDER / 7.2; tools/test_atlas.py keeps the two equal)
+WALK_PERIOD = 8
+WALK_STANCE = 4
+WALK_HALF = WALK_PX * (WALK_STANCE - 1) / 2      # 12 px: the foot's forward-most and back-most planted position
+WALK_LIFT = 0.15                 # BU the swinging foot rises
+WALK_REACH = 0.66                # BU of the 0.679 the leg could stretch: never asks for a straight leg
+WALK_BOB = 0.045                 # BU the body rises at mid stance (1.4 px at 2x), twice per cycle
+WALK_HIPS = {'R': (-0.60, 1.20), 'L': (0.62, 1.20)}     # root-frame x and z of each hip (talos_build HIP)
+WALK_START = {'R': 6, 'L': 2}    # the cell each foot lands on (stance cells start..start+3)
+WALK_GROUND_Z = 0.52             # ankle height on the ground (talos_build ANKLE_Z)
+WALK_LEG = 1.20 - WALK_GROUND_Z  # hip to ankle, straight down
+
+
+def screen_dir(yaw):
+    """the unit vector in the root frame (x, y) whose move shows as a move to screen right, with the figure turned `yaw` about the vertical
+    (the armature itself is turned -12 deg)"""
+    a = math.radians(12.0)
+    x, y = math.cos(a), math.sin(a)
+    t = math.radians(-yaw)
+    return (x * math.cos(t) - y * math.sin(t), x * math.sin(t) + y * math.cos(t))
+
+
+def walk_foot(i, side):
+    """(px forward of the hip's rest, lift in BU, pitch in deg) of a foot at cell i"""
+    k = (i - WALK_START[side]) % WALK_PERIOD
+    if k < WALK_STANCE:
+        return WALK_HALF - WALK_PX * k, 0.0, 0.0
+    t = (k - WALK_STANCE + 1) / (WALK_PERIOD - WALK_STANCE + 1)
+    return -WALK_HALF + 2 * WALK_HALF * smooth(t), WALK_LIFT * math.sin(math.pi * t), -12.0 * math.sin(math.pi * t)
+
+
+def walk_ankle(i, side, yaw):
+    """root-frame ankle target without the body sink"""
+    ref = LEG_R_REF if side == 'R' else LEG_L_REF
+    fwd, lift, pitch = walk_foot(i, side)
+    d = (1.0 if yaw > 0 else -1.0) * fwd / WALK_PPB
+    ux, uy = screen_dir(yaw)
+    a = ref['ankle']
+    return (a[0] + d * ux, a[1] + d * uy), lift, pitch
+
+
+def walk_sink(yaw):
+    """body sink per cell: the least that lets every leg reach its ankle (WALK_REACH of the full leg), then a small bob on top"""
+    need = 0.0
+    for i in range(WALK_PERIOD):
+        for side in ('R', 'L'):
+            (ax, ay), lift, _ = walk_ankle(i, side, yaw)
+            h2 = (ax - WALK_HIPS[side][0]) ** 2 + ay ** 2
+            need = max(need, WALK_LEG - lift - math.sqrt(max(0.0, WALK_REACH ** 2 - h2)))
+    return [need - WALK_BOB * (0.5 + 0.5 * math.cos(TAU * (i + 0.5) / 4)) for i in range(WALK_PERIOD)]
+
+
 def c_walk(i, n=8, yaw=0.0):
-    """one stride of the patrol in n frames, with the whole figure turned `yaw` degrees about the vertical (never mirrored)"""
-    p = c_rounds(i * (32 // n), 32)
+    """one leg cycle of the walk in 8 cells, the whole figure turned `yaw` degrees about the vertical (never mirrored), planted feet sliding back
+    8 px per cell at 2x (see above)"""
+    p = base()
+    i = i % WALK_PERIOD
+    sink = walk_sink(yaw)[i]
+    p['root']['loc'] = (0, 0, -sink)
     p['root']['rot'] = (0, 0, yaw)
-    p['head']['rot'] = add(p['head']['rot'], (0, 0, -0.25 * yaw))      # the head looks a little more toward the way he is going
-    p['crest']['rot'] = add(p['crest']['rot'], (0, 0, -CREST_KEEP * yaw))   # the crest is one flat slab drawn toward the camera: keep it turned to us
+    p['torso']['rot'] = (3.0, 0, 0)
+    for side, ref in (('R', LEG_R_REF), ('L', LEG_L_REF)):
+        (ax, ay), lift, pitch = walk_ankle(i, side, yaw)
+        p['leg_' + side] = dict(ref, ankle=(ax, ay, WALK_GROUND_Z + sink + lift), pitch=pitch, yaw=ref['yaw'] * 0.5)
+    a = math.cos(TAU * (i - 5.75) / WALK_PERIOD)          # +1: his right foot is farthest forward, so his right arm is farthest back
+    p['arm_R'] = dict(ARM_R_DOWN, wrist=add(ARM_R_DOWN['wrist'], (0.05, 0.30 * a, 0.10 + 0.06 * abs(a))), hand=(-0.08, 0.35 * a, -1.0))
+    p['arm_L'] = dict(ARM_L_DOWN, wrist=add(ARM_L_DOWN['wrist'], (-0.05, -0.30 * a, 0.10 + 0.06 * abs(a))), hand=(0.08, -0.35 * a, -1.0))
+    bob = math.cos(TAU * (i + 0.5) / 4)
+    p['head']['rot'] = add(HEAD_REF, (0.8 * bob, 0, -0.25 * yaw))                    # the same yaw in every cell
+    p['crest']['rot'] = (1.5 * math.sin(TAU * i / WALK_PERIOD * 2 - 0.6), 0, -CREST_KEEP * yaw)   # the crest is one flat slab drawn toward the camera: keep it turned to us
+    p['gear']['rot'] = (0, -360.0 * i / WALK_PERIOD, 0)
+    p['props']['core_glow'] = 1.05 + 0.1 * math.sin(TAU * 2 * i / WALK_PERIOD)
     return p
 
 
@@ -368,6 +441,10 @@ def c_walk_right(i, n=8):
 
 def c_walk_left(i, n=8):
     return c_walk(i, n, WALK_LEFT_YAW)
+
+
+# the manifest plays the 8 cells twice: 16 frames, 83 ms and five of 84 (on 0, 3, 6, 9, 12) = exactly 1333 ms = 64 pt at 48 pt/s
+WALK_SEQ = [(k % WALK_PERIOD, 84 if k in (0, 3, 6, 9, 12) else 83) for k in range(16)]
 
 
 def hammer_down(p):
@@ -558,6 +635,49 @@ def c_nap(i, n=8):
         p['zzz_a'] = {'scale': SHOW, 'loc': (NAP_ZX + 0.25 * za, 0, NAP_ZZ + 0.42 * za)}
         zb = (0.0, 0.45, 1.0)[k]
         p['zzz_b'] = {'scale': SHOW, 'loc': (NAP_ZX - 1.35 + 0.2 * zb, 0, NAP_ZZ - 0.25 + 0.38 * zb)}
+    return p
+
+
+SLEEP_N = 20                      # cells of the sleeping loop, 360 ms each: two breaths of 3.6 s
+SLEEP_MS = 360
+SLEEP_LAG = 2.8                   # cells (1 s) the head nod trails the breath
+SLEEP_RISE_BU = 2.0 / (232 / 7.2 * math.cos(math.radians(10.0)))     # 2 px at 2x, the lying body's lift on an inhale
+SLEEP_LIFE = 13                   # cells a Z lives: fade in over 2, shrink away over the last 3
+SLEEP_DRIFT = (0.254, 0.63)       # BU a Z drifts right and up over its life (8 px and 20 px at 2x)
+# spawn cell, prop, scale, spawn x, spawn z (BU). The big and the small Z of the settle (c_nap 5) sit at their rest places on cell 0: the
+# big one at age 9, the small one at age 2. Three props, so every Z has a prop to itself for its whole life and the stream tiles the loop
+# (a prop is free again 20 cells after it spawned; a life is 13).
+SLEEP_ZS = [(11, 'zzz_a', 1.0, 1.35 - SLEEP_DRIFT[0] * 9 / SLEEP_LIFE, 3.55 - SLEEP_DRIFT[1] * 9 / SLEEP_LIFE),
+            (18, 'zzz_b', 1.0, 0.00 - SLEEP_DRIFT[0] * 2 / SLEEP_LIFE, 3.30 - SLEEP_DRIFT[1] * 2 / SLEEP_LIFE),
+            (4, 'zzz_c', 0.8, -1.05, 3.12)]
+
+
+def sleep_breath(i, lag=0.0):
+    """0 at the end of an exhale, 1 at the top of an inhale; two per loop, the top at cell 0 (c_nap 5 is the top)"""
+    return 0.5 + 0.5 * math.cos(TAU * (i - lag) / (SLEEP_N / 2))
+
+
+def c_sleep_loop(i, n=SLEEP_N):
+    """asleep on his side, breathing: the chest swells, the lying body rises 2 px and the core glows with each inhale; the head nods a second
+    behind it; one eyelid twitch on cell 12; Z's float up in a stream. Cell 0 is c_nap(5), the end of the settle."""
+    p = c_nap(5)
+    p.pop('zzz_a', None); p.pop('zzz_b', None)
+    b = sleep_breath(i)
+    p['chest']['scale'] = (1 + 0.03 * b, 1 + 0.03 * b, 1 + 0.06 * b)
+    p['root']['loc'] = add(p['root']['loc'], (0, 0, SLEEP_RISE_BU * (b - 1.0)))
+    p['props']['core_glow'] = 0.30 + 0.45 * b
+    p['neck']['rot'] = (4.5 * (sleep_breath(i, SLEEP_LAG) - sleep_breath(0, SLEEP_LAG)), 0, 0)
+    if i == 12:
+        eyes_blink(p, 0.85)
+    for spawn, prop, size, x0, z0 in SLEEP_ZS:
+        age = (i - spawn) % SLEEP_N
+        if age >= SLEEP_LIFE:
+            continue
+        k = size * smooth(age / 2.0) * (1.0 - smooth((age - (SLEEP_LIFE - 3)) / 3.0))
+        if k < 1e-3:
+            continue
+        f = age / SLEEP_LIFE
+        p[prop] = {'scale': (k, k, k), 'loc': (x0 + SLEEP_DRIFT[0] * f, 0, z0 + SLEEP_DRIFT[1] * f)}
     return p
 
 
@@ -953,15 +1073,15 @@ def _loop_hold(cells):
 LOOP_FNS = {'idle-loop': c_idle_loop, 'idle-look': c_idle_look, 'needs-loop': c_needs_loop, 'needs-beckon': c_needs_beckon, 'needs-tap': c_needs_tap}
 LOOP_CELLS = {k: loop_cells(f, LOOP_TOL[k], LOOP_LEN[k]) for k, f in LOOP_FNS.items()}
 LOOP_IDS = {k: [c[0] for c in v] for k, v in LOOP_CELLS.items()}
-LOOP_COLS = max(len(v) for v in LOOP_CELLS.values())
+LOOP_COLS = max(max(len(v) for v in LOOP_CELLS.values()), 20)     # 20: the sleep loop (SLEEP_N) is the widest row
 LOOPS_ATLAS = 'talos-loops'
 
 
 ATLAS_ROWS = [
     # name, atlas, row, d_clip, ncols, loop, still, seq
     ('idle', 'talos', 0, 'd_idle', 3, True, 0, [(0, 4000), (0, 4000), (0, 3600), (1, 90), (2, 140), (1, 90)]),
-    ('running-right', 'talos', 1, 'd_running_right', 8, True, 0, [(k, 140) for k in range(8)]),
-    ('running-left', 'talos', 2, 'd_running_left', 8, True, 0, [(k, 140) for k in range(8)]),
+    ('running-right', 'talos', 1, 'd_running_right', 8, True, 0, WALK_SEQ),
+    ('running-left', 'talos', 2, 'd_running_left', 8, True, 0, WALK_SEQ),
     ('waving', 'talos', 3, 'd_waving', 8, False, 2, list(zip(range(8), (140, 120, 120, 120, 120, 120, 140, 260)))),
     ('jumping', 'talos', 4, 'd_jumping', 8, False, 7, list(zip(range(8), (110, 110, 130, 110, 130, 130, 150, 300)))),
     ('failed', 'talos', 5, 'd_failed', 7, False, 6, list(zip(range(7), (120, 140, 140, 160, 200, 200, 300)))),
@@ -988,6 +1108,8 @@ ATLAS_ROWS = [
     ('needs-loop', LOOPS_ATLAS, 2, 'd_needs_loop', len(LOOP_IDS['needs-loop']), True, 0, _loop_hold(LOOP_CELLS['needs-loop'])),
     ('needs-beckon', LOOPS_ATLAS, 3, 'd_needs_beckon', len(LOOP_IDS['needs-beckon']), False, 0, _loop_hold(LOOP_CELLS['needs-beckon'])),
     ('needs-tap', LOOPS_ATLAS, 4, 'd_needs_tap', len(LOOP_IDS['needs-tap']), False, 0, _loop_hold(LOOP_CELLS['needs-tap'])),
+    # the sleeping rest: what `sleep` settles into (cell 0 is the settle's last cell) and holds for as long as he sleeps
+    ('sleep-loop', LOOPS_ATLAS, 5, 'd_sleep_loop', SLEEP_N, True, 0, [(k, SLEEP_MS) for k in range(SLEEP_N)]),
 ]
 # transitions that reuse a cell row under another name (same atlas row, a different hold table): going to sleep is the lying-down half of
 # the nap, waking is the getting-up. (name, source row, loop, still, seq)
@@ -1028,6 +1150,7 @@ DESKTOP_CLIPS = {
     'd_landed': (3, False, c_landed, {}),
     'd_sit': (7, False, c_sit, {}),
     'd_nap': (8, False, c_nap, {}),
+    'd_sleep_loop': (SLEEP_N, True, c_sleep_loop, {}),
     'd_stretch': (7, False, c_stretch, {}),
     'd_scratch': (7, False, c_scratch, {}),
     'd_stumble': (8, False, c_stumble, {}),

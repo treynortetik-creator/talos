@@ -1,5 +1,6 @@
 // Bridge side of the WebSocket handshake (spec 3.4, 5.4): challenge -> hello (Ed25519 over the challenge string).
 import {
+  ACCOUNT_SWITCH_FEATURE,
   AGENTS_MD_FEATURE,
   ALWAYS_ALLOW_2_FEATURE,
   ALWAYS_ALLOW_FEATURE,
@@ -183,6 +184,8 @@ export function bridgeFeatures(svc: {
     READINESS_FEATURE,
     // the same for the generic menu card (dialog-card.ts); before attest/1, which a test pins last
     GENERIC_SELECT_FEATURE,
+    // the same for the account-switch card (dialog-card.ts); before attest/1, which a test pins last
+    ACCOUNT_SWITCH_FEATURE,
     // asks the relay whether it reads the company spend meter's dollars (`rate_limits[].used_usd`, `limit_usd`, `period`) and reads its answer
     // past 20; only the relay answers it; before attest/1, which a test pins last
     USAGE_SPEND_FEATURE,

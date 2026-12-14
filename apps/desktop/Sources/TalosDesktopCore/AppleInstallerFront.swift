@@ -5,32 +5,53 @@ import Foundation
 public protocol AppActivating: Sendable {
   /// Whether an app with this bundle id is running now.
   func isRunning(bundleID: String) -> Bool
-  /// Brings that app's windows to the front. false: it is not running (nothing was done).
+  /// Tells macOS that Talos hands the front over to that app (cooperative activation, macOS 14 and later: without it an app that is not
+  /// frontmost is often refused when it asks another app to come forward). Called right before `activate`.
+  func yieldActivation(toBundleID: String)
+  /// Asks that app to bring its windows to the front. false: it is not running (nothing was done). true only means "asked": whether the
+  /// app really came to the front is `frontmostBundleId`.
   func activate(bundleID: String) -> Bool
+  /// The bundle id of the app that is frontmost right now (nil: unknown).
+  var frontmostBundleId: String? { get }
 }
 
 /// macOS puts its "Install Command Line Developer Tools" window up from a helper app of its own, and it opens BEHIND a window that is
 /// already in front (first real run, 2026-11-20: only a bouncing Dock icon showed it). Talos brings that helper forward itself: right
 /// after it asks for the install, and again when the owner says "I don't see Apple's window".
 public enum AppleInstallerFront {
-  public static let bundleID = "com.apple.dt.CommandLineTools.installondemand"
+  /// The bundle ids that can own Apple's install window, in the order they are tried. Verified on macOS 15.7: the first is the id of
+  /// /System/Library/CoreServices/Install Command Line Developer Tools.app. A clean-VM finding of another id is added here, one line.
+  public static let bundleIDs = ["com.apple.dt.CommandLineTools.installondemand"]
+  public static var bundleID: String { bundleIDs[0] }
 
-  /// Looks for Apple's installer and brings it forward, trying again for a few seconds because it takes a moment to appear after
-  /// `xcode-select --install`. true: it was found and activated; false: it never appeared (the caller says so, it is not an error here).
+  /// Looks for Apple's installer, asks it to come forward and checks that it really is frontmost, trying again for a few seconds because
+  /// it takes a moment to appear after `xcode-select --install`. true: the helper is frontmost (read from the system, not from what
+  /// `activate` answered); false: it never appeared or stayed behind another window (the caller says so, it is not an error here).
   @discardableResult
   public static func bringForward(
     _ apps: AppActivating, attempts: Int = 12, interval: TimeInterval = 0.5,
     sleep: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) }
   ) async -> Bool {
-    for i in 0..<max(1, attempts) {
+    for _ in 0..<max(1, attempts) {
       if Task.isCancelled { return false }
-      if apps.activate(bundleID: bundleID) { return true }
-      if i < attempts - 1 { await sleep(interval) }
+      if let id = bundleIDs.first(where: { apps.isRunning(bundleID: $0) }) {
+        apps.yieldActivation(toBundleID: id)
+        _ = apps.activate(bundleID: id)
+      }
+      // the raise happens on the main queue, so look after a pause (the pause is also the wait between looks)
+      await sleep(interval)
+      if isFrontmost(apps) { return true }
     }
     return false
   }
 
-  public static func isRunning(_ apps: AppActivating) -> Bool { apps.isRunning(bundleID: bundleID) }
+  /// Whether one of Apple's installer helpers is the frontmost app now.
+  public static func isFrontmost(_ apps: AppActivating) -> Bool {
+    guard let front = apps.frontmostBundleId else { return false }
+    return bundleIDs.contains(front)
+  }
+
+  public static func isRunning(_ apps: AppActivating) -> Bool { bundleIDs.contains { apps.isRunning(bundleID: $0) } }
 }
 
 /// Whether Talos is running from a place that breaks updates and start-at-login, and why.

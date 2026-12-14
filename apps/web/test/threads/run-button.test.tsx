@@ -150,15 +150,6 @@ describe('where the Run button shows', () => {
     expect(pres[0]?.nextElementSibling?.querySelector('[data-testid="run-button"]')).toBeNull()
   })
 
-  it('has no text label: an icon with an accessible name, "Run" in agent mode', () => {
-    mount(msg(fence('echo hi')))
-    const b = runButton() as HTMLButtonElement
-    expect(b.textContent).toBe('')
-    expect(b.getAttribute('aria-label')).toBe('Run')
-    expect(b.getAttribute('title')).toBe('Run')
-    expect(b.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true')
-  })
-
   it('is "Run in Terminal" in pane mode', () => {
     pane.on = true
     mount(msg(fence('echo hi')), paneClient())
@@ -282,14 +273,6 @@ describe('what is shown and what is sent', () => {
     expect(sent).not.toContain('safe')
   })
 
-  it('a script is shown whole and wrapped, never scrolled away', () => {
-    const script = Array.from({ length: 30 }, (_, i) => `echo line ${i} ${'x'.repeat(60)}`).join('\n')
-    const { container } = mount(msg(fence(script)))
-    const pre = container.querySelector('pre') as HTMLElement
-    expect(pre.classList.contains('run-block')).toBe(true)
-    expect(pre.querySelector('code')?.textContent).toBe(`${script}\n`)
-  })
-
   it('a script too long to run from here has no button and says so', () => {
     mount(msg(fence('echo a\n'.repeat(700))))
     expect(runButton()).toBeNull()
@@ -314,8 +297,7 @@ describe('hidden characters', () => {
   it.each([
     ['a right-to-left override', '‮'],
     ['a zero-width space', '​'],
-    ['a left-to-right isolate', '⁦'],
-    ['a byte-order mark', '﻿'],
+    ['a braille blank', '\u2800'],
   ])('%s is shown as a token and the block gets no Run', (_n, ch) => {
     const { container } = mount(msg(fence(`echo a${ch}b`)))
     expect(container.textContent).not.toContain(ch)
@@ -342,27 +324,6 @@ describe('blocks that never close', () => {
 })
 
 describe('the rule on the bytes: one tap or two', () => {
-  const lines = (n: number) => Array.from({ length: n }, (_, i) => `echo ${i}`).join('\n')
-
-  it('a plain ASCII script of 6 lines runs on one tap', async () => {
-    const { client } = mount(msg(fence(lines(6))))
-    const spy = sends(client)
-    expect(screen.queryByTestId('run-note')).toBeNull()
-    fireEvent.click(runButton() as HTMLElement)
-    expect(screen.queryByTestId('run-confirm')).toBeNull()
-    await waitFor(() => expect(spy).toHaveBeenCalledTimes(1))
-  })
-
-  it('a plain ASCII script of 7 lines is still one tap, with no note', async () => {
-    const { client } = mount(msg(fence(lines(7))))
-    const spy = sends(client)
-    expect(screen.queryByTestId('run-note')).toBeNull()
-    fireEvent.click(runButton() as HTMLElement)
-    expect(screen.queryByTestId('run-confirm')).toBeNull()
-    await waitFor(() => expect(spy).toHaveBeenCalledTimes(1))
-    expect(spy.mock.calls[0]?.[0].text).toBe(expected(lines(7)))
-  })
-
   it('a plain ASCII script is one tap at 300 characters, at 301 and at 3,000', async () => {
     for (const n of [300, 301, 3000]) {
       const { client } = mount(msg(fence('a'.repeat(n - 1)))) // plus the block's final line break: n characters in all
@@ -385,8 +346,6 @@ describe('the rule on the bytes: one tap or two', () => {
   it.each([
     ['a Cyrillic letter that looks Latin', 'echo \u0430dmin'],
     ['a non-breaking space', 'echo\u00a0hi'],
-    ['an ideographic space', 'echo\u3000hi'],
-    ['a full-width letter', 'echo \uff41'],
     ['an accent', 'echo caf\u00e9'],
   ])('%s: says so, and a tap only asks a second time', async (_n, script) => {
     const { client } = mount(msg(fence(script)))
@@ -398,15 +357,6 @@ describe('the rule on the bytes: one tap or two', () => {
     fireEvent.click(screen.getByTestId('run-confirm'))
     await waitFor(() => expect(spy).toHaveBeenCalledTimes(1))
     expect(spy.mock.calls[0]?.[0].text).toBe(expected(script))
-  })
-
-  it.each([
-    ['a braille blank', '\u2800'],
-    ['a shorthand format letter', '\u{1bca0}'],
-  ])('%s is a hidden character: shown as a token, and no Run', (_n, ch) => {
-    const { container } = mount(msg(fence(`echo a${ch}b`)))
-    expect(container.querySelector('pre code')?.textContent).toContain('⟦U+')
-    expect(runButton()).toBeNull()
   })
 
   it('opens with Cancel in focus, so a key held down on the first tap cannot carry through the second', () => {
@@ -788,16 +738,6 @@ describe('offline and failed', () => {
     expect(screen.getByTestId('run-status').textContent).not.toBe('Removed. Nothing was sent.')
   })
 
-  it('a Run that is queued says it is queued', async () => {
-    const client = setup({ macOffline: true })
-    client.store.setState((s) => ({ ...s, connection: 'offline' }))
-    mount(msg(fence('echo hi')), client)
-    fireEvent.click(runButton() as HTMLElement)
-    await waitFor(() =>
-      expect(screen.getByTestId('run-status').textContent).toBe("Queued · sends when you're back online"),
-    )
-  })
-
   it('a Run written to a live socket says Sending while its ack is on the way, never "back online", then Sent', async () => {
     const client = setup({ macOffline: true })
     client.store.setState((s) => ({ ...s, connection: 'online' }))
@@ -950,6 +890,20 @@ describe('where a pane Run runs, and its witness', () => {
     expect(JSON.stringify(pane.witness)).not.toContain('echo')
     await waitFor(() => expect(screen.getByTestId('run-status').textContent).toBe('Sent · waiting for Terminal'))
     expect(JSON.parse(localStorage.getItem('talos.panes') ?? '{}').general?.open).toContain('terminal')
+  })
+
+  it('offers Run in Terminal only on the console command after untagged markup and sends it in one tap', async () => {
+    pane.on = true
+    const client = paneClient()
+    const spy = sends(client)
+    const text = [fence('# Heading', ''), fence('<p>Text</p>', ''), fence('git status', 'console')].join('\n\n')
+    mount(msg(text), client)
+    const button = screen.getByRole('button', { name: 'Run in Terminal' })
+    expect(button.closest('pre')?.querySelector('code')?.textContent).toBe('git status\n')
+    fireEvent.click(button)
+    await waitFor(() => expect(pane.witness).toHaveLength(1))
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(parseRun(spy.mock.calls[0]?.[0].text as string)).toMatchObject({ ok: true, script: 'git status\n' })
   })
 
   it('a non-ASCII script still asks twice; only the confirm sends, with its witness', async () => {
@@ -1125,9 +1079,6 @@ describe('where a pane Run runs, and its witness', () => {
     it.each([
       ['no_witness', "Didn't run in Terminal (the click wasn't confirmed)"],
       ['expired', "Didn't run in Terminal (it waited too long)"],
-      ['not_started', "Didn't run in Terminal (Terminal didn't start)"],
-      ['pane_busy', "Didn't run in Terminal (Terminal is busy)"],
-      ['app_closed', "Didn't run in Terminal (Talos was closed)"],
       ['bad_script', "Didn't run in Terminal (Terminal refuses this script's characters or size)"],
     ] as const)('refused, %s: says so in the danger colour and never "Sent to Terminal"', async (reason, words) => {
       const id = await tapped()

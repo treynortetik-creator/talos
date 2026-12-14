@@ -26,12 +26,20 @@ import {
 import { useEffect, useMemo } from 'react'
 import { type StoreApi, useStore } from 'zustand'
 import { createStore } from 'zustand/vanilla'
-import { NotSentError, type TalosClient, TalosClientError, useTalosClient } from '../../lib/client.ts'
+import {
+  NotSentError,
+  RequestTimeoutError,
+  type TalosClient,
+  TalosClientError,
+  useTalosClient,
+} from '../../lib/client.ts'
 import {
   CONTROL_TIMEOUT_MS,
   isModOnline,
   NEEDS_UPDATE_TEXT,
   NO_ANSWER_TEXT,
+  type Phase,
+  phaseOf,
   SLOW_CONTROL_TIMEOUT_MS,
   sdkMainControls,
 } from './logic.ts'
@@ -40,8 +48,10 @@ export type Outcome = {
   kind: 'ok' | 'pending' | 'error'
   text: string
   code?: ErrorCodeT
-  /** Refused on the phone before anything was sent. */
+  /** Refused on the phone before anything was sent (offline). */
   local?: boolean
+  /** The bridge refused it and nothing ran, so the composer gives the command text back. Not "offline". */
+  giveBack?: boolean
 }
 export type Pending = { controlId: string; label: string /** agent_stop: the row being stopped. */; agentId?: string }
 
@@ -54,6 +64,7 @@ export type SessionStoreState = {
   agents: AgentsSnapshotT | undefined
   now: number
   modOnline: boolean
+  phase: Phase
   pending: Record<string, Pending>
   last: (Outcome & { at: number }) | undefined
   /** Agent Stop outcomes by agent id, apart from `last`: they outlive the row's detail and are announced by that row only. */
@@ -111,9 +122,10 @@ export function outcomeFromResult(f: { ok: boolean; code?: ErrorCodeT | undefine
   if (code && PENDING_CODES.includes(code))
     return { kind: 'pending', text: f.text || 'Waiting for confirmation at the Mac.', code }
   if (code === 'stopped_at_mac' || isStoppedAtMacReason(f.text)) {
-    return { kind: 'error', text: STOPPED_AT_MAC_TEXT, ...(code ? { code } : {}) }
+    return { kind: 'error', text: STOPPED_AT_MAC_TEXT, giveBack: true, ...(code ? { code } : {}) }
   }
-  return { kind: 'error', text: f.text || 'That did not work.', ...(code ? { code } : {}) }
+  // the bridge refused it (nothing ran): the owner's command text goes back in the box, as for a refusal on the phone
+  return { kind: 'error', text: f.text || 'That did not work.', giveBack: true, ...(code ? { code } : {}) }
 }
 
 export type ControllerOptions = { now?: () => number; timeoutMs?: number; tickMs?: number }
@@ -148,6 +160,8 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
   const timeoutFor = (action: string) =>
     opts.timeoutMs ?? (action === 'compact' || action === 'clear' ? SLOW_CONTROL_TIMEOUT_MS : CONTROL_TIMEOUT_MS)
   const timedOut = new Set<string>()
+  /** Which action owns the outcome in `last`: a control id, or undefined (a local refusal, dismissed, or none). A late answer replaces a timeout only while its action still owns it. */
+  let lastOwner: string | undefined
   const store = createStore<SessionStoreState>(() => ({
     state: undefined,
     threadStates: {},
@@ -155,6 +169,7 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
     agents: undefined,
     now: now(),
     modOnline: false,
+    phase: 'absent',
     pending: {},
     last: undefined,
     agentOutcomes: {},
@@ -167,25 +182,33 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
   const patch = (p: Partial<SessionStoreState>) =>
     store.setState((s) => {
       const n = { ...s, ...p }
-      return { ...n, modOnline: isModOnline(n.state, n.now) }
+      // Heartbeats use relay time. Keep n.now on the device clock for the usage panel.
+      const relayNow = n.now + (client.store.getState().clockOffset ?? 0)
+      const modOnline = isModOnline(n.state, relayNow)
+      return { ...n, modOnline, phase: phaseOf(n.state, modOnline, relayNow) }
     })
 
   const outcomeFor = (controlId: string, o: Outcome): Partial<SessionStoreState> => {
     const agentId = agentOf.get(controlId)
-    if (!agentId) return { last: { ...o, at: now() } }
+    if (!agentId) {
+      lastOwner = controlId
+      return { last: { ...o, at: now() } }
+    }
     return { agentOutcomes: { ...store.getState().agentOutcomes, [agentId]: { ...o, at: now() } } }
   }
 
-  const settle = (controlId: string, o: Outcome) => {
+  const settle = (controlId: string, o: Outcome, ambiguous = false) => {
     const w = waiters.get(controlId)
     if (!w && !store.getState().pending[controlId]) {
       // R4: a real answer after the phone gave up replaces the "did not answer" it showed
-      if (timedOut.delete(controlId) && !(o.kind === 'error' && o.text === NO_ANSWER_TEXT))
-        patch(outcomeFor(controlId, o))
+      if (timedOut.delete(controlId) && !(o.kind === 'error' && o.text === NO_ANSWER_TEXT)) {
+        // a newer action's outcome stays: only an agent row's (its own slot) or the timeout still shown is replaced
+        if (agentOf.has(controlId) || lastOwner === controlId) patch(outcomeFor(controlId, o))
+      }
       agentOf.delete(controlId)
       return
     }
-    if (o.kind === 'error' && o.text === NO_ANSWER_TEXT) {
+    if (ambiguous || (o.kind === 'error' && o.text === NO_ANSWER_TEXT)) {
       timedOut.add(controlId)
       if (timedOut.size > 50)
         for (const k of timedOut) {
@@ -206,6 +229,7 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
 
   const local = (text: string, code?: ErrorCodeT): Outcome => {
     const o: Outcome = { kind: 'error', text, local: true, ...(code ? { code } : {}) }
+    lastOwner = undefined
     patch({ last: { ...o, at: now() } })
     return o
   }
@@ -223,25 +247,27 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
     const pre =
       f.action === 'agent_stop'
         ? ({ ok: true } as const)
-        : (f.action === 'stop' || f.action === 'compact') && sdkMainControls(s.state) && !ownSession(threadId)
-          ? checkSdkMainTurnControl(
-              { ...f, ts: new Date(now()).toISOString() },
-              now(),
-              !!s.state?.busy,
-              s.state?.turn_id,
-            )
-          : checkSessionControl(
-              {
-                action: f.action,
-                ts: new Date(now()).toISOString(),
-                ...(f.action === 'stop' ? { turn_id: f.turn_id } : {}),
-                ...(f.action === 'command' || f.action === 'type_command'
-                  ? { command: f.command, source: 'builtin' }
-                  : {}),
-                ...('args' in f && f.args !== undefined ? { args: f.args } : {}),
-              },
-              { now: now(), state: s.state, inventory: s.inventory, allowedModels: allowedModels() },
-            )
+        : f.action === 'stop' && ownSession(threadId)
+          ? checkWorkerStop(threadId, f.turn_id, s.threadStates)
+          : (f.action === 'stop' || f.action === 'compact') && sdkMainControls(s.state) && !ownSession(threadId)
+            ? checkSdkMainTurnControl(
+                { ...f, ts: new Date(now()).toISOString() },
+                now(),
+                !!s.state?.busy,
+                s.state?.turn_id,
+              )
+            : checkSessionControl(
+                {
+                  action: f.action,
+                  ts: new Date(now()).toISOString(),
+                  ...(f.action === 'stop' ? { turn_id: f.turn_id } : {}),
+                  ...(f.action === 'command' || f.action === 'type_command'
+                    ? { command: f.command, source: 'builtin' }
+                    : {}),
+                  ...('args' in f && f.args !== undefined ? { args: f.args } : {}),
+                },
+                { now: now(), state: s.state, inventory: inventoryFor(threadId), allowedModels: allowedModels() },
+              )
     if (!pre.ok) return local(pre.message, pre.code)
     const send_ = client.sendOwnerFrame
     if (!send_) return local('This version of the app can’t control your agent.')
@@ -256,19 +282,39 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
       agentOf.set(controlId, f.agent_id)
       const { [f.agent_id]: _old, ...others } = s.agentOutcomes
       patch({ pending: { ...s.pending, [controlId]: pend }, agentOutcomes: others })
-    } else patch({ pending: { ...s.pending, [controlId]: pend }, last: undefined })
+    } else {
+      lastOwner = undefined
+      patch({ pending: { ...s.pending, [controlId]: pend }, last: undefined })
+    }
     try {
       await send_.call(client, buildControlFrame(threadId, controlId, f))
     } catch (e) {
-      settle(controlId, {
-        kind: 'error',
-        text: e instanceof TalosClientError && e.message ? e.message : "Couldn't reach the Mac.",
-        ...(e instanceof TalosClientError ? { code: e.code } : {}),
-        // Failed before anything was sent: the typed command can go back in the box. A timeout may have arrived.
-        ...(e instanceof NotSentError ? { local: true } : {}),
-      })
+      settle(
+        controlId,
+        {
+          kind: 'error',
+          text: e instanceof TalosClientError && e.message ? e.message : "Couldn't reach the Mac.",
+          ...(e instanceof TalosClientError ? { code: e.code } : {}),
+          // Failed before anything was sent: the typed command can go back in the box. A timeout may have arrived.
+          ...(e instanceof NotSentError ? { local: true } : {}),
+        },
+        // an acknowledgement timeout may still be followed by the Mac's result for this control id: keep it correlated
+        e instanceof RequestTimeoutError,
+      )
     }
     return answered
+  }
+
+  // A thread with its own session is stopped against THAT worker's scoped state, never Main's.
+  const checkWorkerStop = (threadId: string, turnId: string, states: Record<string, SessionStateT>) => {
+    const config = client.store.getState().config
+    const lead = config ? leadThreadFor(config, threadId) : undefined
+    const w = lead ? states[lead] : undefined
+    if (!w?.capabilities.includes('stop'))
+      return { ok: false, code: 'capability_missing', message: 'This Claude Code cannot do that.' } as const
+    if (!w.busy || !w.turn_id || turnId !== w.turn_id)
+      return { ok: false, code: 'turn_mismatch', message: 'That turn already ended. Nothing was stopped.' } as const
+    return { ok: true } as const
   }
 
   const ownSession = (threadId: string): boolean => {
@@ -276,11 +322,14 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
     return !!config && leadThreadFor(config, threadId) !== undefined
   }
 
+  // The inventory is Main's: a thread with its own session has none, and the fixed list of built-ins stands in.
+  const inventoryFor = (threadId: string) => (ownSession(threadId) ? undefined : store.getState().inventory)
+
   async function runPalette(threadId: string, pick: { source: string; name: string; args: string }): Promise<Outcome> {
     const s = store.getState()
     // the mod is Main's: a thread with its own session never goes through it
     const plan = planPaletteRun(pick, {
-      inventory: s.inventory,
+      inventory: inventoryFor(threadId),
       allowedModels: allowedModels(),
       modOnline: (s.modOnline || (pick.name === 'compact' && sdkMainControls(s.state))) && !ownSession(threadId),
     })
@@ -292,8 +341,8 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
     }
     if (plan.kind === 'message') {
       try {
-        await client.sendMessage({ threadId, text: plan.text })
-        return { kind: 'ok', text: 'Sent.' }
+        const res = await client.sendMessage({ threadId, text: plan.text })
+        return { kind: 'ok', text: res.state === 'sent' ? 'Sent.' : 'Queued, will send when back online.' }
       } catch {
         return local("Couldn't send.")
       }
@@ -361,7 +410,10 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
     },
     allowedModels,
     stopTurn(threadId) {
-      const s = store.getState().state
+      // a thread with its own session stops that worker's turn, never Main's
+      const config = client.store.getState().config
+      const lead = config ? leadThreadFor(config, threadId) : undefined
+      const s = lead ? store.getState().threadStates[lead] : store.getState().state
       if (!s?.turn_id) return Promise.resolve(local('That turn already ended. Nothing was stopped.', 'turn_mismatch'))
       return send('Stop', threadId, { action: 'stop', turn_id: s.turn_id })
     },
@@ -385,7 +437,7 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
     ownSession,
     typed(threadId, text) {
       const m = /^\/(\S+)(?:\s+(.*))?$/s.exec(text.trim())
-      const inv = store.getState().inventory
+      const inv = inventoryFor(threadId)
       if (!m) return null
       const name = m[1] as string
       const same: InventoryCommandT[] = (inv?.commands ?? fixedBuiltinCommands()).filter((c) => c.name === name)
@@ -393,6 +445,7 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
       return () => runPalette(threadId, { source: 'builtin', name, args: (m[2] ?? '').trim() })
     },
     dismiss() {
+      lastOwner = undefined
       patch({ last: undefined })
     },
   }

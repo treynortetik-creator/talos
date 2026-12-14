@@ -30,6 +30,7 @@ export function mergeLibrary(
   s: SentFilterState,
   more: boolean,
   nowMs: number,
+  revealed?: ReadonlySet<string>,
 ): LibraryRow[] {
   const shownFiles =
     s.kind === 'files' && s.type === 'all' ? files.filter((f) => sentFileType(f.file) !== 'pages') : files
@@ -38,7 +39,8 @@ export function mergeLibrary(
   for (const page of pages) {
     if (!pageMatches(page, s, nowMs)) continue
     // older than the files listed so far, while more files are still to come: it waits for them
-    if (more && oldest !== null && Date.parse(page.updated_at) < oldest) continue
+    // (one already on screen stays: Show more must not take back a row it showed)
+    if (more && oldest !== null && Date.parse(page.updated_at) < oldest && !revealed?.has(page.id)) continue
     rows.push({ kind: 'page', key: `p:${page.id}`, at: page.updated_at, page })
   }
   return rows.sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || (a.key < b.key ? -1 : 1))

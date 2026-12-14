@@ -63,7 +63,7 @@ extension WorkerManager {
   func autoContinueForStart() -> Bool { AutoContinueAtLimit.on(configJSON: FileManager.default.contents(atPath: configJson)) }
 
   /// Main's auto-memory for one start (`MainAutoMemory`, the twin of workers-wiring.ts `workerMemory`). One audit line at a real start
-  /// when it cannot be told (`worker_memory_dir_unknown`, the keys are then left out) or when the folder has no MEMORY.md
+  /// when it cannot be told (`worker_memory_dir_unknown`; the worker then gets `autoMemoryEnabled` false, no private second memory) or when the folder has no MEMORY.md
   /// (`worker_memory_dir_empty`); a dry plan says nothing.
   func memoryForStart(_ id: String, base: [String: String], dry: Bool) -> MainAutoMemory? {
     // with no arguments recorded, main's are just its permission flag (as `mainCeiling`)

@@ -26,8 +26,7 @@ import {
   stripMarkers,
   type Where,
 } from '../../src/features/help/content.ts'
-import { HELP_PATH } from '../../src/features/help/path.ts'
-import { WRITES_SYNCED_CONFIG } from '../../src/features/settings/SettingsScreen.tsx'
+import { SETTINGS_GROUPS, WRITES_SYNCED_CONFIG } from '../../src/features/settings/SettingsScreen.tsx'
 import { chordLabel, DEFAULT_KEYMAP } from '../../src/lib/keymap.ts'
 
 // POSIX separators throughout, so the paths this test compares are the same on Windows (where readFileSync takes them too)
@@ -123,16 +122,35 @@ const ADVANCED_MENU = macRead('TalosDesktop/AdvancedMenu.swift')
 
 /** The source of each Settings section, and of nothing else. */
 const SETTINGS_TEXT: Record<string, string> = {
-  Account: SECTIONS_TSX.Account ?? '',
+  Names: corpus(dir('agent-config')),
+  'Your devices': SECTIONS_TSX.Account ?? '',
   Notifications: `${SECTIONS_TSX.Notifications ?? ''}\n${corpus(web('pwa/NativePushRow.tsx'))}`,
   Agent: corpus(dir('agent-config')),
-  'Your agent': corpus(dir('session')),
+  'Models and tools': corpus(dir('session')),
   'Thread agents': corpus(dir('thread-sessions')),
   Voice: corpus([...web('spoken-replies/index.tsx'), ...dir('drive')]),
   Integrations: corpus(dir('integrations')),
   'Share from other apps': corpus(dir('share')),
-  Health: corpus(dir('health')),
+  'Connection details': corpus(dir('health')),
   Appearance: SECTIONS_TSX.Appearance ?? '',
+}
+
+/** Which panels each Settings group lists, by the words on the panel links. The render test below keeps this honest. */
+const GROUP_PANELS: Record<string, string[]> = {
+  'Account & devices': ['Your devices', 'Names'],
+  'Notifications & voice': ['Notifications', 'Voice'],
+  'Appearance & shortcuts': ['Appearance', 'Keyboard shortcuts'],
+  'My agent & threads': ['Agent', 'Thread agents'],
+  'Privacy & sharing': ['Approvals', 'Memory folders', 'Message attachments', 'Integrations', 'Share from other apps'],
+  'Help & updates': ['Connection details', 'Report a problem', 'About', 'Help'],
+  Advanced: [
+    'Models and tools',
+    'Thread agent limits',
+    'Work system wording and retention',
+    'Manage connection keys',
+    'Report destination',
+    'Developer safeguards',
+  ],
 }
 
 /** The source of each tab of the Mac settings window, and of nothing else. */
@@ -148,6 +166,9 @@ const MAC_TAB_TEXT: Record<string, string> = {
   ),
   Advanced: macRead('TalosDesktop/AdvancedSettingsView.swift', 'TalosDesktop/SignIn.swift'),
 }
+
+/** The Your agent panel that opens from the chat header (and the same panel inline under Advanced): its two files. */
+const AGENT_PANEL_TEXT = corpus(web('session/SessionPanel.tsx', 'session/SessionSheet.tsx'))
 
 /** Each thread-settings label, with the one file that draws it. */
 const THREAD_LABEL_FILE: Record<string, string> = {
@@ -205,9 +226,16 @@ function pathProblems(place: Place, path: string[]): string[] {
   const bad: string[] = []
   const [first, ...rest] = path
   if (place === 'settings') {
-    const text = first ? SETTINGS_TEXT[first] : undefined
-    if (text === undefined) return [`no Settings section "${first}"`]
-    for (const l of rest) if (!hasLabel(text, l)) bad.push(`"${l}" is not on Settings → ${first}`)
+    const [panel, ...labels] = rest
+    const panels = first ? GROUP_PANELS[first] : undefined
+    if (!panels) return [`no Settings group "${first}"`]
+    if (!panel || !panels.includes(panel)) return [`Settings → ${first} has no panel "${panel}"`]
+    const text = SETTINGS_TEXT[panel]
+    if (text === undefined) return labels.length ? [`no source known for the panel "${panel}"`] : []
+    for (const l of labels) if (!hasLabel(text, l)) bad.push(`"${l}" is not on Settings → ${first} → ${panel}`)
+  } else if (place === 'agent') {
+    // the Your agent panel that opens from the chat header: its own source, no group
+    for (const l of path) if (!hasLabel(AGENT_PANEL_TEXT, l)) bad.push(`"${l}" is not on the Your agent panel`)
   } else if (place === 'mac') {
     const text = first ? MAC_TAB_TEXT[first] : undefined
     if (text === undefined || !macTabs().includes(first ?? '')) return [`no Talos Settings tab "${first}"`]
@@ -294,12 +322,21 @@ describe('Help names only what exists, on the screen it says', () => {
     expect(pathProblems('mac', ['Connection', 'Relay address'])).not.toEqual([])
     expect(pathProblems('menubar', ['Show my agent’s screen…'])).not.toEqual([])
     expect(pathProblems('menubar', ['Advanced', 'Start your agent'])).not.toEqual([])
-    expect(pathProblems('settings', ['Appearance', 'Chat notifications'])).not.toEqual([])
-    expect(pathProblems('settings', ['Account', 'Quiet hours'])).not.toEqual([])
+    // a Settings path is [group, panel, label]: each part must be real and in its own place
+    expect(pathProblems('settings', ['Appearance & shortcuts', 'Appearance', 'Chat notifications'])).not.toEqual([])
+    expect(pathProblems('settings', ['Account & devices', 'Your devices', 'Quiet hours'])).not.toEqual([])
+    // a real panel and label under the wrong group, and a group that does not exist
+    expect(pathProblems('settings', ['Advanced', 'Notifications', 'Chat notifications'])).not.toEqual([])
+    expect(pathProblems('settings', ['Notifications & voice', 'Agent', 'Timezone'])).not.toEqual([])
+    expect(pathProblems('settings', ['Notifications', 'Notifications', 'Chat notifications'])).not.toEqual([])
+    // and a panel that is on no Your agent panel line
+    expect(pathProblems('agent', ['Quiet hours'])).not.toEqual([])
     // and a short label must match whole: 'Stop' is not found inside 'Stop session'
     expect(hasLabel('<p>Stop session</p>', 'Stop')).toBe(false)
     expect(hasLabel('<Button>Stop</Button>', 'Stop')).toBe(true)
     // the real ones pass
+    expect(pathProblems('settings', ['My agent & threads', 'Agent', 'Timezone'])).toEqual([])
+    expect(pathProblems('agent', ['Stop'])).toEqual([])
     expect(pathProblems('mac', ['Advanced', 'Talos server address'])).toEqual([])
     expect(pathProblems('mac', ['General', 'Show Talos in the Dock'])).toEqual([])
     expect(pathProblems('menubar', ['Advanced', 'Show my agent’s screen…'])).toEqual([])
@@ -307,18 +344,55 @@ describe('Help names only what exists, on the screen it says', () => {
     expect(resolve('Button(MacWords.startAgent)')).toBe('Button("Start your agent")')
   })
 
-  it('the Settings list really has the sections Help sends people to, and Help is its last row', async () => {
+  it('each shared Help path names a panel in its Settings group', async () => {
     const { renderSettingsLinks } = await import('./settingsList.tsx')
-    const links = await renderSettingsLinks()
-    const used = new Set(
-      whereRows().flatMap((r) => r.where.filter((w) => w.place === 'settings').map((w) => w.path[0])),
-    )
-    for (const s of used)
+    const paths = whereRows().flatMap((row) => row.where.filter((w) => w.place === 'settings'))
+    for (const title of new Set(paths.map((w) => w.path[0]))) {
+      const panels = await renderSettingsLinks(title!)
+      for (const path of paths.filter((w) => w.path[0] === title)) expect(panels).toContain(path.path[1])
+    }
+  })
+
+  it('the group table above is the real Settings list: same groups, and every panel a group shows is in its row', async () => {
+    const { renderSettingsLinks } = await import('./settingsList.tsx')
+    expect(Object.keys(GROUP_PANELS)).toEqual(SETTINGS_GROUPS.map((g) => g.title))
+    for (const [title, panels] of Object.entries(GROUP_PANELS))
+      for (const shown of await renderSettingsLinks(title)) expect(panels).toContain(shown)
+  })
+
+  it('Stop, Compact, New conversation, model and effort list the Your agent panel first and Advanced second', () => {
+    for (const q of ['Stop the agent’s turn, compact, or start a new conversation', 'The agent’s model or effort']) {
+      const row = whereRows().find((r) => r.q === q)
+      expect(row, q).toBeTruthy()
+      const where = row?.where ?? []
+      const half = where.length / 2
+      expect(Number.isInteger(half) && half > 0, q).toBe(true)
       expect(
-        links.map((l) => l.name),
-        `Settings has no "${s}" row`,
-      ).toContain(s)
-    expect(links.at(-1)).toEqual({ name: 'Help', href: HELP_PATH })
+        where.slice(0, half).every((x) => x.place === 'agent'),
+        `${q}: agent panel first`,
+      ).toBe(true)
+      expect(
+        where.slice(half).every((x) => x.place === 'settings' && x.path[0] === 'Advanced'),
+        `${q}: Advanced second`,
+      ).toBe(true)
+    }
+  })
+
+  it('no text the app shows names a Settings path that does not exist (old section names are gone)', () => {
+    const bad: string[] = []
+    // SETUP_SKIP is a sentence already sent into old Setup threads: setupThread.ts matches it, so it stays as it is
+    for (const file of walk(WEB, /\.tsx?$/).filter(
+      (f) => !f.endsWith('features/help/content.ts') && !f.endsWith('setupThread.ts'),
+    ))
+      for (const line of readFileSync(file, 'utf8').split('\n')) {
+        const code = line.replace(/\s\/\/.*$/, '').replaceAll('&amp;', '&')
+        if (/^\s*(\/\/|\*|\/\*)/.test(code)) continue
+        for (const m of code.matchAll(/(?<!Talos )Settings (?:→|›) ([^'"`<.)]+)/g)) {
+          const parts = (m[1] ?? '').split(/ (?:→|›) /).map((x) => x.trim())
+          for (const p of pathProblems('settings', parts)) bad.push(`${file.replace(WEB, '')}: "${m[0]}": ${p}`)
+        }
+      }
+    expect(bad).toEqual([])
   })
 
   it('the Talos Settings tabs are the five Help names, then Advanced', () => {
@@ -556,14 +630,16 @@ const CLAIMS: Record<string, Proof[]> = {
       has('apps/mobile/ios/App/App/AppPush.entitlements', 'webcredentials:'),
       lacks('apps/mobile/ios/App/App/AppPush.entitlements', 'applinks'),
     ],
-  'Settings → Account → Add a device gives the short version.': [has(S, 'Add a device')],
+  'Settings → Account & devices → Your devices → Add a device gives the short version.': [has(S, 'Add a device')],
   'Alarms about your Mac or the server still come through.': [
     has(S, 'Alarms about your Mac or the server still come through.'),
   ],
-  'The timezone they use is set under Settings → Agent → Timezone.': [
-    has(S, 'in the timezone set under Agent'),
-    has(S, 'between these times ({zone})'),
+  'The time zone they use is written beside the switch.': [has(S, 'between these times ({zone})')],
+  'To change it, choose Change time zone, or go to Settings → My agent & threads → Agent → Timezone.': [
+    has(S, 'Change time zone'),
+    has(S, 'to="/settings/agent-threads?section=agent"'),
   ],
+  'Quiet hours use it too.': [has(S, "s.config?.timezone ?? 'UTC'")],
   'It does not hide the message text: that has its own switch, below.': [
     has(S, 'Show message text in browser notifications'),
     has('apps/relay/src/core/push.ts', 'cfg.notifications.web_message_text === false'),

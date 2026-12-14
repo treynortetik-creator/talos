@@ -1,5 +1,5 @@
 // `/t/inbox`: Priority / Other tabs, swipe Done / Snooze, item sheet, composer. Hook text is plain text throughout.
-import { type FormEvent, useEffect, useMemo, useState } from 'react'
+import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react'
 import type { NavigateFunction } from 'react-router'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { getPlatform } from '../../lib/platform.ts'
@@ -37,9 +37,14 @@ export function InboxScreen(_props: InboxScreenProps) {
   return <NavScope>{(navigate) => <InboxScreenInner navigate={navigate} />}</NavScope>
 }
 
+const DOUBLE_TAP_MS = 500
+
+type InboxLoad = { status: 'loading' } | { status: 'failed' } | { status: 'loaded'; unreadable: number }
+
 function InboxScreenInner({ navigate }: { navigate: NavigateFunction }) {
   const client = useTalosClient()
   const items = useTalos((s) => s.inbox)
+  const offsets = useTalos((s) => s.inboxCountOffsets)
   const truncated = useTalos((s) => s.inboxTruncated)
   const cards = useTalos((s) => s.cards)
   const threads = useTalos((s) => s.threads)
@@ -47,36 +52,60 @@ function InboxScreenInner({ navigate }: { navigate: NavigateFunction }) {
   const agent = config?.agent.name ?? 'Talos'
   const tz = config?.timezone ?? 'UTC'
   const quiet = config?.quiet_window ?? null
-  const [tab, setTab] = useState<InboxTab | 'done'>('priority')
+  const [request, setRequest] = useState<{ tab: InboxTab | 'done' }>({ tab: 'priority' })
+  const { tab } = request
   const [openId, setOpenId] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
-  const [unreadable, setUnreadable] = useState(0)
+  const [load, setLoad] = useState<InboxLoad>({ status: 'loading' })
+  const unreadable = load.status === 'loaded' ? load.unreadable : 0
+
+  const loadTab = (tab: InboxTab | 'done') => {
+    setLoad({ status: 'loading' })
+    setRequest({ tab })
+  }
 
   useEffect(() => {
-    if (tab === 'done') return // the Done view loads itself
-    // Refreshes ClientState.inbox / inboxTruncated in the real client; the fake answers from memory.
-    void client.api
-      .inbox(tab)
-      .then((r) => setUnreadable(r.unreadable ?? 0))
-      .catch(() => {})
-  }, [client, tab])
+    if (request.tab === 'done') return // the Done view loads itself
+    let active = true
+    // The real client refreshes the rows, counts and truncation flag. The fake answers from memory.
+    void client.api.inbox(request.tab).then(
+      (r) => {
+        if (active) setLoad({ status: 'loaded', unreadable: r.unreadable ?? 0 })
+      },
+      () => {
+        if (active) setLoad({ status: 'failed' })
+      },
+    )
+    return () => {
+      active = false
+    }
+  }, [client, request])
 
-  const counts = useMemo(() => tabCounts(items), [items])
-  const open = items.find((i) => i.id === openId) ?? null
+  const counts = useMemo(() => tabCounts(items, offsets), [items, offsets])
+  // An item finished elsewhere while its sheet is open closes the sheet, so Done/Undo can't act on it.
+  const found = items.find((i) => i.id === openId) ?? null
+  const open = found?.state === 'done' ? null : found
   const related = open?.card_id ? cards.find((c) => c.id === open.card_id) : undefined
   const href = safeHref(open?.url)
 
+  // A double tap on a row lands its second tap on the sheet's backdrop; that tap must not dismiss the sheet it just opened.
+  const openedAt = useRef(0)
   const choose = (id: string) => {
+    openedAt.current = Date.now()
     setOpenId(id)
     const it = items.find((i) => i.id === id)
     if (it?.state === 'new') void client.updateInbox(id, { state: 'read' })
   }
 
   const [askError, setAskError] = useState<string | null>(null)
+  const [sending, setSending] = useState(false)
+  const sendingRef = useRef(false) // synchronous guard: state lags a double click
   const send = async (e: FormEvent) => {
     e.preventDefault()
     const text = draft.trim()
-    if (!text) return
+    if (!text || sendingRef.current) return
+    sendingRef.current = true
+    setSending(true)
     setAskError(null)
     // Cleared only once the message is taken: one the app refuses (too long) keeps its words and says why.
     try {
@@ -84,17 +113,23 @@ function InboxScreenInner({ navigate }: { navigate: NavigateFunction }) {
       setDraft((cur) => (cur.trim() === text ? '' : cur))
     } catch (err) {
       setAskError(err instanceof Error && err.message ? err.message : "Couldn't send. Your message is still here.")
+    } finally {
+      sendingRef.current = false
+      setSending(false)
     }
   }
 
   const list = (t: InboxTab) => {
     const rows = tabItems(items, t)
-    if (rows.length === 0)
+    if (rows.length === 0) {
+      if (load.status === 'failed') return null
+      if (load.status === 'loading') return <p className="py-12 text-center text-text-2">Loading…</p>
       return (
         <p className="py-12 text-center text-text-2" data-testid="inbox-empty">
           Inbox zero. Nobody wants anything from you.
         </p>
       )
+    }
     return (
       <ul
         className="incised mt-3 overflow-hidden rounded-card bg-surface p-1"
@@ -115,7 +150,15 @@ function InboxScreenInner({ navigate }: { navigate: NavigateFunction }) {
             {TRUNCATED_NOTICE}
           </p>
         ) : null}
-        {unreadable > 0 && tab !== 'done' ? (
+        {load.status === 'failed' ? (
+          <div role="alert" className="flex items-center gap-3 rounded-card border border-warn p-3 text-sm text-warn">
+            <span className="flex-1">Couldn't load your inbox.</span>
+            <Button variant="outline" onClick={() => loadTab(tab)}>
+              Try again
+            </Button>
+          </div>
+        ) : null}
+        {unreadable > 0 ? (
           <p
             role="status"
             data-testid="inbox-unreadable"
@@ -125,7 +168,7 @@ function InboxScreenInner({ navigate }: { navigate: NavigateFunction }) {
           </p>
         ) : null}
         <UndoStrip />
-        <Tabs value={tab} onValueChange={(v) => setTab(v as InboxTab | 'done')}>
+        <Tabs value={tab} onValueChange={(v) => loadTab(v as InboxTab | 'done')}>
           <TabsList aria-label="Inbox">
             <TabsTrigger value="priority">Priority ({counts.priority})</TabsTrigger>
             <TabsTrigger value="other">Other ({counts.other})</TabsTrigger>
@@ -152,7 +195,7 @@ function InboxScreenInner({ navigate }: { navigate: NavigateFunction }) {
               setAskError(null)
             }}
           />
-          <Button type="submit" disabled={draft.trim() === ''}>
+          <Button type="submit" disabled={draft.trim() === '' || sending}>
             Send
           </Button>
           {askError ? (
@@ -164,7 +207,12 @@ function InboxScreenInner({ navigate }: { navigate: NavigateFunction }) {
 
         <Sheet open={open !== null} onOpenChange={(o) => !o && setOpenId(null)}>
           {open ? (
-            <SheetContent aria-describedby={undefined}>
+            <SheetContent
+              aria-describedby={undefined}
+              onInteractOutside={(e) => {
+                if (Date.now() - openedAt.current < DOUBLE_TAP_MS) e.preventDefault()
+              }}
+            >
               <SheetTitle className="text-lg font-medium text-text">{open.title}</SheetTitle>
               <SheetDescription className="mt-1 text-sm text-text-2">
                 {sourceLabel(open)} · {open.actor.name ?? open.actor.email ?? 'unknown sender'}

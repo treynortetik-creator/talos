@@ -157,3 +157,14 @@ describe('AgentSettingsSection', () => {
     expect(screen.queryByLabelText(/label/i)).toBeNull()
   })
 })
+
+describe('Default thread picker width (#1240)', () => {
+  it('may shrink to its column, so a long thread name cannot widen Settings past the phone', () => {
+    renderWith(<AgentSettingsSection readOnly={false} />, setup())
+    const classes = screen.getByLabelText('Default thread').className.split(/\s+/)
+    expect(classes).toContain('w-full')
+    expect(classes).toContain('min-w-0')
+    expect(classes).toContain('max-w-full')
+    expect(classes).toContain('truncate')
+  })
+})

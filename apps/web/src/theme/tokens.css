@@ -141,7 +141,7 @@
   }
 }
 
-/* identical to the dark block above; test/tokens.test.ts fails if the two ever differ */
+/* Keep these values identical to the dark block above. */
 :root[data-brand="talos"][data-theme="dark"] {
   --bg: var(--talos-black);
   --surface: #1c1815;
@@ -200,7 +200,7 @@
 
 /* The black frieze (phone header, bottom bar, drawer, desktop sidebar) is black in both themes, so it takes the lifted
    warning colour the dark theme uses. The light theme's darker --warn is 2.6:1 on it, and the needs-you dot is the only
-   cue in the phone header. test/tokens.test.ts checks the pair. */
+   cue in the phone header. */
 :root[data-brand="talos"] .frieze {
   --warn: var(--frieze-warn);
 }

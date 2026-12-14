@@ -52,14 +52,41 @@ public enum OnboardingMarker {
   /// The setup screens show when there is no agent yet, or when this Mac's own setup was cut short.
   public static func isNeeded(configured: Bool, pending: Bool) -> Bool { OnboardingFlow.isNeeded(configured: configured) || pending }
 
+  /// Writes the marker. One that is already there is left as it is, so its time stays the moment THIS setup began (a retry or an update
+  /// later in the same setup must not move it past files a Join made in between: `OldRelayLeftovers` reads that time).
   @discardableResult
   public static func set(home: String) -> Bool {
     let p = path(home: home)
+    if isPending(home: home) { return true }
     try? FileManager.default.createDirectory(atPath: (p as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
     return FileManager.default.createFile(atPath: p, contents: Data())
   }
 
-  public static func clear(home: String) { try? FileManager.default.removeItem(atPath: path(home: home)) }
+  /// When this setup began: the marker file's modification time (the file is empty; it is written once, by `set`). nil when there is no
+  /// marker or its time cannot be read.
+  public static func startedAt(home: String) -> Date? { OldRelayLeftovers.modified(path(home: home)) }
+
+  /// The owner's "no server" choice, kept in a file beside the marker (never inside it: the marker's time is "setup began" and writing to
+  /// it would move that). It is only read while the marker is there, and goes with it.
+  public static func localOnlyPath(home: String) -> String { AutoSetup.appFolder(home: home) + "/setup-local-only" }
+
+  /// Whether this setup, started earlier, was told to go on without a server.
+  public static func isLocalOnly(home: String) -> Bool {
+    isPending(home: home) && FileManager.default.fileExists(atPath: localOnlyPath(home: home))
+  }
+
+  /// Keeps (or drops) the choice. The marker file itself is not touched.
+  public static func setLocalOnly(_ on: Bool, home: String) {
+    let p = localOnlyPath(home: home)
+    if !on { try? FileManager.default.removeItem(atPath: p); return }
+    try? FileManager.default.createDirectory(atPath: (p as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+    FileManager.default.createFile(atPath: p, contents: Data())
+  }
+
+  public static func clear(home: String) {
+    try? FileManager.default.removeItem(atPath: path(home: home))
+    try? FileManager.default.removeItem(atPath: localOnlyPath(home: home))
+  }
 }
 
 /// Keeps the hello pending until the bridge has taken it. The request file is read by the bridge only while it is up, and it ignores a

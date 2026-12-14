@@ -1,9 +1,11 @@
 import { MediaId } from '@talos-app/protocol'
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from 'pdfjs-dist'
-import { useEffect, useRef, useState } from 'react'
+import { type KeyboardEvent, useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router'
 import { isNativeShell } from '../../lib/native.ts'
+import { isImeKey } from '../../ui/keys.ts'
 import { FrameOverlay } from '../../ui/SandboxedFrame.tsx'
+import { ScrollRegion } from '../../ui/ScrollRegion.tsx'
 import { MediaStatus } from './MediaStatus.tsx'
 import { AUTO_REHYDRATE_MAX_BYTES, fetchTimeoutFor, mediaUrl, pdfViewerUrl, useMediaGate } from './media.ts'
 import { useInView } from './ShareButton.tsx'
@@ -96,8 +98,13 @@ export function PdfPreview({ url, name, id, size = 0 }: { url: string; name: str
   const [zoom, setZoom] = useState(100)
   const [pdf, setPdf] = useState<PDFDocumentProxy | 'failed'>()
   const opener = useRef<HTMLButtonElement>(null)
+  const pages = useRef<HTMLDivElement>(null)
   const load = standalone || requested || (visible && size <= AUTO_REHYDRATE_MAX_BYTES)
   const timeoutMs = fetchTimeoutFor(size)
+
+  useEffect(() => {
+    if (standalone && document.activeElement === document.body) pages.current?.focus()
+  }, [standalone])
 
   useEffect(() => {
     if (!load) return
@@ -143,6 +150,19 @@ export function PdfPreview({ url, name, id, size = 0 }: { url: string; name: str
       </span>
     )
 
+  function onPageKey(e: KeyboardEvent) {
+    if (!pdf || pdf === 'failed' || e.defaultPrevented || isImeKey(e.nativeEvent)) return
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
+    if (e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.closest('input, textarea, select')))
+      return
+
+    const next = e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === 'PageDown'
+    const previous = e.key === 'ArrowLeft' || e.key === 'ArrowUp' || e.key === 'PageUp'
+    if (!next && !previous) return
+    e.preventDefault()
+    setPage((current) => (next ? Math.min(current + 1, pdf.numPages) : Math.max(current - 1, 1)))
+  }
+
   const viewer = (
     <>
       {pdf && pdf !== 'failed' && (
@@ -164,16 +184,27 @@ export function PdfPreview({ url, name, id, size = 0 }: { url: string; name: str
           </button>
         </div>
       )}
-      <div className="min-h-0 flex-1 overflow-auto p-2">
+      <ScrollRegion ref={pages} label={name} className="min-h-0 flex-1 overflow-auto p-2">
         <div className="mx-auto max-w-3xl">{preview}</div>
-      </div>
+      </ScrollRegion>
     </>
   )
 
-  if (standalone) return viewer
+  if (standalone) {
+    return (
+      <section aria-label={name} className="flex min-h-0 flex-1 flex-col" onKeyDown={onPageKey}>
+        {viewer}
+      </section>
+    )
+  }
   const link = pdfViewerUrl(id)
   return (
-    <div ref={visibleRef} className="mb-2 w-full max-w-md rounded-card border border-line bg-surface">
+    <section
+      ref={visibleRef}
+      aria-label={name}
+      onKeyDown={expanded ? onPageKey : undefined}
+      className="mb-2 w-full max-w-md rounded-card border border-line bg-surface"
+    >
       {!expanded && (
         <button
           ref={opener}
@@ -207,7 +238,7 @@ export function PdfPreview({ url, name, id, size = 0 }: { url: string; name: str
           {viewer}
         </FrameOverlay>
       )}
-    </div>
+    </section>
   )
 }
 

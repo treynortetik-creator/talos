@@ -39,6 +39,8 @@ export function useSentFiles() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const gen = useRef(0)
+  // ids of the pages already shown for this list: a later Show more does not take one back
+  const revealed = useRef(new Set<string>())
   const sent = client.files?.sent
   // the org pages: one look when the Library opens, and again on a reconnect (a publish may have landed meanwhile)
   const [pages, setPages] = useState<PageInfoT[]>([])
@@ -112,13 +114,17 @@ export function useSentFiles() {
     [sent, filters],
   )
 
+  // a reconnect (readySeq) asks again too: a thread deleted meanwhile must not leave its files behind; the ask bumps
+  // gen, so an older answer still in flight is dropped
+  // biome-ignore lint/correctness/useExhaustiveDependencies: readySeq is the trigger
   useEffect(() => {
     if (feature !== 'on') return
     filesRef.current = []
+    revealed.current = new Set()
     setFiles([])
     setNext(null)
     void ask(null)
-  }, [feature, ask])
+  }, [feature, ask, readySeq])
 
   // why there is no list: an older Mac (says so), or a Mac that is away
   const unavailable =
@@ -136,10 +142,19 @@ export function useSentFiles() {
     files,
     /** Files and pages, one list newest first (pages wait for the files to reach back to their date). */
     // while the first files are on their way, nothing: pages shown now would jump when the files land
-    rows:
-      !unavailable && loading && files.length === 0
-        ? []
-        : mergeLibrary(unavailable ? [] : files, pages, filters, !unavailable && next !== null, Date.now()),
+    rows: (() => {
+      if (!unavailable && loading && files.length === 0) return []
+      const rows = mergeLibrary(
+        unavailable ? [] : files,
+        pages,
+        filters,
+        !unavailable && next !== null,
+        Date.now(),
+        revealed.current,
+      )
+      for (const r of rows) if (r.kind === 'page') revealed.current.add(r.page.id)
+      return rows
+    })(),
     pagesFailed,
     more: next ? () => void ask(next) : null,
     hasMore: next !== null,

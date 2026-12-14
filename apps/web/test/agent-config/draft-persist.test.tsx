@@ -47,11 +47,11 @@ describe('Settings > Agent keeps unsaved edits (D32)', () => {
 
   it('the phone back button leaves the edit in place and marks the Agent row', async () => {
     const client = setup()
-    renderSettings(client, '/settings/agent')
+    renderSettings(client, '/settings/account-devices?section=names')
     await userEvent.clear(await screen.findByLabelText('Agent name'))
     await userEvent.type(nameBox(), 'Atlas')
     await userEvent.click(screen.getByRole('button', { name: 'Back to settings' }))
-    const row = await screen.findByRole('link', { name: /Agent/ })
+    const row = await screen.findByRole('link', { name: /^Account & devices/ })
     expect(row.textContent).toMatch(/Unsaved changes/)
     await userEvent.click(row)
     expect(((await screen.findByLabelText('Agent name')) as HTMLInputElement).value).toBe('Atlas')
@@ -60,8 +60,9 @@ describe('Settings > Agent keeps unsaved edits (D32)', () => {
   it('no marker when nothing was changed, or after Discard or Save', async () => {
     const client = setup()
     renderSettings(client)
-    expect((await screen.findByRole('link', { name: /Agent/ })).textContent).not.toMatch(/Unsaved/)
-    await userEvent.click(screen.getByRole('link', { name: /Agent/ }))
+    expect((await screen.findByRole('link', { name: /^Account & devices/ })).textContent).not.toMatch(/Unsaved/)
+    await userEvent.click(screen.getByRole('link', { name: /^Account & devices/ }))
+    await userEvent.click(screen.getByRole('link', { name: 'Names' }))
     await userEvent.type(await screen.findByLabelText('Agent name'), 'zzz')
     await userEvent.click(screen.getByRole('button', { name: 'Discard' }))
     expect(screen.queryByTestId('agent-unsaved')).toBeNull()
@@ -69,7 +70,7 @@ describe('Settings > Agent keeps unsaved edits (D32)', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
     await waitFor(() => expect(screen.queryByTestId('agent-unsaved')).toBeNull())
     await userEvent.click(screen.getByRole('button', { name: 'Back to settings' }))
-    expect((await screen.findByRole('link', { name: /Agent/ })).textContent).not.toMatch(/Unsaved/)
+    expect((await screen.findByRole('link', { name: /^Account & devices/ })).textContent).not.toMatch(/Unsaved/)
   })
 
   it('an edit that is changed back is not unsaved', async () => {

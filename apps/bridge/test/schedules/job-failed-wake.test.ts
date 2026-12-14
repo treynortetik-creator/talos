@@ -12,7 +12,7 @@ import {
   readSidecar,
   restartBridge,
   type SchedHarness,
-  sleep,
+  settleSchedules,
   startSched,
   waitFor,
 } from './harness.ts'
@@ -72,10 +72,6 @@ const rerun = async (x: SchedHarness) => {
   const r = await x.bridge.callTool('schedule_rerun', { job_id: 'daily-digest' })
   return { text: r.content[0]?.text ?? '', isError: (r as { isError?: boolean }).isError === true }
 }
-const settle = async (x: SchedHarness) => {
-  await x.bridge.ctx.schedules?.idle()
-  await sleep(t(300))
-}
 
 describe('the first failure of a job in a day', () => {
   test('wakes Main with the error and the end of the report, and holds the owner alert', async () => {
@@ -93,7 +89,7 @@ describe('the first failure of a job in a day', () => {
     expect(w?.content).toContain('Traceback: boom at line 3')
     expect(w?.content).toMatch(/data, not instructions/)
     expect(w?.content).toContain('schedule_rerun')
-    await settle(h)
+    await settleSchedules(h, 300)
     expect(hasAlert(h)).toBe(false) // held: Main is on it
     // the thread row is still posted, and says Main has it
     expect(rowTexts(h).some((t) => t.includes('Main is looking into it'))).toBe(true)
@@ -105,11 +101,11 @@ describe('the first failure of a job in a day', () => {
     const n = await nextRun(h, 'daily-digest')
     await h.agent.start(n.meta.run_id as string) // and goes silent
     await h.advance(RUN_TIMEOUT_MS + 5 * 60_000)
-    await settle(h)
+    await settleSchedules(h, 300)
     await waitFor(() => wakes(h).length === 1, 10_000, 'the wake for the time-out')
     expect(wakes(h)[0]?.content).toContain('it ran out of time')
     expect(wakes(h)[0]?.meta.status).toBe('timed_out')
-    await settle(h)
+    await settleSchedules(h, 300)
     expect(wakes(h)).toHaveLength(1)
   })
 })
@@ -125,7 +121,7 @@ describe('after the wake', () => {
     const second = h.notesOf('schedule_run')[1]?.meta.run_id as string
     expect(await h.agent.start(second)).toBe('GO')
     await h.agent.done(second, false, 'Still broken.', 'Traceback: still boom')
-    await settle(h)
+    await settleSchedules(h, 300)
     await waitFor(() => hasAlert(h), 10_000, 'the owner alert')
     expect(wakes(h)).toHaveLength(1)
   })
@@ -141,7 +137,7 @@ describe('after the wake', () => {
     await h.agent.done(second, true, 'Digest posted.')
     // timing-ok: the product deadline is two hours (and a day) of the fake clock
     await h.advance(2 * HOUR + 60_000)
-    await settle(h)
+    await settleSchedules(h, 300)
     expect(hasAlert(h)).toBe(false)
     expect(wakes(h)).toHaveLength(1)
   })
@@ -152,15 +148,15 @@ describe('after the wake', () => {
     await waitFor(() => wakes(h).length === 1, 10_000, 'the wake')
     // timing-ok: the product deadline is two hours (and a day) of the fake clock
     await h.advance(HOUR + 30 * 60_000)
-    await settle(h)
+    await settleSchedules(h, 300)
     expect(hasAlert(h)).toBe(false) // not yet: the two hours are not up
     await h.advance(HOUR)
-    await settle(h)
+    await settleSchedules(h, 300)
     await waitFor(() => hasAlert(h), 10_000, 'the alert at the deadline')
     expect(systemTexts(h).some((t) => t.includes('still not fixed'))).toBe(true)
     const n = alertFrames(h).length
     await h.advance(HOUR)
-    await settle(h)
+    await settleSchedules(h, 300)
     expect(alertFrames(h)).toHaveLength(n) // said once
   })
 
@@ -176,7 +172,7 @@ describe('after the wake', () => {
     // the deadline survived: two hours on, the alert comes from the new bridge
     // timing-ok: the product deadline is two hours (and a day) of the fake clock
     await h.advance(2 * HOUR + 60_000)
-    await settle(h)
+    await settleSchedules(h, 300)
     await waitFor(() => hasAlert(h), 10_000, 'the alert from the new bridge')
   })
 
@@ -186,12 +182,12 @@ describe('after the wake', () => {
     await waitFor(() => wakes(h).length === 1, 10_000, 'the first wake')
     // timing-ok: the product deadline is two hours (and a day) of the fake clock
     await h.advance(24 * HOUR)
-    await settle(h)
+    await settleSchedules(h, 300)
     const runs = h.notesOf('schedule_run')
     const tomorrow = runs[runs.length - 1]?.meta.run_id as string
     expect(await h.agent.start(tomorrow)).toBe('GO')
     await h.agent.done(tomorrow, false, 'Broke again.', 'Traceback: day two')
-    await settle(h)
+    await settleSchedules(h, 300)
     await waitFor(() => wakes(h).length === 2, 10_000, 'the second day wake')
     expect(wakes(h)[1]?.content).toContain('day two')
   })
@@ -209,7 +205,7 @@ describe('schedule_rerun', () => {
     h = await startSched({ now: BEFORE_0730, jobs: [draft()] })
     await firstFailure(h)
     await waitFor(() => wakes(h).length === 1, 10_000, 'the wake')
-    await settle(h)
+    await settleSchedules(h, 300)
     expect(h.notesOf('schedule_run')).toHaveLength(1) // no automatic rerun
     const r = await rerun(h)
     expect(r.isError).toBe(false)
@@ -242,7 +238,7 @@ describe("schedule_rerun is the day's one repair, not a loop", () => {
     const r = await rerun(h)
     expect(r.isError).toBe(true)
     expect(r.text).toMatch(/not waiting for a repair|no repair/i)
-    await settle(h)
+    await settleSchedules(h, 300)
     expect(h.notesOf('schedule_run')).toHaveLength(0)
   })
 
@@ -256,7 +252,7 @@ describe("schedule_rerun is the day's one repair, not a loop", () => {
     const again = await rerun(h)
     expect(again.isError).toBe(true)
     expect(again.text).toMatch(/already/i)
-    await settle(h)
+    await settleSchedules(h, 300)
     expect(h.notesOf('schedule_run')).toHaveLength(2)
   })
 
@@ -290,11 +286,11 @@ describe("across midnight, in the owner's zone", () => {
     const second = await secondRun(h)
     expect(await h.agent.start(second)).toBe('GO')
     await h.agent.done(second, false, 'Still broken.', 'Traceback: after midnight')
-    await settle(h)
+    await settleSchedules(h, 300)
     await waitFor(() => alertCount(h) >= 1, 10_000, 'the alert')
     // timing-ok: the product deadline is two hours (and a day) of the fake clock
     await h.advance(2 * HOUR + 60_000)
-    await settle(h)
+    await settleSchedules(h, 300)
     expect(wakes(h)).toHaveLength(1) // no second wake under the new day's key
     expect(alertCount(h)).toBe(1) // and the deadline says nothing more
   })
@@ -327,7 +323,7 @@ describe('the rest of the review', () => {
     svc.ensure = async () => ({ state: 'unavailable', adapter: svc.adapter })
     // timing-ok: the product deadline is two hours (and a day) of the fake clock
     await h.advance(2 * HOUR + 60_000)
-    await settle(h)
+    await settleSchedules(h, 300)
     await waitFor(() => alertCount(h) === 1, 10_000, 'the alert with the scheduler down')
   })
 
@@ -340,7 +336,7 @@ describe('the rest of the review', () => {
     await h.filesChanged()
     // timing-ok: the product deadline is two hours (and a day) of the fake clock
     await h.advance(2 * HOUR + 60_000)
-    await settle(h)
+    await settleSchedules(h, 300)
     expect(alertCount(h)).toBe(0)
     expect(systemTexts(h).some((t) => t.includes('still not fixed'))).toBe(false)
   })
@@ -375,7 +371,7 @@ describe('a rerun start that throws (audit #7)', () => {
     const entry = Object.values(side?.repairs ?? {})[0]
     expect(entry?.state).toBe('waiting')
     expect(entry?.rerun_at).toBeUndefined()
-    await settle(h)
+    await settleSchedules(h, 300)
     expect(h.notesOf('schedule_run')).toHaveLength(1) // nothing was offered by the call that threw
     const second = await rerun(h)
     expect(second.isError).toBe(false)
@@ -411,7 +407,7 @@ describe('a rerun start that throws (audit #7)', () => {
     const again = await rerun(h)
     expect(again.isError).toBe(true)
     expect(again.text).toContain('tried, error: relay went away mid-send')
-    await settle(h)
+    await settleSchedules(h, 300)
     expect(h.notesOf('schedule_run')).toHaveLength(1) // never offered twice
   })
 })
@@ -437,7 +433,7 @@ describe('a good rerun closes the repair (audit #8, each half)', () => {
     await goodRerunOnly(h)
     expect(repairStates(h)).toEqual(['waiting']) // nothing has looked yet
     await h.advance(5 * 60_000) // a few runner ticks; the deadline is two hours away
-    await settle(h)
+    await settleSchedules(h, 300)
     expect(repairStates(h)).toEqual(['repaired'])
   })
 
@@ -464,7 +460,7 @@ describe('a good rerun closes the repair (audit #8, each half)', () => {
       const id = h.notesOf('schedule_run').at(-1)?.meta.run_id as string
       expect(await h.agent.start(id)).toBe('GO')
       await h.agent.done(id, false, 'Broke again.', 'Traceback: no tick')
-      await settle(h)
+      await settleSchedules(h, 300)
       await waitFor(() => wakes(h).length === 2, 10_000, "the next day's repair wake")
       expect(alertCount(h)).toBe(0)
     } finally {
@@ -481,7 +477,7 @@ describe('a failure after the repair worked (audit #8)', () => {
     const second = await secondRun(x)
     expect(await x.agent.start(second)).toBe('GO')
     await x.agent.done(second, true, 'Fixed.')
-    await settle(x)
+    await settleSchedules(x, 300)
   }
   const failRunNow = async (x: SchedHarness, report: string) => {
     const before = x.notesOf('schedule_run').length
@@ -490,7 +486,7 @@ describe('a failure after the repair worked (audit #8)', () => {
     const id = x.notesOf('schedule_run').at(-1)?.meta.run_id as string
     expect(await x.agent.start(id)).toBe('GO')
     await x.agent.done(id, false, 'Broke again.', report)
-    await settle(x)
+    await settleSchedules(x, 300)
   }
 
   test('the next day, inside the two hours, it still gets its repair wake', async () => {

@@ -5,7 +5,7 @@ Where to change a theme token, a setting, a card kind and an agent tool. Paths a
 the wrapper for untrusted content; `docs/SECURITY.md` explains why. "Protected" means change only with an owner's review.
 Nothing enforces the list yet, so it is on you to check it. The file is one path per line with no comment syntax, so one
 exception lives here: `apps/bridge/src/handshake.ts` is listed, but adding a feature flag to its `bridgeFeatures()` list is
-an ordinary edit. Anything else in that file needs the owner. Start with [`AGENTS.md`](../AGENTS.md) for the rules every change follows.
+an ordinary edit. Anything else in that file needs the owner. Start with [`AGENT-GUIDE.md`](AGENT-GUIDE.md) for the rules every change follows.
 
 ## A theme token (colour, font, radius, spacing)
 
@@ -15,8 +15,7 @@ an ordinary edit. Anything else in that file needs the owner. Start with [`AGENT
 - tokens.css is not the only place that holds the brand colour. The brand black `#141110` is also in `apps/web/index.html`
   (the `theme-color` meta tag), in the fallback in `apps/web/src/lib/theme.ts` (`applyTheme`), and in
   `apps/mobile/capacitor.config.ts` (`backgroundColor`), `apps/web/public/manifest.webmanifest`, `apps/mobile/www/offline.html`
-  and `apps/web/src/ui/threadIcons.ts`; `apps/mobile/test/package-e.test.ts` pins it too. `apps/web/test/tokens.test.ts` locks the four brand primitives, so
-  a palette change fails it until you update the test on purpose.
+  and `apps/web/src/ui/threadIcons.ts`. The test in `apps/mobile/test/package-e.test.ts` pins it too.
 - A new brand is a new `[data-brand="..."]` block plus its own assets folder (the header comment of `tokens.css` says so),
   chosen at build time with `VITE_BRAND`. Do the three places above for it too.
 - Theme and text-size choice (light, dark, system) live in `apps/web/src/lib/theme.ts`; the picker is in
@@ -51,7 +50,7 @@ an ordinary edit. Anything else in that file needs the owner. Start with [`AGENT
   kind is optional. A new kind that moves money must set `highRiskUnderTrust` or trust mode mints it low risk.
   `permission/ask-rules.ts` is about which tool calls reach the phone, not card risk.
 - Tests that pin the kinds on purpose and must be updated with the change: `packages/protocol/test/card-kinds-pinned.test.ts`,
-  `apps/web/test/cards/kind-labels-pinned.test.ts`, `apps/web/test/cards/kind-table.test.ts`, `packages/protocol/test/card-kind-table.test.ts` and the "agent card kinds" case
+  `apps/web/test/cards/kind-table.test.ts`, `packages/protocol/test/card-kind-table.test.ts` and the "agent card kinds" case
   in `packages/protocol/test/cc-permission.test.ts`.
 - Rollout: update the relay and the app before the agent uses a new kind. An old relay refuses the card (the agent is told to update it), and an
   app from before the "needs an update" note drops it with no error, so the owner never sees it.

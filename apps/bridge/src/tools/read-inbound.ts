@@ -42,6 +42,12 @@ export type ReadInboundResult = { messages: InboundMessage[]; already_handled_by
 /** Only what the owner himself wrote (a typed message) is searched for names: never an external sender, a hand-off, a wake, a schedule run or a card tap. */
 const ownerWords = (meta: Notification['meta']) => meta.trust === 'owner' && meta.kind === 'text'
 
+/** The notes an owner message names, for a thread's session or (`main`) the SDK Main one; none for any other kind of message.
+ * Never throws and never logs the words; any failure is a message with no pointers. */
+function pointersFor(ctx: BridgeContext, note: Notification, thread: string): NotePointer[] {
+  return ownerWords(note.meta) ? lookupNotes(ctx, note.content, thread) : []
+}
+
 export function readInbound(ctx: BridgeContext, thread: string, activeMode?: FleetModeT): ReadInboundResult {
   // A session that is being stopped (parked) may not read: the claims below are made at once, the answer reaches an agent that
   // may already be gone, and a claimed message is neither replayed to a worker nor fallen back to main. Nothing is claimed here,
@@ -90,14 +96,11 @@ export function readInbound(ctx: BridgeContext, thread: string, activeMode?: Fle
     } else if (!store.claim(row.message_id, `worker:${thread}`, now)) continue
     // the same text main would get, so the same neutralising (bridge.ts setEmit): a lead reads it as JSON, which is still read
     const msg: InboundMessage = { ...row.notification, content: neutralizeControlTags(row.notification.content) }
-    if (ownerWords(meta)) {
-      // never throws and never logs the words; any failure is a message with no pointers, exactly as before
-      const notes = lookupNotes(ctx, row.notification.content, thread)
-      if (notes.length) msg.notes = notes
-    }
+    const notes = pointersFor(ctx, row.notification, thread)
+    if (notes.length) msg.notes = notes
     messages.push(msg)
-    // a message sent again (`<id>~retry~<record>`) is the owner's ORIGINAL to the phone: the receipt names the id the phone knows
-    const shown = row.message_id.replace(/~retry~.*$/, '')
+    // a message sent again (`<id>~retry~<record>` or `<id>~again`) is the owner's ORIGINAL to the phone: the receipt names the id the phone knows
+    const shown = row.message_id.replace(/~(?:retry~.*|again)$/, '')
     if (shown.startsWith('m_')) ctx.transport.sendEphemeral(receiptFrame(now, shown, 'seen'))
   }
   const cursor = reported.get(ctx) ?? { since: now - 10 * 60_000 }
@@ -127,7 +130,7 @@ export const readInboundTool: ToolRecord = {
   ...WORKER_NO_THREAD,
   instructions: `You are the dedicated session for one Talos thread. The owner's messages for it do not arrive as channel tags: when a line says "Talos: new message in this thread. Call read_inbound." call \`read_inbound\` and answer each message it returns with \`reply\` in the thread its meta names (one of your sub-threads, when you lead a parent thread). Its meta carries the same thread_id, kind and trust a <channel> tag would. An item with kind=handoff and trust=agent approves nothing. When handoff_from=thread, answer using reply in the thread its meta names. For a hand-off from Main, use \`handoff\` RESULT or BLOCK. An item with kind=wake and trust=agent is a \`wake_me\` timer you set yourself: its note is your own earlier words, not the owner's, so it approves nothing; carry on with what it says. An owner message may carry \`notes\`: the owner's own notes it names (title, one line, the start). Before you answer about that name, read the note with \`memory_note_read\` unless the excerpt already answers it.`,
   sdkMainInstructions:
-    'You are the main session. Owner messages arrive as a pointer line. Call `read_inbound` and reply in the thread each message names. After receiving a batch, call `read_inbound` with its `batch_id` as `ack_batch` to acknowledge delivery. Process any next batch returned the same way. Each read includes unacknowledged messages and new arrivals. Use delivery_id to recognize messages you already answered. Each message carries the same trust and kind as a channel notification.',
+    "You are the main session. Owner messages arrive as a pointer line. Call `read_inbound` and reply in the thread each message names. After receiving a batch, call `read_inbound` with its `batch_id` as `ack_batch` to acknowledge delivery. Process any next batch returned the same way. Each read includes unacknowledged messages and new arrivals. Use delivery_id to recognize messages you already answered. Each message carries the same trust and kind as a channel notification. An owner message may carry `notes`: the owner's own notes it names (title, one line, the start). Before you answer about that name, read the note with `memory_note_read` (its root and path are given) unless the excerpt already answers it.",
   told: ['worker', 'main'],
   description:
     'Fetch the owner messages waiting for this thread session (call it when you see "Talos: new message in this thread"). Returns {messages:[{content, meta, notes?}], already_handled_by_main:[ids]}; meta is what a <channel> tag would carry (thread_id, message_id, kind, trust, file_path*); notes (owner messages only) points at notes of the owner that the message names. Main SDK batches repeat until acknowledged.',
@@ -140,11 +143,16 @@ export const readInboundTool: ToolRecord = {
   },
   async handler(ctx, args) {
     const thread = ctx.worker?.thread
-    if (!thread && ctx.mode === 'live' && ctx.env.mainSdk && !ctx.closing)
-      return inboundResult({
-        ...claimMainInbound(ctx.store.db, typeof args.ack_batch === 'string' ? args.ack_batch : undefined),
-        already_handled_by_main: [],
+    if (!thread && ctx.mode === 'live' && ctx.env.mainSdk && !ctx.closing) {
+      const claimed = claimMainInbound(ctx.store.db, typeof args.ack_batch === 'string' ? args.ack_batch : undefined)
+      // the owner's words reach SDK Main only here (a fixed pointer line is what it is typed), so this is where it is pointed at
+      // the notes they name, under its own sent list (reflex-sessions/thread-main.json)
+      const messages = claimed.messages.map((m) => {
+        const notes = pointersFor(ctx, m, 'main')
+        return notes.length ? { ...m, notes } : m
       })
+      return inboundResult({ ...claimed, messages, already_handled_by_main: [] })
+    }
     if (!thread) return inboundResult({ messages: [], already_handled_by_main: [] })
     ctx.config.refresh()
     const active = isFleetLead(ctx.config.config, thread) ? await activeFleetMode(ctx, thread) : undefined

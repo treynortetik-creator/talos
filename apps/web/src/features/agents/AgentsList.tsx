@@ -8,7 +8,6 @@ import { placeWords, useHost } from '../../lib/hostWords.ts'
 import { cn } from '../../ui/cn.ts'
 import { IconBack, IconChevron } from '../../ui/icons.tsx'
 import { Badge, Button } from '../../ui/index.ts'
-import { phaseOf } from '../session/logic.ts'
 import { showsAgentStop, useSessionController, visibleAgents } from '../session/store.ts'
 import { NOT_CONNECTED_LINE, useWriteBlock } from '../settings/offline.ts'
 import { connectionRefusalOf } from '../threads/manage/useThreadPatch.ts'
@@ -43,10 +42,8 @@ export type AgentsView = {
 export function useAgentsView(): AgentsView {
   const ctl = useSessionController()
   const snap = useStore(ctl.store, visibleAgents)
-  const state = useStore(ctl.store, (s) => s.state)
-  const modOnline = useStore(ctl.store, (s) => s.modOnline)
+  const phase = useStore(ctl.store, (s) => s.phase)
   const block = useWriteBlock()
-  const phase = phaseOf(state, modOnline)
   return { snap, offline: block ?? (phase === 'offline' ? 'mod' : null) }
 }
 

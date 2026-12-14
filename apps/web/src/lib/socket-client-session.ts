@@ -4,6 +4,7 @@ import { isArchivedVoice } from './archivedVoice.ts'
 import { type ClientState, NoAnswerError, TalosClientError } from './client.ts'
 import { deleteDeviceKey, loadDeviceKey } from './deviceKey.ts'
 import { releaseAllAcks } from './reloadHold.ts'
+import { detachCandidate } from './socket-candidate.ts'
 import { ACTIVITY_EVENTS, SNAPSHOT } from './socket-constants.ts'
 import type { SocketCtx } from './socket-ctx.ts'
 import { pickSnapshot } from './socket-state.ts'
@@ -108,7 +109,10 @@ export function createClientSession(
           try {
             gone.close()
           } catch {}
+        // A resume-race candidate still dialling carries on as the dial (socketGone would discard it).
+        const next = detachCandidate(c)
         c.socketGone(gone)
+        if (next) return c.adoptCand(next)
       }
       c.connect()
     },

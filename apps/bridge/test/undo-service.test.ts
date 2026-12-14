@@ -78,7 +78,7 @@ function service(o: { snapshot?: UndoService['deps']['snapshot']; keep?: { git: 
     env,
     ...(o.snapshot ? { snapshot: o.snapshot } : {}),
     ...(o.keep ? { keep: o.keep } : {}),
-    recorded: (ids) => recorded.push([...ids]),
+    changed: (ids) => recorded.push([...ids]),
   })
   return { svc, points, clock, undoDir, recorded }
 }
@@ -285,6 +285,42 @@ describe('UndoService.before', () => {
     expect(points.get('m_2')).toMatchObject({ state: 'ready', root: realpathSync(main) })
   })
 
+  test('elsewhere: a subfolder in the same Git working tree keeps the original point', async () => {
+    const { svc, points } = service()
+    const outer = repo()
+    const inner = join(outer, 'sub')
+    mkdirSync(inner)
+    const messages = [{ id: 'm_1', thread: 'general' }]
+    await svc.before({ messages, folder: outer })
+    const first = points.get('m_1')?.commit_id
+    writeFileSync(join(inner, 'notes.txt'), 'during')
+    await svc.before({ messages, folder: inner, replace: 'elsewhere' })
+    expect(points.get('m_1')).toMatchObject({ state: 'ready', kind: 'git', commit_id: first })
+  })
+
+  test('elsewhere: a nested repository gets its own Git point', async () => {
+    const { svc, points } = service()
+    const outer = repo()
+    const inner = join(outer, 'nested')
+    mkdirSync(inner)
+    const messages = [{ id: 'm_1', thread: 'general' }]
+    await svc.before({ messages, folder: outer })
+    git(inner, 'init', '-q', '-b', 'main')
+    await svc.before({ messages, folder: inner, replace: 'elsewhere' })
+    expect(points.get('m_1')).toMatchObject({ state: 'ready', kind: 'git', root: realpathSync(inner) })
+  })
+
+  test('elsewhere: a folder that became a repository replaces its copy with a Git point', async () => {
+    const { svc, points } = service()
+    const folder = plain()
+    const messages = [{ id: 'm_1', thread: 'general' }]
+    await svc.before({ messages, folder })
+    expect(points.get('m_1')?.kind).toBe('copy')
+    git(folder, 'init', '-q', '-b', 'main')
+    await svc.before({ messages, folder, replace: 'elsewhere' })
+    expect(points.get('m_1')).toMatchObject({ state: 'ready', kind: 'git', root: realpathSync(folder) })
+  })
+
   test('elsewhere: an earlier point recorded under a linked path counts as the same folder', async () => {
     let calls = 0
     const { svc, points } = service({
@@ -373,4 +409,26 @@ describe('UndoService tells the app of each point it records (marks.ts)', () => 
     await settle(() => recorded.length === 2)
     expect(recorded[1]).toEqual(['m_2'])
   })
+})
+
+test('a reroute into an ignored subfolder restores the folder that ran the turn', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { applyRestore } = await import('../src/undo/restore.ts')
+  const { svc, points, undoDir } = service()
+  const outer = repo()
+  writeFileSync(join(outer, '.gitignore'), 'scratch/\n')
+  const inner = join(outer, 'scratch')
+  mkdirSync(inner)
+  const note = join(inner, 'notes.txt')
+  writeFileSync(note, 'before')
+  const messages = [{ id: 'm_1', thread: 'general' }]
+  await svc.before({ messages, folder: outer })
+  await svc.before({ messages, folder: inner, replace: 'elsewhere' })
+  await svc.exclusive(['general'], async () => {})
+  writeFileSync(note, 'during')
+  const row = points.get('m_1')
+  if (!row) throw new Error('missing point')
+  const done = await applyRestore(row, { undoDir, deletes: [] })
+  expect(done.ok).toBe(true)
+  expect(readFileSync(note, 'utf8')).toBe('before')
 })

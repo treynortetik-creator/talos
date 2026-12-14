@@ -571,7 +571,10 @@ final class SupervisorController: ObservableObject {
   }
   /// What finishing the setup does to start the session. False = it did not start (the reason is in `notice`). Tests replace it
   /// with a spy, so no test ever starts a real claude.
-  var beginSession: @MainActor (SupervisorController) -> Bool = { $0.start() }
+  /// The sentence of the last start the background helper did not take (#1432), nil while none failed: the setup's wait reads it so a
+  /// refused start ends the wait at once, in the same words as `notice`. Cleared at every press that asks again.
+  var sdkStartRefusal: String?
+  var beginSession: @MainActor (SupervisorController) -> Bool = { $0.startFromPress() }
   /// The Blocked screen's one-shot answer (BlockedText.startAnywayButton). The supervisor refuses it unless it is blocked now
   /// and no holder is Telegram, so a stale click does nothing.
   /// The Blocked card's "Stop it and continue" and "Cancel" (BlockedText): the supervisor ends what the card named and goes on, or gives up.
@@ -607,6 +610,7 @@ final class SupervisorController: ObservableObject {
         guard let self else { return }
         self.supervisor.startTicking()  // the stop's grace and SIGKILL are driven by the tick
         self.supervisor.stop()
+        self.stopSdkMainThroughHelper()  // #1467: on the SDK the supervisor above has no pane to stop; the helper runs Main
         // "stop the agent" means every session: nothing runs on with no supervisor. Asked, not waited for: the stop runs on
         // the workers' queue behind a tick that can take many seconds, and the quit's time limit is a timer on this thread.
         self.workers?.beginStopAll()
@@ -614,6 +618,7 @@ final class SupervisorController: ObservableObject {
       isStopped: { [weak self] in
         guard let self else { return true }
         guard self.workers?.isAllStopped ?? true else { return false }  // the thread sessions are still being stopped
+        guard !self.sdkStopStillHolds else { return false }  // SDK Main is still up: the helper has not finished its stop
         let phase = self.supervisor.status.phase
         if case .stopped = phase { return true }
         return phase == .idle
@@ -645,7 +650,11 @@ final class SupervisorController: ObservableObject {
   func restart() {
     guard prepareToStart() else { return }
     // On the SDK no pane runs: the background helper is kickstarted, which starts SDK Main again from the code on disk (#1419)
-    if mainOnSdkNow { return restartSdk() }
+    if mainOnSdkNow {
+      // Main is stopped (the owner's Stop, a failed start): a kickstart would leave it stopped, so Restart sends the helper its start (#1432)
+      if sdkHelperStoppedNow, !sdkMainRunningNow { return startSdkMainThroughHelper() }
+      return restartSdk()
+    }
     supervisor.startTicking(); supervisor.restartCold()
   }
 

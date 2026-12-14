@@ -54,6 +54,11 @@ export const settingsFileFor = (home: string, thread: string): string => join(ho
 /** How soon a start that waits for the app's profile asks again (the app builds it within about 10 s). */
 export const GATE_RETRY_MS = 2_000
 export const SEAL_HELD = 'the host seal is not intact'
+/**
+ * The hold's text when the seal flag is only stale or missing and the app left no reason: the app is closed, nothing is broken. It must
+ * not start with SEAL_HELD: the Mac app reads that prefix (with a why/_seal) as a broken seal (SdkMainHold, SdkMainStop.swift).
+ */
+export const APP_AWAY = 'waiting for the Talos app to open'
 export const WAITING = 'waiting for the Mac app to prepare this folder’s sandbox'
 
 /**
@@ -233,10 +238,10 @@ export function applyProfile(
 export function macGate(d: MacGateDeps) {
   const sealWhy = () => {
     const why = whyOf(d, '_seal')
-    return why ? `${SEAL_HELD} (the app says: ${why})` : SEAL_HELD
+    return why ? `${SEAL_HELD} (the app says: ${why})` : APP_AWAY
   }
   return {
-    /** The seal hold's text: the app's own reason (why/_seal) when it left one. */
+    /** The seal hold's text: the app's own reason (why/_seal) when it left one, else that the app is away (stale or missing flag). */
     sealWhy,
     /** Holds a start while this folder's profile is being made (asked only while the seal is intact). */
     startGate: (t: WorkerThread): { why: string; retryMs?: number } | null => {

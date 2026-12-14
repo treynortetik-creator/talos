@@ -50,6 +50,8 @@ const traceOf = (file: string) =>
  */
 const waitSent = (file: string) =>
   eventually(() => expect(existsSync(file) && readFileSync(file, 'utf8').includes(' sent\n')).toBe(true), t(15_000))
+const waitForWatch = (file: string, state: string) =>
+  eventually(() => expect(readFileSync(file, 'utf8')).toContain(` W: ${state}`), t(15_000))
 /** A hub in this process (which bridge.pid names). It records every line and every close; `onPerm` may answer. */
 async function standInHub(onPerm?: (line: Line, sock: Socket) => void) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'ppo-')))
@@ -154,7 +156,7 @@ describe('the hook says the prompt is over, only when Claude Code itself is gone
     writeFileSync(transcript, `${JSON.stringify(use)}\n`)
     const h = startHook(hub.home, { transcript_path: transcript }, { TALOS_PERMISSION_HOOK_TRACE: file })
     await waitForPerm(hub)
-    await sleep(t(1500)) // the watcher has seen the open call
+    await waitForWatch(file, 'armed')
     const result = {
       type: 'user',
       message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'ok' }] },
@@ -169,14 +171,15 @@ describe('the hook says the prompt is over, only when Claude Code itself is gone
   test('a denied or interrupted call is a tool_result too: the same, nothing said', async () => {
     const hub = await standInHub()
     const transcript = join(hub.home, 'session.jsonl')
+    const file = join(hub.home, 'trace.txt')
     const use = {
       type: 'assistant',
       message: { content: [{ type: 'tool_use', id: 'toolu_2', name: 'Bash', input: CALL.tool_input }] },
     }
     writeFileSync(transcript, `${JSON.stringify(use)}\n`)
-    const h = startHook(hub.home, { transcript_path: transcript })
+    const h = startHook(hub.home, { transcript_path: transcript }, { TALOS_PERMISSION_HOOK_TRACE: file })
     await waitForPerm(hub)
-    await sleep(t(1500))
+    await waitForWatch(file, 'armed')
     const result = {
       type: 'user',
       message: {
@@ -198,11 +201,12 @@ describe('the hook says the prompt is over, only when Claude Code itself is gone
   test('two identical calls open in the transcript: the watcher stays off, so nothing is said by it', async () => {
     const hub = await standInHub()
     const transcript = join(hub.home, 'session.jsonl')
+    const file = join(hub.home, 'trace.txt')
     const blocks = ['toolu_a', 'toolu_b'].map((id) => ({ type: 'tool_use', id, name: 'Bash', input: CALL.tool_input }))
     writeFileSync(transcript, `${JSON.stringify({ type: 'assistant', message: { content: blocks } })}\n`)
-    const h = startHook(hub.home, { transcript_path: transcript })
+    const h = startHook(hub.home, { transcript_path: transcript }, { TALOS_PERMISSION_HOOK_TRACE: file })
     await waitForPerm(hub)
-    await sleep(t(1500))
+    await waitForWatch(file, 'off ambiguous')
     appendFileSync(
       transcript,
       `${JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_a', content: 'ok' }] } })}\n`,

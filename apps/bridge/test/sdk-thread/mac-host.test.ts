@@ -20,6 +20,7 @@ import { join } from 'node:path'
 import { query as realQuery } from '@anthropic-ai/claude-agent-sdk'
 import { FAKE_THREAD, fakeClock, fakeSdkQuery } from '@talos-app/testkit'
 import {
+  APP_AWAY,
   CACHE_ENV,
   checkProfileEnv,
   folderHash,
@@ -532,6 +533,14 @@ describe('the runner hosted on the Mac', () => {
     await heldBy(x)
     expect(x.held()).toBe(`${SEAL_HELD} (the app says: the hook is not trusted)`)
   })
+  it('a stale or missing flag with no reason says the app is away, never that the seal is broken (#1468)', async () => {
+    for (const seal of [null, `ok ${SEC - SEAL_MAX_AGE_S - 1}\n`]) {
+      const x = rig({ seal })
+      await heldBy(x)
+      expect(x.held()).toBe('waiting for the Talos app to open')
+      expect(x.held()).not.toContain('the host seal is not intact')
+    }
+  })
   it('holds while the login env is not read yet', async () => heldBy(rig({ login: null })))
 
   it('a missing profile: asks the app once (request file only), holds retryably after 2 s, and starts when the app has written it', async () => {
@@ -789,7 +798,7 @@ describe('the seal is checked first, the gate only after it', () => {
   it('with the seal out the folder is not even asked about: no request file, the hold is the seal’s own', async () => {
     const x = rig({ seal: null, profile: null })
     await x.run()
-    expect(x.held()).toBe(SEAL_HELD)
+    expect(x.held()).toBe(APP_AWAY)
     expect(existsSync(join(x.home, 'sdk-host-requests'))).toBe(false)
   })
 })
@@ -822,7 +831,7 @@ it('refuses the plan before calling the planner when the seal has broken', () =>
     throw new Error('unexpected planner call')
   })
   expect(plan({ thread: { ...FAKE_THREAD, id: 'trip', cwd: x.cwd }, sdk: true } as never)).toMatchObject({
-    refused: { code: 'start_failed', detail: SEAL_HELD },
+    refused: { code: 'start_failed', detail: APP_AWAY },
   })
 })
 

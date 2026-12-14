@@ -101,12 +101,14 @@ ci_schedule_yield() { # ci_schedule_yield [dispatched-at epoch]
 # CI_WORKERS=5 (TALOS_CI_DAY_WORKERS). com.talos.cpu-window writes that into each runner's .env, which a runner reads only when it
 # starts, so a night run that gets going after 08:00 inside a runner that was busy at 08:00 would still have the default. This caps it:
 # a scheduled run that goes ahead inside the window never runs with more than the cap. Exported, so ci-local.sh gets it.
+ci_in_day_window() { # 0 inside the owner's weekday window (also read by ci-local.sh's step_vitest, for CI_VITEST_WORKERS)
+  case "$(date +%u)" in [1-5]) ;; *) return 1 ;; esac
+  ci_in_window "${TALOS_CI_DAY_WINDOW-08:00-14:00}" "$(date +%H:%M)"
+}
 ci_day_workers() {
-  local cap="${TALOS_CI_DAY_WORKERS:-5}" dow
+  local cap="${TALOS_CI_DAY_WORKERS:-5}"
   case "$cap" in '' | *[!0-9]*) return 0 ;; esac
-  dow="$(date +%u)"
-  case "$dow" in [1-5]) ;; *) return 0 ;; esac
-  ci_in_window "${TALOS_CI_DAY_WINDOW-08:00-14:00}" "$(date +%H:%M)" || return 0
+  ci_in_day_window || return 0
   case "${CI_WORKERS:-}" in '' | *[!0-9]*) ;; *) [ "$CI_WORKERS" -gt "$cap" ] || return 0 ;; esac
   export CI_WORKERS="$cap"
   echo "ci-runner: it is inside the owner's weekday window (${TALOS_CI_DAY_WINDOW-08:00-14:00}), so this scheduled run uses CI_WORKERS=$cap"

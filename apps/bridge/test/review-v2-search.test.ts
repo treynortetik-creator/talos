@@ -178,12 +178,16 @@ describe('isolation under a full reindex', () => {
     const live = open(path) // the live bridge's connection (busy_timeout 5000, as in production)
     const words = 'release plan launch weekly notes meeting draft budget review agent search index bridge relay voice'
     const body = Array.from({ length: 14 }, () => words).join(' ')
+    const rows = 100_000 // retain enough work to exceed the real busy_timeout in an unbounded transaction
+    const first = Date.now() - rows * 60_000
+    const row = msg()
     live.db.transaction(() => {
-      for (let i = 0; i < 100_000; i++)
-        rawInsert(
-          live,
-          msg({ text: `${body} n${i}`, created_at: new Date(Date.now() - (100_000 - i) * 60_000).toISOString() }),
-        )
+      for (let i = 0; i < rows; i++) {
+        row.id = newId('m')
+        row.created_at = new Date(first + i * 60_000).toISOString()
+        row.text = `${body} n${i}`
+        rawInsert(live, row)
+      }
     })()
     const cliArgv = ['bun', join(import.meta.dir, '../src/cli.ts'), 'search', 'reindex']
     const cli = Bun.spawn(cliArgv, {
@@ -347,21 +351,21 @@ describe('index drift and rebuilds', () => {
       for (let i = 0; i < 1600; i++) live.addMessage(msg({ text: `bulk row ${i} marmot` }))
     })()
     const headless = open(path) // a second process: its own connection and its own indexer
-    live.kvSet('search_dirty', '1')
+    live.kvSet('search_dirty_v2', '1')
     svc.tick() // drop + first 500
     for (let i = 0; i < 30; i++) headless.addMessage(msg({ text: `headless write ${i} marmot` }))
     svc.tick()
-    headless.db.exec('DROP TABLE msg_fts') // and someone drops the table mid-rebuild
+    headless.db.exec('DROP TABLE msg_fts_v2') // and someone drops the table mid-rebuild
     headless.addMessage(msg({ text: 'written while the table is gone marmot' }))
     for (let i = 0; i < 20 && svc.tick(); i++);
     while (svc.tick());
     const n = (live.db.query('SELECT COUNT(*) AS n FROM messages').get() as { n: number }).n
-    const f = live.db.query('SELECT COUNT(*) AS n, COUNT(DISTINCT rowid) AS d FROM msg_fts').get() as {
+    const f = live.db.query('SELECT COUNT(*) AS n, COUNT(DISTINCT rowid) AS d FROM msg_fts_v2').get() as {
       n: number
       d: number
     }
     expect(f).toEqual({ n, d: n })
-    expect(live.kvGet('search_dirty')).toBeUndefined()
+    expect(live.kvGet('search_dirty_v2')).toBeUndefined()
     const r = await svc.query(q('marmot', { sort: 'newest', limit: 50 }))
     expect(r.total_estimate).toBe(1000) // capped; the point is that it answers
     expect(r.index).toBe('ready')
@@ -374,7 +378,9 @@ describe('index drift and rebuilds', () => {
       s.addMessage(msg({ text: `row ${i}`, created_at: new Date(Date.now() - i * 4 * 86_400_000).toISOString() }))
     expect(s.pruneOld(Date.now(), { historyDays: 0 }).messages).toBe(0)
     s.pruneOld(Date.now(), { historyDays: 90 })
-    const orphans = s.db.query('SELECT COUNT(*) AS n FROM msg_fts WHERE rowid NOT IN (SELECT ord FROM messages)').get()
+    const orphans = s.db
+      .query('SELECT COUNT(*) AS n FROM msg_fts_v2 WHERE rowid NOT IN (SELECT ord FROM messages)')
+      .get()
     expect(orphans).toEqual({ n: 0 })
   })
 })

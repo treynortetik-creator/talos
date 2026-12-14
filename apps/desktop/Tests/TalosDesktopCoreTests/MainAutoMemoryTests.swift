@@ -191,6 +191,31 @@ struct WorkerSpecMemoryTests {
     #expect(try WorkerSpec.build(i).env["TALOS_MEMORY_REFLEX_OFF"] == "1")
   }
 
+  @Test func memoryOnWithMainsSettingUnknownWritesTheSwitchOff() throws {
+    var i = inputs()
+    i.memory = true
+    i.autoMemory = nil
+    let j = try settings(i)
+    #expect(j["autoMemoryEnabled"] as? Bool == false, "no private second memory in the thread's own folder")
+    #expect(j["autoMemoryDirectory"] == nil)
+  }
+
+  @Test func memoryOnWithMainsSettingKnownKeepsTheMergedKeys() throws {
+    var i = inputs()
+    i.memory = true
+    i.autoMemory = MainAutoMemory(enabled: true, directory: "/home/alex/shared")
+    let j = try settings(i)
+    #expect(j["autoMemoryEnabled"] as? Bool == true)
+    #expect(j["autoMemoryDirectory"] as? String == "/home/alex/shared")
+  }
+
+  @Test func memoryOffWritesTheSwitchOffWhateverMainHas() throws {
+    var i = inputs()
+    i.memory = false
+    i.autoMemory = nil
+    #expect(try settings(i)["autoMemoryEnabled"] as? Bool == false)
+  }
+
   @Test func aMainWithMemoryOffGivesJustTheSwitch() throws {
     var i = inputs()
     i.autoMemory = MainAutoMemory(enabled: false, directory: nil)
@@ -199,9 +224,10 @@ struct WorkerSpecMemoryTests {
     #expect(j["autoMemoryDirectory"] == nil)
   }
 
-  @Test func aFolderThatCouldNotBeToldLeavesBothKeysOutButTheUsageSwitchStays() throws {
+  @Test func aFolderThatCouldNotBeToldTurnsMemoryOffAndTheUsageSwitchStays() throws {
     let j = try settings(inputs())
-    #expect(j["autoMemoryEnabled"] == nil && j["autoMemoryDirectory"] == nil)
+    // B6: this used to expect the key left out; unknown now means false
+    #expect(j["autoMemoryEnabled"] as? Bool == false && j["autoMemoryDirectory"] == nil)
     #expect(j["autoContinueAtUsageLimit"] as? Bool == true, "always written: a missing key reads as on")
   }
 

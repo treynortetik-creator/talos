@@ -278,7 +278,7 @@ extension Supervisor {
     let found = resolveTalosApp(env: env, fromAgentFolder: false)
     guard let cmd = found.command else {
       audit("restore_skipped", ["why": found.why])
-      return emit(.recovered(.restoreFailed))
+      return emit(.recovered(.restoreSkipped))
     }
     let agentDir = config.expandedAgentDir(home: options.home)
     let childEnv = env

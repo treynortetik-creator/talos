@@ -6,10 +6,8 @@ import type { Database } from 'bun:sqlite'
 import type { MessageT } from '@talos-app/protocol'
 import type { HistoryStore, HistoryWrite } from '../history-store.ts'
 import { columnsOf } from './columns.ts'
-import { isTextAttachment } from './files.ts'
+import { isTextAttachment, KV_FILES_HWM, queueFile } from './files.ts'
 import { ensureSchema, KV_DIRTY, KV_HWM, KV_WEEK } from './schema.ts'
-
-const KV_FILES_HWM = 'search_files_hwm'
 
 export const RECONCILE_BATCH = 500
 /** The pause between two reindex passes: longer than the bundled SQLite's busy handler sleeps between tries (100 ms at most). */
@@ -34,13 +32,15 @@ export class SearchIndexer {
         this.afterPrune()
         return
       }
-      try {
-        this.checkShape(ev.msg)
-      } catch {
-        this.skipped(ev.ord)
-        return
-      }
-      this.upsert(ev.ord, ev.msg, true)
+      // The row as it is stored now, not the message this write carried: another connection may have changed it between the
+      // commit and this callback, and an older copy would replace the newer one in the index.
+      const row = this.db.query('SELECT ord, json FROM messages WHERE ord = ?').get(ev.ord) as {
+        ord: number
+        json: string
+      } | null
+      if (!row) return // pruned since: the prune callback drops its index row
+      const msg = this.parse(row)
+      if (msg) this.upsert(ev.ord, msg, true)
     } catch (e) {
       this.markDirty(e)
     }
@@ -88,31 +88,47 @@ export class SearchIndexer {
     const c = columnsOf(msg)
     this.db
       .transaction(() => {
-        const old = this.db.query('SELECT files FROM msg_fts WHERE rowid = ?').get(ord) as { files: string } | null
-        const files = old?.files ? this.keptFiles(ord, msg, old.files) : ''
-        this.db.query('DELETE FROM msg_fts WHERE rowid = ?').run(ord)
-        if (c.text || c.transcript || c.names || c.card || files)
+        const old = this.db.query('SELECT files, share_files FROM msg_fts_v2 WHERE rowid = ?').get(ord) as {
+          files: string
+          share_files: string
+        } | null
+        // Read text sits in one of two columns by whether the message is a share now, so an edit moves it.
+        const pooled = [old?.files, old?.share_files].filter(Boolean).join('\n')
+        const kept = this.syncFiles(ord, msg, pooled)
+        const files = msg.share_content ? '' : kept
+        const shareFiles = msg.share_content ? kept : ''
+        this.db.query('DELETE FROM msg_fts_v2 WHERE rowid = ?').run(ord)
+        if (c.text || c.share || c.transcript || c.names || c.share_names || c.card || files || shareFiles)
           this.db
-            .query('INSERT INTO msg_fts (rowid, text, transcript, names, files, card) VALUES (?, ?, ?, ?, ?, ?)')
-            .run(ord, c.text, c.transcript, c.names, files, c.card)
+            .query(
+              'INSERT INTO msg_fts_v2 (rowid, text, share, transcript, names, files, card, share_names, share_files) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            )
+            .run(ord, c.text, c.share, c.transcript, c.names, files, c.card, c.share_names, shareFiles)
       })
       .immediate()
     if (advance) this.advanceTo(ord)
   }
 
-  /**
-   * The `files` column carried across an edit. When the edit dropped a text attachment whose contents are in it, the old
-   * text cannot be told apart per file, so it is cleared and the surviving files are queued to be read again.
-   */
-  private keptFiles(ord: number, msg: MessageT, files: string): string {
-    const cur = new Set((msg.attachments ?? []).filter(isTextAttachment).map((a) => a.media_id))
-    const known = this.db.query('SELECT media_id FROM fts_files WHERE ord = ?').all(ord) as Array<{ media_id: string }>
-    if (known.every((k) => cur.has(k.media_id))) return files
-    for (const k of known) {
-      if (cur.has(k.media_id))
-        this.db.query("UPDATE fts_files SET state = 'pending' WHERE ord = ? AND media_id = ?").run(ord, k.media_id)
-      else this.db.query('DELETE FROM fts_files WHERE ord = ? AND media_id = ?').run(ord, k.media_id)
+  private syncFiles(ord: number, msg: MessageT, files: string): string {
+    // Discovery will pick up newer rows, but it never revisits an edited row behind its cursor.
+    if (!files && ord > Number(this.store.kvGet(KV_FILES_HWM) ?? 0)) return ''
+    const additions = new Set((msg.attachments ?? []).filter(isTextAttachment).map((a) => a.media_id))
+    const known = this.db.query('SELECT media_id, state FROM fts_files_v2 WHERE ord = ?').all(ord) as Array<{
+      media_id: string
+      state: string
+    }>
+    let removedText = false
+    for (const { media_id, state } of known) {
+      if (additions.delete(media_id)) continue
+      this.db.query('DELETE FROM fts_files_v2 WHERE ord = ? AND media_id = ?').run(ord, media_id)
+      if (state === 'done') removedText = true
     }
+    for (const id of additions) {
+      if (typeof id === 'string') queueFile(this.db, ord, id)
+    }
+    if (!removedText) return files
+    // Indexed contents share one column, so rebuild it from the surviving files.
+    this.db.query("UPDATE fts_files_v2 SET state = 'pending' WHERE ord = ? AND state = 'done'").run(ord)
     return ''
   }
 
@@ -172,7 +188,7 @@ export class SearchIndexer {
 
   fileDownloaded(mediaId: string) {
     try {
-      this.db.query("UPDATE fts_files SET state = 'pending' WHERE media_id = ? AND state = 'skipped'").run(mediaId)
+      this.db.query("UPDATE fts_files_v2 SET state = 'pending' WHERE media_id = ? AND state = 'skipped'").run(mediaId)
     } catch (e) {
       this.markDirty(e)
     }
@@ -180,8 +196,8 @@ export class SearchIndexer {
 
   private afterPrune() {
     this.db.transaction(() => {
-      this.db.exec('DELETE FROM msg_fts WHERE rowid NOT IN (SELECT ord FROM messages)')
-      this.db.exec('DELETE FROM fts_files WHERE ord NOT IN (SELECT ord FROM messages)')
+      this.db.exec('DELETE FROM msg_fts_v2 WHERE rowid NOT IN (SELECT ord FROM messages)')
+      this.db.exec('DELETE FROM fts_files_v2 WHERE ord NOT IN (SELECT ord FROM messages)')
     })()
   }
 
@@ -240,9 +256,9 @@ export class SearchIndexer {
   /** Drops the table, recreates it and rewinds the mark; the following passes refill it 500 rows at a time. */
   private startRebuild() {
     this.db.transaction(() => {
-      this.db.exec('DROP TABLE IF EXISTS msg_fts')
+      this.db.exec('DROP TABLE IF EXISTS msg_fts_v2')
       ensureSchema(this.db)
-      this.db.exec('DELETE FROM fts_files')
+      this.db.exec('DELETE FROM fts_files_v2')
     })()
     this.store.kvDelete(KV_FILES_HWM)
     this.store.kvSet(KV_HWM, '0')

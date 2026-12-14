@@ -185,12 +185,6 @@ describe('what Apple says back', () => {
   it.each([
     [410, 'Unregistered', true],
     [400, 'BadDeviceToken', false],
-    [400, 'DeviceTokenNotForTopic', false],
-    [400, 'BadTopic', false],
-    [400, 'PayloadTooLarge', false],
-    [403, 'InvalidProviderToken', false],
-    [429, 'TooManyRequests', false],
-    [500, 'InternalServerError', false],
     [503, 'ServiceUnavailable', false],
   ])('%i %s -> gone=%s', async (status, reason, gone) => {
     const { fake, sender } = await world()

@@ -16,11 +16,11 @@ export function HitRow({ title, snippet, onOpen, marks = [], badge, file }: HitR
   const body = (
     <>
       <span className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-xs text-text-2">
-        <span className="font-semibold">{title}</span>
+        <span className="min-w-0 max-w-full font-semibold [overflow-wrap:anywhere]">{title}</span>
         {(file || badge) && (
-          <span className="shrink-0">
+          <span className="min-w-0 max-w-full [overflow-wrap:anywhere]">
             {file ? <span aria-hidden="true">📎 </span> : null}
-            {file ? <span>{file} · </span> : null}
+            {file ? <span className="[overflow-wrap:anywhere]">{file} · </span> : null}
             {badge}
           </span>
         )}
@@ -35,7 +35,7 @@ export function HitRow({ title, snippet, onOpen, marks = [], badge, file }: HitR
       </span>
     </>
   )
-  const cls = 'flex w-full flex-col gap-1 border-b border-line/60 px-4 py-3 text-left'
+  const cls = 'flex w-full min-w-0 flex-col gap-1 border-b border-line/60 px-4 py-3 text-left'
   return onOpen ? (
     <button type="button" onClick={onOpen} className={`${cls} min-h-11 hover:bg-surface`} data-testid="hit-row">
       {body}

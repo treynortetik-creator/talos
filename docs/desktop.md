@@ -195,7 +195,7 @@ owner switches it on.
 - Turning the switch off stops a check or a waiting update at the next look (30 seconds), putting the checkout back if it had
   moved; a swap already started finishes.
 
-Before publishing, the release's commit needs a full CI run, now that a push may run only a quick check: `gh workflow run "CI runner" -f ref=<sha> -f run_anyway=true` (the workflow is named by its name here, as the public repository leaves its file out), then wait until it is fully green: all five `local-ci/*` statuses of that commit passed (`ci-runner.sh verdict`, or the commit's status list).
+Before publishing, the release's commit needs a full CI run, now that a push may run only a quick check: `gh workflow run "CI runner" -f ref=<sha> -f run_anyway=true -f release=true` (`release=true` also runs the two long installer tests, `scripts/kit-tests.test.ts` and `scripts/root-install-v1-gate.test.ts`, which a plain run leaves out; the workflow is named by its name here, as the public repository leaves its file out), then wait until it is fully green: all five `local-ci/*` statuses of that commit passed (`ci-runner.sh verdict`, or the commit's status list).
 Run it before `release-app.sh`; `release-publish.sh` check 4 and `publish-public.sh` refuse a commit without them.
 
 Publishing (on the owner's Mac, by hand, gh signed in as the owner): `release-app.sh` (its manifest records `source_sha`, the

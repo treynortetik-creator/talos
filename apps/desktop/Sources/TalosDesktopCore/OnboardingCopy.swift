@@ -45,6 +45,8 @@ public enum OnboardingCopy {
   /// Apple's window asks to Install, then shows its licence with an Agree button: both are named.
   public static let appleClickRest = ", then Agree, in Apple's window. It takes about 5 minutes, then Talos carries on by itself."
   public static let appleNoWindow = "I don't see Apple's window"
+  /// Shown instead of the click line when Apple's window is running but could not be brought in front of Talos's own.
+  public static let appleBehind = "Apple's window is behind this one: click Install Command Line Developer Tools in the Dock."
   public static let appleInstalling = "macOS is installing Apple's tools. You can leave this window; Talos carries on by itself when it's done."
   public static let appleInstallingLabel = "Installing"
   public static func appleLeft(minutes: Int) -> String { "about \(minutes) \(minutes == 1 ? "minute" : "minutes") left" }
@@ -125,6 +127,11 @@ public enum OnboardingCopy {
   public static let copiedDetails = "Copied"
   public static let sendThis = "Send this to whoever gave you Talos."
   public static let startStopped = "Talos stopped before it was ready."
+  /// #1393: the button for an install refused because an older kit's helper is in the way, and the notice after one was replaced.
+  public static let replaceHelper = "Replace the old background helper"
+  public static let replacingHelper = "Replacing\u{2026}"
+  public static let helperReplaced = SuperviseAgent.replacedLine
+  public static let dismissNotice = "Dismiss"
   public static let startSlow = "Talos is taking too long to start."
   public static let startHeldSeal =
     "Talos is held: this copy of the app was changed after it was installed, so Talos won\u{2019}t run it. Delete Talos and download it again, then open the new copy."
@@ -145,6 +152,8 @@ public enum OnboardingCopy {
   public static let macBody = "Talos is signing this Mac's chat window in. Check that the four words in the small Talos window are the same as the ones in the chat window, then press The words match."
   public static let macWorking = "Connecting this Mac\u{2026}"
   public static let macFailed = "Talos couldn't connect this Mac this time. Nothing was connected."
+  /// Offered on the failed screen: the way out that goes on with this Mac alone.
+  public static let setUpWithoutServer = "Set up without a server"
   public static let macClosed = "Setup was closed before this Mac was connected."
   public static let macNotSignedIn = "This Mac was confirmed, but its chat window didn't sign in. Try again."
 
@@ -213,14 +222,14 @@ public enum OnboardingCopy {
   public static var all: [String] {
     var s: [String] = [
       windowTitle, welcomeTitle, welcomeBody, getStarted, robotAlt, readyTitle, readyBody, readyDownloading, readyDownloaded, readyHome, readyChecking,
-      readyFooter, continueButton, appleTitle, appleAsking, appleClick, appleClickRest, appleNoWindow, appleInstalling,
+      readyFooter, continueButton, appleTitle, appleAsking, appleClick, appleClickRest, appleNoWindow, appleBehind, appleInstalling,
       appleInstallingLabel, appleWorking, appleWindowTitle, appleWindowText, appleWindowAgree, appleFooter, appleClosed, tryAgain, spaceTitle, spaceBody(have: 19_160_000_000), spaceHow, spaceAnyway, spaceFooter, signInTitle, signInBody,
       details, signInButton, signInNotYet, signInCouldNot, signInCodeSend, signInWaiting, signInNoBrowser, signInFooter, back, phoneTitle, phoneBody, phoneYes, phoneYesBody, phoneNo,
       phoneNoBody, pairTitle, pairScanLabel, pairPoint, pairMatch, pairNoMatch, pairFooter, pairMaking, pairConnecting, pairNoCode, pairNoAgent, pairFailed,
       updatingTitle, updatingBody, offlineTitle, offlineBody, offlineSafe, offlineNote, offlineButton, downloadStopped, helloAsk, menuSetUp, menuUseFolder,
       advancedTitle, stepLabel(1), stepLabel(2), stepLabel(3), offlinePaused(pct: 62), appleLeft(minutes: 1), appleLeft(minutes: 3),
-      startTitle, startBody, startConnecting, startFailedTitle, startAgain, copyDetails, copiedDetails, sendThis, startStopped, startSlow, startNoServer, startNoStatus,
-      startConnectionStopped, startDidNotStart, startKeptStopping, startNotStarted, startClosed, macTitle, macBody, macWorking, macFailed, macClosed, macNotSignedIn,
+      startTitle, startBody, startConnecting, startFailedTitle, startAgain, copyDetails, copiedDetails, sendThis, startStopped, startSlow, replaceHelper, replacingHelper, helperReplaced, dismissNotice, startNoServer, startNoStatus,
+      startConnectionStopped, startDidNotStart, startKeptStopping, startNotStarted, startClosed, macTitle, macBody, macWorking, macFailed, setUpWithoutServer, macClosed, macNotSignedIn,
       MacSettingsText.noRelayYet,
       readinessTitle, readinessBody, readinessStartHint, rowClaude, rowPhone, rowFolder, rowChecking, rowInstalling, rowInstall, rowUpdate,
       rowSignIn, rowAttention, rowUnreadable, rowReady, rowReadyPlan("Claude Max"), rowPhoneNext, rowFolderAuto, installButton, updateButton, startButton, installFailed,

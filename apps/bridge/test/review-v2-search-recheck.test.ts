@@ -49,7 +49,7 @@ const open = (path: string) => {
   return s
 }
 const ftsCount = (s: HistoryStore) =>
-  (s.db.query('SELECT COUNT(DISTINCT rowid) AS n FROM msg_fts').get() as { n: number }).n
+  (s.db.query('SELECT COUNT(DISTINCT rowid) AS n FROM msg_fts_v2').get() as { n: number }).n
 
 describe('the chunked reindex next to the live indexer', () => {
   test('FAILS: a reindex that starts while the live bridge is mid-pass loses rows for good (stale mark written after the drop)', async () => {
@@ -62,7 +62,7 @@ describe('the chunked reindex next to the live indexer', () => {
     const A = indexerFor(live)
     if (!A) throw new Error('no indexer')
     // the live bridge is catching up (e.g. a dirty rebuild after an upgrade) and has reached ord 5000
-    live.kvSet('search_dirty', '1')
+    live.kvSet('search_dirty_v2', '1')
     for (let i = 0; i < 10; i++) A.reconcile()
     expect(A.hwm()).toBe(5000)
     // `talos-app search reindex` runs in another process (its own connection and indexer)
@@ -80,7 +80,7 @@ describe('the chunked reindex next to the live indexer', () => {
         all: (...a: unknown[]) => {
           const rows = (st.all as (...x: unknown[]) => unknown[])(...a)
           armed = false
-          cli.kvSet('search_dirty', '1')
+          cli.kvSet('search_dirty_v2', '1')
           B.reconcile()
           return rows
         },

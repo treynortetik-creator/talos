@@ -43,12 +43,16 @@ export type Cut = { text: string; lines: number | null; cut: 'lines' | 'bytes' |
 export function cutText(text: string, partial = false): Cut {
   let total = 1
   let end = text.length
-  for (let at = text.indexOf('\n'); at !== -1; at = text.indexOf('\n', at + 1)) {
+  // CR, LF and CRLF each end one line
+  for (let at = 0; at < text.length; at++) {
+    const c = text.charCodeAt(at)
+    if (c !== 10 && c !== 13) continue
+    if (c === 13 && text.charCodeAt(at + 1) === 10) at++
     total++
-    if (total === TEXT_PREVIEW_LINES + 1) end = at
+    if (total === TEXT_PREVIEW_LINES + 1) end = c === 13 && text.charCodeAt(at) === 10 ? at - 1 : at
   }
-  // a trailing newline does not make an extra line
-  if (text.endsWith('\n')) total--
+  // a trailing line ending does not make an extra line
+  if (text.endsWith('\n') || text.endsWith('\r')) total--
   let cut: Cut['cut'] = total > TEXT_PREVIEW_LINES ? 'lines' : null
   let out = cut ? text.slice(0, end) : text
   // the byte cap can cut more than the line cut did: then the note says bytes
@@ -59,13 +63,19 @@ export function cutText(text: string, partial = false): Cut {
   return { text: out, lines: partial ? null : total, cut: partial && cut === null ? 'bytes' : cut }
 }
 
-/** Rows of a comma-separated text (double-quote quoting, `""` for a quote, CRLF ok). Null when it cannot be read plainly: a stray or unclosed quote, or rows of different widths. */
-export function parseCsv(src: string): string[][] | null {
+/**
+ * Rows of a delimited text (double-quote quoting, `""` for a quote, CRLF ok). Null when it cannot be read plainly: a stray or unclosed
+ * quote, or rows of different widths. `partial` means the text is only the start of a file: the last record, which may be cut
+ * (even inside a quoted field), is left out rather than shown half read.
+ */
+export function parseDelimited(src: string, delim: ',' | '\t', partial = false): string[][] | null {
   const rows: string[][] = []
+  const explicit: boolean[] = [] // a row holding a quoted field is a record even when empty
   let row: string[] = []
   let field = ''
   let quoted = false
   let fieldStart = true
+  let rowQuoted = false
   const n = src.length
   for (let i = 0; i < n; i++) {
     const c = src[i] as string
@@ -77,13 +87,14 @@ export function parseCsv(src: string): string[][] | null {
       } else {
         quoted = false
         const next = src[i + 1]
-        if (next !== undefined && next !== ',' && next !== '\n' && next !== '\r') return null
+        if (next !== undefined && next !== delim && next !== '\n' && next !== '\r') return null
       }
     } else if (c === '"') {
       if (!fieldStart) return null
       quoted = true
+      rowQuoted = true
       fieldStart = false
-    } else if (c === ',') {
+    } else if (c === delim) {
       row.push(field)
       field = ''
       fieldStart = true
@@ -91,22 +102,35 @@ export function parseCsv(src: string): string[][] | null {
       if (c === '\r' && src[i + 1] === '\n') i++
       row.push(field)
       rows.push(row)
+      explicit.push(rowQuoted)
       row = []
       field = ''
       fieldStart = true
+      rowQuoted = false
     } else {
       field += c
       fieldStart = false
     }
   }
-  if (quoted) return null
-  if (field !== '' || row.length > 0) {
-    row.push(field)
-    rows.push(row)
+  if (!partial) {
+    if (quoted) return null
+    if (field !== '' || row.length > 0 || rowQuoted) {
+      row.push(field)
+      rows.push(row)
+      explicit.push(rowQuoted)
+    }
   }
   // blank lines at the end are not rows
-  while (rows.length > 1 && rows[rows.length - 1]?.length === 1 && rows[rows.length - 1]?.[0] === '') rows.pop()
+  while (
+    rows.length > 1 &&
+    rows[rows.length - 1]?.length === 1 &&
+    rows[rows.length - 1]?.[0] === '' &&
+    !explicit[rows.length - 1]
+  )
+    rows.pop()
   const width = rows[0]?.length
   if (!width || rows.some((r) => r.length !== width)) return null
   return rows
 }
+
+export const parseCsv = (src: string): string[][] | null => parseDelimited(src, ',')

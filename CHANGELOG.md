@@ -1,5 +1,186 @@
 # Changelog
 
+## Memory notes
+
+- Your agent's memory search now updates faster after you edit a note: only the passages you changed are processed again, not the whole note, and lists that are only links to other notes are no longer searched. The first search-index update after this release re-checks every note once by itself and processes only the passages that differ, so the new rules apply to old notes without you doing anything.
+- Your agent's wiki notes can now carry a one-line `description:` (the lint asks for one), a `source:`, a `verified:` date, `aliases:` and `superseded_by:` / `supersedes:`, and `wiki/README.md` says how to write each. The note check warns, and does not fail the run, on a missing or YAML-breaking description, a `verified:` that is not a date, a superseded note with nothing pointing at its replacement, and a bare `superseded_by:` or `supersedes:` name that matches no note. A `[[link]]` to a missing note is a broken link and fails the run, as it always did. New notes from the installer start with a description.
+
+- Your agent's wiki can now have an `index.md` in every folder, plus a root map, made from the notes by `scripts/wiki-index.py` (one line per note, from its description). The weekly wiki check tells you when they are out of date, and the lint warns instead of failing. A folder's own hand-written `index.md` is never overwritten, and your `_index.md` is left alone.
+
+## Session controls
+
+- Session controls now stay visible while the Mac is sending fresh updates, even when your device clock is a few minutes ahead. They also expire on time if your clock is behind.
+## Voice settings
+
+- If Settings can’t load the voice controls from your Mac, you can now choose “Try again” without leaving the page (#1121).
+## Offline search
+
+- When you open a search result offline, Older and Newer now let you read the rest of the conversation saved on this device.
+## Voice previews
+
+- In Voice settings, playing a new sample stops the previous one. Leaving the screen also stops the sample.
+## Slash command output
+
+- “Behind the curtain” now shows the output of local commands such as `/cost` in SDK threads.
+## Searching your messages
+
+- When you filter search to your own messages, you can still find the note you wrote when sharing a page. Words from the page itself only match when you search all messages.
+## Search
+
+- Search now finds words inside text files added to a message after Talos has already indexed it.
+## Memory folders
+
+- If a configured notes folder is missing when Talos starts, Memory comes back on the next five-minute check after the folder returns.
+## Command results in chat
+
+- Chat now shows command results even when they include a tip to run the same command, such as `/context` again.
+## Unanswered messages
+
+- If a thread session posts a card in a sub-thread and stops before answering your message in the parent thread, you now see a notice in the parent thread.
+## Schedule history
+
+- Schedule history now shows the ten most recent runs, whether they ran in a session or in the background. Older session runs could hide a newer background run.
+## Page updates
+
+- Retrying a page update after a lost acknowledgement no longer posts a second copy of the update in the thread.
+## Voice on this Mac
+
+- If you remove your selected voice command, you can now switch back to your downloaded voice in Settings → Voice by choosing “Automatic” or “This Mac only”.
+
+## Undo after a message changes folders
+
+- When a message moves to a subfolder that Git ignores or to a nested repository, Undo now saves and restores the files where the agent worked. Previously, Undo could report success and leave those edits in place (#1076).
+## Webhook field mappings
+
+- Clearing a custom title, summary or link field and saving now restores the default for that field on the next webhook.
+## Google Calendar changes
+
+- When a meeting moves back to a room or time it used before, Talos now reports that change too. If you already use Google Calendar with Talos, update your Apps Script to get this fix.
+## Undo to here
+
+- When Talos removes an older undo point to make room for a new one, the message menu stops offering “Undo to here”.
+## Google Calendar
+
+- Moving one meeting in a recurring series beyond the next 14 days no longer triggers a false cancellation. To get the fix, use the updated Apps Script and add the Google Calendar API under **Services** before running `install`.
+
+## Main starts again after a refused start
+
+- On a Mac that runs Main in the background, a first start refused because Claude was not signed in no longer leaves Main down for good. Once you have signed in, your next message starts Main again, without restarting the Mac (#1432). Talos never retries a refused start on its own.
+## Shared SDK commands
+
+- Typing `/mcp`, `/mcp disable <name>` or `/mcp enable <name>` for Main, or in a thread Main answers, now works when Main runs in the background (the SDK runtime). Before, every one of them answered "The session isn't running; start it first." and nothing reached Main (#1469). A bare `/mcp` now lists each MCP server and whether it is connected, failed or disabled. Disable and enable really turn the server off or on in the running session and say so, or say the session has no server of that name. This works in thread sessions of their own too. When a command is refused, what you typed stays in the message box.
+## Old background helper
+
+- A Mac that once ran an older Talos kit no longer fails a fresh setup with "Talos is taking too long to start". The old kit left its own background helper running, and the new app refused to touch it; now the app stops it, keeps a copy of its old file in the Talos logs folder, says in one line that it replaced it, and starts its own (#1393). If the old helper will not stop, the app says so in one plain line.
+## Mascot
+
+- The Talos mascot now shows only in the Mac app. A web browser and the iPhone app no longer draw it, and the sidebar, empty screens and error pages there are just text.
+## PDF navigation
+
+- Use the arrow keys or Page Up and Page Down to turn pages in an expanded PDF or a PDF opened in its own tab.
+## Message drafts
+
+- If you switch threads as you finish typing, the whole unsent message is there when you return.
+## Run in Terminal
+
+- Run now skips untagged code blocks that look like Markdown or HTML. You can still run shell commands with one tap, including commands in blocks marked `console`.
+## Terminal pane
+
+- When the Terminal pane accepts a Run, the message gets its second tick right away and the thread no longer shows Queued while you wait.
+## Thread header
+
+- Long thread names now end in an ellipsis so the status stays clear of the Library button, even with Terminal open.
+## Opening a thread
+
+- Threads open at the latest message and stay there as images, cards and attachments load. Scroll up to read earlier messages without being pulled back down.
+## Thread sessions after a plan switch
+
+- On computers running the Linux supervisor, a thread whose saved session was started under your other Claude account no longer freezes on Claude Code's "This session belongs to another account" question (#1288): Talos answers it by itself by keeping the same conversation, never copies the session or exits, and leaves one quiet line in the thread. When it cannot finish, you get a card with that one button (or the thread's line, on an older relay). The Mac app does not handle this screen yet.
+## Main's notes on the SDK runtime
+
+- When Main runs on the SDK, a message of yours that names a note of yours (a person, a project) now comes with a pointer to that note, once per conversation, as it already did for a thread and for Main in a terminal. A compaction or a clear starts the pointers again. The `memory-reflex.off` file and the developer setting for note pointers switch it off, as before. Main's own "new message" line is no longer read as if you had typed it, so it can no longer point at a note by accident. Main can also open a pointed note with its own read tool, which asks the way any tool does. A thread that gets its own folder when Talos cannot tell how Main's memory is set up now has Claude's own memory switched off, so it never keeps a private second memory.
+## Inbox
+
+- Priority and Other show how many items need attention as soon as the inbox loads. Snoozed items count again when they wake up.
+- After you release the mouse outside an Inbox row, clicking the row opens it without accidentally marking it Done or snoozing it.
+- If Priority or Other fails to load, you can try again and still read saved items. “Inbox zero” appears only after the tab loads successfully.
+- Marking an item Done or snoozing it now shows one Undo button and keeps the Inbox header visible.
+- Snoozed items no longer hide older open items in Priority or Other. Each tab shows up to 200 open items, and snoozed items still appear in Up next.
+## Offline messages
+
+- If you close a browser tab while a message is waiting to send, another open tab now sends it when you reconnect. You no longer need to reload the page.
+## Thread files
+
+- On a phone, pressing Back while previewing a file now returns you to the file list in the same thread folder.
+## Read aloud
+
+- After you change the voice or speech engine in Settings, tapping Read aloud again on the same message uses your new choice.
+## Jira comments
+
+- Jira comment summaries now keep @mentions and separate words across line breaks.
+## Permission review
+
+- On your phone, pressing browser Back in a permission review closes the review and leaves you at the pending card in its thread.
+## GitHub mentions
+
+- Editing a GitHub issue now alerts you only when the edit adds your @mention. Changing the title or keeping an existing mention in the description no longer repeats the alert.
+## Jira notifications
+
+- Jira webhook notifications now say when someone edits or deletes a comment. Deletion notices leave out the deleted text.
+## Installing over an earlier agent folder
+
+- When your agent folder already holds something that is not a Talos agent, the installer stops and says so. Quit the Talos app and stop any agent sessions, then run `./install.sh --move-existing-aside` (or add `--move-existing-aside` to the kit installer): your folder is renamed to `<folder>-old-<time>`, nothing in it is deleted, and a fresh agent is installed. A folder that already is a Talos agent is updated, not set aside.
+- After you release the mouse outside an Inbox row, clicking the row opens it without accidentally marking it Done or snoozing it.
+- If Priority or Other fails to load, you can try again and still read saved items. “Inbox zero” appears only after the tab loads successfully.
+- Marking an item Done or snoozing it now shows one Undo button and keeps the Inbox header visible.
+- Snoozed items no longer hide older open items in Priority or Other. Each tab shows up to 200 open items, and snoozed items still appear in Up next.
+## Offline messages
+
+- If you close a browser tab while a message is waiting to send, another open tab now sends it when you reconnect. You no longer need to reload the page.
+## Thread files
+
+- On a phone, pressing Back while previewing a file now returns you to the file list in the same thread folder.
+## Read aloud
+
+- After you change the voice or speech engine in Settings, tapping Read aloud again on the same message uses your new choice.
+## Jira comments
+
+- Jira comment summaries now keep @mentions and separate words across line breaks.
+## Permission review
+
+- On your phone, pressing browser Back in a permission review closes the review and leaves you at the pending card in its thread.
+## GitHub mentions
+
+- Editing a GitHub issue now alerts you only when the edit adds your @mention. Changing the title or keeping an existing mention in the description no longer repeats the alert.
+## Jira notifications
+
+- Jira webhook notifications now say when someone edits or deletes a comment. Deletion notices leave out the deleted text.
+## Nyx
+
+- The Nyx copy in this repository catches up with live Nyx: Claude's claude.com sign-in callback is allowed next to claude.ai's, and `NYX_RELAY_CALLBACK` can list several relays separated by commas (#1486). A core deploy from here no longer cuts off a relay or Claude's newer sign-in.
+- Taking a relay off `NYX_RELAY_CALLBACK` now cuts off everything its connections were granted, not just page reading: full Nyx access, chart access and their refresh tokens stop at once (#1488). Before, a removed relay that had also been granted full access kept it, and could renew it.
+- Nyx code now changes only in this repository's apps/nyx. The separate Nyx repository becomes a mirror that scripts/nyx-mirror.sh updates, and it only ever moves forward.
+- The Nyx core's healthcheck is now `/healthz/live`, which answers only when the build has those features. A core built without them fails its healthcheck, so the deploy is refused and the running core keeps serving. Deploy the new core first, then change the healthcheck path (DEPLOY.md).
+## Memory search
+
+- Memory search now keeps a quiet list of searches it could not answer well, and of notes your agent flagged as wrong or missing. The nightly dream run looks at that list to decide where to check first (it is never treated as proof). It skips private searches and can be switched off.
+- Memory search now ranks a note marked as replaced (`status: superseded` or a `superseded_by:` line) below current notes and labels it, instead of ranking it like any other. Such notes are still found, and links to them are labelled too.
+- Memory search now cleans what it prints from your notes: invisible and direction-changing characters are removed, text that looks like a control tag (such as a system reminder or channel tag) is made harmless, and a line that reads like an instruction to the assistant is kept but marked as instruction-like text from the source. Recalled text is treated as information, not as orders.
+- Memory search no longer rates a keyword-only match as "high" confidence just because it was re-ranked. Only a note found by both the keyword search and the meaning search counts as confirmed.
+## Shared Settings
+
+- When the Talos Mac app is closed, a held agent start now says "waiting for the Talos app to open" instead of "the host seal is not intact", which read like a broken install. Nothing is wrong: the agent starts by itself a few seconds after the app opens. A real seal problem still shows the app's own reason.
+- Settings on the web and iPhone now groups everyday choices by task. Open Notifications & voice for quiet hours, or Account & devices to pair a phone. Manual setup and service controls are under Advanced.
+- In the new Settings, Set up my agent is on the Agent page, Quiet hours show their time zone with a link to change it, and the thread-name and message-text choices stay visible in the Mac window and iPhone app and say they apply to all your devices. An old Settings bookmark opens the group and panel its section moved to.
+
+## The Mac app says version 0.1.30
+
+- This release is 0.1.30. 0.1.29 was a release candidate that never reached the update feed, so this one carries everything in it too. Every thread now opens at the very bottom, including one you return to, instead of a few screens up. The Mac mascot walks with his legs moving again instead of sliding in a still pose, and settles back into his breathing nap after the Mac sleeps. When Main runs in the background (the SDK runtime), /context posts its answer in the thread, and the header's context figure matches it (#1531, #1533). Up in an empty message box finds your last prompt even in a long thread (#1534). A burst of identical "message failed its security check" notices shows once, in time order (#1530). The offline copy of the app is smaller. Dozens more fixes cover pairing, schedules, cards, the inbox, menus on small screens, and Start/Stop Main pressed quickly (#701). Search is rebuilt once the first time Talos opens after this update. Messages are searchable again within minutes; text inside attachments can take up to an hour or two on a long history. Everything in 0.1.28 is here too.
+
+## The Mac app says version 0.1.29
+
+- This release is 0.1.29. When Main runs in the background (the SDK runtime), typed slash commands now reach it and its topic threads: /mcp enable and /mcp disable switch a server, a bare /mcp lists them, and /context and /compact work (#1469). Main's header shows its context use, and slash commands no longer reset it to 0 (#1465, #1504). A "Chat / Raw feed" switch on SDK threads shows the SDK's own event stream live, with secrets hidden (#1466). On the Mac, the mascot glides instead of jumping, walks on 16 frames, breathes while he sleeps, and has a thinner outline. Restart in the Mac app starts an agent you stopped (#1487), Quit stops a background Main (#1467), a refused first sign-in no longer leaves Main stuck (#1432), and an update that waits says why (#1484). Threads open at the bottom (#1483), the PDF viewer pages with the arrow keys (#1470), and a fast thread switch keeps every keystroke (#1473). Dozens of smaller fixes cover the inbox, search, schedules, cards, settings and files, and your own search no longer matches files attached to pages you shared (#1527). The company spend meter finds Claude Code in ~/.local/bin (#1472). Everything in 0.1.28 is here too.
+
 ## The Mac app says version 0.1.28
 
 - This release is 0.1.28. Updates no longer wait forever behind Claude Code's grey suggested prompt: Talos used to read that faint text in Main's input box as something you had typed, so the update, the restart after it, and the 0.1.27 catch-up never found a quiet moment (#1462). Your own unsent text still holds an update, including coloured text. Macs whose Main runs in the background (the SDK runtime) now update by themselves when Main and the bridge are up, instead of only when you press Update now. With automatic updates off, Check for Updates no longer hides the Finish update button (#1463). With automatic updates on, a catch-up that keeps finding Main busy now keeps trying, more slowly, instead of giving up after three launches, and shows Finish update as a shortcut. **Stranded on 0.1.27 or older with an update that never happens?** Install 0.1.28 by hand, then open Talos once. Everything in 0.1.27 is here too.
@@ -85,6 +266,8 @@
 ## Memory search
 
 - New notes show up sooner when several folders share the search index or the disk rounds file times to seconds. Rebuilding the index now tells you when some notes were left out of search.
+- Memory search now ranks a note marked as replaced (`status: superseded` or a `superseded_by:` line, also written as a list) lower and labels it, instead of ranking it like any other. Such notes are demoted, not removed (they can still fall below the top results when many current notes match), and links to them are labelled too. With the reranker on, a replaced note sorts below the current notes the reranker ranked; without it, its score is multiplied by 0.3, so it ranks lower but can still beat a weak current match.
+- Memory search no longer rates a keyword-only match as "high" confidence just because it was re-ranked. Only a note found by both the keyword search and the meaning search counts as confirmed.
 ## Main’s connections
 
 - Doctor now tells you when Main started with only Talos tools and could not load your Claude connectors or the servers you added.
@@ -99,6 +282,7 @@
 - Pressing Enter again while a new thread is saving creates it only once, with the first name you entered. At 40 threads, the form keeps the limit message and leaves your draft open.
 ## Unreleased
 
+- The company spend meter now finds `claude` in the installer's own folder (`~/.local/bin`) as Main does, so it is no longer silently off when the bridge has a bare PATH. When no `claude` is found, the bridge log says so once (#1472).
 - Invites now tell you when the server needs an update. If the server turns away your computer’s key, Talos explains who can help.
 ## Card notifications
 

@@ -78,6 +78,8 @@ describe('inbox', () => {
     const until = new Date(s.f.clock.now() + 3600_000).toISOString()
     await s.f.bus.injectAppFrame(upd({ event_id: eventId, state: 'snoozed', snooze_until: until }))
     expect(s.events()[0]).toMatchObject({ state: 'snoozed', snooze_until: until })
+    const inbox = async () => (await s.api('GET', '/api/inbox')).json()
+    expect(await inbox()).toMatchObject({ items: [{ state: 'snoozed' }], counts: { priority: 0, other: 0 } })
     const before = framesOf(s.f.bus.toAppsLog, 'inbox.update').length
     s.f.clock.advance(1800_000)
     await s.tick()
@@ -85,6 +87,7 @@ describe('inbox', () => {
     s.f.clock.advance(1801_000)
     await s.tick()
     expect(s.events()[0]).toMatchObject({ state: 'new', snooze_until: null })
+    expect(await inbox()).toMatchObject({ counts: { priority: 1, other: 0 } })
     const woke = framesOf(s.f.bus.toAppsLog, 'inbox.update').slice(before).at(-1)
     expect(woke).toMatchObject({ event_id: eventId, state: 'new' })
     expectValidFrames(s.f)
@@ -149,5 +152,22 @@ describe('bridge routes', () => {
       headers: { 'x-test-session': 'none' },
     })
     expect(res.status).toBe(401)
+  })
+
+  it('sends the current state when the first inbox item broadcast is retried', async () => {
+    const s = setup()
+    const send = s.f.bus.toApps.bind(s.f.bus)
+    s.f.bus.toApps = async (frame, opts) => {
+      if (frame.type === 'inbox.item') throw new Error('app queue unavailable')
+      await send(frame, opts)
+    }
+    await seed(s, [{ title: 'Ready', priority: 'high' }])
+    const list = (await (await s.api('GET', '/api/inbox')).json()) as { items: Array<{ id: string }> }
+    const id = list.items[0]!.id
+    await s.f.bus.injectAppFrame(upd({ event_id: id, state: 'done' }))
+    s.f.bus.toApps = send
+    await s.tick()
+    expect(s.events()[0]?.state).toBe('done')
+    expect(framesOf(s.f.bus.toAppsLog, 'inbox.item').at(-1)?.item).toMatchObject({ id, state: 'done' })
   })
 })

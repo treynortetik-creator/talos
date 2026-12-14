@@ -290,7 +290,7 @@ struct AgentRecoveryNoticeTests {
   private let changed = AgentRecovery.RestoreResult.changed(files: ".mcp.json, .claude/settings.json", saved: "2026-11-02 17:02 UTC")
   private var all: [AgentRecovery.Outcome] {
     [
-      .restartedOnRequest, .restoreFailed, .ignoredOwnerStopped, .ignoredTooSoon,
+      .restartedOnRequest, .restoreFailed, .restoreSkipped, .ignoredOwnerStopped, .ignoredTooSoon,
       .restored(.crashLoop, changed, restarted: true), .restored(.bridgeDown, changed, restarted: true),
       .restored(.crashLoop, .nothingToChange, restarted: true), .restored(.bridgeDown, .unknown, restarted: true),
       .restored(.bridgeDown, changed, restarted: false), .restored(.bridgeDown, .nothingToChange, restarted: false),
@@ -314,10 +314,31 @@ struct AgentRecoveryNoticeTests {
       switch o {
       case .restoreFailed, .restored(_, .changed, _), .restored(_, .unknown, _):
         #expect(SupervisorNotice.phoneLine(o) == SupervisorNotice.recovery(o), "\(o)")
-      case .restored(_, .nothingToChange, _), .restartedOnRequest, .ignoredOwnerStopped, .ignoredTooSoon:
+      case .restored(_, .nothingToChange, _), .restartedOnRequest, .ignoredOwnerStopped, .ignoredTooSoon, .restoreSkipped:
         #expect(SupervisorNotice.phoneLine(o) == nil, "nothing to say: \(o)")
       }
     }
+  }
+
+  // #1476: a restore that could not run at all (no talos-app) is not the restore command failing, and neither says the agent stopped.
+  @Test func aSkippedRestoreAndAFailedRestoreNameTheirOwnCause() {
+    #expect(
+      SupervisorNotice.recovery(.restoreSkipped)
+        == "Talos couldn't put back the last good setup because it couldn't find its own talos-app command; nothing was changed or restarted")
+    #expect(
+      SupervisorNotice.recovery(.restoreFailed)
+        == "Talos couldn't finish putting back the last good setup and did not restart your agent; some files may already have been put back")
+    for o in [AgentRecovery.Outcome.restoreSkipped, .restoreFailed] {
+      let t = SupervisorNotice.recovery(o)
+      #expect(!t.contains("stopped"), "the agent may be running: \(t)")
+      #expect(MacWords.forbiddenWords(in: t).isEmpty, "\(t)")
+    }
+    #expect(SupervisorNotice.recovery(.restoreSkipped) != SupervisorNotice.recovery(.restoreFailed))
+  }
+
+  @Test func theNoticeToBannerRoundTripCoversBothFailures() {
+    #expect(SupervisorNotice.event(for: SupervisorNotice.recovery(.restoreFailed)) == .restoreFailed)
+    #expect(SupervisorNotice.event(for: SupervisorNotice.recovery(.restoreSkipped)) == .restoreSkipped)
   }
 
   @Test func theAutomaticRestoreSaysWhatItWroteAndWhen() {
@@ -357,7 +378,8 @@ struct AgentRecoveryNoticeTests {
     #expect(
       SupervisorNotice.event(for: SupervisorNotice.recovery(.restored(.bridgeDown, .nothingToChange, restarted: true))) == nil,
       "nothing was put back, so no banner says so")
-    for e in [NotificationPolicy.Supervisor.autoRestored, .restoreFailed] {
+    #expect(SupervisorNotice.event(for: SupervisorNotice.restoreSkipped) == .restoreSkipped)
+    for e in [NotificationPolicy.Supervisor.autoRestored, .restoreFailed, .restoreSkipped] {
       #expect(NotificationPolicy.notice(e, agent: "Talos").body.contains("Talos"))
     }
   }

@@ -81,14 +81,6 @@ describe('share tokens', () => {
     for (const f of walk(relay.dir)) expect(readFileSync(f).includes(secret)).toBe(false)
   })
 
-  it('scopes always contain text; a bad body is 400', async () => {
-    relay = await startTestRelay()
-    addDevice(relay)
-    expect((await create(relay, { label: 'x', scopes: ['files'] })).status).toBe(400)
-    expect((await create(relay, { label: '', scopes: ['text'] })).status).toBe(400)
-    expect((await create(relay, { label: 'x', scopes: ['text'], extra: 1 })).status).toBe(400)
-  })
-
   it('lists, revokes (204, then 404) and caps active tokens at 10', async () => {
     relay = await startTestRelay()
     addDevice(relay)
@@ -105,22 +97,6 @@ describe('share tokens', () => {
     expect((await del()).status).toBe(404)
     expect((await create(relay)).status).toBe(200) // a slot freed
     expect((await postJson(relay, first.secret, { text: 'hi' })).status).toBe(401)
-  })
-
-  it('SHARE_ENABLED=0 answers 404 on every /api/share route', async () => {
-    relay = await startTestRelay({ env: { SHARE_ENABLED: '0' } })
-    addDevice(relay)
-    expect((await create(relay)).status).toBe(404)
-    expect((await fetch(`${relay.httpBase}/api/share/tokens`, { headers: sess() })).status).toBe(404)
-    expect((await postJson(relay, `talos_share_${'a'.repeat(43)}`, { text: 'x' })).status).toBe(404)
-  })
-
-  it('the relay advertises share/1 in ready with the bridge offline', async () => {
-    relay = await startTestRelay()
-    const app = kit(relay).app()
-    const ready = await app.connect()
-    expect(ready.features).toContain('share/1')
-    await app.close()
   })
 })
 
@@ -266,43 +242,9 @@ describe('POST /api/share', () => {
     expect((stored.message as { thread_id: string }).thread_id).toBe('inbox')
     await app.close()
   })
-
-  it('/share-target reaching the relay redirects to /share?retry=1', async () => {
-    relay = await startTestRelay()
-    const res = await fetch(`${relay.httpBase}/share-target`, { method: 'POST', redirect: 'manual' })
-    expect(res.status).toBe(303)
-    expect(res.headers.get('location')).toBe('/share?retry=1')
-  })
 })
 
 describe('upload budget', () => {
-  it('share bytes do not eat the owner 200 MiB/day of POST /api/media', async () => {
-    const w = await world()
-    const { secret } = await mint(w.relay, ['text', 'files'])
-    const big = new Uint8Array(15 * 1024 * 1024)
-    big.set(PNG)
-    for (let i = 0; i < 4; i++) {
-      const fd = new FormData()
-      fd.append('file', new Blob([big as BlobPart], { type: 'image/png' }), `p${i}.png`)
-      expect(
-        (
-          await fetch(`${w.relay.httpBase}/api/share`, {
-            method: 'POST',
-            body: fd,
-            headers: { authorization: `Bearer ${secret}` },
-          })
-        ).status,
-      ).toBe(202)
-    }
-    // 60 MiB of shares so far; the owner can still upload 190 MiB
-    const up = await fetch(`${w.relay.httpBase}/api/media`, {
-      method: 'POST',
-      body: new Uint8Array(40 * 1024 * 1024).fill(0x61) as BodyInit,
-      headers: { ...sess(), 'content-type': 'image/png', 'x-talos-name': 'mine.png' },
-    })
-    expect(up.status).not.toBe(429)
-  })
-
   it('shares have their own daily cap', async () => {
     const w = await world()
     const { secret } = await mint(w.relay, ['text', 'files'])

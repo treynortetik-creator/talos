@@ -23,6 +23,7 @@ public enum NotificationPolicy {
     case resumeFailed, confirmFailed, blocked, couldNotStart, crashedNoRestart
     case autoRestored  // quiet: it put back the last good setup by itself
     case restoreFailed
+    case restoreSkipped  // no talos-app to run it with; same weight as a failed restore
   }
 
   public static func notice(_ e: Supervisor, agent: String) -> NativeNotice {
@@ -62,6 +63,10 @@ public enum NotificationPolicy {
       return NativeNotice(
         title: name, body: "\(name) couldn't put back its last good setup", navigate: nil, tag: "sup:restore_failed", quiet: false,
         opensTerminal: true)
+    case .restoreSkipped:
+      return NativeNotice(
+        title: name, body: "\(name) couldn't put back its last good setup: Talos's command is missing", navigate: nil, tag: "sup:restore_skipped",
+        quiet: false, opensTerminal: true)
     }
   }
 

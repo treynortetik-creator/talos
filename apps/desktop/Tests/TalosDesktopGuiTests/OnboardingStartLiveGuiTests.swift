@@ -119,6 +119,33 @@ struct OnboardingStartLiveGuiTests {
     #expect(why == OnboardingCopy.startSlow, "waited for Main as usual; got \(why ?? "nil")")
   }
 
+  /// #1432 R1-3: a start the helper could not take (no helper, talos-app missing, an owner stop) says so at once, not after the bound.
+  @Test func aStartTheHelperRefusedEndsTheWaitAtOnceWithItsSentence() async {
+    let sc = Script([.starting])
+    let why = await OnboardingLive.waitForStart(
+      phase: { sc.phase() }, unreachable: { false }, begin: { sc.begins += 1; return true }, whyNot: { "" }, statusData: { nil },
+      needsServer: false, bound: 0.5, interval: 0.01, mainOnSdk: { true }, sdkUp: { false }, refused: { "the plain reason" })
+    #expect(why == "the plain reason", "got \(why ?? "nil")")
+    let up = await OnboardingLive.waitForStart(
+      phase: { sc.phase() }, unreachable: { false }, begin: { sc.begins += 1; return true }, whyNot: { "" }, statusData: { nil },
+      needsServer: false, bound: 0.5, interval: 0.01, mainOnSdk: { true }, sdkUp: { true }, refused: { "stale" })
+    #expect(up == nil, "a Main that is up is not failed by an old refusal")
+  }
+
+  /// #1393: the background helper's plain refusal stands in for "taking too long" when the wait ends at the bound.
+  @Test func aSlowStartSaysTheHelpersPlainRefusalInsteadOfTakingTooLong() async {
+    let line = "The background helper is already set up for another Talos home, so the app did not change it."
+    let sc = Script([.starting])
+    let why = await OnboardingLive.waitForStart(
+      phase: { sc.phase() }, unreachable: { false }, begin: { true }, whyNot: { "" }, statusData: { nil },
+      needsServer: false, bound: 0.1, interval: 0.01, helperLine: { SuperviseAgent.plainProblemLine(line) })
+    #expect(why == line)
+    let none = await OnboardingLive.waitForStart(
+      phase: { sc.phase() }, unreachable: { false }, begin: { true }, whyNot: { "" }, statusData: { nil },
+      needsServer: false, bound: 0.1, interval: 0.01, helperLine: { SuperviseAgent.plainProblemLine("") })
+    #expect(none == OnboardingCopy.startSlow, "no refusal on file: the usual sentence")
+  }
+
   @Test func aStartHeldByTheTerminalNotAnsweringShowsThatReasonAtTheBound() async {
     let sc = Script([.starting])
     sc.unreachable = true

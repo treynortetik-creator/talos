@@ -459,12 +459,16 @@ function withOwnPluginServers(
     : ceiling
 }
 
-/** Main's auto-memory (its folder, or off as Main has it), which every worker mirrors. Not told: undefined (the key is left out,
- * Claude Code's default) and one audit line says so; a folder with no MEMORY.md gets a line too. */
+/** Main's auto-memory (its folder, or off as Main has it), which every worker mirrors. Not told: auto memory is written OFF (a
+ * left-out key would give a folder of its own Claude Code's default, a private second memory) and one audit line says so; a
+ * folder with no MEMORY.md gets a line too. */
 function workerMemory(i: PlannerInputs, read: ReturnType<typeof mainRead>, thread: string) {
   const memory = mainAutoMemory(i.claudeDirOf?.(read.env) ?? i.claudeDir, i.agentDir, i.userHome, read.args, read.env)
-  if (!memory) i.audit?.('worker_memory_dir_unknown', { thread })
-  else if ('autoMemoryDirectory' in memory && !existsSync(join(memory.autoMemoryDirectory, 'MEMORY.md')))
+  if (!memory) {
+    i.audit?.('worker_memory_dir_unknown', { thread })
+    return { autoMemoryEnabled: false }
+  }
+  if ('autoMemoryDirectory' in memory && !existsSync(join(memory.autoMemoryDirectory, 'MEMORY.md')))
     i.audit?.('worker_memory_dir_empty', { thread })
   return memory
 }

@@ -174,6 +174,22 @@ describe('CardView: pending card', () => {
     expect(frame.note).toBe('shorter please')
   })
 
+  it('a revision note that is still sending locks its field, so a later edit is not discarded', async () => {
+    const card = makeCard()
+    const client = setup({ cards: [card] })
+    let release: () => void = () => {}
+    client.resolveCard = () => new Promise<never>((_, reject) => (release = () => reject(new Error('stop'))))
+    renderWith(view(card), client)
+    await userEvent.click(screen.getByRole('button', { name: 'More' }))
+    await userEvent.click(screen.getByRole('menuitem', { name: /Tell Talos what to change/ }))
+    const box = screen.getByRole('textbox', { name: /What should Talos change/ }) as HTMLTextAreaElement
+    await userEvent.type(box, 'First note')
+    await userEvent.click(screen.getByRole('button', { name: 'Send note' }))
+    await userEvent.type(box, ' Second note')
+    expect(box.value).toBe('First note')
+    release()
+  })
+
   it('a card that runs out while it sits on screen is not sent, and says that about this tap only', async () => {
     const card = makeCard({ risk: 'high', expires_at: new Date(Date.now() + 60_000).toISOString() })
     const client = setup({ cards: [card] })
@@ -277,6 +293,24 @@ describe('CardView: pending card', () => {
     expect(screen.queryByTestId('collapse-line')).toBeNull()
     expect(screen.getByRole('button', { name: 'Send' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Kill draft' })).toBeTruthy()
+  })
+})
+
+describe('CardView: reconnect', () => {
+  it('drops the "nothing was sent" warning once the connection is back, keeping the buttons to try again', async () => {
+    const card = makeCard()
+    const client = setup({ cards: [card] })
+    const errors = await import('../../src/lib/client.ts')
+    client.setConnection('offline')
+    client.resolveCard = async () => {
+      throw new errors.NotSentError('internal', "You're offline.")
+    }
+    renderWith(view(card), client)
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect((await screen.findByRole('alert')).textContent).toMatch(/You're offline\. Nothing was sent\./)
+    act(() => client.setConnection('online'))
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    expect(screen.getByRole('button', { name: 'Send' })).toBeTruthy()
   })
 })
 

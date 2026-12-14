@@ -11,12 +11,12 @@ import { cn } from '../../ui/cn.ts'
 import { Button } from '../../ui/index.ts'
 import { restoreInboxItem, UNDO_MS, undoTarget } from './done.ts'
 
-type Offer = { item: InboxItemT; kind: 'done' | 'snoozed' }
+type Offer = { item: InboxItemT; kind: 'done' | 'snoozed'; expiresAt: number }
 const useUndoStore = create<{ offer: Offer | null }>(() => ({ offer: null }))
 
 /** `item` is the row as it was BEFORE the change, so Undo can put back what it was (an unread item stays unread). */
 export const offerUndo = (item: InboxItemT, kind: Offer['kind']) => {
-  useUndoStore.setState({ offer: { item, kind } })
+  useUndoStore.setState({ offer: { item, kind, expiresAt: Date.now() + UNDO_MS } })
   // The strip appears already filled, which a screen reader skips: the announcer says it instead (so the strip has no live role).
   announce(kind === 'done' ? ANNOUNCE.markedDone : ANNOUNCE.snoozed, SOURCE.inboxUndo)
 }
@@ -31,7 +31,14 @@ export function UndoStrip({ floating = false }: { floating?: boolean }) {
   const approving = useApprovalOpen() // the approval sheet owns the screen
   useEffect(() => {
     if (!offer) return
-    const t = setTimeout(() => (useUndoStore.getState().offer === offer ? clearUndo() : undefined), UNDO_MS)
+    const expire = () => (useUndoStore.getState().offer === offer ? clearUndo() : undefined)
+    // The window ends at a fixed time, so a screen opened after it discards the offer and one opened during it waits only what is left.
+    const left = offer.expiresAt - Date.now()
+    if (left <= 0) {
+      expire()
+      return
+    }
+    const t = setTimeout(expire, left)
     return () => clearTimeout(t)
   }, [offer])
   if (!offer || approving) return null

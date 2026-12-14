@@ -26,6 +26,18 @@ struct CatchupRun {
   var noMain = false
   /// A run that a quit or a crash cut off: the checkout is already on the commit, so the wait is followed by the restarts, not by a move.
   var resumed = false
+  /// Why the last look was not quiet (`AutoUpdater.catchupReasons`: fixed words and thread ids only, never pane text); empty: it was quiet.
+  var lastWhy: [String] = []
+  /// When (awake) `catchup_waiting` was last logged: once a minute at most.
+  var waitLoggedAt: Double?
+}
+
+extension AutoUpdater.Hooks {
+  /// The two looks of one reading `read(staleHoldAfter)`: the ordinary update's never lets a stale hold fall through (nil), the launch
+  /// catch-up's does after `AutoUpdate.catchupStaleHold` (#1484). The app's wiring takes both from here.
+  public static func looks(_ read: @escaping @Sendable (Double?) -> [String]) -> (look: @Sendable () -> [String], catchup: @Sendable () -> [String]) {
+    ({ read(nil) }, { read(AutoUpdate.catchupStaleHold) })
+  }
 }
 
 extension AutoUpdater {
@@ -141,6 +153,42 @@ extension AutoUpdater {
     }
   }
 
+  /// How often a waiting catch-up says why (audit), whatever the look rate.
+  static let catchupWaitingEvery = 60.0
+  /// The most of the reasons a note in catchup.json holds.
+  static let catchupNoteReasonMax = 120
+
+  /// A look's reasons as the catch-up writes them down: the look's own tokens, but what an outside text could fill (Main's activity word, the
+  /// names of background processes) is replaced by a fixed word, and a thread id is kept only when it is plainly an id. Never pane text.
+  static func catchupReasons(_ tokens: [String]) -> [String] {
+    var out: [String] = []
+    for t in tokens {
+      let safe: String
+      switch UpdateWaitReason(logToken: t) {
+      case .mainActivity: safe = "main active"
+      case .backgroundWork: safe = "background work"
+      case .threadBackgroundWork: safe = "thread background work"
+      case .unrecognized: safe = "other"
+      case .thread(let id, _):
+        safe = id.unicodeScalars.allSatisfy({ $0.isASCII && ($0.properties.isAlphabetic || $0.properties.numericType != nil || "-_.".unicodeScalars.contains($0)) }) ? t : "thread busy"
+      default: safe = t
+      }
+      if !out.contains(safe) { out.append(safe) }
+    }
+    return out
+  }
+
+  /// The reasons as one capped text ("a; b"), at most `catchupNoteReasonMax` characters: what the note and the audit lines both keep.
+  static func catchupReasonText(_ reasons: [String]) -> String {
+    let all = reasons.joined(separator: "; ")
+    return all.count > catchupNoteReasonMax ? String(all.prefix(catchupNoteReasonMax - 3)) + "..." : all
+  }
+
+  /// The reasons as the note keeps them: ": a; b", capped; nothing when there are none.
+  static func catchupNoteReasons(_ reasons: [String]) -> String {
+    reasons.isEmpty ? "" : ": " + catchupReasonText(reasons)
+  }
+
   private func catchupNote(_ key: String, _ what: String) {
     var r = catchupRecord()
     if r.count > 50 { r = [:] }
@@ -172,7 +220,8 @@ extension AutoUpdater {
   /// until `catchupMaxTries`; then the pair stops for good and the notice is the last word. The failure is in the window every time and
   /// in the thread once per reason (`line`: other words for it).
   private func catchupTransient(
-    _ key: String, _ why: AutoUpdate.Failure, line: String? = nil, say: Bool = true, clearPending: Bool = true, beforeMove: Bool = false
+    _ key: String, _ why: AutoUpdate.Failure, line: String? = nil, say: Bool = true, clearPending: Bool = true, beforeMove: Bool = false,
+    reasons: [String] = []
   ) {
     // a busy-capped pair stays open for "never quiet" and for a failure before anything moved (a fetch, the script, the checks); a failure
     // after the move (the prepare, the proof, a rollback) is counted like any other and ends the back-off, or it would be run every hour
@@ -187,7 +236,8 @@ extension AutoUpdater {
     catchupBackoff = nil
     let n = catchupTries(key) + 1
     audit("catchup_failed", ["why": why.rawValue, "try": "\(n)"])
-    catchupNote(key, n >= Self.catchupMaxTries ? "gave_up:" + why.rawValue : "tries:\(n) " + why.rawValue)
+    let detail = Self.catchupNoteReasons(reasons)  // "busy: main has a draft": the prefix words stay as every reader has them
+    catchupNote(key, n >= Self.catchupMaxTries ? "gave_up:" + why.rawValue + detail : "tries:\(n) " + why.rawValue + detail)
     catchup = nil
     if clearPending { catchupClearPending() }  // the checkout is back; when it could not be put back the record stays, and the next launch settles it
     guard say || n >= Self.catchupMaxTries else { return setStatus(.idle) }
@@ -269,13 +319,21 @@ extension AutoUpdater {
   func catchupStep(_ now: Double) {
     guard var run = catchup else { return }
     guard run.proving else {
-      var quiet = hooks.look().isEmpty
+      var why = Self.catchupReasons((hooks.catchupLook ?? hooks.look)())
       let ownerNow = hooks.ownerActivity()
       if ownerNow != run.owner {
-        quiet = false
+        why.append(UpdateWaitReason.ownerWrote.logToken)
         run.owner = ownerNow
+      } else if why.isEmpty {  // only a quiet look asks the app's own questions
+        if !(hooks.healthy() || hooks.sdkMainUp()) { why.append(UpdateWaitReason.appNotHealthy.logToken) }
+        if !hooks.mainCanRestart() { why.append(UpdateWaitReason.mainWouldNotRestart.logToken) }
       }
-      if quiet, !(hooks.healthy() || hooks.sdkMainUp()) || !hooks.mainCanRestart() { quiet = false }
+      let quiet = why.isEmpty
+      run.lastWhy = why
+      if !quiet, run.waitLoggedAt.map({ now - $0 >= Self.catchupWaitingEvery }) ?? true {
+        run.waitLoggedAt = now
+        audit("catchup_waiting", ["why": Self.catchupReasonText(why)])
+      }
       switch run.wait.look(quiet: quiet, now: now, cap: run.cap ?? options.quietCap) {
       case .go:
         guard run.resumed else { return catchupMove(run, now: now) }
@@ -286,17 +344,17 @@ extension AutoUpdater {
         catchupStep(now)
       case .wait: catchup = run
       case .gaveUp:
-        audit("gave_up_waiting", ["why": "catchup"])
+        audit("gave_up_waiting", ["for": "catchup", "why": Self.catchupReasonText(run.lastWhy)])
         if run.cap != nil {  // a back-off retry: never counted, the offer stays and the next retry comes later
           catchup = nil
           return setStatus(.finishUpdate(version: options.appVersion ?? ""))
         }
         guard catchupTries(run.key) + 1 >= Self.catchupMaxTries else {
-          return catchupTransient(run.key, .busy, say: false)  // counted
+          return catchupTransient(run.key, .busy, say: false, reasons: run.lastWhy)  // counted
         }
         // the third wait that never ended: not silence, but the owner's Finish update, on this launch and every later one
         audit("catchup_failed", ["why": AutoUpdate.Failure.busy.rawValue, "try": "\(Self.catchupMaxTries)"])
-        catchupNote(run.key, "gave_up:" + AutoUpdate.Failure.busy.rawValue)
+        catchupNote(run.key, "gave_up:" + AutoUpdate.Failure.busy.rawValue + Self.catchupNoteReasons(run.lastWhy))
         var offer = run
         offer.wait = QuietWait(since: hooks.awake())
         catchup = nil

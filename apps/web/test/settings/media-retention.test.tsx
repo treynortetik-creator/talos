@@ -51,4 +51,42 @@ describe('the Storage section', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Remove older files' }))
     await waitFor(() => expect(patch).toHaveBeenCalledWith({ media_keep_days: 30 }))
   })
+
+  it('Dismissing the warning returns keyboard focus to the retention selector', async () => {
+    render(
+      <ClientProvider client={createFakeClient()}>
+        <MediaRetentionSection readOnly={false} />
+      </ClientProvider>,
+    )
+    const select = await screen.findByLabelText('Keep message attachments on this Mac')
+    await waitFor(() => expect((select as HTMLSelectElement).disabled).toBe(false))
+    select.focus()
+    await userEvent.selectOptions(select, '30')
+    await screen.findByRole('button', { name: 'Cancel' })
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() =>
+      expect(document.activeElement?.tagName + '#' + document.activeElement?.id).toBe('SELECT#media-keep'),
+    )
+  })
+
+  it('disallows another choice while a retention change is still saving', async () => {
+    const client = createFakeClient()
+    let release: () => void = () => {}
+    vi.spyOn(client, 'patchConfig').mockImplementation(
+      () => new Promise<never>((r) => (release = () => r(undefined as never))),
+    )
+    render(
+      <ClientProvider client={client}>
+        <MediaRetentionSection readOnly={false} />
+      </ClientProvider>,
+    )
+    const select = (await screen.findByLabelText('Keep message attachments on this Mac')) as HTMLSelectElement
+    await waitFor(() => expect(select.disabled).toBe(false))
+    await userEvent.selectOptions(select, '30')
+    await userEvent.click(screen.getByRole('button', { name: 'Remove older files' }))
+    await waitFor(() => expect(select.disabled).toBe(true))
+    release()
+    await waitFor(() => expect(select.disabled).toBe(false))
+  })
 })

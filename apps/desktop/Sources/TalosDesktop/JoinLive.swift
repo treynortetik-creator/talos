@@ -20,10 +20,14 @@ enum JoinLive {
   /// `configureWeb(relayUrl, env)`: loads the Talos window from the new address. The app's own window by default; a test passes a spy.
   static func deps(
     model: SupervisorController,
-    configureWeb: @escaping @MainActor (_ relayUrl: String, _ env: [String: String]) -> Void = { url, env in
-      WebController.shared.configure(relayUrl: url, configEnv: env)
-    }
+    configureWeb: (@MainActor (_ relayUrl: String, _ env: [String: String]) -> Void)? = nil
   ) -> JoinServerModel.Deps {
+    // Settings (no closure given): a relay added after setup also re-reads whether the window's device is pinned, which only decides whether
+    // Connect this Mac is offered; nothing starts by itself
+    let configureWeb = configureWeb ?? { @MainActor url, env in
+      WebController.shared.configure(relayUrl: url, configEnv: env)
+      WebController.shared.refreshDevicePinned()
+    }
     let home = Home()
     // the look at the command's environment takes a login shell: off the main thread, and the undo offer follows when it is in
     Task.detached {

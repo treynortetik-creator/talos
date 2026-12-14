@@ -150,33 +150,45 @@ struct CompanionPlacementTests {
     }
   }
 
-  @Test func roundsWalkOutAndBackInEightPointStepsUnderEightSeconds() {
+  @Test func roundsWalkOutThreeCyclesAndBackInTwoLegsThatTakeEightSeconds() {
     let v = big.visibleFrame
     let start = CGPoint(x: 400, y: 78)
     let (xs, right) = CompanionPlacement.roundsPath(start: start, size: size, in: v)
     #expect(right, "toward the middle: more room on the right")
-    #expect(xs.count <= 45)
-    #expect(xs.last == start.x, "back where he started")
-    #expect(xs.max()! - start.x <= 176)
-    var prev = start.x
-    for x in xs { #expect(abs(x - prev) == 8); prev = x }
-    #expect(Double(xs.count) / 6 < 8, "at 6 fps")
+    #expect(xs == [592, 400], "192 pt out, then back where he started")
+    let plan = CompanionWalkPlan(homeX: start.x, places: xs)
+    #expect(plan.total <= CompanionWalkPlan.ceiling, "384 pt at 48 pt/s is 8 s")
     let (left, r2) = CompanionPlacement.roundsPath(start: CGPoint(x: 1700, y: 78), size: size, in: v)
     #expect(r2 == false)
-    #expect(left.min()! >= 1700 - 176)
+    #expect(left == [1508, 1700])
     #expect(CompanionPlacement.roundsPath(start: CGPoint(x: 0, y: 0), size: size, in: CGRect(x: 0, y: 0, width: 96, height: 104)).xs.isEmpty)
   }
 
-  @Test func aShortWanderGoesOutAFewStepsAndBackAndNeverFurtherThanItsReach() {
+  @Test func aLegClampedByTheScreenIsRoundedDownToWholeWalkCyclesAndUnderOneCycleThereIsNoWalk() {
+    let r = CompanionPlacement.walkCycle
+    #expect(r == 64)
+    for (room, want) in [(0, 0), (63.9, 0), (64, 64), (127, 64), (128, 128), (191, 128), (192, 192), (5000, 192)] as [(CGFloat, CGFloat)] {
+      #expect(CompanionPlacement.legDistance(room: room, reach: CompanionPlacement.roundsReach) == want, "room \(room)")
+    }
+    #expect(CompanionPlacement.legDistance(room: 5000, reach: CompanionPlacement.wanderReach) == 64, "a wander is one cycle")
+    // Through the whole path: 150 pt free on the right of a 96 pt sprite.
+    let v = CGRect(x: 0, y: 70, width: 400 + 96 + 150, height: 985)
+    let (xs, right) = CompanionPlacement.roundsPath(start: CGPoint(x: 400, y: 78), size: size, in: v)
+    #expect(right == false, "more room on the left (400)")
+    #expect(xs == [400 - 192, 400])
+    let (tight, _) = CompanionPlacement.roundsPath(start: CGPoint(x: 400, y: 78), size: size, in: CGRect(x: 400 - 100, y: 70, width: 100 + 96 + 50, height: 985))
+    #expect(tight == [400 - 64, 400], "100 pt of room: one cycle, not 100")
+    let (none, _) = CompanionPlacement.roundsPath(start: CGPoint(x: 400, y: 78), size: size, in: CGRect(x: 400 - 60, y: 70, width: 60 + 96 + 60, height: 985))
+    #expect(none.isEmpty, "60 pt each way: under one cycle, the walk is declined")
+  }
+
+  @Test func aShortWanderGoesOneCycleOutAndBack() {
     let v = big.visibleFrame
     let start = CGPoint(x: 400, y: 78)
     let (xs, right) = CompanionPlacement.roundsPath(start: start, size: size, in: v, reach: CompanionPlacement.wanderReach)
     #expect(right)
-    #expect(xs.last == start.x, "back where he started")
-    #expect(xs.max()! - start.x <= CompanionPlacement.wanderReach)
-    #expect(CompanionPlacement.wanderReach < 176, "shorter than a Rounds walk")
-    #expect(xs.count < CompanionPlacement.roundsPath(start: start, size: size, in: v).xs.count)
-    #expect(xs.count >= 2)
+    #expect(xs == [464, 400])
+    #expect(CompanionPlacement.wanderReach == 64 && CompanionPlacement.roundsReach == 192)
   }
 
   @Test func theKeepClearZoneCoversTheWholePathPlusSixtyPoints() {

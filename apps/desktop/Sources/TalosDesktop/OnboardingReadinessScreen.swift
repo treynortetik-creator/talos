@@ -16,6 +16,11 @@ struct ReadinessScreen: View {
         if case .failed(let why) = flow.start {
           Text(OnboardingCopy.startFailedTitle).font(OB.heading(30)).accessibilityAddTraits(.isHeader)
           Text(why).font(OB.body(15)).foregroundStyle(OB.danger).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+          if extras.replacing {
+            Text(OnboardingCopy.replacingHelper).font(OB.body(15, .medium))
+          } else if extras.replaceHelperOffered {
+            Button(OnboardingCopy.replaceHelper, action: actions.replaceHelper).buttonStyle(PillStyle(kind: .outline, padding: 20))
+          }
           muted(OnboardingCopy.sendThis, size: 14)
         } else {
           Text(OnboardingCopy.readinessTitle).font(OB.heading(30)).accessibilityAddTraits(.isHeader)
@@ -25,6 +30,10 @@ struct ReadinessScreen: View {
             ForEach(flow.readinessRows, id: \.id) { row in
               rowView(row)
             }
+          }
+          if let note = extras.oldRelayNote {
+            Text(note).font(OB.body(14)).foregroundStyle(OB.muted).fixedSize(horizontal: false, vertical: true)
+              .accessibilityIdentifier("old-server-note")
           }
           if flow.start == .starting {
             HStack(spacing: 10) {
@@ -43,7 +52,12 @@ struct ReadinessScreen: View {
       Spacer()
       if case .failed = flow.start {
         Button(extras.detailsCopied ? OnboardingCopy.copiedDetails : OnboardingCopy.copyDetails, action: actions.copyDetails).buttonStyle(PillStyle(kind: .outline, padding: 20))
+        if flow.offersSetUpWithoutServer {
+          Button(OnboardingCopy.setUpWithoutServer, action: actions.setUpWithoutServer).buttonStyle(PillStyle(kind: .outline, padding: 20))
+            .disabled(extras.replacing)
+        }
         Button(OnboardingCopy.startAgain, action: actions.startAgain).buttonStyle(PillStyle()).keyboardShortcut(.defaultAction)
+          .disabled(extras.replacing)
       } else {
         if !flow.startEnabled, flow.start == .idle { Text(OnboardingCopy.readinessStartHint).font(OB.body(13)).foregroundStyle(OB.muted) }
         Button(OnboardingCopy.startButton, action: actions.startTalos)

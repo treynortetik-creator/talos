@@ -10,7 +10,14 @@ import { KeyedChain } from '../keyed-chain.ts'
 import type { Logger } from '../log.ts'
 import { runCommandAsync } from '../run-command.ts'
 import { type PointLocation, releasePoint, type UNDO_RETENTION, type UndoPointRow, type UndoPoints } from './points.ts'
-import { cleanEnv, inside, realpathOrAncestor, type Snapshot, type SnapshotOpts, snapshotFolder } from './snapshot.ts'
+import {
+  cleanEnv,
+  realpathOrAncestor,
+  type Snapshot,
+  type SnapshotOpts,
+  snapshotFolder,
+  snapshotGitRoot,
+} from './snapshot.ts'
 
 export const UNDO_HOLD_MS = 5000
 const RELEASE_TIMEOUT_MS = 10_000
@@ -24,8 +31,8 @@ export type UndoDeps = {
   env?: Record<string, string | undefined>
   snapshot?: (o: SnapshotOpts) => Promise<Snapshot>
   keep?: typeof UNDO_RETENTION
-  /** Points were recorded for these messages (their row is written): marks.ts tells the app of a late one. */
-  recorded?: (messageIds: readonly string[]) => void
+  /** Notify the app when a point arrives late, changes or is pruned. */
+  changed?: (messageIds: readonly string[]) => void
 }
 
 /** One turn: the owner messages it answers (the last one names the point) and the folder it runs in. */
@@ -121,12 +128,7 @@ export class UndoService {
     const had = t.messages.map((m) => points.get(m.id))
     // a point is taken once per message: one that has a row was handed over before (a replay after a crash, a route
     // seen twice), and its turn may have run since. Only a move to another folder takes a new one.
-    if (t.replace === 'elsewhere' && t.folder) {
-      const here = await realpathOrAncestor(t.folder)
-      // both sides resolved: a not_saved row can carry the folder as it was given, links and all
-      const roots = await Promise.all(had.map((r) => (r && r.root !== '' ? realpathOrAncestor(r.root) : undefined)))
-      if (roots.every((root) => root !== undefined && inside(here, root))) return
-    } else if (!t.replace && had.some((r) => r)) {
+    if (!t.replace && had.some((r) => r)) {
       // the others in the same turn: a point taken now could hold edits of a turn that already ran
       t.messages.forEach((m, i) => {
         if (!had[i])
@@ -138,7 +140,7 @@ export class UndoService {
             at,
           })
       })
-      this.deps.recorded?.(t.messages.filter((_, i) => !had[i]).map((m) => m.id))
+      this.deps.changed?.(t.messages.filter((_, i) => !had[i]).map((m) => m.id))
       return
     }
     const env = cleanEnv(this.deps.env ?? process.env)
@@ -149,6 +151,15 @@ export class UndoService {
     if (!t.folder) s = { state: 'not_saved', kind: 'copy', root: '', why: 'the folder is not known' }
     else {
       try {
+        if (t.replace === 'elsewhere' && had.every((r) => r?.root)) {
+          // An ignored folder needs a copy and a nested repo has its own Git root. Neither is saved by the parent.
+          const top = await snapshotGitRoot(t.folder, env, o.signal)
+          const kind = top ? 'git' : 'copy'
+          const here = await realpathOrAncestor(top ?? t.folder)
+          // A not_saved row can carry the folder as it was given, links and all.
+          const roots = await Promise.all(had.map((r) => (r?.kind === kind ? realpathOrAncestor(r.root) : undefined)))
+          if (roots.every((root) => root === here)) return
+        }
         s = await (this.deps.snapshot ?? snapshotFolder)({
           folder: t.folder,
           thread: last.thread,
@@ -183,7 +194,7 @@ export class UndoService {
         { replace: Boolean(t.replace) },
       )
     o.recorded() // delivery goes ahead now; what follows is clean-up
-    this.deps.recorded?.(t.messages.map((m) => m.id))
+    this.deps.changed?.(t.messages.map((m) => m.id))
     // a replaced point that this one did not overwrite (another folder, or this one failed) would be left behind
     const released = new Set<string>()
     for (const old of before) {
@@ -195,7 +206,12 @@ export class UndoService {
     }
     for (const thread of new Set(t.messages.map((m) => m.thread)))
       await points
-        .prune(thread, { undoDir: this.deps.undoDir, env, ...(this.deps.keep ? { keep: this.deps.keep } : {}) })
+        .prune(thread, {
+          undoDir: this.deps.undoDir,
+          env,
+          onDrop: (id) => this.deps.changed?.([id]),
+          ...(this.deps.keep ? { keep: this.deps.keep } : {}),
+        })
         .catch((e) => this.deps.log.warn('undo points not pruned', { error: (e as Error).message }))
   }
 }

@@ -117,7 +117,7 @@ export function ShareScreen({ store }: { store?: PendingStore } = {}) {
           <p className="m-0">Nothing to send yet.</p>
           <p className="m-0 text-sm">
             Use Share in another app and pick Talos (Android and desktop Chrome), or use the bookmarklet or the iPhone
-            Shortcut from Settings → Share from other apps.
+            Shortcut from Settings → Privacy &amp; sharing → Share from other apps.
           </p>
         </div>
       ) : (

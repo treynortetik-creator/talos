@@ -225,7 +225,12 @@ export const readThread: ToolRecord = {
         if (m.author === 'app')
           return `${m.id} ${m.created_at} app (outside text): ${wrapExternal(m.text ?? '', { source: 'App' })}${files}`
         const shared = m.share_content ? `\n${wrapShared(m.share_content, 'Shared page')}` : ''
-        return `${m.id} ${m.created_at} ${m.author}: ${text}${shared}${files}`
+        // the short answers an agent question offered stay on its row, so history shows the alternatives too
+        const offered =
+          Array.isArray(m.choices) && m.choices.length > 0
+            ? ` [choices: ${m.choices.map((c) => JSON.stringify(c)).join(', ')}]`
+            : ''
+        return `${m.id} ${m.created_at} ${m.author}: ${text}${offered}${shared}${files}`
       })
       const more = page.hasMore ? `\n(more: call again with before=${(page.messages[0] as { id: string }).id})` : ''
       // a row's text is anyone's words: a forged channel or other control tag in it stays words (bridge.ts setEmit)

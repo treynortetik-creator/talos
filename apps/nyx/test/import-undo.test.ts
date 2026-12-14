@@ -91,6 +91,45 @@ describe('pages the import changed get their earlier version back', () => {
   });
 });
 
+describe('a clock that stepped back between two runs', () => {
+  it('(a) between the runs: still restores the changed pages, the order is a sequence and not a time stamp', async () => {
+    const run1 = await doImport(ana, { 'U2b/Pi.md': TEXT('Pi', 1), 'U2b/Rho.md': TEXT('Rho', 1) });
+    const p0 = await pageRow('U2b/Pi.md');
+    // the wall clock is stepped back after run 1: its versions now carry a time later than anything run 2 will stamp
+    await db.admin.query("update nyx.page_versions set at = at + interval '1 hour' where page_id in (select id from nyx.pages where source_id like '%/U2b/%')");
+    const run2 = await doImport(ana, { 'U2b/Pi.md': TEXT('Pi', 2), 'U2b/Rho.md': TEXT('Rho', 2) });
+    expect(run2.result).toMatchObject({ created: 0, updated: 2 });
+    expect((await pageRow('U2b/Pi.md')).body).toContain('take 2');
+    const r = await undo(ana, run2.id);
+    expect(r.status).toBe(200);
+    expect(r.json.undo).toEqual({ archived: 0, restored: 2, kept_edited: 0, kept_ids: [], kept: [] });
+    const p2 = await pageRow('U2b/Pi.md');
+    expect(p2.body).toBe(p0.body);
+    expect((await versions(p2.id)).map((v) => v.kind)).toEqual(['import', 'import', 'restore']);
+    expect(run1.id).not.toBe(run2.id);
+  });
+});
+
+describe('a clock that stepped back inside a run', () => {
+  it('(b) after the commit began: every page the run wrote, created and changed, is still in the ledger and undone', async () => {
+    await doImport(ana, { 'U2c/Sigma.md': TEXT('Sigma', 1) });
+    const p0 = await pageRow('U2c/Sigma.md');
+    // the clock stepped back after import_commit_start: the run's versions are stamped an hour before its committing_at (the trigger moves committing_at ahead)
+    await db.admin.query(`create function nyx.t_step_back() returns trigger language plpgsql as $f$ begin
+      if new.state = 'committing' and old.state = 'previewed' then new.committing_at := new.committing_at + interval '1 hour'; end if; return new; end $f$`);
+    await db.admin.query('create trigger t_step_back before update on nyx.imports for each row execute function nyx.t_step_back()');
+    let run2: any;
+    try { run2 = await doImport(ana, { 'U2c/Sigma.md': TEXT('Sigma', 2), 'U2c/Tau.md': TEXT('Tau', 1) }); }
+    finally { await db.admin.query('drop trigger t_step_back on nyx.imports'); await db.admin.query('drop function nyx.t_step_back()'); }
+    expect(run2.result).toMatchObject({ created: 1, updated: 1 });
+    const r = await undo(ana, run2.id);
+    expect(r.status).toBe(200);
+    expect(r.json.undo).toEqual({ archived: 1, restored: 1, kept_edited: 0, kept_ids: [], kept: [] });
+    expect((await pageRow('U2c/Sigma.md')).body).toBe(p0.body);
+    expect((await pageRow('U2c/Tau.md')).status).toBe('archived');
+  });
+});
+
 describe('pages edited after the import are kept', () => {
   it('an edit, a check and a bring back each keep the page, which is counted and listed; the others are undone', async () => {
     const run1 = await doImport(ana, { 'U3/Eta.md': TEXT('Eta', 1), 'U3/Theta.md': TEXT('Theta', 1), 'U3/Iota.md': TEXT('Iota', 1), 'U3/Kappa.md': TEXT('Kappa', 1), 'U3/Lambda.md': TEXT('Lambda', 1) });

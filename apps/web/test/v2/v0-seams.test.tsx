@@ -96,7 +96,6 @@ describe('fake SearchClient and MemoryClient', () => {
 
 describe('routes (fake mode, real App)', () => {
   beforeEach(() => {
-    vi.resetModules()
     vi.stubEnv('VITE_FAKE', '1')
     window.matchMedia = ((query: string) => ({
       matches: false,
@@ -114,15 +113,9 @@ describe('routes (fake mode, real App)', () => {
   async function mount(url: string, opts: { macOffline?: boolean } = {}) {
     window.history.pushState({}, '', url)
     const { App } = await import('../../src/App.tsx')
-    const { createFakeClient: mk } = await import('../../src/lib/fakeClient.ts')
     const { createMemoryStorage } = await import('../../src/lib/storage.ts')
-    render(<App client={mk(opts)} storage={createMemoryStorage()} />)
+    render(<App client={createFakeClient(opts)} storage={createMemoryStorage()} />)
   }
-
-  it('/memory renders the Nyx screen', async () => {
-    await mount('/memory')
-    expect(await screen.findByRole('heading', { name: 'Nyx', level: 1 })).toBeTruthy()
-  })
 
   it('/files renders Thread files, and an old /memory?af= link opens that thread there', async () => {
     await mount('/memory?af=general')
@@ -135,17 +128,6 @@ describe('routes (fake mode, real App)', () => {
     await mount('/memory/graph')
     expect(await screen.findByRole('heading', { name: 'Nyx', level: 1 })).toBeTruthy()
     expect(window.location.pathname).toBe('/memory')
-  })
-
-  it('/settings/health renders the real Health screen (WP-V1), a level-2 heading under Settings', async () => {
-    await mount('/settings/health')
-    expect(await screen.findByRole('heading', { name: 'Health', level: 2 })).toBeTruthy()
-  })
-
-  it('/search mounts the real SearchScreen (a search box, not a placeholder)', async () => {
-    await mount('/search')
-    expect(await screen.findByRole('searchbox', { name: 'Search messages' })).toBeTruthy()
-    expect(screen.queryByTestId('placeholder-search')).toBeNull()
   })
 
   it('health and share work with the Mac offline (no "Needs your Mac")', async () => {

@@ -3,7 +3,7 @@
 // (the app's one jump-to-message, `/t/:id?m=`); "Search all threads" widens the same query. Words match SearchScreen's.
 import { MATCH_IN_LABEL } from '@talos-app/protocol'
 import { type KeyboardEvent, useEffect, useRef, useState } from 'react'
-import { useNavigate } from 'react-router'
+import { useLocation, useNavigate } from 'react-router'
 import { useTalos } from '../../lib/client.ts'
 import { clockTime, dayLabel } from '../../lib/format.ts'
 import { IconClose, IconSearch } from '../../ui/icons.tsx'
@@ -14,6 +14,14 @@ import { MIN_CHARS, SEARCH_WORDS } from './logic.ts'
 import { useSearchHits } from './useSearchHits.ts'
 
 const note = 'm-0 px-4 py-6 text-text-2'
+
+/** What the panel keeps in its history entry when a hit is opened, so browser Back reopens it as it was. */
+export type ThreadSearchMemo = { q: string; all: boolean }
+
+export function threadSearchMemo(state: unknown): ThreadSearchMemo | null {
+  const m = (state as { threadSearch?: Partial<ThreadSearchMemo> } | null)?.threadSearch
+  return m && typeof m.q === 'string' ? { q: m.q.slice(0, 200), all: m.all === true } : null
+}
 
 export function ThreadSearchPanel({
   threadId,
@@ -28,8 +36,10 @@ export function ThreadSearchPanel({
   const agent = useAgentName()
   const threads = useTalos((s) => s.threads)
   const macOnline = useTalos((s) => s.presence.bridge_online)
-  const [text, setText] = useState('')
-  const [all, setAll] = useState(false)
+  const location = useLocation()
+  const [memo] = useState(() => threadSearchMemo(location.state))
+  const [text, setText] = useState(memo?.q ?? '')
+  const [all, setAll] = useState(memo?.all ?? false)
   const state = useSearchHits(text, { threadId: all ? '' : threadId, limit: 50 })
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
@@ -153,7 +163,7 @@ export function ThreadSearchPanel({
         <p
           role="status"
           data-testid="thread-search-status"
-          className={`m-0 px-4 text-text-2 empty:sr-only ${state.kind === 'done' && state.hits.length > 0 ? 'pt-3 text-xs' : 'pt-6'}`}
+          className={`m-0 px-4 text-text-2 [overflow-wrap:anywhere] empty:sr-only ${state.kind === 'done' && state.hits.length > 0 ? 'pt-3 text-xs' : 'pt-6'}`}
         >
           {statusText}
         </p>
@@ -165,6 +175,11 @@ export function ThreadSearchPanel({
         {state.kind === 'error' && (
           <p role="alert" className={note}>
             {state.message}
+          </p>
+        )}
+        {state.kind === 'done' && state.indexing && (
+          <p className="m-0 px-4 pt-1 text-sm text-text-2" data-testid="thread-search-indexing">
+            Building the search index on your Mac… some results may be missing.
           </p>
         )}
         {state.kind === 'done' && state.hits.length === 0 && (
@@ -182,7 +197,12 @@ export function ThreadSearchPanel({
                   marks={h.marks}
                   badge={h.via === 'share' && h.match_in === 'text' ? 'in shared content' : MATCH_IN_LABEL[h.match_in]}
                   {...(h.attachment?.name ? { file: h.attachment.name } : {})}
-                  onOpen={() => nav(`/t/${h.thread_id}?m=${h.message_id}`)}
+                  onOpen={() => {
+                    // the panel is local state: park the query in this entry, so Back from the message finds it again
+                    const threadSearch: ThreadSearchMemo = { q: text, all }
+                    nav(location, { replace: true, state: { ...(location.state as object | null), threadSearch } })
+                    nav(`/t/${h.thread_id}?m=${h.message_id}`)
+                  }}
                 />
               </li>
             ))}

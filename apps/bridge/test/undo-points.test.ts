@@ -321,7 +321,17 @@ describe('UndoPoints', () => {
       pts.record(point(1, 3, 'c'.repeat(40)))
       return { code: 0, stdout: '', stderr: '' }
     }
-    await pts.prune('main', { undoDir: store, env, keep: { git: 1, copy: 1 }, run })
+    const dropped: string[] = []
+    expect(
+      await pts.prune('main', {
+        undoDir: store,
+        env,
+        keep: { git: 1, copy: 1 },
+        run,
+        onDrop: (id) => dropped.push(id),
+      }),
+    ).toBe(0)
+    expect(dropped).toEqual([])
     expect(pts.get('m_1')?.commit_id).toBe('c'.repeat(40))
   })
 

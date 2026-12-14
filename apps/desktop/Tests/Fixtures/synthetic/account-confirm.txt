@@ -1,0 +1,7 @@
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Switch this session to b@example.com?
+
+ ❯ Continue
+   Go back
+
+ Enter to confirm · Esc to exit

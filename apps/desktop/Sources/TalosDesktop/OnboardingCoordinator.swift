@@ -98,6 +98,10 @@ final class OnboardingCoordinator: ObservableObject {
     /// Starts the agent (if it does not run yet) and waits until it runs and, with `needsServer`, until its connection to the server is up.
     /// nil: it is up. Otherwise the plain reason it is not (the supervisor's own sentence when it gave one). Before any pairing is offered.
     var startTalos: (_ needsServer: Bool) async -> String? = { _ in nil }
+    /// Read after a start fails: the helper refused it because Claude is signed out (#1432), so setup shows its own sign-in step.
+    var startNeedsSignIn: () -> Bool = { false }
+    /// "Replace the old background helper": the helper's install asked again (it replaces an older kit's helper); returns when it is taken in.
+    var replaceHelper: () async -> Void = {}
     /// This Mac's own chat window sign-in, and whether that window is already signed in (the page said so).
     var macPairing: any MacPairing = NoMacPairing()
     var thisMacPinned: () -> Bool = { true }
@@ -109,8 +113,25 @@ final class OnboardingCoordinator: ObservableObject {
     var restartAgent: () -> Void = {}
     /// Whether a phone link can be made on this Mac now (the Mac already has somewhere to connect phones through).
     var hasRelay: () -> Bool = { false }
+    /// Whether this is a fresh setup: no `desktop.json` and no setup under way. Only then is the invite choice asked although a relay is known (the
+    /// relay may be an earlier install's).
+    var freshSetup: () -> Bool = { false }
+    /// Whether an earlier run of this setup was told to go on without a server (read once, when the setup opens).
+    var localOnlyChosen: () -> Bool = { false }
+    /// Keeps or drops that choice (`OnboardingMarker`), whenever the flow's choice changes.
+    var rememberLocalOnly: (Bool) -> Void = { _ in }
+    /// What setting an earlier install's relay files aside would do now (the files and the folder), or nil when `OldRelayLeftovers` would
+    /// move nothing. The invite screen shows it before the press.
+    var oldRelayPlan: () -> OldRelayLeftovers.Plan? = { nil }
+    /// Sets an earlier install's relay files aside (`OldRelayLeftovers`) and drops the relay the window found in them, but only when the plan
+    /// is still the one passed (what the screen showed); otherwise it moves nothing and says `.changed`. Only the owner's press of "I don't
+    /// have an invite" runs it, never launch or Get started.
+    var setAsideOldRelay: (OldRelayLeftovers.Plan?) -> OldRelayLeftovers.Outcome = { _ in .nothing }
     /// Asks the bridge for the agent's first hello (kept pending until the bridge takes it): `true` when the phone was connected.
     var requestHello: (Bool) -> Void = { _ in }
+    /// The owner chose to go on without a server: the chat window lets go of the relay it found (in memory only; no file is touched), so
+    /// Talos opens on the local chat, not on a page from a server that may be gone.
+    var forgetWindowRelay: () -> Void = {}
     var showTalos: () -> Void = {}
     var closeWindow: () -> Void = {}
     /// How often the internet is looked for while offline, and how often Apple's install is looked at.
@@ -129,7 +150,9 @@ final class OnboardingCoordinator: ObservableObject {
 
   struct NoApps: AppActivating {
     func isRunning(bundleID: String) -> Bool { false }
+    func yieldActivation(toBundleID: String) {}
     func activate(bundleID: String) -> Bool { false }
+    var frontmostBundleId: String? { nil }
   }
 
   enum ToolsSignal: Sendable { case asking, done }
@@ -161,12 +184,17 @@ final class OnboardingCoordinator: ObservableObject {
   private var signInToken: UUID?
   private var signInCheck = SignInCheck(claude: nil, env: [:], signedIn: nil)
   private var ended = false
+  /// What `deps.rememberLocalOnly` was last told (or `localOnlyChosen` read at the start).
+  private var localOnlyKept = false
   /// Set by "Try anyway" for the one run it starts.
   private var ignoreSpace = false
 
   init(deps: Deps) {
     self.deps = deps
-    flow = OnboardingFlow(needsInviteChoice: !deps.hasRelay())
+    let remembered = deps.localOnlyChosen()
+    localOnlyKept = remembered
+    // a remembered "no server" answers the invite question and the server wait for the rest of this setup
+    flow = OnboardingFlow(needsInviteChoice: !remembered && (!deps.hasRelay() || deps.freshSetup()), choseLocalSetup: remembered)
     self.deps.pairing.onEvent = { [weak self] e in self?.send(e) }
     self.deps.macPairing.onEvent = { [weak self] e in self?.send(e) }
   }
@@ -184,6 +212,12 @@ final class OnboardingCoordinator: ObservableObject {
     var next = flow
     let effects = next.apply(e)
     flow = next
+    if flow.choseLocalSetup != localOnlyKept {
+      localOnlyKept = flow.choseLocalSetup
+      deps.rememberLocalOnly(localOnlyKept)  // before the effects: `.finish` clears it with the marker
+    }
+    // #1393 R1-5: the offer follows the reason the screen shows, never a separate read of the helper's last problem
+    if case .failed(let why) = flow.start { extras.replaceHelperOffered = SuperviseAgent.offersReplace(problem: why) } else { extras.replaceHelperOffered = false }
     // the finished-screen hold ends with any press of Continue or Back and with any change of step: it must never fire later, on a
     // screen the owner reached by going back
     if e == .continuePressed || e == .back || flow.step != .ready {
@@ -191,6 +225,35 @@ final class OnboardingCoordinator: ObservableObject {
       holdTask = nil
     }
     perform(effects)
+    refreshOldRelayWarning()
+  }
+
+  /// What the invite screen showed before the press: the plan, and the words made from it. The press moves only when the plan is still this.
+  private var shownOldRelayPlan: OldRelayLeftovers.Plan?
+
+  /// The invite screen says, before the press, that an earlier server setup would be set aside (only when it would be).
+  private func refreshOldRelayWarning() {
+    let showing = flow.step == .join && flow.needsInviteChoice
+    let plan = showing ? deps.oldRelayPlan() : nil
+    shownOldRelayPlan = plan
+    let warning = plan.map { JoinCopy.oldServerWarning(folder: Self.shownPath($0.folder, userHome: deps.home)) }
+    if extras.oldRelayWarning != warning { extras.oldRelayWarning = warning }
+  }
+
+  /// A path the way the owner reads it: the user's folder as `~`.
+  static func shownPath(_ path: String, userHome: String) -> String {
+    path == userHome || path.hasPrefix(userHome + "/") ? "~" + path.dropFirst(userHome.count) : path
+  }
+
+  /// The plain line the next screen shows after the move was tried; nil when nothing was planned.
+  /// `serverKnown`: an old server is still known to the app, so `.nothing` (it was left in place) is said too.
+  static func oldRelayLine(_ outcome: OldRelayLeftovers.Outcome, userHome: String, serverKnown: Bool = false) -> String? {
+    switch outcome {
+    case .nothing, .changed: return serverKnown ? JoinCopy.oldServerLeftInPlace : nil
+    case .moved(let folder): return JoinCopy.oldServerMoved(folder: shownPath(folder, userHome: userHome))
+    case .notMoved: return JoinCopy.oldServerNotMoved
+    case .stuck(let folder, _): return JoinCopy.oldServerStuck(folder: shownPath(folder, userHome: userHome))
+    }
   }
 
   var actions: OnboardingActions {
@@ -220,14 +283,27 @@ final class OnboardingCoordinator: ObservableObject {
       withoutInvite: { [weak self] in
         guard let self, flow.step == .join, flow.needsInviteChoice, !join.screen.busy else { return }
         if case .joined = join.screen.phase { return }
+        // the one place an earlier install's relay files move: only what the screen showed, and only when plan() says nothing is in use
+        let outcome = deps.setAsideOldRelay(shownOldRelayPlan)
+        if outcome == .changed {
+          refreshOldRelayWarning()  // what would move is not what was shown: nothing moved, the screen says what it is now
+          return
+        }
         join.reset()
+        extras.oldRelayNote = Self.oldRelayLine(outcome, userHome: deps.home, serverKnown: deps.hasRelay())
         send(.withoutInvite)
       },
       wordsMatch: { [weak self] e, b in self?.wordsMatch(event: e, button: b) },
       wordsDontMatch: { [weak self] in self?.send(.wordsDontMatch) },
       retryPairing: { [weak self] in self?.retryPairing() },
-      startAgain: { [weak self] in self?.send(.startAgainPressed) },
+      startAgain: { [weak self] in
+        SuperviseAgentHost.shared.notePress(site: .setup)  // #1487: the owner's own press, read inside the button's action
+        guard let self, !self.extras.replacing else { return }  // #1393 R1-6: not while the replace runs
+        self.send(.startAgainPressed)
+      },
+      replaceHelper: { [weak self] in self?.replaceHelper() },
       macTryAgain: { [weak self] in self?.send(.macTryAgain) },
+      setUpWithoutServer: { [weak self] in self?.send(.setUpWithoutServer) },
       copyDetails: { [weak self] in self?.copyDetails() },
       showAppleWindow: { [weak self] in self?.showAppleWindow() },
       recheckSpace: { [weak self] in self?.recheckSpace() },
@@ -425,7 +501,12 @@ final class OnboardingCoordinator: ObservableObject {
     frontTask?.cancel()
     let apps = deps.appleApps
     let interval = deps.frontInterval
-    frontTask = Task { await AppleInstallerFront.bringForward(apps, interval: interval) }
+    frontTask = Task { [weak self] in
+      let front = await AppleInstallerFront.bringForward(apps, interval: interval)
+      guard !Task.isCancelled else { return }
+      // running but not in front after all the tries: the window is behind ours, and the step says where to click
+      self?.send(.appleWindowBehind(!front && AppleInstallerFront.isRunning(apps)))
+    }
   }
 
   /// "I don't see Apple's window": bring Apple's installer forward; only when it is not running at all is macOS asked for it again.
@@ -648,12 +729,27 @@ final class OnboardingCoordinator: ObservableObject {
   /// Starts the agent and waits for it, with the server's connection when there is a server. Never in `finish`: by then pairing was offered.
   private func runStart() {
     startTask?.cancel()
-    let needsServer = flow.joinedDuringSetup || deps.hasRelay()
+    let needsServer = !flow.choseLocalSetup && (flow.joinedDuringSetup || deps.hasRelay())  // "I don't have an invite" means no server, old or not
     startTask = Task { [weak self] in
       guard let self else { return }
       let why = await self.deps.startTalos(needsServer)
       guard !Task.isCancelled, !self.ended else { return }
-      if let why { self.send(.agentFailed(why)) } else { self.send(.agentUp(hasServer: needsServer, thisMacPinned: self.deps.thisMacPinned())) }
+      if let why { self.send(self.deps.startNeedsSignIn() ? .agentNeedsSignIn : .agentFailed(why)) } else { self.send(.agentUp(hasServer: needsServer, thisMacPinned: self.deps.thisMacPinned())) }
+    }
+  }
+
+  /// #1393: "Replace the old background helper" on the failed Start screen: the install is asked again, then the start goes again.
+  func replaceHelper() {
+    guard flow.step == .readiness, case .failed = flow.start, extras.replaceHelperOffered else { return }
+    guard !extras.replacing else { return }
+    extras.replaceHelperOffered = false
+    extras.replacing = true
+    Task { [weak self] in
+      guard let self else { return }
+      await self.deps.replaceHelper()
+      self.extras.replacing = false
+      guard !self.ended else { return }
+      self.send(.startAgainPressed)
     }
   }
 
@@ -675,6 +771,7 @@ final class OnboardingCoordinator: ObservableObject {
     OnboardingMarker.clear(home: deps.home)
     ended = true
     deps.requestHello(flow.phoneConnected)
+    if flow.choseLocalSetup { deps.forgetWindowRelay() }
     deps.showTalos()
     deps.closeWindow()
   }

@@ -296,6 +296,20 @@ describe('a question answered at the terminal sends nothing', () => {
     await sleep(t(700)) // timing-ok: past the unblock time
     expect(call.lines).toHaveLength(0)
   })
+
+  test('a withdrawn two-question prompt never marks the first answer sent', async () => {
+    const x = await start()
+    const call = hook(x.home, permLine(asked(Q1, Q2)))
+    await eventually(() => expect(questionCards(x)).toHaveLength(2))
+    const [first, second] = questionCards(x) as [CardT, CardT]
+    await x.app.resolveCard(first, 'primary', first.payload_hash, { choice: 0 })
+    await eventually(() => expect(x.bridge.ctx.ledger.get(first.id)?.state).not.toBe('pending'))
+    call.close()
+    expect(await call.result).toBeNull()
+    await eventually(() => expect(x.bridge.ctx.ledger.get(second.id)?.state).toBe('expired'))
+    expect(call.lines).toHaveLength(0)
+    expect(updates(x, first.id).some((u) => u.state === 'done' && u.result?.text === 'Sent to Claude Code')).toBe(false)
+  })
 })
 
 describe('everything else is as it was', () => {
@@ -360,6 +374,21 @@ describe('the real kit hook', () => {
         },
       },
     })
+  })
+
+  test('keeps phone buttons for distinct file choices distinguishable', async () => {
+    const x = await start()
+    const prefix = 'project-notes/'.repeat(10)
+    const labels = [prefix + 'draft.md', prefix + 'final.md']
+    const proc = run(x.home, asked({ ...Q1, options: labels.map((label) => ({ label, description: label })) }))
+    await eventually(() => expect(questionCards(x)).toHaveLength(1))
+    const card = questionCards(x)[0] as CardT
+    const options = (card.payload as { options: string[] }).options
+    await x.app.resolveCard(card, 'primary', card.payload_hash, { choice: 1 })
+    expect(await proc.exited).toBe(0)
+    const output = JSON.parse(await new Response(proc.stdout).text())
+    expect(output.hookSpecificOutput.decision.updatedInput.answers[Q1.question]).toBe(labels[1])
+    expect(options[0]).not.toBe(options[1])
   })
 
   test('the unblock reaches the agent through the hook as the fixed words', async () => {

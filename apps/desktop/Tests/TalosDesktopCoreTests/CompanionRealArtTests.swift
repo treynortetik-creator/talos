@@ -45,7 +45,8 @@ struct CompanionRealArtTests {
     let data = try #require(FileManager.default.contents(atPath: Self.dir.path + "/companion.json"))
     let a = try CompanionAtlas.decode(data).get()
     #expect(a.rejected.isEmpty, "rejected clips: \(a.rejected)")
-    for name in CompanionAtlas.knownClips {
+    // `sleep-loop` is optional art: until it ships the nap keeps its still (pinned by the sleep-loop test below).
+    for name in CompanionAtlas.knownClips where name != "sleep-loop" || a.clip(name) != nil {
       let clip = try #require(a.clip(name), "\(name)")
       if name == "statue" {
         #expect(clip.ember == nil, "the statue has no glow")
@@ -332,7 +333,7 @@ struct CompanionRealArtTests {
 
   @Test func theLoopsSheetIsListedWithItsGridAndEveryLoopIsOnItWithoutAGlowLayer() throws {
     let a = try manifest()
-    #expect(a.grid(.talosLoops) == .init(columns: 20, rows: 5), "the manifest grid drives the loader")
+    #expect(a.grid(.talosLoops) == .init(columns: 20, rows: 6), "the manifest grid drives the loader")
     for name in Self.loopClips {
       let clip = try #require(a.clip(name))
       #expect(clip.sheet == .talosLoops && clip.ember == nil, "\(name): the glow is in the body")
@@ -341,7 +342,42 @@ struct CompanionRealArtTests {
       #expect(clip.frames.map { $0.col } == Array(0..<clip.frames.count), "\(name): every cell plays once, in order")
     }
     #expect(CompanionAtlas.restLoopName(.idle) == "idle-loop" && CompanionAtlas.restLoopName(.holdStill("waiting")) == "needs-loop")
-    #expect(CompanionAtlas.restLoopName(.statue) == nil && CompanionAtlas.restLoopName(.nap) == nil && CompanionAtlas.restLoopName(.holdLast("running")) == nil)
+    #expect(CompanionAtlas.restLoopName(.statue) == nil && CompanionAtlas.restLoopName(.holdLast("running")) == nil)
+    #expect(CompanionAtlas.restLoopName(.nap) == "sleep-loop", "the sleeper breathes when the art has the clip")
+  }
+
+  /// The pixels of one cell of a shipped sheet at 2x, as RGBA bytes.
+  func cellPixels(sheetFile: String, columns: Int, rows: Int, col: Int, row: Int) throws -> [UInt8] {
+    let url = Self.dir.appendingPathComponent(sheetFile)
+    let src = try #require(CGImageSourceCreateWithURL(url as CFURL, nil))
+    let img = try #require(CGImageSourceCreateImageAtIndex(src, 0, nil))
+    let w = img.width / columns, h = img.height / rows
+    let cell = try #require(img.cropping(to: CGRect(x: col * w, y: row * h, width: w, height: h)))
+    var bytes = [UInt8](repeating: 0, count: w * h * 4)
+    let ctx = try #require(
+      CGContext(data: &bytes, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    ctx.draw(cell, in: CGRect(x: 0, y: 0, width: w, height: h))
+    return bytes
+  }
+
+  /// Art without the clip (the committed art today) keeps the nap's still: the rest has no loop to find. Once the art ships the
+  /// clip, the loop must start where `sleep` ends and wrap onto its own first cell.
+  @Test func theSleepLoopWhenTheArtHasItStartsWhereSleepEndsAndWrapsOntoItself() throws {
+    let a = try manifest()
+    guard let loop = a.clip("sleep-loop") else {
+      #expect(a.clip("nap") != nil || a.clip("statue") != nil, "no sleep-loop in this art: the nap still is what shows")
+      return
+    }
+    let sleep = try #require(a.clip("sleep"))
+    #expect(loop.loop && loop.sheet == .talosLoops && loop.ember == nil)
+    #expect(loop.frames.count >= 2 && loop.still == 0 && loop.frames.first?.col == 0, "cell 0 is the still and the first cell")
+    #expect(loop.frames.map(\.col) == Array(0..<loop.frames.count), "every cell plays once, in order, then it wraps to cell 0")
+    let g = a.grid(.talosLoops), lg = a.grid(.talosLife)
+    let first = try cellPixels(sheetFile: "talos-loops-2x.png", columns: g.columns, rows: g.rows, col: loop.frames[0].col, row: loop.row)
+    let last = try cellPixels(sheetFile: "talos-loops-2x.png", columns: g.columns, rows: g.rows, col: loop.frames.last!.col, row: loop.row)
+    let sleepEnd = try cellPixels(sheetFile: "talos-life-2x.png", columns: lg.columns, rows: lg.rows, col: sleep.frames.last!.col, row: sleep.row)
+    #expect(sleepEnd == first, "sleep's last cell is the loop's cell 0: lying down flows into the breathing")
+    #expect(last != first || loop.frames.count == 1, "the loop moves: its last cell differs from cell 0, so the wrap is the loop")
   }
 
   @Test func theBaseLoopsAreFourSecondsTheRotatingClipsMatchTheModelsLengths() throws {

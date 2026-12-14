@@ -185,6 +185,7 @@ struct SettingsView: View {
     if let r = p.relay {
       save { $0.relayUrl = r }
       web.configure(relayUrl: r, configEnv: model.configNow.env)
+      web.refreshDevicePinned()  // shows Connect this Mac when the window is signed in as an unpinned device; starts nothing
     }
     drafts.saved(model.configNow)
   }

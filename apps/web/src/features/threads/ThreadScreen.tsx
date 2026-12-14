@@ -1,6 +1,6 @@
 import { type InboxItemT, MsgId } from '@talos-app/protocol'
 import { Suspense, useEffect, useRef, useState } from 'react'
-import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router'
+import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import { useTalos } from '../../lib/client.ts'
 import { useThreadStatus } from '../../lib/threadStatus.ts'
 import { IconBack } from '../../ui/icons.tsx'
@@ -12,13 +12,17 @@ import { BugCornerButton } from '../bugreport/BugButton.tsx'
 import { useAwaitingOwner } from '../cards/useAwaitingOwner.ts'
 import { Composer } from '../composer/Composer.tsx'
 import { DropZone } from '../composer/DropZone.tsx'
+import { useCurtainAvailable } from '../curtain/entry.tsx'
+import { RawThread } from '../curtain/RawThread.tsx'
+import { ThreadViewSwitch } from '../curtain/ThreadViewSwitch.tsx'
+import { setCurtainView, useCurtainView } from '../curtain/viewMode.ts'
 import { UndoStrip } from '../inbox/undo.tsx'
 import { PaneToolbar } from '../panes/Panes.tsx'
 import { PHONE_QUERY } from '../phone/PhoneChrome.tsx'
 import { PhoneHeader } from '../phone/PhoneHeader.tsx'
 import { usePhonePanel } from '../phone/phoneStore.ts'
 import { ContextView, InboxScreen } from '../registry.ts'
-import { ThreadSearchPanel } from '../search/ThreadSearchPanel.tsx'
+import { ThreadSearchPanel, threadSearchMemo } from '../search/ThreadSearchPanel.tsx'
 import { useMediaQuery } from '../settings/useMedia.ts'
 import { SessionPill } from '../thread-sessions/SessionStatus.tsx'
 import { rowShowsSession, useSessionWords } from '../thread-sessions/useSessionWords.ts'
@@ -54,6 +58,13 @@ export function ThreadScreen({ highlightCard }: { highlightCard?: string }) {
 export function ThreadView({ threadId, highlightCard }: { threadId: string; highlightCard?: string | undefined }) {
   const nav = useNavigate()
   const agent = useAgentName()
+  const rawAvailable = useCurtainAvailable(threadId)
+  const rawChosen = useCurtainView(threadId) === 'raw'
+  // a card link (an approval push) must show the chat, where the card is: it never lands on the raw feed
+  const raw = rawAvailable && rawChosen && !highlightCard
+  useEffect(() => {
+    if (highlightCard && rawChosen) setCurtainView(threadId, 'chat')
+  }, [highlightCard, rawChosen, threadId])
   const threads = useTalos((s) => s.threads)
   const thread = threads.find((t) => t.id === threadId)
   const status = useThreadStatus(threadId)
@@ -66,7 +77,8 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
   const firstCard = useAwaitingOwner(threadId).find((c) => c.kind === 'permission')
   const [item, setItem] = useState<InboxItemT | null>(null)
   // the phone's thread search, laid over the thread (which stays mounted, so closing keeps the scroll place)
-  const [searching, setSearching] = useState(false)
+  const location = useLocation()
+  const [searching, setSearching] = useState(() => threadSearchMemo(location.state) !== null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const phone = useMediaQuery(PHONE_QUERY)
   // a header too narrow to name its actions (the panes or the session panel took the room) keeps only the thread menu, which
@@ -132,17 +144,24 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
               >
                 <IconBack />
               </button>
-              <div className="flex min-w-0 flex-1 items-center gap-3 py-2.5 md:pl-2">
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 py-2.5 md:pl-2">
                 <ThreadIcon id={thread.id} icon={thread.icon} color={thread.color} size={40} />
-                <h1 data-look-title className="m-0 min-w-0 truncate font-display text-xl font-semibold leading-tight">
+                <h1
+                  data-look-title
+                  className="m-0 min-w-[2em] max-w-max flex-1 truncate font-display text-xl font-semibold leading-tight"
+                >
                   {thread.name}
                 </h1>
-                <div aria-live="polite" className="flex min-w-0 items-center gap-2">
+                {/* Size the pill alongside the title. If even an ellipsis cannot fit, wrap before the pill. */}
+                <div aria-live="polite" className="contents">
                   {session ? (
                     // the thread's own session says what it is doing; it wins over the agent's own status line
                     <>
                       <SessionPill words={session} cardHref={firstCard ? `/card/${firstCard.id}` : undefined} />
-                      <span data-testid="header-session-short" className="min-w-0 truncate text-xs text-text-2">
+                      <span
+                        data-testid="header-session-short"
+                        className="min-w-0 max-w-max flex-1 truncate text-xs text-text-2"
+                      >
                         {session.short}
                       </span>
                     </>
@@ -150,7 +169,7 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
                     <>
                       <StatusWord state={state} pill />
                       {status?.label ? (
-                        <span className="min-w-0 truncate text-xs text-text-2">{status.label}</span>
+                        <span className="min-w-0 max-w-max flex-1 truncate text-xs text-text-2">{status.label}</span>
                       ) : null}
                     </>
                   )}
@@ -163,6 +182,9 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
             </header>
           </>
         )}
+        <div className="kb-hide-banner kb-hide-short-landscape">
+          <ThreadViewSwitch threadId={threadId} />
+        </div>
         <div className="kb-hide-banner kb-hide-short-landscape">
           <Banners />
         </div>
@@ -192,6 +214,8 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
               footer={<WorkingLine threadId={threadId} />}
             />
           </>
+        ) : raw ? (
+          <RawThread threadId={threadId} />
         ) : (
           <Timeline
             threadId={threadId}
@@ -205,7 +229,7 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
         <StoppedStrip threadId={threadId} />
         <WorkingRow threadId={threadId} />
         <Composer threadId={threadId} placeholder={isInbox ? 'Ask about your inbox' : `Message ${agent}`} />
-        <UndoStrip floating />
+        {isInbox ? null : <UndoStrip floating />}
         <ItemSheet item={item} onClose={() => setItem(null)} />
       </div>
       {phone && searching && (

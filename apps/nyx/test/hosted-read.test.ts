@@ -122,6 +122,123 @@ it('turning NYX_RELAY_CALLBACK off hides /read, even from a live granted token',
   }
 });
 
+it('NYX_RELAY_CALLBACK may list several relays: each one connects and reads, any other address is refused', async () => {
+  const second = 'https://relay-two.example.org/oauth/nyx';
+  const both = await startAuth(db, { relayCallback: `${callback}, ${second}` });
+  try {
+    const meta = await (await fetch(both.base + '/.well-known/oauth-protected-resource')).json();
+    expect(meta.scopes_supported).toContain('pages:read');
+    for (const relay of [callback, second]) {
+      const client = await register(both, relay, 'Memory');
+      const g = await connect(both, 'ben', password, { scope: 'pages:read', client, redirect: relay });
+      expect(g.tok.status, relay).toBe(200);
+      expect(g.cb.origin + g.cb.pathname).toBe(relay);
+      expect(g.page.text).toContain('started connecting this app');
+      const r = await fetch(both.base + '/read/search?q=juniper', { headers: { authorization: 'Bearer ' + g.tok.json.access_token } });
+      expect(r.status, relay).toBe(200);
+    }
+    for (const bad of ['https://relay-three.example.org/oauth/nyx', second + '/x', `${callback},${second}`])
+      await expect(register(both, bad), bad).rejects.toThrow();
+  } finally {
+    await both.close();
+  }
+});
+it('dropping a relay from the list cuts off its live grants at once, and leaves the other relay working', async () => {
+  const second = 'https://relay-two.example.org/oauth/nyx';
+  const both = await startAuth(db, { relayCallback: `${callback},${second}` });
+  let tokA = '', tokB = '';
+  try {
+    for (const relay of [callback, second]) {
+      const g = await connect(both, 'ben', password, { scope: 'pages:read', client: await register(both, relay, 'Memory'), redirect: relay });
+      if (relay === callback) tokA = g.tok.json.access_token; else tokB = g.tok.json.access_token;
+    }
+  } finally {
+    await both.close();
+  }
+  const onlyA = await startAuth(db, { relayCallback: callback });
+  try {
+    const get = (token: string) => fetch(onlyA.base + '/read/search?q=juniper', { headers: { authorization: 'Bearer ' + token } });
+    expect((await get(tokA)).status).toBe(200);
+    const r = await get(tokB);
+    expect(r.status).toBe(401);
+    expect(await r.text()).not.toContain('Juniper');
+  } finally {
+    await onlyA.close();
+  }
+});
+it('dropping a relay cuts off every grant its clients hold, nyx and chart:read included, and their refresh tokens (#1488)', async () => {
+  const second = 'https://relay-two.example.org/oauth/nyx';
+  const both = await startAuth(db, { relayCallback: `${callback},${second}` });
+  const held: Record<string, { tok: string; rt: string; client: string }> = {};
+  try {
+    for (const [name, relay, scope] of [['a-nyx', callback, 'nyx'], ['b-nyx', second, 'nyx'], ['b-chart', second, 'chart:read']] as const) {
+      const g = await connect(both, 'ben', password, { scope, client: await register(both, relay, 'Memory'), redirect: relay });
+      expect(g.tok.json.access_token, name).toBeTruthy();
+      held[name] = { tok: g.tok.json.access_token, rt: g.tok.json.refresh_token, client: g.clientId };
+    }
+  } finally {
+    await both.close();
+  }
+  const onlyA = await startAuth(db, { relayCallback: callback });
+  try {
+    const tools = (token: string) => fetch(onlyA.base + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: 'Bearer ' + token },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
+    const refresh = (h: { rt: string; client: string }) => tokenPost(onlyA, { grant_type: 'refresh_token', refresh_token: h.rt, client_id: h.client });
+    // the relay still listed keeps working
+    expect((await tools(held['a-nyx'].tok)).status).toBe(200);
+    expect((await refresh(held['a-nyx'])).status).toBe(200);
+    // the dropped relay's clients get nothing, whatever the scope
+    for (const name of ['b-nyx', 'b-chart']) {
+      const r = await tools(held[name].tok);
+      expect(r.status, name).toBe(401);
+      expect(await r.text(), name).not.toContain('Juniper');
+      const t = await refresh(held[name]);
+      expect(t.json.error, name).toBe('invalid_grant');
+      expect(t.json.access_token, name).toBeUndefined();
+    }
+  } finally {
+    await onlyA.close();
+  }
+  // refused before anything rotated: with the relay listed again, the same refresh token still works
+  const again = await startAuth(db, { relayCallback: `${callback},${second}` });
+  try {
+    const t = await tokenPost(again, { grant_type: 'refresh_token', refresh_token: held['b-nyx'].rt, client_id: held['b-nyx'].client });
+    expect(t.status).toBe(200);
+    expect(t.json.access_token).toBeTruthy();
+  } finally {
+    await again.close();
+  }
+});
+it('a pages:read token from a client that is not a relay client is 403 insufficient_scope at /mcp while hosted relay access is off', async () => {
+  const loopback = 'http://127.0.0.1:43998/callback';
+  const token = (await connect(auth, 'ben', password, { scope: 'pages:read', client: await register(auth, loopback, 'Local reader'), redirect: loopback })).tok.json.access_token;
+  expect(token).toBeTruthy();
+  const off = await startAuth(db, {});
+  try {
+    const r = await fetch(off.base + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: 'Bearer ' + token },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
+    expect(r.status).toBe(403);
+    expect(r.headers.get('www-authenticate')).toContain('insufficient_scope');
+  } finally {
+    await off.close();
+  }
+});
+it('one client may name at most one relay callback, so dropping a relay cannot be dodged by a client registered for both', async () => {
+  const second = 'https://relay-two.example.org/oauth/nyx';
+  const both = await startAuth(db, { relayCallback: `${callback},${second}` });
+  try {
+    const r = await fetch(both.base + '/register', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ redirect_uris: [second, callback], token_endpoint_auth_method: 'none', client_name: 'Memory' }) });
+    expect(r.status).toBe(400);
+  } finally {
+    await both.close();
+  }
+});
+it('refuses to start when any listed relay callback is not an exact https address', async () => {
+  for (const list of [`${callback},http://relay-two.example.org/oauth/nyx`, `${callback},https://relay-two.example.org/oauth/nyx?x=1`, `${callback},not a url`, ',', ' , '])
+    await expect(startAuth(db, { relayCallback: list }), list).rejects.toThrow(/NYX_RELAY_CALLBACK/);
+});
+
 async function mcpTools(token: string): Promise<{ status: number; names: string[] }> {
   const r = await fetch(auth.base + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: 'Bearer ' + token },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
@@ -156,16 +273,20 @@ it('stops a revoked pages:read grant at /mcp as it does at /read', async () => {
   expect((await mcpTools(g.tok.json.access_token)).status).toBe(401);
   expect((await mcpCall(auth, g.tok.json.access_token, 'nyx_open', { id: mine })).text).not.toContain('Juniper');
 });
-it('turns a pages:read grant away from /mcp with 403 while hosted relay access is off, and leaves scope nyx alone', async () => {
+it('turns the relay\'s grants away from /mcp while hosted relay access is off, whatever their scope (#1488), and leaves scope nyx alone for other clients', async () => {
   const token = (await grant()).tok.json.access_token;
-  const full = (await connect(auth, 'ben', password, { client: await register(auth, callback, 'Direct'), redirect: callback })).tok.json.access_token;
+  const viaRelay = (await connect(auth, 'ben', password, { client: await register(auth, callback, 'Direct'), redirect: callback })).tok.json.access_token;
+  const loopback = 'http://127.0.0.1:43999/callback';
+  const full = (await connect(auth, 'ben', password, { client: await register(auth, loopback, 'Local'), redirect: loopback })).tok.json.access_token;
   const off = await startAuth(db, {});
   try {
     expect((await mcpTools(token)).status).toBe(200);
-    const r = await fetch(off.base + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: 'Bearer ' + token },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
-    expect(r.status).toBe(403);
-    expect(r.headers.get('www-authenticate')).toContain('insufficient_scope');
+    for (const t of [token, viaRelay]) {
+      const r = await fetch(off.base + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: 'Bearer ' + t },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
+      expect(r.status).toBe(401);
+      expect(await r.text()).not.toContain('Juniper');
+    }
     expect((await mcpCall(off, full, 'nyx_search', { q: 'juniper' })).status).toBe(200);
   } finally {
     await off.close();

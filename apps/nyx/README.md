@@ -1,5 +1,7 @@
 # Nyx
 
+> This code is edited only in the Talos repository's `apps/nyx`. The Nyx repository is a mirror published by `scripts/nyx-mirror.sh`, so don't edit it there.
+
 Nyx is a small shared-memory service for people and their AI assistants. It stores short pages of knowledge in three places:
 
 - **mine**: private to one person,
@@ -318,7 +320,8 @@ routes hash (its `/healthz`: one sha256 over the `edge/Caddyfile` and `edge/rout
 ### Hosted relay access
 
 Set `NYX_RELAY_CALLBACK` on the core to the relay's exact HTTPS callback URL, for example
-`https://relay.example.com/oauth/nyx`. Deploy the matching edge routes and run migrations.
+`https://relay.example.com/oauth/nyx`. For more than one relay, list each exact callback, separated by commas;
+the core refuses to start if any entry is not an exact https address. Deploy the matching edge routes and run migrations.
 Register a public OAuth client at `/register` for Memory and for each approved agent. Give each
 a descriptive client name and the configured callback in `redirect_uris`. Start a distinct
 authorization-code flow with S256 PKCE for each consumer. Use the discovered Nyx issuer,

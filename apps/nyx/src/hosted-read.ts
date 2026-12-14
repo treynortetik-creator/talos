@@ -18,7 +18,10 @@ function reference(page: PageRef, origin: string) {
 export async function requireActiveGrant(c: pg.PoolClient, d: Deps, auth: AuthInfo): Promise<void> {
   const active = await c.query('select 1 from nyx.active_read_grants where grant_key=$1 and client_id=$2 and resource=$3',
     [auth.extra?.grant ?? null, auth.clientId, d.resource]);
-  if (!active.rowCount) throw new ApiError(401, 'invalid_token', 'Inactive grant.', {}, { 'www-authenticate': 'Bearer error="invalid_token"' });
+  // A grant also works only while its client still returns to a listed relay (one relay per client, enforced at /register): taking a relay off NYX_RELAY_CALLBACK cuts its grants off at once (and verifyAccessToken cuts every other scope its clients hold: clientCutOff in oauth.ts).
+  const client = await c.query('select redirect_uris from nyx.oauth_client_get($1)', [auth.clientId]);
+  const listed = (client.rows[0]?.redirect_uris as string[] | undefined)?.some((u) => d.relayCallbacks.includes(u));
+  if (!active.rowCount || !listed) throw new ApiError(401, 'invalid_token', 'Inactive grant.', {}, { 'www-authenticate': 'Bearer error="invalid_token"' });
 }
 
 export async function hostedRead(d: Deps, req: Request, res: Response) {

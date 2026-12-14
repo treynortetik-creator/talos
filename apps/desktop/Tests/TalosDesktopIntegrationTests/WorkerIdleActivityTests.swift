@@ -218,7 +218,7 @@ struct WorkerIdleActivity {
 
   /// Control: a worker waiting on the owner (a dialog on screen) is never idle-parked; answered, it parks.
   @Test func aWorkerWaitingOnTheOwnerBlocksTheParkEvenWithAStatusLineRepainting() throws {
-    let r = try WorkerRig(scenario: scenario, extraEnv: ["FAKE_RV_STATUS": "4"])
+    let r = try WorkerRig(scenario: scenario, extraEnv: ["FAKE_RV_STATUS": String(format: "%g", 4 * waitScale)])
     defer { r.teardown() }
     let flag = r.root + "/dialog", gone = r.root + "/gone"
     r.env["FAKE_RV_DIALOG"] = flag
@@ -226,16 +226,19 @@ struct WorkerIdleActivity {
     // A status repaint changes the screen, and a dialog counts only once the screen has held still for `dialogSettle`, so the flag drops
     // for that long after each repaint. The busy window is what covers the gap (a repaint is output, so the worker is busy for it), as in
     // the app, where it is 15 s against a settle of 5: here the window is the longer of the two too, and shorter than the 4 s between repaints.
-    r.manager(idle: WorkerRig.noIdleLimit, busyWindow: 2.5)
-    r.mgr.tune { $0.dialogSettle = 0.5 }
+    // Parking needs the gap after a repaint, with the worker not busy and the screen settled without the dialog, to meet a manager tick
+    // past the idle limit. Those windows run in real time, so on a loaded machine the gap was missed. Every one of them is stretched
+    // by `waitScale`, as the waits are, so their ratios hold and the gap grows with the load allowance.
+    r.manager(idle: WorkerRig.noIdleLimit, busyWindow: 2.5 * waitScale)
+    r.mgr.tune { $0.dialogSettle = 0.5 * waitScale }
     r.mgr.startTicking()
     try r.wake("trip")
     #expect(r.wait(8) { r.up("trip") }, "\(r.why("trip"))")
     #expect(r.wait(8) { r.typedLines.count == 1 }, "the pointer never went in: \(r.why("trip"))")
     FileManager.default.createFile(atPath: flag, contents: nil)
     #expect(r.wait(10) { r.mgr.needsYou()["trip"] != nil }, "the dialog was never flagged: \(r.mgr.needsYou())")
-    r.startIdleLimit(3)
-    #expect(r.staysUp(for: 5, "parked while waiting on the owner"), "more than the idle limit")
+    r.startIdleLimit(3 * waitScale)
+    #expect(r.staysUp(for: 5 * waitScale, "parked while waiting on the owner"), "more than the idle limit")
     FileManager.default.createFile(atPath: gone, contents: nil)
     #expect(r.wait(12) { r.state("trip") == "parked" }, "control: answered, it parks: \(r.why("trip"))")
   }

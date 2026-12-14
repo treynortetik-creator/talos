@@ -67,6 +67,8 @@ from collections import defaultdict
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, os.path.join(HERE, "memory"))
 import corpus  # noqa: E402  (stdlib only)
+from rerank_when import DECISION_WORDS, QUESTION_WORDS, is_question_shaped, rerank_decision, rerank_force  # noqa: E402,F401
+from recall_defuse import defuse, defuse_inline  # noqa: E402  (note text is cleaned before it is printed)
 
 ROOT = corpus.ROOT
 INDEX_DB = os.path.join(ROOT, ".index", "memory.db")
@@ -347,7 +349,7 @@ def line_of(path, chunk_text, probe=40):
 
 
 def links_of(path):
-    return sorted(set(re.findall(r"\[\[([^\]|#]+)", text_of(path))))
+    return sorted(set(defuse_inline(x) for x in re.findall(r"\[\[([^\]|#]+)", text_of(path))))
 
 
 # --------------------------------------------------------------------------------------- link menu (--expand)
@@ -445,7 +447,62 @@ def note_card(path):
         typ = t.group(1).strip("\"' ") if t else ""
         desc = d.group(1).strip("\"' ") if d else ""
     desc = _LINK_RE.sub(lambda mm: link_slug(mm.group(1)), desc)       # show names, not raw [[ ]]
-    return typ, " ".join(desc.split())
+    return defuse_inline(typ), defuse_inline(desc)
+
+
+SUPERSEDED_FACTOR = 0.3     # a note marked as replaced keeps this share of its score (RECALL_SUPERSEDED_FACTOR overrides)
+_EMPTY_MARK = frozenset(("", "null", "none", "~", "[]", '""', "''", "[[]]"))
+_SUPERSEDED = {}            # path -> None or {"by": slug}
+
+
+def superseded_factor():
+    """The score multiplier for a superseded note: RECALL_SUPERSEDED_FACTOR when it is a number from 0 to 1, else 0.3."""
+    try:
+        v = float(os.environ.get("RECALL_SUPERSEDED_FACTOR", ""))
+    except ValueError:
+        return SUPERSEDED_FACTOR
+    return v if 0.0 <= v <= 1.0 else SUPERSEDED_FACTOR
+
+
+def _clean_slug(value):
+    """A frontmatter value as one short printable name: the first [[link]] if there is one, else the text; nothing but
+    letters (any script), digits, dot, dash, underscore and space survives, so a note cannot smuggle markup into the printed label."""
+    m = _LINK_RE.search(value)
+    name = link_slug(m.group(1)) if m else link_slug(value.split(",")[0].strip("\"' []"))
+    return defuse_inline(re.sub(r"[^\w.\- ]", "", name)[:80].strip())
+
+
+def superseded_info(path):
+    """None for a current note; {"by": "<name or ''>"} when its frontmatter (first block, first 6000 characters) says
+    `status: superseded` or has a non-empty `superseded_by:`. An unreadable note is current."""
+    if path in _SUPERSEDED:
+        return _SUPERSEDED[path]
+    info = None
+    try:
+        m = re.match(r"^---\s*\n(.*?)\n---\s*(\n|$)", text_of(path)[:6000], re.S)
+        if m:
+            st = re.search(r"(?m)^status:[ \t]*(.*?)\s*$", m.group(1))
+            by = re.search(r"(?m)^superseded_by:[ \t]*(.*?)\s*$", m.group(1))
+            raw = by.group(1).strip() if by else ""
+            if by and not raw:      # a block list: the first `- item` line under the key
+                item = re.search(r"(?m)^superseded_by:[ \t]*\n[ \t]*-[ \t]+(.*?)\s*$", m.group(1))
+                raw = item.group(1).strip() if item else ""
+            has_by = raw.strip("\"' ").lower() not in _EMPTY_MARK
+            if has_by or (st and st.group(1).strip("\"' ").lower() == "superseded"):
+                info = {"by": _clean_slug(raw) if has_by else ""}
+    except Exception:  # noqa: BLE001  never an error: the note is simply treated as current
+        info = None
+    _SUPERSEDED[path] = info
+    return info
+
+
+def _sink_superseded(files):
+    """Current notes first, superseded after; the order inside each group is kept."""
+    return [f for f in files if not superseded_info(f)] + [f for f in files if superseded_info(f)]
+
+
+def _mark(info):
+    return "" if not info else ("  [SUPERSEDED by %s]" % defuse_inline(info["by"]) if info["by"] else "  [SUPERSEDED]")
 
 
 def link_menu(path, include_hubs=None):
@@ -462,15 +519,22 @@ def link_menu(path, include_hubs=None):
         seen.add(slug)
         rel = idx["paths"].get(slug)
         if not rel:
-            unresolved.append(raw.split("|")[0].split("#")[0].strip())
+            unresolved.append(defuse_inline(raw.split("|")[0].split("#")[0].strip()))
             continue
         n = idx["counts"].get(slug, 0)
         is_hub = n >= idx["threshold"]
         if is_hub and not include_hubs:
-            hubs.append({"slug": slug, "inbound": n})
+            hubs.append({"slug": defuse_inline(slug), "inbound": n})
             continue
         typ, desc = note_card(os.path.join(ROOT, rel))
-        links.append({"slug": slug, "path": rel, "type": typ, "description": desc, "inbound": n, "hub": is_hub})
+        shown = defuse_inline(rel)       # a file name is note-derived text too
+        entry = {"slug": defuse_inline(slug), "path": shown, "type": typ, "description": desc, "inbound": n, "hub": is_hub}
+        if shown != rel:
+            entry["file_altered"] = True
+        sup = superseded_info(os.path.join(ROOT, rel))
+        if sup:
+            entry["superseded_by"] = defuse_inline(sup["by"])
+        links.append(entry)
     hubs.sort(key=lambda h: -h["inbound"])
     return {"links": links, "hubs_skipped": hubs, "unresolved": unresolved}
 
@@ -479,9 +543,9 @@ def format_menu(menu, cap=MENU_MAX):
     """The menu as text lines (no indent)."""
     out = []
     for e in menu["links"][:cap]:
-        d = e["description"]
+        d = defuse_inline(e["description"])
         d = d if len(d) <= DESC_MAX else d[:DESC_MAX - 3].rstrip() + "..."
-        out.append("%s (%s)%s -- %s" % (e["slug"], e["type"] or "?", "  [hub]" if e["hub"] else "", d or "(no description)"))
+        out.append("%s (%s)%s -- %s" % (defuse_inline(e["slug"]), defuse_inline(e["type"]) or "?", ("  [hub]" if e["hub"] else "") + (_mark({"by": e["superseded_by"]}) if "superseded_by" in e else ""), d or "(no description)"))
     if len(menu["links"]) > cap:
         out.append("(+%d more)" % (len(menu["links"]) - cap))
     if menu["unresolved"]:
@@ -494,37 +558,19 @@ def format_menu(menu, cap=MENU_MAX):
     return out
 
 
-# ------------------------------------------------------------------------------------ rerank: when it runs by itself
-QUESTION_WORDS = frozenset("who what when where why how which did do does is are was were can should".split())
-DECISION_WORDS = frozenset(("decide", "decided", "decision"))
+# ------------------------------------------------------------------------------------ gap leads, and when rerank runs by itself
+# (the pure decision is scripts/memory/rerank_when.py)
 
 
-def is_question_shaped(query):
-    """True when the query ends with '?', starts with a question word, or has decide/decided/decision as a word. Dumb on
-    purpose, so it is easy to predict: a name, a ticket key or a two-word topic stays False."""
-    q = (query or "").strip()
-    if q.endswith("?"):
-        return True
-    toks = [t.strip("\"'`()[]{}<>,.;:!?") for t in q.lower().split()]
-    toks = [t for t in toks if t]
-    return bool(toks) and (toks[0] in QUESTION_WORDS or any(t in DECISION_WORDS for t in toks))
-
-
-def rerank_force(argv, environ=None):
-    """(on, source) when the caller forced it, else None. --no-rerank beats --rerank; flags beat the environment.
-    TALOS_RECALL_RERANK is the variable; RECALL_RERANK (the older name) still works when it is not set."""
-    environ = os.environ if environ is None else environ
-    if "--no-rerank" in argv:
-        return (False, "--no-rerank")
-    if "--rerank" in argv:
-        return (True, "--rerank")
-    for var in ("TALOS_RECALL_RERANK", "RECALL_RERANK"):
-        v = str(environ.get(var, "")).strip().lower()
-        if v in ("1", "true", "yes", "on"):
-            return (True, "%s=1" % var)
-        if v in ("0", "false", "no", "off"):
-            return (False, "%s=0" % var)
-    return None
+def note_gap(query, cov, results, sem_ok):
+    """Save a weak or empty search as a lead for the dream cycle (gap_log.py). Silent: prints nothing, never changes the
+    results or their order, and a broken log never breaks a search."""
+    try:
+        sys.path.insert(0, HERE)
+        import gap_log
+        gap_log.log_search(query, cov, results, sem_ok)
+    except BaseException:
+        pass
 
 
 def probe_seconds():
@@ -554,19 +600,6 @@ def rerank_gate():
     if not secs < RERANK_MAX_SECONDS:
         return False, "it took %.1f s" % secs
     return True, "measured %.1f s" % secs
-
-
-def rerank_decision(query, force, sem_state, gate):
-    """-> {"on", "mode": forced|auto, "why", "off_note"}. off_note is the reason to tell the owner (auto mode only)."""
-    if force is not None:
-        return {"on": force[0], "mode": "forced", "why": "forced %s by %s" % ("on" if force[0] else "off", force[1]), "off_note": None}
-    if not is_question_shaped(query):
-        return {"on": False, "mode": "auto", "why": "auto: not a question", "off_note": None}
-    if not gate[0]:
-        return {"on": False, "mode": "auto", "why": "auto: off (%s)" % gate[1], "off_note": gate[1]}
-    if sem_state not in ("live", "stale"):
-        return {"on": False, "mode": "auto", "why": "auto: needs the semantic search stack", "off_note": None}
-    return {"on": True, "mode": "auto", "why": "auto: a question, and a cold rerank took %s here" % gate[1].replace("measured ", ""), "off_note": None}
 
 
 def note_rerank_off(reason):
@@ -627,18 +660,31 @@ def search_one(query, k, expand, sem_hits, sem_err, sem_state, rerank=False, lex
         except OSError:
             age_days = 180.0
         score[f] *= 1.0 + 0.15 * max(0.0, 1.0 - age_days / 180.0)
+    factor = superseded_factor()
+    for f in score:     # a note marked as replaced stays findable but sinks, before the cut to the top results
+        if superseded_info(f):
+            score[f] *= factor
     fused = sorted(score, key=lambda f: (-score[f], f))
     if rerank:
         fused = _rerank(query, fused, methods, sem_state)
+        if RERANK_INFO.get(query, {}).get("applied"):
+            n = RERANK_INFO[query]["n"]     # the head the reranker really re-sorted; the tail keeps its order
+            fused = _sink_superseded(fused[:n]) + fused[n:]
     results = []
     for f in fused[:k]:
         ch = chunks.get(f)
-        row = {"file": os.path.relpath(f, ROOT), "via": sorted(methods[f]), "snippet": snippet(f, query),
+        real = os.path.relpath(f, ROOT)
+        row = {"file": defuse_inline(real), "_real": real, "via": sorted(methods[f]), "snippet": defuse(snippet(f, query)),
                "links": links_of(f) if expand else None}
+        sup = superseded_info(f)
+        if sup:
+            row.update(superseded=True, superseded_by=defuse_inline(sup["by"]))
+        if row["file"] != real:
+            row["file_altered"] = True       # the printed name is cleaned: it may no longer be a real file name
         if expand:
             row["link_menu"] = link_menu(f)
         if ch:
-            row.update(heading=ch["heading"], chunk=ch["text"][:400], chunk_score=ch["score"], line=line_of(f, ch["text"]))
+            row.update(heading=defuse_inline(ch["heading"]), chunk=defuse(ch["text"])[:400], chunk_score=ch["score"], line=line_of(f, ch["text"]))
         results.append(row)
     return results
 
@@ -656,7 +702,8 @@ def coverage(query, results):
         blob = " ".join(str(r.get(x) or "") for x in ("file", "heading", "chunk", "snippet")).lower()
         covered |= {t for t in qterms if t in blob}
     missing = sorted(qterms - covered)
-    both = sum(1 for r in results if len(r.get("via") or []) > 1)
+    # corroborated = found by BOTH search arms; "rerank" only reorders, so it is never a second arm
+    both = sum(1 for r in results if {"lexical", "semantic"} <= set(r.get("via") or []))
     sem_backed = sum(1 for r in results if "semantic" in (r.get("via") or []))
     gaps, notes = [], []
     if missing and len(missing) > len(qterms) * 0.6:
@@ -669,13 +716,18 @@ def coverage(query, results):
     top = results[0]
     if top.get("chunk_score") is not None and top["chunk_score"] < 0.5:
         gaps.append("Weak top score (%.2f): treat as a lead, not an answer." % top["chunk_score"])
-    old = [r["file"] for r in results[:3] if os.path.exists(os.path.join(ROOT, r["file"]))
-           and (time.time() - os.path.getmtime(os.path.join(ROOT, r["file"]))) > 90 * 86400]
+    old = [r["file"] for r in results[:3] if os.path.exists(os.path.join(ROOT, r.get("_real", r["file"])))
+           and (time.time() - os.path.getmtime(os.path.join(ROOT, r.get("_real", r["file"])))) > 90 * 86400]
     if old:
         notes.append("Top hits older than 90 days: " + ", ".join(old))
     conf = "high" if both >= 2 else ("low" if both == 0 else "medium")
     return {"confidence": conf, "gaps": gaps, "notes": notes, "unmatched_terms": missing,
             "corroborated_hits": both, "semantic_hits": sem_backed}
+
+
+def _public(rows):
+    """Result rows as printed: without the internal real file name (kept only so files can still be opened by it)."""
+    return [{k: v for k, v in r.items() if k != "_real"} for r in rows]
 
 
 def control_term():
@@ -701,9 +753,9 @@ def diagnose_empty(sem_state):
                           "there is nothing to search yet; that is not evidence of absence."]
     ct = control_term()
     if not lexical_rank(ct):
-        return "broken", ['positive control "%s" ALSO matched nothing.' % ct,
+        return "broken", ['positive control "%s" ALSO matched nothing.' % defuse_inline(ct),
                           "the search path is degraded: do NOT report this as 'nothing recorded'."]
-    lines = ['positive control "%s" matched: the lexical search path works.' % ct]
+    lines = ['positive control "%s" matched: the lexical search path works.' % defuse_inline(ct)]
     if sem_state == "stale":
         return "stale", lines + ["the semantic index is more than %dh old: recent notes are not in it. Refresh: "
                                  "%s %s" % (STALE_HOURS, venv_python(), os.path.join(HERE, "memory", "mem_index.py"))]
@@ -840,6 +892,8 @@ def main(argv):
 
     if batch or as_json:
         cov = {q: coverage(q, results[q]) for q in queries}
+        for q in queries:
+            note_gap(q, cov[q], results[q], state == "live")
         payload = {"semantic": state, "semantic_status": status_text, "coverage": cov}
         if rerank:
             payload["rerank"] = {q: RERANK_INFO.get(q, {"applied": False}) if decisions[q]["on"] else {"applied": False} for q in queries}
@@ -850,9 +904,9 @@ def main(argv):
             verdict, why = diagnose_empty(state)
             payload["empty_verdict"] = {"verdict": verdict, "why": why, "queries": zero}
         if batch:
-            payload["batch"] = results
+            payload["batch"] = {q: _public(results[q]) for q in queries}
         else:
-            payload.update(query=queries[0], results=results[queries[0]])
+            payload.update(query=queries[0], results=_public(results[queries[0]]))
         print(json.dumps(payload, indent=2))
         return 0
 
@@ -868,7 +922,7 @@ def main(argv):
                   if rr.get("applied") else "   (rerank: requested but NOT applied: %s)" % rr.get("why", "unavailable"))
     print('recall: "%s"   (semantic: %s)%s\n' % (q, status_text, rr_txt))
     for i, r in enumerate(res, 1):
-        print("%d. [%-16s] %s" % (i, "+".join(r["via"]), r["file"]))
+        print("%d. [%-16s] %s%s" % (i, "+".join(r["via"]), r["file"], _mark({"by": r["superseded_by"]}) if r.get("superseded") else ""))
         if r.get("heading") or r.get("line"):
             loc = ":%s" % r["line"] if r.get("line") else ""
             print("      @ %s%s%s" % (r["file"], loc, ("  (%s)" % r["heading"]) if r.get("heading") else ""))
@@ -881,6 +935,7 @@ def main(argv):
             for line in format_menu(r["link_menu"]):
                 print("        %s" % line)
     cov = coverage(q, res)
+    note_gap(q, cov, res, state == "live")
     if (not res) or cov.get("confidence") in ("none", "low"):
         verdict, why = diagnose_empty(state)
         if verdict == "empty":

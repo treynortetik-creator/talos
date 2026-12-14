@@ -91,6 +91,22 @@ describe('bug hunt #5: the agent posts into an archived thread', () => {
     expect(text(r)).toContain('Ask the owner to unarchive it')
     expect(text(r)).not.toContain('instead')
   })
+
+  test('a card cannot create a pending approval in an archived thread', async () => {
+    const h = await startHarness({ config: withProj(true) })
+    stops.push(() => h.stop())
+    const result = await h.bridge.callTool('card', {
+      thread_id: PROJ.id,
+      kind: 'generic',
+      title: 'Review draft',
+      primary_label: 'Approve',
+      kill_label: 'Dismiss',
+      risk: 'low',
+      origin: 'chat',
+    })
+    const pending = h.bridge.ctx.ledger.list('pending').filter((row) => row.thread_id === PROJ.id)
+    expect({ pending: pending.length, refused: result.isError === true }).toEqual({ pending: 0, refused: true })
+  })
 })
 
 describe('bug hunt #5: a background job whose result thread is archived', () => {

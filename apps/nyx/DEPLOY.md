@@ -1,5 +1,7 @@
 # Deploying Nyx on Railway
 
+> This code is edited only in the Talos repository's `apps/nyx`. The Nyx repository is a mirror published by `scripts/nyx-mirror.sh`, so don't edit it there.
+
 Copy the [private operations template](docs/private-ops.example.md) into private operator storage. Fill in the deployment IDs, DNS records, upstream addresses and verified proxy ranges there. Store credentials in the service secret store. The service names below are roles you can assign in your environment.
 
 **Three rules that run through the whole document.**
@@ -7,6 +9,19 @@ Copy the [private operations template](docs/private-ops.example.md) into private
 1. **The admin login.** Every variable that holds the database's admin login (`NYX_ADMIN_URL`, `NYX_RESTORE_ADMIN_URL`, `PROOF_SOURCE_ADMIN_URL`, `PROOF_RESTORED_ADMIN_URL`) is set only for the run that needs it: add it, deploy, read the log, **delete it again**. At rest only the database service itself holds the admin password (as its own `POSTGRES_PASSWORD`). `core` uses the `nyx_app` login; the nightly backup uses the read-only `nyx_backup` login.
 2. **No service deploys before its variables are set.** A Railway service starts building as soon as a repository is connected to it. So services are created **empty** and given their dashboard settings (section 1) and variables first; the repository is connected to each one only at its own step. **Turn off automatic deploys on each service (Settings, Deploy: automatic deploys off, or "wait for CI") right after connecting it**, before the next step; update later by the procedure in section 4.
 3. **After any variable change or deploy, check that the NEW deployment is the active one** (green, with the log of the new start). A deployment that fails its healthcheck leaves the previous one serving, with the old settings.
+
+## Publishing
+
+After a landing that touches `apps/nyx`, run `scripts/nyx-mirror.sh push` in the Talos repository. This script is the only way to publish Nyx. It fetches `origin main` first (give `--no-fetch` to work offline; a failed fetch stops the run, so a stale split is never judged), publishes a split of `apps/nyx` to the mirror and refuses anything but a fast-forward. An unreachable mirror is an error, never an empty mirror. Make a core deploy from the mirror only when `scripts/nyx-mirror.sh check` says `in-sync`.
+
+The script pushes from a throwaway scratch repository, not from the Talos checkout. Talos's pre-push hook gates every push from the checkout and would read the split's paths as Talos paths. The content is already gated by landing on Talos `main`, so the scratch repository has no hooks and the checkout's hook settings stay as they are. Four guards, each a refusal:
+
+1. The commit that is split must be on `origin/main`, never a working tree or a side branch.
+2. The split's tree must equal `apps/nyx` at that commit.
+3. Pushes are fast-forward only. The one-time history switch is `cutover --expect <full sha> --ok`, which also needs equal trees and pushes with a lease on that sha.
+4. The mirror URL (`NYX_MIRROR_URL` or `git config talos.nyxMirror`) must end in `nyx` or `nyx.git`, must not be the Talos origin URL and must not resolve to the Talos repository itself.
+
+Before any network step the script also refuses a git `url.<base>.insteadOf` or `pushInsteadOf` rule that covers the mirror URL (it would send the push to a repository the guards did not check), and it turns a relative local mirror path into an absolute one once and uses that string everywhere.
 
 ## 1. What gets deployed
 
@@ -34,14 +49,16 @@ Ports: `edge` 8080, `web` 3000, `core` 3939, `embed` 8080, `rerank` 8080, `db` 5
 |---|---|---|---|---|---|---|---|
 | `edge` | `edge/Dockerfile` | `caddy-nonroot run --config /etc/caddy/Caddyfile --adapter caddyfile` | `/healthz` | 60 | on failure | 5 | |
 | `web` | `railway/web.Dockerfile` | `node web-start.mjs` | `/healthz` | 60 | on failure | 5 | |
-| `core` | `Dockerfile` | `node src/server.ts` | `/healthz` | 60 | on failure | 5 | |
+| `core` | `Dockerfile` | `node src/server.ts` | `/healthz/live` | 60 | on failure | 5 | |
 | `embed` | `railway/embed.Dockerfile` | `/app/entrypoint.sh text-embeddings-router --json-output` | `/health` | 120 | on failure | 5 | |
 | `rerank` | `railway/rerank.Dockerfile` | `/app/entrypoint.sh text-embeddings-router --json-output` | `/health` | 120 | on failure | 5 | |
 | `migrate` | `Dockerfile` | `node src/migrate-cli.ts` | | | never | | |
 | `admin` | `Dockerfile` | `node src/admin-cli.ts` | | | never | | |
 | `backup` | `railway/backup.Dockerfile` | `/app/railway/backup/entrypoint.sh node /app/railway/backup/backup.mjs` | | | never | | `17 3 * * *` |
 
-Timeouts are in seconds. An empty healthcheck cell means no healthcheck. `admin`'s start command is changed per run (see step 9) and put back to this one after.
+Timeouts are in seconds. An empty healthcheck cell means no healthcheck.
+
+**`core`'s healthcheck is `/healthz/live`, not `/healthz`.** It answers 200 only when the build has every feature live Nyx depends on (`src/live-features.ts`: Claude's claude.com sign-in callback, and several relays in `NYX_RELAY_CALLBACK` separated by commas), and 503 naming the missing one otherwise. A core built from an older commit has no such path and answers 404, so its deploy fails the healthcheck and Railway keeps serving the running core: a deploy that would cut off Claude's claude.com sign-in or a relay is refused. **Order when moving a running core to this path:** every source the core is deployed from (this repository's `apps/nyx` and the Nyx repository itself) must have `/healthz/live` first, or a good deploy from the one without it is refused. Then deploy a core that has it, check `GET /healthz/live` on it answers 200 from inside the platform's network, and only then change the healthcheck path in the service's Settings. Changed first, the redeploy the change starts fails its healthcheck and is refused, and the old core keeps serving with the old settings (rule 3). `admin`'s start command is changed per run (see step 9) and put back to this one after.
 
 Set the build context to `apps/nyx`. The Dockerfile paths in the table are relative to that directory.
 
@@ -128,7 +145,7 @@ On `core` set:
 - `NYX_HOST=0.0.0.0` (the image default). **If your environment is a legacy one (created before 2025-10-16, IPv6 only on the private network), set `NYX_HOST=::`** (Railway docs: Private Networking, How it works).
 - `NYX_DATABASE_URL`: the `nyx_app` login (user `nyx_app`, the password from `NYX_APP_PASSWORD`) on the **private** address of `db`.
 - `NYX_PUBLIC_URL`: `<PUBLIC_URL>` (https).
-- For hosted Talos access, set `NYX_RELAY_CALLBACK` to the exact HTTPS callback on your relay. See “Hosted relay access” in README.md for client registration and scopes.
+- For hosted Talos access, set `NYX_RELAY_CALLBACK` to the exact HTTPS callback on your relay, or to several separated by commas (one per relay whose Talos may connect). See “Hosted relay access” in README.md for client registration and scopes.
 - `NYX_JWT_KEYS`, `NYX_COOKIE_KEY`, `NYX_EDGE_KEY`.
 - `NYX_ALLOWED_EMAILS`, `NYX_GOOGLE_CLIENT_ID`, `NYX_GOOGLE_CLIENT_SECRET` (from step 2).
 - Do **not** set `NYX_DEV` or `NODE_ENV` (the image is production). The development token issuer and sign-in shortcut are not in the image at all, in no layer.

@@ -1,12 +1,12 @@
 // Bug hunt 2026-11-10 #2: the Mac refuses a card tap (the phone's clock is over 2 min off, or any other refusal made
 // before the Mac acted) and the relay kept the card `resolved` while the Mac kept it `pending`: no device could answer it.
 import { bindingFrom, payloadHash } from '@talos-app/protocol'
-import { mkFrame, sleep } from '@talos-app/testkit'
+import { mkFrame, sleep, t } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { startTestRelay, type TestRelay } from '../core/harness.ts'
 import { kit } from '../core/helpers.ts'
 
-vi.setConfig({ testTimeout: 30_000 })
+vi.setConfig({ testTimeout: t(30_000) })
 
 let relay: TestRelay | null = null
 afterEach(async () => {
@@ -74,7 +74,7 @@ describe('bug hunt #2: a card tap the Mac refuses', () => {
       await w.bridge.expectFrame('card.resolve', (f) => f.id === first.id, { direction: 'in' })
       w.bridge.send(mkFrame('error', { ref: first.id, code, message: 'closed on the Mac' }))
       await w.tapper.expectFrame('error', (f) => f.ref === first.id)
-      await sleep(150)
+      await sleep(t(150))
       expect(cardState(w.relay, w.card.id)).toBe('resolved')
       expect(w.other.rec.of('card.update', 'in').filter((f) => f.card_id === w.card.id)).toEqual([])
     })
@@ -94,7 +94,7 @@ describe('bug hunt #2: a card tap the Mac refuses', () => {
     await w.other.expectFrame('card.update', (f) => f.card_id === w.card.id && f.state === 'resolved')
     w.bridge.send(mkFrame('error', { ref: first.id, code: 'stale', message: 'late' }))
     await w.tapper.expectFrame('error', (f) => f.ref === first.id)
-    await sleep(150)
+    await sleep(t(150))
     expect(cardState(w.relay, w.card.id)).toBe('resolved')
   })
 })

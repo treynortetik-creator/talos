@@ -28,6 +28,7 @@ import {
   utf8Len,
   WEEKDAYS,
   type WhenKind,
+  whenFromForm,
 } from './logic.ts'
 import { MemoryToggle } from './MemoryToggle.tsx'
 import { ProposalCard, proposeError, useCardFor } from './Proposal.tsx'
@@ -81,10 +82,13 @@ export function ScheduleForm(p: Props) {
   // The form starts from ONE read of the job and never silently re-bases: the detail's job and its prompt, the same read, so the
   // revision Save sends and the values the owner saw cannot come from different moments (the list row is newer or older
   // than the detail, and a Save must not carry the list's revision over the detail's old words).
-  const [opened] = useState(() => (p.mode === 'edit' ? p.detail.schedule : null))
-  const [original] = useState(() =>
-    opened && p.mode === 'edit' ? formFromSchedule(opened, p.detail.prompt) : blankForm(null),
-  )
+  // After this form's own Save lands, "Back to the form" takes ONE fresh read and re-bases on it, so a second edit carries the
+  // revision that Save produced and not the one the form first opened on.
+  const [base, setBase] = useState(() => {
+    const o = p.mode === 'edit' ? p.detail.schedule : null
+    return { opened: o, original: o && p.mode === 'edit' ? formFromSchedule(o, p.detail.prompt) : blankForm(null) }
+  })
+  const { opened, original } = base
   // a job made to run in the background (or with only listed tools, which also runs by itself), opened off a Mac: its only
   // choices are a Talos thread and full permissions, shown as a change to save
   const [f, setF] = useState<FormState>(() =>
@@ -139,8 +143,7 @@ export function ScheduleForm(p: Props) {
     if (!f.time) errs.time = 'Enter a time.'
     if (f.kind === 'days' && f.days.length === 0) errs.when = 'Pick at least one day.'
     if (f.kind === 'once' && !f.onceDate) errs.when = 'Pick a date.'
-    if (f.kind === 'monthdays' && !/^\s*\d+([\s,]+\d+)*\s*$/.test(f.monthdays))
-      errs.when = 'List days 1 to 31, like 1, 15.'
+    if (f.kind === 'monthdays' && whenFromForm(f) === null) errs.when = 'List days 1 to 31, like 1, 15.'
     if (Object.keys(errs).length) return setErrors(errs)
     setErrors({})
 
@@ -238,7 +241,15 @@ export function ScheduleForm(p: Props) {
             <div className="flex gap-2">
               <Button
                 variant="outline"
-                onClick={() => {
+                onClick={async () => {
+                  if (review.saved && p.mode === 'edit') {
+                    try {
+                      const fresh = (await client.schedules.getSchedule(p.schedule.id, null)).detail
+                      setBase({ opened: fresh.schedule, original: formFromSchedule(fresh.schedule, fresh.prompt) })
+                    } catch {
+                      // keep the old revision: the Mac refuses a stale Save in words rather than overwriting
+                    }
+                  }
                   setReview(null)
                   setSlow(false)
                 }}
@@ -259,274 +270,279 @@ export function ScheduleForm(p: Props) {
               void submit()
             }}
           >
-            <Field label="Name" error={errors.name}>
-              {(a) => <Input {...a} value={f.name} maxLength={60} onChange={(e) => up('name', e.target.value)} />}
-            </Field>
+            {/* a Save in flight locks every field: an edit typed now would be lost behind "Saved." */}
+            <fieldset disabled={busy} className="m-0 min-w-0 space-y-4 border-0 p-0">
+              <Field label="Name" error={errors.name}>
+                {(a) => <Input {...a} value={f.name} maxLength={60} onChange={(e) => up('name', e.target.value)} />}
+              </Field>
 
-            <Field
-              label="Description"
-              error={errors.description}
-              hint={
-                longDescription
-                  ? 'This description is longer than the app can edit. Edit it at the Mac.'
-                  : 'Optional. A line about what the job is for.'
-              }
-            >
-              {(a) => (
-                <Textarea
-                  {...a}
-                  rows={2}
-                  maxLength={EDIT_LIMITS.description}
-                  value={f.description}
-                  disabled={longDescription}
-                  onChange={(e) => up('description', e.target.value)}
-                />
-              )}
-            </Field>
+              <Field
+                label="Description"
+                error={errors.description}
+                hint={
+                  longDescription
+                    ? 'This description is longer than the app can edit. Edit it at the Mac.'
+                    : 'Optional. A line about what the job is for.'
+                }
+              >
+                {(a) => (
+                  <Textarea
+                    {...a}
+                    rows={2}
+                    maxLength={EDIT_LIMITS.description}
+                    value={f.description}
+                    disabled={longDescription}
+                    onChange={(e) => up('description', e.target.value)}
+                  />
+                )}
+              </Field>
 
-            <fieldset className="m-0 space-y-2 border-0 p-0">
-              <legend className={cn(CAPS, 'mb-1 text-text-2')}>When</legend>
-              <div className="flex flex-wrap gap-2">
-                {KINDS.map((k) => (
-                  <label
-                    key={k.id}
-                    className={cn(
-                      'inline-flex min-h-11 cursor-pointer items-center rounded-pill border px-3 text-sm has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-focus',
-                      f.kind === k.id
-                        ? 'border-accent bg-accent font-semibold text-on-accent'
-                        : 'border-line bg-surface text-text',
-                    )}
-                  >
-                    <input
-                      type="radio"
-                      name="when-kind"
-                      className="sr-only"
-                      checked={f.kind === k.id}
-                      onChange={() => up('kind', k.id)}
-                    />
-                    {k.label}
-                  </label>
-                ))}
-              </div>
-              {f.kind === 'days' ? (
-                <fieldset className="m-0 flex flex-wrap gap-2 border-0 p-0">
-                  <legend className="sr-only">Days</legend>
-                  {WEEKDAYS.map((d) => (
-                    <button
-                      key={d}
-                      type="button"
-                      aria-pressed={f.days.includes(d)}
-                      onClick={() => up('days', f.days.includes(d) ? f.days.filter((x) => x !== d) : [...f.days, d])}
+              <fieldset className="m-0 space-y-2 border-0 p-0">
+                <legend className={cn(CAPS, 'mb-1 text-text-2')}>When</legend>
+                <div className="flex flex-wrap gap-2">
+                  {KINDS.map((k) => (
+                    <label
+                      key={k.id}
                       className={cn(
-                        'min-h-11 min-w-11 rounded-button border px-2 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
-                        f.days.includes(d)
+                        'inline-flex min-h-11 cursor-pointer items-center rounded-pill border px-3 text-sm has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-focus',
+                        f.kind === k.id
                           ? 'border-accent bg-accent font-semibold text-on-accent'
                           : 'border-line bg-surface text-text',
                       )}
                     >
-                      {DAY_LABEL[d]}
-                    </button>
+                      <input
+                        type="radio"
+                        name="when-kind"
+                        className="sr-only"
+                        checked={f.kind === k.id}
+                        onChange={() => up('kind', k.id)}
+                      />
+                      {k.label}
+                    </label>
                   ))}
-                </fieldset>
-              ) : null}
-              {f.kind === 'monthdays' ? (
-                <Field label="Days of the month" hint="Like 1, 15" error={errors.when}>
-                  {(a) => (
-                    <Input
-                      {...a}
-                      value={f.monthdays}
-                      onChange={(e) => up('monthdays', e.target.value)}
-                      inputMode="numeric"
-                    />
-                  )}
-                </Field>
-              ) : null}
-              {f.kind === 'once' ? (
-                <Field label="Date" error={errors.when}>
-                  {(a) => (
-                    <Input {...a} type="date" value={f.onceDate} onChange={(e) => up('onceDate', e.target.value)} />
-                  )}
-                </Field>
-              ) : null}
-              <Field label="Time" error={errors.time}>
-                {(a) => (
-                  <Input {...a} type="time" required value={f.time} onChange={(e) => up('time', e.target.value)} />
-                )}
-              </Field>
-              {f.kind === 'days' && errors.when ? (
-                <p role="alert" className="text-sm text-danger">
-                  {errors.when}
-                </p>
-              ) : null}
-            </fieldset>
-
-            <Field
-              label="What to do"
-              error={errors.prompt}
-              hint={readOnlyPrompt ? 'Prompt is longer than the app can edit. Edit it at the Mac.' : undefined}
-            >
-              {(a) => (
-                <>
-                  <Textarea
-                    {...a}
-                    rows={8}
-                    value={f.prompt}
-                    disabled={readOnlyPrompt}
-                    onChange={(e) => up('prompt', e.target.value)}
-                  />
-                  <p
-                    className={cn('m-0 font-mono text-xs', overCap ? 'text-danger' : 'text-text-2')}
-                    data-testid="byte-counter"
-                  >
-                    {bytes.toLocaleString('en-US')} / {PROMPT_CAP_BYTES.toLocaleString('en-US')} bytes
-                  </p>
-                </>
-              )}
-            </Field>
-
-            <Field label="Posts to">
-              {(a) => (
-                <select
-                  {...a}
-                  className={FIELD}
-                  value={f.threadId ?? ''}
-                  onChange={(e) => up('threadId', e.target.value === '' ? null : e.target.value)}
-                >
-                  <option value="">The default thread</option>
-                  {threads
-                    .filter((t) => !t.archived)
-                    .map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.name}
-                      </option>
+                </div>
+                {f.kind === 'days' ? (
+                  <fieldset className="m-0 flex flex-wrap gap-2 border-0 p-0">
+                    <legend className="sr-only">Days</legend>
+                    {WEEKDAYS.map((d) => (
+                      <button
+                        key={d}
+                        type="button"
+                        aria-pressed={f.days.includes(d)}
+                        onClick={() => up('days', f.days.includes(d) ? f.days.filter((x) => x !== d) : [...f.days, d])}
+                        className={cn(
+                          'min-h-11 min-w-11 rounded-button border px-2 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
+                          f.days.includes(d)
+                            ? 'border-accent bg-accent font-semibold text-on-accent'
+                            : 'border-line bg-surface text-text',
+                        )}
+                      >
+                        {DAY_LABEL[d]}
+                      </button>
                     ))}
-                </select>
-              )}
-            </Field>
-
-            <fieldset className="m-0 space-y-2 border-0 p-0">
-              <legend className={cn(CAPS, 'mb-1 text-text-2')}>Runs in</legend>
-              <div className="flex flex-col gap-2">
-                {(offMac
-                  ? ([['session', 'In a Talos thread']] as const)
-                  : ([
-                      ['session', 'With my live agent'],
-                      ['headless', 'In the background (no agent needed)'],
-                    ] as const)
-                ).map(([id, label]) => (
-                  <label key={id} className="flex min-h-11 items-center gap-2 text-md">
-                    <input type="radio" name="runner" checked={f.runner === id} onChange={() => up('runner', id)} />
-                    {label}
-                  </label>
-                ))}
-              </div>
-              {offMac ? (
-                <p className="m-0 text-sm text-text-2" data-testid="no-background-note">
-                  {host === 'windows'
-                    ? "Jobs that run by themselves in the background need a timer that isn't on a Windows PC yet."
-                    : "Jobs that run by themselves in the background need a timer that isn't on this computer yet."}
-                </p>
-              ) : f.runner === 'headless' ? (
-                <p className="m-0 text-sm text-text-2" data-testid="background-note">
-                  Runs without your agent, with no one watching. macOS can block background runs after Claude Code
-                  updates.
-                </p>
-              ) : null}
-            </fieldset>
-
-            <fieldset className="m-0 space-y-2 border-0 p-0 pb-4">
-              <legend className={cn(CAPS, 'mb-1 text-text-2')}>Permissions</legend>
-              <div className="flex flex-col gap-2">
-                {(offMac
-                  ? // a restricted job runs by itself, which needs the timer a Mac has (the runner line says why)
-                    ([['full', 'Full permissions']] as const)
-                  : ([
-                      ['full', 'Full permissions'],
-                      ['restricted', 'Only the tools I list'],
-                    ] as const)
-                ).map(([id, label]) => (
-                  <label key={id} className="flex min-h-11 items-center gap-2 text-md">
-                    <input
-                      type="radio"
-                      name="permissions"
-                      checked={f.permissions === id}
-                      onChange={() => up('permissions', id)}
-                    />
-                    {label}
-                  </label>
-                ))}
-              </div>
-              {f.permissions === 'restricted' ? (
-                <Field
-                  label="Allowed tools"
-                  hint={placeWords(
-                    'One per line, like Read or Grep. The job can use exactly these. A tool like Bash or Edit can change things on your Mac.',
-                    host,
-                  )}
-                  error={errors.tools}
-                >
+                  </fieldset>
+                ) : null}
+                {f.kind === 'monthdays' ? (
+                  <Field label="Days of the month" hint="Like 1, 15" error={errors.when}>
+                    {(a) => (
+                      <Input
+                        {...a}
+                        value={f.monthdays}
+                        onChange={(e) => up('monthdays', e.target.value)}
+                        inputMode="numeric"
+                      />
+                    )}
+                  </Field>
+                ) : null}
+                {f.kind === 'once' ? (
+                  <Field label="Date" error={errors.when}>
+                    {(a) => (
+                      <Input {...a} type="date" value={f.onceDate} onChange={(e) => up('onceDate', e.target.value)} />
+                    )}
+                  </Field>
+                ) : null}
+                <Field label="Time" error={errors.time}>
                   {(a) => (
+                    <Input {...a} type="time" required value={f.time} onChange={(e) => up('time', e.target.value)} />
+                  )}
+                </Field>
+                {f.kind === 'days' && errors.when ? (
+                  <p role="alert" className="text-sm text-danger">
+                    {errors.when}
+                  </p>
+                ) : null}
+              </fieldset>
+
+              <Field
+                label="What to do"
+                error={errors.prompt}
+                hint={readOnlyPrompt ? 'Prompt is longer than the app can edit. Edit it at the Mac.' : undefined}
+              >
+                {(a) => (
+                  <>
                     <Textarea
                       {...a}
-                      rows={3}
-                      value={f.allowedTools}
-                      onChange={(e) => up('allowedTools', e.target.value)}
+                      rows={8}
+                      value={f.prompt}
+                      disabled={readOnlyPrompt}
+                      onChange={(e) => up('prompt', e.target.value)}
                     />
-                  )}
-                </Field>
-              ) : (
-                <p className="m-0 text-sm text-text-2">{placeWords(SCHEDULE_FULL_WARNING, host)}</p>
-              )}
+                    <p
+                      className={cn('m-0 font-mono text-xs', overCap ? 'text-danger' : 'text-text-2')}
+                      data-testid="byte-counter"
+                    >
+                      {bytes.toLocaleString('en-US')} / {PROMPT_CAP_BYTES.toLocaleString('en-US')} bytes
+                    </p>
+                  </>
+                )}
+              </Field>
+
+              <Field label="Posts to">
+                {(a) => (
+                  <select
+                    {...a}
+                    className={FIELD}
+                    value={f.threadId ?? ''}
+                    onChange={(e) => up('threadId', e.target.value === '' ? null : e.target.value)}
+                  >
+                    <option value="">The default thread</option>
+                    {threads
+                      .filter((t) => !t.archived)
+                      .map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name}
+                        </option>
+                      ))}
+                  </select>
+                )}
+              </Field>
+
+              <fieldset className="m-0 space-y-2 border-0 p-0">
+                <legend className={cn(CAPS, 'mb-1 text-text-2')}>Runs in</legend>
+                <div className="flex flex-col gap-2">
+                  {(offMac
+                    ? ([['session', 'In a Talos thread']] as const)
+                    : ([
+                        ['session', 'With my live agent'],
+                        ['headless', 'In the background (no agent needed)'],
+                      ] as const)
+                  ).map(([id, label]) => (
+                    <label key={id} className="flex min-h-11 items-center gap-2 text-md">
+                      <input type="radio" name="runner" checked={f.runner === id} onChange={() => up('runner', id)} />
+                      {label}
+                    </label>
+                  ))}
+                </div>
+                {offMac ? (
+                  <p className="m-0 text-sm text-text-2" data-testid="no-background-note">
+                    {host === 'windows'
+                      ? "Jobs that run by themselves in the background need a timer that isn't on a Windows PC yet."
+                      : "Jobs that run by themselves in the background need a timer that isn't on this computer yet."}
+                  </p>
+                ) : f.runner === 'headless' ? (
+                  <p className="m-0 text-sm text-text-2" data-testid="background-note">
+                    Runs without your agent, with no one watching. macOS can block background runs after Claude Code
+                    updates.
+                  </p>
+                ) : null}
+              </fieldset>
+
+              <fieldset className="m-0 space-y-2 border-0 p-0 pb-4">
+                <legend className={cn(CAPS, 'mb-1 text-text-2')}>Permissions</legend>
+                <div className="flex flex-col gap-2">
+                  {(offMac
+                    ? // a restricted job runs by itself, which needs the timer a Mac has (the runner line says why)
+                      ([['full', 'Full permissions']] as const)
+                    : ([
+                        ['full', 'Full permissions'],
+                        ['restricted', 'Only the tools I list'],
+                      ] as const)
+                  ).map(([id, label]) => (
+                    <label key={id} className="flex min-h-11 items-center gap-2 text-md">
+                      <input
+                        type="radio"
+                        name="permissions"
+                        checked={f.permissions === id}
+                        onChange={() => up('permissions', id)}
+                      />
+                      {label}
+                    </label>
+                  ))}
+                </div>
+                {f.permissions === 'restricted' ? (
+                  <Field
+                    label="Allowed tools"
+                    hint={placeWords(
+                      'One per line, like Read or Grep. The job can use exactly these. A tool like Bash or Edit can change things on your Mac.',
+                      host,
+                    )}
+                    error={errors.tools}
+                  >
+                    {(a) => (
+                      <Textarea
+                        {...a}
+                        rows={3}
+                        value={f.allowedTools}
+                        onChange={(e) => up('allowedTools', e.target.value)}
+                      />
+                    )}
+                  </Field>
+                ) : (
+                  <p className="m-0 text-sm text-text-2">{placeWords(SCHEDULE_FULL_WARNING, host)}</p>
+                )}
+              </fieldset>
+
+              <Field
+                label="Tell me"
+                hint="This only decides whether Chronos sends its own outside notification. A failed or missed run always shows in the app."
+              >
+                {(a) => (
+                  <select
+                    {...a}
+                    className={FIELD}
+                    value={f.notify}
+                    onChange={(e) => up('notify', e.target.value as FormState['notify'])}
+                  >
+                    <option value="failure">When it fails</option>
+                    <option value="always">Every time it runs</option>
+                    <option value="never">Never</option>
+                  </select>
+                )}
+              </Field>
+
+              <MemoryToggle
+                checked={f.memory}
+                background={!runsInSession({ runner: f.runner, permissions: f.permissions })}
+                restricted={f.permissions === 'restricted'}
+                command={opened?.kind === 'command'}
+                onChange={(on) => up('memory', on)}
+              />
+
+              <details>
+                <summary className="min-h-11 cursor-pointer py-2 text-sm text-accent-text underline">Advanced</summary>
+                <div className="space-y-4 pt-2">
+                  <Field
+                    label="Catch-up minutes"
+                    hint="How late it may still run if your agent was away"
+                    error={errors.catchup}
+                  >
+                    {(a) => (
+                      <Input
+                        {...a}
+                        inputMode="numeric"
+                        value={f.catchup}
+                        onChange={(e) => up('catchup', e.target.value)}
+                      />
+                    )}
+                  </Field>
+                  <Field label="Model" hint="Leave empty for the default">
+                    {(a) => (
+                      <Input {...a} value={f.model} maxLength={80} onChange={(e) => up('model', e.target.value)} />
+                    )}
+                  </Field>
+                </div>
+              </details>
             </fieldset>
-
-            <Field
-              label="Tell me"
-              hint="This only decides whether Chronos sends its own outside notification. A failed or missed run always shows in the app."
-            >
-              {(a) => (
-                <select
-                  {...a}
-                  className={FIELD}
-                  value={f.notify}
-                  onChange={(e) => up('notify', e.target.value as FormState['notify'])}
-                >
-                  <option value="failure">When it fails</option>
-                  <option value="always">Every time it runs</option>
-                  <option value="never">Never</option>
-                </select>
-              )}
-            </Field>
-
-            <MemoryToggle
-              checked={f.memory}
-              background={!runsInSession({ runner: f.runner, permissions: f.permissions })}
-              restricted={f.permissions === 'restricted'}
-              command={opened?.kind === 'command'}
-              onChange={(on) => up('memory', on)}
-            />
-
-            <details>
-              <summary className="min-h-11 cursor-pointer py-2 text-sm text-accent-text underline">Advanced</summary>
-              <div className="space-y-4 pt-2">
-                <Field
-                  label="Catch-up minutes"
-                  hint="How late it may still run if your agent was away"
-                  error={errors.catchup}
-                >
-                  {(a) => (
-                    <Input
-                      {...a}
-                      inputMode="numeric"
-                      value={f.catchup}
-                      onChange={(e) => up('catchup', e.target.value)}
-                    />
-                  )}
-                </Field>
-                <Field label="Model" hint="Leave empty for the default">
-                  {(a) => <Input {...a} value={f.model} maxLength={80} onChange={(e) => up('model', e.target.value)} />}
-                </Field>
-              </div>
-            </details>
 
             {formError ? (
               <p role="alert" className="text-sm text-danger">

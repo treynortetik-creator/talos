@@ -5,6 +5,7 @@ tags: [example, operations]
 created: 2026-01-15
 updated: 2026-03-04
 status: living
+description: Ops lead who owns the monthly close; the first person to ask about anything budget-shaped.
 ---
 
 # Dana Ruiz

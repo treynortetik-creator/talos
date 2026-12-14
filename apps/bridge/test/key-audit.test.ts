@@ -70,6 +70,8 @@ describe('who may load the private key', () => {
         'enroll (before any agent exists) and rotate (the owner in a terminal), and init making the first key',
       'join-cli.ts':
         'join (app-only, refused in agent sessions) makes the first key if none and signs the one-time join with it',
+      'join-replace.ts':
+        'join --replace on the same server only: loads the key in use and signs the replace proof for the new key (host, code, new public key); the private half never leaves the function',
       'join-saved-key.ts':
         'join only: loads the kept (replaced) key and signs a throwaway probe to prove it still matches the enrolled public key; the private half never leaves the function',
       'system-post.ts':
@@ -103,6 +105,7 @@ describe('who may load the private key', () => {
       'hub/server.ts',
       'join-cli.ts',
       'join-lock.ts', // ensureKeyDirAt only: the takeover gate file lives in join-keys/, and the folder is checked before it is used
+      'join-replace.ts', // loadKeyFile only: join --replace signs the replace proof with the key in use (#1420)
       'join-saved-key.ts', // loadKeyFile only: join checks a kept key pair still signs for its public key before restoring it
       'relay-client.ts',
       'relay-http.ts',
@@ -124,6 +127,25 @@ describe('who may load the private key', () => {
     for (const m of src.matchAll(/\b(loadBridgeKey|loadKeyFile|ensureBridgeKey|prepareRotation|commitRotation)\(/g))
       fns.add(enclosing(src, m.index ?? 0))
     expect([...fns].sort()).toEqual(['cmdInit', 'cmdRotate', 'httpWithKey'])
+  })
+
+  test('the join files load the key only with loadKeyFile, each in its one function, and import nothing else from keys.ts', () => {
+    // the file-level lists above allow join-replace.ts and join-saved-key.ts whole; this pins where and how (R1-1, #1420 review)
+    const where = (file: string) => {
+      // a call, not the import line: the import is pinned on its own below
+      const src = text(join(SRC, file))
+      return [...src.matchAll(new RegExp(`${KEY_NAMES.source}\\(`, 'g'))].map(
+        (m) => `${m[1]} in ${enclosing(src, m.index ?? 0)}`,
+      )
+    }
+    const imports = (file: string) =>
+      text(join(SRC, file))
+        .match(/import \{([^}]*)\} from '\.\/keys\.ts'/)?.[1]
+        .trim()
+    expect(where('join-replace.ts')).toEqual(['loadKeyFile in joinRequestBody'])
+    expect(imports('join-replace.ts')).toBe('type KeyMaterial, loadKeyFile')
+    expect(where('join-saved-key.ts')).toEqual(['loadKeyFile in restorableKey'])
+    expect(imports('join-saved-key.ts')).toBe('type KeyMaterial, loadKeyFile')
   })
 
   test('the supervisor files that still post a system row with the key are exactly these four, and the file says why', () => {

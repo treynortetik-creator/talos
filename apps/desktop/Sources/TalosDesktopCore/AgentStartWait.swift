@@ -34,15 +34,17 @@ public enum AgentStartWait {
     }
   }
 
+  /// #1393: `helperLine` is the background helper's plain refusal (`SuperviseAgent.plainProblemLine`); it stands in for "taking too long".
   /// The sentence when `bound` passed: which part did not happen. A start held by the agent's terminal not answering says that (the
   /// supervisor's own line), never "taking too long"; a status file that cannot be read is its own sentence.
-  public static func timeoutReason(agent: PairingBlock.AgentState, needsServer: Bool, bridge: BridgeRead = .unhealthy, unreachable: Bool = false) -> String {
+  public static func timeoutReason(agent: PairingBlock.AgentState, needsServer: Bool, bridge: BridgeRead = .unhealthy, unreachable: Bool = false, helperLine: String? = nil) -> String {
+    let slow = helperLine ?? OnboardingCopy.startSlow
     if unreachable { return SupervisorNotice.agentUnreachable(name: nil) }
     switch agent {
     case .running:
-      guard needsServer else { return OnboardingCopy.startSlow }
+      guard needsServer else { return slow }
       return bridge == .unread ? OnboardingCopy.startNoStatus : OnboardingCopy.startNoServer
-    case .starting: return OnboardingCopy.startSlow
+    case .starting: return slow
     case .notRunning(let reason): return reason ?? OnboardingCopy.startStopped
     }
   }

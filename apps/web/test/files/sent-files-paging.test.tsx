@@ -215,3 +215,82 @@ it('Escape clears the Library filter and leaves its sheet open', async () => {
   expect(box.value).toBe('')
   expect(onOpenChange).not.toHaveBeenCalled()
 })
+
+it('drops files from a deleted thread when the Library reconnects', async () => {
+  const data = await import('../../src/features/pages/pagesData.ts')
+  const pages = vi.spyOn(data, 'fetchAllPages').mockResolvedValue([])
+  try {
+    const { client, wrapper } = withSent([])
+    const thread = 'project-notes'
+    const oldFile = { ...file(1), thread_id: thread }
+    const initial = client.store.getState().threads
+    const general = initial.find((t) => t.id === 'general')!
+    client.store.setState({ threads: [...initial, { ...general, id: thread, name: 'Project notes' }] })
+    client.files.sent = async () =>
+      page(client.store.getState().threads.some((t) => t.id === thread) ? [oldFile] : [], null)
+    render(<SentFiles layout="table" />, { wrapper })
+    expect(await screen.findByRole('link', { name: 'Project notes' })).toBeTruthy()
+    await act(async () =>
+      client.store.setState((s) => ({
+        threads: initial,
+        readySeq: (s.readySeq ?? 0) + 1,
+      })),
+    )
+    expect(pages).toHaveBeenCalledTimes(2)
+    await waitFor(() => expect(screen.queryByRole('link', { name: 'f1.txt' })).toBeNull())
+  } finally {
+    pages.mockRestore()
+  }
+})
+
+it('requests a missing media ID once when two messages reference it', async () => {
+  const old = new Date(Date.now() - 10 * 86400000).toISOString()
+  const first = { ...file(1), created_at: old }
+  const second = { ...file(2), created_at: old, file: first.file }
+  const { client, wrapper } = withSent([])
+  const request = vi.fn()
+  Object.assign(client, { fetchMedia: request })
+  const head = vi.fn().mockResolvedValue({ ok: false, status: 410 })
+  vi.stubGlobal('fetch', head)
+  try {
+    const rows = [first, second]
+    const hook = renderHook(() => useOpenSent(rows), { wrapper })
+    await waitFor(() => expect(Object.values(hook.result.current.states)).toEqual(['fetching', 'fetching']))
+    head.mockResolvedValue({ ok: true, status: 200 })
+    await act(async () => client.emit('media.ready', { media_id: first.file.media_id } as never))
+    expect(hook.result.current.states).toEqual({})
+    expect(request.mock.calls).toEqual([[first.file.media_id]])
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it('keeps a published page visible when Show more finds its first file', async () => {
+  const data = await import('../../src/features/pages/pagesData.ts')
+  const at = new Date(Date.parse(file(1).created_at) - 86400000).toISOString()
+  const hash = 'c'.repeat(64)
+  const pages = vi.spyOn(data, 'fetchAllPages').mockResolvedValue([
+    {
+      id: 'pg_01JBF3V7Q8K2M4N6P8R0S2T4AB',
+      title: 'Agenda',
+      thread_id: 'general',
+      created_at: at,
+      updated_at: at,
+      current: hash,
+      versions: [{ hash, bytes: 24, at }],
+      share: null,
+    },
+  ])
+  try {
+    const empty = Array.from({ length: AUTO_PAGES + 1 }, (_, i) => page([], `cursor${i}`))
+    const { wrapper } = withSent([...empty, page([file(1)], 'older')])
+    const hook = renderHook(() => useSentFiles(), { wrapper })
+    await waitFor(() => expect(hook.result.current.hasMore).toBe(true))
+    const shown = hook.result.current.rows.map((r) => r.key)
+    await act(async () => hook.result.current.more?.())
+    expect(hook.result.current.files.map((f) => f.file.name)).toEqual(['f1.txt'])
+    expect(hook.result.current.rows.map((r) => r.key)).toEqual(expect.arrayContaining(shown))
+  } finally {
+    pages.mockRestore()
+  }
+})

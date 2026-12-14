@@ -16,6 +16,7 @@ import {
 import { FAKE_THREAD, fakeClock, fakeSdkQuery } from '@talos-app/testkit'
 import { seenAll, setApproved } from '../../src/nyx-agents/files.ts'
 import type { ExpiryLine } from '../../src/sdk-thread/auth-expiry.ts'
+import { sdkContextPath } from '../../src/sdk-thread/context-meter.ts'
 import type { SdkQueryFn } from '../../src/sdk-thread/port.ts'
 import { fileSdkStore, readRewindResult, sdkWorkersPath } from '../../src/sdk-thread/store.ts'
 import { tracePath } from '../../src/sdk-thread/trace.ts'
@@ -341,6 +342,34 @@ describe('the runner beside the lifecycle', () => {
     expect(r.ok && r.readings.map((q) => q.kind)).toEqual(['seven_day'])
     // this fake SDK has no usage probe: told, and the session goes on
     expect(x.audits.some(([e]) => e === 'sdk_usage_probe_failed')).toBe(true)
+  })
+
+  it('writes a reply’s usage and a result’s context window as the thread’s context meter file (#1465)', async () => {
+    const x = rig(() => [SDK])
+    await x.w.runner.restore()
+    x.wake('trip')
+    await x.w.tick()
+    await flush()
+    const c = x.sdk.last()
+    c.say({
+      type: 'assistant',
+      session_id: c.sessionId,
+      parent_tool_use_id: null,
+      message: { usage: { input_tokens: 6, cache_creation_input_tokens: 1200, cache_read_input_tokens: 40000 } },
+    } as never)
+    c.say({
+      type: 'result',
+      subtype: 'success',
+      session_id: c.sessionId,
+      modelUsage: { 'claude-opus-5-5': { contextWindow: 1_000_000 } },
+    } as never)
+    await flush()
+    expect(JSON.parse(readFileSync(sdkContextPath(x.home, 'trip'), 'utf8'))).toMatchObject({
+      v: 1,
+      session_id: c.sessionId,
+      tokens: 41206,
+      window: 1_000_000,
+    })
   })
 
   it('keeps what a start message shows of Nyx for a thread the owner approved: failed, then on only with the tools and a connected server', async () => {

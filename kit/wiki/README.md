@@ -8,11 +8,17 @@ Small linked notes. Not a document dump, not a search index — **a graph you wa
 ---
 title: Human Readable Title
 type: person | org | project | playbook | concept | meeting | source
+description: One line: what this note is and why you'd open it.
 tags: [kebab-case]
+aliases: [Other Name]   # optional
 created: YYYY-MM-DD
 updated: YYYY-MM-DD
 status: stub | draft | living | superseded | archived
 stale_after: YYYY-MM-DD   # optional: the linter flags the note once this date has passed
+source: [[source-note]] or a URL
+verified: YYYY-MM-DD   # optional
+superseded_by: [[note]]   # optional, with status: superseded
+supersedes: [[note]]   # optional, on the newer note
 ---
 ```
 
@@ -21,6 +27,24 @@ is usually one. The linter accepts more types than this list, but these are the 
 
 Then the content, with `[[links]]` woven through it, an `## Open questions`
 section if anything is unresolved, and a `## Related` section.
+
+The fields beyond the first block, and the lint warns (it does not fail the run) when one is wrong, except that a `[[link]]` to a missing note is a broken link, as anywhere else:
+
+- **`description:` is required.** One line, no line breaks, in durable wording with absolute
+  dates. QUOTE it if it contains `:`, `#` or quotes, or starts with `[[`, because unquoted YAML
+  breaks on those. It feeds the indexes and the search results, so write what the note is and why
+  you would open it, not a summary of its contents.
+- **`aliases:`** only a name that points at exactly this one subject (an alias two notes share is
+  dropped as ambiguous), never a common word or another person's name, and written as people say it,
+  not as a slug. `scripts/wiki-gazetteer.py` reads it and the memory reflex hook uses the result to
+  point at the note when a message names it. The name list is rebuilt at the next session start
+  after a note changes (`--if-stale`, in the background), so a new alias works from the session
+  after the one that wrote it, or at once after `python3 scripts/wiki-gazetteer.py`.
+- **`verified:`** the last date a human or a primary source confirmed the note's volatile facts.
+  That is not the last edit, which is `updated:`. Set `stale_after:` only on facts that go out of
+  date, and when you move `stale_after:` you have re-verified, so move `verified:` with it. Never
+  bulk-set either one: a stamped date nobody checked is worse than none.
+- **`source:`** where the facts came from: the note that holds the evidence, or a URL.
 
 ## The rules that matter
 
@@ -31,13 +55,23 @@ section if anything is unresolved, and a `## Related` section.
 3. **Link text = the target's filename**, minus `.md`. `[[dana-ruiz]]` finds
    `dana-ruiz.md`. Getting this wrong is the most common way a wiki turns into a
    field of dead links.
-4. **Linking to something that has no note? Create a stub.** Frontmatter, one
-   line, `status: stub`. Never leave a dead end.
+4. **Linking to something that has no note? Create a stub.** Frontmatter (with a
+   `description:`), one line, `status: stub`. Never leave a dead end. A stub is for a real subject:
+   an illustrative or hypothetical example is never turned into a note, so if a link points at
+   something that was only ever an example, remove the link; do not create a note for it.
 5. **Absolute dates.** "On 2026-03-14," never "last week." You are writing for
    someone reading this in a year, and that someone is you.
 6. **Supersede, don't delete.** Mark the old note `status: superseded` and point
    at what replaced it. History is useful; a stale note pretending to be current
-   is not.
+   is not. Put `superseded_by: [[new-note]]` on the old note (the lint warns when a superseded
+   note has none, or when a bare name in either field matches no note; a `[[link]]` to a missing
+   note is a broken link and fails the run, as anywhere else) and, if you like,
+   `supersedes: [[old-note]]` on the new one. Say in the body which sense the edge has: **Updates**
+   (the new note replaces the old), **Extends** (adds detail, both stay valid; no status change) or
+   **Derives** (inferred from other notes). Search still finds a superseded
+   note and labels it `[SUPERSEDED by ...]`, but ranks it lower: with the reranker on, below the
+   current notes the reranker ranked; without it, its score is multiplied by 0.3, so it can still
+   beat a weak current match.
 7. **The body is facts only.** Anything the agent *inferred* rather than read or
    was told goes at the bottom under `## Open questions`, phrased as a question
    for a human — never as a statement, and never cited or built on anywhere else.
@@ -62,12 +96,32 @@ Optional: `partners/` — outside organisations you deal with. It shares the dos
 
 Add folders when you have three notes that want one. Not before.
 
+## Indexes: generated, not hand-edited
+
+A folder of notes is only useful if you can see what is in it. `python3 scripts/wiki-index.py` writes an `index.md`
+in every folder that holds notes, and a root map `index.md` in the wiki folder itself (`memory/wiki/` on a layout-2
+agent; the script finds it). Each entry is `- [[note]] - <description>`. A note with no `description:` shows its title, and a
+note with neither shows the first sentence of its body. A superseded note is listed apart, under "Superseded", with what
+replaced it. The root map lists each top-level folder with its note count.
+
+- **Run it** after you add, rename or re-describe notes (and once to start). It is quick, and a second run with nothing
+  changed writes nothing. `--dry-run` shows what it would write; `--check` writes nothing and exits 1, naming every stale
+  file. The weekly check and the wiki lint both run `--check` once the wiki has generated indexes.
+- **Do not hand-edit a generated index.** The next run overwrites it, and `--check` calls it stale. To change a line,
+  change the note's `description:` (or `title:`) and run the script again.
+- **Every generated file starts with a marker comment.** A file called `index.md` without it is yours: the script refuses
+  to overwrite it, says so, and leaves it alone. Move it aside if you want the generated one.
+- **Skipped:** hidden folders, a `personal` folder, `examples/`, `README.md`, and files whose names start with `_`.
+- **`_index.md` stays yours.** The script never reads or writes it. Keep it as the short "start here" page; the generated
+  `index.md` files are the complete listing. Until the first run, `_index.md` is the index, and the lint checks it as before.
+
 ## Keeping it healthy
 
     python3 scripts/wiki-lint.py wiki
 
-Broken links, orphans, thin notes, missing frontmatter, index drift, relative
-dates, stale notes, and open questions past their verify-by date. You should not have to
+Broken links, orphans, thin notes, missing frontmatter, index drift (stale generated indexes once you have them), relative
+dates, stale notes, open questions past their verify-by date, and (warnings) a missing or
+broken `description:`, a bad `verified:` date and a bare `superseded_by:` or `supersedes:` name that matches no note. You should not have to
 remember to run it — the session-start hook runs it for you once enough has changed, and keeps
 reporting until it comes back clean.
 

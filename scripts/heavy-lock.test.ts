@@ -1821,10 +1821,14 @@ describe('heavy lock slots: N holders at once, one queue, each slot its own', ()
           '-c',
           `trap '' PIPE; CI_NONCE=t; . "${LOCKS_SH}"; q="${m.cache}/q"; mkdir -p "$q"; me="$$"; st="$(ci_proc_start $$)"; ` +
             `for i in 1 2 3 4 5 6; do printf '%s\\n' "$me" "$st" t w "" ci > "$q/0000$i.$me.1"; done; ` +
-            `for i in $(seq 200); do CI_QCLASS=ci ci_first_in_line "$q" "$q/00006.$me.1"; done`,
+            // All six tickets belong to this live shell. Its start time is constant across all 200 pipe reads.
+            `ci_proc_start() { [ "$1" = "$me" ] && printf '%s\\n' "$st"; }; ` +
+            `CI_QCLASS=ci ci_first_in_line "$q" "$q/00001.$me.1" || exit 1; ` +
+            `for i in $(seq 200); do CI_QCLASS=ci ci_first_in_line "$q" "$q/00006.$me.1" && exit 1; done; exit 0`,
         ],
         { env: m.env, encoding: 'utf8' },
       )
+      expect(r.status).toBe(0)
       expect(r.stderr).toBe('')
     })
 

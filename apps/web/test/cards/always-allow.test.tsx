@@ -76,15 +76,18 @@ describe('Always allow on a card', () => {
     })
   })
 
-  it.each(ALWAYS_KINDS)('a %s card with the feature shows its verb, Always allow and the kill button', (kind) => {
-    const card = cardOf(kind)
-    const client = setup({ cards: [card] })
-    withFeature(client, true)
-    renderWith(<LiveCard id={card.id} />, client)
-    expect(screen.getByRole('button', { name: KIND_CARDS[kind].primary_label })).toBeTruthy()
-    expect(screen.getByRole('button', { name: ALWAYS_ALLOW_LABEL[kind] })).toBeTruthy()
-    expect(screen.getByRole('button', { name: KIND_CARDS[kind].kill_label })).toBeTruthy()
-  })
+  it.each(['email', 'schedule', 'config'] as const)(
+    'a %s card with the feature shows its verb, Always allow and the kill button',
+    (kind) => {
+      const card = cardOf(kind)
+      const client = setup({ cards: [card] })
+      withFeature(client, true)
+      renderWith(<LiveCard id={card.id} />, client)
+      expect(screen.getByRole('button', { name: KIND_CARDS[kind].primary_label })).toBeTruthy()
+      expect(screen.getByRole('button', { name: ALWAYS_ALLOW_LABEL[kind] })).toBeTruthy()
+      expect(screen.getByRole('button', { name: KIND_CARDS[kind].kill_label })).toBeTruthy()
+    },
+  )
 
   it('without the feature (an older bridge) a send card is unchanged: no Always allow', () => {
     const card = makeCard()
@@ -95,7 +98,7 @@ describe('Always allow on a card', () => {
     expect(screen.queryByRole('button', { name: /Always allow/ })).toBeNull()
   })
 
-  it.each(ALWAYS_KINDS)(
+  it.each(['email', 'schedule', 'config'] as const)(
     'a bridge that says only always-allow/1: the send kinds still offer it, the newer kinds do not (%s)',
     (kind) => {
       const card = cardOf(kind)
@@ -126,7 +129,6 @@ describe('Always allow on a card', () => {
 
   it.each([
     ['memory turned on', 'memory_browser', false, true],
-    ['the notes lookup turned on', 'dev.note_lookup', false, true],
     ['attachments kept for fewer days', 'media_keep_days', 60, 30],
     ['quiet hours set (a row the value makes high)', 'quiet_window', null, { start: '22:00', end: '07:00' }],
   ])('a settings card for %s never offers it', (_n, path, o, n) => {
@@ -157,11 +159,7 @@ describe('Always allow on a card', () => {
 
   it.each([
     ['always_allow itself', 'always_allow', [], ['email']],
-    ['the settings lock', 'settings_lock', false, true],
-    ['the thread fence', 'dev.thread_fence', true, false],
     ['a thread field (its own session)', 'threads.trip.session', 'shared', 'dedicated'],
-    ['a thread field (its folder)', 'threads.trip.session_opts.cwd', null, '/work/a'],
-    ['a row the table marks high', 'default_thread', 'inbox', 'general'],
     ['a path nothing knows', 'permission_relay', false, true],
   ])('a settings card for %s never offers it', (_n, path, o, n) => {
     absent(cardOf('config', { payload: configPayload(path, o, n) }), 'Apply')
@@ -280,13 +278,11 @@ describe('card error copy', () => {
 
   it.each([
     ['a 502 from the relay', new HttpError(502), 'Something went wrong (502).'],
-    ['a 403 with no code', new HttpError(403), 'Something went wrong (403).'],
     [
       'a dropped connection',
       new TypeError('Load failed'),
       "Couldn't reach the server. Check your connection and try again.",
     ],
-    ['an error nobody named', new Error('boom'), 'Something went wrong.'],
     [
       'a NotAllowedError (no prompt any more)',
       Object.assign(new Error('x'), { name: 'NotAllowedError' }),

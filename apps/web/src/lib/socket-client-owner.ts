@@ -116,8 +116,10 @@ export function createClientOwner(
       c.applyInboxPatch(eventId, patch)
       // Queued, not fire-and-forget: offline, the change would show as done and then revert at the next `ready`.
       c.inboxQueue.set(eventId, { ...patch })
-      c.saveInboxQueue()
+      c.inboxSettledIds.delete(eventId)
+      const saved = c.saveInboxQueue()
       c.flushInbox()
+      await saved
     },
     markThreadUnread(threadId) {
       if (!c.canSend() || !store.getState().devicePinned) return false

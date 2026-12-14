@@ -65,6 +65,7 @@ import cardFixture from '@talos-app/protocol/fixtures/frames/card.create.json'
 import inboxFixture from '@talos-app/protocol/fixtures/frames/inbox.item.json'
 import readyFixture from '@talos-app/protocol/fixtures/frames/ready.json'
 import { createStore } from 'zustand/vanilla'
+import { isPriority, tabCounts } from '../features/inbox/logic.ts'
 import {
   type CardResolveInput,
   type ClientState,
@@ -518,11 +519,10 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
     },
     async inbox(tab) {
       const s = store.getState()
-      const isPriority = (i: InboxItemT) => i.priority !== 'low'
       const items = s.inbox.filter((i) => (tab === 'priority' ? isPriority(i) : !isPriority(i)))
       return {
         items,
-        counts: { priority: s.inbox.filter(isPriority).length, other: s.inbox.filter((i) => !isPriority(i)).length },
+        counts: tabCounts(s.inbox),
         ...(s.inboxTruncated ? { truncated: true } : {}),
       }
     },

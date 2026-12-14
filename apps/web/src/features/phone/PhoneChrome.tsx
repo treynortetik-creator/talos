@@ -10,7 +10,7 @@ import { useFeature } from '../../lib/v2Client.ts'
 import { cn } from '../../ui/cn.ts'
 import { GreekIcon } from '../../ui/GreekIcon.tsx'
 import { IconBrowser, IconClose, IconMic, IconThreads } from '../../ui/icons.tsx'
-import { keepEscapeInBox, Sheet, SheetClose, SheetContent, SheetTitle } from '../../ui/index.ts'
+import { keepEscapeInBox, Sheet, SheetClose, SheetContent, SheetTitle, sheetJustClosed } from '../../ui/index.ts'
 import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
 import { TileGlyph } from '../../ui/TileGlyph.tsx'
 import { Wordmark } from '../../ui/Wordmark.tsx'
@@ -346,6 +346,7 @@ function MenuBody({ onClose, onEditThread }: { onClose: () => void; onEditThread
           data-no-capture=""
           className={cn(link({ isActive: false }), 'w-full text-left')}
           onClick={() => {
+            if (sheetJustClosed()) return // a double tap on Create thread: its second tap lands here
             const opener = phoneOpener('menu')
             onClose()
             // Take the picture after the menu closes, and return to its header button when the report closes.

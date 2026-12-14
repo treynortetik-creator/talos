@@ -8,6 +8,7 @@ import { once } from 'node:events'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import {
+  ACCOUNT_SWITCH_FEATURE,
   ASK_TABS_FEATURE,
   BROWSER_CLICK_MODS_FEATURE,
   BROWSER_VIEW_FEATURE,
@@ -520,6 +521,7 @@ describe('ready.features, fake vs real', () => {
     TURN_PUSH_FEATURE,
     ASK_TABS_FEATURE,
     GENERIC_SELECT_FEATURE,
+    ACCOUNT_SWITCH_FEATURE,
     USAGE_SPEND_FEATURE,
     BROWSER_VIEW_FEATURE,
     BROWSER_CLICK_MODS_FEATURE,

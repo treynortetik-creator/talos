@@ -3,7 +3,7 @@
 // Shortening the time asks first, with what it would remove as the Mac counted it (the health beat's media_by_age), and
 // the Mac waits an hour before it removes anything, so a mis-tap can be put back.
 import { MEDIA_KEEP_CHOICES } from '@talos-app/protocol'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { Button, Dialog, DialogContent, DialogDescription, DialogTitle } from '../../ui/index.ts'
 import { useHealthStatus } from '../health/useHealthStatus.ts'
@@ -39,13 +39,19 @@ export function MediaRetentionSection({ readOnly }: SectionProps) {
   const byAge = state.status?.beat?.media_by_age
   const current = config?.media_keep_days ?? null
   const [asking, setAsking] = useState<number | null>(null)
+  const selectRef = useRef<HTMLSelectElement>(null)
   const [note, setNote] = useState<string | null>(null)
+  // a save in flight: another choice is not accepted until it lands, or it would be silently dropped
+  const [saving, setSaving] = useState(false)
   const apply = async (v: number | null) => {
     setNote(null)
+    setSaving(true)
     try {
       await client.patchConfig({ media_keep_days: v })
     } catch (e) {
       setNote(friendlyPatchError(e))
+    } finally {
+      setSaving(false)
     }
   }
   // keeping longer (or forever) removes nothing more: no question. A shorter time asks first.
@@ -63,12 +69,13 @@ export function MediaRetentionSection({ readOnly }: SectionProps) {
         <label htmlFor="media-keep" className="block">
           Keep message attachments on this Mac
         </label>
-        <span className="block text-xs text-text-2">Files still in use are always kept.</span>
+        <span className="block text-xs text-text-2">On your Mac. Files still in use are always kept.</span>
         <select
           id="media-keep"
+          ref={selectRef}
           className="min-h-11 max-w-xs rounded-button border border-line bg-surface px-3"
           value={current === null ? 'forever' : String(current)}
-          disabled={readOnly || !config}
+          disabled={readOnly || !config || saving}
           onChange={(e) => choose(e.target.value === 'forever' ? null : Number(e.target.value))}
         >
           <option value="forever">{label(null)}</option>
@@ -82,13 +89,24 @@ export function MediaRetentionSection({ readOnly }: SectionProps) {
           )}
         </select>
       </div>
+      {saving && (
+        <p role="status" className="m-0 text-sm text-text-2">
+          Saving…
+        </p>
+      )}
       {note && (
         <p role="alert" className="m-0 text-sm text-danger">
           {note}
         </p>
       )}
       <Dialog open={asking !== null} onOpenChange={(o) => !o && setAsking(null)}>
-        <DialogContent>
+        <DialogContent
+          onCloseAutoFocus={(e) => {
+            // the select opens this dialog without being its trigger, so Radix has nowhere to return focus
+            e.preventDefault()
+            selectRef.current?.focus()
+          }}
+        >
           <DialogTitle>Keep attachments for {asking === null ? '' : label(asking)}?</DialogTitle>
           <DialogDescription>{asking === null ? '' : removalWarning(asking, byAge)}</DialogDescription>
           <div className="mt-3 flex justify-end gap-2">

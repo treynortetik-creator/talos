@@ -77,6 +77,7 @@ function SearchEntry() {
   const [hits, setHits] = useState<SearchHitT[]>([])
   const [nextPage, setNextPage] = useState<NextPage | null>(null)
   const [total, setTotal] = useState(0)
+  const [totalIsEstimate, setTotalIsEstimate] = useState(false)
   const [index, setIndex] = useState<'ready' | 'indexing' | 'dirty'>('ready')
   const [status, setStatus] = useState<Status>({ kind: 'idle' })
   const [recent, setRecent] = useState<string[]>(() => loadRecent())
@@ -101,6 +102,7 @@ function SearchEntry() {
         setHits(rows.slice(0, shown))
         setNextPage(shown < rows.length ? { kind: 'cached', rows, shown, reason } : null)
         setTotal(rows.length)
+        setTotalIsEstimate(false)
         setStatus({ kind: 'done', cached: reason })
       }
       const searchDevice = (reason: CacheReason) =>
@@ -116,6 +118,7 @@ function SearchEntry() {
         setHits((prev) => (more ? [...prev, ...r.hits] : r.hits))
         setNextPage(r.nextCursor ? { kind: 'remote', cursor: r.nextCursor } : null)
         setTotal(r.totalEstimate)
+        setTotalIsEstimate(true)
         setIndex(r.index)
         setStatus({ kind: 'done', cached: null })
         if (!more) setRecent(pushRecent(q))
@@ -123,7 +126,8 @@ function SearchEntry() {
         if (mine !== gen.current) return
         if (e instanceof SearchFallbackError) return searchDevice(e.reason)
         if (e instanceof TalosClientError && e.code === 'mac_offline') return searchDevice('mac_offline')
-        setHits([])
+        // a failed next page keeps the rows and cursor already loaded, so Show more can be retried
+        if (!more) setHits([])
         setStatus({ kind: 'error', message: errorText(e) })
       }
     },
@@ -323,7 +327,9 @@ function SearchEntry() {
         {hits.length > 0 && (
           <>
             <p className="m-0 px-4 pt-3 text-xs text-text-2" role="status">
-              {total >= 1000 ? 'Over 1,000 matches' : `${total} ${total === 1 ? 'match' : 'matches'}`}
+              {totalIsEstimate && total >= 1000
+                ? 'Over 1,000 matches'
+                : `${total} ${total === 1 ? 'match' : 'matches'}`}
             </p>
             <ul className="m-0 list-none p-0">
               {hits.map((h) => (

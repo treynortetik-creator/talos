@@ -881,6 +881,24 @@ struct CompanionReviewFixTests {
     #expect(asked.contains { $0 > 600 }, "a real slot ahead is still a deadline")
   }
 
+  /// The GUI fixture's pinned instant (1_793_462_400) is 16:00 UTC: 09:00 at UTC-7, midnight in UTC+8. Eight hours on is the same
+  /// day only west of UTC, so a Mac in UTC (a CI VM) wakes into a new day and Morning gets him up, by design.
+  @Test func aLongSleepAcrossMidnightIsMorningAndOneWithinTheDayIsAsleep() {
+    let utc = QuietWindow(start: 22 * 60, end: 6 * 60, timeZone: TimeZone(identifier: "UTC")!)
+    func woken(after seconds: TimeInterval) -> CompanionOutput {
+      var r = Rig()
+      r.wall = Date(timeIntervalSince1970: 1_793_462_400)
+      r.inputs.quietWindow = utc
+      r.tick()
+      r.advance(60)
+      r.wall += seconds
+      return r.model.woke(mono: r.mono, wall: r.wall)
+    }
+    #expect(woken(after: 5 * 3600).state == .asleep, "21:00, the same day")
+    #expect(woken(after: 5 * 3600).rest == .nap)
+    #expect(woken(after: 8 * 3600).state == .idle, "00:00 the next day: Morning wakes him")
+  }
+
   @Test func aShortLidCloseDoesNotMakeHimAStatueButALongSleepDoes() {
     func woken(after seconds: TimeInterval) -> CompanionOutput {
       var r = Rig()

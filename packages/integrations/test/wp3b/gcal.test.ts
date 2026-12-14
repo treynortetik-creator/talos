@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { renderGcalScript } from '../../src/gcal/apps-script.ts'
 import { getIntegration } from '../../src/index.ts'
 import { newWebhookSecret, verifyStandard } from '../../src/standard-webhooks.ts'
-import { conn, fixture, raw, stable } from '../wp3/helpers.ts'
+import { conn, fixture, NOW, raw, stable } from '../wp3/helpers.ts'
 import { type FakeEvent, makeCalendarGas } from './gcal-fake.ts'
 
 const gcal = getIntegration('gcal')
@@ -36,6 +36,12 @@ describe('gcal Apps Script (run_ port, spec 7.6)', () => {
     expect(() => renderGcalScript({ ...VARS, claimCode: 'x' })).toThrow()
     expect(() => renderGcalScript({ ...VARS, hookUrl: 'javascript:alert(1)' })).toThrow()
   })
+  it('prompts for the Calendar service before using the one-time claim code', () => {
+    const g = makeCalendarGas({ script: renderGcalScript(VARS), events: () => [] })
+    g.run('delete globalThis.Calendar')
+    expect(() => g.run('install()')).toThrow('Google Calendar API')
+    expect(g.props.has('TALOS_SECRET')).toBe(false)
+  })
   it('install claims, then sync posts nothing for an unchanged calendar', () => {
     const evs = [mk(0), mk(1)]
     const g = makeCalendarGas({ script: renderGcalScript(VARS), events: () => evs })
@@ -60,7 +66,7 @@ describe('gcal Apps Script (run_ port, spec 7.6)', () => {
     )
     expect(r.ok).toBe(true)
   })
-  it('keeps the old state when the post fails, so the change is sent again; saves it after a 2xx', () => {
+  it('keeps the old state when the post fails, so the change is sent again; saves it after a 2xx', async () => {
     const evs = [mk(0), mk(1)]
     let status = 500
     const secret = newWebhookSecret()
@@ -81,6 +87,16 @@ describe('gcal Apps Script (run_ port, spec 7.6)', () => {
     status = 200
     g.run('sync()')
     expect(g.posted).toHaveLength(3)
+    const keys = await Promise.all(
+      g.posted.map(async (post, i) => {
+        const [event] = await gcal.normalize(
+          raw(post.body, post.headers, NOW + i * 1000),
+          conn({ integration: 'gcal' }),
+        )
+        return event!.dedup_key
+      }),
+    )
+    expect(new Set(keys).size).toBe(1)
     expect(g.props.get('TALOS_STATE')).not.toBe(saved)
     g.run('sync()')
     expect(g.posted).toHaveLength(3)
@@ -200,6 +216,7 @@ describe('gcal Apps Script (run_ port, spec 7.6)', () => {
         ...mk(0),
         id: 'weekly@example.com',
         title: 'Weekly',
+        instanceId: `weekly_${d}`,
         recurring: true,
         start: t0 + d * D,
         end: t0 + d * D + H,
@@ -383,4 +400,61 @@ it('reads a cancellation from saved minute-resolution state', () => {
   expect(g.posted.flatMap((p) => JSON.parse(p.body).items.map((item: { change: string }) => item.change))).toEqual([
     'cancelled',
   ])
+})
+
+it('does not announce a cancellation when a weekly occurrence moves beyond the window', () => {
+  const start = Date.now() + 24 * H
+  const occurrence = (offset: number) =>
+    mk(0, {
+      id: 'weekly@example.com',
+      recurring: true,
+      start: start + offset,
+      end: start + offset + H,
+    })
+  const events = [occurrence(0), occurrence(7 * 24 * H)]
+  const { g } = setup(() => events)
+  events[0] = occurrence(20 * 24 * H)
+  g.run('sync()')
+  expect(g.posted.flatMap((p) => JSON.parse(p.body).items.map((i: { change: string }) => i.change))).not.toContain(
+    'cancelled',
+  )
+})
+
+it('reports a moved occurrence once, with its old key, even when no siblings remain in view', () => {
+  const start = Date.now() + 24 * H
+  const first = mk(0, { id: 'weekly@example.com', instanceId: 'first', recurring: true, start, end: start + H })
+  const events = [first, { ...first, instanceId: 'later', start: start + 14 * 24 * H, end: start + 14 * 24 * H + H }]
+  const { g } = setup(() => events)
+  const [previous_key] = Object.keys(JSON.parse(g.props.get('TALOS_STATE')!))
+  const moved = start + 60 * 24 * H
+  events[0] = { ...first, start: moved, end: moved + H }
+  g.run('sync()')
+  g.run('sync()')
+  expect(g.posted.flatMap((p) => JSON.parse(p.body).items)).toEqual([
+    expect.objectContaining({ change: 'changed', previous_key, start: new Date(moved).toISOString() }),
+  ])
+})
+
+it('does not match a newly visible sibling to a cancelled occurrence', () => {
+  const first = mk(0, { recurring: true, instanceId: 'first' })
+  const events = [first]
+  const { g } = setup(() => events)
+  events[0] = { ...first, instanceId: 'second', start: first.start + 24 * H, end: first.end + 24 * H }
+  g.run('sync()')
+  expect(g.posted.flatMap((p) => JSON.parse(p.body).items.map((i: { change: string }) => i.change))).toEqual([
+    'cancelled',
+  ])
+})
+
+it('retries an unavailable occurrence lookup without posting or losing the old state', () => {
+  const events = [mk(0, { recurring: true })]
+  const { g } = setup(() => events)
+  const saved = g.props.get('TALOS_STATE')
+  events.pop()
+  g.run("const get = Calendar.Events.get; Calendar.Events.get = () => { throw new Error('unavailable') }")
+  expect(() => g.run('sync()')).toThrow('unavailable')
+  expect(g.posted).toHaveLength(0)
+  expect(g.props.get('TALOS_STATE')).toBe(saved)
+  g.run('Calendar.Events.get = get; sync()')
+  expect(JSON.parse(g.posted[0]!.body).items[0].change).toBe('cancelled')
 })

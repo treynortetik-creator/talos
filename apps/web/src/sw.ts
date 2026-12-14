@@ -1,9 +1,10 @@
 /// <reference lib="webworker" />
-// Service worker: precache the app shell, show pushes from PushPayload, open in-scope URLs on click, set the badge.
+// Service worker: precache the built app, show pushes from PushPayload, open in-scope URLs on click, set the badge.
 import { appCsp } from '@talos-app/protocol'
 import { addPlugins, cleanupOutdatedCaches, matchPrecache, precacheAndRoute } from 'workbox-precaching'
 import { notificationClickTarget, notificationForPush, viewingPushThread } from './features/pwa/pushLogic.ts'
 import { goesToRelay } from './features/pwa/relayPaths.ts'
+import { ASSET_CACHE, RUNTIME_ASSET_PATH } from './features/pwa/runtimeAssets.ts'
 import { SHARE_TARGET_PATH } from './features/share/material.ts'
 import { handleShareTarget, idbPendingStore } from './features/share/shareTarget.ts'
 
@@ -38,15 +39,19 @@ addPlugins([
   },
 ])
 // A device fetches tiles as it displays them. Installing the shell does not need either colour.
+const precachedPaths = new Set<string>()
 precacheAndRoute(
-  self.__WB_MANIFEST.filter(
-    (entry) => !TILE_PATH.test(new URL(typeof entry === 'string' ? entry : entry.url, self.location.href).pathname),
-  ),
+  self.__WB_MANIFEST.filter((entry) => {
+    const path = new URL(typeof entry === 'string' ? entry : entry.url, self.location.href).pathname
+    precachedPaths.add(path)
+    return !TILE_PATH.test(path)
+  }),
 )
 cleanupOutdatedCaches()
 
 self.addEventListener('install', () => void self.skipWaiting())
-self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()))
+// A new worker is a new release: hashed files of the old one are not wanted again, so the runtime cache starts empty.
+self.addEventListener('activate', (e) => e.waitUntil(Promise.all([self.clients.claim(), caches.delete(ASSET_CACHE)])))
 
 async function serveTile(req: Request): Promise<Response> {
   const cache = await caches.open(TILE_CACHE).catch(() => undefined)
@@ -62,6 +67,16 @@ async function serveTile(req: Request): Promise<Response> {
   }
 }
 
+// Not precached (the deny-list in vite.shell.ts): cache first, filled on first use.
+async function serveAsset(req: Request): Promise<Response> {
+  const cache = await caches.open(ASSET_CACHE).catch(() => undefined)
+  const hit = await cache?.match(req).catch(() => undefined)
+  if (hit) return hit
+  const response = await fetch(req)
+  if (response.ok && response.status === 200) await cache?.put(req, response.clone()).catch(() => {})
+  return response
+}
+
 // SPA navigations are served the precached shell (offline start). API, media and the socket are never intercepted.
 self.addEventListener('fetch', (event) => {
   const req = event.request
@@ -74,6 +89,10 @@ self.addEventListener('fetch', (event) => {
   }
   if (req.method === 'GET' && url.origin === self.location.origin && !url.search && TILE_PATH.test(url.pathname)) {
     event.respondWith(serveTile(req))
+    return
+  }
+  if (req.method === 'GET' && url.origin === self.location.origin && RUNTIME_ASSET_PATH.test(url.pathname)) {
+    if (!req.headers.has('range') && !precachedPaths.has(url.pathname)) event.respondWith(serveAsset(req))
     return
   }
   if (req.mode !== 'navigate') return

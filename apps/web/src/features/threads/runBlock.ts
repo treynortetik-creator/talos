@@ -45,6 +45,15 @@ export function runText(script: string, lang: string): string | null {
   return ok ? text : null
 }
 
+/** Untagged commands can use pipes and redirection, but skip markup and headings anywhere in the block. */
+function looksLikeShell(script: string): boolean {
+  const text = script.trim()
+  if (!text || /^[<#*|-]/.test(text)) return false
+  const htmlTag = /<\/?[a-z][\w-]*(?:\s[^<>]*)?\/?>/i
+  const heading = /^[ \t]*(?:#{1,6}(?:[ \t]|$)|(?:=+|-+)[ \t]*$)/m
+  return !htmlTag.test(text) && !heading.test(text)
+}
+
 /** One entry per `<pre>` the message draws, in order (fenced and indented blocks both draw one). */
 export function runBlocks(source: string): RunBlock[] {
   const lines = source.replace(/\r\n?/g, '\n').split('\n')
@@ -53,10 +62,12 @@ export function runBlocks(source: string): RunBlock[] {
     if (t.type === 'code_block')
       out.push({ script: t.content, lang: '', hidden: false, oneTap: false, runnable: false })
     else if (t.type === 'fence') {
-      const lang = (t.info.trim().split(/\s+/)[0] ?? '').toLowerCase()
+      const tag = (t.info.trim().split(/\s+/)[0] ?? '').toLowerCase()
+      // Use the existing shell fence for console so older Macs can read the Run message.
+      const lang = tag === 'console' ? 'shell' : tag
       const hidden = revealHidden(t.content) !== t.content
       const b: RunBlock = { script: t.content, lang, hidden, oneTap: isOneTapRunScript(t.content), runnable: false }
-      if (RUN_LANGS.includes(lang)) {
+      if (RUN_LANGS.includes(lang) && (lang || looksLikeShell(t.content))) {
         // A fence that was never closed runs to the end of the message (or its quote): that is not a block anyone chose to end.
         const last = lines[(t.map?.[1] ?? 1) - 1] ?? ''
         const closed =

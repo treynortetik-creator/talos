@@ -151,6 +151,12 @@ extension WebController {
     configure(relay: refreshRelay?())
   }
 
+  /// Setup ended without a server: forget the relay for this run of the app (a later `configure(relayUrl:)` or launch reads it again).
+  func forgetRelayForNow() {
+    refreshRelay = { nil }
+    configure(relay: nil)
+  }
+
   func showLocalChat() {
     if let r = refreshRelay?() {
       configure(relay: r)

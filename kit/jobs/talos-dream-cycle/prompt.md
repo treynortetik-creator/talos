@@ -38,7 +38,9 @@ independent judge. Compensate by being hostile to your own output. The scripts, 
    find, so copy exactly and never paraphrase. (b) `file_from` / `file_to` = the `path` of the note the quote came from
    (a note's own path, or a neighbour's path). (c) Never invent a fact, date or slug. (d) Skip anything about a person's
    private or family life; if a line looks personal, leave it out. (e) No link that already exists, no hub-to-everything
-   link, no note linked to itself. (f) The hints are leads, not evidence: quote the notes, not the hints.
+   link, no note linked to itself. (f) The hints are leads, not evidence: quote the notes, not the hints. Shard 01 may also hold `gap_leads` (searches
+   memory could not answer, notes an agent flagged): they say where to look and are NEVER evidence, so a lead is never quoted
+   and never makes a proposal on its own; prove anything from the notes' text.
    Write RUN/proposals/shard-NN.json as a JSON array, no prose, no code fences, each item exactly:
    {"type":"link|contradiction|supersession|flattened-date|stale-fact","from":"<slug>","to":"<slug or empty>","claim":"<one sentence>","why":"<one line>","quote_from":"<verbatim>","file_from":"<path>","quote_to":"<verbatim or empty>","file_to":"<path or empty>"}
    If a shard yields nothing, write `[]`. Always write the file, even for a shard you read and found empty.

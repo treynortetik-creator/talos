@@ -13,7 +13,8 @@ pass=0; fail=0
 ok()  { echo "  PASS  $1"; pass=$((pass+1)); }
 bad() { echo "  FAIL  $1"; fail=$((fail+1)); }
 
-copy_kit() { mkdir -p "$1"; ( cd "$KIT" && tar --exclude=./.git -cf - . ) | ( cd "$1" && tar -xf - ); }
+( cd "$KIT" && tar --exclude=./.git -cf "$T/kit.tar" . ) || exit 2
+copy_kit() { mkdir -p "$1" && tar -xf "$T/kit.tar" -C "$1"; }
 
 # ---- 1. fresh render, no interview ----
 R="$T/fresh"; copy_kit "$R"

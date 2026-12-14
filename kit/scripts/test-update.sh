@@ -97,7 +97,7 @@ publish "$V2" key1 "$SRC" --migration "$M1" --migration "$M2" --hook "UserPrompt
   --notes "Test release notes line one." --min-relay newrelay || { echo "cannot publish the test release"; exit 2; }
 
 # the pristine world: kit1 installed into $A (vendor, agent folder, settings), with an owner's hook and files, settings in 4-space JSON
-HOME_PRISTINE="$SB/pristine"
+HOME_PRISTINE="$SB/pristine.tar"
 bash "$SB/kit1/install.sh" --agent-dir "$A" --no-chronos >/dev/null 2>&1 || { echo "kit1 install.sh failed"; exit 2; }
 mkdir -p "$A/custom/hooks" "$A/memory" "$A/wiki" "$TALOS_APP_HOME/last-good"
 printf '#!/usr/bin/env python3\nprint("{}")\n' > "$A/custom/hooks/my-own.py"
@@ -110,10 +110,9 @@ s["permissions"]["allow"] = ["Bash(ls)"]
 json.dump(s, open(p, "w"), indent=4)      # not the kit's own rendering: any rewrite shows in the bytes
 PY
 ( umask 077; : > "$V/.lock" )      # the lock file an update creates: part of the pristine world, so hashes compare like with like
-cp -pR "$HOME" "$HOME_PRISTINE"
-# A fresh HOME from the pristine copy. The old one must be gone first: if anything is left (a file a process from the last
-# case wrote back meanwhile), `cp -pR pristine HOME` copies the pristine home INTO it as a subfolder, and every agent path is
-# missing (seen on a stock Mac, R2-3). So: removed, retried, checked; then the pristine CONTENTS are copied into a new HOME.
+tar --format=pax -cf "$HOME_PRISTINE" -C "$HOME" . || exit 2
+# Each case restores the same installed tree, including permissions, symlinks and mtimes.
+# Remove the previous home first so files left by a case cannot leak into the next.
 # session-start.py starts detached, low-priority refreshes (the memory index, the wiki gazetteer) that write into $HOME
 # after the hook has returned. Under load one can still be running when the next case resets the world, and it recreates
 # $HOME/.local between the removal and the copy ("cp: cannot create directory .../.local: File exists"). Wait for every
@@ -133,7 +132,7 @@ reset_world(){
     sleep 0.2
   done
   [ -e "$HOME" ] && { echo "reset_world: $HOME could not be removed" >&2; ls -laR "$HOME" 2>&1 | head -20 >&2; exit 2; }
-  mkdir -p "$HOME" && cp -pR "$HOME_PRISTINE"/. "$HOME"/ || { echo "reset_world: copying the pristine home failed" >&2; exit 2; }
+  mkdir -p "$HOME" && tar -xpf "$HOME_PRISTINE" -C "$HOME" || { echo "reset_world: copying the pristine home failed" >&2; exit 2; }
   : > "$TALOS_TEST_LOG"; rm -f "$TALOS_TEST_HOLD"
 }
 SET0="$A/.claude/settings.json"
@@ -856,11 +855,19 @@ rc="$(cat "$CH_RC" 2>/dev/null || echo 0)"
 case "$rc" in 2|10|13) ;; *) for d in bin lib ui hooks examples systemd; do rm -rf "$HOME/.local/share/chronos/$d"; cp -R "$(dirname "$0")/$d" "$HOME/.local/share/chronos/$d"; done ;; esac
 exit "$rc"
 STUB
+# Each scenario starts from the same committed app checkout. Unpack a private copy, including its Git objects.
+CH_SEED="$SB/chron-seed"
+mkdir -p "$CH_SEED/apps/chronos"
+for d in $CHD; do cp -R "$RC_DIR/$d" "$CH_SEED/apps/chronos/$d"; done
+find "$CH_SEED" -name __pycache__ -prune -exec rm -rf {} + 2>/dev/null
+( cd "$CH_SEED" && git init -q -b main . && cp "$RL" apps/chronos/refresh-live.sh && cp "$SB/chron-install.stub" apps/chronos/install.sh && echo a > other.txt && git add -A && git commit -q -m base && tar -cf "$SB/chron-seed.tar" . ) || exit 2
 chron_world(){ # chron_world CHANGED(1|0) INSTALLED(1|0) [HANG(1)]: a fresh sandbox, the app clone one commit behind origin/main, the live copy as the clone has it now
-  reset_world; rm -rf "$CH" "$CH_HOME" "$CH_CFG" "$SB/chron-state"; rm -f "$CH_LOG" "$CH_RC" "$CH_UNLOADED"; mkdir -p "$CH/up/apps/chronos" "$SB/chron-state" "$CH_HOME" "$CH_CFG/jobs/morning"
-  for d in $CHD; do cp -R "$RC_DIR/$d" "$CH/up/apps/chronos/$d"; done; find "$CH/up" -name __pycache__ -prune -exec rm -rf {} + 2>/dev/null
-  [ "${3:-}" = 1 ] && printf '#!/bin/bash\nsleep 30\n' > "$CH/up/apps/chronos/bin/chronos"
-  ( cd "$CH/up" && git init -q -b main . && cp "$RL" apps/chronos/refresh-live.sh && cp "$SB/chron-install.stub" apps/chronos/install.sh && echo a > other.txt && git add -A && git commit -q -m base )
+  reset_world; rm -rf "$CH" "$CH_HOME" "$CH_CFG" "$SB/chron-state"; rm -f "$CH_LOG" "$CH_RC" "$CH_UNLOADED"; mkdir -p "$CH/up" "$SB/chron-state" "$CH_HOME" "$CH_CFG/jobs/morning"
+  tar -xf "$SB/chron-seed.tar" -C "$CH/up" || exit 2
+  if [ "${3:-}" = 1 ]; then
+    printf '#!/bin/bash\nsleep 30\n' > "$CH/up/apps/chronos/bin/chronos"
+    ( cd "$CH/up" && git commit -qa --amend --no-edit ) || exit 2
+  fi
   git clone -q --no-hardlinks "$CH/up" "$CH/mine" # copied, not hardlinked: a hardlinked local clone broke under gate load (12-02)
   if [ "$2" = 1 ]; then
     mkdir -p "$LIVE" "$HOME/.config/chronos" "$XDG_CONFIG_HOME/talos" "$CHRONOS_LAUNCHAGENTS_DIR"

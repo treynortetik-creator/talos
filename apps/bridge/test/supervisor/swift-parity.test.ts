@@ -746,6 +746,14 @@ describe('Main auto-memory and the usage-limit switch in the worker settings', (
     expect(ts).toContain("s === 'user'")
     expect(mem).toContain('(MainArgs.Source.local, "settings.local.json"), (.project, "settings.json"), (.user, "")')
   })
+  it('both sides turn auto-memory off when Main\u2019s setting cannot be told (B6), and audit it once', () => {
+    const wiring = swift('../../bridge/src/supervisor/workers-wiring.ts')
+    expect(wiring).toContain('worker_memory_dir_unknown')
+    expect(wiring).toContain('return { autoMemoryEnabled: false }')
+    const mac = swift('TalosDesktopCore/WorkerSpec.swift')
+    expect(mac).toMatch(/\} else \{\n[^\n]*\n\s*settings\["autoMemoryEnabled"\] = false\n\s*\}/)
+    expect(swift('TalosSupervisor/WorkerLaunchPlan.swift').match(/audit\("worker_memory_dir_unknown/g)?.length).toBe(1)
+  })
   it('both sides write autoContinueAtUsageLimit always, default on, from config.json auto_continue_at_limit', () => {
     expect(AUTO_CONTINUE_AT_LIMIT_DEFAULT).toBe(true)
     expect(mem).toContain('defaultOn = true')

@@ -19,6 +19,7 @@ Output: memory/dream/<date>/collect.json and shards/shard-NN.json. Works with no
 """
 import argparse
 import datetime
+import importlib.util
 import json
 import math
 import os
@@ -222,7 +223,8 @@ def recall_neighbours(queries, k=8, timeout=300):
         return {}, ["recall.py not found: no neighbour excerpts"]
     try:
         r = subprocess.run([sys.executable, rp, "--batch"] + list(queries) + ["-k", str(k)],
-                           capture_output=True, text=True, timeout=timeout, cwd=C.ROOT)
+                           capture_output=True, text=True, timeout=timeout, cwd=C.ROOT,
+                           env=dict(os.environ, TALOS_NO_GAPLOG="1"))       # the job's own searches are not gaps
         d = json.loads(r.stdout)
     except Exception as e:
         return {}, ["recall --batch failed (%s): no neighbour excerpts" % type(e).__name__]
@@ -230,6 +232,28 @@ def recall_neighbours(queries, k=8, timeout=300):
     if d.get("semantic") not in (None, "live"):
         warns.append("recall: semantic search is %s, neighbours are lexical only" % d.get("semantic"))
     return d.get("batch") or {}, warns
+
+
+def gap_leads(run_root, date, nf, days=14):
+    """Leads from scripts/gap_log.py: weak searches and notes an agent flagged as wrong or missing. A lead already handed to an
+    earlier run (its id is in that run's gaps.json) is skipped. A lead says WHERE to look and is NEVER evidence: nothing in it
+    may be quoted or written into a note. Only a run that FINISHED counts as having been handed its leads: its folder holds
+    verify-summary.json, which verify_quotes.py writes after the model session has proposed. A run that failed before that
+    leaves its leads for the next night. With the gap-log kill switch set, nothing is handed. -> (flags, searches, error string)"""
+    try:
+        spec = importlib.util.spec_from_file_location("gap_log", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "gap_log.py"))
+        gl = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gl)
+        if gl.off():
+            return [], [], ""
+        seen = set()
+        for d in (os.listdir(run_root) if os.path.isdir(run_root) else []):
+            if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d) and d != date and os.path.isfile(os.path.join(run_root, d, "verify-summary.json")):
+                seen.update((C.jload(os.path.join(run_root, d, "gaps.json"), {}) or {}).get("handed", []))
+        fl, se = gl.leads(days, seen, lambda t: bool(nf.hits(t)))
+        return fl, se, ""
+    except Exception as e:
+        return [], [], "gap_leads: %s: %s" % (type(e).__name__, str(e)[:120])
 
 
 def neighbour_ok(relpath):
@@ -313,7 +337,7 @@ def main(argv=None):
             lst = []
             for h in res.get(q, []):
                 f = h.get("file", "")
-                if f == pth or not neighbour_ok(f):
+                if h.get("file_altered") or f == pth or not neighbour_ok(f):     # an altered (cleaned) name may be another note's
                     continue
                 ex = " ".join((h.get("chunk") or h.get("snippet") or "").split())[:EXCERPT_CHARS]
                 if ex:
@@ -324,6 +348,10 @@ def main(argv=None):
             nb[pth] = lst
     elif a.no_recall:
         errors.append("recall skipped (--no-recall)")
+
+    gap_flags, gap_searches, gap_err = gap_leads(C.DREAM, date, nf)
+    if gap_err:
+        errors.append(gap_err)
 
     sdir = os.path.join(run, "shards")
     os.makedirs(sdir, exist_ok=True)
@@ -350,6 +378,9 @@ def main(argv=None):
               "notes": [dict(n, neighbours=nb.get(n["path"], [])) for n in grp],
               "candidate_links": [p for p in pairs if p["a"].lower() in slugs or p["b"].lower() in slugs][:15],
               "lint_hits": [l for l in lint if any(s in l.lower() for s in slugs)][:10]}
+        if shards == 0 and (gap_flags or gap_searches):          # the leads go to the run once, in the first shard
+            sh["gap_leads"] = {"instructions": "Leads say where to look, never what is true: they are NEVER evidence. Quote only notes.",
+                               "flags": gap_flags, "searches": [{k: v for k, v in g.items() if k != "ids"} for g in gap_searches]}
         shards += 1
         C.jdump(sh, os.path.join(sdir, "shard-%02d.json" % shards))
 
@@ -360,10 +391,16 @@ def main(argv=None):
             "notes": [{k: v for k, v in n.items() if k != "text"} for n in notes],
             "rolled_over": [p for (_, p, _, _) in rolled],
             "candidate_links": pairs, "lint_hits": lint, "errors": errors}
+    handed = ([f["id"] for f in gap_flags] + [i for g in gap_searches for i in g["ids"]]) if shards else []
+    if not shards:
+        gap_flags, gap_searches = [], []
+    coll["gap_flags"], coll["gap_searches"] = len(gap_flags), len(gap_searches)
+    C.jdump({"date": date, "handed": handed}, os.path.join(run, "gaps.json"))   # the next run skips these ids
     C.jdump(coll, os.path.join(run, "collect.json"))
     print("dream collect %s: %d notes (%d rolled over), %d shards, %d link candidates, %d lint hits, "
-          "%d personal paths excluded, %d daily-log lines dropped" %
-          (date, len(notes), len(rolled), shards, len(pairs), len(lint), excluded_personal, dropped_lines))
+          "%d personal paths excluded, %d daily-log lines dropped, %d gap flags, %d weak-search leads" %
+          (date, len(notes), len(rolled), shards, len(pairs), len(lint), excluded_personal, dropped_lines,
+           len(gap_flags), len(gap_searches)))
     for e in errors:
         print("  note:", e)
     print("run dir:", run)

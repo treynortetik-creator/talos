@@ -186,7 +186,7 @@ const setupCall = (l: string) => /^pnpm (install|build)\b/.test(l) || l.startsWi
 const bunSubsetCall = (l: string) => / --jobs 1 .*--only test\/(keychain|schedules\/agent)\.test\.ts$/.test(l)
 const subsetCall = (l: string) => bunSubsetCall(l) || / --passWithNoTests /.test(l)
 // the installer tests with a corepack pnpm first on PATH: once in today's check, and once at the end of the macOS subset (here, on
-// a Mac), so it is counted on its own (ci-local-jobs-gates.test.ts: it fails the check job) and not among check's steps
+// a Mac), so it is counted on its own (ci-local-jobs-gates.*.test.ts: it fails the check job) and not among check's steps
 const COREPACK = 'pnpm test:corepack-install'
 const checkSteps = (r: ReturnType<typeof repo>) =>
   r
@@ -233,7 +233,16 @@ function checkFiles(): string[] {
     execFileSync(join(root, 'node_modules/.bin/vitest'), ['list', '--filesOnly', ...a], {
       cwd,
       encoding: 'utf8',
-      env: { ...process.env, VITEST: '', VITEST_MODE: '', VITEST_POOL_ID: '', VITEST_WORKER_ID: '', NODE_ENV: '' },
+      // TALOS_VITEST_SKIP is set by CI's vitest step to drop two files; cleared so the list is every file check can run
+      env: {
+        ...process.env,
+        VITEST: '',
+        VITEST_MODE: '',
+        VITEST_POOL_ID: '',
+        VITEST_WORKER_ID: '',
+        NODE_ENV: '',
+        TALOS_VITEST_SKIP: '',
+      },
     })
       .split('\n')
       .map((l) => l.replace(/^\[[^\]]*\] /, '').trim())
@@ -473,6 +482,22 @@ describe('check with CI_CHECK_PART: the macOS subset here, Titan folded in, toda
     )
   })
 
+  it('a release run: check holds no heavy lane while it waits for the part, so desktop runs, and the take-back then takes the lane', async () => {
+    // before: check held the lane for the wait, desktop waited for the lane, and the wait's clock (others_done) never started
+    const r = repo([], `job_desktop() { echo desktop >> "$HOME/ev"; }`)
+    r.set('rows', [])
+    r.set('jobs', ['check-titan\tin_progress'])
+    const run = r.start(['--ref', 'HEAD', '--full', '--jobs', 'check,desktop'], {
+      ...on,
+      CI_CHECK_WAIT: '2',
+      CI_LANE_TIMEOUT: '20',
+    })
+    expect(await run.done, run.out()).toBe(0)
+    expect(readFileSync(join(r.home, 'ev'), 'utf8').trim()).toBe('desktop')
+    expect(r.log('check')).toContain('taking check back from check-titan')
+    expect(existsSync(join(r.home, '.cache/talos-ci/locks/heavy-lane'))).toBe(false)
+  })
+
   it('while check waits only for the part it does not hold the turn from a gate; taking the part back takes the turn again', async () => {
     const r = repo()
     r.set('rows', [])
@@ -602,7 +627,7 @@ describe('check with CI_CHECK_PART: the macOS subset here, Titan folded in, toda
       const run = r.start(checkRun, { ...on, CI_CHECK_WAIT: '3600', CI_PART_LOCK_WAIT_MAX: '3' })
       expect(await run.done, run.out()).toBe(0)
       expect(r.log('check')).toContain(
-        `taking check back from check-titan: waiting for a lock on check-titan for 10s in all, over CI_PART_LOCK_WAIT_MAX (3s): ${WHAT}`,
+        `taking check back from check-titan: waiting for a lock on check-titan for 10s in all, over its queue cap (3s): ${WHAT}`,
       )
       expect(checkSteps(r)).toEqual(want)
       expect(r.posts('local-ci/check')).toEqual([
@@ -622,8 +647,7 @@ describe('check with CI_CHECK_PART: the macOS subset here, Titan folded in, toda
         over = true
       })
       // a wait of 6 s, "running on", then a wait that reaches 5 s: one row per poll of the main shell
-      const rows = [2, 3, 4, 5, 6].map((n) => waiting(n))
-      const steps = [...rows, running, ...[1, 2, 3, 4, 5].map((n) => waiting(n))]
+      const steps = [waiting(6), running, waiting(1), waiting(4), waiting(5)]
       for (const row of steps) {
         const base = polls(r)
         await vi.waitUntil(() => over || polls(r) > base, { timeout: scaled(30_000), interval: 25 })
@@ -643,7 +667,7 @@ describe('check with CI_CHECK_PART: the macOS subset here, Titan folded in, toda
       if (!over) r.set('rows', [partPass])
       expect(await run.done, run.out()).toBe(0)
       expect(r.log('check')).toContain(
-        `taking check back from check-titan: waiting for a lock on check-titan for 11s in all, over CI_PART_LOCK_WAIT_MAX (10s): ${WHAT}`,
+        `taking check back from check-titan: waiting for a lock on check-titan for 11s in all, over its queue cap (10s): ${WHAT}`,
       )
       expect(checkSteps(r)).toEqual(want)
     })

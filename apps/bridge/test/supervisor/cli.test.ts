@@ -16,7 +16,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { loadExampleConfig, t, testTmuxSocket, waitFor } from '@talos-app/testkit'
+import { fakeClock, loadExampleConfig, t, testTmuxSocket, waitFor } from '@talos-app/testkit'
 import { openHistory } from '../../src/history-store.ts'
 import {
   applyControl,
@@ -369,10 +369,10 @@ describe('a conversation was seen (session.conversation_seen, the Mac’s name)'
 // P3d3: the commands the thread-session notices name. restart-thread goes through the running supervisor's own path (a control
 // wake); attach is the tmux command onto the thread's session.
 describe('supervise restart-thread and attach', () => {
-  const io = () => {
+  const io = (sleep = (ms: number) => Bun.sleep(ms)) => {
     const out: string[] = []
     const err: string[] = []
-    return { out, err, io: { out: (l: string) => out.push(l), err: (l: string) => err.push(l) } as never }
+    return { out, err, io: { sleep, out: (l: string) => out.push(l), err: (l: string) => err.push(l) } as never }
   }
   const world = (dedicated = true) => {
     const home = tmp()
@@ -494,6 +494,59 @@ describe('supervise restart-thread and attach', () => {
     expect(existsSync(control)).toBe(false)
     releaseLock(w.home)
   }, 20_000)
+  // #1432 R1-4/R1-5: the Mac app tells the helper's refusal from a failed send by the START of these stderr lines (SuperviseAgent.swift
+  // `ownerStoppedRefusal`, `noSupervisorLine`; SdkMainStopTests reads cli.ts for the same text), so both lines and their exit codes are pinned.
+  it("a non-tty `supervise start` while the owner's stop stands is refused with the line the app looks for, before any lock is asked", async () => {
+    const w = world()
+    writeFileSync(join(w.home, SUPERVISOR_FILES.stopped), stopMarkerText('stop'))
+    const c = io()
+    ;(c.io as { isTerminal?: boolean }).isTerminal = false
+    expect(lockHolder(w.home)).toBeNull()
+    expect(await cmdSupervise(w.env, ['start'], c.io)).toBe(1)
+    expect(c.err[0]?.startsWith('talos-app: the owner stopped Main')).toBe(true)
+    expect(c.err.join('\n')).not.toContain('no supervisor is running')
+    expect(existsSync(join(w.home, SUPERVISOR_FILES.control))).toBe(false)
+  })
+  it('a start with no supervisor running says so on a line that starts the way the app expects, exit 1, and queues nothing', async () => {
+    const w = world()
+    const c = io()
+    ;(c.io as { isTerminal?: boolean }).isTerminal = false
+    expect(await cmdSupervise(w.env, ['start'], c.io)).toBe(1)
+    expect(c.err[0]?.startsWith('talos-app: no supervisor is running')).toBe(true)
+    expect(existsSync(join(w.home, SUPERVISOR_FILES.control))).toBe(false)
+  })
+  // #1487: the Mac app's Restart runs the start under a pty with CLAUDECODE, TALOS_APP_WORKER_THREAD and TALOS_SESSION_ROLE removed; this
+  // pins that the removal is what lets it through: a tty alone does not lift the owner's Stop while one of them is set.
+  it("a tty with CLAUDECODE, or with a worker variable, is still an agent's start and is refused while the owner's stop stands", async () => {
+    const w = world()
+    writeFileSync(join(w.home, SUPERVISOR_FILES.stopped), stopMarkerText('stop'))
+    const saved = {
+      CLAUDECODE: process.env.CLAUDECODE,
+      TALOS_APP_WORKER_THREAD: process.env.TALOS_APP_WORKER_THREAD,
+      TALOS_SESSION_ROLE: process.env.TALOS_SESSION_ROLE,
+    }
+    const set: Array<Record<string, string>> = [
+      { CLAUDECODE: '1' },
+      { TALOS_APP_WORKER_THREAD: 'general' },
+      { TALOS_SESSION_ROLE: 'worker' },
+    ]
+    try {
+      for (const vars of set) {
+        for (const k of Object.keys(saved)) delete process.env[k]
+        Object.assign(process.env, vars)
+        const c = io()
+        expect((c.io as { isTerminal?: boolean }).isTerminal).not.toBe(false)
+        expect(await cmdSupervise(w.env, ['start'], c.io)).toBe(1)
+        expect(c.err[0]?.startsWith('talos-app: the owner stopped Main'), JSON.stringify(vars)).toBe(true)
+        expect(existsSync(join(w.home, SUPERVISOR_FILES.control))).toBe(false)
+      }
+    } finally {
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k]
+        else process.env[k] = v
+      }
+    }
+  })
   it("the owner's own Stop: from a session (no tty, or a tty inside Claude Code) a start needs his recent words; a real terminal starts it as before", async () => {
     const w = world()
     expect(takeLock(w.home)).toBe(true)
@@ -601,8 +654,10 @@ describe('supervise restart-thread and attach', () => {
       const w = world()
       expect(takeLock(w.home)).toBe(true)
       const marker = join(w.home, SUPERVISOR_FILES.stopped)
+      const clock = fakeClock()
+      const start = clock.now()
       const piped = () => {
-        const c = io()
+        const c = io(async (ms) => clock.advance(ms))
         ;(c.io as { isTerminal?: boolean }).isTerminal = false
         return c
       }
@@ -633,6 +688,7 @@ describe('supervise restart-thread and attach', () => {
         if (was === undefined) delete process.env.CLAUDECODE
         else process.env.CLAUDECODE = was
       }
+      expect(clock.now() - start).toBe(4 * 5000) // four unclaimed requests reached their full deadline
       // an agent's stop never downgrades the owner's standing Stop; over an agent's own stop or none it is written
       writeFileSync(marker, stopMarkerText('stop'))
       for (const word of ['stop-session', 'stop-terminal']) expect(stopMarkerAfter(w.home, word), word).toBeUndefined()

@@ -1,17 +1,18 @@
 // A common text file (.txt .log .csv .json ...) in a reply, drawn like a Markdown file: a card with the first 200 lines inline, Copy all,
 // Download and an Expand that takes the whole viewport (isTextAtt, markdownDoc.ts, decides). The text is only ever drawn as text nodes.
-// A .csv that reads plainly is a small table; anything else is monospace.
+// A .csv or .tsv that reads plainly is a small table; anything else is monospace.
 import type { AttachmentRefT } from '@talos-app/protocol'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { IconArrowDown, IconClose, IconCopy, IconExpand } from '../../ui/icons.tsx'
 import { OVERLAY_BOX_CLASS, useFrameOverlay } from '../../ui/SandboxedFrame.tsx'
+import { DelimitedTable } from './DelimitedTable.tsx'
 import { MediaStatus } from './MediaStatus.tsx'
 import { mediaHref, mediaUrl, removedAfterDays, useMediaGate } from './media.ts'
 import { safeFileName } from './shareAttachment.ts'
 import {
   cutText,
   looksBinary,
-  parseCsv,
+  parseDelimited,
   TEXT,
   TEXT_EXPAND_BYTES,
   TEXT_FETCH_BYTES,
@@ -22,39 +23,6 @@ const BUTTON =
   'flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-pill px-2 text-text-2 hover:text-text disabled:opacity-50'
 const PRE = 'm-0 whitespace-pre font-mono text-sm text-text'
 const BOX = 'overflow-auto bg-surface p-3'
-
-function CsvTable({ rows }: { rows: string[][] }) {
-  const [head = [], ...body] = rows
-  return (
-    <div className="max-h-80 overflow-auto bg-surface">
-      <table className="w-max min-w-full border-collapse text-left text-sm text-text" data-testid="text-table">
-        <thead>
-          <tr>
-            {head.map((h, i) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: cells are positional
-              <th key={i} className="whitespace-pre border-b border-line bg-surface-2 px-3 py-1 font-semibold">
-                {h}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {body.map((r, y) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: rows are positional
-            <tr key={y}>
-              {r.map((c, x) => (
-                // biome-ignore lint/suspicious/noArrayIndexKey: cells are positional
-                <td key={x} className="whitespace-pre border-b border-line px-3 py-1">
-                  {c}
-                </td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  )
-}
 
 type Preview = { phase: 'loading' | 'failed' | 'binary' | 'large' } | { phase: 'text'; text: string; partial: boolean }
 
@@ -176,7 +144,10 @@ export function TextFileCard({ att, fallback }: { att: AttachmentRefT; fallback:
   const ready = state === 'ready' && (p.phase === 'text' || p.phase === 'large')
   const cut = useMemo(() => (p.phase === 'text' ? cutText(p.text, p.partial) : null), [p])
   const csv = useMemo(
-    () => (cut && /\.csv$/i.test(att.name) && cut.cut === null ? parseCsv(cut.text) : null),
+    () =>
+      cut && /\.[ct]sv$/i.test(att.name) && cut.cut === null
+        ? parseDelimited(cut.text, /\.tsv$/i.test(att.name) ? '\t' : ',')
+        : null,
     [cut, att.name],
   )
   // The whole file, fetched only when Expand or Copy all is pressed (the start already read is the whole of a small file).
@@ -268,7 +239,7 @@ export function TextFileCard({ att, fallback }: { att: AttachmentRefT; fallback:
       ) : ready && cut ? (
         <>
           {csv ? (
-            <CsvTable rows={csv} />
+            <DelimitedTable rows={csv} />
           ) : (
             <section
               // biome-ignore lint/a11y/noNoninteractiveTabindex: a scroll box the keyboard can reach and scroll

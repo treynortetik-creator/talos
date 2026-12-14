@@ -113,10 +113,11 @@ const isDomError = (e: unknown, name: string) => e instanceof Error && e.name ==
 export async function runEnrollment(
   code: string,
   client: SocketClient,
-): Promise<{ deviceId: string; words: string[] }> {
+): Promise<{ deviceId: string; words: string[]; alreadyPinned?: true }> {
   const normalized = normalizeEnrollCode(code)
   if (!normalized) throw new EnrollError('invalid_link', 'This setup link is not valid.')
   const codeAuth = deriveEnrollAuth(normalized)
+  let pinKey: DeviceKey | null = null
   try {
     // A session that already exists (earlier passkey) skips registration entirely.
     let status = await useSession.getState().refresh()
@@ -189,6 +190,7 @@ export async function runEnrollment(
       if (e instanceof DeviceKeyUnreadableError) return client.ensureDevice({ replace: true })
       throw e
     })
+    pinKey = key
     try {
       await pinDevice(key)
     } catch (e) {
@@ -198,13 +200,24 @@ export async function runEnrollment(
         e instanceof HttpError && e.status === 409 && (e.body as { error?: string } | null)?.error === 'device_revoked'
       if (!revoked) throw e
       key = await client.ensureDevice({ replace: true })
+      pinKey = key
       await pinDevice(key)
     }
     return { deviceId: key.deviceId, words: [...fingerprintWords(key.deviceId)] }
   } catch (e) {
     if (e instanceof EnrollError) throw e
-    if (e instanceof HttpError && (e.status === 401 || e.status === 403 || e.status === 404 || e.status === 410))
+    if (e instanceof HttpError && (e.status === 401 || e.status === 403 || e.status === 404 || e.status === 410)) {
+      // The relay may have accepted an earlier device/verify whose response this browser lost; the Mac then approved, so
+      // the code is spent but this session is pinned. That is success, not an expired link (#1218).
+      if (pinKey) {
+        await useSession.getState().refresh()
+        // The pin must be THIS key's: the session may be pinned to another device while the local store yielded a new key.
+        const me = useSession.getState().me
+        if (me?.device_pinned === true && me.device_id === pinKey.deviceId)
+          return { deviceId: pinKey.deviceId, words: [...fingerprintWords(pinKey.deviceId)], alreadyPinned: true }
+      }
       throw new EnrollError('expired', 'This link expired.')
+    }
     if (e instanceof HttpError && e.status === 429) throw new EnrollError('rate_limited', 'Too many tries.')
     throw new EnrollError('failed', e instanceof Error ? e.message : 'Setup failed.')
   }

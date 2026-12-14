@@ -94,29 +94,29 @@ describe('mark read', () => {
 })
 
 describe('the "New messages" line', () => {
-  it('opens the thread at the line, not at the bottom', async () => {
+  it('shows the line without scrolling away from the bottom', async () => {
     const { client } = make({ rows: range(1, 60), unread: 3, readUpto: 57 })
     open(client)
     await screen.findByTestId('unread-marker')
     const jump = Element.prototype.scrollIntoView as ReturnType<typeof vi.fn>
-    expect(jump).toHaveBeenCalledWith({ block: 'start' })
+    expect(jump).not.toHaveBeenCalled()
   })
 
   it('without a read mark (an older relay) the line still stays put as live replies land', async () => {
-    const { client } = make({ rows: range(1, 60), unread: 3 })
+    const { client } = make({ rows: range(51, 60), unread: 3 })
     open(client)
     const marker = await screen.findByTestId('unread-marker')
     expect(marker.nextElementSibling?.textContent).toContain('message 58')
-    put(client, 'general', range(1, 63))
+    put(client, 'general', range(51, 63))
     expect(screen.getByTestId('unread-marker').nextElementSibling?.textContent).toContain('message 58')
   })
 
   it('stays on the first unread message as live replies land', async () => {
-    const { client } = make({ rows: range(1, 60), unread: 3, readUpto: 57 })
+    const { client } = make({ rows: range(51, 60), unread: 3, readUpto: 57 })
     open(client)
     const marker = await screen.findByTestId('unread-marker')
     expect(marker.nextElementSibling?.textContent).toContain('message 58')
-    put(client, 'general', range(1, 63))
+    put(client, 'general', range(51, 63))
     const after = screen.getByTestId('unread-marker')
     expect(after.nextElementSibling?.textContent).toContain('message 58')
   })
@@ -133,7 +133,7 @@ describe('the "New messages" line', () => {
   })
 
   it('a cold launch waits for the first ready before it decides, then marks the right message', async () => {
-    const { client } = make({ rows: range(1, 60), unread: 0 })
+    const { client } = make({ rows: range(51, 60), unread: 0 })
     client.store.setState((s) => {
       const { readySeq: _r, ...rest } = s
       return { ...rest, connection: 'connecting' }
@@ -147,7 +147,7 @@ describe('the "New messages" line', () => {
         readySeq: 1,
         unread: { general: 3 },
         readUpto: { general: 57 },
-        messages: { ...s.messages, general: range(1, 63) },
+        messages: { ...s.messages, general: range(51, 63) },
       })),
     )
     const marker = await screen.findByTestId('unread-marker')
@@ -179,7 +179,7 @@ describe('the "New messages" line', () => {
     expect(jump).not.toHaveBeenCalled()
   })
 
-  it('opening at the line on a thread that fits leaves no Jump pill and keeps following the bottom', async () => {
+  it('opening a thread that fits with unread messages leaves no Jump pill and keeps following the bottom', async () => {
     const { client } = make({ rows: range(1, 4), unread: 2, readUpto: 2 })
     open(client)
     await screen.findByTestId('unread-marker')

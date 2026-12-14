@@ -41,9 +41,9 @@ import {
 } from '@talos-app/protocol'
 import { writeFileAtomic } from '../fsutil.ts'
 import { readSmallFile } from '../small-file.ts'
-import { type Dialog, readDialog } from '../supervisor/dialog-reader.ts'
+import { confirmNamesAccount, type Dialog, readAccountConfirm, readDialog } from '../supervisor/dialog-reader.ts'
 import type { PaneKey } from '../supervisor/key-guard.ts'
-import type { Screen } from '../supervisor/screen.ts'
+import type { AccountPair, Screen } from '../supervisor/screen.ts'
 import { workerDir } from '../worker/files.ts'
 import { isPaneKind, paneUnsure, pressPane, syncPane } from './worker-pane-prompts.ts'
 
@@ -78,6 +78,9 @@ export type OfferState = {
   declinedTrust: boolean
   /** The same for the other two questions whose "no" ends the session: the bypass disclaimer's "No, exit" and the development channel's "Exit". */
   declinedExit: 'bypass' | 'dev_channels' | null
+  /** The account question was answered by Talos itself this many times, and an attempt of its own once failed (then only the card answers it). */
+  autoDone: number
+  autoFailed: boolean
 }
 
 export const newOfferState = (): OfferState => ({
@@ -95,6 +98,8 @@ export const newOfferState = (): OfferState => ({
   proofsUsed: [],
   declinedTrust: false,
   declinedExit: null,
+  autoDone: 0,
+  autoFailed: false,
 })
 
 /** How long (seconds, monotonic) a timed-out Enter keeps the same unchanged dialog from being offered again. Twin: `unsentEnterMemory` on the Mac. */
@@ -135,6 +140,8 @@ export type OfferTarget = {
   setDialog(d: WorkerDialogT | undefined): void
   /** The server names the thread folder's `.mcp.json` defines, for a question whose server name wrapped over rows (none: no names). */
   mcpNames?(): readonly string[]
+  /** Whether an email is an earlier sign-in in the worker's Claude config backups. Absent: none is, so the account question is never answered by Talos. */
+  knownAccount?(email: string): boolean
 }
 
 /** What the answer needs of the pane (TmuxPtyHost has all of it). */
@@ -168,6 +175,10 @@ const nothing = (reason: Reason | null = 'screen_changed'): Outcome => ({
 /** How long an arrow gets to show (polls of ECHO_POLL_MS), and the pause between the tries of one read. */
 const ECHO_POLLS = 40
 const ECHO_POLL_MS = 50
+/** How long the screen after an account-switch answer gets to show (polls of ECHO_POLL_MS): inside the key guard's own window (4 s). */
+const CONFIRM_POLLS = 60
+/** The account question answered by Talos itself at most this many times per session start: a question that keeps coming back goes to a card. */
+const AUTO_ANSWERS_MAX = 3
 const READ_TRIES = 3
 const READ_PAUSE_MS = 100
 /** The newest proofs kept: a proof is only good for 15 minutes anyway. */
@@ -187,10 +198,16 @@ const isRealFolder = (p: string) => {
 
 const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x, i) => x === b[i])
 
+/**
+ * The labels a card offers for a read dialog: the ones read, except the account-switch Select, whose card has ONE button, the fourth row (it
+ * keeps the session id; the Copy row forks a new one and the first row exits, so neither is ever offered).
+ */
+export const offeredLabels = (d: Dialog): string[] => (d.kind === 'account_switch' ? d.options.slice(3) : d.options)
+
 /** Why `fresh` is not the dialog offered (null when it is): the kind, the labels in order, and the subject when the offer had one. */
 export function dialogDiffers(offered: WorkerDialogT, fresh: Dialog): string | null {
   if (fresh.kind !== offered.kind) return 'kind_changed'
-  if (!sameList(fresh.options, offered.options)) return 'options_changed'
+  if (!sameList(offeredLabels(fresh), offered.options)) return 'options_changed'
   if (offered.subject !== null && fresh.subject !== offered.subject) return 'subject_changed'
   return null
 }
@@ -201,9 +218,15 @@ export function planKeys(offered: WorkerDialogT, fresh: Dialog | null, choice: n
   if (choice < 0 || choice >= offered.options.length) return null
   const c = fresh.cursor
   if (c === null || c < 0 || c >= fresh.options.length) return null
-  const d = choice - c
+  // the account question's one button is the screen's fourth row
+  const target = offered.kind === 'account_switch' ? 3 : choice
+  if (target >= fresh.options.length) return null
+  const d = target - c
   return [...Array<PtyDialogKey>(Math.abs(d)).fill(d > 0 ? 'Down' : 'Up'), 'Enter']
 }
+
+/** What Talos's own answer to the account question came to (see `autoAnswer`). */
+export type AutoResult = 'answered' | 'unfinished' | null
 
 export class WorkerDialogs {
   constructor(private readonly d: DialogDeps) {}
@@ -227,42 +250,43 @@ export class WorkerDialogs {
    * Once per look at a worker with a pane, before the notices. `seen` is the known dialog on a screen that has held still: an
    * unsettled screen changes nothing (the arrows of an answer redraw it), a settled one with no dialog ends the offer.
    */
-  async sync(t: OfferTarget, pane: DialogPane, rows: string[], seen: Screen, settled: boolean): Promise<void> {
-    if (syncPane(this.d, t, pane, rows, () => this.end(t))) return
+  async sync(t: OfferTarget, pane: DialogPane, rows: string[], seen: Screen, settled: boolean): Promise<AutoResult> {
+    if (syncPane(this.d, t, pane, rows, () => this.end(t))) return null
     const cur = t.dialog()
     if (seen.kind === 'none') {
       if (settled && cur) this.end(t)
       else if (!settled && cur && t.offer.sinceAwake !== null) t.offer.disturbed = true
-      return
+      return null
     }
     // colours too: the reader takes the Select Claude draws, not text that looks like one. A failed capture says nothing
     const escaped = await pane.visibleRowsEscaped()
-    if (escaped === null) return
+    if (escaped === null) return null
     const d = readDialog(rows, escaped, t.mcpNames?.() ?? [])
     if (!d) {
-      if (!cur) return
+      if (!cur) return null
       t.offer.misses++
       if (t.offer.misses >= 2) this.end(t)
-      return
+      return null
     }
     // login is a line only: no card, so nothing on offer. Nor a dialog whose subject cannot be read (a folder path wrapped over
     // rows, a consent with no name on its row, channels cut off): a card for it could be answered onto a lookalike that replaced
     // it, so the line is the way for those. The bypass disclaimer has no subject: its two exact rows are what tells it apart
     if (d.kind === 'login' || (d.kind !== 'bypass' && d.subject === null)) {
       if (cur) this.end(t)
-      return
+      return null
     }
     t.offer.misses = 0
+    const labels = offeredLabels(d)
     // inside the memory of an Enter that may have landed: neither answerable nor offered again yet
     if (
       cur &&
       t.offer.enterUnsentFor === cur.id &&
       cur.kind === d.kind &&
       cur.subject === d.subject &&
-      sameList(cur.options, d.options) &&
+      sameList(cur.options, labels) &&
       this.d.now() < t.offer.enterUnsentUntil
     )
-      return
+      return null
     const nowMs = this.d.wallMs()
     const lifetimeMs = WORKER_TIMING.card_lifetime_s * 1000
     // The same dialog, still there, not pressed and not seen to change: one THIS supervisor offered. A record read back from disk
@@ -275,14 +299,14 @@ export class WorkerDialogs {
       cur &&
       cur.kind === d.kind &&
       cur.subject === d.subject &&
-      sameList(cur.options, d.options) &&
+      sameList(cur.options, labels) &&
       !t.offer.disturbed &&
       t.offer.enterSentFor !== cur.id &&
       t.offer.sinceAwake !== null &&
       !offerRanOut(cur, nowMs)
     ) {
       if (cur.cursor !== d.cursor) t.setDialog({ ...cur, cursor: d.cursor })
-      return
+      return null
     }
     t.offer.declinedTrust = false
     t.offer.declinedExit = null
@@ -290,7 +314,7 @@ export class WorkerDialogs {
       id: newDialogId(),
       kind: d.kind,
       subject: d.subject,
-      options: d.options,
+      options: labels,
       cursor: d.cursor,
       seen_at: new Date(nowMs).toISOString(),
       expires_at: new Date(nowMs + lifetimeMs).toISOString(),
@@ -298,7 +322,37 @@ export class WorkerDialogs {
     t.offer.sinceAwake = this.d.now()
     t.offer.disturbed = false
     t.offer.enterUnsentFor = null
+    t.offer.autoFailed = false // the loop breaker is one offer's: a new offer id gets its own one attempt (autoDone still caps the answers)
     this.d.audit('worker_dialog_offered', { thread: t.id, kind: d.kind })
+    // the account question read whole is answered by Talos itself (the owner's ruling, issue 1288); the card is for when that cannot finish
+    const offer = t.dialog()
+    // and only when BOTH accounts it names are earlier sign-ins: otherwise one account's history could be handed to another unseen
+    const known = (e: string) => t.knownAccount?.(e) === true
+    const both = d.accounts !== undefined && known(d.accounts.started) && known(d.accounts.current)
+    if (d.kind === 'account_switch' && offer && both && !t.offer.autoFailed && t.offer.autoDone < AUTO_ANSWERS_MAX)
+      return this.autoAnswer(t, pane, offer)
+    return null
+  }
+
+  /**
+   * The account-switch question answered with no card and no tap: its one row, "Continue, and don't ask again" (the same press as a tap's, so
+   * every arrow is waited for and the last look before the Enter must show that row), and then the screen after it. Copy, Exit and Change
+   * login are never pressed. `answered`: both screens were answered. `unfinished`: the row was chosen but the screen after it was not
+   * answered. null: nothing was chosen (the screen changed, keys were not sent): the card stands as the way to answer it.
+   */
+  private async autoAnswer(t: OfferTarget, pane: DialogPane, offer: WorkerDialogT): Promise<AutoResult> {
+    t.offer.autoFailed = true // one attempt of its own; only a full success lifts it
+    const label = offer.options[0]
+    const o = label === undefined ? nothing() : await this.press(t, pane, offer, 0, label)
+    const chosen = t.offer.enterSentFor === offer.id
+    const result: AutoResult = o.outcome === 'pressed' ? 'answered' : chosen ? 'unfinished' : null
+    this.d.audit('worker_account_auto', { thread: t.id, outcome: result ?? 'not_pressed' })
+    if (result === 'answered') {
+      t.offer.autoFailed = false
+      t.offer.autoDone++
+      this.end(t) // answered here: no card for it
+    } else if (chosen) t.offer.disturbed = true // the row went in: what is on the pane now is another screen, never this offer's
+    return result
   }
 
   end(t: OfferTarget): void {
@@ -491,7 +545,9 @@ export class WorkerDialogs {
     chosen: string,
   ): Promise<Outcome> {
     const names = t.mcpNames?.() ?? []
-    for (let step = 0; step <= offer.options.length; step++) {
+    // the account question needs three arrows and the Enter; every other kind the bound it always had
+    const bound = offer.kind === 'account_switch' ? 3 : offer.options.length
+    for (let step = 0; step <= bound; step++) {
       if (await this.typingBlocks(pane)) return nothing()
       const fresh = await this.readFresh(pane, names)
       const key = planKeys(offer, fresh, choice)?.[0]
@@ -520,12 +576,43 @@ export class WorkerDialogs {
         // the other two questions whose "no" ends the session on its own: the disclaimer's "No, exit" and the channel's "Exit"
         if (offer.kind === 'bypass' && !chosen.startsWith('Yes')) t.offer.declinedExit = 'bypass'
         if (offer.kind === 'dev_channels' && chosen === 'Exit') t.offer.declinedExit = 'dev_channels'
+        // the owner chose the row that continues with the same session: the screen that confirms it is answered with its Continue row
+        // (never reported as pressed when it was not: the Enter went, the screen after it was left alone, and the owner is told it is unconfirmed)
+        if (offer.kind === 'account_switch' && !(last.accounts && (await this.confirmContinue(pane, last.accounts))))
+          return nothing('unconfirmed')
         return { outcome: 'pressed', choice, label: chosen }
       }
       if (keyNotSent(await pane.sendDialogKey(key, offer.kind as DialogKeyKind))) return nothing()
       if (!(await this.moved(pane, offer, key, fresh.cursor, names))) return nothing()
     }
     return nothing()
+  }
+
+  /**
+   * The screen after the account-switch choice: waited for a few seconds, and when it reads (a Select with exactly one `Continue` row that
+   * names the accounts of the question, the cursor ALREADY on that row, no client typing, read again straight before the key) Enter is
+   * pressed. No arrow is ever sent here: an arrow that has not shown yet cannot be told from one that was lost, and an Enter after
+   * a second one could land on another row. A cursor anywhere else, or any other screen, gets no key. False: Continue was not pressed.
+   */
+  private async confirmContinue(pane: DialogPane, accounts: AccountPair): Promise<boolean> {
+    const read = async () => {
+      const plain = await pane.visibleRows()
+      if (plain === null) return null
+      const s = readAccountConfirm(plain)
+      return s !== null && confirmNamesAccount(plain, accounts) ? s : null
+    }
+    for (let k = 0; k < CONFIRM_POLLS; k++) {
+      await this.sleep(ECHO_POLL_MS)
+      const screen = await read()
+      if (screen === null) continue // not drawn yet, or not this screen: looked at again
+      if (screen.cursor !== screen.continueRow) return false
+      if (await this.typingBlocks(pane)) return false
+      const last = await read()
+      if (last === null || last.cursor !== last.continueRow) return false
+      // only a delivery the pane confirmed counts: a timeout may or may not have landed, so it is unconfirmed, as the row-4 Enter's is
+      return (await pane.sendDialogKey('Enter', 'account_confirm')) === 'sent'
+    }
+    return false
   }
 
   /** The arrow shows: the same dialog with the highlighted row exactly one step on. A failed read is looked at again. */

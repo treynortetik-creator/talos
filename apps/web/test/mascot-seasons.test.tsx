@@ -5,6 +5,12 @@ import { Mascot } from '../src/ui/Mascot.tsx'
 import { mascotArt, pickClip } from '../src/ui/mascotClips.ts'
 import { setSeasonalLooks } from '../src/ui/useMascotLook.ts'
 
+// The mascot draws only in the Mac app's window (owner, 2026-12-13): these tests are about the mascot, so they run as the Mac app.
+vi.mock('../src/lib/native/detect.ts', async (orig) => ({
+  ...(await orig<typeof import('../src/lib/native/detect.ts')>()),
+  detectShell: () => 'desktop' as const,
+}))
+
 // Every season's art present, so the date table below tests the windows, not what ships.
 const allArt = new Set([...mascotArt, 'halloween_idle', 'st_patricks_idle', 'new_year_idle'])
 

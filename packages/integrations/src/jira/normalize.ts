@@ -12,10 +12,12 @@ const PRIORITY: Record<Kind, 'high' | 'normal'> = {
   'jira.status': 'normal',
 }
 
-/** Atlassian Document Format -> plain text (text nodes only). */
+/** Atlassian Document Format -> plain text for comment summaries. */
 export function adfText(node: unknown, depth = 0): string {
   if (typeof node === 'string') return node
   if (!isRecord(node) || depth > 12) return ''
+  if (node.type === 'hardBreak') return ' '
+  if (node.type === 'mention') return isRecord(node.attrs) && typeof node.attrs.text === 'string' ? node.attrs.text : ''
   if (typeof node.text === 'string') return node.text
   const kids = Array.isArray(node.content)
     ? node.content.map((c) => adfText(c, depth + 1)).join(node.type === 'doc' ? ' ' : '')
@@ -109,13 +111,18 @@ function polled(raw: RawDelivery, conn: NormalizeConnection, j: Record<string, u
   }
   // Assigned to the owner, created inside the window, and no changelog entry told us: a brand-new issue.
   const assignee = isRecord(f.assignee) ? f.assignee : {}
+  // The reporter can differ from the creator. Use it only when Jira omits the creator's account ID.
+  const reporter = isRecord(f.reporter) ? f.reporter : {}
+  const creator =
+    isRecord(f.creator) && typeof f.creator.accountId === 'string' && f.creator.accountId ? f.creator : reporter
   if (
     assignee.accountId === me &&
+    creator.accountId !== me &&
     Date.parse(String(f.created)) >= since &&
     !out.some((e) => e.kind === 'jira.assigned')
   ) {
-    const rep = isRecord(f.reporter) ? clean(f.reporter.displayName, 80) : ''
-    add('jira.assigned', rep, `${rep || 'Someone'} created ${key} for you: ${summary}`, f.created, 'created')
+    const who = clean(creator.displayName, 80)
+    add('jira.assigned', who, `${who || 'Someone'} created ${key} for you: ${summary}`, f.created, 'created')
   }
   return out
 }
@@ -166,9 +173,13 @@ function adminHook(raw: RawDelivery, conn: NormalizeConnection, j: Record<string
   const ev = String(j.webhookEvent ?? '')
   let kind: Kind = 'jira.status'
   let text = `${key} was updated`
-  if (ev.startsWith('comment_') && isRecord(j.comment)) {
+  if (ev === 'comment_deleted') {
     kind = 'jira.comment'
-    text = `${user || 'Someone'} commented: ${clean(adfText(j.comment.body), 220)}`
+    text = `${user || 'Someone'} deleted a comment`
+  } else if ((ev === 'comment_created' || ev === 'comment_updated') && isRecord(j.comment)) {
+    kind = 'jira.comment'
+    const action = ev === 'comment_created' ? 'commented' : 'edited a comment'
+    text = `${user || 'Someone'} ${action}: ${clean(adfText(j.comment.body), 220)}`
   } else if (isRecord(j.changelog) && Array.isArray(j.changelog.items)) {
     const items = j.changelog.items.filter(isRecord)
     if (items.some((i) => i.field === 'assignee')) kind = 'jira.assigned'
@@ -178,7 +189,7 @@ function adminHook(raw: RawDelivery, conn: NormalizeConnection, j: Record<string
     makeEvent(conn, 'jira', {
       kind,
       title: `${key} ${summary}`,
-      summary: user ? `${user} · ${text}` : text,
+      summary: user && kind !== 'jira.comment' ? `${user} · ${text}` : text,
       url: browse(siteOf(conn), key),
       actor: user ? { name: user } : {},
       ts: toIso(j.timestamp, raw.receivedAt),

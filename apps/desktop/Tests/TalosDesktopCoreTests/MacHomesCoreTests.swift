@@ -820,7 +820,7 @@ struct NoLoginExpiresTests {
   @Test func everyRemainingNoticeStillHasAFixedPhraseAndATag() {
     let all: [NotificationPolicy.Supervisor] = [
       .needsYou, .restartedAfterCrash, .stoppedRestarting, .resumeFailed, .confirmFailed, .blocked, .couldNotStart, .crashedNoRestart,
-      .autoRestored, .restoreFailed,
+      .autoRestored, .restoreFailed, .restoreSkipped,
     ]
     let tags = all.map { NotificationPolicy.notice($0, agent: "Talos").tag }
     #expect(Set(tags).count == all.count)

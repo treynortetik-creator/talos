@@ -214,3 +214,56 @@ describe('a reply sent while a hello hangs', () => {
     }
   })
 })
+
+test('a worker advertises schedules again after its legacy hub is replaced', async () => {
+  const hh = await hub()
+  record(hh, 'live', { pane: pgidOf(process.pid) as number })
+  const legacy = join(hh.home, 'legacy.sock')
+  const current = join(hh.home, 'current.sock')
+  let disconnect = () => {}
+  const old = createServer((s) => {
+    s.on('data', (data) => {
+      const msg = JSON.parse(String(data))
+      if (msg.features) s.end(JSON.stringify({ t: 'refused', code: 'bad_frame', message: 'unknown field' }) + '\n')
+      else {
+        disconnect = () => s.destroy()
+        s.write(JSON.stringify({ t: 'welcome', thread_id: 'trip' }) + '\n')
+      }
+    })
+  })
+  await new Promise<void>((resolve) => old.listen(legacy, resolve))
+  try {
+    client = new HubClient({
+      sockPath: current,
+      legacySockPath: legacy,
+      nonce: NONCE,
+      threadId: 'trip',
+      reconnectMs: 30,
+      log: createLogger(null, 'info', () => {}),
+    })
+    expect(await client.connect()).toBe(false)
+    await waitFor(() => client?.connected === true)
+    const { symlinkSync } = await import('node:fs')
+    symlinkSync(hh.bridge.ctx.paths.hubSock, current)
+    disconnect()
+    await waitFor(() => client?.welcomeCount === 2)
+    const ctx = hh.bridge.ctx
+    const schedules = ctx.schedules
+    try {
+      Object.assign(ctx, { schedules: { sessionOnly: () => true } })
+      const route = hh.bridge.router?.decide({
+        content: 'Weekly report',
+        meta: { kind: 'schedule_run', thread_id: 'trip', trust: 'owner', schedule_id: 'report' },
+      })
+      expect({ features: hh.bridge.hub?.featuresOf('trip'), to: route?.to }).toEqual({
+        features: ['schedules/1'],
+        to: 'worker',
+      })
+    } finally {
+      Object.assign(ctx, { schedules })
+    }
+  } finally {
+    client?.close()
+    old.close()
+  }
+})

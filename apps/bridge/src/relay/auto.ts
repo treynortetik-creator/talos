@@ -114,6 +114,8 @@ async function follow(
 ): Promise<number> {
   const home = ctx.env.home
   if (a.polled_at !== undefined && now >= a.polled_at && now - a.polled_at < FOLLOW_EVERY_MS) return 0
+  // a clock that went back since the attempt began: count the ten minutes from now, not from a time that has not come yet
+  if (now < a.at) a = { ...a, at: now }
   const quiet = a.by !== 'auto' // an update the owner ran himself is not announced again
   const save = (next: Attempt) => writeState(home, { ...state, attempt: next })
   const result = appResult(conn, home, a.id, a.release)

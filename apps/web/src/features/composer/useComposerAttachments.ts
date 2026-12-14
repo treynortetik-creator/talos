@@ -168,7 +168,15 @@ export function useComposerAttachments(o: {
     if (pasted === '') return
     e.preventDefault()
     const ta = e.currentTarget
-    ta.setRangeText(pasted, ta.selectionStart, ta.selectionEnd, 'end')
+    // The editing command keeps the browser's undo stack, so one Undo restores what the paste replaced; a direct
+    // value write would wipe it. Where the command is unavailable, write the range ourselves.
+    let done = false
+    try {
+      done = document.execCommand('insertText', false, pasted)
+    } catch {
+      // fall through to the direct write
+    }
+    if (!done) ta.setRangeText(pasted, ta.selectionStart, ta.selectionEnd, 'end')
     setText(ta.value) // the auto-grow effect runs off `text`
   }
   // The picker is over (files chosen or dismissed): the menu is closed, and typing continues in the box.

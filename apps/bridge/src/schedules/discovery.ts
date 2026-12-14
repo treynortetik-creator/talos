@@ -6,7 +6,8 @@
 //      default vendor folder (~/.local/share/talos/chronos); the copy in this checkout (apps/chronos), once Chronos has a config
 //   4. nothing found                      -> none (not_installed); a 0.2 install (no `api`) is `unsupported`
 // Every step (scutil, then each candidate's `api version` and `version`) gets the smaller of its own budget and what is left
-// of DISCOVERY_TOTAL_MS, so a stuck Chronos (or two) holds the scheduler's queue for that long at most. Out of time with a
+// of the whole run's budget (DISCOVERY_TOTAL_MS; with a test's `timeoutMs` seam, max(DISCOVERY_TOTAL_MS, 2 x timeoutMs): a test
+// seam only), so a stuck Chronos (or two) holds the scheduler's queue for that long at most. Out of time with a
 // candidate still unasked: unanswered, never "no scheduler".
 import { spawn, spawnSync } from 'node:child_process'
 import { accessSync, constants, existsSync, readFileSync } from 'node:fs'
@@ -26,6 +27,16 @@ export const DISCOVERY_TIMEOUT_MS = 5000
 let refusalLogged = false
 /** The whole discovery's budget: stays well inside the app's SCHEDULES_ANSWER_MS (test/schedules/discovery-budget). */
 export const DISCOVERY_TOTAL_MS = 10_000
+
+/**
+ * The whole discovery's budget in ms. The product's is DISCOVERY_TOTAL_MS. When a test gives `timeoutMs` (a test seam only), the
+ * whole run is max(DISCOVERY_TOTAL_MS, 2 x timeoutMs), so a widened per-call budget is not cut short by the fixed total.
+ * `totalMs`, when given, wins.
+ */
+export function discoveryTotalMs(deps: { timeoutMs?: number; totalMs?: number }): number {
+  if (deps.totalMs !== undefined) return deps.totalMs
+  return deps.timeoutMs ? Math.max(DISCOVERY_TOTAL_MS, 2 * deps.timeoutMs) : DISCOVERY_TOTAL_MS
+}
 
 export type Discovered = {
   adapter: SchedulerAdapter
@@ -156,7 +167,7 @@ export async function discover(
     onProblem?: (e: AdapterError) => void
     /** Test seam: the `chronos api version` budget. Default DISCOVERY_TIMEOUT_MS. */
     timeoutMs?: number
-    /** Test seam: the whole discovery's budget. Default DISCOVERY_TOTAL_MS. */
+    /** Test seam: the whole discovery's budget. Default DISCOVERY_TOTAL_MS, or max(DISCOVERY_TOTAL_MS, 2 x timeoutMs) when `timeoutMs` is given (see discoveryTotalMs). */
     totalMs?: number
     /** Test seam: the `scutil` that names the Mac. */
     scutilBin?: string
@@ -167,7 +178,7 @@ export async function discover(
   },
 ): Promise<Discovered> {
   const timeoutMs = deps.timeoutMs ?? DISCOVERY_TIMEOUT_MS
-  const end = performance.now() + (deps.totalMs ?? DISCOVERY_TOTAL_MS)
+  const end = performance.now() + discoveryTotalMs(deps)
   const left = () => Math.max(0, Math.floor(end - performance.now()))
   const label = await hostLabelAsync(Math.min(2000, left()), deps.scutilBin)
   const closedInfo = (version?: string, unanswered = false) => ({

@@ -46,7 +46,8 @@ const Str = (max: number) => z.string().min(1).max(max)
 const MediaArgs = z.strictObject({
   path: Str(4096),
   role: z.enum(['attachment', 'voice_reply']).optional(),
-  name: Str(200).optional(),
+  // a display title of any sane length: media.upload cleans and clips it to a 200-unit file name, as Main does
+  name: Str(4096).optional(),
   mime: Str(100).optional(),
   kind: z.enum(['image', 'audio', 'voice_note', 'video', 'file', 'html']).optional(),
 })

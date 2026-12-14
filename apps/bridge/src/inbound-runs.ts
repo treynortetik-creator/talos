@@ -4,6 +4,7 @@
 import { isPaneRun, parseRun } from '@talos-app/protocol'
 import { clockMeta } from './clock-meta.ts'
 import { postSystemNotice, type threadRef } from './context.ts'
+import { receiptFrame } from './frames-out.ts'
 import type { Inbound } from './inbound.ts'
 import { bumpLastOwnerTs } from './inbound-messages.ts'
 import type { Item, Of } from './inbound-shared.ts'
@@ -81,7 +82,10 @@ export const runsFrames = {
       : shape.ok
         ? await sendPaneRun(ctx, { thread_id: f.thread_id, script: shape.script, client_msg_id: f.client_msg_id })
         : ({ ok: false, why: 'the script could not be read' } as const)
-    if (!r.ok) {
+    if (r.ok) {
+      // The pane accepted this tap. No agent turn will send its seen receipt.
+      ctx.transport.sendEphemeral(receiptFrame(ctx.clock.now(), f.client_msg_id, 'seen'))
+    } else {
       ctx.log.security('pane run not delivered', { id: f.id, thread_id: f.thread_id, reason: r.why })
       await postSystemNotice(ctx, paneFailLine(r.why, 'unsure' in r && r.unsure === true), { thread })
     }

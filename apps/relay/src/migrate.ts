@@ -18,6 +18,8 @@ export type MigrateOptions = {
   /** Modules to run, in this order. Default: all four. */
   modules?: readonly string[]
   now?: () => string
+  /** Called once, right before the first pending file runs (never when nothing is pending). A throw stops the run untouched. */
+  beforeApply?: (db: Database.Database) => void
 }
 
 export type AppliedMigration = { module: string; name: string }
@@ -45,6 +47,7 @@ export function migrate(db: Database.Database, opts: MigrateOptions = {}): Appli
   )
   const insert = db.prepare('insert into _migrations (module, name, applied_at) values (?, ?, ?)')
   const applied: AppliedMigration[] = []
+  let started = false
 
   for (const module of opts.modules ?? MODULE_ORDER) {
     const modDir = join(dir, module)
@@ -62,6 +65,10 @@ export function migrate(db: Database.Database, opts: MigrateOptions = {}): Appli
       const name = file.replace(/\.sql$/, '')
       if (done.has(`${module}/${name}`)) continue
       const sql = readFileSync(join(modDir, file), 'utf8')
+      if (!started) {
+        started = true
+        opts.beforeApply?.(db)
+      }
       db.transaction(() => {
         const before = tables(db)
         db.exec(sql)

@@ -11,7 +11,7 @@ import { StatusDot } from '../../ui/StatusDot.tsx'
 import { useAwaitingOwner } from '../cards/useAwaitingOwner.ts'
 import { FilesSheet } from '../files/FilesSheet.tsx'
 import { SENT_TEXT } from '../files/sentLogic.ts'
-import { chipParts, phaseOf, usageLabel } from '../session/logic.ts'
+import { chipParts, usageLabel } from '../session/logic.ts'
 import { useSessionSupported } from '../session/SessionTrigger.tsx'
 import { useSessionController } from '../session/store.ts'
 import { useThreadContext } from '../session/threadContext.ts'
@@ -133,10 +133,9 @@ export function PhoneHeader({
   const supported = useSessionSupported()
   const ctl = useSessionController()
   const sessionState = useStore(ctl.store, (s) => s.state)
-  const modOnline = useStore(ctl.store, (s) => s.modOnline)
+  const phase = useStore(ctl.store, (s) => s.phase)
   const view = useThreadContext(thread.id)
   const parts = chipParts(sessionState, view)
-  const phase = phaseOf(sessionState, modOnline)
   const ctx = parts?.ctx
   const mark = statusMark(state)
   // The thread's own session, when it has one (Option C): a word on a pill that opens what it is doing and why.

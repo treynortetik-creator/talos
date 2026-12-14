@@ -61,7 +61,7 @@ import * as retry from './start-retry.ts'
 import { FILE_STATE, moveTo, SDK_SLOT_STATES, type SdkState, stateFromFile } from './states.ts'
 import { noSteer, releaseSteer, steerEcho, steerInto, steerResult } from './steer.ts'
 import { emptyTaskNotification, sdkStopLine, steerSilenceLine } from './stop-reason.ts'
-import { judgeTurn, toolsCalled } from './unclaimed.ts'
+import { judgeTurn, startsTurn, toolsCalled } from './unclaimed.ts'
 
 export type { NotifyResult } from './runner-util.ts'
 
@@ -704,7 +704,7 @@ export class SdkThreadRunner {
     if (recordToolUse(rec, m)) this.save(rec)
     if (m.type !== 'result') {
       // a turn Claude starts by itself while idle (a background task ended): it is a turn, so no idle park or switch cuts it
-      if (rec.state === 'idle' && (m.type === 'assistant' || m.type === 'user' || m.type === 'stream_event')) {
+      if (rec.state === 'idle' && startsTurn(m)) {
         clearTimer(rec, this.p.clock, 'idleTimer')
         const now = turnStamp(rec, this.p.clock.now())
         rec.entry = { ...rec.entry, turn_started_at: now, last_active_at: now }
@@ -801,7 +801,7 @@ export class SdkThreadRunner {
   private seat(rec: Rec | undefined) {
     return slashSeat(
       rec ?? null,
-      (q) => bounded(this.p.clock, q, this.bounds.initMs),
+      (q, ms) => bounded(this.p.clock, q, ms ?? this.bounds.initMs),
       (text) => (rec ? this.typeLine(rec, text) : false),
     )
   }

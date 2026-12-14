@@ -12,11 +12,14 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
   @Published private(set) var relay: RelayOrigin?
   @Published private(set) var signedIn = false {
     didSet {
+      if signedIn { refreshDevicePinned() }
       if !signedIn { companionGone() }
       applyTerminal()
       applyShellPane()
     }
   }
+  /// Whether this window's device is pinned on this Mac (`WebWindowPinned.swift`); nil: not known.
+  @Published var devicePinned: Bool?
   @Published private(set) var needsYou = 0
   /// Every write that makes this false (a new document committing, a crashed or replaced web view, the watchdog) also drops
   /// the companion feed, so the pet never shows the last frame of a page that is gone.
@@ -175,6 +178,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     let reveal = localChat?.window?.isVisible == true
     localChat?.close()
     relay = r
+    devicePinned = nil
     if r == nil { window?.orderOut(nil) }
     if let wv = webView, let r { wv.load(URLRequest(url: r.url)) }
     else if r != nil { prepare() }  // set after launch (Settings): the page must start loading now, not at the next Show Talos

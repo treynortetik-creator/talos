@@ -6,7 +6,7 @@
 
 Prints what the command wrote, exits with the command's own exit status (128+N when a signal ended it). With --pidfile the
 command's pid is written there before anything runs, so a test can signal it. --timeout (default 120) kills the command's whole
-session and exits 124 (--send types TEXT and Enter after a second, to answer a prompt), so a test whose code under test hangs fails instead of hanging. Python 3.9, standard library only."""
+session and exits 124 (--send types TEXT and Enter into the terminal, to answer a prompt), so a test whose code under test hangs fails instead of hanging. Python 3.9, standard library only."""
 import os
 import pty
 import select
@@ -60,13 +60,10 @@ def drain():
 
 
 deadline = time.monotonic() + timeout
-sent = send is None
-t0 = time.monotonic()
+if send is not None:
+    os.write(fd, send.encode() + b"\n")
 status = None
 while True:
-    if not sent and time.monotonic() - t0 > 1.0:
-        os.write(fd, send.encode() + b"\n")
-        sent = True
     left = deadline - time.monotonic()
     if left <= 0:
         sys.stdout.write("tty-run: timed out after %d s; the command was killed\n" % timeout)
@@ -109,8 +106,5 @@ while True:
         continue
     sys.stdout.buffer.write(data.replace(b"\r\n", b"\n"))
     sys.stdout.buffer.flush()
-drain()
-if status is None:
-    _, status = os.waitpid(pid, 0)
 drain()
 sys.exit(os.WEXITSTATUS(status) if os.WIFEXITED(status) else 128 + os.WTERMSIG(status))

@@ -41,10 +41,10 @@ public enum SignInHelp {
   /// one-use code for a device that is already pinned.
   public enum Offer: Equatable, Sendable { case needsRelay, signedIn, connecting, unreachable, button }
 
-  public static func offer(hasRelay: Bool, page: PageState) -> Offer {
+  public static func offer(hasRelay: Bool, page: PageState, devicePinned: Bool? = nil) -> Offer {
     if !hasRelay { return .needsRelay }
     switch page {
-    case .signedIn: return .signedIn
+    case .signedIn: return ConnectOffer.show(page: page, devicePinned: devicePinned) ? .button : .signedIn
     case .loading: return .connecting
     case .unreachable: return .unreachable
     case .signedOut: return .button

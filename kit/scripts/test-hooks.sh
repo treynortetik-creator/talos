@@ -519,7 +519,7 @@ done
 # Each guard arms an alarm well inside that: a live session is allowed through, an unattended run is blocked. (stdin is held
 # open for a few seconds so the guard sits in its read; the alarm is shortened to 1s for the test.)
 hang() { # $1 = hook, $2 = extra env assignment; prints "<stdout, newlines removed>|<exit code>|<seconds the guard itself ran>"
-  sleep 4 | ( cd "$A" && t=$SECONDS; out="$(env TALOS_GUARD_TIMEOUT_S=1 $2 python3 "hooks/$1" 2>/dev/null)"; rc=$?; printf '%s|%s|%s' "$(printf '%s' "$out" | tr -d '\n')" "$rc" "$((SECONDS - t))" )
+  ( cd "$A" && t=$SECONDS; out="$(env TALOS_GUARD_TIMEOUT_S=1 $2 python3 "hooks/$1" 2>/dev/null)"; rc=$?; printf '%s|%s|%s' "$(printf '%s' "$out" | tr -d '\n')" "$rc" "$((SECONDS - t))" ) < <(sleep 4)
 }
 r="$(hang pre-tool-guard.py CHRONOS_RUN=1)"; rl="$(hang pre-tool-guard.py FOO=1)"
 { <<<"$r" grep -q '^|2|' && <<<"$rl" grep -q '"permissionDecision": "ask".*|0|'; } && ok "pre-tool guard: a hang is refused (exit 2) when unattended and ASKS (exit 0, never silent) in a live session, within the alarm, not after 4 seconds" || no "pre-tool guard hang handling wrong" "unattended=[$r] live=[$rl]"
@@ -544,8 +544,8 @@ PY
 # the alarm's deny must still BLOCK when it cannot be written (stdout closed): exit code 2, not a fall-through to 0
 for g in append-only-guard.py check-vault.py; do
   if [ "$g" = check-vault.py ]; then printf 'zebra-clinic\n' > "$V/_guard-terms.txt"; printf '%s\n' "$V" > "$XDG_CONFIG_HOME/talos/vault-dir"; fi
-  sleep 4 | ( cd "$A" && CHRONOS_RUN=1 TALOS_GUARD_TIMEOUT_S=1 python3 "hooks/$g" >&- 2>/dev/null ); ru=$?
-  sleep 4 | ( cd "$A" && TALOS_GUARD_TIMEOUT_S=1 python3 "hooks/$g" >&- 2>/dev/null ); rl=$?
+  ( cd "$A" && CHRONOS_RUN=1 TALOS_GUARD_TIMEOUT_S=1 python3 "hooks/$g" >&- 2>/dev/null ) < <(sleep 4); ru=$?
+  ( cd "$A" && TALOS_GUARD_TIMEOUT_S=1 python3 "hooks/$g" >&- 2>/dev/null ) < <(sleep 4); rl=$?
   rm -f "$XDG_CONFIG_HOME/talos/vault-dir"
   { [ "$ru" = 2 ] && [ "$rl" = 2 ]; } && ok "$g: if the alarm's verdict cannot be written (stdout closed) both an unattended and a live run exit 2 (block)" || no "$g alarm with a closed stdout: unattended rc=$ru, live rc=$rl (want 2 and 2)"
 done

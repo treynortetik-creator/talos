@@ -192,11 +192,20 @@ struct AgentFolderSchedulerGuiTests {
 
   @Test func theSourceHasNoSecondRunAndNoMarkerWrites() throws {
     let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-    for f in ["Sources/TalosDesktop/AgentFolderFlow.swift", "Sources/TalosDesktop/OnboardingLive.swift", "Sources/TalosDesktopCore/AgentFolderSetup.swift"] {
+    for f in [
+      "Sources/TalosDesktop/AgentFolderFlow.swift", "Sources/TalosDesktop/OnboardingLive.swift", "Sources/TalosDesktopCore/AgentFolderSetup.swift",
+      "Sources/TalosSupervisor/AgentFolderInstaller.swift",
+    ] {
       let text = try String(contentsOf: root.appendingPathComponent(f), encoding: .utf8)
       for word in ["ensureChronos", "chronosArguments", "--with-chronos", "--no-load"] { #expect(!text.contains(word), "\(f): \(word)") }
     }
     let flow = try String(contentsOf: root.appendingPathComponent("Sources/TalosDesktop/AgentFolderFlow.swift"), encoding: .utf8)
-    #expect(flow.components(separatedBy: "installArguments(").count == 2, "one place runs the agent installer")
+    #expect(!flow.contains("installArguments("), "the flow itself never runs the installer")
+    let installer = try String(contentsOf: root.appendingPathComponent("Sources/TalosSupervisor/AgentFolderInstaller.swift"), encoding: .utf8)
+    let createStart = try #require(installer.range(of: "func create("))
+    let updateStart = try #require(installer.range(of: "func update(", range: createStart.upperBound..<installer.endIndex))
+    #expect(
+      installer[createStart.lowerBound..<updateStart.lowerBound].components(separatedBy: "installArguments(").count == 2,
+      "Create runs the installer once")
   }
 }

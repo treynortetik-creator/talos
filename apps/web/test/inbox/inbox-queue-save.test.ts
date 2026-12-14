@@ -78,3 +78,24 @@ describe('the inbox queue save', () => {
     expect(attempts).toHaveLength(3)
   })
 })
+
+describe('two tabs sharing one storage', () => {
+  it("each tab keeps the other tab's saved change when it saves its own", async () => {
+    const shared = createMemoryStorage()
+    const mk = () =>
+      createSocketClient({
+        storage: shared,
+        wsUrl: 'ws://127.0.0.1:1/ws',
+        backoff: { baseMs: 20, maxMs: 40 },
+        isOnline: () => false,
+      })
+    const a = mk()
+    const b = mk()
+    await a.updateInbox('e_first', { state: 'done' })
+    await b.updateInbox('e_second', { state: 'done' })
+    const ids = ((await shared.get<Array<[string, unknown]>>('cache', 'inbox-queue')) ?? []).map(([id]) => id).sort()
+    a.close()
+    b.close()
+    expect(ids).toEqual(['e_first', 'e_second'])
+  })
+})

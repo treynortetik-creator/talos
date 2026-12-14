@@ -21,8 +21,10 @@ struct MainChannelFlagLaunchTests {
     #expect(r.wait(30) { r.starts.count >= 1 }, "started: \(r.audit)")
     let first = try #require(r.starts.first)
     #expect(first.contains("--dangerously-load-development-channels") && first.contains("server:talos-app"), "first start: \(first)")
+    // The fake claude logs its argv as soon as it runs, which is before the supervisor reads the pid and saves the flag
+    // (`finish` in `Supervisor.start`: migrateChannelsFlagSeal runs after the spawn). The save has its own audit row: wait for it.
+    #expect(r.wait(30) { r.audit.contains("channels_flag_saved") }, "audit: \(r.audit)")
     #expect(r.config.args == ["--dangerously-skip-permissions", MainChannelFlag.flag, "server:talos-app"], "the saved command carries the flag too, once: \(r.config.args)")
-    #expect(r.audit.contains("channels_flag_saved"), "audit: \(r.audit)")
     // the update's restart is the same cold restart (`Supervisor.restartMain(onto:)` calls `restartCold`)
     r.sup.restartCold()
     #expect(r.wait(30) { r.starts.count >= 2 }, "restarted: \(r.starts) \(r.audit)")

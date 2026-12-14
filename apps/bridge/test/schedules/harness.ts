@@ -5,6 +5,7 @@
 import { setDefaultTimeout } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { setImmediate as yieldToIo } from 'node:timers/promises'
 import { type ChronosDraftT, newUlid } from '@talos-app/protocol'
 import { type FakeClock, fakeClock, t, waitScale } from '@talos-app/testkit'
 import type { Notification } from '../../src/notify.ts'
@@ -136,7 +137,14 @@ export async function startSched(
     ...(opts.relay ? { relay: opts.relay } : {}),
     ...(opts.config ? { config: opts.config } : {}),
     ...(opts.startBridge !== undefined ? { startBridge: opts.startBridge } : {}),
-    env: { TALOS_APP_CHRONOS_BIN: box.bin, TALOS_APP_CHRONOS_CONFIG: box.configFile, ...opts.env },
+    // Every Chronos call (claim, finish, list) is killed at the product's 15 s; on a starved box that is a lost slot the frozen clock
+    // never offers again, so the limit scales with the time factor. A test that sets its own keeps it.
+    env: {
+      TALOS_APP_CHRONOS_BIN: box.bin,
+      TALOS_APP_CHRONOS_CONFIG: box.configFile,
+      TALOS_APP_SCHEDULER_TIMEOUT_S: String(t(15)),
+      ...opts.env,
+    },
     bridge: {
       chronosNow: opts.chronosNow ?? (() => new Date(clock.now()).toISOString()),
       // the driven watch is a fake and costs nothing; 'real' opens a real one. Only `false` turns the service's watch off
@@ -146,7 +154,9 @@ export async function startSched(
       ...(opts.headless ? { headless: true } : {}),
       ...(opts.heartbeat ? { heartbeat: opts.heartbeat } : {}),
       ...(opts.wrapAdapter ? { wrapSchedulerAdapter: opts.wrapAdapter } : {}),
-      ...(opts.discoveryTimeoutMs ? { discoveryTimeoutMs: opts.discoveryTimeoutMs } : {}),
+      // The product's 5 s per `api version` call, scaled by the machine's time factor: a starved CI box can take longer than 5 s to
+      // start the fake Chronos, and an unanswered discovery here means no job ever runs.
+      discoveryTimeoutMs: opts.discoveryTimeoutMs ?? t(5000),
     },
   })
   // the bridge batches the relay's post-`ready` replay behind a settle timer; on the injected clock it needs a nudge.
@@ -185,7 +195,14 @@ export async function startSched(
     agent,
     async advance(ms: number, o: { catchUp?: boolean } = {}) {
       box.now = new Date(clock.now() + ms).toISOString()
-      await advanceSteps(clock, ms, 40_000, h.bridge.client) // the relay's pong watchdog trips at 62 s of silence
+      const client = h.bridge.client
+      // Step under the pong watchdog. A relay round trip refreshes lastRx before the next step
+      // if the clock has passed the ping interval without the bridge reading a frame.
+      for (let left = ms; left > 0; left -= 40_000) {
+        clock.advance(Math.min(40_000, left))
+        if (client?.connected && client.silentForMs > 25_000) await relayRoundTrip(h)
+        else if (!client) await yieldToIo()
+      }
       // The runner loop skips a timer that fires while its previous tick still runs, and a 40 s step fires ~150 timers in
       // under 2 s of real time. A tick that began before a slot and ended after the last step leaves no tick at the final
       // time, and the slot is never offered. So: let a running tick finish, then run one tick at exactly this time. The
@@ -214,6 +231,22 @@ export async function startSched(
     notesOf: (kind: string) => h.notes.filter((n) => n.meta.kind === kind),
   })
   return sh
+}
+
+/** Waits for the bridge to read a relay frame and for its earlier socket writes to reach the relay. */
+export async function relayRoundTrip(h: Harness) {
+  const nonce = newUlid()
+  h.relay.sendToBridge({ type: 'ping', nonce }, { durable: false })
+  await h.relay.expectFrame('pong', (f) => f.nonce === nonce, { direction: 'from_bridge' })
+}
+
+/** Runs the observation window on the injected clock, then waits for queued work and its frames. */
+export async function settleSchedules(h: SchedHarness, ms: number) {
+  const svc = h.bridge.ctx.schedules
+  await svc?.idle()
+  h.clock.advance(ms)
+  await svc?.idle()
+  await relayRoundTrip(h)
 }
 
 /** Restarts the bridge half of a harness in place: same Chronos, same home (sidecar, ledger), a new instance id. */

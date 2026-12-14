@@ -2,7 +2,8 @@
 // context. The mod is offline (only a stale inventory is held), so nothing here can reach command.run.
 
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type ModControlT, newUlid, SessionInventory } from '@talos-app/protocol'
 import { FakeMod, fakeClock, t, waitFor } from '@talos-app/testkit'
@@ -26,7 +27,7 @@ setDefaultTimeout(t(30_000))
 
 const AT = new Date().toISOString()
 const inventory = SessionInventory.parse({
-  commands: ['compact', 'clear', 'config', 'model', 'context'].map((name) => ({
+  commands: ['compact', 'clear', 'config', 'model', 'context', 'mcp'].map((name) => ({
     name,
     description: name,
     source: 'builtin',
@@ -79,7 +80,12 @@ function fakePane(p: Pane, after: (typed: string) => string[]) {
   return { io, writes, sessions }
 }
 
-type Setup = { modBusy?: boolean; noInventory?: boolean }
+type Setup = {
+  modBusy?: boolean
+  noInventory?: boolean
+  /** Main runs on the SDK: its host's home, and what it answers to each request (undefined: it never answers). */
+  main?: { home: string; answer: (req: { text: string }) => { ok: boolean; text: string } | undefined }
+}
 const setupConfig = () => ({ default_thread: 'general', dedicated: { enabled: true }, threads: THREADS })
 const THREADS = ['general', 'loose', 'work', 'work-sub', 'loose-sub', 'dead', 'dead-sub', 'old', 'old-led'].map(
   (id) => ({
@@ -98,10 +104,28 @@ function setup(pane: PaneIO | undefined, o: Setup = {}) {
   const rows: string[] = []
   const kv = new Map<string, string>()
   const enqueued: ModControlT[] = []
+  // a fake clock for Main's host: each wait moves it on, and the host answers (or not) whenever the bridge looks
+  let at = Date.now()
+  const mainHost = (fn: () => void) => {
+    const main = o.main
+    const req = main ? join(main.home, 'sdk-host-requests', '.main-command') : ''
+    if (main && existsSync(req)) {
+      const r = JSON.parse(readFileSync(req, 'utf8')) as { id: string; text: string }
+      unlinkSync(req)
+      const a = main.answer(r)
+      if (a)
+        writeFileSync(join(main.home, 'sdk-host-requests', '.main-command-answer'), JSON.stringify({ id: r.id, ...a }))
+    }
+    at += 250
+    queueMicrotask(fn)
+  }
   const ctx = {
-    paths: { home: '/home/alex/no-such-talos-home' }, // no config.json there: no thread is an SDK thread
+    paths: { home: o.main?.home ?? '/home/alex/no-such-talos-home' }, // no config.json there: no thread is an SDK thread
+    ...(o.main ? { env: { mainSdk: true } } : {}),
     // every wait is already over: the settle loop polls without sleeping
-    clock: { now: () => Date.now(), setTimeout: (fn: () => void) => void queueMicrotask(fn), clearTimeout() {} },
+    clock: o.main
+      ? { now: () => at, setTimeout: mainHost, clearTimeout() {} }
+      : { now: () => Date.now(), setTimeout: (fn: () => void) => void queueMicrotask(fn), clearTimeout() {} },
     log: { debug() {}, info() {}, warn() {}, error() {}, security() {} },
     config: {
       config: {
@@ -131,6 +155,7 @@ function setup(pane: PaneIO | undefined, o: Setup = {}) {
     ...(pane ? { panes: pane } : {}),
   } as never
   const s = new SessionControls(ctx)
+  const clockAt = () => at
   const run = (fields: Record<string, unknown>, ts = new Date().toISOString()) => {
     const id = newUlid()
     let done = false
@@ -151,7 +176,7 @@ function setup(pane: PaneIO | undefined, o: Setup = {}) {
     return { id, finished: () => done }
   }
   const result = (id: string) => sent.find((f) => f.type === 'session.control.result' && f.control_id === id)
-  return { run, result, rows, enqueued, sent }
+  return { run, result, rows, enqueued, sent, clockAt }
 }
 
 describe('type_command: the bridge types a built-in into the live pane', () => {
@@ -200,6 +225,22 @@ describe('type_command: the bridge types a built-in into the live pane', () => {
     expect(row).toContain('line 29')
     expect(row).not.toContain('line 5\n')
     expect(row.length).toBeLessThan(900)
+  })
+
+  test('an echoed command alone does not finish result collection', async () => {
+    const pane = fakePane({ rows: [] }, (line) => ['❯ ' + line])
+    let reads = 0
+    const t = setup({
+      ...pane.io,
+      capture: async (session, id) => {
+        const rows = await pane.io.capture(session, id)
+        if (pane.writes.includes('\r') && ++reads >= 3) return [...rows!, 'Context usage: 42%']
+        return rows
+      },
+    })
+    t.run({ command: 'context' })
+    await waitFor(() => t.rows.length > 0, 4000, 'result row')
+    expect(t.rows[0]).toContain('Context usage: 42%')
   })
 
   test('an interactive built-in is typed, and the row says to finish in the terminal, with the way in', async () => {
@@ -513,6 +554,14 @@ describe('printedRows', () => {
       printedRows(['old', '> /usage', 'Plan usage: 40%', '╭───╮', '│ > │', '╰───╯', '? for shortcuts'], '/usage'),
     ).toEqual(['Plan usage: 40%'])
   })
+  test('only the last prompt echoing the full command and arguments starts the result', () => {
+    const line = '/compact keep the plan'
+    const rows = [`> ${line}`, 'old result', `  \u001b[32m❯\u001b[0m\u00a0${line}  `, 'new result', `> ${line} too`]
+    expect(printedRows(rows, line)).toEqual(['new result', `> ${line} too`])
+  })
+  test('a mention without a prompt does not expose unrelated output', () => {
+    expect(printedRows(['Run /context', 'older output'], '/context')).toEqual([])
+  })
   test('with no row holding the line (the screen was cleared, or it scrolled off) it shows no output', () => {
     expect(printedRows(['Conversation cleared'], '/clear')).toEqual([])
   })
@@ -556,4 +605,101 @@ describe('type_command through the real bridge (owner signature, dedupe, recorde
     await h.app.expectFrame('session.control.result', (x) => x.control_id === f.control_id, { timeoutMs: 4000 })
     expect(pane.writes).toEqual(['/compact', '\r'])
   })
+})
+
+describe('type_command on Main running on the SDK (#1469)', () => {
+  const homes: string[] = []
+  afterEach(() => {
+    for (const h of homes.splice(0)) rmSync(h, { recursive: true, force: true })
+  })
+  /** A Talos home whose live file says SDK Main is running (the host's run/main-sdk-live). */
+  function mainHome() {
+    const home = mkdtempSync(join(tmpdir(), 'talos-typed-main-'))
+    homes.push(home)
+    mkdirSync(join(home, 'run'), { recursive: true })
+    writeFileSync(
+      join(home, 'run/main-sdk-live'),
+      JSON.stringify({
+        session: 'main-sdk',
+        at: Date.now(),
+        epoch: '11111111-2222-3333-4444-555555555555',
+        busy: false,
+      }),
+    )
+    return home
+  }
+  const panes = () => fakePane({ rows: [], live: [] }, () => [])
+
+  test.each(['general', 'loose', 'loose-sub'])(
+    "/mcp disable x from %s reaches Main's host, not the pane path",
+    async (thread) => {
+      const pane = panes()
+      const asked: string[] = []
+      const t = setup(pane.io, {
+        main: {
+          home: mainHome(),
+          answer: (r) => {
+            asked.push(r.text)
+            return { ok: true, text: 'x is off now.' }
+          },
+        },
+      })
+      const c = t.run({ thread_id: thread, command: 'mcp', args: 'disable x' })
+      await waitFor(() => c.finished(), 4000, 'result')
+      expect(asked).toEqual(['/mcp disable x'])
+      expect(t.result(c.id)).toMatchObject({ ok: true, text: 'x is off now.' })
+      expect(JSON.stringify(t.result(c.id))).not.toContain(TYPED_WORDS.notRunning)
+      expect(pane.writes).toEqual([])
+      // the answer is posted in the thread the command came from
+      await waitFor(() => t.rows.length > 0, 4000, 'the answer row')
+      expect(t.rows).toEqual(['x is off now.'])
+      const reply = t.sent.find((f) => f.type === 'reply') as { thread_id?: string; message?: { thread_id?: string } }
+      expect(JSON.stringify(reply)).toContain(thread)
+    },
+  )
+
+  test('a host refusal comes back as a refusal result (the owner keeps the text), with its own words', async () => {
+    const t = setup(panes().io, {
+      main: { home: mainHome(), answer: () => ({ ok: false, text: 'The session has no MCP server called nope.' }) },
+    })
+    const c = t.run({ command: 'mcp', args: 'disable nope' })
+    await waitFor(() => c.finished(), 4000, 'result')
+    expect(t.result(c.id)).toMatchObject({ ok: false, text: 'The session has no MCP server called nope.' })
+  })
+
+  test('Main does not answer: the words say so, and the request is taken back so it never runs later', async () => {
+    const home = mainHome()
+    const t = setup(panes().io, { main: { home, answer: () => undefined } })
+    const c = t.run({ command: 'mcp' })
+    await waitFor(() => c.finished(), 4000, 'result')
+    expect(t.result(c.id)).toMatchObject({ ok: false, code: 'worker_unavailable' })
+    expect(existsSync(join(home, 'sdk-host-requests', '.main-command'))).toBe(false)
+  })
+
+  test('no live SDK Main (its live file is gone): not running, nothing written', async () => {
+    const home = mainHome()
+    unlinkSync(join(home, 'run/main-sdk-live'))
+    const t = setup(panes().io, { main: { home, answer: () => ({ ok: true, text: 'no' }) } })
+    const c = t.run({ command: 'mcp' })
+    await waitFor(() => c.finished(), 4000, 'result')
+    expect(t.result(c.id)).toMatchObject({ ok: false, text: TYPED_WORDS.notRunning })
+    expect(existsSync(join(home, 'sdk-host-requests', '.main-command'))).toBe(false)
+  })
+
+  test('Main on tmux (no SDK Main): the pane path is as before', async () => {
+    const pane = fakePane({ rows: [] }, () => ['done'])
+    const t = setup(pane.io)
+    t.run({ command: 'mcp', args: 'disable x' })
+    await waitFor(() => t.rows.length > 0, 4000, 'row')
+    expect(pane.writes).toEqual(['/mcp disable x', '\r'])
+  })
+})
+
+test('a command result retains output that mentions the command name', async () => {
+  const output = ['Context usage: 42%', 'Run /context again after compacting.']
+  const pane = fakePane({ rows: [] }, (line) => [`> ${line}`, ...output])
+  const t = setup(pane.io)
+  t.run({ command: 'context' })
+  await waitFor(() => t.rows.length > 0, 4000, 'result row')
+  expect(t.rows[0]).toContain(output.join('\n'))
 })

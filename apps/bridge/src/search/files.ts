@@ -1,6 +1,7 @@
 // Text attachment contents in the `files` column (docs/V2-FEATURES.md V3.1, P1). The LIVE bridge only, 20 files per 5 s
 // tick, never on the inbound queue. Only files in the bridge's own media folder are read: the sidecar `<media_id>.json`
 // names a path, and a path that resolves outside that folder (an agent upload from elsewhere on the Mac) is skipped.
+import type { Database } from 'bun:sqlite'
 import { closeSync, constants, existsSync, fstatSync, readSync, realpathSync } from 'node:fs'
 import { extname, join, sep } from 'node:path'
 import type { AttachmentRefT, MessageT } from '@talos-app/protocol'
@@ -13,8 +14,13 @@ export const FILES_PER_TICK = 20
 export const FILE_TICK_MS = 5000
 export const MAX_FILE_BYTES = 1024 * 1024
 export const READ_BYTES = 200 * 1024
-export const KV_FILES_HWM = 'search_files_hwm'
+export const KV_FILES_HWM = 'search_files_hwm_v2'
 const DISCOVER_BATCH = 200
+/**
+ * Put between two files' texts in one column. A quoted phrase matches only tokens that sit next to each other, so a word that
+ * ends one file and a word that starts the next would otherwise read as a phrase. A file that holds the word itself only splits its own phrases there.
+ */
+export const FILE_BREAK = 'talosfilebreak'
 const EXTS = new Set(['.md', '.txt', '.csv', '.log', '.json', '.yaml', '.yml'])
 
 export function isTextAttachment(a: Pick<AttachmentRefT, 'role' | 'kind' | 'mime' | 'name' | 'size'>): boolean {
@@ -22,6 +28,10 @@ export function isTextAttachment(a: Pick<AttachmentRefT, 'role' | 'kind' | 'mime
   if (a.role !== 'attachment' || a.kind === 'voice_note') return false
   if (a.size > MAX_FILE_BYTES) return false
   return a.mime.startsWith('text/') || a.mime === 'application/json' || EXTS.has(extname(a.name).toLowerCase())
+}
+
+export function queueFile(db: Database, ord: number, mediaId: string) {
+  db.query("INSERT OR IGNORE INTO fts_files_v2 (media_id, ord, state) VALUES (?, ?, 'pending')").run(mediaId, ord)
 }
 
 export class FileIndexer {
@@ -35,12 +45,12 @@ export class FileIndexer {
     this.discover()
     const db = this.store.db
     const rows = db
-      .query("SELECT media_id, ord FROM fts_files WHERE state = 'pending' ORDER BY ord LIMIT ?")
+      .query("SELECT media_id, ord FROM fts_files_v2 WHERE state = 'pending' ORDER BY ord LIMIT ?")
       .all(FILES_PER_TICK) as Array<{ media_id: string; ord: number }>
-    const mark = db.query('UPDATE fts_files SET state = ? WHERE ord = ? AND media_id = ?')
+    const mark = db.query('UPDATE fts_files_v2 SET state = ? WHERE ord = ? AND media_id = ?')
     for (const r of rows) {
       const hwm = Number(this.store.kvGet(KV_HWM) ?? 0) || 0
-      const row = db.query('SELECT 1 FROM msg_fts WHERE rowid = ?').get(r.ord)
+      const row = db.query('SELECT 1 FROM msg_fts_v2 WHERE rowid = ?').get(r.ord)
       if (!row) {
         // the message itself is not indexed yet: wait, unless it is gone for good
         if (r.ord <= hwm) mark.run('skipped', r.ord, r.media_id)
@@ -52,13 +62,19 @@ export class FileIndexer {
         continue
       }
       db.transaction(() => {
+        // A shared page's files are page material: their text goes where owner-only search cannot reach it. Read inside the
+        // write transaction, so an edit that turns the message into a share cannot land between the read and the write.
+        const shared = db
+          .query("SELECT json_type(json, '$.share_content') AS t FROM messages WHERE ord = ?")
+          .get(r.ord) as { t: string | null } | null
+        const col = shared?.t === 'object' ? 'share_files' : 'files'
         db.query(
-          "UPDATE msg_fts SET files = CASE WHEN files = '' THEN ? ELSE files || char(10) || ? END WHERE rowid = ?",
+          `UPDATE msg_fts_v2 SET ${col} = CASE WHEN ${col} = '' THEN ? ELSE ${col} || char(10) || '${FILE_BREAK}' || char(10) || ? END WHERE rowid = ?`,
         ).run(text, text, r.ord)
         mark.run('done', r.ord, r.media_id)
-      })()
+      }).immediate()
     }
-    const left = db.query("SELECT 1 FROM fts_files WHERE state = 'pending' LIMIT 1").get()
+    const left = db.query("SELECT 1 FROM fts_files_v2 WHERE state = 'pending' LIMIT 1").get()
     return left !== null
   }
 
@@ -69,7 +85,6 @@ export class FileIndexer {
       .query('SELECT ord, json FROM messages WHERE ord > ? ORDER BY ord LIMIT ?')
       .all(from, DISCOVER_BATCH) as Array<{ ord: number; json: string }>
     if (!rows.length) return
-    const ins = db.query("INSERT OR IGNORE INTO fts_files (media_id, ord, state) VALUES (?, ?, 'pending')")
     db.transaction(() => {
       for (const r of rows) {
         let msg: MessageT
@@ -78,7 +93,12 @@ export class FileIndexer {
         } catch {
           continue
         }
-        for (const a of msg.attachments ?? []) if (isTextAttachment(a)) ins.run(a.media_id, r.ord)
+        for (const a of Array.isArray(msg?.attachments) ? msg.attachments : []) {
+          // one malformed stored attachment must not abort the batch or hold back the high-water mark
+          try {
+            if (isTextAttachment(a) && typeof a.media_id === 'string') queueFile(db, r.ord, a.media_id)
+          } catch {}
+        }
       }
     })()
     this.store.kvSet(KV_FILES_HWM, String((rows[rows.length - 1] as { ord: number }).ord))

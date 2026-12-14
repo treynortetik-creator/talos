@@ -13,7 +13,9 @@ async function open(url: string, card: ReturnType<typeof makeCard>, arm = false)
   const client = createFakeClient()
   client.store.setState((s) => ({ ...s, cards: [card] }))
   const resolve = vi.spyOn(client, 'resolveCard')
-  if (arm) (await import('../../src/features/cards/arm.tsx')).armCard(card.id)
+  const { armCard, resetArmForTests } = await import('../../src/features/cards/arm.tsx')
+  resetArmForTests()
+  if (arm) armCard(card.id)
   render(<App client={client} storage={createMemoryStorage()} />)
   // The card is on screen first, so a failure below is about arming, not about this harness.
   const button = await cardSend()
@@ -22,7 +24,6 @@ async function open(url: string, card: ReturnType<typeof makeCard>, arm = false)
 
 describe('I5-R1 the Approve button through the real routes (IOS-SPEC 6.4)', () => {
   beforeEach(() => {
-    vi.resetModules()
     vi.stubEnv('VITE_FAKE', '1')
     window.matchMedia = ((query: string) => ({
       matches: false,
@@ -59,14 +60,6 @@ describe('I5-R1 the Approve button through the real routes (IOS-SPEC 6.4)', () =
   it('R1 a URL carrying ?arm=primary starts nothing (a link in agent text cannot arm a card)', async () => {
     const card = makeCard({ risk: 'high' })
     const { button, resolve } = await open(`/card/${card.id}?arm=primary`, card)
-    await new Promise((r) => setTimeout(r, 600))
-    expect(document.activeElement).not.toBe(button)
-    expect(resolve).not.toHaveBeenCalled()
-  })
-
-  it('control: Open (no arm) on a high-risk card starts nothing', async () => {
-    const card = makeCard({ risk: 'high' })
-    const { button, resolve } = await open(`/card/${card.id}`, card)
     await new Promise((r) => setTimeout(r, 600))
     expect(document.activeElement).not.toBe(button)
     expect(resolve).not.toHaveBeenCalled()

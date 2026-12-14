@@ -7,7 +7,16 @@ import TalosDesktopCore
 enum SignInAction {
   static func start(model: SupervisorController) {
     wire(model: model)
-    PairingController.shared.start(config: model.supervisor.currentConfig(), web: WebController.shared)
+    let web = WebController.shared
+    // a window signed in as a device this Mac has not pinned has no pairing to do: it signs out first, then connects (#1362)
+    guard ConnectOffer.signsOutFirst(page: web.pageState, devicePinned: web.devicePinned) else {
+      PairingController.shared.start(config: model.supervisor.currentConfig(), web: web)
+      return
+    }
+    Task {
+      await web.signOut()
+      PairingController.shared.start(config: model.supervisor.currentConfig(), web: web)
+    }
   }
 
   /// The page's Start again: the old try (if one is still waiting) is ended, and this Mac's own window gets a fresh code.
@@ -65,7 +74,7 @@ struct SignInPanel: View {
         Text("Sign this device in").font(.headline)
         // Sign in is offered only when the page itself said the owner is signed out (audit D46): a relay that is down or a page
         // still loading must not look like a signed-out Mac, and a second enroll would mint a code for a device already pinned.
-        switch SignInHelp.offer(hasRelay: web.hasRelay, page: web.pageState) {
+        switch SignInHelp.offer(hasRelay: web.hasRelay, page: web.pageState, devicePinned: web.devicePinned) {
           case .needsRelay:
             HStack {
               Button("Sign in\u{2026}") {}.disabled(true)

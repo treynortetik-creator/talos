@@ -312,7 +312,9 @@ function setRoot(env: BridgeEnv, args: string[], io: MemoryIO): number {
     io.err(MEMORY_USAGE)
     return 2
   }
-  const existing = loadMemoryConfig(env.home)
+  const wanted = slug(name, new Set())
+  const matches = (r: Pick<MemoryRootCfg, 'id' | 'label'>) => r.label === name || r.id === wanted
+  const existing = loadMemoryConfig(env.home, matches)
   if (!existing.ok && !('missing' in existing && existing.missing)) {
     io.err(`${memoryJsonPath(env.home)} is there but not usable (${existing.message}); not changed`)
     return 1
@@ -353,8 +355,7 @@ function setRoot(env: BridgeEnv, args: string[], io: MemoryIO): number {
   const base: MemoryConfig = existing.ok
     ? existing.config
     : { version: 1, enabled: true, agent_dir: agentDir, roots: [], max_file_kb: DEFAULT_MAX_FILE_KB }
-  const wanted = slug(name, new Set())
-  const hit = base.roots.find((r) => r.label === name || r.id === wanted)
+  const hit = base.roots.find(matches)
   const roots: MemoryRootCfg[] = hit
     ? base.roots.map((r) => (r === hit ? { ...r, path: rel } : r))
     : [

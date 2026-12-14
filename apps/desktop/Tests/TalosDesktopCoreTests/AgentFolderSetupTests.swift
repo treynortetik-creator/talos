@@ -307,9 +307,10 @@ struct AgentFolderSetupTests {
       return t
     }
     // the installer's real words for each state (scripts/root-install.test.ts and the kit's own refusals)
-    let notEmpty = text(1, "\nFAILED at \"2/7 Agent folder\": /h/a exists, is not empty and is not a Talos agent. Nothing was touched. Pick a new folder with --agent-dir.\nNothing had been changed yet.\nFix the problem and run ./install.sh again; finished steps are skipped.")
+    let notEmpty = text(1, "\nFAILED at \"2/7 Agent folder\": /h/a exists, is not empty and is not a Talos agent. Nothing was touched. To keep it and start a fresh agent here, run: ./install.sh --move-existing-aside (quit the Talos app and stop agent sessions first). Or pick a new folder with --agent-dir.\nNothing had been changed yet.\nFix the problem and run ./install.sh again; finished steps are skipped.")
     #expect(notEmpty.contains("is not empty and is not a Talos agent") && notEmpty.contains("press Create again"))
     #expect(!notEmpty.contains("run ./install.sh again"))
+    #expect(!notEmpty.contains("--move-existing-aside") && !notEmpty.contains("--agent-dir") && notEmpty.contains("Pick a new folder."))
     let synced = text(1, "refusing: /h/Dropbox/a looks like cloud-synced storage. Two processes editing memory/ mid-sync corrupts it.\nFAILED at \"4/7\": the kit installer failed before copying anything (its output is above).")
     #expect(synced.contains("cloud-synced storage"))
     let missing = text(3, "\nCannot continue. Missing:\n  - bun: install Bun 1.4.4 or newer: https://example.com/bun\n  - git: install git (macOS: xcode-select --install)\nInstall what is listed, then run ./install.sh again. Nothing was changed.")
@@ -325,7 +326,7 @@ struct AgentFolderSetupTests {
   /// The installer's own sentences, as the scripts print them. The next test pins them to the scripts.
   static let syncedText = "refusing: /h/Dropbox/a looks like cloud-synced storage. Two processes editing memory/ mid-sync corrupts it.\nPick a plain folder in your home directory (the default ~/talos-agent), or pass --allow-synced-folder if you know why.\nFAILED at \"4/7 The agent (kit, default CLAUDE.md, first commit)\": the kit installer failed before copying anything (its output is above). Fix that, then run ./install.sh again."
   static let otherCloneText = "FAILED at \"2/7 Agent folder\": this agent is set up from a different clone of the repo, or this installer cannot tell which (listed above). This clone is /h/me. Nothing was changed. To point the agent at this clone, run ./install.sh --repoint; otherwise run the install.sh in the clone it points at."
-  static let notEmptyText = "FAILED at \"2/7 Agent folder\": /h/a exists, is not empty and is not a Talos agent. Nothing was touched. Pick a new folder with --agent-dir. If it is a partial copy from an earlier run of this script, move it aside (for example: mv /h/a /h/a.partial) and run ./install.sh again."
+  static let notEmptyText = "FAILED at \"2/7 Agent folder\": /h/a exists, is not empty and is not a Talos agent. Nothing was touched. To keep it and start a fresh agent here, run: ./install.sh --move-existing-aside (quit the Talos app and stop agent sessions first). Or pick a new folder with --agent-dir. If it is a partial copy from an earlier run of this script, move it aside (for example: mv /h/a /h/a.partial) and run ./install.sh again."
 
   @Test func createNeverShowsTerminalOnlyFlags() {
     for (name, text) in [("synced", Self.syncedText), ("other clone", Self.otherCloneText), ("not empty", Self.notEmptyText)] {
@@ -348,7 +349,7 @@ struct AgentFolderSetupTests {
     #expect(kit.contains("looks like cloud-synced storage. Two processes editing memory/ mid-sync corrupts it."))
     #expect(kit.contains("Pick a plain folder in your home directory (the default ~/talos-agent), or pass --allow-synced-folder if you know why."))
     // (the "different clone" refusal that said "run ./install.sh --repoint" is exit 10 now: the Update card, not this swap)
-    #expect(root.contains("Pick a new folder with --agent-dir."))
+    #expect(root.contains("To keep it and start a fresh agent here, run: ./install.sh --move-existing-aside (quit the Talos app and stop agent sessions first). Or pick a new folder with --agent-dir."))
   }
 
   // MARK: Adopt results

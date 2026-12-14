@@ -5,7 +5,7 @@
 // sign-in token stays in its own file in the home (oauth-token.ts).
 import { chmodSync, existsSync, mkdirSync, rmSync } from 'node:fs'
 import { homedir, userInfo } from 'node:os'
-import { isAbsolute, join, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import type { CliIO } from '../cli-main.ts'
 import type { BridgeEnv } from '../config.ts'
 import { realFileSync } from '../real-file.ts'
@@ -42,6 +42,8 @@ export type SuperviseLaunchdDeps = {
   realHome?: string
   /** True while a supervisor holds supervisor.lock for this home. */
   lockHeld?: (home: string) => boolean
+  /** Where external volumes are mounted (`/Volumes`); a test points it at a temp folder. */
+  volumesRoot?: string
 }
 
 const xml = (label: string, v: string): string =>
@@ -151,6 +153,14 @@ export function plistHome(text: string): string | undefined {
   return m === undefined ? undefined : unxml(m)
 }
 
+/** The script a plist runs: the argument just before `supervise` in its ProgramArguments, or undefined. */
+export function plistCli(text: string): string | undefined {
+  const block = /<key>ProgramArguments<\/key>\s*<array>([\s\S]*?)<\/array>/.exec(text)?.[1] ?? ''
+  const args = [...block.matchAll(/<string>([^<]*)<\/string>/g)].map((m) => unxml(m[1] ?? ''))
+  const at = args.lastIndexOf('supervise')
+  return at > 0 ? args[at - 1] : undefined
+}
+
 const real = (p: string): string => {
   try {
     return realFileSync(p)
@@ -197,6 +207,45 @@ function offLines(home: string, userHome: string): string[] {
       'The SDK Main and the SDK threads stop with it; a Main in tmux keeps running (talos-app supervise stop stops that one).',
     ]
   return [kept, 'Main and the thread sessions keep running; only the background helper stops.']
+}
+
+/**
+ * #1393: an old kit's helper is not this app's, and nobody can turn it off by hand any more: its home is gone, or it has no mark
+ * and runs another checkout. The app replaces it as well (see setAsideOldHelper).
+ */
+function isOldKitHelper(plist: string, home: string, cli: string, volumesRoot: string): boolean {
+  const served = plistHome(plist)
+  if (served === undefined || sameHome(served, home)) return false
+  // a home on a volume that is not mounted right now is not gone: the volume may be back at the next login
+  const onVolume = served.startsWith(volumesRoot + sep) ? served.slice(volumesRoot.length + 1).split(sep)[0] : undefined
+  const unmounted = onVolume !== undefined && onVolume !== '' && !existsSync(join(volumesRoot, onVolume))
+  if (!unmounted && !existsSync(served)) return true
+  const theirs = plistCli(plist)
+  return !plistEnvKeys(plist).includes(APP_MARK) && theirs !== undefined && real(theirs) !== real(cli)
+}
+
+/** The one plain line an --app install prints when it replaced an older helper (the app shows it to the owner). */
+export const OLD_HELPER_REPLACED_LINE = 'Replaced an older Talos background helper; the old setup was saved.'
+
+/**
+ * Keeps the old helper's plist OUTSIDE LaunchAgents (launchd must never list it): `<logs>/old-helpers/com.talos.supervise.<date-time>.plist`,
+ * to the second so a later replace never overwrites it. Writes one audit line naming the copy; never deletes anything.
+ */
+function setAsideOldHelper(logs: string, oldPlist: string, home: string): void {
+  const stamp = new Date().toISOString().slice(0, 19).replaceAll('-', '').replaceAll(':', '')
+  const keep = join(logs, 'old-helpers', `${SUPERVISE_LABEL}.${stamp}.plist`)
+  mkdirSync(dirname(keep), { recursive: true })
+  writeAtomic(keep, oldPlist, 0o644)
+  try {
+    mkdirSync(home, { recursive: true })
+    auditTo(join(home, SUPERVISOR_FILES.log))('old_helper_replaced', {
+      why: `served ${plistHome(oldPlist)}; plist kept as ${keep}`,
+      old_home: plistHome(oldPlist) ?? '',
+      copy: keep,
+    })
+  } catch {
+    // the replace goes on; the kept plist says it too
+  }
 }
 
 export async function cmdSuperviseLaunchd(
@@ -340,7 +389,9 @@ export async function cmdSuperviseLaunchd(
     servedNow !== undefined &&
     plistEnvKeys(readOr(path)).includes(APP_MARK) &&
     !isMacAppHome(servedNow, userHome, 'darwin')
-  if (servedNow !== undefined && !sameHome(servedNow, home) && !replace && !staleAppHelper) {
+  const oldPlist = readOr(path)
+  const oldKitHelper = app && isOldKitHelper(oldPlist, home, cli, deps.volumesRoot ?? '/Volumes')
+  if (servedNow !== undefined && !sameHome(servedNow, home) && !replace && !staleAppHelper && !oldKitHelper) {
     io.err('The background helper is already set up for another Talos home, so the app did not change it.')
     io.err(
       `talos-app supervise launchd: the background helper serves ${servedNow}; turn it off there first (talos-app supervise launchd off), or pass --replace to move it to ${home}.`,
@@ -448,14 +499,17 @@ export async function cmdSuperviseLaunchd(
     io.out(`The background helper is already installed for ${home}; nothing changed.`)
     return 0
   }
+  if (oldKitHelper && !same) setAsideOldHelper(logs, oldPlist, home)
   if (isLoaded) {
     // a different plist: the old one must go first, or launchd keeps running the old definition
     const r = await ctl(['bootout', svc])
     if (r.code !== 0) {
+      if (oldKitHelper) io.err('The old background helper would not stop, so the app did not replace it.')
       io.err(`talos-app supervise launchd: ${fail('bootout', r.code)}; the old definition is still loaded.`)
       return 1
     }
     if (!(await waitFree(svc, servedNow ?? home))) {
+      if (oldKitHelper) io.err('The old background helper was still stopping, so the app did not finish replacing it.')
       writeAtomic(path, text, 0o644)
       io.err(
         `talos-app supervise launchd: the old supervisor was still stopping after ${GONE_WAIT_MS / 1000} seconds. ${notLoaded}`,
@@ -479,6 +533,7 @@ export async function cmdSuperviseLaunchd(
     io.err(`talos-app supervise launchd: ${fail('bootstrap', r.code)}. ${notLoaded} See ${logs}/supervise.err.log`)
     return 1
   }
+  if (oldKitHelper) io.out(OLD_HELPER_REPLACED_LINE)
   io.out(`The background helper is installed for ${home} and runs at login. Logs: ${logs}/supervise.err.log`)
   return 0
 }

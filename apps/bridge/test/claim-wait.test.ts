@@ -439,6 +439,31 @@ describe('the phone is not silent while a message waits for a session that is al
     await advanceSteps(clock, 20_000, 10_000)
     expect(statuses(hh).some((s) => s.label?.includes('Trip'))).toBe(false)
   })
+
+  test(
+    'a failed replacement status leaves the busy line eligible to clear',
+    async () => {
+      const clock = fakeClock(new Date().toISOString())
+      const hh = await hub(clock, 'busy')
+      await hh.app.sendMessage('trip', 'Book it')
+      await waitForWake(hh, clock)
+      await waitFor(() => lastStatus(hh)?.label === BUSY_LINE)
+      const w = await startWorker(hh)
+      expect((await readInbound(w)).messages).toHaveLength(1)
+      const tr = hh.bridge.ctx.transport
+      const send = tr.sendEphemeral
+      tr.sendEphemeral = (frame) => (frame.type === 'status' ? false : send.call(tr, frame))
+      try {
+        const r = await w.callTool('set_status', { thread_id: 'trip', state: 'working', label: 'Booking' })
+        expect(r.content[0]?.text).toMatch(/not sent/i)
+      } finally {
+        tr.sendEphemeral = send
+      }
+      await advanceSteps(clock, 30_000, 10_000)
+      expect(lastStatus(hh)?.state).toBe('idle')
+    },
+    t(60_000),
+  )
 })
 
 describe('the line is for the owner’s own messages only', () => {
@@ -703,3 +728,41 @@ describe('a parked session the hub would not start goes to main with that reason
     expect(existsSync(wakePath(hh)), 'a re-wake for a session the hub cannot start').toBe(false)
   })
 })
+
+test(
+  'clearing a claimed busy line preserves the newer status sent by Main',
+  async () => {
+    const clock = fakeClock(new Date().toISOString())
+    const hh = await hub(clock, 'busy')
+    await hh.app.sendMessage('trip', 'Book it')
+    await waitForWake(hh, clock)
+    await waitFor(() => lastStatus(hh)?.label === BUSY_LINE)
+    const w = await startWorker(hh)
+    expect((await readInbound(w)).messages).toHaveLength(1)
+    const r = await hh.bridge.callTool('set_status', { thread_id: 'trip', state: 'needs_you', label: 'Pick a date' })
+    expect(r.content[0]?.text).toBe('status needs_you')
+    await waitFor(() => lastStatus(hh)?.label === 'Pick a date')
+    await advanceSteps(clock, 30_000, 10_000)
+    expect(lastStatus(hh)).toMatchObject({ state: 'needs_you', label: 'Pick a date' })
+  },
+  t(30_000),
+)
+
+test(
+  'switching a parked thread back to shared clears its start row',
+  async () => {
+    const clock = fakeClock(new Date().toISOString())
+    const hh = await hub(clock, 'parked')
+    await hh.app.sendMessage('trip', 'Book it')
+    await waitForWake(hh, clock)
+    await waitFor(() => lastStatus(hh)?.label?.includes('Starting a session') === true)
+    hh.bridge.ctx.config.update((c) => ({
+      ...c,
+      threads: c.threads.map((th) => (th.id === 'trip' ? { ...th, session: 'shared' as const } : th)),
+    }))
+    await moveTo(clock, clock.now() + 4 * MIN)
+    expect(hh.notes.some((n) => n.content.includes('Book it'))).toBe(true)
+    expect(lastStatus(hh)?.state).toBe('idle')
+  },
+  t(30_000),
+)

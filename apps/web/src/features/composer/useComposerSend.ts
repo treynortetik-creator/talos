@@ -110,7 +110,8 @@ export function useComposerSend(o: {
       void saveDraft(storage, threadId, '')
       const o = await typed()
       setNote(o)
-      if (o.kind === 'error' && o.local) setText((cur) => (cur.trim() ? `${sentText}\n\n${cur}` : sentText))
+      if (o.kind === 'error' && (o.local || o.giveBack))
+        setText((cur) => (cur.trim() ? `${sentText}\n\n${cur}` : sentText))
       return
     }
     const resetsAtStart = composerResets()

@@ -1,6 +1,6 @@
 // One answer to "where is Claude Code's config folder", for the lead fence, the guards installer and the worker context reader.
-import { statSync } from 'node:fs'
-import { isAbsolute, join } from 'node:path'
+import { lstatSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { basename, isAbsolute, join } from 'node:path'
 
 const trim = (p: string) => (p.length > 1 ? p.replace(/\/+$/, '') : p)
 
@@ -35,4 +35,31 @@ export function claudeConfigFile(configHome: string, legacyDir?: string): string
     } catch {}
   }
   return join(trim(configHome) || '/', '.claude.json')
+}
+
+/** A backup larger than this is not read: Claude Code's config is well under it, and a planted huge file must not stall the supervisor. */
+const BACKUP_MAX_BYTES = 8 * 1024 * 1024
+
+/** Check earlier OAuth sign-ins in Claude Code's config backups. The current config alone is just the current login. */
+export function knownClaudeAccount(email: string, env: Record<string, string>): boolean {
+  if (!env.HOME || !isAbsolute(env.HOME) || !/^[^\s@]+@[^\s@]+$/.test(email)) return false
+  try {
+    const dir = claudeConfigDir(env.HOME, env.CLAUDE_CONFIG_DIR)
+    const config = claudeConfigFile(env.CLAUDE_CONFIG_DIR || env.HOME, dir)
+    const backups = join(dir, 'backups')
+    return readdirSync(backups).some((name) => {
+      if (!name.startsWith(`${basename(config)}.backup.`)) return false
+      try {
+        // only a regular file of a sane size: a link, FIFO or device could point anywhere or block this synchronous read (review R1-1)
+        const st = lstatSync(join(backups, name))
+        if (!st.isFile() || st.size > BACKUP_MAX_BYTES) return false
+        const account = JSON.parse(readFileSync(join(backups, name), 'utf8'))?.oauthAccount
+        return typeof account?.emailAddress === 'string' && account.emailAddress.toLowerCase() === email.toLowerCase()
+      } catch {
+        return false
+      }
+    })
+  } catch {
+    return false
+  }
 }

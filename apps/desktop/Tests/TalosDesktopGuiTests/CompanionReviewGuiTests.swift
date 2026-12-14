@@ -48,7 +48,7 @@ struct CompanionReviewGuiTests {
     fx.controller.startRoundsForTest()
     #expect(fx.controller.isWalking, "waking him is part of starting Rounds, not the end of it")
     fx.spin(0.8)
-    #expect(p.frame.origin.x != home.x, "he moves")
+    #expect(fx.controller.spriteOriginForTest?.x != home.x, "he moves")
     #expect(sv.playingClip?.hasPrefix("running-") == true, "and runs, \(String(describing: sv.playingClip))")
     fx.untilWalkEnds()
     #expect(!fx.controller.isWalking)
@@ -104,12 +104,12 @@ struct CompanionReviewGuiTests {
     let p = try #require(fx.controller.spritePanelForTest)
     let sv = try #require(fx.controller.spriteViewForTest)
     fx.controller.startRoundsForTest()
-    var lastX = p.frame.origin.x
+    var lastX = try #require(fx.controller.spriteOriginForTest).x
     var right = 0, left = 0
     let start = Date()
     while fx.controller.isWalking && Date().timeIntervalSince(start) < 60 {
       fx.spin(0.02)
-      let x = p.frame.origin.x
+      let x = fx.controller.spriteOriginForTest?.x ?? lastX
       if x > lastX {
         right += 1
         if fx.controller.isWalking { #expect(sv.playingClip == "running-right", "moving right, clip \(String(describing: sv.playingClip)) x \(lastX)->\(x) walking \(fx.controller.isWalking) left \(left) right \(right)") }
@@ -136,6 +136,20 @@ struct CompanionReviewGuiTests {
       #expect(fx.controller.isWalking)
       #expect(sv.playingClip == clip, "the walk's clip is still asserted")
     }
+    fx.controller.stopWalkForTest()
+  }
+
+  @Test func aRedrawThatIsNotTheModelsInTheMiddleOfAWalkKeepsTheWalkClipRunning() throws {
+    _ = NSApplication.shared
+    let fx = CompanionFixture(enabled: true)
+    defer { fx.done() }
+    let sv = try #require(fx.controller.spriteViewForTest)
+    fx.controller.startRoundsForTest()
+    fx.spin(0.3)
+    #expect(sv.playingClip?.hasPrefix("running-") == true)
+    sv.removeAllMotion()  // what an occlusion change or an art reload does to the view
+    fx.controller.reapplyForTest()  // the controller's own redraw (the occlusion observer)
+    #expect(sv.playingClip?.hasPrefix("running-") == true, "the walk's clip is back, \(String(describing: sv.playingClip))")
     fx.controller.stopWalkForTest()
   }
 

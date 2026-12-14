@@ -135,6 +135,40 @@ async function untilRow(hub: Harness) {
 }
 
 describe('a worker that ends after claiming', () => {
+  test('a card accepted in a child thread leaves the parent message unanswered', async () => {
+    const { hub } = await claimed()
+    const ctx = hub.bridge.ctx
+    const path = join(hub.home, 'workers.json')
+    const file = await Bun.file(path).json()
+    file.supervisor.subthreads_supported = true
+    writeFileSync(path, JSON.stringify(file))
+    ctx.config.update((c) => ({
+      ...c,
+      threads: [
+        ...c.threads,
+        { ...ctx.config.thread('trip')!, id: 'packing', name: 'Packing', session: 'shared', parent_id: 'trip' },
+      ],
+    }))
+    const w = worker as Bridge
+    w.ctx.config.refresh()
+    const result = await w.callTool('card', {
+      thread_id: 'packing',
+      kind: 'decision',
+      title: 'Choose luggage',
+      primary_label: 'Choose',
+      kill_label: 'Cancel',
+      risk: 'low',
+      origin: 'chat',
+      destination: [],
+    })
+    expect(result.isError, result.content[0]?.text).toBeFalsy()
+    await hub.relay.expectFrame('card.create', (f) => f.card.thread_id === 'packing', { direction: 'from_bridge' })
+    writeWorkers(hub.home, { state: 'parked' })
+    await untilSettled(hub)
+    await ticks(hub)
+    expect(rows(hub)).toHaveLength(1)
+  })
+
   test('a run that was parked or failed leaves one row, however many messages and ticks', async () => {
     const { hub } = await claimed(3)
     writeWorkers(hub.home, { state: 'parked', restarts: [new Date().toISOString()] })
@@ -223,6 +257,23 @@ describe('nothing proves the run ended, so no row', () => {
   })
 })
 
+async function raiseTripCard(hub: Harness) {
+  const res = await (worker as Bridge).callTool('card', {
+    thread_id: 'trip',
+    kind: 'decision',
+    title: 'Book the hotel',
+    primary_label: 'Book',
+    kill_label: 'Kill it',
+    risk: 'low',
+    origin: 'chat',
+    destination: [],
+  })
+  expect(res.isError, res.content[0]?.text).toBeFalsy()
+  return hub.relay.expectFrame('card.create', (f) => f.card.thread_id === 'trip', {
+    direction: 'from_bridge',
+  })
+}
+
 describe('answered, so no row', () => {
   test('the worker replied after the claim', async () => {
     const { hub } = await claimed()
@@ -245,8 +296,9 @@ describe('answered, so no row', () => {
 
   test('the worker raised a card after the claim', async () => {
     const { hub } = await claimed()
-    hub.bridge.router?.store.setCardRaiser('c_01', 'trip', Date.now() + 1)
+    await raiseTripCard(hub)
     writeWorkers(hub.home, { state: 'parked' })
+    await untilSettled(hub)
     await ticks(hub)
     expect(rows(hub)).toHaveLength(0)
   })
@@ -292,20 +344,7 @@ describe('an approval the worker read and then did not finish', () => {
   /** The worker raises a card, the owner taps `action` on it, and the worker reads the tap. */
   async function approvedAndRead(action: 'primary' | 'kill' = 'primary') {
     const { hub, me, startedAt } = await claimed(0)
-    const res = await (worker as Bridge).callTool('card', {
-      thread_id: 'trip',
-      kind: 'decision',
-      title: 'Book the hotel',
-      primary_label: 'Book',
-      kill_label: 'Kill it',
-      risk: 'low',
-      origin: 'chat',
-      destination: [],
-    })
-    expect(res.isError, res.content[0]?.text).toBeFalsy()
-    const created = await hub.relay.expectFrame('card.create', (f) => f.card.thread_id === 'trip', {
-      direction: 'from_bridge',
-    })
+    const created = await raiseTripCard(hub)
     await hub.app.resolveCard(created.card, action, created.card.payload_hash)
     await waitFor(() => (hub.bridge.router?.store.unclaimed('trip').length ?? 0) === 1)
     const read = await (worker as Bridge).callTool('read_inbound', {})

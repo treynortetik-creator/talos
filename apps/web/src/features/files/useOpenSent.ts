@@ -39,6 +39,7 @@ export function useOpenSent(files: SentFileT[]) {
   const [states, setStates] = useState<Record<string, OpenState>>({})
   const probed = useRef(new Set<string>())
   const live = useRef(true)
+  const inflight = useRef(new Map<string, Promise<boolean>>()) // one restore per media ID; every row naming it shares the result
   useEffect(() => {
     live.current = true // set here too: StrictMode runs the cleanup once and mounts again
     return () => {
@@ -55,8 +56,10 @@ export function useOpenSent(files: SentFileT[]) {
 
   /** Ask the Mac to put the file back on the relay; true once it says it is there. */
   const fromMac = useCallback(
-    (f: SentFileT) =>
-      new Promise<boolean>((resolve) => {
+    (f: SentFileT) => {
+      const shared = inflight.current.get(f.file.media_id)
+      if (shared) return shared
+      const p = new Promise<boolean>((resolve) => {
         const c = client as Partial<SocketClient>
         if (typeof c.fetchMedia !== 'function') return resolve(false)
         let done = false
@@ -75,7 +78,10 @@ export function useOpenSent(files: SentFileT[]) {
         )
         const t = setTimeout(() => end(false), fetchTimeoutFor(f.file.size))
         c.fetchMedia(f.file.media_id)
-      }),
+      }).finally(() => inflight.current.delete(f.file.media_id))
+      inflight.current.set(f.file.media_id, p)
+      return p
+    },
     [client],
   )
 

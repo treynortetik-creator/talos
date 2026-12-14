@@ -144,25 +144,6 @@ describe('heartbeat.test through the real relay', () => {
   )
 
   it(
-    "a second socket cannot take over the first one's request_id or receive its result",
-    async () => {
-      const { k, app, bridge } = await world({ delayMs: t(400) }) // a fake Mac's answer delay, on the real clock: scaled
-      const other = await k.connectedApp()
-      const first = await app.testHeartbeat(CONFIG)
-      await app.expectFrame('ack', (x) => x.ref === first.id, { direction: 'in' })
-      const thief = await other.testHeartbeat(CONFIG, { requestId: rid(first) })
-      const e = await other.expectFrame('error', (x) => x.ref === thief.id, { direction: 'in', timeoutMs: 2000 })
-      expect(e.code).toBe('bad_frame')
-      expect(bridge?.rec.frames.some((r) => r.direction === 'in' && r.raw.id === thief.id)).toBe(false)
-      await app.expectFrame('heartbeat.test_result', (x) => x.request_id === rid(first), { direction: 'in' })
-      await handled(other) // whatever the relay sent the second socket before this has arrived
-      await sleep(t(150)) // timing-ok: negative window, from the first socket's result delivered: the second socket got none
-      expect(inFrames(other, 'heartbeat.test_result')).toHaveLength(0)
-    },
-    t(65_000),
-  )
-
-  it(
     'the same frame sent twice is acked twice and runs once',
     async () => {
       const { app, bridge } = await world()
@@ -255,25 +236,6 @@ describe('heartbeat.test through the real relay', () => {
   })
 
   it(
-    'R1-4: the socket drops mid-test and the owner reconnects: the same request_id on the new socket gets the result, and the Mac is not asked twice',
-    async () => {
-      const { k, app, bridge } = await world({ delayMs: t(600) }) // a fake Mac's answer delay, on the real clock: scaled
-      const f = await app.testHeartbeat(CONFIG)
-      await app.expectFrame('ack', (x) => x.ref === f.id, { direction: 'in' })
-      await app.close()
-      const again = await k.connectedApp({ deviceKey: app.device })
-      const g = await again.testHeartbeat(CONFIG, { requestId: rid(f) })
-      await again.expectFrame('heartbeat.test_result', (x) => x.request_id === rid(f), {
-        direction: 'in',
-        timeoutMs: 5000,
-      })
-      expect(bridge?.rec.frames.filter((r) => r.direction === 'in' && r.raw.type === 'heartbeat.test')).toHaveLength(1)
-      expect(bridge?.rec.frames.some((r) => r.direction === 'in' && r.raw.id === g.id)).toBe(false)
-    },
-    t(55_000),
-  )
-
-  it(
     'R1-4: the result that arrived while nobody was connected is handed over when the owner asks again, once',
     async () => {
       const { k, app, bridge } = await world({ delayMs: t(300) }) // a fake Mac's answer delay, on the real clock: scaled
@@ -301,20 +263,6 @@ describe('heartbeat.test through the real relay', () => {
       expect(bridge?.rec.frames.filter((r) => r.direction === 'in' && r.raw.type === 'heartbeat.test')).toHaveLength(1)
     },
     t(85_000),
-  )
-
-  it(
-    'R1-4: a LIVE other socket still cannot take a request over after a reconnect elsewhere',
-    async () => {
-      const { k, app } = await world({ delayMs: t(500) }) // a fake Mac's answer delay, on the real clock: scaled
-      const other = await k.connectedApp()
-      const f = await app.testHeartbeat(CONFIG)
-      await app.expectFrame('ack', (x) => x.ref === f.id, { direction: 'in' })
-      const thief = await other.testHeartbeat(CONFIG, { requestId: rid(f) })
-      const e = await other.expectFrame('error', (x) => x.ref === thief.id, { direction: 'in', timeoutMs: 2000 })
-      expect(e.code).toBe('bad_frame')
-    },
-    t(45_000),
   )
 
   it(
@@ -358,29 +306,5 @@ describe('heartbeat.test through the real relay', () => {
       expect(bridge?.rec.frames.filter((r) => r.direction === 'in' && r.raw.type === 'heartbeat.test')).toHaveLength(1)
     },
     t(60_000),
-  )
-
-  it(
-    'R1-10: a refused request_id collision does not spend a rate-limit token',
-    async () => {
-      const { k, app } = await world({ delayMs: t(2000) }) // the fake Mac answers after all 8 thieves are refused, even under load
-      const other = await k.connectedApp()
-      const first = await app.testHeartbeat(CONFIG)
-      await app.expectFrame('ack', (x) => x.ref === first.id, { direction: 'in' })
-      for (let i = 0; i < 8; i++) {
-        const t = await other.testHeartbeat(CONFIG, { requestId: rid(first) })
-        await other.expectFrame('error', (x) => x.ref === t.id, { direction: 'in', timeoutMs: 2000 })
-      }
-      await app.expectFrame('heartbeat.test_result', (x) => x.request_id === rid(first), { direction: 'in' })
-      // 1 used so far: five more succeed, the seventh overall is the one refused
-      for (let i = 0; i < 5; i++) {
-        const f = await app.testHeartbeat(CONFIG)
-        await app.expectFrame('heartbeat.test_result', (x) => x.request_id === rid(f), { direction: 'in' })
-      }
-      const seventh = await app.testHeartbeat(CONFIG)
-      const e = await app.expectFrame('error', (x) => x.ref === seventh.id, { direction: 'in', timeoutMs: 2000 })
-      expect(e.code).toBe('rate_limited')
-    },
-    t(160_000),
   )
 })

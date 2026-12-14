@@ -3,6 +3,8 @@ import { lstatSync } from 'node:fs'
 import { join } from 'node:path'
 import type { SessionStateT } from '@talos-app/protocol'
 import { readJsonFile, removeFile, writeFileAtomic } from './fsutil.ts'
+import { windowFor } from './router/worker-context.ts'
+import type { SdkContextFile } from './sdk-thread/context-meter.ts'
 import { readSmallFile } from './small-file.ts'
 export const MAIN_POINTER = 'Talos: new message for the main session. Call read_inbound.'
 export const MAIN_WAKE_FILE = 'run/main-sdk-wake'
@@ -31,6 +33,8 @@ export function mainWake(home: string) {
  */
 export const MAIN_LIVE_FILE = 'run/main-sdk-live'
 export const MAIN_LIVE_REFRESH_MS = 30_000
+/** Beside it (ours too): what Main's own messages say of its context window (sdk-thread/context-meter.ts). */
+export const MAIN_CONTEXT_FILE = 'run/main-sdk-context.json'
 export const MAIN_APP_PANE_FILE = 'run/main-app-pane'
 /** Beside it, the app writes the epoch milliseconds of the hold's FIRST write (every refresh writes it again, unchanged). The cap below is
  * measured from it, not from the latest rewrite of the word. Absent, unreadable or left over: the file's own time, as before (#371 item 3). */
@@ -221,6 +225,7 @@ export function sdkMainState(home: string, now: number): { epoch?: string; state
   )
     return
   const epoch = typeof live.epoch === 'string' && live.epoch.length === 36 ? live.epoch : undefined
+  const context = mainContext(home, live.session, now)
   return {
     ...(epoch ? { epoch } : {}),
     state: {
@@ -232,9 +237,32 @@ export function sdkMainState(home: string, now: number): { epoch?: string; state
       ...(epoch && live.busy ? { turn_id: epoch } : {}),
       surfaces: [],
       rate_limits: [],
+      ...(context ? { context } : {}),
       at: new Date(live.at).toISOString(),
     },
   }
+}
+
+/**
+ * What Main's own messages say of its context (the SDK host writes MAIN_CONTEXT_FILE, sdk-thread/context-meter.ts), for the session the live file
+ * names; undefined for none, another session's, or a bad shape. Main on the SDK has no mod or statusline to say it. The window is the result's
+ * when it fits the reading, else 200k, or 1M for a reading above 200k (the guess a thread's meter makes without a model name).
+ */
+export function mainContext(home: string, session: string, now: number): SessionStateT['context'] {
+  const f = readJsonFile<Partial<SdkContextFile>>(join(home, MAIN_CONTEXT_FILE))
+  if (
+    f?.v !== 1 ||
+    f.session_id !== session ||
+    typeof f.tokens !== 'number' ||
+    !Number.isFinite(f.tokens) ||
+    f.tokens < 0 ||
+    typeof f.at !== 'number' ||
+    f.at - now > 60_000
+  )
+    return undefined
+  const window =
+    typeof f.window === 'number' && f.window >= f.tokens && f.window >= 1000 ? f.window : windowFor(undefined, f.tokens)
+  return { tokens: f.tokens, window, percent: Math.min(100, Math.round((f.tokens / window) * 1000) / 10) }
 }
 
 /** A live mod can still report context, inventory capabilities and model. Only the SDK host knows the interruptible turn. */

@@ -43,53 +43,15 @@ enum TalosAppCLI {
   }
 
   /// The owner-only commands (`devices`, `devices revoke`) refuse unless stdin and stdout are a terminal, so the child gets a
-  /// pty, the way Pairing.swift gives `enroll` one. Output comes back through the pty's master side (lines end in \r\n).
+  /// pty, the way Pairing.swift gives `enroll` one. Output comes back through the pty's master side (lines end in \r\n). nil when
+  /// nothing ran or the time limit ran out (`outcome` tells which).
   static func run(_ r: Resolved, _ args: [String], timeout: Double = 30) -> Output? {
-    var master: Int32 = -1
-    var slave: Int32 = -1
-    guard openpty(&master, &slave, nil, nil, nil) == 0 else { return nil }
-    let tty = FileHandle(fileDescriptor: slave, closeOnDealloc: false)
-    let p = Process()
-    p.executableURL = URL(fileURLWithPath: r.command[0])
-    p.arguments = Array(r.command.dropFirst()) + args
-    p.environment = r.env
-    p.standardInput = tty
-    p.standardOutput = tty
-    p.standardError = tty
-    do { try p.run() } catch {
-      close(slave)
-      close(master)
-      return nil
-    }
-    let fd = master  // a constant the reader closure can capture
-    close(slave)  // our copy; the child holds its own, so the master reads EOF (or EIO) when the child is gone
-    final class Box: @unchecked Sendable { var data = Data() }
-    let box = Box()
-    let reader = DispatchQueue(label: "talos.cli.read")
-    let done = DispatchSemaphore(value: 0)
-    // The reader owns the master fd and closes it when it stops. Closing it from this thread while the reader may still be
-    // inside read() would race (the number can be reused), so this thread never does.
-    reader.async {
-      var buf = [UInt8](repeating: 0, count: 4096)
-      while true {
-        let n = read(fd, &buf, buf.count)
-        if n < 0 && errno == EINTR { continue }  // a signal landed mid-read; not the end of the output
-        if n <= 0 { break }
-        box.data.append(contentsOf: buf[0..<n])
-      }
-      close(fd)
-      done.signal()
-    }
-    if done.wait(timeout: .now() + timeout) == .timedOut {
-      p.terminate()  // our own child, by its Process handle; its pty closing ends the reader
-      if done.wait(timeout: .now() + 2) == .timedOut {
-        kill(p.processIdentifier, SIGKILL)  // still holding the pty: our own child, by its pid
-        _ = done.wait(timeout: .now() + 2)
-      }
-      return nil
-    }
-    p.waitUntilExit()
-    let text = String(decoding: box.data, as: UTF8.self).replacingOccurrences(of: "\r\n", with: "\n")
-    return Output(status: p.terminationStatus, text: text)
+    if case .finished(let status, let text) = outcome(r, args, timeout: timeout) { return Output(status: status, text: text) }
+    return nil
+  }
+
+  /// `run` with its three endings kept apart. The child leads its own process group and the whole group ends at the time limit.
+  static func outcome(_ r: Resolved, _ args: [String], timeout: Double = 30) -> PtyRunner.Outcome {
+    PtyRunner.run(r.command + args, env: r.env, timeout: timeout)
   }
 }

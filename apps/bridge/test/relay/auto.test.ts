@@ -337,3 +337,19 @@ describe('turning auto-update off midway', () => {
     expect(w.railway.redeploys()).toHaveLength(1)
   })
 })
+
+describe('a clock that goes back during an update', () => {
+  test('a pending attempt times out after the clock is corrected', async () => {
+    const w = world()
+    await connectProject(w)
+    const t = setup(w)
+    await t.tick()
+    expect(w.railway.redeploys()).toHaveLength(1)
+    t.later(-48 * HOUR)
+    await t.tick()
+    t.later(11 * 60_000)
+    await t.tick()
+    const status = await cli(w, ['relay', 'status'])
+    expect(status.out).toContain("it didn't work")
+  })
+})

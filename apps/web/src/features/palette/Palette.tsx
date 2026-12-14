@@ -2,7 +2,7 @@
 // phone's full-screen sheet. It only ever OPENS things: a Needs-you card opens at /card/:id, and the answer is that card's own buttons.
 
 import { fixedBuiltinCommands } from '@talos-app/protocol'
-import { useEffect, useId, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useLocation, useMatch, useNavigate } from 'react-router'
 import { useStore } from 'zustand'
 import { useDeviceKeymap } from '../../lib/deviceKeymap.ts'
@@ -67,6 +67,8 @@ export function Palette({
   const [active, setActive] = useState(0)
   const [note, setNote] = useState('')
   const listId = useId()
+  // set by an arrow key only: a pointer hover moves the highlight without scrolling the list under the pointer
+  const reveal = useRef(false)
 
   // A new route ends it: an opened card or thread is on screen, the box is not.
   // biome-ignore lint/correctness/useExhaustiveDependencies: only a route change closes it
@@ -112,6 +114,14 @@ export function Palette({
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new query starts at the top
   useEffect(() => setActive(0), [query])
 
+  // keyboard highlight: bring it to the nearest visible edge (the slash picker's rule); focus stays in the input
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs on an arrow-key move only
+  useEffect(() => {
+    if (!reveal.current) return
+    reveal.current = false
+    document.getElementById(`${listId}-${Math.min(active, items.length - 1)}`)?.scrollIntoView?.({ block: 'nearest' })
+  }, [active])
+
   const run = (it: PaletteItem | undefined, viaKey = false) => {
     if (!it) return
     const r = it.run
@@ -156,6 +166,7 @@ export function Palette({
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
       if (items.length === 0) return
+      reveal.current = true
       setActive((a) => (a + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length)
     } else if (e.key === 'Enter') {
       e.preventDefault()

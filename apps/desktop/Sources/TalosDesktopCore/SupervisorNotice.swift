@@ -30,7 +30,10 @@ public enum SupervisorNotice {
   public static let autoRestoredCrashLoop = "Talos kept crashing, so it put back the last good setup"
   public static let autoRestoredBridgeDown = "Talos on your Mac stayed down, so Talos put back the last good setup"
   public static let restoreNothingToChange = "Tried restoring the last good setup: nothing to change"
-  public static let restoreFailed = "Talos couldn't put back the last good setup, so it stopped there and did not restart"
+  public static let restoreFailed = "Talos couldn't finish putting back the last good setup and did not restart your agent; some files may already have been put back"
+  /// The restore command was never run: Talos could not find its own `talos-app`. Says what was not done, not that anything stopped.
+  public static let restoreSkipped =
+    "Talos couldn't put back the last good setup because it couldn't find its own talos-app command; nothing was changed or restarted"
   public static let cleanExitLoop = "Talos stopped restarting: the agent keeps exiting cleanly"
   /// `desktop.json` is there and cannot be read. The line names what was not done and what to do; it starts with `couldNotStart`
   /// so it raises that banner and is told apart from every other notice by `isConfigUnreadable`.
@@ -40,6 +43,13 @@ public enum SupervisorNotice {
   public static let configUnreadableStatus = "Settings file can't be read: nothing started, nothing saved"
   public static let configUnreadableShort = "desktop.json can't be read, so nothing was started or saved"
   public static let sdkRestartNothing = "Your agent is not running, so there is nothing to restart."
+  public static let sdkStartNotSent = "Talos could not ask your agent's background helper to start. Try again in a minute, or restart your Mac."
+  /// The helper refuses a start from the app while the owner's own Stop stands (a start needs him on the phone, or his words in a thread).
+  public static let sdkStartOwnerStopped = "You stopped your agent. Start it from your phone, or send it a message in a thread."
+  /// The sentence for a start the helper did not take: `note` is what `talos-app supervise start` said, `marker` the stop marker's bytes.
+  public static func sdkStartFailure(note: String, marker: Data?) -> String {
+    SdkMainStop.ownerStopMarker(marker) && SuperviseAgent.hasLine(note, startingWith: SuperviseAgent.ownerStoppedRefusal) ? sdkStartOwnerStopped : sdkStartNotSent
+  }
   public static let sdkRestartNotBack = "Your agent did not come back after the restart. Wait a minute and check the Talos menu, or restart your Mac."
   public static let sdkRestartFailed = "Talos could not restart your agent's background helper. Restart your Mac, or try again in a minute."
   public static let ignoredOwnerStopped = "Ignored a restart request: you stopped the agent at the Mac."
@@ -112,6 +122,7 @@ public enum SupervisorNotice {
     switch o {
     case .restartedOnRequest: return restartedOnRequest
     case .restoreFailed: return restoreFailed
+    case .restoreSkipped: return restoreSkipped
     case .ignoredOwnerStopped: return ignoredOwnerStopped
     case .ignoredTooSoon: return ignoredTooSoon
     case .restored(let why, let result, let restarted):
@@ -133,7 +144,7 @@ public enum SupervisorNotice {
     case .restoreFailed: return recovery(o)
     case .restored(_, .nothingToChange, _): return nil
     case .restored: return recovery(o)
-    case .restartedOnRequest, .ignoredOwnerStopped, .ignoredTooSoon: return nil
+    case .restartedOnRequest, .ignoredOwnerStopped, .ignoredTooSoon, .restoreSkipped: return nil
     }
   }
 
@@ -147,7 +158,7 @@ public enum SupervisorNotice {
       (needsYou, .needsYou), (restarted, .restartedAfterCrash), (stoppedRestarting, .stoppedRestarting),
       (resumeFailed, .resumeFailed), (confirmFailed, .confirmFailed), (blocked, .blocked),
       (couldNotStart, .couldNotStart), (crashedNoRestart, .crashedNoRestart), (autoRestoredCrashLoop, .autoRestored),
-      (autoRestoredBridgeDown, .autoRestored), (restoreFailed, .restoreFailed), (cleanExitLoop, .stoppedRestarting),
+      (autoRestoredBridgeDown, .autoRestored), (restoreFailed, .restoreFailed), (restoreSkipped, .restoreSkipped), (cleanExitLoop, .stoppedRestarting),
     ]
     return table.first { text.hasPrefix($0.0) }?.1
   }

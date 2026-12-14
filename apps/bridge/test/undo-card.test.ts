@@ -4,7 +4,16 @@
 // thread's message restores nothing. A relay without undo/1 gets no card.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { bindingFrom, type CardT, editedHash, payloadHash, UNDO_FEATURE, UndoCardPayload } from '@talos-app/protocol'
@@ -733,6 +742,27 @@ describe('the undo card', () => {
     expect(card.fields.find((f) => f.key === 'delete')).toBeUndefined()
   })
 
+  test('describes what happens to ignored files in a copied folder', async () => {
+    const { hh, r, id } = await setup()
+    const folder = join(r, 'scratch')
+    writeFileSync(join(r, '.gitignore'), 'scratch/\n')
+    mkdirSync(folder)
+    writeFileSync(join(folder, '.env'), 'VERSION=before')
+    const snapshot = await snapshotFolder({ folder, thread: 'general', turn: id, undoDir: hh.bridge.ctx.paths.undo })
+    expect(snapshot).toMatchObject({ kind: 'copy', state: 'ready' })
+    new UndoPoints(hh.bridge.ctx.store.db).record(
+      { message_id: id, thread_id: 'general', turn: id, snapshot, at: 2 },
+      { replace: true },
+    )
+    writeFileSync(join(folder, '.env'), 'VERSION=after')
+    const card = await propose(hh, id)
+    expect(card.warning).not.toContain("ignored files (like .env) aren't restored")
+    expect(card.warning).toContain('includes ignored files')
+    await pushCardResolvePastRelay(hh, card, card.payload_hash, 'primary')
+    await waitFor(() => finished(hh, card.id) !== undefined, 6000, 'the undo decision')
+    expect(read(join(folder, '.env'))).toBe('VERSION=before')
+  })
+
   test('a relay without undo/1 gets no card', async () => {
     const { hh, id } = await setup({ features: ['schedules/1'] })
     const r = await hh.bridge.ctx.undoCards?.propose(id)
@@ -744,5 +774,24 @@ describe('the undo card', () => {
     const { hh } = await setup()
     const r = await hh.bridge.ctx.undoCards?.propose('m_01JBF3V7Q8K2M4N6P8R0S9T9T7')
     expect(r?.ok).toBe(false)
+  })
+  test('refuses an approved restore when SDK Main starts a turn', async () => {
+    const { MAIN_LIVE_FILE, sdkMainState } = await import('../src/main-wake.ts')
+    const { hh, r, id } = await setup({ mainIsRepo: true })
+    modIdle(hh)
+    const ctx = hh.bridge.ctx
+    ctx.env.mainSdk = true
+    const liveFile = join(hh.home, MAIN_LIVE_FILE)
+    writeFileSync(liveFile, JSON.stringify({ session: 's', at: ctx.clock.now(), busy: false }))
+    const card = await propose(hh, id)
+    const now = ctx.clock.now()
+    writeFileSync(liveFile, JSON.stringify({ session: 's', at: now, busy: true }))
+    expect(sdkMainState(hh.home, now)?.state.busy).toBe(true)
+    await pushCardResolvePastRelay(hh, card, card.payload_hash, 'primary')
+    await waitFor(() => finished(hh, card.id) !== undefined, 6000, 'the undo decision')
+    expect({ state: finished(hh, card.id)?.state, file: read(join(r, 'a.txt')) }).toEqual({
+      state: 'failed',
+      file: 'edited\n',
+    })
   })
 })

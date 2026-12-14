@@ -4,7 +4,8 @@
 import type { NormalizedEventT } from '@talos-app/protocol'
 import { isQuiet, newId, newUlid } from '@talos-app/protocol'
 import { openEvent, sealEvent } from './event-seal.ts'
-import type { HooksRuntime } from './types.ts'
+import { itemOf } from './inbox.ts'
+import type { EventRow, HooksRuntime } from './types.ts'
 import { DAY_MS, passthroughHoldMs } from './types.ts'
 
 /** Inbox "Priority" tab = high + normal (spec 7.3); those are the events that earn a push. */
@@ -97,7 +98,11 @@ type PendingRow = {
   event_json: string
   event_enc: Buffer | null
   thread: string
-  priority: string
+  priority: EventRow['priority']
+  state: EventRow['state']
+  snooze_until: string | null
+  agent_summary: string | null
+  card_id: string | null
   work: number
   passthrough: number
   collected: number
@@ -111,7 +116,7 @@ async function deliverPass(rt: HooksRuntime): Promise<{ pushThread: string | nul
   const { db, bus, env, log } = rt.services
   const rows = db
     .prepare(
-      `select event_id, event_json, event_enc, thread, priority, work, passthrough, collected, apps_sent_at, sent_at, delivered_at, bridge_frame_id
+      `select event_id, event_json, event_enc, thread, priority, state, snooze_until, agent_summary, card_id, work, passthrough, collected, apps_sent_at, sent_at, delivered_at, bridge_frame_id
        from hooks_events where apps_sent_at is null or (collected = 0 and sent_at is null) order by rowid limit 500`,
     )
     .all() as PendingRow[]
@@ -127,7 +132,7 @@ async function deliverPass(rt: HooksRuntime): Promise<{ pushThread: string | nul
     }
     try {
       if (r.apps_sent_at === null) {
-        await bus.toApps(frame(rt, 'inbox.item', { item: { ...stripInternal(e), state: 'new' } }), {
+        await bus.toApps(frame(rt, 'inbox.item', { item: itemOf(rt, r) }), {
           durable: true,
           once: `hi:${r.event_id}`,
         })

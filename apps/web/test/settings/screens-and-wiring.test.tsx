@@ -9,7 +9,7 @@ import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DropZone } from '../../src/features/composer/DropZone.tsx'
 import { tooBigNote } from '../../src/features/composer/uploadError.ts'
-import { HealthScreen } from '../../src/features/health/HealthScreen.tsx'
+import { HealthScreen, ToolApprovals } from '../../src/features/health/HealthScreen.tsx'
 import { limitsLine, noteLimits, resetLimits } from '../../src/features/health/limits.ts'
 import { bannerFor, macMessage } from '../../src/features/health/rows.ts'
 import { fetchStatus } from '../../src/features/health/useHealthStatus.ts'
@@ -44,14 +44,17 @@ describe('Health: Connection merged in, relay limits read-only, tool prompts swi
     client.store.setState((s) => (s.config ? { ...s, config: { ...s.config, permission_relay: true } } : s))
     renderWith(<HealthScreen />, client, '/settings/health')
     const ro = screen.getByTestId('health-readonly')
-    expect(within(ro).getByTestId('permission-relay-state').textContent).toMatch(/approval cards: On/)
-    expect(within(ro).getByTestId('permission-relay-state').textContent).toMatch(/takes effect when the agent restarts/)
-    expect(within(ro).getByRole('switch').getAttribute('aria-checked')).toBe('true')
     await waitFor(() => expect(within(ro).getByTestId('relay-limits')).toBeTruthy())
     expect(within(ro).getByTestId('relay-limits').textContent).toMatch(/messages kept 3 days/)
     expect(within(ro).getByTestId('relay-limits').textContent).toMatch(/uploads up to 20 MB/)
-    expect(ro.querySelectorAll('input, select, button:not([role="switch"])').length).toBe(0) // the limits line has nothing to press; the switch is the only control
-    expect(ro.querySelectorAll('[role="switch"]').length).toBe(1)
+    expect(ro.querySelectorAll('input, select, button, [role="switch"]').length).toBe(0) // the limits line has nothing to press
+    cleanup()
+    // the tool-prompts switch is on the Approvals panel now, with its restart wording
+    renderWith(<ToolApprovals />, client, '/settings/privacy-sharing')
+    const state = screen.getByTestId('permission-relay-state')
+    expect(state.textContent).toMatch(/approval cards: On/)
+    expect(state.textContent).toMatch(/takes effect when the agent restarts/)
+    expect(within(state).getByRole('switch').getAttribute('aria-checked')).toBe('true')
   })
 
   it('an older relay that sends no limits shows no limits line, and the page still loads', async () => {

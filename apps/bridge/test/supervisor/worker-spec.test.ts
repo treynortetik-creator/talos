@@ -1123,13 +1123,15 @@ describe('the worker pane approves the project MCP server talos-app and no other
   onCaseExactTmp(
     'the agent folder written as a link to it or with a trailing slash is still the agent folder; a subfolder of it is not',
     () => {
-      const real = realpathSync(inputs().agentDir)
+      // one set of inputs throughout: each inputs() call makes a new agent folder, so a link to another call's folder is not this one's
+      const base = inputs()
+      const real = realpathSync(base.agentDir)
       const link = join(tmp(), 'agent-link')
       symlinkSync(real, link)
-      expect(approved(inputs({ cwd: link }))).toEqual(['talos-app'])
-      expect(approved(inputs({ cwd: `${real}/` }))).toEqual(['talos-app'])
+      expect(approved({ ...base, cwd: link })).toEqual(['talos-app'])
+      expect(approved({ ...base, cwd: `${real}/` })).toEqual(['talos-app'])
       mkdirSync(join(real, 'sub'), { recursive: true })
-      expect(approved(inputs({ cwd: join(real, 'sub') }))).toBeUndefined()
+      expect(approved({ ...base, cwd: join(real, 'sub') })).toBeUndefined()
     },
   )
   onCaseExactTmp('a Talos distro’s settings only narrow: none there', () => {

@@ -10,6 +10,14 @@ export const INVITE_NOT_AN_INVITE = "That doesn't look like a Talos invite link.
 export const JOIN_SIG_DOMAIN = 'talos-join/1'
 export const joinSigString = (relayHost: string, code: string): string => `${JOIN_SIG_DOMAIN}|${relayHost}|${code}`
 
+/**
+ * What a Mac signs with the key a relay trusts NOW, to be let replace that key by an invite: `talos-join-replace/1|<relay host>|<code>|<new
+ * public key>`. It names the host, the one-time code and the new key, so it cannot be moved to another relay, another invite or another key.
+ */
+export const JOIN_REPLACE_SIG_DOMAIN = 'talos-join-replace/1'
+export const joinReplaceSigString = (relayHost: string, code: string, newPubkeyB64: string): string =>
+  `${JOIN_REPLACE_SIG_DOMAIN}|${relayHost}|${code}|${newPubkeyB64}`
+
 /** A join code is what `relay invite` mints: 128 random bits, base64url (22 characters). Longer codes are tolerated up to 128. */
 export const JOIN_CODE_RE = /^[A-Za-z0-9_-]{16,128}$/
 

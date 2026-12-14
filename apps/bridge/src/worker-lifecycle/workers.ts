@@ -887,10 +887,15 @@ export class WorkerManager {
     if (rows === null) return null
     this.cuts.rowsSeen(w, rows) // the permission mode, a fresh spinner, one more Esc line
     const still = this.notices.still(w.notes, rows)
-    const seen: Screen = still ? liveScreen(rows) : { kind: 'none' }
+    let seen: Screen = still ? liveScreen(rows) : { kind: 'none' }
     const target = this.offerTarget(w)
-    await this.dialogs.sync(target, host, rows, seen, still)
-    await this.notices.look(w.id, w.notes, rows, seen, still, () => this.ownerTyping(host))
+    const auto = await this.dialogs.sync(target, host, rows, seen, still)
+    // the account question Talos answered itself (dialog-reader.ts): the screen read before the answer is not the screen now
+    if (auto !== null) {
+      this.notices.accountAnswered(w.id, w.notes, auto)
+      seen = { kind: 'none' }
+    }
+    await this.notices.look(w.id, w.notes, rows, seen, auto === null ? still : false, () => this.ownerTyping(host))
     await this.dialogs.answer(target, host) // a tap's answer for the dialog just noted
     return seen
   }

@@ -60,6 +60,9 @@ One `claude -p` session, no sub-agents (a restricted job cannot start any), smal
    missing-link candidates (Adamic-Adar over the link graph), `wiki-lint.py` hits for those notes, and neighbour
    excerpts from one `recall.py --batch` call. Lexical-only neighbours are fine; if semantic search is off the degradation is
    recorded in `collect.json` under `errors`.
+   It also hands the run the **gap-log leads** of the last 14 days (weak searches and notes an agent flagged, see
+   `setup/memory-search.md`) in shard 01, records their ids in `gaps.json` so the next night skips them, and counts them in
+   `collect.json`. A lead is never evidence: it only says where to look. The job's own `recall.py` call runs with `TALOS_NO_GAPLOG=1`.
 2. `budget.py` (no model): how many shards the session may read (at most 4, 300k estimated tokens a night).
 3. Pass 1, extract: the session reads each shard and writes `proposals/shard-NN.json`, every proposal with verbatim quotes.
 4. `verify_quotes.py` (no model): drops every proposal whose quote is not found verbatim in the cited file.

@@ -5,6 +5,7 @@
 //   regates  how many times the gate ran again because main moved during it (gate-push's "requeue")
 //   node scripts/push-latency.ts                  the last 5 pushes that have data
 //   node scripts/push-latency.ts --last 12 --logs <dir> --repo <dir> --ref origin/main
+//   node scripts/push-latency.ts --review [--last N]   calls gh for PRs landed on origin/burn
 // Where the data comes from:
 //   recorded  a row gate-push.sh writes to lock-waits.tsv when it pushes (lock push, kind pushed): "pushed <sha> requeues=N races=M
 //             gate=<folder> bases=<sha>,<sha>", with the seconds of all its full gates in the seconds column. All three numbers are exact.
@@ -158,6 +159,10 @@ export function table(ls: Latency[]): string {
     l.regates === null ? 'n/r' : String(l.regates),
     l.source,
   ])
+  return formatTable(head, rows)
+}
+
+function formatTable(head: string[], rows: string[][]): string {
   const w = head.map((h, i) => Math.max(h.length, ...rows.map((r) => (r[i] as string).length)))
   const fmt = (r: string[]) =>
     r
@@ -193,14 +198,98 @@ export function readPushes(repo: string, ref: string, ancestors = 6): Push[] {
   return out
 }
 
+// A burn cherry-pick or squash names the landed PR and may include the reviewed revision.
+export function reviewLandings(log: string, last: number) {
+  const found = new Map<string, { number: string; revision: string | undefined; at: number }>()
+  for (const line of log.trimEnd().split('\n')) {
+    const [time, subject] = line.split('\t')
+    const match = subject?.match(/\(#(\d+), (?:(?:cherry-pick|squash) of ([0-9a-f]+)|squash) into burn\)$/)
+    if (!match) continue
+    const number = match[1] as string
+    if (!found.has(number)) found.set(number, { number, revision: match[2], at: Number(time) })
+    if (found.size === last) break
+  }
+  return [...found.values()]
+}
+
+interface ReviewData {
+  createdAt: string
+  headRefOid: string
+  statusCheckRollup: { __typename: string; startedAt?: string; completedAt?: string; conclusion?: string }[]
+  comments: { createdAt: string; body: string }[]
+}
+
+/**
+ * True when a review comment's first line is a LAND verdict: the word LAND is there, nothing says it is held back
+ * ("FIX ... do not land", "never land", "can't land"), and the line does not open with a verdict that is not LAND.
+ */
+export function isLandVerdict(line: string): boolean {
+  if (/^\W*(FIX|BLOCK|BLOCKED|HOLD|REJECT)\b/i.test(line)) return false
+  for (const match of line.matchAll(/\bLAND\b/gi)) {
+    const before = line.slice(0, match.index)
+    if (!/(\bnot|n't|\bnever|\bno)\s+$/i.test(before)) return true
+  }
+  return false
+}
+
+export function reviewTimes(pr: ReviewData, revision: string | undefined, landed: number): string[] {
+  const reviewed = revision ?? pr.headRefOid
+  const opened = Date.parse(pr.createdAt) / 1000
+  const within = (time: number) => time >= opened && time <= landed
+  const starts: number[] = []
+  const ends: number[] = []
+  if (pr.headRefOid.startsWith(reviewed)) {
+    for (const check of pr.statusCheckRollup) {
+      if (check.__typename !== 'CheckRun' || check.conclusion === 'SKIPPED') continue
+      const start = Date.parse(check.startedAt ?? '') / 1000
+      const end = Date.parse(check.completedAt ?? '') / 1000
+      if (within(start)) starts.push(start)
+      if (within(end) && end >= start) ends.push(end)
+    }
+  }
+  for (const comment of pr.comments) {
+    const at = Date.parse(comment.createdAt) / 1000
+    if (!(at >= opened)) continue
+    const firstLine = comment.body.split('\n', 1)[0] ?? ''
+    if (!isLandVerdict(firstLine)) continue
+    const shas = firstLine.match(/\b[0-9a-f]{7,40}\b/gi) ?? []
+    if (shas.some((sha) => reviewed.startsWith(sha.toLowerCase()) || sha.toLowerCase().startsWith(reviewed)))
+      ends.push(at)
+  }
+  const start = Math.min(...starts)
+  const end = Math.max(...ends)
+  const elapsed = (s: number) => (Number.isFinite(s) && s >= 0 ? dur(s) : '-')
+  return [
+    elapsed((starts.length ? start : end) - opened),
+    elapsed(end - start),
+    end > landed ? `-${dur(end - landed)}` : elapsed(landed - end),
+    elapsed(landed - opened),
+  ]
+}
+
+function reportReview(repo: string, ref: string, last: number): void {
+  const log = git(repo, ['log', '--first-parent', '--format=%ct%x09%s', ref])
+  const rows = reviewLandings(log, last).map(({ number, revision, at }) => {
+    const fields = 'createdAt,headRefOid,statusCheckRollup,comments'
+    const data = execFileSync('gh', ['pr', 'view', number, '--json', fields], { cwd: repo, encoding: 'utf8' })
+    return [`#${number}`, ...reviewTimes(JSON.parse(data), revision, at)]
+  })
+  console.log(formatTable(['PR', 'queue', 'checks', 'land', 'total'], rows))
+  console.log(
+    'Queue ends at the first check start, or at LAND when no check ran. Land runs from the last check or LAND to the burn commit.',
+  )
+}
+
 export function main(argv: string[]): number {
+  let review = false
   let last = 5
   let logs = join(process.env.TALOS_CI_CACHE ?? join(homedir(), '.cache/talos-ci'), 'logs')
   let repo = process.cwd()
-  let ref = 'origin/main'
+  let ref: string | undefined
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
-    if (a === '--last') last = Number(argv[++i])
+    if (a === '--review') review = true
+    else if (a === '--last') last = Number(argv[++i])
     else if (a === '--logs') logs = argv[++i] ?? logs
     else if (a === '--repo') repo = argv[++i] ?? repo
     else if (a === '--ref') ref = argv[++i] ?? ref
@@ -213,12 +302,16 @@ export function main(argv: string[]): number {
     console.error('push-latency: --last needs a whole number of 1 or more')
     return 2
   }
+  if (review) {
+    reportReview(repo, ref ?? 'origin/burn', last)
+    return 0
+  }
   const file = join(logs, 'lock-waits.tsv')
   if (!existsSync(file)) {
     console.error(`push-latency: no ${file}`)
     return 1
   }
-  const ls = latencies(readPushes(repo, ref), parseWaits(readFileSync(file, 'utf8')), last)
+  const ls = latencies(readPushes(repo, ref ?? 'origin/main'), parseWaits(readFileSync(file, 'utf8')), last)
   if (ls.length === 0) {
     console.log('push-latency: no push of this machine has data in lock-waits.tsv')
     return 0

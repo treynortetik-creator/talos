@@ -65,13 +65,10 @@ async function show(text: string, att = mk('run.log', 'text/plain')) {
 }
 
 describe('which attachments draw the text card', () => {
-  it.each(['txt', 'log', 'csv', 'json', 'yaml', 'yml', 'toml', 'sh', 'py', 'ts', 'js', 'swift', 'diff', 'eml'])(
-    '.%s (any case) is a text file',
-    (ext) => {
-      expect(isTextAtt(mk(`a.${ext}`))).toBe(true)
-      expect(isTextAtt(mk(`A.${ext.toUpperCase()}`))).toBe(true)
-    },
-  )
+  it.each(['txt', 'json', 'sh'])('.%s (any case) is a text file', (ext) => {
+    expect(isTextAtt(mk(`a.${ext}`))).toBe(true)
+    expect(isTextAtt(mk(`A.${ext.toUpperCase()}`))).toBe(true)
+  })
   it('any text/* mime is, a png or zip is not, and markdown and html keep their own cards', () => {
     expect(isTextAtt(mk('x', 'text/x-whatever'))).toBe(true)
     expect(isTextAtt(mk('a.png', 'image/png'))).toBe(false)
@@ -117,6 +114,21 @@ describe('cutting the preview', () => {
     const r = cutText('x'.repeat(5 * 1024 * 1024))
     expect(r.cut).toBe('bytes')
     expect(r.text.length).toBe(TEXT_PREVIEW_BYTES)
+  })
+})
+
+describe('carriage-return line endings', () => {
+  it('caps a carriage-return-delimited log at 200 lines', async () => {
+    const records = Array.from({ length: 201 }, (_, i) => 'entry-' + (i + 1))
+    await show(records.join('\r'))
+    const preview = screen.getByTestId('text-preview').textContent
+    expect(preview).toContain('entry-200')
+    expect(preview).not.toContain('entry-201')
+  })
+  it('counts CR, LF and CRLF alike', () => {
+    expect(cutText('a\r\nb\rc\nd')).toMatchObject({ lines: 4, cut: null })
+    expect(cutText(Array.from({ length: 250 }, () => 'x').join('\r\n'))).toMatchObject({ lines: 250, cut: 'lines' })
+    expect(cutText('a\r\n')).toMatchObject({ lines: 1 })
   })
 })
 

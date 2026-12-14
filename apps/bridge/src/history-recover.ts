@@ -260,10 +260,10 @@ const FTS_CHECK_MAX_INDEX_BYTES = 48 * 1024 * 1024
 /** How long the check waits for a write another process holds before it counts as busy (a passing error: retried, then refused). */
 const FTS_CHECK_BUSY_MS = 2000
 /** The statement that runs FTS5's own check. It writes nothing, but SQLite runs it as an INSERT, so it takes the write lock. */
-const runFtsIntegrityCheck = (db: Database) => db.run("INSERT INTO msg_fts(msg_fts) VALUES('integrity-check')")
+const runFtsIntegrityCheck = (db: Database) => db.run("INSERT INTO msg_fts_v2(msg_fts_v2) VALUES('integrity-check')")
 
 /** The search tables (step 3 drops them): the FTS5 index and its shadow tables, and the list of indexed files. */
-const SEARCH_TABLE = /^(msg_fts(_\w+)?|fts_files)$/
+const SEARCH_TABLE = /^(msg_fts(_v2)?(_\w+)?|fts_files(_v2)?)$/
 
 /**
  * quick_check of each table outside search, one at a time: true when all are ok, false when one is not. Throws what SQLite
@@ -286,15 +286,16 @@ function outsideSearchSound(db: Database, hooks: RecoverHooks): boolean {
  * FTS5's own check of the search index, where quick_check did not already run it: false (the search drop decides) when SQLite
  * answers that the index is damaged (SQLITE_CORRUPT, which a damaged FTS5 index gives as SQLITE_CORRUPT_VTAB) or runs out of
  * memory reading it. It reads only the index's own shadow tables
- * (msg_fts is not an external-content table), never `messages`, and runs in a transaction that is always rolled back. A passing
+ * (msg_fts_v2 is not an external-content table), never `messages`, and runs in a transaction that is always rolled back. A passing
  * error, or one that is not about the file, is thrown as from quick_check. Any other error (this SQLite has no FTS5, say) says
  * nothing about the file: the step is skipped and the file is judged by quick_check alone, as before this check existed.
  */
 function searchIndexSound(db: Database, log: Logger, run: (db: Database) => void = runFtsIntegrityCheck): boolean {
   if (quickCheckCoversFts5(db)) return true // the same check already ran inside quick_check: do not pay for it twice
   try {
-    if (!db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'msg_fts'").get()) return true
-    const bytes = (db.query('SELECT COALESCE(SUM(length(block)), 0) AS b FROM msg_fts_data').get() as { b: number }).b
+    if (!db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'msg_fts_v2'").get()) return true
+    const bytes = (db.query('SELECT COALESCE(SUM(length(block)), 0) AS b FROM msg_fts_v2_data').get() as { b: number })
+      .b
     if (bytes > FTS_CHECK_MAX_INDEX_BYTES) {
       log.info('search index too large to check at start; the weekly rebuild remakes it', {
         mb: Math.round(bytes / 1e6),
@@ -367,8 +368,10 @@ export function dropSearchTables(path: string): boolean {
   try {
     applyDurableSync(db) // the drop and the rebuild mark are a write like any other (sqlite-sync.ts)
     db.exec('BEGIN')
-    db.exec('DROP TABLE IF EXISTS msg_fts')
-    db.exec('DROP TABLE IF EXISTS fts_files')
+    db.exec('DROP TABLE IF EXISTS msg_fts_v2')
+    db.exec('DROP TABLE IF EXISTS msg_fts') // the pre-#1528 layout's name
+    db.exec('DROP TABLE IF EXISTS fts_files_v2')
+    db.exec('DROP TABLE IF EXISTS fts_files') // the pre-#1528 file list
     db.query('INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(
       KV_DIRTY,
       '1',

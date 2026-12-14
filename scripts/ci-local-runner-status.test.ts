@@ -1,7 +1,7 @@
 // The runner, part 3: report-ci/fast and a cancelled run (split from ci-local-runner.test.ts so the parts run side by side; the setup below is the same).
 // scripts/ci-local.sh as the self-hosted runner uses it (docs/CI-LOCAL.md, "On the self-hosted runner"): what a cancelled run leaves behind
 // (nothing: no held lock, no stale container, no half-started colima, no status stuck pending), what a status says and links to,
-// where the scratch goes, and a Mac that slept warning by default. The same harness as ci-local-jobs.test.ts: a local
+// where the scratch goes, and a Mac that slept warning by default. The same harness as ci-local-jobs.*.test.ts: a local
 // "origin", a fake `gh` that records the statuses it is asked to post, fake `pnpm`/`docker`/`colima`/`sysctl`.
 import { type ChildProcess, execFileSync, spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -506,26 +506,33 @@ job_mx() { ci_mutex "$LOCKS" docker sleep 120; }`
   // The nightly (CI_NIGHTLY=1, from ci-runner.sh on a schedule run) posts under nightly-ci/ only: a push run's local-ci/* verdict
   // on the same commit is never set back to pending or overwritten (87169cd9, 2026-11-14: main read as untested for two hours).
   it('the nightly posts nightly-ci/<job>, nightly-ci/part-<part> and nightly-ci/report-<job>, never local-ci/* or report-ci/*', async () => {
-    for (const [prefix, want] of [
+    const cases = [
       ['local-ci', 'nightly-ci/long'],
       ['ci-part', 'nightly-ci/part-long'],
       ['report-ci', 'nightly-ci/report-long'],
-    ] as const) {
-      const r = repo('job_long() { sleep 120 & echo "$!" > "$HOME/child"; wait; }\njob_check() { :; }')
-      const run = r.start([...withStatus, '--jobs', 'long'], { ...repoArgs, CI_STATUS_PREFIX: prefix, CI_NIGHTLY: '1' })
-      await started(join(r.home, 'child'))
-      const rec = join(r.cache, 'runs', r.runs()[0] as string)
-      // its contexts are in posted-contexts, never bare rows an older (or a push run's) reaper would close under local-ci/
-      const posted = existsSync(join(rec, 'posted')) ? readFileSync(join(rec, 'posted'), 'utf8') : ''
-      expect(olderReaperContexts(posted), prefix).toEqual([])
-      expect(readFileSync(join(rec, 'posted-contexts'), 'utf8'), prefix).toContain(`\t${want}\n`)
-      run.child.kill('SIGTERM')
-      await run.done
-      const p = r.posted()
-      expect(p, prefix).toMatch(new RegExp(`state=pending .*context=${want} `))
-      expect(p, prefix).toMatch(new RegExp(`state=error .*context=${want} .*not tested:`))
-      expect(p, prefix).not.toMatch(/context=(local-ci|report-ci|ci-part)\//)
-    }
+    ] as const
+    await Promise.all(
+      cases.map(async ([prefix, want]) => {
+        const r = repo('job_long() { sleep 120 & echo "$!" > "$HOME/child"; wait; }\njob_check() { :; }')
+        const run = r.start([...withStatus, '--jobs', 'long'], {
+          ...repoArgs,
+          CI_STATUS_PREFIX: prefix,
+          CI_NIGHTLY: '1',
+        })
+        await started(join(r.home, 'child'))
+        const rec = join(r.cache, 'runs', r.runs()[0] as string)
+        // its contexts are in posted-contexts, never bare rows an older (or a push run's) reaper would close under local-ci/
+        const posted = existsSync(join(rec, 'posted')) ? readFileSync(join(rec, 'posted'), 'utf8') : ''
+        expect(olderReaperContexts(posted), prefix).toEqual([])
+        expect(readFileSync(join(rec, 'posted-contexts'), 'utf8'), prefix).toContain(`\t${want}\n`)
+        run.child.kill('SIGTERM')
+        await run.done
+        const p = r.posted()
+        expect(p, prefix).toMatch(new RegExp(`state=pending .*context=${want} `))
+        expect(p, prefix).toMatch(new RegExp(`state=error .*context=${want} .*not tested:`))
+        expect(p, prefix).not.toMatch(/context=(local-ci|report-ci|ci-part)\//)
+      }),
+    )
   })
 
   it("a nightly's reaper closes an older run's bare rows under local-ci/, the context they always meant", async () => {

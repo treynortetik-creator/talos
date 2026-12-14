@@ -1,6 +1,7 @@
 // `set_status`, `inbox_triage`, `inbox_raw` (spec 4.4).
 import { EventId, wrapExternal } from '@talos-app/protocol'
 import { inboxUpdateFrame, statusFrame } from '../frames-out.ts'
+import { sessionSpoke } from '../worker/busy-line.ts'
 import { forgetWorking } from '../worker/working-row.ts'
 import { fail, needStr, ok, str, ToolError, threadArg, threadProps } from './common.ts'
 import { NOT_FOR_WORKERS, OWN_THREAD, type ToolRecord } from './define.ts'
@@ -39,7 +40,10 @@ export const setStatus: ToolRecord = {
         : ctx.transport.sendEphemeral(frame)
       if (!sent) return ok(`status ${state} not sent: the app connection is down. Set it again once it is back.`)
       // Main's own word replaces ours: the idle sweep (working-row.ts) must not wipe what Main just said
-      if (!ctx.worker) forgetWorking(ctx, id)
+      if (!ctx.worker) {
+        forgetWorking(ctx, id)
+        sessionSpoke(ctx, id) // and the remembered busy line must not be taken down with an idle later
+      }
       return ok(`status ${state}`)
     } catch (e) {
       return fail((e as Error).message)
@@ -75,14 +79,15 @@ export const inboxTriage: ToolRecord = {
       const p = args.priority
       if (p !== undefined && p !== 'high' && p !== 'normal' && p !== 'low')
         throw new ToolError('priority must be high, normal or low')
-      if (p === undefined && !summary && args.done !== true)
+      if (p === undefined && !summary && typeof args.done !== 'boolean')
         throw new ToolError('nothing to set: pass priority, summary or done')
       await ctx.transport.sendDurable(
         inboxUpdateFrame(ctx.clock.now(), {
           event_id: eventId,
           ...(p ? { priority: p } : {}),
           ...(summary ? { agent_summary: summary } : {}),
-          ...(args.done === true ? { state: 'done' as const } : {}),
+          // an explicit false reopens the event; an omitted done leaves its state alone
+          ...(args.done === true ? { state: 'done' as const } : args.done === false ? { state: 'new' as const } : {}),
         }),
       )
       return ok('updated')

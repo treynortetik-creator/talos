@@ -102,4 +102,64 @@ describe('the Files browser belongs to one thread', () => {
     await waitFor(() => expect(seen.b?.filter).toBe(''))
     expect(seen.b?.open.size).toBe(0)
   })
+
+  it('keeps the readable prefix when loading the next chunk fails', async () => {
+    const files = fakeFiles()
+    const original = files.read
+    files.read = async (...args) => {
+      if (args[2] > 0) throw new Error('The Mac disconnected.')
+      return original(...args)
+    }
+    const { seen } = mount(files, 'general')
+    await act(() => seen.b?.view('README.md'))
+    expect(text(seen.b)).toBe('[general@0]')
+    await act(() => seen.b?.more())
+    expect(text(seen.b)).toBe('[general@0]')
+  })
+
+  it('keeps the refreshed folder when the initial listing finishes last', async () => {
+    const files = fakeFiles()
+    const initial = Promise.withResolvers<FilesListing>()
+    const listing = (names: string[]): FilesListing => ({
+      threadId: 'general',
+      path: '',
+      root: '/project',
+      more: 0,
+      entries: names.map((name) => ({ kind: 'file', name, size: 3 })),
+    })
+    let requests = 0
+    files.list = async () => (++requests === 1 ? initial.promise : listing(['notes.txt']))
+    const { seen } = mount(files, 'general')
+    expect(requests).toBe(1)
+    await act(async () => seen.b?.reload(''))
+    expect(seen.b?.rows.map((row) => row.name)).toEqual(['notes.txt'])
+    await act(async () => initial.resolve(listing([])))
+    expect(seen.b?.rows.map((row) => row.name)).toEqual(['notes.txt'])
+  })
+
+  it('keeps the most recent preview when the same file is reopened', async () => {
+    const files = fakeFiles()
+    const original = files.read
+    const held = Promise.withResolvers<void>()
+    let reads = 0
+    files.read = async (...args) => {
+      const first = ++reads === 1
+      const result = await original(...args)
+      if (first) await held.promise
+      return { ...result, text: first ? 'first version' : 'revised version' }
+    }
+    const { seen } = mount(files, 'general')
+    let pending: Promise<void> | undefined
+    act(() => {
+      pending = seen.b?.view('README.md')
+    })
+    act(() => seen.b?.clearView())
+    await act(() => seen.b?.view('README.md'))
+    expect(text(seen.b)).toBe('revised version')
+    await act(async () => {
+      held.resolve()
+      await pending
+    })
+    expect(text(seen.b)).toBe('revised version')
+  })
 })

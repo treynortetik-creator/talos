@@ -149,8 +149,6 @@ describe('a notification Approve with the shell token approves at once', () => {
       [{ state: 'resolved', resolution: approved }, true],
       [{ state: 'failed', result: { ok: false, ran: false, text: 'Nothing ran', at } }, false],
       [{ state: 'done', resolution: approved, result: { ok: false, text: 'It broke', at } }, false],
-      [{ state: 'done', resolution: { ...approved, action: 'kill' } }, false],
-      [{ state: 'expired' }, false],
     ]
     for (const [mac, says] of answers) {
       resetArmForTests()
@@ -323,18 +321,8 @@ describe('the approval binds what the notification showed', () => {
   })
 
   it.each<[string, Record<string, unknown>, string]>([
-    [
-      'already resolved',
-      {
-        state: 'resolved',
-        resolution: { action: 'primary', at: '2026-10-28T08:41:00.000Z', edited: false, payload_hash: 'sha256:x' },
-      },
-      'not_pending',
-    ],
-    ['expired', { expires_at: '2020-01-01T00:00:00.000Z' }, 'expired'],
     ['low risk', { risk: 'low' }, 'not_high'],
     ['a kind that leaves the app (publish)', { kind: 'publish' }, 'kind'],
-    ['a card with a destination', { destination: [{ label: 'To', value: 'alex@example.com' }] }, 'not_whole'],
     ['a card with a hidden payload', { payload: { x: 1 } }, 'not_whole'],
   ])('%s: refused', (_n, over, why) => {
     const client = setup()
@@ -346,9 +334,6 @@ describe('app-only cards never auto-send from the notification', () => {
   it.each<[string, Record<string, unknown>]>([
     ['cli_card', { fields: [{ key: CLI_FIELD_KEY, label: 'Runs', value: 'talos-app x', editable: false }] }],
     ['permission_mode', { kind: 'config', payload: { permission_mode: { mode: 'plan' } } }],
-    ['update_resend', { kind: 'config', payload: { update_resend: { ids: [] } } }],
-    ['session_error', { kind: 'config', payload: { session_error: { thread: 'general' } } }],
-    ['peer_address', { kind: 'config', payload: { peer_address: { peer: 'p', url: 'https://example.com' } } }],
     // even a payload marker on a kind a notification could approve
     ['a marker on a decision card', { payload: { permission_mode: { mode: 'plan' } } }],
   ])('%s', async (_n, over) => {

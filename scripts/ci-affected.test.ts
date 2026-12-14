@@ -1665,7 +1665,7 @@ describe('ci-local.sh: it runs the jobs the change can affect and answers honest
       const log = join(r.T, 'pnpm.args')
       writeFileSync(
         join(r.T, 'bin/pnpm'),
-        `#!/bin/bash\necho "$* full-self-test=\${TALOS_KIT_FULL_SELF_TEST:-}" >> "${log}"\nexit 0\n`,
+        `#!/bin/bash\necho "$* skip=\${TALOS_VITEST_SKIP:-} full-self-test=\${TALOS_KIT_FULL_SELF_TEST:-}" >> "${log}"\nexit 0\n`,
       )
       const out = r.start(args)
       expect(out.status, out.stdout + out.stderr).toBe(0)
@@ -1676,7 +1676,9 @@ describe('ci-local.sh: it runs the jobs the change can affect and answers honest
         out: out.stdout,
       }
     }
-    const EXCLUDE = '--exclude **/root-install*.test.ts --exclude **/kit-tests.test.ts'
+    // Vitest ignores a command-line --exclude under projects: the skips go in TALOS_VITEST_SKIP (vitest.config.ts reads it)
+    const EXCLUDE = 'skip=**/root-install*.test.ts,**/kit-tests.test.ts'
+    const KIT = '**/root-install*.test.ts'
     const skipped = vitestArgs(web())
     expect(skipped.args).toEqual([expect.stringContaining(EXCLUDE)])
     // no retry, and the reporter that would log a test that passed only on one
@@ -1684,9 +1686,9 @@ describe('ci-local.sh: it runs the jobs the change can affect and answers honest
       expect.stringMatching(/ --retry=0 --reporter=default --reporter=\S+\/scripts\/ci-flake-vitest\.ts( |$)/),
     ])
     expect(skipped.out).toContain('install and kit tests skipped')
-    expect(vitestArgs({ 'kit/install.sh': 'changed' }).args).toEqual([expect.not.stringContaining('--exclude')])
+    expect(vitestArgs({ 'kit/install.sh': 'changed' }).args).toEqual([expect.not.stringContaining(KIT)])
     const full = vitestArgs(web(), ['--ref', 'HEAD', '--full']).args
-    expect(full).toEqual([expect.not.stringContaining('--exclude')])
+    expect(full).toEqual([expect.not.stringContaining(KIT)])
     // the full run is also the one that runs self-test.sh's suites inside test-default-agent.sh
     expect(full).toEqual([expect.stringMatching(/full-self-test=1$/)])
     expect(skipped.args).toEqual([expect.stringMatching(/full-self-test=0$/)])

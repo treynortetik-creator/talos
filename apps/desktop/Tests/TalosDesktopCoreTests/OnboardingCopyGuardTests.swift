@@ -36,6 +36,11 @@ struct OnboardingCopyGuardTests {
     #expect(OnboardingCopy.appleWindowButtons == ["Cancel", "Install"])
   }
 
+  @Test func theBehindLineIsOneSentenceThatNamesTheDockIcon() {
+    #expect(OnboardingCopy.appleBehind == "Apple's window is behind this one: click Install Command Line Developer Tools in the Dock.")
+    #expect(OnboardingCopy.all.contains(OnboardingCopy.appleBehind), "so the words guard reads it")
+  }
+
   @Test func theAppleClickLineNamesInstallAndAgree() {
     #expect(OnboardingCopy.appleClick + OnboardingCopy.appleClickRest == "Click Install, then Agree, in Apple's window. It takes about 5 minutes, then Talos carries on by itself.")
     #expect(OnboardingCopy.appleWindowAgree.contains("Agree"))
