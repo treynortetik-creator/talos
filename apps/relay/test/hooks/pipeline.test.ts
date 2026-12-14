@@ -268,3 +268,37 @@ describe('durable write first', () => {
     expect(JSON.stringify(s.f.logs)).not.toContain('boom') // error text is not logged, only its class
   })
 })
+
+it('keeps every room change when a meeting returns to a previous location', async () => {
+  const { renderGcalScript } = await import('../../../../packages/integrations/src/gcal/apps-script.ts')
+  const { makeCalendarGas } = await import('../../../../packages/integrations/test/wp3b/gcal-fake.ts')
+  const s = setup()
+  const c = await s.create('gcal')
+  const url = `${s.f.services.env.PUBLIC_ORIGIN}/hook/gcal/${c.id}`
+  const claim = await s.app.request(`${url}/claim`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ claim_code: c.claim_code }),
+  })
+  const { secret } = (await claim.json()) as { secret: string }
+  const start = s.f.clock.now() + 3_600_000
+  const event = { id: 'weekly@example.com', title: 'Review', start, end: start + 60_000, location: 'Room A' }
+  const g = makeCalendarGas({
+    script: renderGcalScript({ hookUrl: url, claimCode: c.claim_code }),
+    events: () => [event],
+    props: { TALOS_SECRET: secret },
+  })
+  g.run(`Date.now = () => ${s.f.clock.now()}`)
+  g.run('run_(true)')
+  for (const room of ['Room B', 'Room A', 'Room B']) {
+    s.f.clock.advance(1000)
+    g.run(`Date.now = () => ${s.f.clock.now()}`)
+    event.location = room
+    g.run('sync()')
+    const post = g.posted.at(-1)!
+    expect((await s.post('gcal', c.id, post.body, post.headers)).status).toBe(200)
+    await s.drain()
+  }
+  expect(g.posted).toHaveLength(3)
+  expect(s.eventBodies().map((e) => e.summary.split(' · ').at(-1))).toEqual(['Room B.', 'Room A.', 'Room B.'])
+})

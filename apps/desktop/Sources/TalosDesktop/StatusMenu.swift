@@ -38,6 +38,14 @@ struct StatusMenuContent: View {
     ForEach(Array(StatusMenuModel.noticeLines(card: card?.reason, liveNotice: model.liveNotice).enumerated()), id: \.offset) { _, l in Text(l) }
     if model.configured {
       ForEach(Array(SuperviseAgent.menuLines(helper.state, problem: helper.lastProblem).enumerated()), id: \.offset) { _, l in Text(l) }
+      if SuperviseAgent.menuOffersReplace(helper.state, problem: helper.lastProblem) {
+        Button(OnboardingCopy.replaceHelper) { Task { await model.retrySuperviseAgent() } }
+      }
+      // #1393: an install replaced an older helper; a notice only, until the owner dismisses it
+      if !helper.notice.isEmpty {
+        Text(helper.notice)
+        Button(OnboardingCopy.dismissNotice) { helper.dismissNotice() }
+      }
     }
     // a thread session's line, apart from Main's: it shows while that thread still waits or is still failed
     if !model.threadNotice.isEmpty { Text(model.threadNotice) }
@@ -119,9 +127,9 @@ struct StatusMenuContent: View {
       }
       if model.failedStop { Button("Start a new conversation") { model.startNewConversation() } }
     }
-    Button(MacWords.restartAgent) { model.restart() }.disabled(
+    Button(MacWords.restartAgent) { model.restartFromPress(site: .statusMenu) }.disabled(
       !RestartAgentMenu.enabled(
-        configured: model.configured, onSdk: model.mainOnSdk, sdkMainRunning: model.sdkMainRunningNow, sessionIsUp: model.sessionIsUp, holdsSessionLock: model.supervisor.holdsSessionLock))
+        configured: model.configured, onSdk: model.mainOnSdk, sdkMainRunning: model.sdkMainRunningNow, helperStopped: model.sdkHelperStoppedNow, sessionIsUp: model.sessionIsUp, holdsSessionLock: model.supervisor.holdsSessionLock))
     Divider()
     Button("Settings…") {
       openWindow(id: "settings")

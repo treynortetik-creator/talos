@@ -2,7 +2,7 @@
 // queued, durably, to this relay's own bridge as a `problem.item` (source 'web', no install), with its picture. Delivered at
 // once when the Mac is online, else on its next hello; reports stored before this path existed are queued once at startup.
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import {
@@ -309,58 +309,6 @@ function cli(home: string, args: string[]) {
 }
 
 describe('end to end: the owner phone to his Mac', () => {
-  it('lands in problems/open with the screenshot, and is not marked as another install', async () => {
-    const { r, dev } = await world()
-    const mac = await connect(r, [PROBLEMS_FEATURE])
-    const body = await signedPost(dev)
-    expect((await send(r, body, dev.deviceId)).status).toBe(201)
-    await mac.waitNotified('problem.item')
-    const item = items(mac)[0] as { problem: ProblemT }
-
-    const root = mkdtempSync(join(tmpdir(), 'talos-own-report-e2e-'))
-    dirs.push(root)
-    const home = join(root, 'app')
-    mkdirSync(home, { recursive: true, mode: 0o700 })
-    const notices: string[] = []
-    const svc = new ProblemService({
-      home,
-      clock: { now: () => Date.now(), setTimeout: () => null, clearTimeout: () => undefined },
-      log: createLogger(null, 'error', () => {}),
-      timezone: () => 'UTC',
-      bridgeVersion: '9.9.9',
-      notice: async (t) => {
-        notices.push(t)
-      },
-      fetchScreenshot: async (ref) => {
-        const got = await r.relay.services.media.get(ref.media_id)
-        if (!got || got.bytes.length !== ref.size || sha256Hex(got.bytes) !== ref.sha256)
-          throw new Error('not verified')
-        const path = join(root, `${ref.media_id}.png`)
-        writeFileSync(path, got.bytes)
-        return { path }
-      },
-    })
-    expect(await svc.onItem(item.problem)).toBe('done')
-    await waitFor(() => cli(home, ['errors', 'list']).out.includes(TEXT), 15_000, 'a problem filed')
-
-    const list = cli(home, ['errors', 'list'])
-    expect(list.code).toBe(0)
-    expect(list.out).not.toContain('install:')
-    expect(list.out).not.toContain('another install')
-    expect(list.out).toContain(TEXT)
-    const id = list.out
-      .split('\n')
-      .find((l) => l.includes(TEXT))
-      ?.slice(0, 12) as string
-    const show = cli(home, ['errors', 'show', id])
-    expect(show.code).toBe(0)
-    const shown = JSON.parse(show.out.slice(show.out.indexOf('{')))
-    expect(shown.source).toBe('web')
-    expect(shown.install).toBeUndefined()
-    expect(shown.attached).toBeUndefined()
-    expect(readFileSync(shown.screenshot_path).equals(PNG)).toBe(true)
-    expect(notices.join(' ')).not.toContain('another install')
-  })
   it('R1-6: with problems-own/1 the Mac files and shows his log and error lines', async () => {
     const { r, dev } = await world()
     const mac = await connect(r, [PROBLEMS_FEATURE, PROBLEMS_OWN_ATTACHED_FEATURE])

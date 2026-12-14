@@ -1,7 +1,7 @@
 import type { AttachmentRefT, CardT, InboxItemT, MessageT } from '@talos-app/protocol'
 import { ownValue } from '@talos-app/protocol'
 import { Suspense, useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router'
+import { Link, useInRouterContext, useNavigate } from 'react-router'
 import { announceCopy } from '../../lib/announceCopy.ts'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { useConnectionMeta } from '../../lib/connectionMeta.ts'
@@ -14,6 +14,7 @@ import { IconArrowUpRight, IconCheck, IconChecks, IconClock, IconCopy, IconMic }
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '../../ui/index.ts'
 import { Mascot } from '../../ui/Mascot.tsx'
 import { useComposerStore } from '../composer/composerStore.ts'
+import { threadFilesPath } from '../files/threadFilesLink.ts'
 import { PageCard } from '../pages/PageCard.tsx'
 import { AppEchoRow, AppViewCard, CardView, EventRow } from '../registry.ts'
 import { SharedContentBox } from '../share/SharedContentBox.tsx'
@@ -181,6 +182,13 @@ const excerptOf = (t: string) => {
   return one.length > 80 ? `${one.slice(0, 79)}…` : one
 }
 
+/** The most of a selected passage that goes into the reply bar. */
+const QUOTE_MAX = 200
+const quoteOf = (t: string) => {
+  const one = t.replace(/\s+/g, ' ').trim()
+  return one.length > QUOTE_MAX ? `${one.slice(0, QUOTE_MAX - 1)}…` : one
+}
+
 async function copyText(t: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(t)
@@ -284,6 +292,14 @@ function MessageActions({
   const selectedBefore = useRef(false) // text in this row was already selected when the mouse went down
   const replied = useRef(false) // Reply closed the menu: focus goes to the box, not back to the button
   const setReplyTo = useComposerStore((s) => s.setReplyTo)
+  const rowRef = useRef<HTMLDivElement | null>(null)
+  const [quote, setQuote] = useState('') // the passage selected in this row when the menu was asked for
+  const readSelection = () => {
+    const sel = window.getSelection?.()
+    const row = rowRef.current
+    if (!sel || sel.isCollapsed || !sel.anchorNode || !row?.contains(sel.anchorNode)) return ''
+    return quoteOf(sel.toString())
+  }
   useEffect(
     () => () => {
       if (press.current) clearTimeout(press.current)
@@ -318,12 +334,18 @@ function MessageActions({
       onOpenChange={(o) => {
         setOpen(o)
         if (!o) setCopied(null)
+        if (o && !armed.current && !touching.current) setQuote((q) => q || readSelection())
       }}
     >
       <PopoverAnchor asChild>
         {/* biome-ignore lint/a11y/noStaticElementInteractions: long-press and right-click are the touch and mouse routes to the menu; the keyboard route is the Message actions button inside */}
         <div
+          ref={rowRef}
           className="group relative"
+          onPointerDownCapture={() => {
+            // Read before the press can collapse the selection; the menu offers to quote what was selected.
+            setQuote(readSelection())
+          }}
           onContextMenu={(e) => {
             if ((e.target as HTMLElement).closest('a, button, input, textarea')) return
             // Text was already selected in this message: the browser's own menu (with its Copy of just the selection) is what
@@ -427,6 +449,20 @@ function MessageActions({
         >
           Reply
         </button>
+        {quote && (
+          <button
+            type="button"
+            data-testid="msg-quote-selection"
+            className="flex min-h-11 items-center rounded-button px-3 text-left hover:bg-surface-2"
+            onClick={() => {
+              setReplyTo(m.thread_id, { id: m.id, author: owner ? 'owner' : 'agent', excerpt: quote })
+              replied.current = true
+              setOpen(false)
+            }}
+          >
+            Quote selection
+          </button>
+        )}
         {onRewind && (
           <button
             type="button"
@@ -478,14 +514,23 @@ function QuotedParent({ m }: { m: MessageT }) {
   )
 }
 
+/** Opens a cited file in the thread's Files screen; undefined where there is no router (the link then stays plain text). */
+function useOpenFile(threadId: string): ((path: string, line?: number) => void) | undefined {
+  const inRouter = useInRouterContext()
+  // biome-ignore lint/correctness/useHookAtTopLevel: whether a router exists never changes for a mounted message
+  const navigate = inRouter ? useNavigate() : null
+  return navigate ? (path, line) => navigate(threadFilesPath(threadId, path, line)) : undefined
+}
+
 function Body({ m, onOpenImage }: { m: MessageT; onOpenImage: (a: AttachmentRefT) => void }) {
   const attachments = m.attachments ?? []
   const pictures = m.author === 'agent' && attachments.length > 1 && attachments.every((a) => a.kind === 'image')
+  const openFile = useOpenFile(m.thread_id)
   return (
     <>
       {m.text ? (
         m.format === 'markdown' ? (
-          <Markdown text={m.text} run={runContextOf(m)} />
+          <Markdown text={m.text} run={runContextOf(m)} onOpenFile={openFile} />
         ) : (
           <p className="m-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{m.text}</p>
         )

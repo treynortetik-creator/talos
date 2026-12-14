@@ -7,7 +7,19 @@ import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { calls, flag, MOD, mac, REPO, run, SCRIPT, sandbox, snapshot, treeHash } from './root-install-harness.ts'
+import {
+  calls,
+  firstInstall,
+  flag,
+  MOD,
+  mac,
+  REPO,
+  run,
+  SCRIPT,
+  sandbox,
+  snapshot,
+  treeHash,
+} from './root-install-harness.ts'
 
 describe('root install.sh', () => {
   describe('reruns', () => {
@@ -92,8 +104,8 @@ describe('root install.sh', () => {
 
   describe('verify-install', () => {
     it('is a warning on an agent that existed before this run', () => {
-      const sb = sandbox()
-      expect(run(sb, ['--no-app', '--yes']).code).toBe(0)
+      const { sb, first } = firstInstall(['--no-app', '--yes'])
+      expect(first.code).toBe(0)
       writeFileSync(join(sb.agent, 'CLAUDE.md'), '# mine\nyou are the tutor\n')
       const r = run(sb, ['--no-app', '--yes'])
       expect(r.code, r.out).toBe(0)

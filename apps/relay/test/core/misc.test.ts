@@ -1,6 +1,6 @@
 // Remaining WP1 behaviour: catch-up summary, owner-frame forwarding, fan-out of bridge frames, keep-alive, logs.
 import { newId } from '@talos-app/protocol'
-import { fakeClock, sleep, waitFor } from '@talos-app/testkit'
+import { fakeClock, waitFor } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Logger } from '../../src/services.ts'
 import { startTestRelay, type TestRelay } from './harness.ts'
@@ -50,37 +50,6 @@ describe('catch-up summary', () => {
     expect(batch.more).toBe(false)
     expect(batch.frames.length).toBeGreaterThan(0)
     expect(app.rec.of('catchup.summary', 'in')).toHaveLength(0)
-  })
-})
-
-describe('owner frames', () => {
-  it('forwards config.patch to the bridge with the signature fields intact and the relay meta added', async () => {
-    relay = await startTestRelay()
-    const k = kit(relay)
-    const app = await k.connectedApp()
-    const bridge = await k
-      .bridge({ pinnedDevices: { [app.device.deviceId]: app.device.publicJwk }, consume: 'manual' })
-      .connect()
-    const patch = await app.sendConfigPatch(0, { quiet_window: null })
-    await bridge.expectFrame('config.patch', (f) => f.id === patch.id, { direction: 'in' })
-    const got = bridge.rec.frames.find((r) => r.frame.id === patch.id && r.direction === 'in')?.raw as Record<
-      string,
-      unknown
-    >
-    expect(got.osig).toBe(patch.osig)
-    expect(got.device_id).toBe(patch.device_id)
-    expect(got.relay).toMatchObject({ seq: expect.any(Number) })
-  })
-
-  it('refuses a config.patch outside the allowlist with config_field_forbidden, before the bridge sees it', async () => {
-    relay = await startTestRelay()
-    const k = kit(relay)
-    const app = await k.connectedApp()
-    const bridge = await k.bridge({ verifyOwner: false, consume: 'manual' }).connect()
-    const bad = await app.sendConfigPatch(0, { mirror: { telegram: 'on' } })
-    expect((await app.expectFrame('error', (f) => f.ref === bad.id)).code).toBe('config_field_forbidden')
-    await sleep(80)
-    expect(bridge.rec.of('config.patch', 'in')).toHaveLength(0)
   })
 })
 

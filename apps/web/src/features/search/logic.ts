@@ -1,5 +1,11 @@
 // Search UI logic that needs no React (docs/V2-FEATURES.md V3.3).
-import { foldForSearch, type MessageT, type SearchFiltersT, type SearchHitT } from '@talos-app/protocol'
+import {
+  foldForSearch,
+  type MessageT,
+  parseQueryTerms,
+  type SearchFiltersT,
+  type SearchHitT,
+} from '@talos-app/protocol'
 
 export const MIN_CHARS = 2
 export const DEBOUNCE_MS = 300
@@ -66,8 +72,10 @@ export function searchCached(
   sort: 'relevance' | 'newest',
   limit = 50,
 ): SearchHitT[] {
-  const terms = foldForSearch(q).split(/\s+/).filter(Boolean)
-  if (terms.length === 0) return []
+  const parsed = parseQueryTerms(q).map((t) => ({ text: foldForSearch(t.text), neg: t.neg }))
+  const terms = parsed.filter((t) => !t.neg && t.text).map((t) => t.text)
+  const excluded = parsed.filter((t) => t.neg && t.text).map((t) => t.text)
+  if (terms.length === 0) return [] // nothing positive to find (the bridge answers an all-negative query the same way)
   const after = filters.after ? Date.parse(filters.after) : null
   const rows: Array<{ m: MessageT; text: string; where: 'text' | 'transcript' | 'attachment_name' }> = []
   for (const list of Object.values(messages)) {
@@ -81,16 +89,19 @@ export function searchCached(
         [m.text ?? '', 'text'],
         [m.transcript?.text ?? '', 'transcript'],
         [
-          (m.attachments ?? [])
-            .filter((a) => a.role !== 'voice_reply')
-            .map((a) => a.name)
-            .join('\n'),
+          // a share's attached files are page material: not the owner's words under From: You (#1527; the bridge's share_names)
+          filters.from === 'owner' && m.share_content
+            ? ''
+            : (m.attachments ?? [])
+                .filter((a) => a.role !== 'voice_reply')
+                .map((a) => a.name)
+                .join('\n'),
           'attachment_name',
         ],
       ]
       for (const [text, where] of candidates) {
         const f = foldForSearch(text)
-        if (text && terms.every((t) => f.includes(t))) {
+        if (text && terms.every((t) => f.includes(t)) && !excluded.some((t) => f.includes(t))) {
           rows.push({ m, text, where })
           break
         }

@@ -8,7 +8,7 @@ import { createDeviceKey, ownerSignedString, type ScheduleChangeT, signOwnerFram
 import { mkFrame, t } from '@talos-app/testkit'
 import { MAX_RESOLVE_AGE_MS } from '../../src/cards-ledger.ts'
 import { eventually } from '../helpers.ts'
-import { draft, type SchedHarness, sleep, startSched } from './harness.ts'
+import { draft, relayRoundTrip, type SchedHarness, settleSchedules, startSched } from './harness.ts'
 
 // real Chronos processes: what longTimeouts() sets (60 s), written out so timing-lint can see it
 setDefaultTimeout(t(60_000))
@@ -115,7 +115,7 @@ describe('Save in the schedule form applies at once, with no card', () => {
     await h.app.expectFrame('card.create', (c) => c.card.kind === 'schedule', { direction: 'in' })
     const ack = await h.app.expectFrame('ack', (a) => a.ref === f.id, { direction: 'in' })
     expect(ack.applied).toBeUndefined()
-    await sleep(300) // timing-ok: negative window, from the card shown: nothing is applied behind it
+    await settleSchedules(h, 300)
     expect(jobs(h).map((j) => j.id)).toEqual(['daily-digest'])
     expect(pendingCards(h)).toHaveLength(1)
   })
@@ -130,7 +130,7 @@ describe('Save in the schedule form applies at once, with no card', () => {
     ])
     // whether this job can be adopted or is refused, the field never turns it into a silent write
     if (answer === 'card') {
-      await sleep(300) // timing-ok: negative window, from the card shown: nothing is applied behind it
+      await settleSchedules(h, 300)
       expect(pendingCards(h)).toHaveLength(1)
     }
     expect(
@@ -146,7 +146,7 @@ describe('Save in the schedule form applies at once, with no card', () => {
     await h.app.expectFrame('card.create', (c) => c.card.kind === 'schedule', { direction: 'in' })
     const ack = await h.app.expectFrame('ack', (a) => a.ref === f.id, { direction: 'in' })
     expect(ack.applied).toBeUndefined()
-    await sleep(300) // timing-ok: negative window, from the card shown: nothing is applied behind it
+    await settleSchedules(h, 300)
     expect(jobs(h)).toEqual([])
     expect(pendingCards(h)).toHaveLength(1)
   })
@@ -173,7 +173,7 @@ describe('how old a Save may be: the 10 minutes a tap on a card may wait', () =>
     const cc = await h.app.expectFrame('card.create', (c) => c.card.kind === 'schedule', { direction: 'in' })
     const ack = await h.app.expectFrame('ack', (a) => a.ref === f.id, { direction: 'in' })
     expect(ack.applied).toBeUndefined()
-    await sleep(300) // timing-ok: negative window, from the card shown: nothing is applied behind it
+    await settleSchedules(h, 300)
     expect(jobs(h)).toEqual([])
     // the card is the old flow's: approving it applies the same change
     const token = h.relay.mintStepup(`card:${cc.card.id}`)
@@ -204,7 +204,7 @@ describe('how old a Save may be: the 10 minutes a tap on a card may wait', () =>
     )
     await h.app.expectFrame('card.create', (c) => c.card.kind === 'schedule', { direction: 'in' })
     expect((await h.app.expectFrame('ack', (a) => a.ref === outside.id, { direction: 'in' })).applied).toBeUndefined()
-    await sleep(300) // timing-ok: negative window, from the card shown: nothing is applied behind it
+    await settleSchedules(h, 300)
     expect(jobs(h)[0]?.name).toBe('Inside')
   })
 
@@ -212,7 +212,7 @@ describe('how old a Save may be: the 10 minutes a tap on a card may wait', () =>
     h = await startSched()
     await formSave(h, create, 3 * 24 * 3600_000)
     await h.app.expectFrame('card.create', (c) => c.card.kind === 'schedule', { direction: 'in' })
-    await sleep(300) // timing-ok: negative window, from the card shown: nothing is applied behind it
+    await settleSchedules(h, 300)
     expect(jobs(h)).toEqual([])
   })
 })
@@ -239,7 +239,7 @@ describe("nothing but the owner's signed frame can produce it", () => {
     h.relay.sendToBridge({ ...signed, form_save: true })
     const err = await h.relay.expectFrame('error', (e) => e.ref === signed.id, { direction: 'from_bridge' })
     expect(err.code).toBe('sig_invalid')
-    await sleep(300) // timing-ok: negative window, from the refusal: nothing is written or drawn
+    await settleSchedules(h, 300)
     expect(jobs(h)).toEqual([])
     expect(cardsSeen(h)).toHaveLength(0)
   })
@@ -248,7 +248,9 @@ describe("nothing but the owner's signed frame can produce it", () => {
     h = await startSched()
     const raw = { ...mkFrame('schedule.patch'), change: create, thread_id: 'general', form_save: true }
     h.relay.sendToBridge(raw)
-    await sleep(500) // timing-ok: negative window: no answer is a success only if nothing was written or drawn
+    await relayRoundTrip(h)
+    await h.bridge.inbound?.schedQueue
+    await settleSchedules(h, 500)
     expect(jobs(h)).toEqual([])
     expect(cardsSeen(h)).toHaveLength(0)
   })
@@ -286,7 +288,7 @@ describe("nothing but the owner's signed frame can produce it", () => {
     })
     expect(res.content[0]?.text).toMatch(/pending/)
     await eventually(() => expect(pendingCards(h)).toHaveLength(1))
-    await sleep(300) // timing-ok: negative window, from the card shown: nothing is applied behind it
+    await settleSchedules(h, 300)
     expect(jobs(h)).toEqual([])
   })
 
@@ -313,7 +315,9 @@ describe("nothing but the owner's signed frame can produce it", () => {
       },
     }
     h.relay.sendToBridge(peer)
-    await sleep(500) // timing-ok: negative window: nothing the peer wrote may write or draw anything
+    await relayRoundTrip(h)
+    await h.bridge.inbound?.idle()
+    await settleSchedules(h, 500)
     expect(jobs(h)).toEqual([])
     expect(cardsSeen(h)).toHaveLength(0)
     expect(pendingCards(h)).toEqual([])

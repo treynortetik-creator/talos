@@ -82,6 +82,15 @@ final class CompanionController: NSObject, ObservableObject {
   private var hoverShowTimer: Timer?
   private var hoverHideTimer: Timer?
   private var walkTimer: Timer?
+  /// One-shot: fires at the end of each leg (the turn, then the finish) so the clip swap lands on the leg's own instant.
+  private var legTimer: Timer?
+  /// True from the start of the legs to `stopWalk`: the panel spans the whole path and ignores the mouse, and the sprite slides
+  /// inside it. Nothing reads the panel frame as his place in that time (every reader stops the walk first).
+  /// Tests: where he is on screen now, mid-walk too (the panel spans the path then, so its origin is not his place).
+  var spriteOriginForTest: CGPoint? { spritePanel.map { p in walk.map { spriteOrigin($0, p) } ?? p.frame.origin } }
+  var walkSpansPath: Bool { walk?.spanning == true }
+  /// Seconds of walk gone, 0 outside one. Tests: the pointer check runs from the plan at this time.
+  var walkElapsedForTest: TimeInterval { walk.map { CACurrentMediaTime() - $0.startedAt } ?? 0 }
   private var clickTimer: Timer?
   private var snoozeTimer: Timer?
 
@@ -106,7 +115,13 @@ final class CompanionController: NSObject, ObservableObject {
 
   private struct Walk {
     var xs: [CGFloat]
-    var index = 0
+    /// The timetable, set when the legs start (nil during a get-up delay), and the clock instant it counts from.
+    var plan: CompanionWalkPlan?
+    var startedAt: CFTimeInterval = 0
+    var legIndex = 0
+    /// The panel was widened over the path and made click-through: `stopWalk` must put both back.
+    var spanning = false
+    var oldIgnoresMouse = false
     var home: CGPoint
     var right: Bool
     var zone: CGRect
@@ -160,7 +175,7 @@ final class CompanionController: NSObject, ObservableObject {
 
   /// Live timers of this controller and its system watcher. Zero when he is off.
   var activeTimerCount: Int {
-    [deadlineTimer, bubbleTimer, hoverShowTimer, hoverHideTimer, walkTimer, clickTimer, cardTimer].compactMap { $0 }.filter(\.isValid).count
+    [deadlineTimer, bubbleTimer, hoverShowTimer, hoverHideTimer, walkTimer, legTimer, clickTimer, cardTimer].compactMap { $0 }.filter(\.isValid).count
       + system.timerCount + (spriteView?.clipTimerCount ?? 0) + replies.timerCount
   }
   /// Observers and CoreAudio listeners alive.
@@ -290,7 +305,12 @@ final class CompanionController: NSObject, ObservableObject {
 
     let sprite = CompanionPanel(size: size, sharing: .readOnly)  // the character shows in screenshots and shares; the other four stay .none
     let sv = CompanionSpriteView(frame: NSRect(origin: .zero, size: size))
-    sprite.contentView = sv
+    // The sprite sits in a plain holder so a walk can widen the panel over its path and slide the sprite inside it (`beginWalk`).
+    let holder = NSView(frame: NSRect(origin: .zero, size: size))
+    holder.wantsLayer = true
+    sv.autoresizingMask = []
+    holder.addSubview(sv)
+    sprite.contentView = holder
     sv.setAtlas(atlas, mini: builtMini)
     sv.onHoverChanged = { [weak self] in self?.spriteHover($0) }
     sv.onClick = { [weak self] in self?.spriteClicked($0) }
@@ -490,12 +510,13 @@ final class CompanionController: NSObject, ObservableObject {
     trayView = nil
     cardPanel = nil
     cardView = nil
-    for t in [deadlineTimer, bubbleTimer, hoverShowTimer, hoverHideTimer, walkTimer, clickTimer] { t?.invalidate() }
+    for t in [deadlineTimer, bubbleTimer, hoverShowTimer, hoverHideTimer, walkTimer, legTimer, clickTimer] { t?.invalidate() }
     deadlineTimer = nil
     bubbleTimer = nil
     hoverShowTimer = nil
     hoverHideTimer = nil
     walkTimer = nil
+    legTimer = nil
     clickTimer = nil
     walk = nil
     clickGate.cancel()
@@ -1225,16 +1246,79 @@ final class CompanionController: NSObject, ObservableObject {
     beginWalk(right: right)
   }
 
-  /// Seconds between two steps of a walk. A walk is at most 46 steps (out and back), so this is what keeps one under 8 s.
-  static let walkTick: TimeInterval = 1.0 / 6.0
-
+  /// A walk is two linear legs at 48 pt/s, timed by one `CompanionWalkPlan` from one start instant. The panel is set once to span
+  /// the whole path and ignores the mouse for the walk; the sprite view's layer slides inside it with one `CABasicAnimation` per
+  /// leg, so the render server moves him and the app has no per-frame callback. Each leg's animation goes out in the same
+  /// transaction as the clip swap. The only repeating timer is the 6 Hz pointer check; the turn and the finish are one-shot timers
+  /// aimed at the plan's own instants.
   private func beginWalk(right: Bool) {
-    setWalkClip(right: right)
-    let t = Timer(timeInterval: Self.walkTick, repeats: true) { [weak self] _ in
-      MainActor.assumeIsolated { self?.walkStep() }
+    guard var w = walk, let p = spritePanel, let sv = spriteView else { return stopWalk() }
+    let plan = CompanionWalkPlan(homeX: w.home.x, places: w.xs)
+    guard !plan.legs.isEmpty else { return stopWalk() }
+    let xs = [w.home.x] + w.xs
+    let lo = xs.min() ?? w.home.x
+    let hi = (xs.max() ?? w.home.x) + p.frame.width
+    w.plan = plan
+    w.startedAt = CACurrentMediaTime()
+    w.legIndex = 0
+    w.spanning = true
+    w.oldIgnoresMouse = p.ignoresMouseEvents
+    walk = w
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    p.ignoresMouseEvents = true
+    p.setFrame(CGRect(x: lo, y: p.frame.minY, width: hi - lo, height: p.frame.height), display: true)
+    sv.frame = CGRect(x: w.home.x - lo, y: 0, width: sv.frame.width, height: sv.frame.height)
+    CATransaction.commit()
+    let t = Timer(timeInterval: CompanionWalkPlan.checkInterval, repeats: true) { [weak self] _ in
+      MainActor.assumeIsolated { self?.walkCheck() }
     }
     RunLoop.main.add(t, forMode: .common)
     walkTimer = t
+    startLeg(0)
+  }
+
+  /// The clip swap and the leg's slide go out in one transaction on one instant; the next leg is timed from the walk's start, so
+  /// a late timer never makes the walk drift.
+  private func startLeg(_ i: Int) {
+    guard var w = walk, let plan = w.plan, let sv = spriteView, i < plan.legs.count else { return stopWalk() }
+    let leg = plan.legs[i]
+    w.legIndex = i
+    walk = w
+    let from = leg.fromX - w.home.x
+    let to = leg.toX - w.home.x
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    setWalkClip(right: leg.facingRight)
+    if let layer = sv.layer {
+      layer.removeAnimation(forKey: "walk")
+      layer.transform = CATransform3DMakeTranslation(to, 0, 0)  // the model value is where the leg ends
+      let a = CABasicAnimation(keyPath: "transform.translation.x")
+      a.fromValue = from
+      a.toValue = to
+      a.duration = leg.duration
+      a.timingFunction = CAMediaTimingFunction(name: .linear)
+      layer.add(a, forKey: "walk")
+    }
+    CATransaction.commit()
+    legTimer?.invalidate()
+    let wait = max(0, w.startedAt + leg.end - CACurrentMediaTime())
+    let t = Timer(timeInterval: wait, repeats: false) { [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self, self.walk != nil else { return }
+        self.legTimer = nil
+        if i + 1 < plan.legs.count { self.startLeg(i + 1) } else { self.stopWalk() }
+      }
+    }
+    RunLoop.main.add(t, forMode: .common)
+    legTimer = t
+  }
+
+  /// Where the sprite is on screen now: the plan's place at the walk's elapsed time while the legs run, the panel's own origin
+  /// before that (the get-up delay) or after.
+  private func spriteOrigin(_ w: Walk, _ p: NSPanel) -> CGPoint {
+    guard w.spanning, let plan = w.plan else { return p.frame.origin }
+    return CGPoint(x: plan.x(at: CACurrentMediaTime() - w.startedAt), y: w.home.y)
   }
 
   /// The running clip that faces the way he is going; swapped when the path turns.
@@ -1250,19 +1334,18 @@ final class CompanionController: NSObject, ObservableObject {
 
   private func decline(_ kind: CompanionWalkKind) { pump { $0.walkDeclined(kind, mono: $1, wall: $2) } }
 
-  private func walkStep() {
-    guard var w = walk, let p = spritePanel else { return stopWalk() }
-    // Each step checks the pointer; within 60 pt of him, he stops and goes home.
-    let near = p.frame.insetBy(dx: -60, dy: -60)
-    if near.contains(pointerProvider()) { return stopWalk() }
-    guard w.index < w.xs.count else { return stopWalk() }
-    let x = w.xs[w.index]
-    let right = x > p.frame.origin.x ? true : (x < p.frame.origin.x ? false : w.facingRight)
-    p.setFrameOrigin(CGPoint(x: x, y: w.home.y))
-    w.index += 1
-    walk = w
-    if right != w.facingRight { setWalkClip(right: right) }  // the way back faces back
-    if w.index >= w.xs.count { stopWalk() }
+  /// The 6 Hz check: within 60 pt of him, he stops and goes home. Moving him is not its job. It reads his place from the plan,
+  /// never from the panel, which spans the whole path.
+  private func walkCheck() {
+    guard let w = walk, let p = spritePanel else { return stopWalk() }
+    let size = CompanionPlacement.size(mini: builtMini)
+    let near: Bool
+    if w.spanning, let plan = w.plan {
+      near = plan.pointerIsNear(pointerProvider(), at: CACurrentMediaTime() - w.startedAt, y: w.home.y, size: size)
+    } else {
+      near = CGRect(origin: p.frame.origin, size: size).insetBy(dx: -60, dy: -60).contains(pointerProvider())
+    }
+    if near { stopWalk() }
   }
 
   /// Hover, a drag, a click, a bubble, a priority rise, a clamp or a display change stops him and he jumps to his saved spot, unless
@@ -1271,12 +1354,28 @@ final class CompanionController: NSObject, ObservableObject {
   func stopWalk() {
     walkTimer?.invalidate()  // always: a timer must never outlive the walk it was made for
     walkTimer = nil
+    legTimer?.invalidate()
+    legTimer = nil
     guard let w = walk else { return }
     walk = nil
     homeAfterCutWalk = nil
     if let p = spritePanel {
-      let rest = CompanionPlacement.restOrigin(home: w.home, current: p.frame.origin, size: p.frame.size, pointer: pointerProvider())
-      p.setFrameOrigin(rest)
+      let size = CompanionPlacement.size(mini: builtMini)
+      let rest = CompanionPlacement.restOrigin(home: w.home, current: spriteOrigin(w, p), size: size, pointer: pointerProvider())
+      // One transaction, no actions: the slide goes, the panel shrinks back to his size at the rest origin, the sprite returns to
+      // the panel's corner and the mouse comes back, with no frame in between.
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      if w.spanning {
+        spriteView?.layer?.removeAnimation(forKey: "walk")
+        spriteView?.layer?.transform = CATransform3DIdentity
+        spriteView?.frame = CGRect(origin: .zero, size: size)
+        p.ignoresMouseEvents = w.oldIgnoresMouse
+        p.setFrame(CGRect(origin: rest, size: size), display: true)
+      } else {
+        p.setFrameOrigin(rest)
+      }
+      CATransaction.commit()
       if rest != w.home { homeAfterCutWalk = w.home }  // kept off home by the pointer: `returnHomeIfOff` finishes the trip
     }
     if let o = output, let sv = spriteView {

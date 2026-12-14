@@ -28,7 +28,7 @@
 #
 # Kit flags are passed to kit/install.sh unchanged: --with-vault DIR, --with-memory-search, --embed-model base|small,
 # --with-reranker, --with-voice, --with-qwen-voice, --with-parakeet, --with-diarize, --global-pointer, --allow-protected-folder,
-# --allow-synced-folder, and the Chronos ones: --notify talos|macos|none, --no-jobs, --full-access-jobs, --no-load,
+# --allow-synced-folder, --move-existing-aside (rename a not-empty folder that is no Talos agent to <folder>-old-<time>; quit the app first), and the Chronos ones: --notify talos|macos|none, --no-jobs, --full-access-jobs, --no-load,
 # --no-session-hook, --reinstall-chronos, --set-chronos-workspace, --chronos-path DIR (a Chronos of your own, for development).
 # See kit/install.sh --help for what each does.
 #
@@ -53,7 +53,7 @@ CLI=(bun --no-env-file run "$REPO/apps/bridge/src/cli.ts")
 DESKTOP="${TALOS_INSTALL_DESKTOP_SCRIPTS:-$REPO/apps/desktop/scripts}"
 OS="${TALOS_INSTALL_OS:-$(uname -s)}"
 
-AGENT_DIR="$HOME/talos-agent"; AGENT_DIR_GIVEN=0; VAULT_RAW=""; WANT_APP=1; DRY=0; YES=0; APPLY=0; NO_TMUX=0; CHRONOS=1; NO_CHRONOS=0; REPOINT=0; RELAY_URL=""; NO_MEMSEARCH=0; NO_RERANKER=0
+AGENT_DIR="$HOME/talos-agent"; AGENT_DIR_GIVEN=0; VAULT_RAW=""; WANT_APP=1; DRY=0; YES=0; APPLY=0; NO_TMUX=0; CHRONOS=1; NO_CHRONOS=0; REPOINT=0; RELAY_URL=""; NO_MEMSEARCH=0; NO_RERANKER=0; MOVE_ASIDE=0
 APP_RELAY_FLAG=""     # --no-relay-wait when given here: passed to apps/desktop/scripts/install.sh
 KIT_ARGS=()          # kit/install.sh flags given on our command line, passed through unchanged
 KIT_CHRONOS_ONLY=()  # the subset that means nothing without Chronos (refused with --no-chronos, never silently dropped)
@@ -71,7 +71,7 @@ while [ $# -gt 0 ]; do
     --yes|-y) YES=1; shift ;;
     --with-chronos) echo "Chronos always installs now; --with-chronos does nothing."; shift ;;
     --no-chronos) NO_CHRONOS=1; CHRONOS=0; shift ;;  --no-memory-search) NO_MEMSEARCH=1; shift ;;  --no-reranker) NO_RERANKER=1; shift ;;
-    --repoint) REPOINT=1; shift ;;
+    --repoint) REPOINT=1; shift ;;  --move-existing-aside) MOVE_ASIDE=1; KIT_ARGS+=("$1"); shift ;;   # the kit sets the folder aside
     --relay-url) need_value "$@"; RELAY_URL="$2"; shift 2 ;;
     # kit/install.sh flags that take a value
     --with-vault) need_value "$@"; VAULT_RAW="$2"; shift 2 ;;   # resolved and checked below, then passed on
@@ -358,9 +358,9 @@ if [ -e "$AGENT_DIR" ]; then
     V1=1; say "   an agent from kit 1.x with no .talos-version (made before versions were stamped): it is carried onto this kit, not reinstalled."
   elif [ -n "$(ls -A "$AGENT_DIR" 2>/dev/null | grep -v '^\.DS_Store$' || true)" ]; then
     # Never resumed and never cleared: a half-copied folder looks exactly like somebody's own, so the owner moves it aside.
-    fail 1 "$AGENT_DIR exists, is not empty and is not a Talos agent. Nothing was touched. Pick a new folder with --agent-dir. If it is a partial copy from an earlier run of this script, move it aside (for example: mv $AGENT_DIR $AGENT_DIR.partial) and run ./install.sh again. If it is a Claude Code folder you already use, connect it instead: talos-app adopt --agent-dir $AGENT_DIR (docs/desktop.md)."
+    [ "$MOVE_ASIDE" = 1 ] && say "   not a Talos agent: --move-existing-aside renames it to $AGENT_DIR-old-<time> and installs a fresh agent (nothing is deleted)." || fail 1 "$AGENT_DIR exists, is not empty and is not a Talos agent. Nothing was touched. To keep it and start a fresh agent here, run: ./install.sh --move-existing-aside (quit the Talos app and stop agent sessions first). Or pick a new folder with --agent-dir. If it is a partial copy from an earlier run of this script, move it aside (for example: mv $AGENT_DIR $AGENT_DIR.partial) and run ./install.sh again. If it is a Claude Code folder you already use, connect it instead: talos-app adopt --agent-dir $AGENT_DIR (docs/desktop.md)."
   else say "   exists and is empty"; fi
-else say "   does not exist yet"; fi
+else say "   does not exist yet"; fi; [ "$MOVE_ASIDE" != 1 ] || [ "$ALREADY$UNFINISHED$V1" = 000 ] || fail 2 "--move-existing-aside is for a folder that is not a Talos agent, and $AGENT_DIR is one. Run ./install.sh without it, or use kit/install.sh --agent-dir $AGENT_DIR --move-existing-aside by hand. Nothing was changed."
 
 # An existing agent that points at ANOTHER clone of this repo is not silently moved to this one. Fails closed: if either
 # file is there but cannot be read or understood, that counts as "unknown" and is refused too, unless --repoint is given.

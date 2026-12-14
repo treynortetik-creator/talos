@@ -12,6 +12,8 @@ export type FakeEvent = {
   creator?: string
   /** An occurrence of a repeating series (also true when other events share the id). */
   recurring?: boolean
+  /** Defaults to the fixture slot. Give instances explicit ids when reordering or removing siblings. */
+  instanceId?: string
 }
 export type Posted = { url: string; body: string; headers: Record<string, string> }
 
@@ -41,7 +43,23 @@ export function makeCalendarGas(args: {
     getCreators: () => (e.creator ? [e.creator] : []),
     isRecurringEvent: () => e.recurring === true || args.events().filter((x) => x.id === e.id).length > 1,
   })
+  const instances = () =>
+    args.events().map((e, index) => ({
+      id: e.instanceId ?? `${e.id}_${index}`,
+      iCalUID: e.id,
+      recurringEventId: ev(e).isRecurringEvent() ? e.id : undefined,
+      start: { dateTime: new Date(e.start).toISOString() },
+      status: 'confirmed',
+    }))
   const ctx: Record<string, unknown> = {
+    Calendar: {
+      Events: {
+        list: (_calendar: string, query: { timeMin: string; timeMax: string }) => ({
+          items: instances().filter((e) => e.start.dateTime >= query.timeMin && e.start.dateTime < query.timeMax),
+        }),
+        get: (_calendar: string, id: string) => instances().find((e) => e.id === id) ?? { id, status: 'cancelled' },
+      },
+    },
     console: { log() {}, warn() {}, error() {} },
     CalendarApp: {
       getDefaultCalendar: () => ({
@@ -66,6 +84,9 @@ export function makeCalendarGas(args: {
         setProperty: (k: string, v: string) => {
           if (args.maxProp !== undefined && v.length > args.maxProp) throw new Error('Argument too large')
           props.set(k, v)
+        },
+        setProperties(values: Record<string, string>) {
+          for (const [k, v] of Object.entries(values)) this.setProperty(k, v)
         },
         deleteAllProperties: () => props.clear(),
       }),

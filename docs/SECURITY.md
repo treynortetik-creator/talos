@@ -606,6 +606,21 @@ the backstop: it cannot stop a change, it tells the owner about one.
   goes to the supervisor, which checks the owner's Stop. The supervisor reads the control
   file strictly (no link, a small regular file, exactly the words `talos-app supervise` writes), and an update adds these files'
   deny rules to the settings Main is launched with, so guards installed earlier cover them without `install-guards` run again.
+  **Restart in the Mac app counts as "the owner at a terminal" (#1487).** After the owner's own "Quit Talos and stop your agent",
+  pressing Restart in the menu or in Settings, or Start again in setup, lifts that Stop. The app reads the most recent input event
+  AppKit handed out (`NSApp.currentEvent`; an Accessibility press runs a button's action with no event of its own) at the press: a left mouse button or a Return
+  or Space key, under a second old, from the hardware and not posted by any process, none of Talos's own in flight, and in the
+  button's own place: the event's window is the Settings or setup window the button is in, and for the menu's Restart it is no
+  window of ours (the menu's real click carries window 0). Only then it runs `talos-app supervise start` under a pseudo-terminal, in
+  its own process group, with `CLAUDECODE`, `TALOS_APP_WORKER_THREAD` and `TALOS_SESSION_ROLE` removed from its environment. A
+  timer, a web or native-bridge message, an agent request file and the setup wait never do this. A press judged before the helper
+  install (up to two minutes) also lifts a Stop placed during that install: it is still the one start the owner pressed for. This does not prove that the
+  button itself was clicked. A press borrows only a real event from the same window (window 0 for the menu) under a second old: an
+  Accessibility press of the Settings or setup window's Restart or Start again can borrow a real click or Return/Space in that window,
+  and an Accessibility press of the menu's Restart can borrow any real event with no window, such as a Return or Space while Talos is
+  active with no key window. Any process of this user with Accessibility access can do that. Like the terminal path it stands on, it is not
+  a boundary: code running as the same user can fake a tty or write `supervisor-control` directly, and nothing here stops that. A start with no
+  such press is still refused while the owner's Stop stands.
 
 - **The message pointer's Enter in a thread session** (Linux and the Mac alike). Talos tells a thread's session about a message
   by typing one line into Claude Code's input box and pressing Enter, also mid-turn (Claude Code queues it). The Enter goes only

@@ -505,6 +505,43 @@ describe('file contents (P1)', () => {
     return { home, media, s, svc, put }
   }
 
+  test('an attachment added after file discovery is searchable by its contents', async () => {
+    const { s, svc, put } = setup()
+    const m = msg({ text: 'caption' })
+    s.addMessage(m)
+    svc.tickFiles()
+    s.addMessage({ ...m, attachments: [put(1, 'notes.md', 'winterberry')] })
+    indexerFor(s)?.reconcile(new Date(2026, 8, 1, 12))
+    svc.tickFiles()
+    expect(ids(await svc.query(q('notes')))).toEqual([m.id])
+    expect(ids(await svc.query(q('winterberry')))).toEqual([m.id])
+  })
+
+  test('adding a second file preserves the indexed contents of the first', async () => {
+    const { s, svc, put } = setup()
+    const first = put(1, 'first.md', 'marmalade')
+    const m = msg({ attachments: [first] })
+    s.addMessage(m)
+    svc.tickFiles()
+    const second = put(2, 'second.md', 'persimmon')
+    s.addMessage({ ...m, attachments: [first, second] })
+    expect(ids(await svc.query(q('marmalade')))).toEqual([m.id])
+    svc.tickFiles()
+    expect(ids(await svc.query(q('persimmon')))).toEqual([m.id])
+    expect(ids(await svc.query(q('marmalade')))).toEqual([m.id])
+  })
+
+  test('removing a newly added attachment before the next tick cancels its read', async () => {
+    const { s, svc, put } = setup()
+    const m = msg({ text: 'caption' })
+    s.addMessage(m)
+    svc.tickFiles()
+    s.addMessage({ ...m, attachments: [put(1, 'notes.md', 'persimmon')] })
+    s.addMessage(m)
+    svc.tickFiles()
+    expect(ids(await svc.query(q('persimmon')))).toEqual([])
+  })
+
   test('a text file is findable by its contents, as attachment_text', async () => {
     const { s, svc, put } = setup()
     const m = msg({
@@ -582,6 +619,25 @@ describe('file contents (P1)', () => {
     expect(ids(await svc.query(q('persimmon')))).toEqual([])
     while (svc.tickFiles());
     expect(ids(await svc.query(q('persimmon')))).toEqual([m.id])
+  })
+
+  test('file discovery skips an unreadable attachment and indexes the next message', async () => {
+    const { s, svc, put } = setup()
+    const old = msg()
+    s.addMessage(old)
+    s.db
+      .query('UPDATE messages SET json = ? WHERE id = ?')
+      .run(JSON.stringify({ ...old, attachments: [{ role: 'attachment', name: 'old.txt' }] }), old.id)
+    const good = msg({ attachments: [put(1, 'notes.md', 'winterberry')] })
+    s.addMessage(good)
+    // The live timer catches each failed tick and schedules another.
+    for (let i = 0; i < 3; i++) {
+      try {
+        svc.tickFiles()
+      } catch {}
+    }
+    expect(ids(await svc.query(q('notes')))).toEqual([good.id])
+    expect(ids(await svc.query(q('winterberry')))).toEqual([good.id])
   })
 })
 
@@ -843,5 +899,149 @@ test('losing the attachment index bookkeeping queues recovery without losing his
   const result = await svc.query(q('waltz'))
   expect(result.index).toBe('ready')
   expect(ids(result)).toEqual([])
+  expect(ids(await svc.query(q('saxophone')))).toEqual([m.id])
+})
+
+test.each(['"orchard meeting"', 'orchard -cancelled'])('cached search honors query syntax for %s', async (query) => {
+  const { searchCached } = await import('../../web/src/features/search/logic.ts')
+  const s = open()
+  const keep = msg({ text: 'orchard meeting' })
+  const skip = msg({ text: 'orchard planning meeting cancelled' })
+  for (const m of [keep, skip]) s.addMessage(m)
+  const request = q(query)
+  expect(ids(await createSearchService(s).query(request))).toEqual([keep.id])
+  expect(ids({ hits: searchCached({ general: [keep, skip] }, query, request.filters, request.sort) })).toEqual([
+    keep.id,
+  ])
+})
+
+test('Owner-only search excludes text from a shared web page', async () => {
+  h = await startHarness()
+  const sent = await h.app.sendMessage('general', '', {
+    share_content: { title: 'saxophone', url: 'https://example.com/article' },
+  })
+  await h.waitNotes(1)
+  const svc = createSearchService(h.bridge.ctx.store)
+  expect(ids(await svc.query(q('saxophone')))).toContain(sent.client_msg_id)
+  const filtered = await svc.query(q('saxophone', { filters: { ...F0, from: 'owner' } }))
+  expect(ids(filtered)).not.toContain(sent.client_msg_id)
+})
+
+test('a signed share keeps the owner note searchable separately from the page', async () => {
+  h = await startHarness()
+  const sent = await h.app.sendMessage('general', 'Practice tonight', {
+    share_content: { title: 'Saxophone', text: 'Jazz scales', url: 'https://example.com/lessons' },
+  })
+  await h.waitNotes(1)
+  const svc = createSearchService(h.bridge.ctx.store)
+  const owner = { filters: { ...F0, from: 'owner' }, sort: 'newest' }
+  for (const term of ['saxophone', 'scales', 'lessons', 'practice saxophone']) {
+    const all = await svc.query(q(term))
+    expect(ids(all)).toEqual([sent.client_msg_id])
+    expect(all.hits[0]?.match_in).toBe('text')
+    const filtered = await svc.query(q(term, owner))
+    expect(filtered.hits).toEqual([])
+    expect(filtered.total_estimate).toBe(0)
+  }
+  const note = await svc.query(q('practice -saxophone', owner))
+  expect(ids(note)).toEqual([sent.client_msg_id])
+  expect(note.hits[0]?.snippet).toBe('Practice tonight')
+  expect(note.hits[0]?.marks).toEqual([[0, 8]])
+})
+
+test('reopening a combined search index rebuilds separate note and page text from history', async () => {
+  const path = join(tempHome(), 'history.sqlite')
+  const first = openHistory(path)
+  const m = msg({ text: 'Practice tonight', share_content: { title: 'Saxophone' } })
+  first.addMessage(m)
+  first.db.exec(`DROP TABLE msg_fts;
+    CREATE VIRTUAL TABLE msg_fts USING fts5(text, transcript, names, files, card);
+    INSERT INTO msg_fts(rowid, text) SELECT ord, 'Practice tonight Saxophone' FROM messages`)
+  first.close()
+
+  const reopened = openHistory(path)
+  stores.push(reopened)
+  const svc = createSearchService(reopened, { now: () => Date.UTC(2026, 0, 7, 12) })
+  svc.tick()
+  const owner = { filters: { ...F0, from: 'owner' } }
+  expect(ids(await svc.query(q('saxophone', owner)))).toEqual([])
+  expect(ids(await svc.query(q('practice', owner)))).toEqual([m.id])
+  expect(ids(await svc.query(q('saxophone')))).toEqual([m.id])
+})
+
+describe('shared page attachments stay out of owner-only search (#1527)', () => {
+  const setup = () => {
+    const home = tempHome()
+    const media = join(home, 'media')
+    mkdirSync(media, { recursive: true })
+    const s = openHistory(join(home, 'h.sqlite'))
+    stores.push(s)
+    const svc = createSearchService(s, { mediaDir: media, budgetMs: 30_000 })
+    const put = (n: number, name: string, body: string) => {
+      const path = join(media, `${mediaId(n)}.md`)
+      writeFileSync(path, body)
+      writeFileSync(join(media, `${mediaId(n)}.json`), JSON.stringify({ path }))
+      return att(name, { media_id: mediaId(n), size: Buffer.byteLength(body) })
+    }
+    const shared = msg({
+      text: '',
+      share_content: { title: 'Reading list' },
+      attachments: [put(1, 'saxophone-article.md', 'altissimo fingering charts')],
+    })
+    const plain = msg({ text: 'my own file', attachments: [put(2, 'clarinet-notes.md', 'chalumeau register tips')] })
+    const signed = msg({
+      text: 'Practice tonight',
+      share_content: { title: 'Lessons' },
+      attachments: [put(3, 'oboe-reeds.md', 'cane scraping')],
+    })
+    for (const m of [shared, plain, signed]) s.addMessage(m)
+    svc.tickFiles()
+    return { s, svc, shared, plain, signed }
+  }
+  const owner = { filters: { ...F0, from: 'owner' } }
+  const check = async (svc: ReturnType<typeof createSearchService>, m: ReturnType<typeof setup>) => {
+    // (a) the shared file's name, (b) its contents
+    for (const term of ['saxophone', 'altissimo', 'oboe', 'scraping']) {
+      expect(ids(await svc.query(q(term, owner)))).toEqual([])
+    }
+    expect(ids(await svc.query(q('saxophone')))).toEqual([m.shared.id])
+    expect(ids(await svc.query(q('altissimo')))).toEqual([m.shared.id])
+    expect(ids(await svc.query(q('oboe')))).toEqual([m.signed.id])
+    expect(ids(await svc.query(q('scraping')))).toEqual([m.signed.id])
+    // (c) a plain owner message with a file keeps matching
+    expect(ids(await svc.query(q('clarinet', owner)))).toEqual([m.plain.id])
+    expect(ids(await svc.query(q('chalumeau', owner)))).toEqual([m.plain.id])
+    // (d) the signed note stays findable
+    expect(ids(await svc.query(q('practice', owner)))).toEqual([m.signed.id])
+  }
+
+  test('shared file names and contents match only under any; plain owner files and notes still match', async () => {
+    const m = setup()
+    await check(m.svc, m)
+  })
+
+  test('the same holds after a full reindex', async () => {
+    const m = setup()
+    await indexerFor(m.s)?.rebuildAll(async () => {})
+    m.svc.tickFiles()
+    await check(m.svc, m)
+  })
+})
+
+test('reopening a #1519-era index (no share_files column) rebuilds so shared file names leave owner search', async () => {
+  const path = join(tempHome(), 'history.sqlite')
+  const first = openHistory(path)
+  const m = msg({ text: '', share_content: { title: 'Reading' }, attachments: [att('saxophone-article.md')] })
+  first.addMessage(m)
+  first.db.exec(`DROP TABLE msg_fts;
+    CREATE VIRTUAL TABLE msg_fts USING fts5(text, share, transcript, names, files, card);
+    INSERT INTO msg_fts(rowid, names) SELECT ord, 'saxophone-article.md' FROM messages`)
+  first.close()
+
+  const reopened = openHistory(path)
+  stores.push(reopened)
+  const svc = createSearchService(reopened, { now: () => Date.UTC(2026, 0, 7, 12) })
+  svc.tick()
+  expect(ids(await svc.query(q('saxophone', { filters: { ...F0, from: 'owner' } })))).toEqual([])
   expect(ids(await svc.query(q('saxophone')))).toEqual([m.id])
 })

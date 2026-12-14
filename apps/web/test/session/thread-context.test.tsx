@@ -107,6 +107,17 @@ describe('the chip', () => {
     expect(chip().getAttribute('data-ctx')).toBe('worker')
   })
 
+  it('shows the answering parent worker’s context on its sub-thread', async () => {
+    const { client } = boot(() => <SessionTrigger threadId="trip_child" />)
+    const config = client.store.getState().config!
+    const child = { ...plain, id: 'trip_child', parent_id: 'trip' }
+    const next = AgentConfig.parse({ ...config, threads: [...config.threads, child] })
+    await act(async () => client.store.setState({ config: next, threads: next.threads }))
+    expect(getSessionController(client).ownSession('trip_child')).toBe(true)
+    await feed(client, WORKER(), 'live')
+    expect(text()).toContain('ctx 63%')
+  })
+
   it('a busy worker counts as running too', async () => {
     const { client } = boot(() => <SessionTrigger threadId="trip" />)
     await feed(client, WORKER(), 'busy')
@@ -276,4 +287,57 @@ it('requires fresh confirmation when switching the dock before a clear', async (
   expect(screen.queryByRole('button', { name: 'Start new' })).toBeNull()
   switchTo('plain')
   expect(screen.queryByRole('button', { name: 'Start new' })).toBeNull()
+})
+
+it.each([0, -120_000])(
+  'marks the SDK Main header offline when its last heartbeat expires (offset %i)',
+  async (clockOffset) => {
+    const { vi } = await import('vitest')
+    vi.useFakeTimers()
+    try {
+      const { client } = boot(() => (
+        <>
+          <SessionTrigger threadId="plain" />
+          <SessionPanel threadId="plain" />
+        </>
+      ))
+      await act(async () => {
+        client.store.setState({ clockOffset })
+        const at = new Date(Date.now() + clockOffset).toISOString()
+        client.emit('session.state', {
+          state: { ...MAIN(), at, scope: 'main', source: 'hooks', capabilities: ['compact'] },
+        })
+      })
+      expect(screen.queryByTestId('session-offline-dot')).toBeNull()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50_000)
+      })
+      expect(screen.getByTestId('mod-offline')).toBeTruthy()
+      expect(screen.queryByTestId('session-offline-dot')).toBeTruthy()
+    } finally {
+      vi.useRealTimers()
+    }
+  },
+)
+
+it('routes a dedicated thread’s fixed status command independently of Main’s inventory', async () => {
+  const { Composer } = await import('../../src/features/composer/Composer.tsx')
+  const { fakeInventory } = await import('../../src/lib/fakeSession.ts')
+  const { isFixedBuiltin } = await import('@talos-app/protocol')
+  const { default: userEvent } = await import('@testing-library/user-event')
+  const { waitFor } = await import('@testing-library/react')
+  const { client } = boot(() => <Composer threadId="trip" />)
+  const inventory = fakeInventory(at())
+  expect(inventory.commands.some((c) => c.name === 'status')).toBe(false)
+  expect(isFixedBuiltin('status')).toBe(true)
+  expect(getSessionController(client).ownSession('trip')).toBe(true)
+  await act(async () => client.session.setInventory(inventory))
+  const box = screen.getByLabelText('Message')
+  await userEvent.type(box, '/status')
+  await userEvent.keyboard('{Enter}')
+  const sends = () => client.sent.filter((f) => f.type === 'message' || f.type === 'session.control')
+  await waitFor(() => expect(sends().length).toBeGreaterThan(0))
+  expect(sends().map((f) => [f.type, f.action, f.command ?? f.text])).toEqual([
+    ['session.control', 'type_command', 'status'],
+  ])
 })

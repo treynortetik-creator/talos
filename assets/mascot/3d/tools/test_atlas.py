@@ -340,10 +340,10 @@ class Antics(unittest.TestCase):
         for sc in ('2x', '1x'):
             self.assertLess(os.path.getsize(os.path.join(COMMITTED, 'talos-life-%s.png' % sc)), 700 * 1024)
 
-    def test_no_sheet_decodes_to_more_than_sixteen_mib(self):
-        """the file size is small but the Mac holds each sheet decoded (width x height x 4 bytes): the loops sheet at 2x is 15.2 MiB, one
+    def test_no_sheet_decodes_to_more_than_nineteen_mib(self):
+        """the file size is small but the Mac holds each sheet decoded (width x height x 4 bytes): the loops sheet at 2x is 18.3 MiB, one
         row per clip with the empty cells of the shorter ones. A sheet that doubles this must be argued for, not slip in."""
-        cap = 16 * 1024 * 1024
+        cap = 19 * 1024 * 1024      # was 16: the sleeping loop's row makes the loops sheet 20x6 cells (18.3 MiB at 2x)
         sizes = {}
         for f in sorted(os.listdir(COMMITTED)):
             if f.endswith('.png'):
@@ -360,16 +360,19 @@ class Antics(unittest.TestCase):
         if old.returncode != 0:
             self.skipTest('no origin/main to compare with')
         base = json.loads(old.stdout)
+        redone = {'running-right', 'running-left'}      # the planted-foot walks: 16 frames of 83/84 ms
         for k, v in base['clips'].items():
-            self.assertEqual(self.m['clips'][k], v, k)
+            if k not in redone:
+                self.assertEqual(self.m['clips'][k], v, k)
         for k, v in base['atlases'].items():
-            self.assertEqual(self.m['atlases'][k], v, k)
+            if k != 'talos-loops':                      # one row longer: the sleeping loop
+                self.assertEqual(self.m['atlases'][k], v, k)
 
     def test_the_z_is_hidden_unless_a_pose_asks_for_it(self):
         import talos_clips as T
         os.environ['TALOS_DESKTOP'] = '1'
         shown = {k for k, (n, loop, fn, extra) in T.DESKTOP_CLIPS.items() for i in range(n) if 'zzz_a' in fn(i, n)}
-        self.assertEqual(shown, {'d_nap'}, 'only the nap has Z letters')
+        self.assertEqual(shown, {'d_nap', 'd_sleep_loop'}, 'only the nap and the sleeping loop have Z letters')
 
     def test_the_antic_clips_are_pure_poses_with_known_bones(self):
         import talos_clips as T
@@ -391,7 +394,7 @@ class Loops(unittest.TestCase):
 
     def test_the_sheet_and_every_loop_are_in_the_manifest_with_the_right_lengths(self):
         at = self.m['atlases']['talos-loops']
-        self.assertEqual(at['grid'], [self.T.LOOP_COLS, 5])
+        self.assertEqual(at['grid'], [self.T.LOOP_COLS, 6])
         want = {'idle-loop': 4000, 'idle-look': 5000, 'needs-loop': 4000, 'needs-beckon': 3000, 'needs-tap': 3000}
         for n in self.NAMES:
             c = self.m['clips'][n]
@@ -465,6 +468,48 @@ class Loops(unittest.TestCase):
             for s_ in shapes[1:]:
                 worst = max(worst, int((s_ ^ shapes[0]).sum()))
             self.assertGreater(worst, 400, '%s: cells barely differ (%d px)' % (n, worst))
+
+
+class WalkAndSleep(unittest.TestCase):
+    """the planted-foot walk (16 frames, 48 pt/s) and the sleeping loop"""
+
+    def sets(self):
+        return [COMMITTED, os.path.join(COMMITTED, 'christmas')]
+
+    def test_both_walks_add_up_to_exactly_64_pt_at_48_pt_per_s(self):
+        for d in self.sets():
+            m = json.load(open(os.path.join(d, 'companion.json')))
+            for n in ('running-right', 'running-left'):
+                c = m['clips'][n]
+                self.assertEqual(len(c['frames']), 16, (d, n))
+                self.assertEqual(sum(ms for _, ms in c['frames']), 1333, (d, n))
+                self.assertTrue(all(ms in (83, 84) for _, ms in c['frames']), (d, n))
+                self.assertTrue(c['loop'])
+
+    def test_the_walk_scale_is_the_atlas_scale(self):
+        import talos_clips as T
+        self.assertAlmostEqual(T.WALK_PPB, ATLAS.CELL2_RENDER / 7.2)
+        # 48 pt/s is 4 pt = 8 px at 2x per 83.3 ms cell: the planted foot's step
+        self.assertAlmostEqual(T.WALK_PX, 48 * 2 * 0.0833, delta=0.05)
+
+    def test_the_sleep_loop_row_is_20_cells_of_360_ms_and_the_loops_sheet_has_six_rows(self):
+        for d in self.sets():
+            m = json.load(open(os.path.join(d, 'companion.json')))
+            c = m['clips']['sleep-loop']
+            self.assertEqual((c['atlas'], c['row'], c['loop'], c['still']), ('talos-loops', 5, True, 0), d)
+            self.assertEqual(c['frames'], [[k, 360] for k in range(20)], d)
+            self.assertEqual(m['atlases']['talos-loops']['grid'], [20, 6], d)
+
+    def test_the_loop_starts_where_the_settle_ends(self):
+        """cell 0 of the loop is a byte-exact copy of the cell `sleep` ends on (nap's still, talos-life row 1), at both scales, so falling asleep
+        flows into the loop with no pop (atlas.seam_sleep_loop; the Mac pins the same in CompanionRealArtTests). The loop still breathes: its
+        last cell differs from cell 0"""
+        for sc, (w, h) in ((2, (192, 208)), (1, (96, 104))):
+            a = np.asarray(Image.open(os.path.join(COMMITTED, 'talos-loops-%dx.png' % sc)).convert('RGBA'))
+            b = np.asarray(Image.open(os.path.join(COMMITTED, 'talos-life-%dx.png' % sc)).convert('RGBA'))
+            loop0 = a[5 * h:6 * h, 0:w]
+            self.assertTrue(np.array_equal(loop0, b[1 * h:2 * h, 5 * w:6 * w]), 'sleep-loop cell 0 != sleep last cell at %dx' % sc)
+            self.assertFalse(np.array_equal(a[5 * h:6 * h, 19 * w:20 * w], loop0), 'sleep-loop does not move at %dx' % sc)
 
 
 class HideGuard(unittest.TestCase):

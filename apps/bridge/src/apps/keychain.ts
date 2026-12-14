@@ -178,7 +178,7 @@ export function securityRunner(
   }
 
   // ---- values ----
-  const decode = (account: string, payload: string): string => {
+  const decode = (_account: string, payload: string): string => {
     try {
       return new TextDecoder('utf-8', { fatal: true }).decode(b64urlDecode(payload))
     } catch {

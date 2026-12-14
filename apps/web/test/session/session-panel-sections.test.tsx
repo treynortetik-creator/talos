@@ -42,12 +42,12 @@ describe('the docked panel and sheet', () => {
     expect(screen.getByTestId('session-usage').textContent).not.toMatch(/5-hour/)
   })
 
-  it('has no Commands, MCP or Plugins tabs, and links to Settings > Session instead', async () => {
+  it('has no Commands, MCP or Plugins tabs, and links to Advanced > Models and tools instead', async () => {
     mount()
     await screen.findByTestId('session-panel')
     expect(screen.queryByRole('tablist')).toBeNull()
     expect(screen.queryByRole('tab', { name: 'Commands' })).toBeNull()
-    const link = screen.getByRole('link', { name: /Settings.*Your agent/ })
+    const link = screen.getByRole('link', { name: /Settings.*Models and tools/ })
     expect(link.getAttribute('href')).toBe('/settings/session')
   })
 
@@ -103,6 +103,6 @@ describe('inline in Settings', () => {
     mount(true)
     await screen.findByTestId('session-panel')
     expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Commands', 'Tools', 'Plugins'])
-    expect(screen.queryByRole('link', { name: /Settings.*Your agent/ })).toBeNull()
+    expect(screen.queryByRole('link', { name: /Settings.*Models and tools/ })).toBeNull()
   })
 })

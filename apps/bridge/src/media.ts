@@ -15,7 +15,7 @@ import { homedir } from 'node:os'
 import { basename, extname, isAbsolute, join, sep } from 'node:path'
 import { type AttachmentRefT, newId, sha256Hex } from '@talos-app/protocol'
 import type { BridgePaths } from './config.ts'
-import { ensureDir, writeFileAtomic } from './fsutil.ts'
+import { ensureDir, removeFile, writeFileAtomic } from './fsutil.ts'
 import { foldName } from './guards/os-sandbox-folder.ts'
 import { leadAttachRefusal } from './lead/marker-roots.ts'
 import type { Logger } from './log.ts'
@@ -473,6 +473,12 @@ export class MediaStore {
     const id = newId('md')
     const path = join(this.p.media, `${id}${extname(name)}`)
     writeFileSync(path, bytes, { mode: 0o600 })
-    return this.upload(path, { role, name, mime })
+    try {
+      return await this.upload(path, { role, name, mime })
+    } catch (error) {
+      // On success the sidecar points to this file for rehydration.
+      removeFile(path)
+      throw error
+    }
   }
 }

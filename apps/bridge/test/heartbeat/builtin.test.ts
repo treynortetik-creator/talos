@@ -1,10 +1,10 @@
 // The three built-in sources, run through the real runner. `gh` is a small script that answers like GitHub's API (response
 // shapes checked against real `gh api` output for pulls, commit status, check-runs and notifications on 2026-11-04) and
 // refuses like `gh` does (a path it has no answer for is a 404 and exit 1; signed out is exit 4 with the login hint).
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test'
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, watch, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { fakeClock } from '@talos-app/testkit'
+import { fakeClock, waitForPidToVanish } from '@talos-app/testkit'
 import type { RunNote } from '../../src/schedules/sidecar.ts'
 import { fileShare } from '../../src/share/inbox-file.ts'
 import { type Harness, startHarness } from '../helpers.ts'
@@ -442,7 +442,9 @@ describe('github', () => {
     expect(sourceOf(out.result, 'gh')?.ok).toBe(false)
     expect(sourceOf(out.result, 'gh')?.error).toContain('gh failed')
     expect(Date.now() - t0).toBeLessThan(2500) // waiting out the siblings would take 3 s or more
-    await Bun.sleep(3500)
+    const inflight = join(dir, 'inflight')
+    const pids = existsSync(inflight) ? readdirSync(inflight).map(Number) : []
+    expect((await Promise.all(pids.map((pid) => waitForPidToVanish(pid)))).every(Boolean)).toBe(true)
     let finished = ''
     try {
       finished = readFileSync(join(dir, 'finished.log'), 'utf8')
@@ -478,8 +480,20 @@ describe('github', () => {
 
   test('a hanging gh is killed at the source timeout', async () => {
     await start({ ghBin: fakeGh({}, { hang: true }) })
-    const out = await k.run(config([ghSource()]))
-    expect(sourceOf(out.result, 'gh')?.error).toContain('no answer within 5 s')
+    const { promise: started, resolve: childStarted } = Promise.withResolvers<void>()
+    const watcher = watch(dir, () => {
+      if (calls().length > 0) childStarted()
+    })
+    jest.useFakeTimers()
+    try {
+      const result = k.run(config([ghSource()]))
+      await started
+      jest.advanceTimersByTime(5000)
+      expect(sourceOf((await result).result, 'gh')?.error).toContain('no answer within 5 s')
+    } finally {
+      watcher.close()
+      jest.useRealTimers()
+    }
   }, 15_000) // the 5 s source limit has to run out first: over bun's 5 s default
 
   test('hostile PR and notification text is escaped; a malformed row does not take the others down', async () => {

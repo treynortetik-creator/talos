@@ -333,4 +333,18 @@ describe('dialogs and the approval sheet own the keyboard', () => {
     ctrl('KeyK', 'k')
     await waitFor(() => expect(usePalette.getState().mode).toBe('palette'))
   })
+  it('reports the queued delivery state of an offline skill pick', async () => {
+    const { client, send } = await mount()
+    send.mockRestore()
+    const realSend = vi.spyOn(client, 'sendMessage')
+    act(() => client.store.setState({ connection: 'offline' }))
+    open()
+    type('/release-notes')
+    await act(async () => {
+      fireEvent.keyDown(input(), { key: 'Enter' })
+    })
+    expect(await realSend.mock.results[0]!.value).toMatchObject({ state: 'queued' })
+    await waitFor(() => expect(screen.getByRole('status').textContent).not.toBe('Sending…'))
+    expect(screen.getByRole('status').textContent).toMatch(/queued/i)
+  })
 })

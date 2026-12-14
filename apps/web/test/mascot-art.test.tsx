@@ -12,6 +12,12 @@ import { Mascot } from '../src/ui/Mascot.tsx'
 import * as clips from '../src/ui/mascotClips.ts'
 import { gazeSheets, hasSeasonalArt, mascotArt, type Pose, pickClip } from '../src/ui/mascotClips.ts'
 
+// The mascot draws only in the Mac app's window (owner, 2026-12-13): these tests are about the mascot, so they run as the Mac app.
+vi.mock('../src/lib/native/detect.ts', async (orig) => ({
+  ...(await orig<typeof import('../src/lib/native/detect.ts')>()),
+  detectShell: () => 'desktop' as const,
+}))
+
 vi.mock('../src/ui/mascotClips.ts', async (original) => {
   const real = await original<typeof import('../src/ui/mascotClips.ts')>()
   return { ...real, hasSeasonalArt: vi.fn(real.hasSeasonalArt) }

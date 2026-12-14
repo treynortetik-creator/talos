@@ -5,21 +5,27 @@ import {
   AgentConfig,
   type AgentConfigT,
   checkConfigPatch,
+  dedicatedSettings,
   type HealthStatusT,
   THREAD_SESSIONS_FEATURE,
   type ThreadT,
   type WorkersStatusT,
 } from '@talos-app/protocol'
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { resetAgentDraft } from '../../src/features/agent-config/draftStore.ts'
 import { OfferedModels } from '../../src/features/session/OfferedModels.tsx'
-import { SettingsScreen, WRITES_SYNCED_CONFIG } from '../../src/features/settings/SettingsScreen.tsx'
+import {
+  SETTINGS_GROUPS,
+  SettingsScreen,
+  useSections,
+  WRITES_SYNCED_CONFIG,
+} from '../../src/features/settings/SettingsScreen.tsx'
 import { NotificationsSection } from '../../src/features/settings/sections.tsx'
 import { VoiceSettingsSection } from '../../src/features/spoken-replies/index.tsx'
-import { ThreadSessionsSection } from '../../src/features/thread-sessions/ThreadSessionsSection.tsx'
+import { WorkerLimits } from '../../src/features/thread-sessions/ThreadSessionsSection.tsx'
 import { ThreadOverviewPage, ThreadOverviewScreen } from '../../src/features/threads/overview/ThreadOverview.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
 import type { FakeClient } from '../../src/lib/fakeClient.ts'
@@ -41,7 +47,12 @@ function WhereSearch() {
   return <span data-testid="where">{useLocation().search}</span>
 }
 function WherePath() {
-  return <span data-testid="where">{useLocation().pathname}</span>
+  const at = useLocation()
+  return <span data-testid="where">{at.pathname}</span>
+}
+function WhereFull() {
+  const at = useLocation()
+  return <span data-testid="where-full">{`${at.pathname}${at.search}${at.hash}`}</span>
 }
 
 const cfg = (c: FakeClient) => c.store.getState().config as AgentConfigT
@@ -90,6 +101,16 @@ describe('Message text in browser notifications', () => {
 })
 
 describe('Quiet hours live in Notifications', () => {
+  it('shows the time zone it uses and links to where it is changed', () => {
+    const client = setup()
+    withTrip(client, { timezone: 'Etc/GMT+5' })
+    renderWith(<NotificationsSection readOnly={false} />, client)
+    const box = screen.getByTestId('quiet-window')
+    expect(box.textContent).toMatch(/Etc\/GMT\+5/)
+    const link = within(box).getByRole('link', { name: /time zone/i })
+    expect(link.getAttribute('href')).toBe('/settings/agent-threads?section=agent')
+  })
+
   it.each(['start', 'end'] as const)('restores the saved %s on leaving an incomplete time', (field) => {
     const client = setup()
     const quiet = { start: '22:00', end: '07:00' }
@@ -536,7 +557,7 @@ describe('Thread sessions limits', () => {
       <StorageProvider storage={createMemoryStorage()}>
         <ClientProvider client={client}>
           <MemoryRouter>
-            <ThreadSessionsSection readOnly={readOnly} />
+            <WorkerLimits readOnly={readOnly} />
           </MemoryRouter>
         </ClientProvider>
       </StorageProvider>,
@@ -657,6 +678,13 @@ describe('Models offered', () => {
     renderWith(<OfferedModels readOnly />, setup({ macOffline: true }))
     expect((screen.getByLabelText('Add a model') as HTMLInputElement).disabled).toBe(true)
   })
+
+  it('renders the offered-model editor while configuration is loading', () => {
+    const client = setup()
+    client.store.setState({ config: null })
+    renderWith(<OfferedModels readOnly={false} />, client)
+    expect((screen.getByLabelText('Add a model') as HTMLInputElement).disabled).toBe(true)
+  })
 })
 
 // ---- The settings page itself ---------------------------------------------------------------------------------------------
@@ -670,8 +698,6 @@ describe('SettingsScreen', () => {
             <Routes>
               <Route path="/settings" element={<SettingsScreen />} />
               <Route path="/settings/:section" element={<SettingsScreen />} />
-              <Route path="/settings/health" element={<span data-testid="health-route" />} />
-              <Route path="/settings/integrations" element={<span data-testid="integrations-route" />} />
             </Routes>
           </MemoryRouter>
         </ClientProvider>
@@ -679,35 +705,75 @@ describe('SettingsScreen', () => {
     )
   }
 
-  it('lists the renamed and merged sections: Integrations, Health; no Connection, no Webhooks', async () => {
-    window.matchMedia = ((q: string) => ({
-      matches: false,
-      media: q,
-      addEventListener() {},
-      removeEventListener() {},
-      addListener() {},
-      removeListener() {},
-      onchange: null,
-      dispatchEvent: () => false,
-    })) as never
-    at(setup(), '/settings')
-    const nav = await screen.findByRole('navigation', { name: 'Settings sections' })
-    const names = within(nav)
-      .getAllByRole('link')
-      .map((a) => a.textContent?.trim())
-    expect(names).toContain('Integrations')
-    expect(names).not.toContain('Telegram')
-    expect(names).toContain('Health')
-    expect(names).not.toContain('Connection')
-    expect(names).not.toContain('Webhooks')
+  it('assigns every registered section and moved control to exactly one heading', () => {
+    const { result } = renderHook(useSections)
+    const keys = SETTINGS_GROUPS.flatMap((g) => g.sections)
+    expect(keys.toSorted()).toEqual(
+      [
+        ...result.current.map((s) => s.id),
+        'names',
+        'approvals',
+        'limits',
+        'report',
+        'work-wording',
+        'connection-keys',
+      ].sort(),
+    )
+    expect(new Set(keys).size).toBe(keys.length)
+    expect(SETTINGS_GROUPS.map((g) => g.title)).toEqual([
+      'Account & devices',
+      'Notifications & voice',
+      'Appearance & shortcuts',
+      'My agent & threads',
+      'Privacy & sharing',
+      'Help & updates',
+      'Advanced',
+    ])
   })
 
-  it('/settings/connection redirects to Health; Integrations and Health open their own routes', async () => {
-    const a = at(setup(), '/settings/connection')
-    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/settings/health'))
-    a.unmount()
-    at(setup(), '/settings/integrations')
-    await waitFor(() => expect(screen.getByTestId('integrations-route')).toBeTruthy())
+  it.each([
+    ['account', '/settings/account-devices?section=account'],
+    ['integrations', '/settings/privacy-sharing?section=integrations'],
+    ['health', '/settings/help-updates?section=health'],
+    ['bug-reports', '/settings/advanced?section=bug-reports'],
+    ['thread-sessions', '/settings/agent-threads?section=thread-sessions'],
+    ['session', '/settings/advanced?section=session'],
+    ['notifications', '/settings/notifications-voice?section=notifications'],
+  ])('the old /settings/%s bookmark lands on the panel that owns it, with no "original" mode', async (id, to) => {
+    const client = setup()
+    client.store.setState((s) => ({
+      config: s.config && { ...s.config, dedicated: { ...dedicatedSettings(s.config), enabled: true } },
+    }))
+    render(
+      <StorageProvider storage={createMemoryStorage()}>
+        <ClientProvider client={client}>
+          <MemoryRouter initialEntries={[`/settings/${id}`]}>
+            <WhereFull />
+            <Routes>
+              <Route path="/settings/:section" element={<SettingsScreen />} />
+            </Routes>
+          </MemoryRouter>
+        </ClientProvider>
+      </StorageProvider>,
+    )
+    await waitFor(() => expect(screen.getByTestId('where-full').textContent).toBe(to))
+  })
+
+  it('My agent & threads → Agent holds the guided "Set up my agent" step; Advanced has no setup panel', async () => {
+    const client = setup()
+    at(client, '/settings/agent-threads?section=agent')
+    expect(await screen.findByRole('button', { name: 'Set up my agent' })).toBeTruthy()
+    cleanup()
+    at(client, '/settings/advanced')
+    await screen.findByRole('navigation', { name: 'Advanced' })
+    expect(screen.queryByRole('link', { name: 'Set up my agent' })).toBeNull()
+  })
+
+  it('the old Connection page opens the connection details', async () => {
+    stubStatus()
+    at(setup(), '/settings/connection')
+    expect(await screen.findByTestId('connection-block')).toBeTruthy()
+    expect(screen.getByTestId('where').textContent).toBe('/settings/help-updates')
   })
 
   it('every section that writes synced config is read-only, and says so, with the Mac offline (U11)', async () => {

@@ -2,7 +2,7 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { REPO, run, type Sandbox, sandbox, snapshot, treeHash } from './root-install-harness.ts'
+import { firstInstall, REPO, run, type Sandbox, sandbox, snapshot, treeHash } from './root-install-harness.ts'
 
 describe('root install.sh', () => {
   describe('a second clone does not hijack an existing agent', () => {
@@ -15,8 +15,8 @@ describe('root install.sh', () => {
       writeFileSync(st, readFileSync(st, 'utf8').split(REPO).join('/home/alex/old-clone'))
     }
     it('needs your OK (exit 10) without --repoint, names both clones, and changes nothing', () => {
-      const sb = sandbox()
-      expect(run(sb, ['--no-app', '--yes']).code).toBe(0)
+      const { sb, first } = firstInstall(['--no-app', '--yes'])
+      expect(first.code).toBe(0)
       point(sb)
       const before = snapshot(sb.agent)
       const r = run(sb, ['--no-app', '--yes'])
@@ -28,14 +28,14 @@ describe('root install.sh', () => {
     }, 120_000)
 
     it('records the clone as a comment line in start-talos.sh', () => {
-      const sb = sandbox()
-      expect(run(sb, ['--no-app', '--yes']).code).toBe(0)
+      const { sb, first } = firstInstall(['--no-app', '--yes'])
+      expect(first.code).toBe(0)
       expect(readFileSync(join(sb.agent, 'start-talos.sh'), 'utf8').split('\n')).toContain(`# talos-clone: ${REPO}`)
     }, 120_000)
 
     it('a clone path with a space is told apart from this clone, and the same path is accepted', () => {
-      const sb = sandbox()
-      expect(run(sb, ['--no-app', '--yes']).code).toBe(0)
+      const { sb, first } = firstInstall(['--no-app', '--yes'])
+      expect(first.code).toBe(0)
       const st = join(sb.agent, 'start-talos.sh')
       const orig = readFileSync(st, 'utf8')
       writeFileSync(st, orig.replace(`# talos-clone: ${REPO}`, '# talos-clone: /home/alex/my clones/talos app'))
@@ -79,8 +79,8 @@ describe('root install.sh', () => {
     ])(
       'fails closed on %s: needs your OK (exit 10) without --repoint, nothing changed',
       (_n, edit) => {
-        const sb = sandbox()
-        expect(run(sb, ['--no-app', '--yes']).code).toBe(0)
+        const { sb, first } = firstInstall(['--no-app', '--yes'])
+        expect(first.code).toBe(0)
         edit(sb)
         const before = treeHash(sb.agent)
         const r = run(sb, ['--no-app', '--yes'])
@@ -92,8 +92,8 @@ describe('root install.sh', () => {
     )
 
     it('--repoint moves both files to this clone', () => {
-      const sb = sandbox()
-      expect(run(sb, ['--no-app', '--yes']).code).toBe(0)
+      const { sb, first } = firstInstall(['--no-app', '--yes'])
+      expect(first.code).toBe(0)
       point(sb)
       const r = run(sb, ['--no-app', '--yes', '--repoint'])
       expect(r.code, r.out).toBe(0)

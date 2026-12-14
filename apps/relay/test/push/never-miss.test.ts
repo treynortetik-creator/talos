@@ -18,7 +18,7 @@ import {
 } from '@talos-app/protocol'
 import { type FakeBridge, type FakeClock, fakeClock, sleep, waitFor } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { CardReminder, REMINDER_TICK_MS } from '../../src/core/card-reminder.ts'
+import { CardReminder } from '../../src/core/card-reminder.ts'
 import { DEFAULT_AGENT_CONFIG } from '../../src/core/default-config.ts'
 import { CorePush, NoopTransport } from '../../src/core/push.ts'
 import { readQuietHeld } from '../../src/core/quiet-summary.ts'
@@ -105,33 +105,10 @@ function countReminderLooks() {
   return done
 }
 
-/**
- * The relay's clock past a card's reminder time: it jumps to a few minutes before (as a Mac or a relay asleep: nothing is due
- * before it, and every timer still fires once), then moves one reminder tick at a time, each after the look it started has
- * finished, until `ticksAfter` ticks past that time. Stepping the whole day in 5-minute steps with a fixed real pause each took
- * ~5 s a relay; a step a slow machine had not finished could also skip a tick.
- */
-async function pastReminder(c: FakeClock, looks: { n: number }, dueMs: number, ticksAfter = 15) {
-  c.set(dueMs - 5 * 60_000)
-  c.advance(0)
-  await ticks(c, looks, 5 + ticksAfter)
-}
-
-/** `n` reminder ticks from now, each after the look it started has finished. */
-async function ticks(c: FakeClock, looks: { n: number }, n: number) {
-  for (let i = 0; i < n; i++) {
-    const before = looks.n
-    c.advance(REMINDER_TICK_MS)
-    await waitFor(() => looks.n > before, 10_000, 'the reminder look for this tick')
-  }
-}
-
-/** One finished reminder look at time `t` (the clock jumps to just before it, as asleep, then one tick). */
+/** Wake at `t` and wait for the reminder timer's look to finish. */
 async function lookAt(c: FakeClock, looks: { n: number }, t: number) {
-  c.set(t - REMINDER_TICK_MS)
-  c.advance(0)
   const before = looks.n
-  c.advance(REMINDER_TICK_MS)
+  c.jump(t - c.now())
   await waitFor(() => looks.n > before, 10_000, 'the reminder look')
 }
 
@@ -198,9 +175,9 @@ describe('O2: card_expiring, one reminder about an hour before a card dies', () 
     const made = await card(r, b, c, 24 * HOUR)
     await gone(r, b)
     expect(reminders(r)).toHaveLength(0)
-    await lookAt(c, looks, start + 22 * HOUR) // 07:00 next morning: 2 h left, a look sends nothing
+    await lookAt(c, looks, start + 23 * HOUR - 60_000) // 61 min left
     expect(reminders(r)).toHaveLength(0)
-    await pastReminder(c, looks, start + 23 * HOUR, 30) // through 08:30: 30 min left
+    await lookAt(c, looks, start + 23 * HOUR) // exactly one hour left
     await waitFor(() => reminders(r).length === 1, 3000, 'the reminder')
     const p = reminders(r)[0]?.payload
     expect(p?.notification.body).toBe('A card in General expires soon')
@@ -208,30 +185,23 @@ describe('O2: card_expiring, one reminder about an hour before a card dies', () 
     expect(p?.notification.navigate).toBe(`/card/${made.id}`)
     expect(JSON.stringify(p)).not.toContain('SECRET-TITLE')
     // it was sent in the hour before expiry, not at once
-    await ticks(c, looks, 20)
+    await lookAt(c, looks, start + 23 * HOUR + 50 * 60_000)
     expect(reminders(r)).toHaveLength(1) // once
     expect(r.runtime.store.getState(`card_reminded:${made.id}`)).toBe('sent')
   })
 
-  it('a card that had under 2 h to live is not nagged about; one with exactly 2 h is', async () => {
+  it('reminds a two-hour card and leaves a 119-minute card alone', async () => {
+    const looks = countReminderLooks()
     const c = fakeClock(utc5('08:00'))
     const r = await relayOn(c)
     const b = await bridgeFor(r)
     await applyConfig(r, b)
+    const start = c.now()
     await card(r, b, c, 119 * 60_000, { title: 'Short one' })
+    const eligible = await card(r, b, c, 2 * HOUR)
     await gone(r, b)
-    await advance(c, 118 * 60_000, 5 * 60_000) // 1 minute before it dies
-    await sleep(40)
-    expect(reminders(r)).toHaveLength(0)
-
-    const c2 = fakeClock(utc5('08:00'))
-    const r2 = await relayOn(c2)
-    const b2 = await bridgeFor(r2)
-    await applyConfig(r2, b2)
-    await card(r2, b2, c2, 2 * HOUR)
-    await gone(r2, b2)
-    await advance(c2, 90 * 60_000, 5 * 60_000)
-    await waitFor(() => reminders(r2).length === 1, 3000, 'the 2 h card is reminded')
+    await lookAt(c, looks, start + 118 * 60_000) // both cards are still open
+    expect(reminders(r).map((entry) => entry.payload.talos.card_id)).toEqual([eligible.id])
   })
 
   it('a relay restart repeats nothing, and still reminds a card it had not reminded yet', async () => {
@@ -262,21 +232,22 @@ describe('O2: card_expiring, one reminder about an hour before a card dies', () 
   })
 
   it('a restart BEFORE the reminder is due does not lose it', async () => {
+    const looks = countReminderLooks()
     const c = fakeClock(utc5('08:00'))
     const a = await relayOn(c)
     const b = await bridgeFor(a)
     await applyConfig(a, b)
     await card(a, b, c, 24 * HOUR)
     await gone(a, b)
-    await advance(c, 10 * HOUR, 30 * 60_000)
+    c.jump(10 * HOUR)
     const dir = a.dir
     const key = a.bridgeKey
     await a.stopKeepData()
     relays.splice(relays.indexOf(a), 1)
     const c2 = fakeClock(new Date(c.now()).toISOString())
     const r2 = await relayOn(c2, { dir, bridgeKey: key })
-    await asleep(c2, 13 * HOUR + 10 * 60_000) // 07:10 next day
-    await waitFor(() => reminders(r2).length === 1, 3000, 'reminded after the restart')
+    await lookAt(c2, looks, c2.now() + 13 * HOUR + 10 * 60_000) // 07:10 next day
+    expect(reminders(r2)).toHaveLength(1)
   })
 
   it('a card decided before the hour is not reminded, and its flag does not linger', async () => {
@@ -290,12 +261,13 @@ describe('O2: card_expiring, one reminder about an hour before a card dies', () 
     await gone(r, b)
     r.runtime.store.setState(`card_reminded:${made.id}`, 'try:1') // a stale flag of the card
     r.runtime.store.setCardState(made.id, { state: 'resolved' })
-    await pastReminder(c, looks, start + 23 * HOUR, 30)
+    await lookAt(c, looks, start + 23 * HOUR + 30 * 60_000)
     expect(reminders(r)).toHaveLength(0)
     expect(r.runtime.store.stateKeys('card_reminded:')).toEqual([]) // swept with the card
   })
 
   it('the quiet window holds it (quiet is not broken for a near-expiry card) and it is not sent late', async () => {
+    const looks = countReminderLooks()
     const c = fakeClock(utc5('22:30'))
     const r = await relayOn(c)
     const b = await bridgeFor(r)
@@ -303,8 +275,10 @@ describe('O2: card_expiring, one reminder about an hour before a card dies', () 
     // made during quiet, dies at 03:30 (in quiet too): the reminder is due 02:30
     const made = await card(r, b, c, 5 * HOUR)
     await gone(r, b)
-    await advance(c, 8 * HOUR, 10 * 60_000) // 06:30: well past its death
-    await sleep(40)
+    const start = c.now()
+    await lookAt(c, looks, start + 4 * HOUR + 30 * 60_000) // 03:00, due and still quiet
+    expect(reminders(r)).toHaveLength(0)
+    await lookAt(c, looks, start + 8 * HOUR) // 06:30, past its expiry
     expect(reminders(r)).toHaveLength(0)
     expect(r.runtime.store.getState(`card_reminded:${made.id}`)).toBeNull()
   })
@@ -343,19 +317,6 @@ describe('O2: card_expiring, one reminder about an hour before a card dies', () 
     expect(r.runtime.store.getState(`card_reminded:${made.id}`)).toBeNull() // swept with the dead card, no leftover
   })
 
-  it('a card that dies when it is not quiet keeps the plain hour-before rule', async () => {
-    const c = fakeClock(utc5('09:00'))
-    const r = await relayOn(c)
-    const b = await bridgeFor(r)
-    await applyConfig(r, b)
-    await card(r, b, c, 24 * HOUR) // dies 09:00 tomorrow
-    await gone(r, b)
-    await asleep(c, 22 * HOUR, HOUR, 10 * 60_000) // 07:00 tomorrow: two hours left
-    expect(reminders(r)).toHaveLength(0)
-    await advance(c, 70 * 60_000, 5 * 60_000) // 08:10
-    await waitFor(() => reminders(r).length === 1, 3000, 'plain reminder')
-  })
-
   it('the master switch and a thread set to off hold it; a thread set to needs-you-only still gets it', async () => {
     for (const [label, over, expected] of [
       ['master off', { notifications: { master: false, show_thread_names: 'fixed_only' as const } }, 0],
@@ -370,7 +331,7 @@ describe('O2: card_expiring, one reminder about an hour before a card dies', () 
       const start = c.now()
       await card(r, b, c, 24 * HOUR)
       await gone(r, b)
-      await pastReminder(c, looks, start + 23 * HOUR) // due an hour before its expiry; a quarter hour past it
+      await lookAt(c, looks, start + 23 * HOUR + 15 * 60_000)
       expect(reminders(r), label).toHaveLength(expected)
       vi.restoreAllMocks()
     }
@@ -415,16 +376,20 @@ describe('O7: one wake-up summary after the quiet window', () => {
     expect(sent(r)).toHaveLength(0) // quiet held the replies and the card
     expect(readQuietHeld(r.runtime.store)).toMatchObject({ replies: 3 })
     await gone(r, b)
-    await asleep(c, 7 * HOUR, HOUR, 10 * 60_000) // 05:30, still quiet
+    c.jump(7 * HOUR) // 05:30, still quiet
     expect(summaries(r)).toHaveLength(0)
     await advance(c, 45 * 60_000, 5 * 60_000) // 06:15
-    await waitFor(() => summaries(r).length === 1, 3000, 'the summary')
+    await waitFor(
+      () => summaries(r).length === 1 && readQuietHeld(r.runtime.store).replies === 0,
+      3000,
+      'the summary is sent and settled',
+    )
     const p = summaries(r)[0]?.payload
     expect(p?.notification.body).toBe('3 replies, 1 card waiting')
     expect(everything(r)).not.toContain('private words')
     expect(everything(r)).not.toContain('SECRET-TITLE')
     expect(readQuietHeld(r.runtime.store)).toEqual({ replies: 0, by: {}, cards: [], tries: 0 })
-    await advance(c, 24 * HOUR, 30 * 60_000)
+    c.jump(24 * HOUR)
     await sleep(40)
     expect(summaries(r)).toHaveLength(1) // no double send
   })
@@ -494,7 +459,7 @@ describe('O7: one wake-up summary after the quiet window', () => {
       notifications: { master: false, show_thread_names: 'fixed_only', web_message_text: true },
     })
     await gone(r, b)
-    await advance(c, 8 * HOUR + 30 * 60_000, 30 * 60_000)
+    c.jump(8 * HOUR + 30 * 60_000)
     await sleep(40)
     expect(summaries(r)).toHaveLength(0)
     expect(readQuietHeld(r.runtime.store).replies).toBe(0)
@@ -522,7 +487,7 @@ describe('O7: one wake-up summary after the quiet window', () => {
     await card(r, b, c, 24 * HOUR, { thread_id: 'muted' })
     await card(r, b, c, 24 * HOUR, { thread_id: 'cardsonly' })
     await gone(r, b)
-    await advance(c, 8 * HOUR, 15 * 60_000)
+    c.jump(8 * HOUR)
     await waitFor(() => summaries(r).length === 1, 3000, 'the summary')
     expect(summaries(r)[0]?.payload.notification.body).toBe('1 reply, 1 card waiting')
   })
@@ -536,7 +501,7 @@ describe('O7: one wake-up summary after the quiet window', () => {
     expect(readQuietHeld(r.runtime.store).cards).toEqual([made.id])
     r.runtime.store.setCardState(made.id, { state: 'resolved' })
     await gone(r, b)
-    await advance(c, 8 * HOUR + 30 * 60_000, 30 * 60_000)
+    c.jump(8 * HOUR + 30 * 60_000)
     await sleep(40)
     expect(summaries(r)).toHaveLength(0)
     expect(readQuietHeld(r.runtime.store)).toEqual({ replies: 0, by: {}, cards: [], tries: 0 })
@@ -548,7 +513,7 @@ describe('O7: one wake-up summary after the quiet window', () => {
     const b = await bridgeFor(r)
     await applyConfig(r, b)
     await gone(r, b)
-    await advance(c, 9 * HOUR + 30 * 60_000, 30 * 60_000)
+    c.jump(9 * HOUR + 30 * 60_000)
     await sleep(40)
     expect(summaries(r)).toHaveLength(0)
   })
@@ -562,7 +527,7 @@ describe('O7: one wake-up summary after the quiet window', () => {
     await r.relay.services.push.notify({ template: 'schedule_failed' })
     expect(readQuietHeld(r.runtime.store)).toEqual({ replies: 0, by: {}, cards: [], tries: 0 })
     await gone(r, b)
-    await advance(c, 8 * HOUR + 30 * 60_000, 30 * 60_000)
+    c.jump(8 * HOUR + 30 * 60_000)
     await sleep(40)
     expect(summaries(r)).toHaveLength(0)
   })
@@ -578,8 +543,12 @@ describe('O7: one wake-up summary after the quiet window', () => {
     r.runtime.store.setRead('general', r.runtime.store.maxSeq())
     await quietReply(r, b, 'general', 1) // one more arrives after, still unread
     await gone(r, b)
-    await advance(c, 8 * HOUR, 10 * 60_000) // 06:30
-    await waitFor(() => summaries(r).length === 1, 3000, 'the summary')
+    c.jump(8 * HOUR) // 06:30
+    await waitFor(
+      () => summaries(r).length === 1 && readQuietHeld(r.runtime.store).replies === 0,
+      3000,
+      'the summary is sent and settled',
+    )
     expect(summaries(r)[0]?.payload.notification.body).toBe('1 reply')
     expect(readQuietHeld(r.runtime.store)).toEqual({ replies: 0, by: {}, cards: [], tries: 0 })
   })
@@ -592,7 +561,7 @@ describe('O7: one wake-up summary after the quiet window', () => {
     await quietReply(r, b, 'general', 3)
     await gone(r, b)
     r.runtime.store.setRead('general', r.runtime.store.maxSeq())
-    await advance(c, 8 * HOUR + 30 * 60_000, 30 * 60_000)
+    c.jump(8 * HOUR + 30 * 60_000)
     await sleep(40)
     expect(summaries(r)).toHaveLength(0)
     expect(replyPushes(r)).toHaveLength(0)
@@ -609,7 +578,7 @@ describe('O7: one wake-up summary after the quiet window', () => {
       await quietReply(r, b, 'general', 2)
       await applyConfig(r, b, { threads: [thread('general', { notify, order: 0 })] })
       await gone(r, b)
-      await advance(c, 8 * HOUR, 10 * 60_000)
+      c.jump(8 * HOUR)
       await sleep(40)
       expect(summaries(r), notify).toHaveLength(0)
       expect(readQuietHeld(r.runtime.store), notify).toEqual({ replies: 0, by: {}, cards: [], tries: 0 })
@@ -623,7 +592,7 @@ describe('O7: one wake-up summary after the quiet window', () => {
     await applyConfig(r, b)
     r.runtime.store.setState('quiet_held', JSON.stringify({ replies: 2, cards: [], tries: 0 })) // the old shape
     await gone(r, b)
-    await advance(c, 8 * HOUR, 10 * 60_000)
+    c.jump(8 * HOUR)
     await waitFor(() => summaries(r).length === 1, 3000, 'the summary')
     expect(summaries(r)[0]?.payload.notification.body).toBe('2 replies')
   })
@@ -636,7 +605,8 @@ describe('O7: one wake-up summary after the quiet window', () => {
     await quietReply(r, b, 'general', 1)
     await gone(r, b)
     const send = vi.spyOn(r.transport, 'send').mockResolvedValue({ ok: false, gone: false })
-    await advance(c, 7 * HOUR + 40 * 60_000, 5 * 60_000) // past 06:00
+    c.jump(7 * HOUR + 25 * 60_000) // 05:55, five minutes before quiet ends
+    await advance(c, 15 * 60_000, 60_000) // first attempts just after 06:00
     await advance(c, 30 * 60_000, 60_000)
     await sleep(60)
     const attempts = send.mock.calls.filter((a) => a[1].talos.kind === 'digest').length

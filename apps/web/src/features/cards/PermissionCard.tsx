@@ -42,6 +42,7 @@ import { cn } from '../../ui/cn.ts'
 import { IconAlert } from '../../ui/icons.tsx'
 import { Button } from '../../ui/index.ts'
 import { Textarea } from '../../ui/textarea.tsx'
+import type { PermissionReview } from './usePermissionReview.ts'
 import { useVisualViewport } from './useVisualViewport.ts'
 import { formatExpiry, revealHidden } from './util.ts'
 
@@ -50,6 +51,7 @@ const PREVIEW_CHARS = 160
 
 type Props = {
   card: CardT
+  review?: PermissionReview | undefined
   header: ReactNode
   titleId: string
   rootRef: Ref<HTMLElement>
@@ -94,7 +96,10 @@ function proposedPlan(card: CardT): { text: string; hasOtherInputs: boolean } | 
 export function PermissionCardLive(props: Props) {
   const { card, header, titleId, rootRef, pulse, hash, now, busy, error, timeZone, onDeny } = props
   const allowable = permissionCardAllowsPrimary(card)
-  const [open, setOpen] = useState(false)
+  const [localOpen, setLocalOpen] = useState(false)
+  const open = props.review?.open ?? localOpen
+  const showReview = props.review?.show ?? (() => setLocalOpen(true))
+  const closeReview = props.review?.close ?? (() => setLocalOpen(false))
   const summary = card.fields.find((f) => f.key === 'summary')
   const maybeAnswered = now - Date.parse(card.created_at) >= PERMISSION_MAYBE_ANSWERED_MS
   const reason = card.warning ?? (allowable ? null : "This card can't approve the call.")
@@ -190,7 +195,7 @@ export function PermissionCardLive(props: Props) {
         </Button>
         {allowable ? (
           <>
-            <Button variant="ghost" disabled={busy} onClick={() => setOpen(true)} data-testid="permission-open">
+            <Button variant="ghost" disabled={busy} onClick={showReview} data-testid="permission-open">
               Details
             </Button>
             <Button
@@ -221,9 +226,7 @@ export function PermissionCardLive(props: Props) {
       <p className="mt-2 font-mono text-xs text-text-2" data-testid="card-expiry">
         Expires {formatExpiry(new Date(cardExpiryMs(card)).toISOString(), timeZone, now)} if untouched
       </p>
-      {open && allowable ? (
-        <ApprovalSheet {...props} summaryValue={summary?.value} onClose={() => setOpen(false)} />
-      ) : null}
+      {open && allowable ? <ApprovalSheet {...props} summaryValue={summary?.value} onClose={closeReview} /> : null}
     </article>
   )
 }

@@ -10,7 +10,10 @@ import { EventRow } from '../../src/features/inbox/EventRow.tsx'
 import { InboxScreen } from '../../src/features/inbox/InboxScreen.tsx'
 import { UndoStrip } from '../../src/features/inbox/undo.tsx'
 import { ItemSheet } from '../../src/features/threads/ItemSheet.tsx'
+import { ThreadScreen } from '../../src/features/threads/ThreadScreen.tsx'
 import { createHttp } from '../../src/lib/http.ts'
+import { createSocketClient } from '../../src/lib/socketClient.ts'
+import { createMemoryStorage } from '../../src/lib/storage.ts'
 import { makeItem, renderWith, setup } from '../cards/helpers.tsx'
 
 function swipe(el: HTMLElement, dx: number) {
@@ -58,14 +61,16 @@ describe('Undo', () => {
     await waitFor(() => expect(stateOf(client, item.id)).toBe('read'))
   })
 
-  it('Done from the item sheet offers Undo too', async () => {
-    const item = makeItem({ title: 'From the sheet', state: 'read' })
+  it('Done from the Inbox item sheet offers exactly one visible Undo', async () => {
+    const item = makeItem({ source: 'generic', title: 'Build finished', priority: 'normal' })
     const client = setup({ inbox: [item] })
-    renderWith(<InboxScreen />, client)
-    await userEvent.click(screen.getByText('From the sheet'))
+    renderWith(<ThreadScreen />, client, '/t/inbox', '/t/:thread')
+    await userEvent.click(await screen.findByRole('button', { name: /Build finished/ }))
     await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Done' }))
     expect(stateOf(client, item.id)).toBe('done')
-    await userEvent.click(await screen.findByRole('button', { name: 'Undo' }))
+    const undo = await screen.findAllByRole('button', { name: 'Undo' })
+    expect(undo.map((button) => button.textContent)).toEqual(['Undo'])
+    await userEvent.click(undo[0]!)
     await waitFor(() => expect(stateOf(client, item.id)).toBe('read'))
   })
 
@@ -295,4 +300,22 @@ describe('Done view (real mode: GET /api/inbox?state=done)', () => {
     expect(stateOf(client, doneItem.id)).toBe('read')
     expect(refetch).not.toHaveBeenCalled()
   })
+})
+
+it('keeps an undone snooze open until the queued change reaches the relay', async () => {
+  const original = makeItem({ state: 'new' })
+  const snoozed = { ...original, state: 'snoozed' as const, snooze_until: '2099-01-01T08:00:00Z' }
+  const feed = (items: (typeof original)[]) => ({ items, counts: { priority: 1, other: 0 } })
+  const client = createSocketClient({
+    storage: createMemoryStorage(),
+    fetchImpl: async () => Response.json(feed([snoozed])),
+  })
+  try {
+    await client.api.inbox('priority')
+    const http = createHttp(async () => Response.json(feed([]))) // snoozed items are absent from Done
+    await restoreInboxItem(client, original, { to: 'new', http, pollMs: 0 })
+    expect(client.store.getState().inbox[0]?.state).toBe('new')
+  } finally {
+    client.close()
+  }
 })

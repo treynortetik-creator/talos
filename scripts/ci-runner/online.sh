@@ -61,11 +61,11 @@ ci_plan_online() { # each switch that hands a part to another machine: off, with
   local lbl=talos-ci-linux spec var label val pre
   # the hostile nightly's report-only copies run on Titan's second runner (plan's linux_label)
   # (the hostile run hands nothing else anywhere, and with CI_TITAN_HOSTILE off not even those: nothing to ask then)
-  local specs="CI_DELPHI:talos-ci-delphi CI_CYCLOPS:talos-ci-cyclops CI_HESTIA:talos-ci-report CI_TITAN_IMAGE:talos-ci-linux CI_TITAN_CHECK:$lbl"
+  local specs="CI_DELPHI:talos-ci-delphi CI_CYCLOPS:talos-ci-cyclops CI_HESTIA:talos-ci-report CI_TITAN_IMAGE:talos-ci-linux CI_TITAN_CHECK:$lbl CI_TITAN_SHARD:talos-ci-linux-b"
   if [ "${CI_HOSTILE:-}" = 1 ]; then
     [ "${CI_TITAN_HOSTILE:-}" = shadow ] || return 0
     lbl=talos-ci-linux-b
-    specs="CI_TITAN_CHECK:$lbl"
+    specs="CI_TITAN_CHECK:$lbl CI_TITAN_SHARD:talos-ci-linux-b"
   fi
   for spec in $specs; do
     var="${spec%%:*}" label="${spec#*:}" val="${!var:-}"

@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { HEARTBEAT_META_KEY, heartbeatConfigHashOf } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { HOW_TO_TEST, RUN_NOW_UNREADABLE, recordPass, TEST_REQUIRED } from '../../src/heartbeat/tested.ts'
-import { draft, longTimeouts, type SchedHarness, startSched, waitFor } from '../schedules/harness.ts'
+import { draft, longTimeouts, type SchedHarness, settleSchedules, startSched, waitFor } from '../schedules/harness.ts'
 import { cmd, config, item, ok, printing, tmpDir } from './kit.ts'
 
 longTimeouts()
@@ -81,7 +81,7 @@ describe('Run now on a heartbeat: the test is a warning, not a gate', () => {
     const { cfg, stdin } = await begin('live', false)
     recordPass(h.home, heartbeatConfigHashOf(cfg), h.clock.now())
     await runNowRuns_(stdin)
-    await new Promise((r) => setTimeout(r, t(1500)))
+    await settleSchedules(h, 1500)
     expect(untestedLines()).toEqual([])
   })
 
@@ -100,7 +100,7 @@ describe('Run now on a heartbeat: the test is a warning, not a gate', () => {
     expect(e.message).toBe(RUN_NOW_UNREADABLE)
     expect(e.message).toContain(TEST_REQUIRED)
     expect((e.fields as Array<{ path: string }> | undefined)?.[0]?.path).toBe('test_required')
-    await new Promise((r) => setTimeout(r, t(1500)))
+    await settleSchedules(h, 1500)
     expect(existsSync(stdin)).toBe(false)
     expect(runNowRuns()).toEqual([])
     expect(untestedLines()).toEqual([])
@@ -109,14 +109,14 @@ describe('Run now on a heartbeat: the test is a warning, not a gate', () => {
   test('a DISABLED SHADOW heartbeat runs with no test and no warning (it only records)', async () => {
     const { stdin } = await begin('shadow', false)
     await runNowRuns_(stdin)
-    await new Promise((r) => setTimeout(r, t(1500)))
+    await settleSchedules(h, 1500)
     expect(untestedLines()).toEqual([])
   })
 
   test('an ENABLED live heartbeat keeps running by hand, with no warning (existing heartbeats keep running)', async () => {
     const { stdin } = await begin('live', true)
     await runNowRuns_(stdin)
-    await new Promise((r) => setTimeout(r, t(1500)))
+    await settleSchedules(h, 1500)
     expect(untestedLines()).toEqual([])
   })
 
@@ -171,7 +171,7 @@ describe('Run now on a heartbeat: the test is a warning, not a gate', () => {
     const e = await h.app.expectFrame('error', (r) => r.ref === f.id, { direction: 'in', timeoutMs: 8000 })
     expect(e.code).toBe('schedule_invalid')
     expect(e.message).toBe(RUN_NOW_UNREADABLE)
-    await new Promise((r) => setTimeout(r, t(1500)))
+    await settleSchedules(h, 1500)
     expect(existsSync(stdin)).toBe(false)
     expect(runNowRuns()).toEqual([])
   })

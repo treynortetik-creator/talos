@@ -538,7 +538,7 @@ describe('ci-runner.sh run: the call into ci-local.sh', () => {
     )
     expect(r.code).toBe(0)
     const c = readFileSync(s.calls, 'utf8')
-    expect(c).toContain('args: --ref feat/x --full')
+    expect(c).toContain('args: --ref feat/x\n')
     expect(c).toContain('CI_REPO=owner/talos-app')
     expect(c).toContain('CI_STATUS_WHERE=ci-runner')
     expect(c).toContain(`TALOS_CI_CACHE=${h}/.cache/talos-ci`)
@@ -1138,7 +1138,7 @@ esac`
         s.copy,
       )
       expect(r.code, r.err).toBe(0)
-      expect(readFileSync(s.calls, 'utf8')).toContain('args: --ref feat/x --full')
+      expect(readFileSync(s.calls, 'utf8')).toContain('args: --ref feat/x\n')
     })
 
     it('GitHub unreadable is no reason to skip: the nightly runs', () => {
@@ -1242,7 +1242,7 @@ esac`
       s.copy,
     )
     expect(d.code).toBe(0)
-    expect(readFileSync(s.calls, 'utf8')).toContain('args: --ref feat/x --full --jobs desktop,mobile')
+    expect(readFileSync(s.calls, 'utf8')).toContain('args: --ref feat/x --jobs desktop,mobile')
     // Empty is all five jobs, as before.
     const e = setup()
     run(
@@ -1258,7 +1258,7 @@ esac`
       e.b,
       e.copy,
     )
-    expect(readFileSync(e.calls, 'utf8')).toContain('args: --ref feat/x --full\n')
+    expect(readFileSync(e.calls, 'utf8')).toContain('args: --ref feat/x\n')
   })
 
   it('keeps the Mac awake for the length of the run (caffeinate on its own pid)', async () => {
@@ -2480,6 +2480,7 @@ describe('the workflows', () => {
         ci: { statuses: 'write', contents: 'read', actions: 'write' }, // actions: read for the parts of check run elsewhere
         delphi: { statuses: 'write', contents: 'read' },
         cyclops: { statuses: 'write', contents: 'read' },
+        'titan-shard': { statuses: 'write', contents: 'read' }, // pile 1 of the bridge rest on titan-b
         hestia: { statuses: 'write', contents: 'read', actions: 'read' }, // actions: read for the earlier Hestia runs' state (sweep)
         titan: { statuses: 'write', contents: 'read' },
         'check-titan': { statuses: 'write', contents: 'read' }, // nor does check's part
@@ -2517,8 +2518,9 @@ describe('the workflows', () => {
       const withToken = runnerYml.split('\n      - ').filter((s) => s.includes('GH_TOKEN'))
       // run and sweep in ci and in each of the remote jobs, ci's superseded, dispatch-wait, fallback, alert,
       // check-shadow and its pair, schedule-yield, close, green, relays, and inbox
-      // plus the nightly's Linux lane (linux-titan: its check and Linux steps, its sweep), ci's lane-offline step and nightly-verdict's read
-      expect(withToken).toHaveLength(28)
+      // plus the nightly's Linux lane (linux-titan: its check and Linux steps, its sweep), ci's lane-offline step and nightly-verdict's read,
+      // and titan-shard's run and sweep
+      expect(withToken).toHaveLength(30)
       for (const step of withToken)
         expect(step).toMatch(
           /scripts\/ci-pair\.sh part|ci-runner\.sh check-shadow|scripts\/ci-runner\.sh run|ci-runner\.sh superseded|ci-runner\.sh dispatch-wait|ci-runner\.sh schedule-yield|ci-runner\.sh fallback|ci-runner\.sh alert|ci-runner\.sh sweep|ci-runner\.sh lane-offline|ci-runner\.sh nightly-verdict|ci-runner\.sh green|ci-runner\.sh relays|lead-inbox\.sh flush|Cancel the run/,
@@ -2557,6 +2559,8 @@ describe('the workflows', () => {
       expect(j[m]?.needs, m).toBe('plan')
       expect(String(j[m]?.if), m).toMatch(new RegExp(`^needs\\.plan\\.outputs\\.${m} != ''`))
     }
+    expect(j['titan-shard']?.needs).toBe('plan')
+    expect(String(j['titan-shard']?.if)).toMatch(/^needs\.plan\.outputs\.titan_shard != '' && /)
     // Titan: image
     expect(j.titan?.needs).toBe('plan')
     expect(String(j.titan?.if)).toMatch(/^needs\.plan\.outputs\.titan != '' && /)
@@ -2577,7 +2581,7 @@ describe('the workflows', () => {
     expect(ciEnv.CI_REMOTE_JOBS).toBe('${{ needs.plan.outputs.remote_jobs }}')
     expect(ciEnv.CI_FALLBACK).toBe('${{ needs.plan.outputs.fallback }}')
     const parts =
-      "(needs.plan.outputs.delphi != '' || needs.plan.outputs.cyclops != '' || needs.plan.outputs.remote_jobs != '' || needs.plan.outputs.check_titan == 'ci-part')"
+      "(needs.plan.outputs.delphi != '' || needs.plan.outputs.cyclops != '' || needs.plan.outputs.titan_shard != '' || needs.plan.outputs.remote_jobs != '' || needs.plan.outputs.check_titan == 'ci-part')"
     expect(ciEnv.CI_ATTEMPT_URL.startsWith(`\${{ ${parts} && format(`)).toBe(true)
     expect(
       ciEnv.CI_ATTEMPT_URL.endsWith(
@@ -2594,7 +2598,7 @@ describe('the workflows', () => {
     const closeIf = String((j.close as { if: string }).if)
     expect(closeIf).toContain('!cancelled()')
     expect(closeIf).toContain(
-      "needs.plan.outputs.delphi != '' || needs.plan.outputs.cyclops != '' || needs.plan.outputs.hestia != '' || needs.plan.outputs.titan != '' || needs.plan.outputs.check_titan != ''",
+      "needs.plan.outputs.delphi != '' || needs.plan.outputs.cyclops != '' || needs.plan.outputs.titan_shard != '' || needs.plan.outputs.hestia != '' || needs.plan.outputs.titan != '' || needs.plan.outputs.check_titan != ''",
     )
     // a base older than plan plans nothing (and so the bootstrap PR still runs)
     const planStep = (j.plan as { steps: { id?: string; run: string }[] }).steps.find((st) => st.id === 'plan')
@@ -3574,5 +3578,86 @@ describe('ci_classify and the quick check', () => {
     // red_verdict: any failed local-ci/* context, quick included (no allow-list of the five there)
     expect(gp).toContain(`'$1 ~ /^local-ci\\// && ($2 == "failure" || $2 == "error")`)
     expect(readFileSync(join(here, 'lead-check.sh'), 'utf8')).toContain('$1 == "quick"')
+  })
+})
+
+describe('ci-runner.sh plan: CI_TITAN_SHARD hands pile 1 of the bridge rest to titan-b', () => {
+  const push = {
+    GITHUB_EVENT_NAME: 'push',
+    GITHUB_REPOSITORY: 'owner/talos-app',
+    GITHUB_REF: 'refs/heads/main',
+    GITHUB_SHA: SHA,
+  }
+  // a gh that lists the runners as the test says (the plan hands a part only to a machine whose runner is online)
+  const plan = (vars: Record<string, string>, runners = 'online\ttalos-ci-linux-b,Linux') => {
+    const b = bin({ gh: `[ "$1" = api ] && printf '%b\\n' '${runners}'; exit 0` })
+    const r = run('plan', { ...push, CI_RUNNERS_TOKEN: 'x', ...vars }, b)
+    expect(r.code, r.err).toBe(0)
+    return {
+      out: Object.fromEntries(
+        r.out
+          .trim()
+          .split('\n')
+          .map((l) => [l.split('=')[0], l.slice(l.indexOf('=') + 1)]),
+      ),
+      err: r.err,
+    }
+  }
+  it("on: the part is Titan-shard's, Titan has its tools and Lemnos has tmux and macos", () => {
+    const { out } = plan({ CI_TITAN_SHARD: 'on', CI_TOOLS_TITAN: 'tmux' })
+    expect(out.remote_parts).toBe('bridge-shard-1:titan-shard')
+    expect(out.titan_shard).toBe('bridge-shard-1')
+    expect(out.shard_tools).toBe('tmux|tmux,macos')
+  })
+  it('on: a tool Titan does not have is not in its list, and macos can never be claimed from the variable', () => {
+    const { out } = plan({ CI_TITAN_SHARD: 'on', CI_TOOLS_TITAN: 'macos,nonsense' })
+    expect(out.shard_tools).toBe('|tmux,macos')
+  })
+  it('shadow: the job runs but no part is handed over, so Lemnos runs both piles', () => {
+    const { out } = plan({ CI_TITAN_SHARD: 'shadow' })
+    expect(out.remote_parts).toBe('')
+    expect(out.titan_shard).toBe('bridge-shard-1')
+  })
+  it('off, unset and a value nobody knows: nothing planned (the last one says so)', () => {
+    for (const v of [{}, { CI_TITAN_SHARD: 'off' }, { CI_TITAN_SHARD: 'maybe' }]) {
+      const { out, err } = plan(v)
+      expect([out.remote_parts, out.titan_shard, out.shard_tools]).toEqual(['', '', ''])
+      if ('CI_TITAN_SHARD' in v && v.CI_TITAN_SHARD === 'maybe')
+        expect(err).toContain("CI_TITAN_SHARD 'maybe' is not off, shadow or on")
+    }
+  })
+  it('on, but titan-b is offline: off, said in the log, nothing handed over', () => {
+    const { out, err } = plan({ CI_TITAN_SHARD: 'on' }, 'offline\ttalos-ci-linux-b,Linux')
+    expect([out.remote_parts, out.titan_shard]).toEqual(['', ''])
+    expect(err).toContain('CI_TITAN_SHARD=on, but no runner labelled talos-ci-linux-b is online')
+  })
+  it("with Cyclops also on, the piles are Cyclops's: this switch is taken as off", () => {
+    const { out, err } = plan(
+      { CI_TITAN_SHARD: 'on', CI_CYCLOPS: 'on' },
+      'online\ttalos-ci-linux-b,Linux\\nonline\ttalos-ci-cyclops,macOS',
+    )
+    expect(out.remote_parts).toBe('bridge-shard-2:cyclops')
+    expect(out.titan_shard).toBe('')
+    expect(err).toContain('CI_TITAN_SHARD=on, but CI_DELPHI or CI_CYCLOPS also takes a bridge pile')
+  })
+  it('with check on Titan (CI_TITAN_CHECK=on), the shard part is cleared: Lemnos no longer runs the check it belongs to', () => {
+    const { out, err } = plan(
+      { CI_TITAN_SHARD: 'on', CI_TOOLS_TITAN: 'tmux', CI_TITAN_CHECK: 'on', CI_CHECK_WAIT: '3000' },
+      'online\ttalos-ci-linux-b,Linux\\nonline\ttalos-ci-linux,Linux',
+    )
+    expect([out.remote_parts, out.titan_shard, out.shard_tools]).toEqual(['', '', ''])
+    expect(out.check_titan).toBe('ci-part') // (the switch itself took: this is not the unset case)
+    expect(err).toContain("check's parts on Delphi, Cyclops and Titan's shard do not run")
+  })
+  it('the workflow has the titan-shard job on titan-b, and close and the status links know it', () => {
+    const wf = readFileSync(join(root, '.github/workflows/ci-runner.yml'), 'utf8')
+    const job = wf.slice(wf.indexOf('\n  titan-shard:\n'), wf.indexOf('\n  hestia:\n'))
+    expect(job).toContain('runs-on: [self-hosted, Linux, talos-ci-linux-b]')
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the workflow's own expression, as written there
+    expect(job).toContain('CI_RUN_JOBS: ${{ needs.plan.outputs.titan_shard }}')
+    expect(job).toContain('CI_STATUS_WHERE: titan')
+    expect(job).not.toContain('cyclops')
+    expect(wf).toContain('.name == "titan-shard"')
+    expect(wf).toContain("needs.plan.outputs.titan_shard != '' || needs.plan.outputs.hestia")
   })
 })

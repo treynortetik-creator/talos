@@ -378,3 +378,82 @@ describe('test bridges never find the real Chronos (2026-11-03)', () => {
     expect(d.state).toBe('off')
   })
 })
+
+describe('background report detail', () => {
+  test('an advertised background report can be opened by its run id', async () => {
+    const id = 'background'
+    h = await startSched({ jobs: [draft({ id, runner: 'headless' })] })
+    const run = h.box.runScript(id, '2026-10-05', { FAKE_LOG: join(h.box.dir, 'fake.log') })
+    expect(run.status).toBe(0)
+    const detail = h.box.api<{ runs: Array<{ run_id: string; has_report: boolean }> }>(['detail', id])
+    const row = detail.runs[0]!
+    expect(row.has_report).toBe(true)
+    const stored = h.box.api<{ report: string }>(['run-result', id, row.run_id])
+    expect(stored.report.length).toBeGreaterThan(0)
+    const req = await h.app.getSchedule(id, row.run_id)
+    const reply = await h.app.expectFrame('schedule.detail', (f) => f.request_id === (req as unknown as Req).request_id)
+    expect(reply.detail.runs[0]?.has_report).toBe(true)
+    expect(reply.report?.text).toBe(stored.report)
+  })
+})
+
+test('recent runs keep a newer background run ahead of ten older session runs', async () => {
+  const id = 'background'
+  h = await startSched({ jobs: [draft({ id, runner: 'headless' })] })
+  const svc = h.bridge.ctx.schedules!
+  for (let i = 0; i < 10; i++) {
+    const started = Date.parse('2026-10-04T12:00:00Z') + i * 1000
+    svc.sidecar.setNote(
+      `r_${String(i).padStart(26, '0')}`,
+      {
+        id,
+        ds: '2026-10-04',
+        status: 'ok',
+        trigger: 'run_now',
+        started_at: new Date(started).toISOString(),
+      },
+      started,
+    )
+  }
+  expect(h.box.runScript(id, '2026-10-05', { FAKE_LOG: join(h.box.dir, 'fake.log') }).status).toBe(0)
+  const newest = h.box.api<{ runs: Array<{ run_id: string }> }>(['detail', id]).runs[0]!
+  const req = await h.app.getSchedule(id)
+  const reply = await h.app.expectFrame('schedule.detail', (f) => f.request_id === (req as unknown as Req).request_id)
+  expect(reply.detail.runs).toHaveLength(10)
+  expect(reply.detail.runs.map((run) => run.run_id)).toContain(newest.run_id)
+  expect(reply.detail.runs[0]?.run_id).toBe(newest.run_id)
+})
+
+test('recent runs compare start instants and keep the session annotations once per run', async () => {
+  const id = 'daily-digest'
+  h = await startSched({ jobs: [draft({ id })] })
+  const svc = h.bridge.ctx.schedules!
+  const req = await h.app.getSchedule(id)
+  const { detail } = await h.app.expectFrame(
+    'schedule.detail',
+    (f) => f.request_id === (req as unknown as Req).request_id,
+  )
+  const session = {
+    run_id: 'r_00000000000000000000000001',
+    ds: '2026-10-05',
+    started_at: '2026-10-05T11:00:00Z',
+    runner: 'session',
+    trigger: 'clock',
+    status: 'ok',
+    has_report: false,
+  } as const
+  const background = {
+    ...session,
+    run_id: 'r_00000000000000000000000002',
+    started_at: '2026-10-05T07:30:00-04:00',
+    runner: 'headless',
+  } as const
+  svc.sidecar.setNote(
+    session.run_id,
+    { id, ds: session.ds, status: 'ok', summary: 'Finished', late_note: 'Confirmed', report: 'Full report' },
+    Date.parse(session.started_at),
+  )
+  const { runs } = svc.withRuns({ ...detail, runs: [session, background] })
+  expect(runs.map((r) => r.run_id)).toEqual([background.run_id, session.run_id])
+  expect(runs[1]).toMatchObject({ summary: 'Finished', late_note: 'Confirmed', has_report: true })
+})

@@ -1,11 +1,14 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { useComposerStore } from '../../src/features/composer/composerStore.ts'
 import { EventRow } from '../../src/features/inbox/EventRow.tsx'
 import { InboxScreen } from '../../src/features/inbox/InboxScreen.tsx'
 import { safeHref, snoozeUntil, tabCounts, tabItems } from '../../src/features/inbox/logic.ts'
+import { ClientProvider } from '../../src/lib/client.ts'
 import { setPlatform, webPlatform } from '../../src/lib/platform.ts'
+import { createSocketClient } from '../../src/lib/socketClient.ts'
+import { createMemoryStorage } from '../../src/lib/storage.ts'
 import { makeCard, makeItem, renderWith, setup } from '../cards/helpers.tsx'
 
 const XSS = '<img src=x onerror=alert(1)> **bold** [x](javascript:alert(1)) <script>alert(2)</script>'
@@ -65,6 +68,74 @@ describe('inbox logic', () => {
 })
 
 describe('InboxScreen', () => {
+  it('shows the Other count supplied by the relay before the first visit to Other', async () => {
+    const priority = makeItem({ title: 'Loaded priority item' })
+    const low = makeItem({ priority: 'low', title: 'One low item' })
+    const client = createSocketClient({
+      storage: createMemoryStorage(),
+      fetchImpl: async (url) =>
+        Response.json({
+          items: String(url).endsWith('tab=other') ? [low] : [priority],
+          counts: { priority: 1, other: 1 },
+        }),
+    })
+    try {
+      render(
+        <ClientProvider client={client}>
+          <InboxScreen />
+        </ClientProvider>,
+      )
+      await screen.findByText(priority.title)
+      const other = screen.getByRole('tab', { name: /^Other/ })
+      const before = other.textContent
+      await userEvent.click(other)
+      expect(await screen.findByText(low.title)).toBeTruthy()
+      expect(before).toBe('Other (1)')
+    } finally {
+      client.close()
+    }
+  })
+
+  it('adjusts totals beyond the loaded rows and refreshes both counts on a tab change', async () => {
+    const priority = makeItem({ title: 'Newest priority item' })
+    const low = makeItem({ priority: 'low', title: 'Newest low item' })
+    const client = createSocketClient({
+      storage: createMemoryStorage(),
+      fetchImpl: async (url) =>
+        Response.json(
+          String(url).endsWith('tab=other')
+            ? { items: [low], counts: { priority: 0, other: 1 } }
+            : { items: [priority], counts: { priority: 201, other: 2 }, truncated: true },
+        ),
+    })
+    try {
+      render(
+        <ClientProvider client={client}>
+          <InboxScreen />
+        </ClientProvider>,
+      )
+      const row = await screen.findByText(priority.title)
+      expect(screen.getByRole('tab', { name: 'Priority (201)' })).toBeTruthy()
+      swipe(row.closest('button') as HTMLElement, 120)
+      expect(screen.getByRole('tab', { name: 'Priority (200)' })).toBeTruthy()
+      await userEvent.click(screen.getByRole('tab', { name: 'Other (2)' }))
+      const otherRow = await screen.findByText(low.title)
+      expect(screen.getByRole('tab', { name: 'Priority (0)' })).toBeTruthy()
+      expect(screen.getByRole('tab', { name: 'Other (1)' })).toBeTruthy()
+      swipe(otherRow.closest('button') as HTMLElement, -120)
+      expect(screen.getByRole('tab', { name: 'Other (0)' })).toBeTruthy()
+
+      // The relay still has both rows. Refreshing must keep the queued Done and Snooze changes in both totals.
+      await act(async () => {
+        await client.api.inbox('priority')
+      })
+      expect(screen.getByRole('tab', { name: 'Priority (200)' })).toBeTruthy()
+      expect(screen.getByRole('tab', { name: 'Other (1)' })).toBeTruthy()
+    } finally {
+      client.close()
+    }
+  })
+
   it('shows Priority and Other tabs with counts and the right rows', async () => {
     const { client } = seeded()
     renderWith(<InboxScreen />, client)
@@ -75,6 +146,22 @@ describe('InboxScreen', () => {
     expect(screen.queryByText('Snoozed already')).toBeNull()
     await userEvent.click(screen.getByRole('tab', { name: 'Other (1)' }))
     expect(screen.getByText('Low one')).toBeTruthy()
+  })
+
+  it('opens the row on a stationary click after a mouse release outside it', () => {
+    const item = makeItem({ title: 'Keep this item' })
+    const client = setup({ inbox: [item] })
+    renderWith(<InboxScreen />, client)
+    const row = screen.getByText(item.title).closest('button')!
+    const mouse = { pointerType: 'mouse', pointerId: 1, clientY: 25 }
+    fireEvent.pointerDown(row, { ...mouse, buttons: 1, clientX: 20 })
+    fireEvent.pointerUp(document.body, { ...mouse, buttons: 0, clientX: 180 })
+    fireEvent.pointerMove(row, { ...mouse, buttons: 0, clientX: 130 })
+    fireEvent.pointerDown(row, { ...mouse, buttons: 1, clientX: 130 })
+    fireEvent.pointerUp(row, { ...mouse, buttons: 0, clientX: 130 })
+    expect(client.store.getState().inbox[0]?.state).not.toBe('done')
+    fireEvent.click(row)
+    expect(screen.getByRole('dialog')).toBeTruthy()
   })
 
   it('swiping a row right marks it done and the counts drop', () => {
@@ -150,9 +237,47 @@ describe('InboxScreen', () => {
     expect(await screen.findByTestId('inbox-unreadable')).toBeTruthy()
   })
 
-  it('shows the inbox-zero empty state', () => {
+  it('does not claim inbox zero after a failed initial load', async () => {
+    const client = setup()
+    const inbox = vi.spyOn(client.api, 'inbox').mockRejectedValue(new Error('HTTP 503'))
+    renderWith(<InboxScreen />, client)
+    await act(async () => {
+      await Promise.allSettled(inbox.mock.results.map((r) => r.value))
+    })
+    expect(inbox).toHaveBeenCalledWith('priority')
+    expect(screen.queryByTestId('inbox-empty')?.textContent).toBeUndefined()
+  })
+
+  it('shows inbox zero only after the empty response arrives', async () => {
     renderWith(<InboxScreen />, setup())
-    expect(screen.getByTestId('inbox-empty').textContent).toBe('Inbox zero. Nobody wants anything from you.')
+    expect(screen.queryByTestId('inbox-empty')).toBeNull()
+    expect((await screen.findByTestId('inbox-empty')).textContent).toBe('Inbox zero. Nobody wants anything from you.')
+  })
+
+  it('retries the failed tab and clears the error after a successful response', async () => {
+    const client = setup()
+    const inbox = vi.spyOn(client.api, 'inbox').mockRejectedValueOnce(new Error('HTTP 503'))
+    renderWith(<InboxScreen />, client)
+    const alert = await screen.findByRole('alert')
+    await userEvent.click(within(alert).getByRole('button', { name: 'Try again' }))
+    expect(inbox.mock.calls).toEqual([['priority'], ['priority']])
+    expect(await screen.findByTestId('inbox-empty')).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('keeps cached rows visible and ignores a late response from the previous tab', async () => {
+    const { client } = seeded()
+    const priority = Promise.withResolvers<Awaited<ReturnType<typeof client.api.inbox>>>()
+    vi.spyOn(client.api, 'inbox').mockReturnValueOnce(priority.promise).mockRejectedValueOnce(new Error('HTTP 503'))
+    renderWith(<InboxScreen />, client)
+    await userEvent.click(screen.getByRole('tab', { name: /^Other/ }))
+    await screen.findByRole('alert')
+    await act(async () => {
+      priority.resolve({ items: [], counts: { priority: 0, other: 1 }, unreadable: 2 })
+    })
+    expect(screen.getByText('Low one')).toBeTruthy()
+    expect(screen.getByRole('alert')).toBeTruthy()
+    expect(screen.queryByTestId('inbox-unreadable')).toBeNull()
   })
 
   it('an event title with <img onerror> and markdown renders as literal text', () => {
@@ -245,6 +370,25 @@ describe('InboxScreen', () => {
     expect(frame.thread_id).toBe('inbox')
     expect(frame.text).toBe('anything urgent?')
   })
+
+  it('sends one inbox message for a double click while the first send is pending', async () => {
+    const client = setup()
+    const gate = Promise.withResolvers<void>()
+    const send = client.sendMessage.bind(client)
+    const attempts = vi.spyOn(client, 'sendMessage').mockImplementation(async (args) => {
+      await gate.promise
+      return send(args)
+    })
+    renderWith(<InboxScreen />, client)
+    await userEvent.type(screen.getByRole('textbox'), 'Check the queue')
+    await userEvent.dblClick(screen.getByRole('button', { name: 'Send' }))
+    await act(async () => {
+      gate.resolve()
+      await Promise.all(attempts.mock.results.map((r) => r.value))
+    })
+    const frames = client.sent.filter((f) => f.type === 'message' && f.text === 'Check the queue')
+    expect(frames.map((f) => f.client_msg_id)).toHaveLength(1)
+  })
 })
 
 describe('EventRow', () => {
@@ -261,5 +405,30 @@ describe('EventRow', () => {
     expect(container.querySelector('strong')).toBeNull()
     await userEvent.click(screen.getByText('**not bold**'))
     expect(onOpen).toHaveBeenCalledWith(item)
+  })
+})
+
+describe('inbox tab refresh', () => {
+  it('moves a promoted item out of Other when Priority is refreshed', async () => {
+    const item = makeItem({ priority: 'low' })
+    const client = createSocketClient({
+      storage: createMemoryStorage(),
+      fetchImpl: async (url) => {
+        const priority = String(url).endsWith('tab=priority')
+        return Response.json({
+          items: [priority ? { ...item, priority: 'high' } : item],
+          counts: { priority: Number(priority), other: Number(!priority) },
+        })
+      },
+    })
+    try {
+      await client.api.inbox('other')
+      await client.api.inbox('priority')
+      const rows = client.store.getState().inbox
+      expect(tabItems(rows, 'priority').map((i) => i.id)).toEqual([item.id])
+      expect(tabItems(rows, 'other').map((i) => i.id)).toEqual([])
+    } finally {
+      client.close()
+    }
   })
 })

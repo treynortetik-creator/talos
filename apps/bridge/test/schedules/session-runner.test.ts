@@ -24,7 +24,7 @@ import {
   restartBridge,
   SCHED_START_MS,
   type SchedHarness,
-  sleep,
+  settleSchedules,
   startSched,
   tempHome,
   waitFor,
@@ -77,7 +77,7 @@ describe('offers', () => {
       expect(n.content).toContain('Call schedule_run_start')
       expect(n.content).toContain('Summarise yesterday and post it.')
       await h.advance(10 * 60_000)
-      await sleep(t(200)) // timing-ok: negative window, from the advance returning with the queue idle: no second offer
+      await settleSchedules(h, 200)
       await eventually(() => expect(h.notesOf('schedule_run').length).toBe(1))
       // the offer is recorded in the sidecar BEFORE it was sent
       const side = readSidecar(h) as { offers: Record<string, { run_id: string }> }
@@ -169,11 +169,11 @@ describe('offers', () => {
       })
       h.box.api(['pause'], { scope: { id: 'paused-one' }, paused: true })
       await h.advance(30_000)
-      await sleep(t(200)) // timing-ok: negative window, from the advance returning with the queue idle: nothing offered yet
+      await settleSchedules(h, 200)
       expect(h.notesOf('schedule_run').length).toBe(0)
       await h.advance(120_000)
       await nextRun(h, 'daily-digest')
-      await sleep(t(200)) // timing-ok: negative window, from the first offer: still only the daily job (the paused one never)
+      await settleSchedules(h, 200)
       await eventually(() => expect(h.notesOf('schedule_run').map((x) => x.meta.schedule_id)).toEqual(['daily-digest']))
     },
     SCHED_START_MS + t(60_000),
@@ -195,7 +195,7 @@ describe('offers', () => {
         ],
       })
       await h.advance(150_000)
-      await sleep(t(200)) // timing-ok: negative window, from the advance returning with the queue idle: a restricted job is never offered
+      await settleSchedules(h, 200)
       expect(h.notesOf('schedule_run').length).toBe(0)
     },
     SCHED_START_MS + t(60_000),
@@ -251,7 +251,7 @@ describe('midnight, restarts, orphans, late', () => {
       // the orphan sweep runs at start; the day is failed (session_ended), so it does not run again
       await waitFor(() => stateFiles(x).includes('failed-daily-digest-2026-10-05'), 10_000, 'the failed- marker')
       await x.advance(5 * 60_000)
-      await sleep(t(200)) // timing-ok: negative window, from the advance returning with the queue idle: the failed day is not offered again
+      await settleSchedules(x, 200)
       expect(x.notesOf('schedule_run').length).toBe(0)
       const job = (await snap(x)).schedules.find((j) => j.id === 'daily-digest')
       expect(job?.today).toBe('failed')
@@ -460,7 +460,7 @@ describe('midnight, restarts, orphans, late', () => {
       // never twice
       await h.agent.done(runId, true, 'Finished after all.')
       await h.bridge.ctx.schedules?.idle()
-      await sleep(t(300)) // timing-ok: negative window, from the second done answered: no second line
+      await settleSchedules(h, 300)
       expect(lateLines()).toHaveLength(1)
       expect((await snap(h)).schedules.find((j) => j.id === 'daily-digest')?.last_run?.status).toBe('ok')
       expect(runOf(h, runId)).toMatchObject({
@@ -615,7 +615,10 @@ describe('midnight, restarts, orphans, late', () => {
       )
       expect(row.message.text).toContain('Daily Digest')
       // the first failure of the day wakes Main, which gets two hours to fix it (job-failed-wake.test.ts): no alert yet
-      await h.relay.expectNoFrame('schedule.status', (s) => s.alert?.kind === 'job_failed', 200)
+      await settleSchedules(h, 200)
+      expect(
+        h.relay.frames.some((r) => r.frame.type === 'schedule.status' && r.frame.alert?.kind === 'job_failed'),
+      ).toBe(false)
       // timing-ok: the product deadline is two hours of the fake clock
       await h.advance(2 * 3600_000 + 60_000)
       const st = await h.app.expectFrame('schedule.status', (s) => s.alert?.kind === 'job_failed', {

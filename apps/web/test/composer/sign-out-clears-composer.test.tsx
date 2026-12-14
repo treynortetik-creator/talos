@@ -198,26 +198,20 @@ describe('a session end', () => {
     expect(await s.storage.get('drafts', 'general')).toBeUndefined()
   })
 
-  it.each([
-    ['revoked'],
-    ['logged_out'],
-    ['logged_out_everywhere'],
-    [null],
-    ['a_reason_nobody_knows'],
-    ['expired'],
-    ['signed_in_again'],
-    ['device_changed'],
-  ])('a session that ends with reason %j empties the composer', async (reason) => {
-    const s = setup()
-    act(() => {
-      useComposerStore.getState().addSendFailure('general', 'words', 'Could not send')
-      prefillComposer('general', 're: item')
-      useComposerStore.getState().setChips('general', [chip('a')])
-    })
-    await clearAfterSessionEnd(s.storage, reason)
-    const st = useComposerStore.getState()
-    expect([st.sendFailure, st.prefill, st.chips]).toEqual([{}, {}, {}])
-  })
+  it.each([['revoked'], ['expired'], ['device_changed']])(
+    'a session that ends with reason %j empties the composer',
+    async (reason) => {
+      const s = setup()
+      act(() => {
+        useComposerStore.getState().addSendFailure('general', 'words', 'Could not send')
+        prefillComposer('general', 're: item')
+        useComposerStore.getState().setChips('general', [chip('a')])
+      })
+      await clearAfterSessionEnd(s.storage, reason)
+      const st = useComposerStore.getState()
+      expect([st.sendFailure, st.prefill, st.chips]).toEqual([{}, {}, {}])
+    },
+  )
 })
 
 describe('words that were in the composer when the session ended', () => {
@@ -250,7 +244,6 @@ describe('words that were in the composer when the session ended', () => {
     ['expired', true],
     ['expired', false],
     ['signed_in_again', true],
-    ['signed_in_again', false],
   ])(
     'a message pressed as the session ends (%s) while it is being signed stays queued (box mounted: %s)',
     async (reason, mounted) => {

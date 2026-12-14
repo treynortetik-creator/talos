@@ -81,10 +81,13 @@ export function ScheduleForm(p: Props) {
   // The form starts from ONE read of the job and never silently re-bases: the detail's job and its prompt, the same read, so the
   // revision Save sends and the values the owner saw cannot come from different moments (the list row is newer or older
   // than the detail, and a Save must not carry the list's revision over the detail's old words).
-  const [opened] = useState(() => (p.mode === 'edit' ? p.detail.schedule : null))
-  const [original] = useState(() =>
-    opened && p.mode === 'edit' ? formFromSchedule(opened, p.detail.prompt) : blankForm(null),
-  )
+  // After this form's own Save lands, "Back to the form" takes ONE fresh read and re-bases on it, so a second edit carries the
+  // revision that Save produced and not the one the form first opened on.
+  const [base, setBase] = useState(() => {
+    const o = p.mode === 'edit' ? p.detail.schedule : null
+    return { opened: o, original: o && p.mode === 'edit' ? formFromSchedule(o, p.detail.prompt) : blankForm(null) }
+  })
+  const { opened, original } = base
   // a job made to run in the background (or with only listed tools, which also runs by itself), opened off a Mac: its only
   // choices are a Talos thread and full permissions, shown as a change to save
   const [f, setF] = useState<FormState>(() =>
@@ -238,7 +241,15 @@ export function ScheduleForm(p: Props) {
             <div className="flex gap-2">
               <Button
                 variant="outline"
-                onClick={() => {
+                onClick={async () => {
+                  if (review.saved && p.mode === 'edit') {
+                    try {
+                      const fresh = (await client.schedules.getSchedule(p.schedule.id, null)).detail
+                      setBase({ opened: fresh.schedule, original: formFromSchedule(fresh.schedule, fresh.prompt) })
+                    } catch {
+                      // keep the old revision: the Mac refuses a stale Save in words rather than overwriting
+                    }
+                  }
                   setReview(null)
                   setSlow(false)
                 }}

@@ -24,7 +24,8 @@ export interface Deps {
   keyring: Keyring;
   /** The dev bearer verifier, or null when the dev gate is closed (NYX_DEV off, or production). */
   devVerifier: TokenVerifier | null;
-  relayCallback?: string;
+  /** The exact relay callbacks allowed as redirects (NYX_RELAY_CALLBACK); empty means hosted Talos reads are off. */
+  relayCallbacks: readonly string[];
   edgeKey?: string;
   allowedEmails: Set<string>;
   oidc?: { org: string; issuer: string; clientId: string; clientSecret: string };

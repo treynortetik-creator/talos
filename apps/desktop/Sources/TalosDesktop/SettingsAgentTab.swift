@@ -10,7 +10,8 @@ extension SettingsView {
       title: MacWords.tabAgent, icon: OnboardingFonts.robot(),
       status: model.configured ? ((headlineForTest ?? status.summary.headline).text, (headlineForTest ?? status.summary.headline).ok) : nil,
       trailing: AnyView(
-        Button("Restart") { model.restart() }
+        Button("Restart") { model.restartFromPress(site: .settings) }
+          .background(PressWindowReader(site: .settings))
           .buttonStyle(SettingsPillStyle(height: 40))
           .disabled(!model.configured || (model.sessionIsUp && !model.supervisor.holdsSessionLock))
           .accessibilityLabel(MacWords.restartAgent)

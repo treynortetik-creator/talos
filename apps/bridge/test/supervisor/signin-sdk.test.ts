@@ -1,12 +1,11 @@
 // Sign-in on the SDK runtime: "signed out?" comes from the no-call account probe (never a terminal screen), a session whose sign-in
 // ran out raises ONE card for all of them, and the card clears once the login itself has ended well. Every dependency is a fake: no
 // real `claude auth login`, no model call, no tmux pane.
-import { afterEach, describe, expect, it, mock } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SIGNIN_FILES } from '@talos-app/protocol'
-import { t } from '@talos-app/testkit'
 import {
   AuthExpiry,
   SIGN_IN_ON_COMPUTER_LINE,
@@ -18,7 +17,9 @@ import { SignInDesk } from '../../src/supervisor/signin-desk.ts'
 import { KEYCHAIN_SERVICE, keychainStamp, signInDriverFor } from '../../src/supervisor/signin-wiring.ts'
 
 const dirs: string[] = []
+beforeEach(() => jest.useFakeTimers())
 afterEach(() => {
+  jest.useRealTimers()
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
 })
 const tmp = () => {
@@ -29,12 +30,29 @@ const tmp = () => {
 const GOOD = 'GoodCode1234567890abcdefGHIJKLMNOPQRSTUVWXYZ0123456789-_#state'
 const LINK = 'https://claude.ai/oauth/authorize?code=true&state=abc123'
 
+// Let the sign-in loop rearm between timer firings.
+async function elapse(ms: number) {
+  for (let left = ms; left > 0; left -= 10) {
+    jest.advanceTimersByTime(Math.min(left, 10))
+    await Promise.resolve()
+  }
+}
+
 async function until(cond: () => boolean, ms = 4000) {
   const end = Date.now() + ms
   while (!cond()) {
     if (Date.now() > end) throw new Error('timed out waiting')
-    await Bun.sleep(10)
+    await elapse(10)
   }
+}
+
+async function drive<T>(promise: Promise<T>): Promise<T> {
+  let done = false
+  const result = promise.finally(() => {
+    done = true
+  })
+  await until(() => done)
+  return result
 }
 
 type Opts = {
@@ -145,7 +163,7 @@ function rig(o: Opts) {
 
 async function finishLogin(r: ReturnType<typeof rig>) {
   await until(() => r.driver.link() !== null)
-  expect((await r.driver.submitCode(GOOD)).ok).toBe(true)
+  expect((await drive(r.driver.submitCode(GOOD))).ok).toBe(true)
 }
 
 describe('the sdk runtime: the probe decides, no screen and no pane', () => {
@@ -162,7 +180,7 @@ describe('the sdk runtime: the probe decides, no screen and no pane', () => {
     await finishLogin(r)
     r.probeSays(true) // the account now answers signed in
     r.exitLogin(0)
-    await r.driver.settled()
+    await drive(r.driver.settled())
     await r.desk.tick()
     expect(r.card()?.last?.outcome).toBe('signed_in')
     expect(r.card()?.prompt).toBeUndefined()
@@ -200,7 +218,7 @@ describe('the sdk runtime: the probe decides, no screen and no pane', () => {
     await until(() => r.driver.link() !== null)
     expect(r.spawned).toEqual(['login'])
     r.driver.cancel()
-    await r.driver.settled()
+    await drive(r.driver.settled())
   })
 
   it('one probe at a time: three ticks while a slow probe is pending spawn exactly one', async () => {
@@ -210,7 +228,7 @@ describe('the sdk runtime: the probe decides, no screen and no pane', () => {
     })
     const r = rig({ runtime: 'sdk', probe: { v: true, gate } })
     const ticks = [r.driver.tick(), r.driver.tick(), r.driver.tick()]
-    await Bun.sleep(30)
+    await elapse(30)
     expect(r.probes.n).toBe(1)
     open()
     await Promise.all(ticks)
@@ -239,7 +257,7 @@ describe('the cli runtime keeps the screen path', () => {
     expect(r.spawned).toEqual(['login'])
     expect(r.probes.n).toBe(0)
     r.driver.cancel()
-    await r.driver.settled()
+    await drive(r.driver.settled())
   })
 
   it('a signed-in pane screen starts nothing, whatever the probe would say', async () => {
@@ -266,7 +284,7 @@ describe('authentication_failed in a turn is the truth', () => {
     expect(r.driver.state().phase).toBe('waiting')
     tokenStamp.mockReturnValue('new')
     r.exitLogin(0) // the login itself took the code
-    await r.driver.settled()
+    await drive(r.driver.settled())
     await r.desk.tick()
     expect(r.card()?.last?.outcome).toBe('signed_in')
     expect(r.calls).toContain('thread:t1')
@@ -280,7 +298,7 @@ describe('authentication_failed in a turn is the truth', () => {
     await r.desk.tick()
     expect(r.card()?.prompt).toBeDefined()
     r.exitLogin(1)
-    await r.driver.settled()
+    await drive(r.driver.settled())
     await r.desk.tick()
     expect(r.card()?.last?.outcome).toBe('signed_in')
     expect(r.card()?.prompt).toBeUndefined()
@@ -298,7 +316,7 @@ describe('authentication_failed in a turn is the truth', () => {
       expect(r.driver.state().phase).not.toBe('signed_in')
       expect(r.calls).not.toContain('thread:t1')
       r.driver.cancel()
-      await r.driver.settled()
+      await drive(r.driver.settled())
     }
   })
 
@@ -308,11 +326,11 @@ describe('authentication_failed in a turn is the truth', () => {
     await r.driver.tick()
     await finishLogin(r)
     r.showRejection()
-    await Bun.sleep(t(900))
+    await elapse(900)
     expect(r.driver.state().phase).not.toBe('signed_in')
     expect(r.calls).not.toContain('thread:t1')
     r.driver.cancel()
-    await r.driver.settled()
+    await drive(r.driver.settled())
   })
 
   it('R3-5 B: a login that ends before any code is not a sign-in, though the probe says signed in', async () => {
@@ -321,11 +339,11 @@ describe('authentication_failed in a turn is the truth', () => {
     await r.driver.tick()
     await until(() => r.driver.link() !== null)
     r.exitLogin(1)
-    await Bun.sleep(t(900))
+    await elapse(900)
     expect(r.driver.state().phase).not.toBe('signed_in')
     expect(r.calls).not.toContain('thread:t1')
     r.driver.cancel()
-    await r.driver.settled()
+    await drive(r.driver.settled())
   })
 
   it('R3-5 C: a wrong code that ends the login with exit 1 is not a sign-in, though the probe says signed in', async () => {
@@ -335,11 +353,11 @@ describe('authentication_failed in a turn is the truth', () => {
     await finishLogin(r)
     r.showRejection()
     r.exitLogin(1, false)
-    await Bun.sleep(t(900))
+    await elapse(900)
     expect(r.driver.state().phase).not.toBe('signed_in')
     expect(r.calls).not.toContain('thread:t1')
     r.driver.cancel()
-    await r.driver.settled()
+    await drive(r.driver.settled())
   })
 
   it('retries an HTTP-rejected code even when another process changes the credentials', async () => {
@@ -356,7 +374,7 @@ describe('authentication_failed in a turn is the truth', () => {
       expect(r.calls).not.toContain('thread:t1')
     } finally {
       r.driver.cancel()
-      await r.driver.settled()
+      await drive(r.driver.settled())
     }
   })
 
@@ -366,10 +384,10 @@ describe('authentication_failed in a turn is the truth', () => {
     await r.driver.tick()
     await finishLogin(r)
     r.exitLogin(0, false)
-    await Bun.sleep(t(900))
+    await elapse(900)
     expect(r.driver.state().phase).not.toBe('signed_in')
     r.driver.cancel()
-    await r.driver.settled()
+    await drive(r.driver.settled())
   })
 
   it('R3-3: still alive, but new credentials after the code and the probe says signed in: accepted, and the login is ended', async () => {
@@ -378,7 +396,7 @@ describe('authentication_failed in a turn is the truth', () => {
     await r.driver.tick()
     await finishLogin(r)
     r.writeToken()
-    await r.driver.settled()
+    await drive(r.driver.settled())
     expect(r.killed.n).toBeGreaterThan(0)
     expect(r.calls).toContain('thread:t1')
   })
@@ -389,17 +407,17 @@ describe('authentication_failed in a turn is the truth', () => {
     await good.driver.tick()
     await finishLogin(good)
     good.exitLogin(0, false)
-    await good.driver.settled()
+    await drive(good.driver.settled())
     expect(good.calls).toContain('thread:t1')
     const bad = rig({ runtime: 'sdk', probe: { v: true }, tokenStamp: () => null })
     bad.driver.expiry.report('t1')
     await bad.driver.tick()
     await finishLogin(bad)
     bad.exitLogin(1, false)
-    await Bun.sleep(t(900))
+    await elapse(900)
     expect(bad.driver.state().phase).not.toBe('signed_in')
     bad.driver.cancel()
-    await bad.driver.settled()
+    await drive(bad.driver.settled())
   })
 
   it('the keychain item date: changed after the code is done, unchanged is not', async () => {
@@ -413,13 +431,13 @@ describe('authentication_failed in a turn is the truth', () => {
       if (changes) mdat = '20261205114500Z'
       r.exitLogin(0, false)
       if (changes) {
-        await r.driver.settled()
+        await drive(r.driver.settled())
         expect(r.calls).toContain('thread:t1')
       } else {
-        await Bun.sleep(t(900))
+        await elapse(900)
         expect(r.driver.state().phase).not.toBe('signed_in')
         r.driver.cancel()
-        await r.driver.settled()
+        await drive(r.driver.settled())
       }
     }
   })
@@ -433,7 +451,7 @@ describe('authentication_failed in a turn is the truth', () => {
     await until(() => r.driver.link() !== null)
     expect(r.spawned).toEqual(['login'])
     r.driver.cancel()
-    await r.driver.settled()
+    await drive(r.driver.settled())
   })
 
   it('every thread that reported is restarted after the sign-in, then the list is empty', async () => {
@@ -443,7 +461,7 @@ describe('authentication_failed in a turn is the truth', () => {
     await finishLogin(r)
     r.probeSays(true)
     r.exitLogin(0)
-    await r.driver.settled()
+    await drive(r.driver.settled())
     expect(r.calls.filter((c) => c.startsWith('thread:')).sort()).toEqual(['thread:a', 'thread:b', 'thread:c'])
     expect(r.driver.expiry.threads()).toEqual([])
   })
@@ -457,7 +475,7 @@ describe('authentication_failed in a turn is the truth', () => {
     await finishLogin(x)
     x.probeSays(true)
     x.exitLogin(0)
-    await x.driver.settled()
+    await drive(x.driver.settled())
     expect(x.calls).toContain('thread:a')
     expect(x.driver.expiry.threads()).toEqual(['late'])
   })
@@ -471,7 +489,7 @@ describe('authentication_failed in a turn is the truth', () => {
     await finishLogin(x)
     x.probeSays(true)
     x.exitLogin(0)
-    await x.driver.settled()
+    await drive(x.driver.settled())
     expect(x.driver.expiry.threads()).toEqual(['a'])
     // and the window's memory is not reset while an entry remains: the next report in the window is not told again
     expect(x.driver.expired('b')).toBeNull()
@@ -546,7 +564,7 @@ describe('a report does not outlive the owner signing in on the computer (R2-1)'
     await r.driver.tick()
     await until(() => r.spawned.length === 2)
     r.driver.cancel()
-    await r.driver.settled()
+    await drive(r.driver.settled())
   })
 
   it('three ignored cards exhaust the tries even when each report lapses', async () => {
@@ -554,7 +572,7 @@ describe('a report does not outlive the owner signing in on the computer (R2-1)'
     for (let i = 0; i < 3; i++) {
       expect(r.driver.expired('t1')).toBe('card')
       await r.driver.tick()
-      await r.driver.settled()
+      await drive(r.driver.settled())
       expect(r.driver.state()).toEqual({ phase: 'failed', why: 'timed_out' })
       r.clock.t += 11 * 60_000
       await r.driver.tick()
@@ -582,7 +600,7 @@ describe('a report does not outlive the owner signing in on the computer (R2-1)'
     await until(() => r.driver.link() !== null)
     expect(r.spawned).toEqual(['login'])
     r.driver.cancel()
-    await r.driver.settled()
+    await drive(r.driver.settled())
   })
 })
 
@@ -605,7 +623,7 @@ describe('the owner line is for what can follow it', () => {
     await finishLogin(r)
     r.probeSays(true)
     r.exitLogin(0)
-    await r.driver.settled()
+    await drive(r.driver.settled())
     r.clock.t += 3 * 60_000
     expect(r.driver.expired('t2')).toBe('computer')
     expect(r.driver.expired('t3')).toBeNull()

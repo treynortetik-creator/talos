@@ -9,6 +9,13 @@ public struct RunResult: Equatable, Sendable {
   public var stderr: Data
   public var timedOut: Bool
 
+  public init(status: Int32, stdout: Data, stderr: Data, timedOut: Bool) {
+    self.status = status
+    self.stdout = stdout
+    self.stderr = stderr
+    self.timedOut = timedOut
+  }
+
   public var ok: Bool { status == 0 && !timedOut }
   public var out: String { String(decoding: stdout, as: UTF8.self) }
   public var err: String { String(decoding: stderr, as: UTF8.self) }

@@ -9,6 +9,7 @@
 import { z } from 'zod'
 import { jcs, payloadHash } from './canonical.ts'
 import {
+  accountSwitchOptionsFit,
   DIALOG_ANSWER_MAX_BYTES,
   DIALOG_BINDING_MAX,
   DIALOG_TTL_S,
@@ -49,6 +50,12 @@ export const ASK_TABS_FEATURE = 'ask-tabs/1'
  * of kind `generic_select` and ships a web app that draws it. The bridge makes no such card without it.
  */
 export const GENERIC_SELECT_FEATURE = 'generic-select/1'
+
+/**
+ * The same for a card of kind `account_switch` (Claude Code's "This session belongs to another account" question, issue 1288): the relay takes
+ * it and the web app draws it. The bridge makes no such card without it; the thread's line says the question waits.
+ */
+export const ACCOUNT_SWITCH_FEATURE = 'account-switch/1'
 
 /** The button of a card with several questions, and what its answer is called on the Mac (the review tab's own row). */
 export const DIALOG_SUBMIT_LABEL = 'Submit answers'
@@ -92,6 +99,7 @@ export const DIALOG_WORDING = {
     agent_question: "A question from {thread}'s session",
     usage_limit: "{thread}'s session hit its usage limit",
     generic_select: "A menu in {thread}'s session",
+    account_switch: "{thread}'s session was started on another account",
   },
   /** The heading when the server is known: `Use github?`. `{server}` is the name as read (hidden characters shown, cut at 60). */
   titleNamed: { mcp_consent: 'Use {server}?' },
@@ -109,6 +117,8 @@ export const DIALOG_WORDING = {
     usage_limit:
       "{thread}'s session can't go on until the limit resets or you switch to another model. Stop and wait ends its current turn. Switch model opens the model list in the session. Nothing here spends money.",
     generic_select: "{thread}'s session is waiting on a menu. Your pick goes straight into the session.",
+    account_switch:
+      "{thread}'s session was saved under one Claude account and Claude is now signed in as another. Continue keeps the same session and stops asking for this pair of accounts. It never copies the session or signs out.",
   },
   /** The one warning line of a high-risk generic menu card, by the menu's class (apps/bridge/src/generic-menu.ts picks it). */
   menuWarning: {
@@ -164,6 +174,7 @@ const DIALOG_PROMPT: Record<DialogKindT, string> = {
   agent_question: 'answer a question',
   usage_limit: 'choose what to do at the usage limit',
   generic_select: 'choose from a menu',
+  account_switch: 'answer an account-switch question',
 }
 
 /** What a dialog card binds: the dialog, nothing else. */
@@ -203,6 +214,10 @@ export const DialogCardPayload = z
     message: 'a usage-limit dialog offers only Stop and wait and Switch model',
   })
   .refine(genericSelectFits, GENERIC_SELECT_REFINE)
+  .refine(accountSwitchOptionsFit, {
+    path: ['options'],
+    message: 'an account-switch dialog offers only the row that continues with the same session',
+  })
 export type DialogCardPayloadT = z.infer<typeof DialogCardPayload>
 
 /**
@@ -311,7 +326,8 @@ export function dialogFallbackLine(kind: DialogKindT, where: DialogWhere): strin
     kind === 'tool_permission' ||
     kind === 'agent_question' ||
     kind === 'usage_limit' ||
-    kind === 'generic_select'
+    kind === 'generic_select' ||
+    kind === 'account_switch'
   )
     return `${what}. Its card expired without an answer, so nothing was pressed.`
   return where.kind === 'mac'

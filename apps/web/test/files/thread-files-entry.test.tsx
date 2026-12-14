@@ -1,8 +1,8 @@
 // Where Thread files is offered: the sidebar, the phone menu, and each thread's settings sheet, which opens that thread's
 // folder (/files?t=<id>). A Mac that does not list folders (no files/1) is offered none of them.
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, useLocation } from 'react-router'
+import { createMemoryRouter, MemoryRouter, RouterProvider, useLocation } from 'react-router'
 import { afterEach, describe, expect, it, onTestFinished } from 'vitest'
 import { ThreadFilesScreen } from '../../src/features/files/ThreadFiles.tsx'
 import { PhoneChrome } from '../../src/features/phone/PhoneChrome.tsx'
@@ -44,7 +44,66 @@ function sheet(c: FakeClient) {
   )
 }
 
+function setLayout(layout: 'phone' | 'wide') {
+  const was = window.matchMedia
+  window.matchMedia = ((q: string) => ({
+    matches: q.includes(layout === 'wide' ? 'min-width: 768px' : 'max-width: 767px'),
+    media: q,
+    addEventListener() {},
+    removeEventListener() {},
+  })) as unknown as typeof window.matchMedia
+  onTestFinished(() => {
+    window.matchMedia = was
+  })
+}
+
+async function openFolder(layout: 'phone' | 'wide') {
+  setLayout(layout)
+  const client = setup({
+    files: { root: '/project', files: { 'ملاحظات-🌙.txt': 'First file', 'other.txt': 'Second file' } },
+  })
+  const router = createMemoryRouter([{ path: '/files', element: <ThreadFilesScreen /> }], {
+    initialEntries: ['/files'],
+  })
+  render(
+    <ClientProvider client={client}>
+      <RouterProvider router={router} />
+    </ClientProvider>,
+  )
+  await userEvent.click(screen.getByRole('link', { name: 'General folder' }))
+  return router
+}
+
 describe('Thread files entry points', () => {
+  it('Back from a phone preview returns to the folder before leaving it', async () => {
+    const router = await openFolder('phone')
+    const file = { name: 'ملاحظات-🌙.txt' }
+    await userEvent.click(await screen.findByRole('treeitem', file))
+    expect(screen.getByTestId('files-viewer').textContent).toContain('First file')
+    expect(screen.getByRole('button', { name: 'All files' })).toBeTruthy()
+
+    await act(() => router.navigate(-1))
+    expect(router.state.location.search).toBe('?t=general')
+    expect(screen.getByRole('treeitem', file)).toBeTruthy()
+    expect(screen.getByRole('treeitem', { name: 'other.txt' })).toBeTruthy()
+
+    await act(() => router.navigate(1))
+    expect(screen.getByTestId('files-viewer').textContent).toContain('First file')
+    await userEvent.click(screen.getByRole('button', { name: 'All files' }))
+    expect(screen.getByRole('treeitem', file)).toBeTruthy()
+    await act(() => router.navigate(-1))
+    expect(screen.getByRole('link', { name: 'General folder' })).toBeTruthy()
+  })
+
+  it('opening a file beside the tree on a wide screen adds no Back step', async () => {
+    const router = await openFolder('wide')
+    await userEvent.click(await screen.findByRole('treeitem', { name: 'other.txt' }))
+    expect(screen.getByTestId('files-viewer').textContent).toContain('Second file')
+    expect(screen.getByRole('tree')).toBeTruthy()
+    await act(() => router.navigate(-1))
+    expect(screen.getByRole('link', { name: 'General folder' })).toBeTruthy()
+  })
+
   it("the thread settings sheet opens that thread's folder", async () => {
     const view = sheet(setup())
     await userEvent.click(await view.findByRole('button', { name: 'Thread files' }))
@@ -58,16 +117,7 @@ describe('Thread files entry points', () => {
   })
 
   it('the phone menu links to /files', async () => {
-    const was = window.matchMedia
-    window.matchMedia = ((q: string) => ({
-      matches: q.includes('max-width: 767px'),
-      media: q,
-      addEventListener() {},
-      removeEventListener() {},
-    })) as unknown as typeof window.matchMedia
-    onTestFinished(() => {
-      window.matchMedia = was
-    })
+    setLayout('phone')
     usePhonePanel.setState({ open: 'menu', path: '/', thread: null })
     renderWith(<PhoneChrome />, setup(), '/', '/')
     const menu = await screen.findByTestId('phone-menu')

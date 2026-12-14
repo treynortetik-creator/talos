@@ -1,0 +1,99 @@
+import AppKit
+import Foundation
+import Testing
+import TalosDesktopCore
+import TalosSupervisor
+import TalosTestSupport
+
+@testable import TalosDesktop
+@testable import TalosSupervisor
+
+/// #1467: "Quit Talos and stop your agent" on the SDK runtime stops SDK Main through the background helper (the owner's `stop` word,
+/// the same one `talos-app supervise stop` writes), and the quit is held until Main is gone. The helper host's `resolve` and `run` are
+/// recorders: never the real talos-app, never the owner's live com.talos.supervise.
+@Suite("Quit and stop on the SDK", .serialized, .guiExclusive, .scratchWorld, .enabled(if: guiTestsEnabled))
+@MainActor
+struct SdkQuitStopGuiTests {
+  final class Calls: @unchecked Sendable {
+    private let lock = NSLock()
+    private var all: [[String]] = []
+    func add(_ a: [String]) { lock.withLock { all.append(a) } }
+    var list: [[String]] { lock.withLock { all } }
+  }
+
+  static let stopCall = ["/home/alex/bin/talos-app", "supervise", "stop"]
+
+  func model(sdk: Bool, live: String?, calls: Calls, status: Int32 = 0) throws -> SupervisorController {
+    cannotTakeTheKeyboard()
+    _ = TmuxWorld.root
+    TmuxWorld.hookBundle()
+    try #require(SupervisorController.configPath.hasPrefix(TmuxWorld.root), "refusing to build a controller on the real config")
+    try? FileManager.default.removeItem(atPath: SupervisorController.configPath)
+    let m = SupervisorController(store: MemoryStore(), socket: guiTestSocket)
+    if sdk {
+      try FileManager.default.createDirectory(atPath: (SupervisorController.configPath as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+      try Data(#"{"v":1,"main":{"runtime":"sdk"}}"#.utf8).write(to: URL(fileURLWithPath: SupervisorController.configPath))
+    }
+    let path = m.workersHome + "/" + MainSdkLive.file
+    try? FileManager.default.removeItem(atPath: path)
+    if let live {
+      try FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+      try Data(live.utf8).write(to: URL(fileURLWithPath: path))
+    }
+    SuperviseAgentHost.shared.resolve = { _ in TalosAppCLI.Resolved(command: ["/home/alex/bin/talos-app"], env: [:]) }
+    SuperviseAgentHost.shared.run = { argv, _, _ in
+      calls.add(argv)
+      return RunResult(status: status, stdout: Data(), stderr: Data(), timedOut: false)
+    }
+    return m
+  }
+
+  func liveJSON() -> String {
+    #"{"pid":\#(getpid()),"at":\#(Int64(Date().timeIntervalSince1970 * 1000)),"epoch":"e","busy":false}"#
+  }
+
+  func waitFor(_ what: () -> Bool) async -> Bool {
+    for _ in 0..<80 {
+      if what() { return true }
+      try? await Task.sleep(nanoseconds: 50_000_000)
+    }
+    return what()
+  }
+
+  @Test func theQuitsStopGoesToTheHelperAndTheQuitWaitsUntilMainIsGone() async throws {
+    let calls = Calls()
+    let m = try model(sdk: true, live: liveJSON(), calls: calls)
+    defer { QuitCoordinator.shared.resetForTests() }
+    m.installQuitHooks()
+    let hooks = try #require(QuitCoordinator.shared.hooks)
+    hooks.stop()
+    #expect(await waitFor { calls.list.contains(Self.stopCall) }, "the helper was never told to stop: \(calls.list)")
+    #expect(!calls.list.contains { $0.first == "/bin/launchctl" }, "a launchctl kill is a restart: the helper would bring Main back")
+    // Main's host still names a live process: the quit is not done
+    #expect(!hooks.isStopped())
+    try? FileManager.default.removeItem(atPath: m.workersHome + "/" + MainSdkLive.file)
+    #expect(await waitFor { hooks.isStopped() })
+  }
+
+  @Test func aTmuxMainIsNotAskedOfTheHelper() async throws {
+    let calls = Calls()
+    let m = try model(sdk: false, live: nil, calls: calls)
+    defer { QuitCoordinator.shared.resetForTests() }
+    m.installQuitHooks()
+    let hooks = try #require(QuitCoordinator.shared.hooks)
+    hooks.stop()
+    try? await Task.sleep(nanoseconds: 300_000_000)
+    #expect(calls.list.isEmpty)
+  }
+
+  @Test func aHelperThatCannotBeAskedDoesNotHoldTheQuit() async throws {
+    let calls = Calls()
+    let m = try model(sdk: true, live: liveJSON(), calls: calls, status: 1)
+    defer { QuitCoordinator.shared.resetForTests() }
+    m.installQuitHooks()
+    let hooks = try #require(QuitCoordinator.shared.hooks)
+    hooks.stop()
+    #expect(await waitFor { calls.list.contains(Self.stopCall) })
+    #expect(await waitFor { hooks.isStopped() }, "a failed ask must not hold the quit until the limit")
+  }
+}

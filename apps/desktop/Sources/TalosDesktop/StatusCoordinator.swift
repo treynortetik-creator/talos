@@ -35,6 +35,8 @@ final class StatusCoordinator: ObservableObject {
   private(set) var companionInputs = CompanionInputs()
   /// nil until the first `readBridge` has returned: the companion decides nothing about quiet before that.
   private var bridgeRead = false
+  /// The helper's published phase (`supervisor-status.json`) is stopped; read with the bridge's status.
+  private var helperStopped = false
   private var relayFailures = 0
   /// Banners dropped inside the quiet window since launch (Morning reports them).
   private(set) var collected = 0
@@ -148,10 +150,12 @@ final class StatusCoordinator: ObservableObject {
       let name = CrashPost.readAppConfig(cfgData).agentName
       let qw = QuietWindow.read(cfgData)
       let h = BridgeStatus.readHealth(data, now: Date())
+      let stopped = SdkMainStop.helperStopped(FileManager.default.contents(atPath: home + "/" + SdkMainStop.statusFile))
       let sdk = SdkMenu.snapshot(threads: SdkMenu.configThreads(cfgData), workers: SdkWorkers.read(talosHome: home), bridge: h)
       await MainActor.run {
         self.setIfChanged(\.sdk, to: sdk)
         self.bridge = h
+        self.helperStopped = stopped
         if let name { self.agentName = name }
         self.quiet = qw
         self.bridgeRead = true
@@ -181,15 +185,7 @@ final class StatusCoordinator: ObservableObject {
     if !model.configured {
       session = .notConfigured
     } else {
-      switch st.phase {
-      case .idle: session = st.mainRuntime == .sdk ? .running(activity: nil) : .notStarted  // on the SDK the bridge runs Main: not "not running"
-      case .blocked: session = .blocked
-      case .starting: session = .starting
-      case .running: session = .running(activity: st.agentActivity)
-      case .cleaningUp, .waitingToRestart: session = .restarting
-      case .stopping: session = .stopping
-      case .stopped(let r): session = .stopped(Self.describe(r))
-      }
+      session = Self.session(phase: st.phase, onSdk: st.mainRuntime == .sdk, activity: st.agentActivity, helperStopped: helperStopped)
     }
     // A supervisor restart that came back without a dev-channel dialog never raises `autoConfirmed`: notice it here.
     if let prev = lastPhase, prev == .cleaningUp || prev == .waitingToRestart, st.phase == .starting || st.phase == .running,
@@ -211,6 +207,20 @@ final class StatusCoordinator: ObservableObject {
       threads: WebController.shared.threads.map { CompanionThreadRef(id: $0.id, name: $0.name) },
       windowIsKey: WebController.shared.windowIsKey, onSdk: st.mainRuntime == .sdk)
     onCompanionChange?()
+  }
+
+  /// The menu's session for the supervisor's phase. On the SDK the app's own phase stays idle (the helper runs Main), so idle reads as running
+  /// unless the helper's published phase says stopped (#1432, #1419: after Quit and stop the menu said "running" with no Main process).
+  static func session(phase: Supervisor.Phase, onSdk: Bool, activity: String?, helperStopped: Bool) -> HealthModel.Session {
+    switch phase {
+    case .idle: return onSdk && !helperStopped ? .running(activity: nil) : .notStarted
+    case .blocked: return .blocked
+    case .starting: return .starting
+    case .running: return .running(activity: activity)
+    case .cleaningUp, .waitingToRestart: return .restarting
+    case .stopping: return .stopping
+    case .stopped(let r): return .stopped(describe(r))
+    }
   }
 
   /// The companion's picture of the session. The owner's own stop is a flag, never compared by text. A relay that failed twice

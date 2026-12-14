@@ -104,6 +104,12 @@ describe('relay env', () => {
     expect(e.BRIDGE_PUBKEY).toBeUndefined()
     expect(e.BRIDGE_PUBKEY_FORCE).toBe(true)
   })
+  it('JOIN_CODE_REPLACES is the first 8 hex characters of one invite hash, never a bare on/off', () => {
+    expect(loadEnv(base).JOIN_CODE_REPLACES).toBeUndefined()
+    expect(loadEnv({ ...base, JOIN_CODE_REPLACES: 'a1b2c3d4' }).JOIN_CODE_REPLACES).toBe('a1b2c3d4')
+    for (const v of ['1', 'a1b2c3', 'A1B2C3D4', 'a1b2c3d4e'])
+      expect(() => loadEnv({ ...base, JOIN_CODE_REPLACES: v }), v).toThrow(/JOIN_CODE_REPLACES/)
+  })
   it('validates the bridge public key shape and WORK_INTEGRATIONS', () => {
     expect(() => loadEnv({ ...base, BRIDGE_PUBKEY: 'nope' })).toThrow(/BRIDGE_PUBKEY/)
     expect(loadEnv({ ...base, BRIDGE_PUBKEY: 'A'.repeat(43), WORK_INTEGRATIONS: 'off' }).WORK_INTEGRATIONS).toBe('off')

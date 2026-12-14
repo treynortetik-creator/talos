@@ -17,13 +17,15 @@ import {
   type Host,
   isAlwaysKind,
   isBodyEditable,
+  permissionCardAllowsPrimary,
   ScheduleCardPayload,
   type SessionRuleT,
   SIGNIN_CODE_FIELD,
   sessionAllowWords,
   sessionRulesHash,
 } from '@talos-app/protocol'
-import { type ComponentType, type ReactNode, type SVGProps, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { type ComponentType, type SVGProps, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useInRouterContext } from 'react-router'
 import { announce } from '../../lib/announce.ts'
 import { ANNOUNCE, SOURCE } from '../../lib/announceText.ts'
 import { NoAnswerError, NotSentError, TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
@@ -53,6 +55,7 @@ import type { CardViewProps } from '../contracts.ts'
 import { dateTimeLabel } from '../schedules/logic.ts'
 import { answeredSaid, choiceSaid } from './announceAnswer.ts'
 import { armToken, spendArm, takeArm, useArmedCard } from './arm.tsx'
+import { MenuItem, OverflowMenu } from './CardOverflowMenu.tsx'
 import { DialogCard } from './DialogCard.tsx'
 import {
   COUNTDOWN_WINDOW_MS,
@@ -69,6 +72,8 @@ import {
 import { alwaysToolShown, PermissionCardLive, sessionRulesShown } from './PermissionCard.tsx'
 import { pushApproveFallbackLine, runPushApprove } from './pushApprove.ts'
 import { ThemePreview, themeOfCard } from './ThemePreview.tsx'
+import { useClearUnsentOnReconnect } from './useClearUnsentOnReconnect.ts'
+import { type PermissionReview, useDismissUnavailableReview, usePermissionReview } from './usePermissionReview.ts'
 import { copyText, formatExpiry, prefersReducedMotion, revealHidden, useRelayNow } from './util.ts'
 
 const BODY_PREVIEW_LINES = 6
@@ -190,13 +195,32 @@ function pressedWords(
   return opts.always && alwaysLabel ? alwaysLabel : card.primary_label
 }
 
-export function CardView({ card, threadName, highlighted, armPrimary, inline = true }: CardViewProps) {
+export { CardViewWithReview as CardView }
+
+function CardViewWithReview(props: CardViewProps) {
+  const inRouter = useInRouterContext()
+  return inRouter && props.card.kind === 'permission' ? <RoutedPermissionCard {...props} /> : <CardView {...props} />
+}
+
+function RoutedPermissionCard(props: CardViewProps) {
+  const review = usePermissionReview(props.card.id)
+  return <CardView {...props} permissionReview={review} />
+}
+
+function CardView({
+  card,
+  threadName,
+  highlighted,
+  armPrimary,
+  inline = true,
+  permissionReview,
+}: CardViewProps & { permissionReview?: PermissionReview }) {
   const host = useHost()
   const client = useTalosClient()
   const agent = useTalos((s) => s.config?.agent.name ?? 'Talos')
   const timeZone = useTalos((s) => s.config?.timezone ?? 'UTC')
   // The relay's clock: `expires_at` is its time, and a phone clock minutes off must not expire a live card (or keep a dead one).
-  const now = useRelayNow(1000)
+  const now = useRelayNow(card.state === 'pending' ? 1000 : 30_000)
   const rootRef = useRef<HTMLElement>(null)
   const titleId = useId()
 
@@ -218,6 +242,11 @@ export function CardView({ card, threadName, highlighted, armPrimary, inline = t
   // Set once the Mac has been sent a decision; the card stays buttonless until `card.state` leaves 'pending'.
   const [decided, setDecided] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  useDismissUnavailableReview(
+    permissionReview,
+    permissionReview !== undefined && live && !decided && permissionCardAllowsPrimary(card),
+  )
+  useClearUnsentOnReconnect(error, () => setError(null))
   const [copied, setCopied] = useState(false)
   const [pulse, setPulse] = useState(false)
   // Approved straight from a high-risk card's notification Approve (pushApprove.ts): once the Mac says yes, the card also says
@@ -586,6 +615,7 @@ export function CardView({ card, threadName, highlighted, armPrimary, inline = t
     return (
       <PermissionCardLive
         {...shared}
+        review={permissionReview}
         highlighted={highlighted}
         onAllow={() => primary()}
         onAllowSession={() => primary({ session: true })}
@@ -637,7 +667,11 @@ export function CardView({ card, threadName, highlighted, armPrimary, inline = t
           <MenuItem
             onClick={async () => {
               setMenuOpen(false)
-              const text = [card.title, ...card.destination.map((d) => `${d.label}: ${d.value}`), body]
+              const text = [
+                card.title,
+                ...card.destination.map((d) => `${d.label}: ${d.value}`),
+                editing && bodyEditable ? (draft.body ?? body) : body,
+              ]
                 .filter(Boolean)
                 .join('\n')
               setCopied(await copyText(text))
@@ -909,61 +943,5 @@ function DestinationRows({ card }: { card: CardT }) {
         </div>
       ))}
     </dl>
-  )
-}
-
-function OverflowMenu({
-  open,
-  onToggle,
-  onClose,
-  children,
-}: {
-  open: boolean
-  onToggle: () => void
-  onClose: () => void
-  children: ReactNode
-}) {
-  const id = useId()
-  return (
-    <div className="relative">
-      <Button
-        variant="ghost"
-        aria-label="More"
-        onKeyDown={(e) => {
-          if (e.key === 'Escape') onClose()
-        }}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-controls={id}
-        onClick={onToggle}
-      >
-        …
-      </Button>
-      {open ? (
-        <div
-          id={id}
-          role="menu"
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') onClose()
-          }}
-          className="absolute right-0 z-10 mt-1 min-w-48 rounded-card border border-line bg-surface p-1 shadow-[var(--inset-highlight)]"
-        >
-          {children}
-        </div>
-      ) : null}
-    </div>
-  )
-}
-
-function MenuItem({ children, onClick }: { children: ReactNode; onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      role="menuitem"
-      className="flex min-h-11 w-full items-center rounded-button px-3 text-left text-sm text-text hover:bg-surface-2"
-      onClick={onClick}
-    >
-      {children}
-    </button>
   )
 }

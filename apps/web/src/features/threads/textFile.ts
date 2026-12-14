@@ -59,13 +59,19 @@ export function cutText(text: string, partial = false): Cut {
   return { text: out, lines: partial ? null : total, cut: partial && cut === null ? 'bytes' : cut }
 }
 
-/** Rows of a comma-separated text (double-quote quoting, `""` for a quote, CRLF ok). Null when it cannot be read plainly: a stray or unclosed quote, or rows of different widths. */
-export function parseCsv(src: string): string[][] | null {
+/**
+ * Rows of a delimited text (double-quote quoting, `""` for a quote, CRLF ok). Null when it cannot be read plainly: a stray or unclosed
+ * quote, or rows of different widths. `partial` means the text is only the start of a file: the last record, which may be cut
+ * (even inside a quoted field), is left out rather than shown half read.
+ */
+export function parseDelimited(src: string, delim: ',' | '\t', partial = false): string[][] | null {
   const rows: string[][] = []
+  const explicit: boolean[] = [] // a row holding a quoted field is a record even when empty
   let row: string[] = []
   let field = ''
   let quoted = false
   let fieldStart = true
+  let rowQuoted = false
   const n = src.length
   for (let i = 0; i < n; i++) {
     const c = src[i] as string
@@ -77,13 +83,14 @@ export function parseCsv(src: string): string[][] | null {
       } else {
         quoted = false
         const next = src[i + 1]
-        if (next !== undefined && next !== ',' && next !== '\n' && next !== '\r') return null
+        if (next !== undefined && next !== delim && next !== '\n' && next !== '\r') return null
       }
     } else if (c === '"') {
       if (!fieldStart) return null
       quoted = true
+      rowQuoted = true
       fieldStart = false
-    } else if (c === ',') {
+    } else if (c === delim) {
       row.push(field)
       field = ''
       fieldStart = true
@@ -91,22 +98,35 @@ export function parseCsv(src: string): string[][] | null {
       if (c === '\r' && src[i + 1] === '\n') i++
       row.push(field)
       rows.push(row)
+      explicit.push(rowQuoted)
       row = []
       field = ''
       fieldStart = true
+      rowQuoted = false
     } else {
       field += c
       fieldStart = false
     }
   }
-  if (quoted) return null
-  if (field !== '' || row.length > 0) {
-    row.push(field)
-    rows.push(row)
+  if (!partial) {
+    if (quoted) return null
+    if (field !== '' || row.length > 0 || rowQuoted) {
+      row.push(field)
+      rows.push(row)
+      explicit.push(rowQuoted)
+    }
   }
   // blank lines at the end are not rows
-  while (rows.length > 1 && rows[rows.length - 1]?.length === 1 && rows[rows.length - 1]?.[0] === '') rows.pop()
+  while (
+    rows.length > 1 &&
+    rows[rows.length - 1]?.length === 1 &&
+    rows[rows.length - 1]?.[0] === '' &&
+    !explicit[rows.length - 1]
+  )
+    rows.pop()
   const width = rows[0]?.length
   if (!width || rows.some((r) => r.length !== width)) return null
   return rows
 }
+
+export const parseCsv = (src: string): string[][] | null => parseDelimited(src, ',')

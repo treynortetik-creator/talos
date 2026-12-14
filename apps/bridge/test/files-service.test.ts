@@ -679,4 +679,24 @@ test('a long image preview name keeps its extension after retrying a failed uplo
   const preview = await read()
   expect(attempts).toBe(2)
   expect(preview.media?.name).toBe('a'.repeat(196) + '.PNG')
+  expect(await media.rehydrate(preview.media?.media_id ?? '')).toBe(true)
+})
+
+test('Failed image previews clean up their staged bytes', async () => {
+  const { readdirSync } = await import('node:fs')
+  const { paths } = await import('../src/config.ts')
+  const { MediaStore } = await import('../src/media.ts')
+  const p = paths(join(top, 'bridge-home'))
+  let attempts = 0
+  const http = {
+    putMedia: async () => {
+      attempts++
+      throw new Error('offline')
+    },
+  }
+  svc = make({ media: new MediaStore(p, http as never) })
+  put('photo.png', Buffer.from('89504e470d0a1a0a', 'hex'))
+  for (let i = 0; i < 2; i++) await refusal(svc.read({ thread_id: T, path: 'photo.png', offset: 0 }))
+  expect(attempts).toBe(2)
+  expect(readdirSync(p.media)).toEqual([])
 })

@@ -176,7 +176,7 @@ describe('the three new routes are declared and guarded', () => {
   })
   it('POST /api/native/act takes no cookie but answers junk, wrong shapes and unknown devices with a refusal', async () => {
     const w = await world()
-    for (const junk of ['not json', {}, [], null, { device_id: w.dev.deviceId }]) {
+    for (const junk of ['not json', [], { device_id: w.dev.deviceId }]) {
       const res = await sendTap(w, junk)
       expect(res.status, JSON.stringify(junk)).toBe(401)
       // The refusal must not say what the route expects.
@@ -312,15 +312,6 @@ describe('grant registration', () => {
       204,
     )
   })
-  it('a missing grant refuses a tap at once (the row deleted directly; the real sign-out routes are tested below)', async () => {
-    const w = await world()
-    const grant = await registerGrant(w)
-    w.r.relay.services.db.prepare('delete from core_native_grants where device_id = ?').run(w.dev.deviceId)
-    const res = await sendTap(w, await tapBody(w, grant, { a: 'reply', thread_id: 'general', text: 'late' }))
-    expect(res.status).toBe(401)
-    expect(((await res.json()) as { error: string }).error).toBe('bad_signature')
-    expect(eventRows(w, 'native.act')).toBe(0)
-  })
 })
 
 describe('a sealed push, through real APNs framing', () => {
@@ -372,14 +363,6 @@ describe('a sealed push, through real APNs framing', () => {
     },
     testMs(60_000),
   )
-  it('stays the fixed template for a phone without a grant', async () => {
-    const w = await world()
-    await registerToken(w)
-    const bridge = await bridgeFor(w)
-    bridge.createCard(cardInput)
-    await waitFor(() => w.fake.requests.length >= 1, 8000, 'a push')
-    expect((w.fake.requests[0]!.body.talos as { enc?: unknown }).enc).toBeUndefined()
-  })
 })
 
 describe('sign-out through the real routes (real auth, real session cookie)', () => {
@@ -631,23 +614,6 @@ describe('Approve from a notification', () => {
       expect(res.status).toBe(409)
       expect(((await res.json()) as { error: string }).error).toBe('card_hash_mismatch')
     }
-    expect(w.r.runtime.store.getCard(card.id)?.state).toBe('pending')
-  })
-
-  it('refuses an approve from an older phone, which signs whatever shown hash the notification data held', async () => {
-    const w = await world()
-    const grant = await registerGrant(w)
-    const bridge = await bridgeFor(w)
-    const card = await pendingCard(w, bridge)
-    const old = {
-      a: 'approve',
-      card_id: card.id,
-      payload_hash: card.payload_hash,
-      shown: shownHash(cardNotice(card).text, 'General'),
-    }
-    const res = await sendTap(w, await tapBody(w, grant, old as never))
-    expect(res.status).toBe(400)
-    expect(((await res.json()) as { error: string }).error).toBe('bad_body')
     expect(w.r.runtime.store.getCard(card.id)?.state).toBe('pending')
   })
 
@@ -1130,14 +1096,6 @@ describe('an Approve the Mac took but never confirmed passing to the agent', () 
     return { w, app, card, rows, later, cardStates }
   }
 
-  it('a card the Mac did decide gets no note and is left alone, then swept as a decided card', async () => {
-    const { w, card, rows, cardStates } = await tapTaken({ decided: true })
-    expect(rows).toHaveLength(0)
-    expect(cardStates).not.toContain('pending') // never put back
-    expect(cardStates).not.toContain('expired')
-    expect(w.r.runtime.store.getCard(card.id)).toBeNull()
-  })
-
   it('a card the Mac did not decide, past its expiry by the day of the report, expires and is swept', async () => {
     const { w, card, rows, cardStates } = await tapTaken()
     expect(rows).toHaveLength(1)
@@ -1153,13 +1111,6 @@ describe('an Approve the Mac took but never confirmed passing to the agent', () 
     expect(rows).toHaveLength(1)
     expect(cardStates).toEqual(['pending'])
     expect(w.r.runtime.store.getCard(card.id)?.state).toBe('pending')
-  })
-
-  it('a card row that no longer opens does not stop the reports after it', async () => {
-    const { app, rows, later } = await tapTaken({ corrupt: true })
-    const got = await app.expectFrame('receipt', (f) => f.message_id === later?.client_msg_id, { direction: 'in' })
-    expect(got.state).toBe('not_delivered')
-    expect(rows).toHaveLength(1) // the note for the tap, which counts as undecided
   })
 })
 

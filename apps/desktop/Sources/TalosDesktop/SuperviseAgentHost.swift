@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import TalosDesktopCore
 import TalosSupervisor
@@ -12,7 +13,11 @@ final class SuperviseAgentHost: ObservableObject {
   @Published private(set) var state: SuperviseAgent.State = .notLoaded
   /// The last thing that went wrong: the menu shows its first line under the state (`SuperviseAgent.menuLines`), the log all of it.
   @Published private(set) var lastProblem = ""
+  /// #1393: set when an install replaced an older helper (`SuperviseAgent.replacedLine`); a notice only, setup goes on.
+  @Published private(set) var notice = ""
   private var requestedHome: String?
+  /// #1393 R1-2: the install now running, if any. One at a time per host: a second ask awaits this one and gets its result.
+  private var installInFlight: Task<String, Never>?
   private var timer: Timer?
   private var tracker = SuperviseAgent.RestartTracker()
   /// The app's CURRENT config and Talos home, read at each poll (the agent folder can change after the first launch ask).
@@ -22,6 +27,15 @@ final class SuperviseAgentHost: ObservableObject {
   var resolve: @Sendable (DesktopConfig) -> TalosAppCLI.Resolved? = { TalosAppCLI.resolve(config: $0) }
   var run: SuperviseAgentRunner.Run = SuperviseAgentRunner.realRun
   var userHome = NSHomeDirectory()
+  /// #1487: runs a start under a pty, for the owner's own press (a test replaces it, as it does `run`). See `SuperviseAgentHost+Press.swift`.
+  var ownerRun: SuperviseAgentRunner.Run = SuperviseAgentHost.ptyRun
+  /// The proof of the last real press, until a start spends it or it goes stale; the clock is the system uptime (the events' own).
+  var ownerPress: OwnerPress.Proof?
+  /// Reads an event's source fields; a test hands in the hardware's, as a built event has our own pid.
+  var eventSource: (NSEvent) -> (pid: Int64, state: Int64) = SuperviseAgentHost.cgEventSource
+  /// #1393 R1-3/R2-1: up only inside one `PressCarry.begin` call (synchronous, main actor), so only that start's own ask can spend it.
+  var carriedPress = false
+  var pressClock: @Sendable () -> Double = { ProcessInfo.processInfo.systemUptime }
 
   /// Writes supervisor.json for `home` when it needs it, then asks `talos-app supervise launchd install`. Once per home per launch; safe
   /// to call again. Nothing here waits on the main thread.
@@ -37,23 +51,120 @@ final class SuperviseAgentHost: ObservableObject {
 
   /// One install (it kickstarts a loaded helper with no process); the launch asks once, and the poll asks again for a dead helper.
   private func ask(config: DesktopConfig, home: String) {
+    Task { [weak self] in _ = await self?.install(config: config, home: home) }
+  }
+
+  /// #1393: the install, asked and taken in. Returns the problem it left ("" when it went through). One install at a time (R1-2): the
+  /// launch ask, the poll, Start again, Replace and the menu button that come while one runs wait for it and share its result, so
+  /// its notice is kept and none starts on the half-done state of another.
+  private func install(config: DesktopConfig, home: String) async -> String {
+    
+    if let running = installInFlight { return await running.value }
+    let task = Task { await self.runInstall(config: config, home: home) }
+    installInFlight = task
+    return await task.value
+  }
+
+  private func runInstall(config: DesktopConfig, home: String) async -> String {
+    defer { installInFlight = nil }
     tracker.asked(at: Date())
     let run = run, resolve = resolve, userHome = userHome
-    Task.detached { [weak self] in
+    let (problem, output, now) = await Task.detached { () -> (String, String, SuperviseAgent.State) in
       let settings = SuperviseAgentRunner.ensureSettings(home: home, agentDir: config.expandedAgentDir(home: userHome), userHome: userHome)
       var problem = settings.ok ? "" : settings.note
+      var output = ""
       if settings.ok {
         if let r = resolve(config) {
           let out = SuperviseAgentRunner.run(arguments: SuperviseAgent.installArguments, command: r.command, env: r.env, home: home, via: run)
-          if !out.ok { problem = out.note }
+          if out.ok { output = out.note } else { problem = out.note }
         } else {
           problem = "talos-app was not found"
         }
       }
-      let now = SuperviseAgentRunner.state(via: run)
-      await MainActor.run { self?.finish(problem: problem, state: now) }
+      return (problem, output, SuperviseAgentRunner.state(via: run))
+    }.value
+    finish(problem: problem, state: now)
+    if let line = SuperviseAgent.replacedNotice(output: output) { notice = line }
+    return problem
+  }
+
+  /// #1393: asks the install again for `home` whatever came before: forgets that this home was asked and what the tracker counted, then
+  /// installs (the `--app` install replaces an older kit's helper itself) and keeps the poll going. Returns the problem it left.
+  @discardableResult
+  func retryInstall(config: DesktopConfig, home rawHome: String) async -> String {
+    let home = SuperviseAgent.expandedHome(rawHome, userHome: userHome)
+    requestedHome = nil
+    tracker = SuperviseAgent.RestartTracker()
+    requestedHome = home
+    startPolling()
+    return await install(config: config, home: home)
+  }
+
+  /// The replaced-a-helper note, shown once in the menu until the owner dismisses it.
+  func dismissNotice() { notice = "" }
+
+  /// #1467: the owner's Stop was sent to the helper for SDK Main, and has not come back. `sdkStopAsked`: it did go through, so Main
+  /// is stopped once its host no longer names a live process. A stop that failed holds nothing: the quit cannot do better.
+  private(set) var sdkStopOutstanding = false
+  private(set) var sdkStopAsked = false
+
+  /// Sends `talos-app supervise stop` for `home` (the same word the terminal command writes), off the main thread. The helper honours it
+  /// like any owner Stop: Main stops and stays stopped, so the helper's restart loop does not bring it back.
+  func askToStopSdkMain(config: DesktopConfig, home rawHome: String) {
+    let home = SuperviseAgent.expandedHome(rawHome, userHome: userHome)
+    sdkStopOutstanding = true
+    sdkStopAsked = false
+    let run = run, resolve = resolve
+    Task.detached { [weak self] in
+      var ok = false
+      if let r = resolve(config) {
+        let out = SuperviseAgentRunner.run(
+          arguments: SuperviseAgent.stopArguments, command: r.command, env: r.env, home: home, timeout: 30, via: run)
+        ok = out.ok
+        if !ok { DesktopLog.setup("background helper: the stop was not taken: \(out.note)") }
+      } else {
+        DesktopLog.setup("background helper: the stop was not sent, talos-app was not found")
+      }
+      await MainActor.run {
+        self?.sdkStopOutstanding = false
+        self?.sdkStopAsked = ok
+      }
     }
   }
+
+  /// Sends `talos-app supervise start` for `home` (the same word the terminal command writes), off the main thread; `done` hears whether it
+  /// went through, on the main actor. Only an owner's press asks this, never the poll above (#1432).
+  func askToStartSdkMain(config: DesktopConfig, home rawHome: String, done: @escaping @MainActor (_ ok: Bool, _ note: String) -> Void) {
+    let home = SuperviseAgent.expandedHome(rawHome, userHome: userHome)
+    // #1487: a fresh proof of the owner's own press runs the start under a pty (the CLI then takes it for the owner at a terminal);
+    // without one it runs as it always did, with no tty. The proof is spent here, on the main actor, by this one start.
+    let press = takeOwnerPress()
+    let run = press ? ownerRun : run, resolve = resolve
+    let gap = startRetryGap, attempts = startRetryAttempts
+    Task.detached {
+      var ok = false, note = "talos-app was not found"
+      if let resolved = resolve(config) {
+        let r = press ? TalosAppCLI.Resolved(command: resolved.command, env: OwnerPress.childEnv(resolved.env)) : resolved
+        // a helper that holds no lock yet (the first run asks while its install still goes) is asked again, quietly, a few times
+        for attempt in 1...max(1, attempts) {
+          let out = SuperviseAgentRunner.run(
+            arguments: SuperviseAgent.startArguments, command: r.command, env: r.env, home: home, timeout: 30, via: run)
+          ok = out.ok
+          note = out.note
+          if ok || !SuperviseAgent.hasLine(note, startingWith: SuperviseAgent.noSupervisorLine) || attempt == max(1, attempts) { break }
+          try? await Task.sleep(nanoseconds: UInt64(gap * 1_000_000_000))
+        }
+        if !ok { DesktopLog.setup("background helper: the start was not taken: \(note)") }
+      } else {
+        DesktopLog.setup("background helper: the start was not sent, talos-app was not found")
+      }
+      await MainActor.run { done(ok, note) }
+    }
+  }
+
+  /// How long a start waits for a helper that holds no lock yet (#1432 R1-2): the first run asks while the install is still going.
+  var startRetryGap: TimeInterval = 2
+  var startRetryAttempts = 8
 
   /// Test seam (#1277 R1-5): stops the poll and forgets the home, so nothing fires the real install after a scratch suite ends.
   func resetForTests() {
@@ -61,7 +172,14 @@ final class SuperviseAgentHost: ObservableObject {
     timer = nil
     requestedHome = nil
     current = nil
+    notice = ""
+    installInFlight = nil
+    carriedPress = false
     tracker = SuperviseAgent.RestartTracker()
+    sdkStopOutstanding = false
+    sdkStopAsked = false
+    ownerPress = nil
+    pressClock = { ProcessInfo.processInfo.systemUptime }
   }
 
   /// The seam for reset/uninstall: boots the agent out and removes its plist. Not called from anywhere yet.
@@ -116,5 +234,31 @@ extension SupervisorController {
         let c = self.supervisor.currentConfig()
         return (c, SuperviseAgent.expandedHome(Self.talosHome(cfg: c, env: self.launchEnv), userHome: NSHomeDirectory()))
       })
+  }
+}
+
+extension SupervisorController {
+  /// #1393: asks the helper's install again for the app's Talos home (Start again, and "Replace the old background helper"). Returns the
+  /// problem it left, "" when none. Only for a set-up Talos, like `startSuperviseAgent`.
+  @discardableResult
+  func retrySuperviseAgent() async -> String {
+    guard configured, !supervisor.status.configUnreadable else { return "" }
+    let cfg = supervisor.currentConfig()
+    return await SuperviseAgentHost.shared.retryInstall(config: cfg, home: Self.talosHome(cfg: cfg, env: launchEnv))
+  }
+}
+
+extension SupervisorController {
+  /// "Quit and stop" on the SDK runtime: nothing of the app's runs Main, so the stop goes to the background helper (#1467).
+  func stopSdkMainThroughHelper() {
+    guard mainOnSdkNow else { return }
+    let cfg = supervisor.currentConfig()
+    SuperviseAgentHost.shared.askToStopSdkMain(config: cfg, home: Self.talosHome(cfg: cfg, env: launchEnv))
+  }
+
+  /// The stop sent to the helper is still being taken, or was taken and SDK Main's host still names a live process.
+  var sdkStopStillHolds: Bool {
+    let h = SuperviseAgentHost.shared
+    return h.sdkStopOutstanding || (h.sdkStopAsked && sdkMainRunningNow)
   }
 }

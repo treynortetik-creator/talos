@@ -324,4 +324,15 @@ describe('relay status and disconnect', () => {
     expect(existsSync(file(w.home))).toBe(false)
     expect(w.secrets.data.get('x\u0000y')).toBe('untouched')
   })
+  test('asking for disconnect help preserves the connection', async () => {
+    const w = world()
+    const args = { secret: FAKE_PROJECT_TOKEN, answers: ['y'] }
+    expect((await cli(w, ['relay', 'connect'], args)).code).toBe(0)
+    const before = stored(w)
+    await cli(w, ['relay', 'disconnect', '--help'])
+    expect({ connected: !!readConnection(w.home), tokens: stored(w) }).toEqual({
+      connected: true,
+      tokens: before,
+    })
+  })
 })

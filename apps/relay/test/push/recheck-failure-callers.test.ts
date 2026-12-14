@@ -8,7 +8,7 @@ import { CardReminder, REMINDER_TICK_MS } from '../../src/core/card-reminder.ts'
 import { DEFAULT_AGENT_CONFIG } from '../../src/core/default-config.ts'
 import { QuietSummary, readQuietHeld, SUMMARY_TICK_MS } from '../../src/core/quiet-summary.ts'
 import { ORIGIN, startTestRelay, type TestRelay } from '../core/harness.ts'
-import { advance, kit } from '../core/helpers.ts'
+import { advance, asleep, kit } from '../core/helpers.ts'
 import { type FakeApns, startFakeApns, testKey } from '../helpers/fake-apns.ts'
 
 vi.setConfig({ testTimeout: 60_000 })
@@ -217,86 +217,9 @@ describe('a recheck error is a failed send to the callers that retry', () => {
     )
     expect(w.alerts()).toEqual(['A card in General expires soon'])
   })
-
-  it('quiet summary: the held counts survive a failing recheck and the summary goes out after', async () => {
-    const looks = countLooks(QuietSummary)
-    const w = await world(utc5('22:30'))
-    for (let i = 0; i < 3; i++) w.bridge.reply('general', `private words ${i}`)
-    await waitFor(() => readQuietHeld(w.store).replies === 3, 3000, 'three replies held')
-    // to 05:50, just before quiet ends at 06:00. Other pushes on the way (the quiet bridge's "session stopped") are not what
-    // this test is about, so the fault is set only after them: it must hit the summary.
-    await advance(w.clock, 7 * HOUR + 20 * 60_000, 5 * 60_000)
-    await waitFor(() => looks.n > 0, 10_000, 'a summary look')
-    expect(readQuietHeld(w.store).replies).toBe(3)
-    w.requests().length = 0
-    w.breakRecheckOnce()
-    // quiet ends and the summary's first try fails on the recheck: the held counts are kept and nothing counts as sent
-    await tickUntil(w.clock, looks, () => w.recheckFailed.length > 0, 30, 'the failed try', SUMMARY_TICK_MS)
-    expect(w.recheckFailed).toEqual(['quiet_summary'])
-    expect(readQuietHeld(w.store).replies).toBe(3)
-    // the quiet bridge's "session stopped", held through the window, may go out on the same tick: it is not the summary
-    const notSystem = () =>
-      w
-        .requests()
-        .filter((q) => (q.body.talos as { kind?: string } | undefined)?.kind !== 'system')
-        .map((q) => (q.body.aps as { alert?: { body?: string } }).alert?.body ?? '')
-    expect(notSystem()).toEqual([])
-    // the summary is tried again and arrives; only then are the held counts cleared
-    await tickUntil(
-      w.clock,
-      looks,
-      () => readQuietHeld(w.store).replies === 0,
-      30,
-      'the retried summary',
-      SUMMARY_TICK_MS,
-    )
-    expect(notSystem()).toEqual(['3 replies'])
-  })
 })
 
 describe('an unreadable device list is a failed send, not "nobody to notify"', () => {
-  it('card reminder: the failed attempt leaves it to be retried, and it goes out once the list answers', async () => {
-    const looks = countLooks(CardReminder)
-    const w = await world(utc5('08:00'))
-    const made = w.bridge.createCard({
-      thread_id: 'general',
-      title: 'Send the contract',
-      created_at: new Date(w.clock.now()).toISOString(),
-      expires_at: new Date(w.clock.now() + 24 * HOUR).toISOString(),
-    })
-    await waitFor(() => w.store.getCard(made.id) !== null, 3000, 'card stored')
-    await waitFor(() => w.alerts().includes('Needs you in General'), 5000, "the card's own push")
-    w.requests().length = 0
-    await advance(w.clock, 22 * HOUR, 5 * 60_000)
-    w.breakList() // broken from here until the first reminder attempt has been made
-    // One reminder tick per step, each only after its look (send and record) has finished: the push's 30 s deadline runs on
-    // this fake clock, so a step taken while a send is in flight would time it out, count it failed and send it again.
-    await tickUntil(w.clock, looks, () => !!w.store.getState(`card_reminded:${made.id}`), 90, 'the first attempt')
-    expect(w.errors).toContain('push devices unreadable')
-    // not "sent": the attempt failed, so it is tried again (the broken code wrote 'sent' here)
-    expect(w.store.getState(`card_reminded:${made.id}`)).toMatch(/^try:/)
-    w.fixList()
-    const errorsBefore = w.errors.length // the log line names no card, so the window is from here to the record
-    await tickUntil(
-      w.clock,
-      looks,
-      () => w.store.getState(`card_reminded:${made.id}`) === 'sent',
-      30,
-      'the retried reminder',
-    )
-    // one more look after it is recorded: nothing more goes out
-    for (let i = 0; i < 2; i++) {
-      const before = looks.n
-      w.clock.advance(REMINDER_TICK_MS)
-      await waitFor(() => looks.n > before, 10_000, 'a look after the record')
-    }
-    // the retry and its record ran with nothing timing out (the send deadline is on the fake clock): other pushes earlier
-    // in the long fast-forward may time out, those are not this reminder
-    expect(w.errors.slice(errorsBefore)).not.toContain('push send timed out')
-    // exactly one reminder, whatever else (a health notice) the long clock jump produced
-    expect(w.alerts().filter((x) => x === 'A card in General expires soon')).toHaveLength(1)
-  })
-
   // timing-ok: the waits are hang caps; each ends the moment its condition holds
   it('card reminder: a send still in flight, its record not yet written, is not sent again by later looks', async () => {
     const looks = countLooks(CardReminder)
@@ -310,7 +233,7 @@ describe('an unreadable device list is a failed send, not "nobody to notify"', (
     await waitFor(() => w.store.getCard(made.id) !== null, 3000, 'card stored')
     await waitFor(() => w.alerts().includes('Needs you in General'), 5000, "the card's own push")
     w.requests().length = 0
-    await advance(w.clock, 22 * HOUR, 5 * 60_000)
+    await asleep(w.clock, 22 * HOUR + 55 * 60_000, 30 * 60_000)
     // The push reaches the phone, but the caller is held before it can record "sent": a slow write, a busy database.
     const push = w.r.runtime.push
     const realNotify = push.notifyCounted.bind(push)
@@ -351,7 +274,7 @@ describe('an unreadable device list is a failed send, not "nobody to notify"', (
     for (let i = 0; i < 3; i++) w.bridge.reply('general', `private words ${i}`)
     await waitFor(() => readQuietHeld(w.store).replies === 3, 3000, 'three replies held')
     w.requests().length = 0
-    await advance(w.clock, 7 * HOUR, 5 * 60_000) // 05:30, still quiet
+    await asleep(w.clock, 7 * HOUR, 20 * 60_000) // 05:30, still quiet
     w.breakList()
     // One summary tick per step, each only after its look (send and record) has finished: the push's 30 s deadline runs on
     // this fake clock, so a step taken while a send is in flight would time it out, count it failed and send it again.

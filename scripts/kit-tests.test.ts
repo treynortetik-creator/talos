@@ -56,7 +56,10 @@ function skipReason(name: string, platform: NodeJS.Platform): string | undefined
 }
 
 // every test-*.sh, and self-test.sh (a required member, see LANE_REQUIRED_EXTRA in kit-run.ts)
-const scripts = kitLaneScripts(KIT_SCRIPTS)
+// The update and hub-fence scripts each took over four minutes in the Linux baseline.
+// Start both while the other scripts can use the remaining slots.
+const longest = ['test-update.sh', 'test-hub-fence.sh']
+const scripts = kitLaneScripts(KIT_SCRIPTS).sort((a, b) => Number(longest.includes(b)) - Number(longest.includes(a)))
 
 describe('kit test scripts', () => {
   it('finds the kit test scripts, and PLATFORM_ONLY names only scripts that exist', () => {

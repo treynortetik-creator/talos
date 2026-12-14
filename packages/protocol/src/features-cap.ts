@@ -5,7 +5,7 @@
 //     `ready` (it then reads the marker as all of IMPLIED_BRIDGE_FEATURES). An older relay still gets them by name.
 // Apps read every other bridge feature (presence.features), and the owner's phone build updates slowly, so none of those
 // is retired.
-import { ASK_TABS_FEATURE, GENERIC_SELECT_FEATURE } from './dialog-card.ts'
+import { ACCOUNT_SWITCH_FEATURE, ASK_TABS_FEATURE, GENERIC_SELECT_FEATURE } from './dialog-card.ts'
 import { BROWSER_CLICK_MODS_FEATURE, BROWSER_VIEW_FEATURE } from './frames-browser.ts'
 import { CARD_CODE_FEATURE } from './frames-cards.ts'
 import { THREAD_TRACE_PAGE_FEATURE } from './frames-thread-trace.ts'
@@ -70,6 +70,7 @@ const READY_GATED: ReadonlyArray<{ gate: string; features: readonly string[]; fo
   { gate: TURN_PUSH_FEATURE, features: [TURN_PUSH_FEATURE, SIGNIN_CARD_FEATURE] },
   { gate: ASK_TABS_FEATURE, features: [ASK_TABS_FEATURE] },
   { gate: GENERIC_SELECT_FEATURE, features: [GENERIC_SELECT_FEATURE] },
+  { gate: ACCOUNT_SWITCH_FEATURE, features: [ACCOUNT_SWITCH_FEATURE] },
   { gate: USAGE_SPEND_FEATURE, features: [USAGE_SPEND_FEATURE] },
   { gate: BROWSER_VIEW_FEATURE, features: [BROWSER_VIEW_FEATURE], forApp: true },
   { gate: BROWSER_CLICK_MODS_FEATURE, features: [BROWSER_CLICK_MODS_FEATURE], forApp: true },

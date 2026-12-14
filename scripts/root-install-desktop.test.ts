@@ -11,7 +11,8 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { t as scaled } from '../packages/testkit/src/time-factor.ts'
 import {
   calls,
   DESKTOP_JSON,
@@ -40,14 +41,22 @@ describe('root install.sh', () => {
       expect(out).toContain('--dangerously-load-development-channels server:talos-app')
     }
 
+    const install = (running: boolean) => {
+      const sb = sandbox()
+      if (running) writeFileSync(flag(sb, 'app-running'), '')
+      const result = run(sb, ['--yes'], mac)
+      return { sb, result, log: calls(sb) }
+    }
+    let plain: ReturnType<typeof install>
+    beforeAll(() => {
+      plain = install(false)
+    }, scaled(120_000))
+
     it('always passes --no-quit to the desktop installer, running app or not', () => {
-      for (const running of [false, true]) {
-        const sb = sandbox()
-        if (running) writeFileSync(flag(sb, 'app-running'), '')
-        const r = run(sb, ['--yes'], mac)
-        expect(r.code, r.out).toBe(0)
-        expect(calls(sb)).toContain('app-install.sh --no-open --no-quit')
-        expect(calls(sb).filter((c) => c.startsWith('osascript') && /quit/.test(c))).toEqual([])
+      for (const { result, log } of [plain, install(true)]) {
+        expect(result.code, result.out).toBe(0)
+        expect(log).toContain('app-install.sh --no-open --no-quit')
+        expect(log.filter((c) => c.startsWith('osascript') && /quit/.test(c))).toEqual([])
       }
       const dry = run(sandbox(), ['--yes', '--dry-run'], mac)
       expect(dry.out).toContain('--no-quit')
@@ -58,9 +67,8 @@ describe('root install.sh', () => {
       const r = run(sb, ['--yes', '--no-relay-wait'], mac)
       expect(r.code, r.out).toBe(0)
       expect(calls(sb)).toContain('app-install.sh --no-open --no-quit --no-relay-wait')
-      const plain = sandbox()
-      expect(run(plain, ['--yes'], mac).code).toBe(0)
-      expect(calls(plain).filter((c) => c.includes('--no-relay-wait'))).toEqual([])
+      expect(plain.result.code).toBe(0)
+      expect(plain.log.filter((c) => c.includes('--no-relay-wait'))).toEqual([])
       expect(run(sandbox(), ['--yes', '--dry-run', '--no-relay-wait'], mac).out).toContain('--no-relay-wait')
     }, 120_000)
 
@@ -79,8 +87,7 @@ describe('root install.sh', () => {
     }, 120_000)
 
     it('a missing desktop.json is not created: the exact Settings change is printed, with the reason', () => {
-      const sb = sandbox()
-      const r = run(sb, ['--yes'], mac)
+      const { sb, result: r } = plain
       expect(r.code, r.out).toBe(0)
       expect(existsSync(DESKTOP_JSON(sb))).toBe(false)
       expect(existsSync(dir(sb))).toBe(false)

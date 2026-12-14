@@ -835,7 +835,11 @@ describe('a held wake, round two (review of T4)', () => {
       await h.advance(6 * MIN) // held
       writeWorkers(h, { trip: { state: 'live' }, garden: { state: 'live' } }) // live: its folder is known (the harness has no agent folder)
       expect(workerActivity(h.bridge.ctx, 'trip')).toEqual({ state: 'idle' })
-      for (let i = 0; i < 70 && !existsSync(wakeFile()); i++) await h.advance(10_000) // up to the re-look, and no further
+      const held = new WorkerStore(h.bridge.ctx.store.db)
+        .unclaimed('trip')
+        .find((row) => row.notification.meta.kind === 'wake')
+      if (!held) throw new Error('the wake was not held')
+      await h.advance(held.deadline_at - h.clock.now(), { catchUp: false })
       expect(existsSync(wakeFile())).toBe(true)
       const a = workerActivity(h.bridge.ctx, 'trip')
       expect(a.state).toBe('busy')

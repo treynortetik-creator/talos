@@ -154,7 +154,7 @@ substituted).
 
 Full CI is `scripts/ci-local.sh`, which runs the same jobs on a Mac (several runs at once, in slots), or in the cloud through the manual `ci.yml` workflow; see `docs/CI-LOCAL.md`.
 
-Agents and new contributors: read [`AGENTS.md`](AGENTS.md) before changing anything. It holds the size limits and the rules every PR follows.
+Agents and new contributors: read [`docs/AGENT-GUIDE.md`](docs/AGENT-GUIDE.md) before changing anything. It holds the size limits and the rules every PR follows.
 
 ## Licence
 

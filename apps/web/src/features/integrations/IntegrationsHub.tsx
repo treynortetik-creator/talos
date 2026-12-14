@@ -10,7 +10,6 @@ import { ConnectionPanel } from './ConnectionPanel.tsx'
 import { type Conn, statusWord, useCatalog, useConnection, useConnections } from './data.ts'
 import { IDENTITY_LINE, identityOf } from './slackBot.ts'
 import { IntegrationWizard, PickScreen } from './Wizard.tsx'
-import { WorkWording } from './WorkWording.tsx'
 
 type View = { kind: 'list' } | { kind: 'wizard'; id?: string } | { kind: 'conn'; id: string }
 
@@ -113,7 +112,6 @@ export function IntegrationsHub({ readOnly: readOnlyProp }: { readOnly?: boolean
       )}
       <PickScreen specs={specs} onPick={(id) => setView({ kind: 'wizard', id })} />
       <WorkThread readOnly={readOnly} />
-      <WorkWording readOnly={readOnly} />
     </section>
   )
 }

@@ -19,15 +19,7 @@ import { RouteTracker } from './features/problems/routes.ts'
 import { refreshNativeOnOpen, startNativeResume } from './features/pwa/nativePush.ts'
 import { resubscribeOnOpen } from './features/pwa/push.ts'
 import { registerServiceWorker } from './features/pwa/register.ts'
-import {
-  DriveScreen,
-  HealthScreen,
-  HomeScreen,
-  IntegrationsScreen,
-  MemoryScreen,
-  SearchScreen,
-  ShareScreen,
-} from './features/registry.ts'
+import { DriveScreen, HomeScreen, MemoryScreen, SearchScreen, ShareScreen } from './features/registry.ts'
 import { useSessionController } from './features/session/store.ts'
 import { ThemeSync } from './features/settings/ThemeSync.tsx'
 import { useThreadSessionsController } from './features/thread-sessions/store.ts'
@@ -399,16 +391,6 @@ export function App({ client, storage }: { client: TalosClient; storage: Storage
                   <Route path="schedules/heartbeat/new" element={<HeartbeatSetupScreen />} />
                   <Route path="schedules/:id" element={<ScheduleDetailScreen />} />
                   <Route path="settings" element={<SettingsScreen />} />
-                  <Route
-                    path="settings/integrations"
-                    element={
-                      <SettingsScreen>
-                        <Suspense fallback={null}>
-                          <IntegrationsScreen />
-                        </Suspense>
-                      </SettingsScreen>
-                    }
-                  />
                   <Route path="settings/:section" element={<SettingsScreen />} />
                   <Route
                     path="search"
@@ -459,16 +441,6 @@ export function App({ client, storage }: { client: TalosClient; storage: Storage
                       <Suspense fallback={null}>
                         <ShareScreen />
                       </Suspense>
-                    }
-                  />
-                  <Route
-                    path="settings/health"
-                    element={
-                      <SettingsScreen>
-                        <Suspense fallback={null}>
-                          <HealthScreen />
-                        </Suspense>
-                      </SettingsScreen>
                     }
                   />
                   <Route path="*" element={<Navigate to="/" replace />} />

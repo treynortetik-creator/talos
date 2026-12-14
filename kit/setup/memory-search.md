@@ -86,6 +86,8 @@ Force one now: `~/.local/share/talos/venv/bin/python scripts/memory/mem_index.py
 
 `TALOS_RECALL_RERANK=1` or `0` does what `--rerank` / `--no-rerank` do; a flag beats the variable. `TALOS_RG=/path/to/rg` picks the ripgrep to use.
 
+`RECALL_SUPERSEDED_FACTOR` is the score multiplier for a note marked as replaced: default 0.3; a value outside 0 to 1, or not a number, falls back to 0.3.
+
 **Faster keyword search.** With ripgrep installed (`brew install ripgrep`), the keyword arm is one `rg` pass over your notes and
 runs while the semantic search answers; the results are the same as without it. Without ripgrep, `recall.py` reads every note
 and says so once on stderr.

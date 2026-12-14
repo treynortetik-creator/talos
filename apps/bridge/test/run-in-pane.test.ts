@@ -102,8 +102,8 @@ describe('a pane Run', () => {
   test(
     'goes to the Mac app once, with the signed tap own message id, and never to the agent',
     async () => {
-      h = await startHarness()
       const seen = macApp(ALL)
+      h = await startHarness()
       const f = await paneFrame(hh().app)
       hh().app.send(f)
       await waitFor(() => seen.length === 1, t(5000), 'the request to the Mac app')
@@ -113,7 +113,10 @@ describe('a pane Run', () => {
         script: SCRIPT,
         client_msg_id: f.client_msg_id,
       })
-      await afterQueue(hh())
+      // No follow-up owner message. The pane must settle this tap before consumed starts the relay's queued timer.
+      await h.relay.expectFrame('ack', (a) => a.ref === f.id && a.stage === 'consumed', { direction: 'from_bridge' })
+      const receipt = h.relay.rec.of('receipt', 'from_bridge').find((r) => r.message_id === f.client_msg_id)
+      expect(receipt?.state).toBe('seen')
       expect(hh().notes.filter((n) => n.meta.run === 'tap' || n.content.includes('echo hello'))).toHaveLength(0)
       expect(notices(hh())).toEqual([])
     },

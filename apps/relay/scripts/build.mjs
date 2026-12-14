@@ -4,8 +4,9 @@ import { build } from 'esbuild'
 import { buildVersion } from '../../../scripts/version.mjs'
 
 await build({
-  entryPoints: ['src/index.ts'],
-  outfile: 'dist/index.js',
+  // the relay, and the operator's snapshot tool (dist/snapshot.js: list or restore a database snapshot, relay stopped)
+  entryPoints: { index: 'src/index.ts', snapshot: 'scripts/snapshot-cli.ts' },
+  outdir: 'dist',
   bundle: true,
   platform: 'node',
   format: 'esm',

@@ -1,7 +1,8 @@
 // The page coming and going: online/offline, the app back in front or focused (the socket probe), and the activity report.
 import { newId, newUlid } from '@talos-app/protocol'
 import { NoAnswerError } from './client.ts'
-import { ACTIVITY_REPORT_MS, EAGER_DIAL_MS } from './socket-constants.ts'
+import { armRace } from './socket-candidate.ts'
+import { ACTIVITY_REPORT_MS, EAGER_DIAL_MS, RESUME_RACE_AFTER_MS } from './socket-constants.ts'
 import type { SocketCtx } from './socket-ctx.ts'
 
 export function createSocketLifecycle(c: SocketCtx) {
@@ -34,15 +35,22 @@ export function createSocketLifecycle(c: SocketCtx) {
     c.lastReportAt = now()
     c.lastPointer = null // the first pointermove after coming back only records where the cursor is
     c.send({ type: 'visibility', state: isVisible() ? 'visible' : 'hidden' })
+    if (!isVisible()) c.hiddenAt ??= now()
     if (!isVisible() || c.closed) return
-    probeSocket('back')
+    probeSocket('back', awayMs())
   }
   function onFocus() {
-    if (isVisible()) probeSocket('back')
+    if (isVisible()) probeSocket('back', awayMs())
   }
   /** A page restored from the back-forward cache: its socket was frozen with it. A first load is not one. */
   function onPageShow(e?: Event) {
-    if ((e as PageTransitionEvent | undefined)?.persisted) probeSocket('back')
+    if ((e as PageTransitionEvent | undefined)?.persisted) probeSocket('back', awayMs())
+  }
+  /** How long the page was hidden until now; read once, so the events of one return do not each count it. */
+  function awayMs(): number {
+    const at = c.hiddenAt
+    c.hiddenAt = null
+    return at === null ? 0 : now() - at
   }
 
   /**
@@ -51,7 +59,7 @@ export function createSocketLifecycle(c: SocketCtx) {
    * A phone that slept can hold a dead socket for ~25 s (until the next ping), so ask now, and if the pong with this ask's
    * nonce is not back within wakeProbeMs (WAKE_PROBE_MS), let go of it and dial at once. Events that arrive together share one probe.
    */
-  function probeSocket(reason: 'online' | 'back') {
+  function probeSocket(reason: 'online' | 'back', awayFor = 0) {
     if (c.closed) return
     const sock = c.ws
     if (!sock) {
@@ -66,7 +74,11 @@ export function createSocketLifecycle(c: SocketCtx) {
       c.connect() // the wait is cut short; the backoff step is kept (only a link that lasts STABLE_MS starts it over)
       return
     }
-    if (c.wakeTimer) return // a probe of this socket is already out
+    if (c.wakeTimer) {
+      // A probe of this socket is already out (an 'online' that came first must not swallow the long absence that follows).
+      if (reason === 'back' && awayFor >= RESUME_RACE_AFTER_MS) armRace(c, sock)
+      return
+    }
     const state = sock.readyState
     // Closing: its real close is on the way, with its code (a 4401 or 4403 must still stop the session). Not ours to cut short.
     if (state === c.WS?.CLOSING || state === c.WS?.CLOSED) return
@@ -92,6 +104,9 @@ export function createSocketLifecycle(c: SocketCtx) {
       if (c.ws !== sock) return // it closed, or was replaced, meanwhile: nothing left to decide
       replaceSocket(sock)
     }, c.wakeProbeMs)
+    // Back after a long absence: a socket that died asleep says nothing for the whole probe window, so if the pong is not back
+    // within the grace a second socket is dialled, and whichever proves the link first stays (the pong, or its `ready`).
+    if (reason === 'back' && awayFor >= RESUME_RACE_AFTER_MS) armRace(c, sock)
   }
 
   /**

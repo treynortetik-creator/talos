@@ -22,7 +22,7 @@ import type { ClosedAdapter } from './closed-adapter.ts'
 import { type Discovered, localZone } from './discovery.ts'
 import { proposerKey } from './kv-prune.ts'
 import type { ScheduleService } from './service.ts'
-import { MAIN_PROPOSER, NEEDS_V2, type Of, STALE_MS } from './service-shared.ts'
+import { excerptOf, MAIN_PROPOSER, NEEDS_V2, type Of, STALE_MS } from './service-shared.ts'
 import { withMainMark } from './sidecar.ts'
 
 /** One verified owner schedule frame. Never throws; every path answers ack{ref} or error{ref}. */
@@ -103,39 +103,43 @@ export async function onGet(this: ScheduleService, f: Of<'schedule.get'>, d: Dis
   if (f.report_run_id) {
     const n = this.sidecar.note(f.report_run_id)
     if (n?.report && n.id === f.schedule_id) report = { run_id: f.report_run_id, text: n.report }
+    else if (!n && d.state === 'ready') {
+      // a background run leaves no sidecar note; its text lives in Chronos, scoped to this job
+      const a = d.adapter as { runResult?: (id: string, runId: string) => Promise<{ report: string | null } | null> }
+      const r = await a.runResult?.(f.schedule_id, f.report_run_id)
+      if (r?.report) report = { run_id: f.report_run_id, text: excerptOf(r.report) }
+    }
   }
   this.ack(f.id)
   this.ctx.transport.sendEphemeral(scheduleDetailFrame(this.now(), f.request_id, detail, report))
 }
 
-/** `detail.runs` (Chronos 0.3.0 leaves it empty): the session runs the bridge kept, newest first. */
+/** Combine Chronos history with the bridge's annotated session runs before taking the ten newest. */
 export function withRuns(this: ScheduleService, detail: ScheduleDetailT): ScheduleDetailT {
-  const kept: ScheduleRunT[] = this.sidecar
-    .runsOf(detail.schedule.id)
-    .slice(0, 10)
-    .flatMap(([run_id, n]): ScheduleRunT[] =>
-      n.status === undefined
-        ? []
-        : [
-            {
-              run_id,
-              ds: n.ds,
-              started_at: n.started_at,
-              runner: 'session',
-              trigger: n.trigger,
-              status: n.status,
-              ...(n.duration_s !== undefined ? { duration_s: n.duration_s } : {}),
-              ...(withMainMark(n) ? { summary: (withMainMark(n) as string).slice(0, 280) } : {}),
-              ...(n.late_note ? { late_note: n.late_note.slice(0, 280) } : {}),
-              has_report: Boolean(n.report),
-            },
-          ],
-    )
-  const seen = new Set(kept.map((r) => r.run_id))
-  const runs = [...kept, ...detail.runs.filter((r) => !r.run_id || !seen.has(r.run_id))]
-    .filter((r): r is ScheduleRunT => Boolean(r.run_id && r.started_at && r.runner && r.trigger))
-    .slice(0, 10)
-  return { ...detail, runs: runs as ScheduleDetailT['runs'] }
+  const byId = new Map<string, ScheduleRunT>()
+  const complete = detail.runs.filter((r): r is ScheduleRunT =>
+    Boolean(r.run_id && r.started_at && r.runner && r.trigger),
+  )
+  for (const run of complete) byId.set(run.run_id, run)
+  for (const [run_id, n] of this.sidecar.runsOf(detail.schedule.id)) {
+    if (!run_id || !n.started_at || !n.trigger || n.status === undefined) continue
+    const summary = withMainMark(n)
+    byId.set(run_id, {
+      ...byId.get(run_id),
+      run_id,
+      ds: n.ds,
+      started_at: n.started_at,
+      runner: 'session',
+      trigger: n.trigger,
+      status: n.status,
+      ...(n.duration_s !== undefined ? { duration_s: n.duration_s } : {}),
+      ...(summary ? { summary: summary.slice(0, 280) } : {}),
+      ...(n.late_note ? { late_note: n.late_note.slice(0, 280) } : {}),
+      has_report: Boolean(n.report),
+    })
+  }
+  const runs = [...byId.values()].sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at)).slice(0, 10)
+  return { ...detail, runs }
 }
 
 export function readOnly(this: ScheduleService, d: Discovered, snap: ScheduleSnapshotT | null): string | null {

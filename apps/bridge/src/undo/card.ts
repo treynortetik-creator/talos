@@ -169,10 +169,18 @@ export class UndoCards {
           ]
         : [],
       attachments: [],
-      warning: say({
-        mac: "Rewrites files on your Mac; ignored files (like .env) aren't restored.",
-        linux: "Rewrites files on your computer; ignored files (like .env) aren't restored.",
-      }),
+      // a copy point saved the whole folder, ignored files included; a git point leaves ignored files alone
+      warning:
+        plan.kind === 'copy'
+          ? say({
+              mac: 'Rewrites files on your Mac; the saved copy includes ignored files (like .env), so they are restored too.',
+              linux:
+                'Rewrites files on your computer; the saved copy includes ignored files (like .env), so they are restored too.',
+            })
+          : say({
+              mac: "Rewrites files on your Mac; ignored files (like .env) aren't restored.",
+              linux: "Rewrites files on your computer; ignored files (like .env) aren't restored.",
+            }),
       primary_label: 'Undo files',
       kill_label: 'Keep files',
       allow_edit: deletable.length > 0,

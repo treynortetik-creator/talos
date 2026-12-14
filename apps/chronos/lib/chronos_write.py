@@ -413,6 +413,12 @@ def _check_times_runner(cfg, job):
         raise invalid("runner", "a job with times can run in a live session only when session_runner is talos; use runner headless, or switch the session runner")
 
 
+def _check_once_runner(cfg, job):
+    """A one-shot that runs only in the session is armed by no cron entry and skipped by the hook, so the hook runner cannot fire it."""
+    if job.get("once") and job.get("in_session") is True and job.get("headless") is not True and cfg.get("session_runner") != "talos":
+        raise invalid("runner", "a one-shot with runner session can fire only when session_runner is talos; use runner headless, or switch the session runner")
+
+
 def plan_change(cfg, change, jobs, ui=False):
     """Validate a change against the current jobs. Never writes. Returns (normalized_change, plan).
     plan = {op, id, old, new (record or None), prompt (bytes or None = unchanged), etag (the etag the write produces, None for delete)}."""
@@ -439,6 +445,7 @@ def plan_change(cfg, change, jobs, ui=False):
         rec = _build_record(cfg, n, now_s)
         _final_checks(rec)
         _check_times_runner(cfg, rec)
+        _check_once_runner(cfg, rec)
         prompt = n["prompt"].encode("utf-8")
         norm = {"op": "create", "draft": dict((k, n[k]) for k in DRAFT_KEYS + OPTIONAL_DRAFT_KEYS if k in n and (n[k] is not None or k in DRAFT_KEYS))}
         return norm, {"op": op, "id": n["id"], "old": None, "new": rec, "prompt": prompt, "etag": C.record_etag(rec, prompt, b"")}
@@ -487,6 +494,7 @@ def plan_change(cfg, change, jobs, ui=False):
     new = _apply_set(old, n, now_s)
     _final_checks(new)
     _check_times_runner(cfg, new)
+    _check_once_runner(cfg, new)
     norm_set = dict((k, n[k]) for k in DRAFT_KEYS + OPTIONAL_DRAFT_KEYS if k in n)
     prompt = n["prompt"].encode("utf-8") if "prompt" in n else None
     pb = prompt if prompt is not None else C._read_bytes(C.prompt_file(cfg, jid))

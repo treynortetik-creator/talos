@@ -146,7 +146,7 @@ describe('gate.sh: the plan and its second count take every name, whatever core.
   })
 })
 
-// gate-push.sh and the hook, from a clone with a bare origin and another machine (a cut-down gate-push.test.ts setup)
+// gate-push.sh and the hook, from a clone with a bare origin and another machine (a cut-down gate-push.*.test.ts setup)
 function pushSetup(quote: boolean) {
   const T = tmp('gp-paths-')
   const clone = join(T, 'clone')

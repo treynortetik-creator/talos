@@ -5,12 +5,13 @@ import { join } from 'node:path'
 import type Database from 'better-sqlite3'
 import type { RelayEnv } from '../env.ts'
 import type { Clock, CryptoService, Logger, PushTransport, RelayServices } from '../services.ts'
+import { snapshotBytes } from '../snapshot.ts'
 import { createNtfySink } from './alerts-ntfy.ts'
 import { AttestRouter } from './attest.ts'
 import { backfillOwnReports, bugReportBytes, sweepBugReports } from './bug-reports.ts'
 import { CardReminder } from './card-reminder.ts'
 import { createCryptoService } from './crypto.ts'
-import { openDatabase } from './db.ts'
+import { openDatabase, rollbackFailedStart } from './db.ts'
 import { HealthWatch } from './health.ts'
 import { Hub } from './hub.ts'
 import { closeBridgeNotOnKey } from './hub-bridge-conn.ts'
@@ -91,13 +92,14 @@ export function createRelayServices(opts: CreateOptions): RelayServices {
   const { env } = opts
   const clock = opts.clock ?? systemClock
   const log = opts.log ?? createLogger(env.LOG_LEVEL, { hashKey: logHashKeyFor(env.DATA_KEY, env.RELAY_LOG_HASH_KEY) })
-  const db = opts.db ?? openDatabase(env.DATA_DIR)
+  const db =
+    opts.db ?? openDatabase(env.DATA_DIR, { snapshot: { log: (level, msg, fields) => log[level](fields ?? {}, msg) } })
   const crypto = createCryptoService(env.DATA_KEY)
   const store = new Store(db, crypto, clock, log)
   try {
     checkDataKey(store, crypto)
   } catch (e) {
-    if (!opts.db) db.close()
+    if (!opts.db) rollbackFailedStart(db, 'data key check failed') // closes it, and restores the pre-migration snapshot if this boot took one
     throw e
   }
   const media = new FileMediaStore(env.DATA_DIR, store, crypto, clock)
@@ -142,6 +144,14 @@ export function createRelayServices(opts: CreateOptions): RelayServices {
   const hubDeps = { store, clock, log: log.child({ mod: 'hub' }), env, push, media }
   hub = new Hub(hubDeps)
 
+  // the one sum of what the volume holds: the sweep's soft-cap warning and health's storage_full read the same number
+  const volumeBytes = () =>
+    store.totalMediaBytes() +
+    fileSize(join(env.DATA_DIR, 'relay.sqlite')) +
+    bugReportBytes({ db }) +
+    pagesBytes({ db }) +
+    snapshotBytes(env.DATA_DIR)
+
   const health = new HealthWatch({
     store,
     clock,
@@ -151,11 +161,7 @@ export function createRelayServices(opts: CreateOptions): RelayServices {
     appWidth: () => hub.appWidth(),
     push,
     config: () => hub.agentConfig(),
-    storageBytes: () =>
-      store.totalMediaBytes() +
-      fileSize(join(env.DATA_DIR, 'relay.sqlite')) +
-      bugReportBytes({ db }) +
-      pagesBytes({ db }),
+    storageBytes: () => volumeBytes(),
   })
 
   // Never-miss timers (owner calls O2, O7). They use the injected clock and are stopped by `stop()` below, so nothing
@@ -208,8 +214,6 @@ export function createRelayServices(opts: CreateOptions): RelayServices {
     }, RECONCILE_MS)
   }
   let lastCapWarn = 0
-  const volumeBytes = () =>
-    store.totalMediaBytes() + fileSize(join(env.DATA_DIR, 'relay.sqlite')) + bugReportBytes({ db }) + pagesBytes({ db })
   const runSweep = () => {
     try {
       hub.sweep()

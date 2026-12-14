@@ -442,6 +442,8 @@ describe('the ci-requires guard: every bridge test that runs tmux declares it, a
   const EXCEPTIONS: Record<string, string> = {
     // only with TALOS_REAL_CLAUDE=1 (a real claude and tmux on the owner's machine); CI never sets it, so it never needs tmux there
     'test/real-claude-permission-hook.test.ts': 'runs tmux only with TALOS_REAL_CLAUDE=1, which CI never sets',
+    // builds a TmuxPtyHost with an injected run() stub (#1288): no tmux process ever starts
+    'test/supervisor/account-confirm-host.test.ts': 'TmuxPtyHost on an injected run() stub; tmux never runs',
   }
   it('"runs tmux" covers every way a test looks for or starts it, and not a test that only builds its arguments', () => {
     for (const runs of [

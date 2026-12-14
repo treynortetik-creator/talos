@@ -52,7 +52,7 @@ if [ "${#RULE_FILES[@]}" -eq 0 ]; then echo "check-no-personal: no rule files fo
 # end ($LIST), so a name with a quote, a tab, a space or non-ASCII letters is scanned like any other: git would otherwise print
 # such a name quoted, and a "does the file exist" filter would drop it, leaving the check to print ok over a file it never read.
 LIST="$(mktemp)"
-trap 'rm -f "$LIST" "$LIST.all" "$LIST.hits" "$LIST.sel" "$LIST.sel2" "$LIST.pats" "$LIST.err"' EXIT
+trap 'rm -f "$LIST" "$LIST.all" "$LIST.hits" "$LIST.sel" "$LIST.sel2" "$LIST.pats" "$LIST.err" "$LIST.err2"' EXIT
 ALL="${CHECK_ALL_FILES:-}"
 BINARY=-I # skip binary files
 [ -n "$ALL" ] && BINARY=-a
@@ -233,6 +233,17 @@ for rules in "${RULE_FILES[@]}"; do
     # The messages are not printed (they can name private paths).
     _rc=0
     hits="$(xargs -0 grep -nHoE $BINARY $iflag -- "$bpat" < "$LIST.sel" 2>"$LIST.err")" || _rc=$?
+    # A file listed above that a test or a build removed before grep reached it is gone, not unread: its "No such file or directory"
+    # does not count (no content of it can be a hit), while any other message, or that one for a file that still exists, does.
+    if [ -s "$LIST.err" ]; then
+      while IFS= read -r _e; do
+        _f="${_e#grep: }"; _f="${_f%: No such file or directory}"
+        if [ "$_f" != "$_e" ] && [ "${_e%: No such file or directory}" != "$_e" ] && [ ! -e "$_f" ] && [ ! -L "$_f" ]; then continue; fi
+        printf '%s\n' "$_e"
+      done < "$LIST.err" > "$LIST.err2"
+      mv -f "$LIST.err2" "$LIST.err"
+      if [ ! -s "$LIST.err" ] && [ "$_rc" = 123 ]; then _rc=1; fi # nothing else went wrong: the vanished file's exit is no match
+    fi
     if { [ "$_rc" != 0 ] && [ "$_rc" != 1 ] && [ "$_rc" != 123 ]; } || [ -s "$LIST.err" ]; then
       echo "check-no-personal: the scan for $(basename "$rules") line $rule_line failed (grep exit $_rc); nothing is known clean" >&2; exit 2
     fi

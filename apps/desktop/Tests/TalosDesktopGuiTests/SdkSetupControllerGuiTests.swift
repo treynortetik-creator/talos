@@ -2,8 +2,10 @@ import AppKit
 import Foundation
 import Testing
 import TalosDesktopCore
+import TalosSupervisor
 
 @testable import TalosDesktop
+@testable import TalosSupervisor
 
 // #303: setup on a new install whose Main runs on the SDK, through the real controller on a scratch HOME. No pane ever exists there: the
 // supervisor's phase stays idle, so "started", the hello and the start refusal must not hang on a pane. Runs only with TALOS_GUI_TESTS=1.
@@ -23,6 +25,9 @@ struct SdkSetupControllerGuiTests {
       TmuxWorld.hookBundle()
       try #require(SupervisorController.configPath.hasPrefix(TmuxWorld.root), "refusing to build a controller on the real config")
       try? FileManager.default.removeItem(atPath: SupervisorController.configPath)
+      // the real beginSession also sends the helper's start word (#1432): through recorders, never the real talos-app or the live helper
+      SuperviseAgentHost.shared.resolve = { _ in TalosAppCLI.Resolved(command: ["/home/alex/bin/talos-app"], env: [:]) }
+      SuperviseAgentHost.shared.run = { _, _, _ in RunResult(status: 0, stdout: Data(), stderr: Data(), timedOut: false) }
       let home = SupervisorController.talosHome(cfg: .defaults, env: ProcessInfo.processInfo.environment)
       try? FileManager.default.removeItem(atPath: home + "/supervisor.json")
       scratchHome = TmuxWorld.root + "/sdk-setup-\(UUID().uuidString.prefix(8))"

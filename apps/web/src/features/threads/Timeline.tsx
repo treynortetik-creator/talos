@@ -1,6 +1,6 @@
 import type { CardT, InboxItemT, MessageT } from '@talos-app/protocol'
 import { cardExpiryMs, ownValue, REWIND_FEATURE } from '@talos-app/protocol'
-import { Fragment, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from 'zustand'
 import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
 import { dayLabel } from '../../lib/format.ts'
@@ -8,7 +8,7 @@ import { editingInside } from '../../lib/keyboardViewport.ts'
 import { playChatSound, unlockChatAudio } from '../../lib/platform.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../../ui/dialog.tsx'
-import { RowErrorBoundary } from '../../ui/ErrorBoundary.tsx'
+import { RowErrorBoundary, rowRevision } from '../../ui/ErrorBoundary.tsx'
 import { IconArrowDown } from '../../ui/icons.tsx'
 import { Button } from '../../ui/index.ts'
 import { Mascot } from '../../ui/Mascot.tsx'
@@ -26,7 +26,6 @@ import {
   isNearBottom,
   jumpLabel,
   keepPlace,
-  NEAR_BOTTOM_PX,
   NEAR_TOP_PX,
   newArrivals,
   OWN_CHANGE_MS,
@@ -149,6 +148,9 @@ export function rewoundMessages(messages: readonly MessageT[]): Set<string> {
   )
 }
 
+// scrollTop can have fractional pixels while the heights are rounded.
+const atBottom = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight <= 1
+
 export function Timeline({
   threadId,
   highlightCard,
@@ -164,7 +166,7 @@ export function Timeline({
   turnsHost?: HTMLElement | null
   /**
    * Shown after the last row, inside the scroll area (the working line). It is not a row: rows, their keys and the follow
-   * logic above know nothing of it. Growth from it is followed by the MutationObserver like a streaming reply: at the end the
+   * logic above know nothing of it. Growth from it is followed by the ResizeObserver like a streaming reply: at the end the
    * view stays at the end, a few lines up it does not move.
    */
   footer?: ReactNode
@@ -231,8 +233,7 @@ export function Timeline({
   // Why the last scroll-back failed when the Mac said so itself (clock off, update the app), shown until the next try.
   const [olderError, setOlderError] = useState<string | null>(null)
   const stick = useRef(true)
-  /** Within NEAR_BOTTOM_PX of the end: growth inside the thread (a streaming reply, an image loading) follows only then. */
-  const atEnd = useRef(true)
+  const content = useRef<HTMLDivElement>(null)
   /**
    * The owner scrolled up away from the end and has not come back: growth inside the thread does not follow. Set from the
    * owner's own movement (a scroll that went UP), never from a gap worked out against content that has just grown: the
@@ -352,34 +353,37 @@ export function Timeline({
     }
   }, [rows[0]?.key, firstStoredKey, scrollRef])
 
+  const pinToBottom = useCallback((el: HTMLDivElement) => {
+    el.scrollTop = el.scrollHeight
+    // The scroll event can arrive after another layout change, or after the owner's first scroll up.
+    lastTop.current = el.scrollTop
+    leftEnd.current = false
+    stick.current = true
+    setAway(false)
+    setFresh(0)
+  }, [])
+
   // Keep the bottom in view unless the owner scrolled up. The owner's own new message always goes there (FOLLOW_NEW_TEXT).
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs on every new row
   useLayoutEffect(() => {
     const el = scrollRef.current
     if (!el) return
     const newest = rows[rows.length - 1]
-    if (
+    const justSent =
       FOLLOW_NEW_TEXT &&
-      !stick.current &&
       newest?.message?.author === 'owner' &&
       newest.message.seq === undefined && // sent from this screen (not yet stored), not from another of the owner's devices
       seen.current !== null &&
-      !seen.current.keys.has(newest.key) &&
-      !editingInside(el)
-    ) {
-      stick.current = true
-      setAway(false)
-      setFresh(0)
-    }
-    if (!stick.current) return
+      !seen.current.keys.has(newest.key)
+    if (!stick.current && !justSent) return
     // A card field is being edited: a new row must not scroll it away. Leave the owner where they are and offer Jump.
     if (editingInside(el)) {
       stick.current = false
       setAway(true)
       return
     }
-    el.scrollTop = el.scrollHeight
-  }, [rows.length, scrollRef])
+    pinToBottom(el)
+  }, [rows.length, scrollRef, pinToBottom])
 
   // Rows that arrive while the owner is scrolled away are counted on the jump button.
   useLayoutEffect(() => {
@@ -391,92 +395,35 @@ export function Timeline({
     seen.current = seenOf(view)
   }, [rows])
 
-  // The box above grows or the keyboard opens: the scroller shrinks. Stay on the last message if that is where we were.
-  useEffect(() => {
+  // The viewport changes with the keyboard. The content also changes size without a DOM mutation
+  // (images decoding, fonts loading, cards and code blocks settling). Observe both before the first paint.
+  const expandedAt = useRef(0)
+  useLayoutEffect(() => {
     const el = scrollRef.current
-    if (!el || typeof ResizeObserver === 'undefined') return
+    const body = content.current
+    if (!el || !body || typeof ResizeObserver === 'undefined') return
     const ro = new ResizeObserver(() => {
-      // A card field being edited inside the scroller: the keyboard must not scroll it away. Only right at the end: a few
-      // lines up the owner is rereading, and the keyboard opening must not move the view (atEnd, not the wider follow band).
-      if (atEnd.current) {
-        if (!editingInside(el)) el.scrollTop = el.scrollHeight
-      } else if (isNearBottom(el)) {
-        // The scroller grew (keyboard closed) until the thread fits: no scroll event follows, so settle it here.
-        stick.current = true
-        atEnd.current = true
-        leftEnd.current = false // no scroll event follows this, so onScroll cannot clear it
-        setAway(false)
-        setFresh(0)
+      if (viewerOpen.current || editingInside(el)) return
+      if (leftEnd.current) {
+        // The thread can fit again after a resize without firing a scroll event.
+        if (atBottom(el)) pinToBottom(el)
+        return
       }
+      // Leave an expanded row where the owner opened it.
+      if (Date.now() - expandedAt.current < OWN_CHANGE_MS) return
+      pinToBottom(el)
     })
     ro.observe(el)
+    ro.observe(body)
     return () => ro.disconnect()
-  }, [scrollRef])
+  }, [scrollRef, pinToBottom])
 
-  // A reply growing as it streams, a card filling in: the rows are the same, the content is taller. Follow it while following
-  // (FOLLOW_NEW_TEXT), unless the owner just touched the thread (growth the owner caused, like expanding a row, is not news).
-  const touchedAt = useRef(0)
-  useEffect(() => {
-    const el = scrollRef.current
-    if (!FOLLOW_NEW_TEXT || !el || typeof MutationObserver === 'undefined') return
-    let height = el.scrollHeight
-    let queued = false
-    const settle = () => {
-      queued = false
-      const before = height - el.scrollTop - el.clientHeight // how far from the end the view was before it grew
-      const grew = el.scrollHeight > height
-      height = el.scrollHeight
-      // growth inside the thread follows only right at the end; a few lines up, the owner is rereading and the view stays put.
-      // This runs a frame after the growth: an owner who scrolled up in between has left the end (leftEnd), whatever the height was.
-      if (!grew || before >= NEAR_BOTTOM_PX || leftEnd.current || viewerOpen.current || editingInside(el)) return
-      if (Date.now() - touchedAt.current < OWN_CHANGE_MS) return
-      el.scrollTop = el.scrollHeight
-    }
-    const mo = new MutationObserver(() => {
-      if (queued) return
-      queued = true
-      requestAnimationFrame(settle)
-    })
-    mo.observe(el, { childList: true, subtree: true, characterData: true })
-    const touch = () => {
-      touchedAt.current = Date.now()
-    }
-    el.addEventListener('pointerdown', touch, true)
-    el.addEventListener('keydown', touch, true)
-    return () => {
-      mo.disconnect()
-      el.removeEventListener('pointerdown', touch, true)
-      el.removeEventListener('keydown', touch, true)
-    }
-  }, [scrollRef])
-
-  // Open on the first unread message, once per thread, instead of the bottom.
-  const openedAt = useRef<string | null>(null)
+  // A new open restarts history paging. The unread line marks a row without moving the viewport.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the open starts over with `generation`
   useEffect(() => {
-    openedAt.current = null
     autoTried.current = null
     autoPages.current = 0
   }, [generation, threadId])
-  // The open has been decided without a line (nothing unread, or the pages ran out): later pages must not move the owner.
-  const decided =
-    opened.settled && !paging && marker.key === null && unreadKey === null && (rows.length > 0 || !hasMore)
-  if (decided) openedAt.current = threadId
-  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the marker first exists
-  useLayoutEffect(() => {
-    if (!unreadKey || highlightCard || openedAt.current === threadId) return
-    const el = document.getElementById('unread-marker')
-    const box = scrollRef.current
-    if (!el) return
-    openedAt.current = threadId
-    stick.current = false
-    el.scrollIntoView?.({ block: 'start' })
-    // Everything fits, or the line is already at the end: nowhere to jump to, so keep following the bottom.
-    if (box && isNearBottom(box)) {
-      stick.current = true
-      setAway(false)
-    } else setAway(true)
-  }, [unreadKey, threadId])
 
   // Deep link: scroll to and highlight a card for 1.2 s (re-run when rows arrive so the card exists).
   // biome-ignore lint/correctness/useExhaustiveDependencies: rows.length retriggers the lookup
@@ -485,6 +432,7 @@ export function Timeline({
     const el = document.getElementById(`card-${highlightCard}`)
     if (!el) return
     stick.current = false
+    leftEnd.current = true
     el.scrollIntoView({ block: 'center' })
     el.classList.add('highlight-pulse')
     const t = setTimeout(() => el.classList.remove('highlight-pulse'), 1200)
@@ -499,13 +447,13 @@ export function Timeline({
       turnScrollTop.current = null
       stick.current = isFollowing(el)
     }
-    // the down arrow shows whenever the end is out of view, even while new text would still follow
-    atEnd.current = isNearBottom(el)
-    if (atEnd.current) leftEnd.current = false
+    if (atBottom(el)) leftEnd.current = false
     else if (el.scrollTop < lastTop.current) leftEnd.current = true
     lastTop.current = el.scrollTop
-    setAway(!atEnd.current)
-    if (atEnd.current) setFresh(0)
+    // The jump button has a wider threshold than the layout pin.
+    const nearBottom = isNearBottom(el)
+    setAway(!nearBottom)
+    if (nearBottom) setFresh(0)
     // Near the top with more behind it: fetch the next page before the owner hits the wall.
     if (el.scrollTop < NEAR_TOP_PX && hasMore && older === 'idle' && rows.length > 0) void loadOlder()
   }
@@ -516,15 +464,14 @@ export function Timeline({
       (node) => node.dataset.msgId === id,
     )
     if (!el || !node) return
-    openedAt.current = threadId // A delayed unread marker must respect the owner's choice.
     node.scrollIntoView({ block: 'start', behavior: 'instant' })
-    atEnd.current = isNearBottom(el)
-    stick.current = atEnd.current
-    leftEnd.current = !atEnd.current
+    const atEnd = isNearBottom(el)
+    stick.current = atEnd
+    leftEnd.current = !atEnd
     turnScrollTop.current = el.scrollTop
     lastTop.current = el.scrollTop
-    setAway(!atEnd.current)
-    if (atEnd.current) setFresh(0)
+    setAway(!atEnd)
+    if (atEnd) setFresh(0)
     // A page already in flight must preserve the newly chosen reading place.
     if (anchor.current || loading.current) anchor.current = { height: el.scrollHeight, top: el.scrollTop }
   }
@@ -532,10 +479,7 @@ export function Timeline({
   const jump = (e: React.MouseEvent<HTMLButtonElement>) => {
     const el = scrollRef.current
     if (!el) return
-    stick.current = true
-    el.scrollTop = el.scrollHeight // instant: a smooth scroll would trip onScroll mid-way and drop the anchor
-    setAway(false)
-    setFresh(0)
+    pinToBottom(el)
     // Keyboard use: the button is about to unmount, so keep focus in the thread. A tap never took focus off the box
     // (onMouseDown below), and it must stay there or the on-screen keyboard closes.
     if (document.activeElement === e.currentTarget) el.focus({ preventScroll: true })
@@ -550,7 +494,7 @@ export function Timeline({
     setOlderError(null)
     const el = scrollRef.current
     // the reading place is kept unless the view is right at the end; reading a little way up must not snap to the bottom on a prepend
-    const keep = el !== null && !isNearBottom(el)
+    const keep = leftEnd.current
     if (keep) stick.current = false
     anchor.current = keep && el ? { height: el.scrollHeight, top: el.scrollTop } : null
     // Read now, not from this render: the rows may have changed since (a wipe after `ready`).
@@ -620,14 +564,10 @@ export function Timeline({
           label="Messages"
           ref={scrollRef}
           onScroll={onScroll}
-          // An image with no size yet grows when it loads: keep following the bottom if that is where we are
-          // (not while the image viewer is open: the page behind it stays put).
-          onLoadCapture={() => {
-            requestAnimationFrame(() => {
-              const el = scrollRef.current
-              if (!el || !atEnd.current || viewerOpen.current || editingInside(el)) return
-              if (el.scrollHeight - el.scrollTop - el.clientHeight > 1) el.scrollTop = el.scrollHeight
-            })
+          onClickCapture={(event) => {
+            if (event.target instanceof Element && event.target.closest('summary, [aria-expanded]')) {
+              expandedAt.current = Date.now()
+            }
           }}
           // A fixed 16 px under the last row. Jump-to-latest, the one corner button left, shows only away from the end, so no
           // room is kept for it: room that grew when it appeared fed back into the follow logic and a streaming reply
@@ -635,111 +575,113 @@ export function Timeline({
           className={`relative flex-1 overflow-y-auto overscroll-contain pt-2 pb-4 ${turns.length >= 2 ? 'md:pl-7' : ''}`}
           data-testid="timeline"
         >
-          {hasMore && (
-            <div className="flex justify-center py-2">
-              <Button variant="ghost" onClick={loadOlder} disabled={older === 'loading'} data-testid="load-earlier">
-                {older === 'loading'
-                  ? 'Loading…'
-                  : older === 'failed'
-                    ? 'Could not load. Try again'
-                    : messages.length === 0
-                      ? 'Load messages'
-                      : 'Load earlier messages'}
-              </Button>
-            </div>
-          )}
-          {olderError && (
-            <p role="alert" data-testid="older-error" className="px-4 py-2 text-center text-sm text-text-2">
-              {olderError}
-            </p>
-          )}
-          {older === 'mac_offline' && (
-            <p className="px-4 py-2 text-center text-sm text-text-2">
-              Older messages live on your Mac. They'll load when it's back online.
-            </p>
-          )}
-          {rows.length === 0 && !hasMore && (
-            <div className={`flex flex-col items-center gap-4 px-6 text-center ${system ? 'py-8' : 'py-16'}`}>
-              <Mascot state={macOnline ? 'pleased' : 'worried'} size={system ? 72 : 120} name={agent} />
-              <PotteryFrieze />
-              {system ? (
-                <p data-testid="thread-empty-explainer" className="m-0 max-w-[30ch] text-text-2">
-                  {inbox.length > 0
-                    ? `Ask ${agent} about anything above: what came in, what matters and what to do next.`
-                    : `Nothing has come in. Ask ${agent} what it is watching.`}
-                </p>
-              ) : (
-                <>
-                  <p className="m-0 max-w-[30ch] text-text-2">No messages yet. Say hi.</p>
-                  <p data-testid="thread-empty-explainer" className="m-0 max-w-[40ch] text-sm text-text-2">
-                    A thread is one topic. Messages here stay here, so {agent} can answer and file updates by subject.
-                    To rename it, give it an icon and color, set notifications or archive it, open its settings: the ⋯
-                    button at the top on a computer, or Open menu and then the ⋯ beside its name on a phone.
+          <div ref={content}>
+            {hasMore && (
+              <div className="flex justify-center py-2">
+                <Button variant="ghost" onClick={loadOlder} disabled={older === 'loading'} data-testid="load-earlier">
+                  {older === 'loading'
+                    ? 'Loading…'
+                    : older === 'failed'
+                      ? 'Could not load. Try again'
+                      : messages.length === 0
+                        ? 'Load messages'
+                        : 'Load earlier messages'}
+                </Button>
+              </div>
+            )}
+            {olderError && (
+              <p role="alert" data-testid="older-error" className="px-4 py-2 text-center text-sm text-text-2">
+                {olderError}
+              </p>
+            )}
+            {older === 'mac_offline' && (
+              <p className="px-4 py-2 text-center text-sm text-text-2">
+                Older messages live on your Mac. They'll load when it's back online.
+              </p>
+            )}
+            {rows.length === 0 && !hasMore && (
+              <div className={`flex flex-col items-center gap-4 px-6 text-center ${system ? 'py-8' : 'py-16'}`}>
+                <Mascot state={macOnline ? 'pleased' : 'worried'} size={system ? 72 : 120} name={agent} />
+                <PotteryFrieze />
+                {system ? (
+                  <p data-testid="thread-empty-explainer" className="m-0 max-w-[30ch] text-text-2">
+                    {inbox.length > 0
+                      ? `Ask ${agent} about anything above: what came in, what matters and what to do next.`
+                      : `Nothing has come in. Ask ${agent} what it is watching.`}
                   </p>
-                </>
-              )}
-            </div>
-          )}
-          {rows.map((r) => {
-            const message = r.message
-            const grey = dimmed.has(r.key)
-            const canRewind =
-              rewindEnabled &&
-              message?.author === 'owner' &&
-              message.seq !== undefined &&
-              message.seq < lastSeq &&
-              !grey
-            const day = dayLabel(r.at)
-            const sep = day !== prevDay
-            prevDay = day
-            return (
-              <Fragment key={r.key}>
-                {sep && (
-                  <div className="flex items-center gap-3 px-4 py-3 text-xs font-semibold uppercase tracking-[var(--tracking-caps)] text-text-2">
-                    <span aria-hidden="true" className="h-px flex-1 bg-line" />
-                    {day}
-                    <span aria-hidden="true" className="h-px flex-1 bg-line" />
-                  </div>
+                ) : (
+                  <>
+                    <p className="m-0 max-w-[30ch] text-text-2">No messages yet. Say hi.</p>
+                    <p data-testid="thread-empty-explainer" className="m-0 max-w-[40ch] text-sm text-text-2">
+                      A thread is one topic. Messages here stay here, so {agent} can answer and file updates by subject.
+                      To rename it, give it an icon and color, set notifications or archive it, open its settings: the ⋯
+                      button at the top on a computer, or Open menu and then the ⋯ beside its name on a phone.
+                    </p>
+                  </>
                 )}
-                {r.key === unreadKey && (
-                  <div
-                    id="unread-marker"
-                    data-testid="unread-marker"
-                    className="flex items-center gap-3 px-4 py-2 text-xs font-semibold uppercase tracking-[var(--tracking-caps)] text-text-2"
-                  >
-                    <span aria-hidden="true" className="h-px flex-1 bg-accent" />
-                    New messages
-                    <span aria-hidden="true" className="h-px flex-1 bg-accent" />
+              </div>
+            )}
+            {rows.map((r) => {
+              const message = r.message
+              const grey = dimmed.has(r.key)
+              const canRewind =
+                rewindEnabled &&
+                message?.author === 'owner' &&
+                message.seq !== undefined &&
+                message.seq < lastSeq &&
+                !grey
+              const day = dayLabel(r.at)
+              const sep = day !== prevDay
+              prevDay = day
+              return (
+                <Fragment key={r.key}>
+                  {sep && (
+                    <div className="flex items-center gap-3 px-4 py-3 text-xs font-semibold uppercase tracking-[var(--tracking-caps)] text-text-2">
+                      <span aria-hidden="true" className="h-px flex-1 bg-line" />
+                      {day}
+                      <span aria-hidden="true" className="h-px flex-1 bg-line" />
+                    </div>
+                  )}
+                  {r.key === unreadKey && (
+                    <div
+                      id="unread-marker"
+                      data-testid="unread-marker"
+                      className="flex items-center gap-3 px-4 py-2 text-xs font-semibold uppercase tracking-[var(--tracking-caps)] text-text-2"
+                    >
+                      <span aria-hidden="true" className="h-px flex-1 bg-accent" />
+                      New messages
+                      <span aria-hidden="true" className="h-px flex-1 bg-accent" />
+                    </div>
+                  )}
+                  <div className={grey ? 'opacity-60' : 'contents'} data-rewound={grey || undefined}>
+                    <RowErrorBoundary resetKey={rowRevision(message ?? r.card ?? { id: r.key })}>
+                      {message ? (
+                        <MessageView
+                          message={message}
+                          cards={cards}
+                          inbox={inbox}
+                          onOpenImage={openViewer}
+                          onOpenItem={onOpenItem}
+                          choicesOpen={!grey && message.id === choicesId}
+                          onRewind={
+                            canRewind
+                              ? () => {
+                                  setRewindError('')
+                                  setRewindTarget(message)
+                                }
+                              : undefined
+                          }
+                        />
+                      ) : r.card ? (
+                        <TimelineCard card={r.card} threadName={threadName} highlighted={r.card.id === highlightCard} />
+                      ) : null}
+                    </RowErrorBoundary>
                   </div>
-                )}
-                <div className={grey ? 'opacity-60' : 'contents'} data-rewound={grey || undefined}>
-                  <RowErrorBoundary>
-                    {message ? (
-                      <MessageView
-                        message={message}
-                        cards={cards}
-                        inbox={inbox}
-                        onOpenImage={openViewer}
-                        onOpenItem={onOpenItem}
-                        choicesOpen={!grey && message.id === choicesId}
-                        onRewind={
-                          canRewind
-                            ? () => {
-                                setRewindError('')
-                                setRewindTarget(message)
-                              }
-                            : undefined
-                        }
-                      />
-                    ) : r.card ? (
-                      <TimelineCard card={r.card} threadName={threadName} highlighted={r.card.id === highlightCard} />
-                    ) : null}
-                  </RowErrorBoundary>
-                </div>
-              </Fragment>
-            )
-          })}
-          {footer}
+                </Fragment>
+              )
+            })}
+            {footer}
+          </div>
           <Dialog
             open={rewindTarget?.thread_id === threadId}
             onOpenChange={(open) => {

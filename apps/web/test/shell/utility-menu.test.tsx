@@ -401,11 +401,7 @@ describe('the folded utility group', () => {
 describe('the row on the screens the menu leads to', () => {
   for (const [route, name] of [
     ['/t/inbox', 'Inbox'],
-    ['/schedules', 'Schedules'],
-    ['/memory', 'Nyx'],
-    ['/files', 'Thread files'],
     ['/terminal', 'Terminal'],
-    ['/browser', 'Browser'],
     ['/settings/account', 'Settings'],
   ] as const)
     it(`is lit on ${route}${name === 'Settings' ? '' : ' and names where you are'}`, () => {

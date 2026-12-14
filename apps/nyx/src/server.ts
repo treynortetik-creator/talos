@@ -23,6 +23,7 @@ import { startPurgeTimer } from './purge.ts';
 import { startExpireTimer } from './expire.ts';
 import { buildMcpServer } from './mcp.ts';
 import { EDGE_ROUTES_HASH } from './edge.ts';
+import { liveFeatures } from './live-features.ts';
 import { MODEL_KEY_RE, teiModelApi, startEmbedJob, type SemanticConfig } from './semantic.ts';
 
 export interface ServerOptions {
@@ -74,11 +75,16 @@ export function createNyxServer(opts: ServerOptions): http.Server & { imports: I
   if (opts.dev?.enabled && nodeEnv === 'production') throw new Error('NYX_DEV must not be on when NODE_ENV=production');
   const publicUrl = opts.publicUrl ?? 'http://127.0.0.1:43940';
   const origin = new URL(publicUrl).origin;
-  if (opts.relayCallback !== undefined) {
-    const u = new URL(opts.relayCallback);
-    if (u.protocol !== 'https:' || u.username || u.password || /[?#]/.test(opts.relayCallback) || u.href !== opts.relayCallback)
-      throw new Error('NYX_RELAY_CALLBACK must be an exact HTTPS URL without credentials, query or fragment');
+  // NYX_RELAY_CALLBACK: one relay callback, or several separated by commas (one per relay that may connect Talos).
+  const relayCallbacks = (opts.relayCallback ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+  if (opts.relayCallback?.trim() && !relayCallbacks.length) throw new Error('NYX_RELAY_CALLBACK has no address in it (only commas or spaces)');
+  for (const cb of relayCallbacks) {
+    let u: URL | null = null;
+    try { u = new URL(cb); } catch { /* refused below */ }
+    if (!u || u.protocol !== 'https:' || u.username || u.password || /[?#]/.test(cb) || u.href !== cb)
+      throw new Error('NYX_RELAY_CALLBACK must list exact HTTPS URLs without credentials, query or fragment, separated by commas');
   }
+  const live = liveFeatures(opts.relayCallback, relayCallbacks);
   const cookie = cookieConfig(publicUrl);
   const secure = cookie.secure;
   // The dev routes exist only with NYX_DEV=1, never in production, and only for a loopback peer: otherwise they are absent (404).
@@ -94,7 +100,7 @@ export function createNyxServer(opts: ServerOptions): http.Server & { imports: I
     cookieKey: opts.cookieKey ?? randomBytes(32),
     keyring: opts.keyring ?? Keyring.random(),
     devVerifier: opts.dev?.enabled && nodeEnv !== 'production' ? opts.dev.auth : null,
-    relayCallback: opts.relayCallback, edgeKey: opts.edgeKey,
+    relayCallbacks, edgeKey: opts.edgeKey,
     allowedEmails: new Set((opts.allowedEmails ?? []).map((e) => e.trim().toLowerCase()).filter(Boolean)),
     google: opts.oidc ? undefined : opts.google, oidc: opts.oidc,
   };
@@ -159,7 +165,7 @@ export function createNyxServer(opts: ServerOptions): http.Server & { imports: I
       const url = new URL(req.url ?? '/', 'http://x');
       const path = url.pathname;
       if (isOAuthPath(path)) return oauth.handler(req, res);
-      if (path === '/healthz') {
+      if (path === '/healthz' || path === '/healthz/live') {
         try {
           // The 2 s covers the whole check, including waiting for a free connection.
           const check = withUser(opts.pool, null, (c) => c.query('select 1'), 2000);
@@ -167,7 +173,9 @@ export function createNyxServer(opts: ServerOptions): http.Server & { imports: I
           let timer: NodeJS.Timeout | undefined;
           try { await Promise.race([check, new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('timeout')), 2000); })]); } finally { clearTimeout(timer); }
           // upload_max: this core's import upload limit (what the edge must let through); routes_hash: the edge path table it expects (src/edge.ts).
-          return sendJson(res, 200, { ok: true, db: 'up', upload_max: imports.limits.maxBytes, routes_hash: EDGE_ROUTES_HASH });
+          // features: what live Nyx depends on, self-tested (src/live-features.ts). /healthz/live is the core's healthcheck: 503 if one is missing.
+          if (path === '/healthz/live') return sendJson(res, live.ok ? 200 : 503, live.ok ? { ok: true, db: 'up', features: live.features } : { ok: false, db: 'up', missing: live.missing });
+          return sendJson(res, 200, { ok: true, db: 'up', upload_max: imports.limits.maxBytes, routes_hash: EDGE_ROUTES_HASH, features: live.features });
         } catch { return sendJson(res, 503, { ok: false, db: 'down' }); }
       }
       if (path.startsWith('/upload/import/')) return await importUpload(req, res, path);

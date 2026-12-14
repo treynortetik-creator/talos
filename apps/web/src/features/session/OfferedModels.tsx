@@ -7,9 +7,11 @@ import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { Button, Input } from '../../ui/index.ts'
 import { friendlyPatchError } from '../threads/manage/useThreadPatch.ts'
 
+const NO_MODELS: string[] = []
+
 export function OfferedModels({ readOnly }: { readOnly: boolean }) {
   const client = useTalosClient()
-  const models = useTalos((s) => s.config?.session_models ?? [])
+  const models = useTalos((s) => s.config?.session_models ?? NO_MODELS)
   const ready = useTalos((s) => s.config !== null)
   const [text, setText] = useState('')
   const [err, setErr] = useState<string | null>(null)

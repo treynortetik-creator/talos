@@ -300,3 +300,27 @@ describe("a message's undo point for the app", () => {
     expect(second).toMatchObject({ state: 'delivered', undo: { state: 'not_saved' } })
   })
 })
+
+test('the last advertised undo state stops being ready after eviction', async () => {
+  const { hh, r } = await up()
+  const { rmSync } = await import('node:fs')
+  rmSync(join(r, '.git'), { recursive: true }) // use plain-folder copy retention
+  const { id, receipt } = await sent(hh)
+  expect(receipt.undo?.state).toBe('ready')
+  const points = new UndoPoints(hh.bridge.ctx.store.db)
+  for (let i = 0; i < 10; i++) await sent(hh, `Next turn ${i}`)
+  await hh.bridge.ctx.undo?.exclusive(['general'], async () => {})
+  expect(points.get(id)).toBeUndefined()
+  const request = await hh.app.sendUndoRequest('general', id)
+  expect(await result(hh, request.control_id)).toMatchObject({ ok: false, text: NO_POINT_TEXT })
+  const marks = hh.relay.frames.flatMap(({ direction, frame }) =>
+    direction === 'from_bridge' && frame.type === 'receipt' && frame.message_id === id && frame.undo
+      ? [frame.undo.state]
+      : [],
+  )
+  expect(marks.at(-1)).not.toBe('ready')
+  expect(marks).toEqual(['ready', 'not_saved'])
+  expect(hh.bridge.ctx.undoMarks?.of(id)).toEqual({ state: 'not_saved' })
+  hh.bridge.ctx.store.deleteMessage(id)
+  expect(hh.bridge.ctx.undoMarks?.of(id)).toBeUndefined()
+})

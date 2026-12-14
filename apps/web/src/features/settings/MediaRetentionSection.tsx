@@ -63,7 +63,7 @@ export function MediaRetentionSection({ readOnly }: SectionProps) {
         <label htmlFor="media-keep" className="block">
           Keep message attachments on this Mac
         </label>
-        <span className="block text-xs text-text-2">Files still in use are always kept.</span>
+        <span className="block text-xs text-text-2">On your Mac. Files still in use are always kept.</span>
         <select
           id="media-keep"
           className="min-h-11 max-w-xs rounded-button border border-line bg-surface px-3"

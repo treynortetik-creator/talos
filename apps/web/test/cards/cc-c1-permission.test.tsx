@@ -9,10 +9,12 @@ import {
   permissionHiddenWarning,
 } from '@talos-app/protocol'
 import { permissionFixtures } from '@talos-app/testkit'
-import { act, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { createMemoryRouter, RouterProvider } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { approvalIsOpen } from '../../src/lib/approvalOpen.ts'
+import { ClientProvider } from '../../src/lib/client.ts'
 import { installAlwaysVisible } from '../helpers/intersection.ts'
 import { LiveCard, renderWith, setup } from './helpers.tsx'
 
@@ -160,6 +162,46 @@ describe('the compact card in the thread', () => {
 })
 
 describe('the full-screen approval sheet', () => {
+  function renderReviewRoute() {
+    const c = make()
+    const client = setup({ cards: [c] })
+    const router = createMemoryRouter(
+      [
+        { path: '/', element: <p>Home</p> },
+        { path: '/t/:thread', element: <LiveCard id={c.id} /> },
+      ],
+      { initialEntries: ['/', '/t/general'] },
+    )
+    render(
+      <ClientProvider client={client}>
+        <RouterProvider router={router} />
+      </ClientProvider>,
+    )
+    return { client, router }
+  }
+
+  it('browser Back closes permission review and leaves the source card in General', async () => {
+    const { client, router } = renderReviewRoute()
+    await open()
+    await act(() => router.navigate(-1))
+    expect(screen.queryByTestId('approval-sheet')).toBeNull()
+    expect(router.state.location.pathname).toBe('/t/general')
+    expect(screen.getByRole('heading', { name: 'Allow Bash?' })).toBeTruthy()
+    expect(client.sent.some((f) => f.type === 'card.resolve')).toBe(false)
+    await act(() => router.navigate(-1))
+    expect(router.state.location.pathname).toBe('/')
+  })
+
+  it.each(['Close', 'Deny'])('%s closes the review and the next Back leaves General', async (action) => {
+    const { router } = renderReviewRoute()
+    const sheet = await open()
+    await userEvent.click(within(sheet).getByRole('button', { name: action }))
+    await waitFor(() => expect(screen.queryByTestId('approval-sheet')).toBeNull())
+    expect(router.state.location.pathname).toBe('/t/general')
+    await act(() => router.navigate(-1))
+    expect(router.state.location.pathname).toBe('/')
+  })
+
   it('opens when the card is tapped, shows the whole call, the summary and the pinned tail, and owns the screen', async () => {
     const c = make({ input_preview: 'echo <img src=x onerror=alert(1)>', description: 'Say hi **bold**' })
     renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))

@@ -201,6 +201,7 @@ describe('ci-runner.sh plan: one commit, and which machine runs what', () => {
       remote_parts: '',
       delphi: '',
       cyclops: '',
+      titan_shard: '',
       hestia: '',
       titan: '',
       titan_prefix: '',
@@ -892,7 +893,31 @@ describe('ci-runner.sh run: the planned commit is the one tested, and nothing is
   it('a dispatch tests the planned commit, not the branch name, which may have moved since plan', () => {
     const s = setup()
     s.run('run', { GITHUB_EVENT_NAME: 'workflow_dispatch', INPUT_REF: 'main', CI_PLAN_SHA: s.real })
+    expect(s.called()).toContain(`args: --ref ${s.real} --sha ${s.real}\n`)
+    expect(s.called()).not.toContain('--full')
+  })
+
+  it('a plain dispatch is not --full; a release dispatch (CI_RELEASE=1) is, and so is a part machine of it', () => {
+    const s = setup()
+    s.run('run', { GITHUB_EVENT_NAME: 'workflow_dispatch', INPUT_REF: 'main', CI_PLAN_SHA: s.real, CI_RELEASE: '1' })
     expect(s.called()).toContain(`args: --ref ${s.real} --sha ${s.real} --full\n`)
+    const p = setup()
+    p.run('run', {
+      GITHUB_EVENT_NAME: 'workflow_dispatch',
+      INPUT_REF: 'main',
+      CI_PLAN_SHA: p.real,
+      CI_RUN_JOBS: 'vitest',
+    })
+    expect(p.called()).not.toContain('--full')
+    const q = setup()
+    q.run('run', {
+      GITHUB_EVENT_NAME: 'workflow_dispatch',
+      INPUT_REF: 'main',
+      CI_PLAN_SHA: q.real,
+      CI_RUN_JOBS: 'vitest',
+      CI_RELEASE: '1',
+    })
+    expect(q.called()).toContain('--full --jobs vitest')
   })
 
   it("a planned commit that is not the event's own is refused (a wiring mistake would test nothing)", () => {
@@ -1441,6 +1466,7 @@ describe('quick pushes and the nightly lanes (CI_PUSH_MODE, CI_NIGHTLY_LANES)', 
       'remote_parts=',
       'delphi=',
       'cyclops=',
+      'titan_shard=',
       'hestia=',
       'titan=',
       'titan_prefix=',
@@ -1595,9 +1621,14 @@ describe('quick pushes and the nightly lanes (CI_PUSH_MODE, CI_NIGHTLY_LANES)', 
       expect(s.called()).toContain(`args: --ref ${s.real} --sha ${s.real}\n`)
       expect(s.called()).not.toContain('--quick')
     })
-    it("a dispatch is never quick: the release's full run", () => {
+    it("a dispatch is never quick: the release's full run (CI_RELEASE=1); a plain dispatch is not full", () => {
+      const p = setup()
+      const plain = { ...push(p.real), GITHUB_EVENT_NAME: 'workflow_dispatch', INPUT_REF: p.real }
+      expect(p.run('run', lemnos(p, plain, { CI_PUSH_MODE: 'quick' })).code).toBe(0)
+      expect(p.called()).not.toContain('--full')
+      expect(p.called()).not.toContain('--quick')
       const s = setup()
-      const d = { ...push(s.real), GITHUB_EVENT_NAME: 'workflow_dispatch', INPUT_REF: s.real }
+      const d = { ...push(s.real), GITHUB_EVENT_NAME: 'workflow_dispatch', INPUT_REF: s.real, CI_RELEASE: '1' }
       expect(s.run('run', lemnos(s, d, { CI_PUSH_MODE: 'quick' })).code).toBe(0)
       expect(s.called()).toContain(`--full\n`)
       expect(s.called()).not.toContain('--quick')

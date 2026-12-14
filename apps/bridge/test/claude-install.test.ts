@@ -36,6 +36,7 @@ import type { BridgeEnv } from '../src/config.ts'
 import { readReadiness } from '../src/readiness.ts'
 import type { ProbeQuery } from '../src/readiness-account.ts'
 import { resolveOnPath } from '../src/supervisor/cli.ts'
+import { waitFor } from './helpers.ts'
 
 const dirs: string[] = []
 const mk = () => {
@@ -327,7 +328,7 @@ describe('spawnInstaller', () => {
     const dir = mk()
     const pidFile = join(dir, 'child.pid')
     const r = await spawnInstaller({
-      script: `sleep 300 & echo $! > ${pidFile}; wait`,
+      script: `trap 'wait' TERM; sleep 300 & echo $! > ${pidFile}; wait`,
       logPath: join(dir, 'log'),
       timeoutMs: 400, // timing-ok: the limit under test, not a wait
       graceMs: 200, // timing-ok: the limit under test, not a wait
@@ -507,14 +508,20 @@ describe('being stopped (R1-4)', () => {
       home,
       signal: ac.signal,
       probe: async () => missing,
-      run: (o) => {
-        setTimeout(() => ac.abort(), 150) // timing-ok: lets the local script start before the stop
-        return spawnInstaller({
+      run: async (o) => {
+        const running = spawnInstaller({
           ...o,
-          script: `sleep 300 & echo $! > ${pidFile}; wait`,
+          // Reap the child after the group gets TERM. If only the shell is signalled, the sleep stays alive.
+          script: `trap 'wait' TERM; sleep 300 & echo $! > "$PID_FILE"; wait`,
           graceMs: 200, // timing-ok: the limit under test
-          env: { PATH: process.env.PATH ?? '/usr/bin:/bin' },
+          env: { PATH: process.env.PATH ?? '/usr/bin:/bin', PID_FILE: pidFile },
         })
+        try {
+          await waitFor(() => existsSync(pidFile) && statSync(pidFile).size > 0, 3000, 'installer child PID')
+        } finally {
+          ac.abort()
+        }
+        return running
       },
     })
     expect(r.code).toBe(1)

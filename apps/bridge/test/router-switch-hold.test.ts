@@ -7,13 +7,13 @@ import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { CLAIM_DEADLINE_COLD_MS, WORKER_POINTER_TEXT } from '@talos-app/protocol'
-import { t } from '@talos-app/testkit'
+import { fakeClock, t } from '@talos-app/testkit'
 import type { Notification } from '../src/notify.ts'
 import { ThreadRouter } from '../src/router/router.ts'
 import { switchStep } from '../src/router/switch-hold.ts'
 import { workerStoreOf } from '../src/tools/read-inbound.ts'
 import { SDK_WORKERS_FILE, sdkSwitchingUntil, WorkersReader } from '../src/worker/files.ts'
-import { type Harness, sleep, startHarness, waitFor } from './helpers.ts'
+import { type Harness, startHarness, waitFor } from './helpers.ts'
 import { settle, world } from './sdk-thread/switch-world.ts'
 import { cleanupHomes, live } from './worker-lifecycle/harness.ts'
 import { discardTraces } from './worker-lifecycle/trace.ts'
@@ -171,20 +171,24 @@ describe('R2-1: a thread in a switch hold keeps its message from Main', () => {
     holdFile(hh.home, Date.now() + 30 * 60_000)
     const store = seed(hh, note('m-1'))
     const got: Notification[] = []
-    const r = new ThreadRouter(hh.bridge.ctx, async (n) => void got.push(n), { store })
+    const clock = fakeClock(new Date().toISOString())
+    const r = new ThreadRouter({ ...hh.bridge.ctx, clock }, async (n) => void got.push(n), { store })
     r.resume() // past its deadline: fires now
     // timing-ok: negative window: the deadline has passed and Main must still not get it
-    await sleep(400)
+    clock.advance(400)
+    await settle()
     expect(got).toHaveLength(0)
     expect(store.claimedBy('m-1')).toBeUndefined()
     // the turn ends, the runner lets go (its entry is gone), and the pane's worker starts and claims
     rmSync(join(hh.home, SDK_WORKERS_FILE))
     // timing-ok: negative window: the router looks again and finds the hold over; the message gets a fresh deadline
-    await sleep(2600)
+    clock.advance(2600)
+    await settle()
     expect(got).toHaveLength(0)
     expect(store.claim('m-1', 'worker:trip', Date.now())).toBe(true)
     // timing-ok: negative window: a claimed message is never given to Main
-    await sleep(200)
+    clock.advance(200)
+    await settle()
     expect(got).toHaveLength(0)
     expect(store.claimedBy('m-1')).toBe('worker:trip')
     r.close()
@@ -206,7 +210,8 @@ describe('R2-2 through the router: cli -> sdk during a 4 minute pane turn', () =
     const hh = await hub()
     // the real pane lifecycle on a fake pane and the real runner on a fake query share one home; the router reads that home's files
     const w = world()
-    w.clock.set(Date.now()) // the router reads the stamp against the real clock; the runner keeps time on the fake one
+    const clock = fakeClock(new Date().toISOString())
+    w.clock.set(clock.now()) // the runner's hold and the router's deadlines use the same starting time
     await live(w.x)
     w.flip('sdk')
     expect(await w.runner.notify('trip')).toBe('held') // M at t0: the pane still holds the thread
@@ -214,13 +219,14 @@ describe('R2-2 through the router: cli -> sdk during a 4 minute pane turn', () =
     expect(sdkSwitchingUntil(w.x.home, 'trip')).not.toBeNull() // the runner says so in its file
     const store = seed(hh, note('m-3')) // 3 minutes have passed: the cold deadline is due
     const got: Notification[] = []
-    const r = new ThreadRouter(hh.bridge.ctx, async (n) => void got.push(n), {
+    const r = new ThreadRouter({ ...hh.bridge.ctx, clock }, async (n) => void got.push(n), {
       store,
       workers: new WorkersReader(w.x.home),
     })
     r.resume()
     // timing-ok: negative window: the deadline has passed while the pane is still in its turn
-    await sleep(400)
+    clock.advance(400)
+    await settle()
     expect(got).toHaveLength(0)
     for (let s = 0; s < 240; s += 2) {
       w.clock.advance(2_000)
@@ -237,7 +243,8 @@ describe('R2-2 through the router: cli -> sdk during a 4 minute pane turn', () =
     expect(sdkSwitchingUntil(w.x.home, 'trip')).toBeNull() // the SDK session started: the hold is gone
     expect(store.claim('m-3', 'worker:trip', Date.now())).toBe(true) // the SDK session reads it
     // timing-ok: negative window: the router looks again, finds the hold over and the message claimed
-    await sleep(2600)
+    clock.advance(2600)
+    await settle()
     expect(got).toHaveLength(0)
     expect(store.claimedBy('m-3')).toBe('worker:trip')
     r.close()

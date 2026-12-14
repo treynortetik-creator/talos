@@ -2,6 +2,7 @@
 import { INVISIBLE_OR_BIDI } from '@talos-app/protocol'
 import { useEffect, useState } from 'react'
 import { useTalos } from '../../lib/client.ts'
+import { useNowTick } from '../agents/useNowTick.ts'
 
 /** Wall-clock `HH:MM` of an ISO timestamp in `timeZone` (the agent config's zone; UTC before the config arrives). */
 export function formatClock(iso: string, timeZone = 'UTC'): string {
@@ -85,7 +86,8 @@ export function useNow(intervalMs = 30_000): number {
  */
 export function useRelayNow(intervalMs = 30_000): number {
   const offset = useTalos((s) => s.clockOffset ?? 0)
-  return useNow(intervalMs) + offset
+  // The shared, visibility-aware clocks (one interval per cadence, not one per card; paused while the tab is hidden).
+  return useNowTick(intervalMs <= 1000) + offset
 }
 
 export function prefersReducedMotion(): boolean {

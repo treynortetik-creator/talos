@@ -4,6 +4,7 @@
 # FAKE_REAL_TICK=1 repaints the first row every second (the pane never goes quiet).
 # FAKE_REAL_SWITCH=<file> with FAKE_REAL_THEN=<screen>: when that file appears, the screen changes to the named one. FAKE_REAL_SWITCH2 and
 # FAKE_REAL_THEN2 do the same once more afterwards.
+# FAKE_REAL_ENTER_DELAY=<seconds>: after an Enter, the redraw (the box emptied) comes that long late, as it does on a loaded machine.
 # An Enter while the trust dialog is up answers it. Every line typed into the pane is logged (FAKE_TYPED_LOG), and what is typed is drawn in
 # the screen's input row (the `❯` + U+00A0 row of the fixture, its placeholder replaced), as Claude draws it; an Enter empties it again.
 . "$(dirname "$0")/lib.sh"
@@ -58,6 +59,7 @@ while true; do
     if [ "$cur" = trust-dialog ]; then buf=""; show empty-input; ready; continue; fi
     printf '%s %s\n' "$TALOS_APP_WORKER_THREAD" "$buf" >> "${FAKE_TYPED_LOG:-/dev/null}"
     buf=""
+    [ -z "${FAKE_REAL_ENTER_DELAY:-}" ] || sleep "$FAKE_REAL_ENTER_DELAY"
     show "$cur"  # the box is empty again after an Enter
   fi
 done

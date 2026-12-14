@@ -178,12 +178,16 @@ describe('isolation under a full reindex', () => {
     const live = open(path) // the live bridge's connection (busy_timeout 5000, as in production)
     const words = 'release plan launch weekly notes meeting draft budget review agent search index bridge relay voice'
     const body = Array.from({ length: 14 }, () => words).join(' ')
+    const rows = 100_000 // retain enough work to exceed the real busy_timeout in an unbounded transaction
+    const first = Date.now() - rows * 60_000
+    const row = msg()
     live.db.transaction(() => {
-      for (let i = 0; i < 100_000; i++)
-        rawInsert(
-          live,
-          msg({ text: `${body} n${i}`, created_at: new Date(Date.now() - (100_000 - i) * 60_000).toISOString() }),
-        )
+      for (let i = 0; i < rows; i++) {
+        row.id = newId('m')
+        row.created_at = new Date(first + i * 60_000).toISOString()
+        row.text = `${body} n${i}`
+        rawInsert(live, row)
+      }
     })()
     const cliArgv = ['bun', join(import.meta.dir, '../src/cli.ts'), 'search', 'reindex']
     const cli = Bun.spawn(cliArgv, {

@@ -40,6 +40,13 @@ public enum SupervisorNotice {
   public static let configUnreadableStatus = "Settings file can't be read: nothing started, nothing saved"
   public static let configUnreadableShort = "desktop.json can't be read, so nothing was started or saved"
   public static let sdkRestartNothing = "Your agent is not running, so there is nothing to restart."
+  public static let sdkStartNotSent = "Talos could not ask your agent's background helper to start. Try again in a minute, or restart your Mac."
+  /// The helper refuses a start from the app while the owner's own Stop stands (a start needs him on the phone, or his words in a thread).
+  public static let sdkStartOwnerStopped = "You stopped your agent. Start it from your phone, or send it a message in a thread."
+  /// The sentence for a start the helper did not take: `note` is what `talos-app supervise start` said, `marker` the stop marker's bytes.
+  public static func sdkStartFailure(note: String, marker: Data?) -> String {
+    SdkMainStop.ownerStopMarker(marker) && SuperviseAgent.hasLine(note, startingWith: SuperviseAgent.ownerStoppedRefusal) ? sdkStartOwnerStopped : sdkStartNotSent
+  }
   public static let sdkRestartNotBack = "Your agent did not come back after the restart. Wait a minute and check the Talos menu, or restart your Mac."
   public static let sdkRestartFailed = "Talos could not restart your agent's background helper. Restart your Mac, or try again in a minute."
   public static let ignoredOwnerStopped = "Ignored a restart request: you stopped the agent at the Mac."

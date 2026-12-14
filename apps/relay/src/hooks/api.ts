@@ -9,7 +9,7 @@ import { AdvancedFilters, defaultToggles, effectiveToggles } from './filters.ts'
 import { listInbox } from './inbox.ts'
 import { handleHookRequest, idle, integrationEnabled } from './ingest.ts'
 import { deletePeerConn } from './peer.ts'
-import { pollConnection, pollSoon } from './poller.ts'
+import { pollConnection, pollSoon, saveState, stateOf } from './poller.ts'
 import { knownThreads } from './route.ts'
 import { runtimeFor } from './runtime.ts'
 import {
@@ -340,10 +340,16 @@ export function apiRoutes(): Hono<AppEnv> {
     if (!done.ok) return c.json({ ok: false, detail: `Could not set up the webhook (${done.error}).` })
     for (const k of done.forgot) delete creds[k]
     if (done.forgot.length) extra[PROVISIONED] = [...new Set([...already, ...done.forgot])].join(',')
+    const priorCreds = credsFor(r, conn.id)
+    const priorState = stateOf(r, conn.id)
     saveCreds(r, conn.id, creds)
     // provisionOnce awaited: keep what the relay learned meanwhile (Slack's bot ids), then this save on top.
     const previous = getConn(r, conn.id)?.extra
     const latest = { ...previous, ...extra }
+    // Clear explicitly emptied webhook mappings after the merge so the stored pointer cannot come back.
+    for (const [key, value] of Object.entries(body.data.fields)) {
+      if (key.startsWith('map_') && value === '') delete latest[key]
+    }
     // Slack: a new signing secret or bot id may be another app's bot. What was learned from events is learned again
     // (an id set in this save stays); a stale id would refuse every event as other_bot.
     if (
@@ -363,6 +369,17 @@ export function apiRoutes(): Hono<AppEnv> {
     pollSoon(r, conn.id, conn.integration === 'rss' && latest.feed_url !== previous?.feed_url)
     const out = await pollConnection(r, getConn(r, conn.id) as ConnRow)
     await idle(r)
+    // A replacement the vendor refuses (401/403) must not displace a credential that was working: put the prior
+    // credentials and schedule back, unless another save landed meanwhile.
+    if (
+      !out.ok &&
+      /\b40[13]\b/.test(out.error) &&
+      Object.keys(priorCreds).length > 0 &&
+      JSON.stringify(credsFor(r, conn.id)) === JSON.stringify(creds)
+    ) {
+      saveCreds(r, conn.id, priorCreds)
+      saveState(r, conn.id, priorState, null)
+    }
     return c.json(
       out.ok ? { ok: true, detail: `Connected. ${out.count} new item(s).` } : { ok: false, detail: out.error },
     )

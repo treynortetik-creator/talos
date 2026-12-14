@@ -11,6 +11,7 @@
 // still shows.
 import { type CSSProperties, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { PHONE_QUERY, useMediaQuery } from '../features/settings/useMedia.ts'
+import { detectShell } from '../lib/native/detect.ts'
 import { cn } from './cn.ts'
 import { gazeSheets, type MascotState, pickClip, statePose } from './mascotClips.ts'
 import { useMascotGaze } from './useMascotGaze.ts'
@@ -162,10 +163,12 @@ export function Mascot({
   const root = useRef<HTMLSpanElement | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
   const reduced = useSyncExternalStore(onMotionChange, prefersReducedMotion, () => true)
-  // The mascot is never on the phone (owner, 2026-12-08): at phone width nothing is drawn, no still, no clip, no gaze.
+  // The mascot lives only in the Mac app's window (owner, 2026-12-13): not in a plain browser, and (owner, 2026-12-08) never on
+  // the phone. Outside the Mac app, or at phone width, nothing is drawn: no still, no clip, no gaze.
   const phone = useMediaQuery(PHONE_QUERY)
+  const hidden = phone || detectShell() !== 'desktop'
   // The resting pose keeps its turn even when its clip failed to load: the gaze sheet is a still, not a clip.
-  const wants = !phone && animate && !reduced && (statePose[state] === 'idle' || failed !== state)
+  const wants = !hidden && animate && !reduced && (statePose[state] === 'idle' || failed !== state)
   const loaded = usePageLoaded()
   const turn = useClipTurn(size, wants, root) && loaded
   const { pose, ended } = useMascotPose(state, turn)
@@ -174,7 +177,7 @@ export function Mascot({
   // The head follows the cursor only over a clip whose head a gaze sheet draws: the plain idle, and the Christmas idle with its hat.
   const sheet = gazeSheets.get(clip.name)
   const frame = useMascotGaze(root, turn && sheet !== undefined)
-  if (phone) return null
+  if (hidden) return null
   const still = `${BASE}-${clip.asset}.png`
   const style: CSSProperties & Record<string, string | number> = { width: size, height: size }
   if (state === 'speaking' && level !== undefined) style['--mascot-level'] = Math.max(0, Math.min(1, level))

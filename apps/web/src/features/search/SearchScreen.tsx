@@ -123,7 +123,8 @@ function SearchEntry() {
         if (mine !== gen.current) return
         if (e instanceof SearchFallbackError) return searchDevice(e.reason)
         if (e instanceof TalosClientError && e.code === 'mac_offline') return searchDevice('mac_offline')
-        setHits([])
+        // a failed next page keeps the rows and cursor already loaded, so Show more can be retried
+        if (!more) setHits([])
         setStatus({ kind: 'error', message: errorText(e) })
       }
     },

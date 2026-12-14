@@ -12,9 +12,9 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function pointer(coarse: boolean) {
+function pointer(coarse: boolean, finePointerToo = false) {
   vi.stubGlobal('matchMedia', (q: string) => ({
-    matches: q.includes('pointer: coarse') ? coarse : false,
+    matches: q.includes('any-pointer: fine') ? finePointerToo : q.includes('pointer: coarse') ? coarse : false,
     media: q,
     addEventListener: () => {},
     removeEventListener: () => {},
@@ -28,8 +28,8 @@ function pointer(coarse: boolean) {
 
 // The box keeps a draft per thread, so every test uses its own thread and none inherits another's words.
 let n = 0
-async function setup(coarse: boolean) {
-  pointer(coarse)
+async function setup(coarse: boolean, finePointerToo = false) {
+  pointer(coarse, finePointerToo)
   const client = createFakeClient()
   const send = vi.spyOn(client, 'sendMessage').mockResolvedValue({ clientMsgId: 'x', state: 'sent' })
   render(
@@ -45,6 +45,13 @@ async function setup(coarse: boolean) {
 describe('Enter in the message box', () => {
   it('sends on a computer', async () => {
     const { box, send } = await setup(false)
+    await userEvent.keyboard('{Enter}')
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(box.value).toBe('')
+  })
+
+  it('sends on a computer whose primary pointer reports coarse (a VM or remote desktop) but has a mouse (#1319)', async () => {
+    const { box, send } = await setup(true, true)
     await userEvent.keyboard('{Enter}')
     expect(send).toHaveBeenCalledTimes(1)
     expect(box.value).toBe('')

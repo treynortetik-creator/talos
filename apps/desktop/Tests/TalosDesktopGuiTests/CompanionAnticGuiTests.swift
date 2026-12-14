@@ -98,13 +98,22 @@ struct CompanionAnticGuiTests {
     }
   }
 
-  @Test func theAsleepNapIsOneStillFrameWithNoAnimationNoTimerAndNoEmber() throws {
+  @Test func theAsleepNapIsOneStillFrameWithNoAnimationNoTimerAndNoEmberUnlessTheArtHasASleepLoop() throws {
     for animated in [true, false] {
       let (v, atlas) = try view(scale: 2)
       v.apply(CompanionLook(output: output(rest: .nap, state: .asleep), stillOnly: !animated, animationsAllowed: animated, mini: false))
       let nap = try #require(atlas.manifest.clip("nap"))
-      #expect(v.spriteContentsRect == atlas.manifest.contentsRect(sheet: .talosLife, col: nap.still, row: nap.row), "the nap's lying frame")
-      #expect(v.attachedAnimationCount == 0, "Asleep runs nothing (animated look: \(animated))")
+      let loop = atlas.manifest.clip("sleep-loop")
+      if let loop, animated {
+        // The sleeper breathes: one frame animation on the sprite layer, no timer, no ember, and it never stops.
+        #expect(v.isLoopingRest)
+        let a = try #require(v.spriteLayerForTest.animation(forKey: "frames") as? CAKeyframeAnimation)
+        #expect(a.repeatCount == .infinity && a.values?.count == loop.frames.count)
+      } else {
+        // Without the clip in the art, and under Reduce Motion or Low Power with it, the nap is today's lying still.
+        #expect(v.spriteContentsRect == atlas.manifest.contentsRect(sheet: .talosLife, col: nap.still, row: nap.row), "the nap's lying frame")
+        #expect(v.attachedAnimationCount == 0, "Asleep runs nothing (animated look: \(animated))")
+      }
       #expect(v.clipTimerCount == 0)
       #expect(v.emberIsHidden)
       #expect(!v.isShowingFallback)

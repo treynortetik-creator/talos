@@ -7,7 +7,7 @@ import type { ToolAskSink } from './can-use-tool.ts'
 import type { GroupBounds, GroupDeps } from './group.ts'
 import type { SdkOptionDeps } from './options.ts'
 import type { TurnRecord } from './rerun.ts'
-import type { SdkCommandInfo } from './slash.ts'
+import type { SdkCommandInfo, SdkMcpInfo } from './slash.ts'
 import type { SpawnDeps } from './spawn.ts'
 
 /** The messages of a query the runner reads: its type, the init message's session id, a turn's result, the tool names a turn called or was refused. Nothing else is looked at. */
@@ -45,6 +45,9 @@ export interface SdkQuery {
   }): Promise<SDKControlGetUsageResponse>
   /** The commands the session has (the real query has it; a fake may not). */
   supportedCommands?(): Promise<SdkCommandInfo[]>
+  /** The SDK's MCP calls (the real query has them; a fake may not): `/mcp` lists and flips servers through them. */
+  mcpServerStatus?(): Promise<SdkMcpInfo[]>
+  toggleMcpServer?(serverName: string, enabled: boolean): Promise<void>
 }
 
 /** The SDK's `query`, as the runner calls it: always with a streaming input. Injectable. */

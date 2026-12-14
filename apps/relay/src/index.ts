@@ -5,9 +5,10 @@ import { pathToFileURL } from 'node:url'
 import { serve } from '@hono/node-server'
 import { MAX_FRAME_BYTES, WS_CLOSE } from '@talos-app/protocol'
 import { WebSocketServer } from 'ws'
+import { rollbackFailedStart } from './core/db.ts'
 import { installConsoleScrub, logHashKeyFor, scrubError } from './core/log.ts'
 import { fileFatalProblem, installFatalHandlers } from './core/problems.ts'
-import { type CreateOptions, createRelayServices, runtimeOf } from './core/runtime.ts'
+import { type CreateOptions, createRelayServices, findRuntime, runtimeOf } from './core/runtime.ts'
 import { loadEnv, type RelayEnv } from './env.ts'
 import { registerModules } from './modules.ts'
 import { buildApp } from './routes.ts'
@@ -43,9 +44,14 @@ export async function startRelay(
   try {
     await registerModules(services)
   } catch (e) {
-    services.db.close()
+    findRuntime(services)?.stop() // timers a module armed before it threw
+    // the start-up check failed: a database this boot migrated goes back to its snapshot (the new version never ran)
+    rollbackFailedStart(services.db, 'start-up check failed')
     throw e
   }
+  // Sweeps (they delete files), timers and the hub begin only now that no registration can throw any more: a failed start
+  // above leaves the data exactly as the restored snapshot has it.
+  findRuntime(services)?.start()
   const app = buildApp(services)
   // The last run's fatal error, if it left one, goes to the Mac now. A failure here must not stop the relay booting.
   await fileFatalProblem(services).catch((e) =>

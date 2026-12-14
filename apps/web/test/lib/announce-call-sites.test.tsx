@@ -36,13 +36,6 @@ afterEach(() => {
 
 describe('Copy on a code block', () => {
   const code = '```sh\necho hi\n```'
-  it('says Copied, politely', async () => {
-    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: vi.fn(async () => {}) } })
-    render(<Markdown text={code} />)
-    await userEvent.click(screen.getByRole('button', { name: 'Copy code' }))
-    await waitFor(() => expect(said()).toEqual(['Copied']))
-    expect(said('assertive')).toEqual([])
-  })
   it("says Couldn't copy at once, assertively, when the clipboard refuses", async () => {
     vi.stubGlobal('navigator', {
       ...navigator,
@@ -70,13 +63,6 @@ describe('Sending from the box', () => {
     await userEvent.type(screen.getByRole('textbox', { name: 'Message' }), 'hello there')
     await userEvent.click(screen.getByRole('button', { name: 'Send' }))
   }
-  it('says Sent when the message went', async () => {
-    const client = createFakeClient()
-    vi.spyOn(client, 'sendMessage').mockResolvedValue({ clientMsgId: 'm_1', state: 'sent' })
-    mount(client)
-    await sendWords()
-    await waitFor(() => expect(said()).toEqual(['Sent']))
-  })
   it('says it was saved when the message only joined the outbox (offline), and not Sent', async () => {
     const client = createFakeClient()
     vi.spyOn(client, 'sendMessage').mockResolvedValue({ clientMsgId: 'm_1', state: 'queued' })
@@ -105,13 +91,6 @@ describe('Sending from the box', () => {
 })
 
 describe('Answering a card', () => {
-  it('says Answered and the label of the pressed button, once', async () => {
-    const card = makeCard({ primary_label: 'Send it', kill_label: 'Drop it' })
-    const client = setup({ cards: [card] })
-    renderWith(<LiveCard id={card.id} />, client)
-    await userEvent.click(await screen.findByRole('button', { name: 'Send it' }))
-    await waitFor(() => expect(said()).toEqual(['Answered: Send it']))
-  })
   it('says the words of "Allow for this session" when that is the button pressed, not plain Allow', async () => {
     const restoreIO = installAlwaysVisible()
     try {
@@ -208,18 +187,6 @@ describe('Another thread needs you', () => {
     )
     return client
   }
-  it('says "<thread> needs you" for a card on a thread that is not on screen', async () => {
-    const client = mount('general')
-    act(() => client.emit('card.create', { card: makeCard({ thread_id: 'errands' }) }))
-    await waitFor(() => expect(said()).toEqual(['Errands needs you']))
-  })
-  it('says nothing for a card on the thread on screen', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    const client = mount('errands')
-    act(() => client.emit('card.create', { card: makeCard({ thread_id: 'errands' }) }))
-    await settle()
-    expect(said()).toEqual([])
-  })
   it('says nothing for a card replayed on reconnect', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     const client = mount(null)

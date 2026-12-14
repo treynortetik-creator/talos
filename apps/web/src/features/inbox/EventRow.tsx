@@ -23,12 +23,10 @@ export function EventRow({ item, onOpen }: EventRowProps) {
   const tz = useTalos((s) => s.config?.timezone ?? 'UTC')
   const quiet = useTalos((s) => s.config?.quiet_window ?? null)
   const now = useNow(60_000)
-  const start = useRef<{ x: number; y: number; id: number } | null>(null)
+  // Keep the distance with its press so pointerup sees the last move even before React renders it.
+  const drag = useRef<{ x: number; y: number; id: number; dx: number } | null>(null)
   const moved = useRef(false)
   const [dx, setDx] = useState(0)
-  // The latest drag distance, read by `end`. Reading the `dx` state there used a stale render when pointerup landed before
-  // React re-rendered the last pointermove (a fast flick, or a slow CI runner), so a real swipe fell under SWIPE_PX.
-  const dxRef = useRef(0)
 
   const done = () => {
     void client.updateInbox(item.id, { state: 'done' })
@@ -43,26 +41,32 @@ export function EventRow({ item, onOpen }: EventRowProps) {
   }
 
   const down = (e: PointerEvent) => {
-    start.current = { x: e.clientX, y: e.clientY, id: e.pointerId }
+    e.currentTarget.setPointerCapture?.(e.pointerId)
+    drag.current = { x: e.clientX, y: e.clientY, id: e.pointerId, dx: 0 }
     moved.current = false
+    setDx(0)
+  }
+  const cancel = (e: PointerEvent) => {
+    if (drag.current?.id !== e.pointerId) return
+    drag.current = null
+    setDx(0)
   }
   const move = (e: PointerEvent) => {
-    const s = start.current
-    if (!s) return
+    const s = drag.current
+    if (!s || s.id !== e.pointerId) return
+    if (e.pointerType === 'mouse' && e.buttons === 0) return cancel(e)
     const x = e.clientX - s.x
     if (!moved.current && (Math.abs(x) < START_PX || Math.abs(e.clientY - s.y) > Math.abs(x))) return
     moved.current = true
-    dxRef.current = Math.max(-160, Math.min(160, x))
-    setDx(dxRef.current)
+    s.dx = Math.max(-160, Math.min(160, x))
+    setDx(s.dx)
   }
-  const end = () => {
-    if (!start.current) return
-    start.current = null
-    const final = dxRef.current
-    dxRef.current = 0
-    setDx(0)
-    if (final >= SWIPE_PX) done()
-    else if (final <= -SWIPE_PX) snooze()
+  const end = (e: PointerEvent) => {
+    const s = drag.current
+    if (!s || s.id !== e.pointerId) return
+    cancel(e)
+    if (s.dx >= SWIPE_PX) done()
+    else if (s.dx <= -SWIPE_PX) snooze()
   }
 
   const agentSummary = item.agent_summary
@@ -82,11 +86,8 @@ export function EventRow({ item, onOpen }: EventRowProps) {
         onPointerDown={down}
         onPointerMove={move}
         onPointerUp={end}
-        onPointerCancel={() => {
-          start.current = null
-          dxRef.current = 0
-          setDx(0)
-        }}
+        onPointerCancel={cancel}
+        onLostPointerCapture={cancel}
         onClick={() => {
           if (moved.current) {
             moved.current = false

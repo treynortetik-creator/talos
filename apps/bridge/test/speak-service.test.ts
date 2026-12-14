@@ -7,8 +7,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type AttachmentRefT, type MessageT, newId, wrapExternal } from '@talos-app/protocol'
 import type { BridgeEnv, BridgePaths } from '../src/config.ts'
-import { BUSY_MESSAGE, SPEAK_REUPLOAD_AFTER_MS, SpeakService } from '../src/speak/service.ts'
+import { BUSY_MESSAGE, SPEAK_JOB_MEMORY_MS, SPEAK_REUPLOAD_AFTER_MS, SpeakService } from '../src/speak/service.ts'
 import type { TtsResult } from '../src/tts.ts'
+import { VoiceRoute } from '../src/voice/route.ts'
 
 let dir: string
 beforeEach(() => {
@@ -60,7 +61,7 @@ const msg = (text: string, over: Partial<MessageT> = {}): MessageT =>
     ...over,
   }) as MessageT
 
-function rig(o: { maxParallel?: number; maxWaiting?: number } = {}) {
+function rig(o: { maxParallel?: number; maxWaiting?: number; route?: VoiceRoute } = {}) {
   const clock = fakeClock()
   const messages = new Map<string, MessageT>()
   const kept = new Set<string>()
@@ -197,6 +198,38 @@ describe('a follow-up ask never holds the shared read queue', () => {
     r.gates[0]?.()
     await settle()
     expect(await promptly(ask(r, m, false))).toMatchObject({ state: 'ready' })
+  })
+
+  test('a different local voice starts its own read, while repeat taps share that voice’s audio', async () => {
+    let voice = 'af_heart'
+    const route = new VoiceRoute({
+      env: { ttsCmd: undefined, ttsExt: 'wav', ttsTimeoutS: 5, ttsServe: false, ffmpeg: undefined },
+      local: {
+        ready: () => true,
+        prefs: () => ({ engine: 'local', voice }),
+        rendererCmd: () => ['render'],
+        timeoutS: 5,
+      },
+      say: async () => ({ ok: true }),
+      mac: true,
+    })
+    const r = rig({ route })
+    const m = r.add('Read this again with the other voice.')
+    const first = ask(r, m, true)
+    await Promise.resolve()
+    voice = 'af_bella'
+    const second = ask(r, m, true)
+    await Promise.resolve()
+    expect(r.svc.active).toBe(2)
+    r.gates[1]?.()
+    const changed = await second
+    expect(changed.state).toBe('ready')
+    r.gates[0]?.()
+    expect((await first).media).not.toEqual(changed.media)
+    r.clock.jump(SPEAK_JOB_MEMORY_MS + 1)
+    r.open()
+    expect((await ask(r, m, true)).media).toEqual(changed.media)
+    expect(r.synthCalls).toHaveLength(2)
   })
 
   test('two asks at once make one audio (one winner)', async () => {

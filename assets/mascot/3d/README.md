@@ -129,16 +129,15 @@ Ember (spec 3.2), what a controller needs to know:
 Real size: `atlas_proof.py real` writes `real-2x-<white|black|photo>.png` tagged 144 dpi (and `real-1x-*` at 72 dpi), each about 1200 px
 wide, with the ember layer on and Mini at 44 pt. Open one in Preview at "Actual Size" on the Retina panel and one image point is one screen point.
 
-Cell border at 1x: the spec says nothing opaque within 3 px of a cell edge. At 1x the anchor row is 100 of 104 and the stroke is 2 px, so a
-planted sole ends 2 px from the bottom edge, and the spec's own numbers cannot give 3. `check_atlas.py` holds 1x to 2 px and prints that as a
-named waiver line. The spec's acceptance text should say 2 px at 1x.
+Cell border at 1x: the spec says nothing opaque within 3 px of a cell edge. At 1x the anchor row is 100 of 104 and the stroke is 1 px, so a
+planted sole ends 3 px from the bottom edge and `check_atlas.py` holds both scales to 3 px (the 2 px waiver of the old 2 px stroke is gone).
 
 Facts a reader needs:
 - `anchor` `[96, 200]` is in 2x pixels: the cell's horizontal centre and the row of the sole. The 1x anchor is half of it. Every frame
   except the two airborne hop frames (`jumping` columns 1-2; column 3 has landed, so Poke's four-frame hop ends on the ground) has its lowest foot on that row; the window is one fixed crop of the
   render for every clip, so a clip can be swapped for another in place.
-- The cream outer line is a separate stroke at final size: 3 px at 2x, 2 px at 1x (1.5 pt and 2 pt). The part lines that come with the
-  render are inside it.
+- The cream outer line is a separate stroke at final size: 1.5 px at 2x, 1 px at 1x (0.75 pt and 1 pt), half of the first version. The render's
+  own outer line (a part against the background) is halved too (`OUTER_K` in `atlas.py`); the part lines between parts are untouched.
 - 1x is its own render at half the cell (`CELL2_RENDER / 2`), supersampled 4x. It is never a runtime scale of the 2x sheet.
 - `running-right` and `running-left` are two renders with the figure turned each way. Nothing is mirrored (his arms differ).
 - The `idle` row is three poses (open, half, closed) on a still body; its `frames` list holds the eyes open for 12 s between blinks. The
@@ -148,6 +147,19 @@ Facts a reader needs:
 - The Mini tondo is framed by `BUST_CENTER_Z` and `BUST_RADIUS_BU` in `tools/atlas.py` (3.45 and 2.25 BU; 3.30 and 1.86 cut the crest). `build_mini` measures the crest (`crest` and `crest_holder`, plus its part line) in the ID pass of every bust and fails the build when it reaches the inner ring, at 1x and 2x; `core_reach` does the same for the orange `core` (the outer bezel, `port_ring`, may still lose a pixel or two to the ring). The ring, corner and glow checks of `check_atlas.py` pass clipped art, so this guard is what protects the crest.
 - Everything in `frames` is a hold table: ms is the time on that column, and a column may repeat.
 - The palette is black `#141110`, cream `#F3E6CF` and the ember family (`#FFB15C` and the core and gear golds the model already uses).
+
+### File size: install zopfli
+
+`tools/atlas.py build` writes every PNG through `zopfli.png.optimize` (a lossless pass: the same pixels, about 15-25% fewer bytes, the same bytes every
+run) when the Python module is installed: `pip install --user zopfli` (on a system Python that refuses, add `--break-system-packages`). Without it
+the files are plain `optimize=True` PNGs and the plain set goes over the limits (4 MB for the whole folder in `check_atlas.py` and `test_atlas.py`,
+1.9 MB for the loop sheets), which `check_atlas.py` reports as "install zopfli". So build with zopfli present and commit what the build wrote.
+
+### Walk and sleeping loop
+
+`running-right` / `running-left`: 8 art cells (one leg cycle) played twice, 16 frames of 83 ms, the window moving 48 pt/s, so a planted foot slides back
+8 px per cell at 2x (`talos_clips.c_walk`). Both walks keep the shared window (`AIRBORNE` in `atlas.py` and `check_atlas.py`). `sleep-loop` (loops sheet,
+row 5): 20 cells of 360 ms, two breaths, Z's on three props; cell 0 is the settle's last cell. `tools/preview_walk_sleep.py` makes before/after GIFs.
 
 ## Idle antics (the desktop companion's `talos-life` sheet)
 

@@ -261,7 +261,12 @@ export async function advanceSteps(
   for (let left = ms; left > 0; left -= step) {
     clock.advance(Math.min(step, left))
     if (client)
-      await waitFor(() => !client.connected || client.silentForMs <= PONG_DUE_MS, 10_000, 'the pong for a clock step')
+      await waitFor(
+        () => !client.connected || client.silentForMs <= PONG_DUE_MS,
+        10_000,
+        'the pong for a clock step',
+        1,
+      )
     else await sleep(40)
   }
 }

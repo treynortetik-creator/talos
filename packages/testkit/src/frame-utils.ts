@@ -26,7 +26,7 @@ export function waitScale(): number {
  * error the last try threw is what the wait rejects with, so an assertion keeps its own message; a last try that simply returned
  * false gives "timed out waiting for <what>".
  */
-export function waitFor(cond: () => boolean, timeoutMs = 3000, what = 'condition'): Promise<void> {
+export function waitFor(cond: () => boolean, timeoutMs = 3000, what = 'condition', pollMs = 5): Promise<void> {
   const budget = timeoutMs * waitScale()
   return new Promise((resolve, reject) => {
     const start = Date.now()
@@ -38,7 +38,7 @@ export function waitFor(cond: () => boolean, timeoutMs = 3000, what = 'condition
         last = { error }
       }
       if (Date.now() - start > budget) return reject(last ? last.error : new Error(`timed out waiting for ${what}`))
-      setTimeout(tick, 5)
+      setTimeout(tick, pollMs)
     }
     tick()
   })

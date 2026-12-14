@@ -30,6 +30,8 @@ export type FakeSdkOptions = {
   initNever?: boolean
   /** The commands the session lists: in the init message (`slash_commands`) and from `supportedCommands()`. Absent: none listed. */
   commands?: Array<{ name: string; description?: string; argumentHint?: string }>
+  /** The MCP servers the session has (`mcpServerStatus()`); `toggleMcpServer()` flips one between `disabled` and `connected`. Absent: none. */
+  mcp?: Array<{ name: string; status: string }>
   /** Results name the prompt uuids the turn answered (default true, as the real CLI does with replay off); false: a CLI that never does. */
   echo?: boolean
   /** Scripted turns: the Nth user message plays `script[N]` (after init). A turn with no `result` step stays open until `finishTurn()`. */
@@ -316,6 +318,26 @@ export class FakeSdkChild {
 
   async supportedCommands(): Promise<Array<{ name: string; description: string; argumentHint: string }>> {
     return (this.o.commands ?? []).map((c) => ({ description: '', argumentHint: '', ...c }))
+  }
+
+  /** The `toggleMcpServer(name, enabled)` calls, in order. */
+  readonly toggles: Array<[string, boolean]> = []
+  private mcpServers: Array<{ name: string; status: string }> | undefined
+  private servers() {
+    if (!this.mcpServers) this.mcpServers = (this.o.mcp ?? []).map((m) => ({ ...m }))
+    return this.mcpServers
+  }
+
+  async mcpServerStatus(): Promise<Array<{ name: string; status: string }>> {
+    return this.servers().map((m) => ({ ...m }))
+  }
+
+  /** As the real call: it throws for a server the session does not have. */
+  async toggleMcpServer(name: string, enabled: boolean): Promise<void> {
+    const server = this.servers().find((m) => m.name === name)
+    if (!server) throw new Error(`No MCP server found with name: ${name}`)
+    this.toggles.push([name, enabled])
+    server.status = enabled ? 'connected' : 'disabled'
   }
 
   close(): void {

@@ -104,14 +104,9 @@ export async function snapshotFolder(o: SnapshotOpts): Promise<Snapshot> {
       return { state: 'not_saved', kind: 'copy', root, why: 'bad thread or turn id' }
     const run = o.run ?? runCommandAsync
     const env = cleanEnv(o.env ?? process.env)
-    // No real git, or no .git at or above the folder: copied, and git is never run. On a Mac without the command line tools git is
-    // Apple's stub, which opens an install dialog when run; the release tarball the app unpacks has no .git either.
-    if (!hasRealGit(env) || !gitDirAbove(root)) return await copySnapshot(o, root, env)
-    const top = await run(['git', 'rev-parse', '--show-toplevel'], root, { env, ...sig(o.signal) })
+    const top = await snapshotGitRoot(root, env, o.signal, run)
     if (o.signal?.aborted) return { state: 'not_saved', kind: 'copy', root, why: 'stopped' }
-    // 127: git is not on PATH. Any other failure: not a repo. Either way the folder is copied.
-    if (top.code === 0 && top.stdout && !(await ignoredByGit(run, top.stdout, root, env, o.signal)))
-      return await gitSnapshot({ ...o, run, env, top: top.stdout })
+    if (top) return await gitSnapshot({ ...o, run, env, top })
     return await copySnapshot(o, root, env)
   } catch (e) {
     return { state: 'not_saved', kind: 'copy', root, why: (e as Error).message }
@@ -119,6 +114,21 @@ export async function snapshotFolder(o: SnapshotOpts): Promise<Snapshot> {
 }
 
 const sig = (signal?: AbortSignal) => (signal ? { signal } : {})
+
+/** The repository a snapshot would save, or undefined when the folder needs its own copy. */
+export async function snapshotGitRoot(
+  folder: string,
+  env: Record<string, string | undefined>,
+  signal?: AbortSignal,
+  run: RunAsync = runCommandAsync,
+): Promise<string | undefined> {
+  const root = resolve(folder)
+  // Avoid Apple's git stub (it opens an install dialog) and skip git entirely outside a working tree.
+  if (!hasRealGit(env) || !gitDirAbove(root)) return undefined
+  const top = await run(['git', 'rev-parse', '--show-toplevel'], root, { env, ...sig(signal) })
+  if (signal?.aborted || top.code !== 0 || !top.stdout) return undefined
+  return (await ignoredByGit(run, top.stdout, root, env, signal)) ? undefined : top.stdout
+}
 
 /** True when git ignores `folder` (inside the repo at `top`), itself or through a folder above it. */
 async function ignoredByGit(

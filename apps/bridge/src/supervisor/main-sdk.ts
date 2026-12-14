@@ -9,6 +9,7 @@ import { seedConfig } from '../config-seed.ts'
 import { readJsonFile, removeFile, writeJsonAtomic } from '../fsutil.ts'
 import { MainQueueAge } from '../main-inbound.ts'
 import {
+  MAIN_CONTEXT_FILE,
   MAIN_LIVE_FILE,
   MAIN_LIVE_REFRESH_MS,
   MAIN_POINTER,
@@ -22,17 +23,20 @@ import { claimSdkStop } from '../router/main-stop-claim.ts'
 import { withoutCanUseToolShadowedWarning } from '../sdk-thread/ask-wire.ts'
 import { expiryText } from '../sdk-thread/auth-expiry.ts'
 import { type AccountProblemCode, accountProblem, accountSentence } from '../sdk-thread/checks.ts'
+import { SdkContextRecorder } from '../sdk-thread/context-meter.ts'
 import { DEFAULT_BOUNDS, stopGroup } from '../sdk-thread/group.ts'
 import { type SdkInput, sdkInput, userText } from '../sdk-thread/input.ts'
 import { type MainAskCards, MainAsks } from '../sdk-thread/main-asks.ts'
 import { SdkOptionsRefused } from '../sdk-thread/options.ts'
 import type { SdkQuery, SdkQueryFn } from '../sdk-thread/port.ts'
 import { bounded, exitOf, TimedOut } from '../sdk-thread/runner-util.ts'
+import { answerSlash, slashSeat } from '../sdk-thread/slash.ts'
 import { spawnDetached } from '../sdk-thread/spawn.ts'
 import { classifyClaudeStartError } from '../sdk-thread/start-errors.ts'
 import { echoedUuids } from '../sdk-thread/steer.ts'
 import { emptyTaskNotification } from '../sdk-thread/stop-reason.ts'
 import { mainTraceStore } from '../sdk-thread/trace-service.ts'
+import { takeMainCommand } from '../session/sdk-main-command.ts'
 import { takeMainControl } from '../session/sdk-main-control.ts'
 import { SdkUsageRecorder } from '../usage/sdk-usage-recorder.ts'
 import { TokenLedger } from '../usage/token-ledger.ts'
@@ -140,6 +144,7 @@ export class MainSdkHost {
   private trace?: ReturnType<typeof mainTraceStore>
   private permissionLife = new AbortController()
   private changingPermission: SdkQuery | null = null
+  private answeringCommand = false
   private startedWallMs = 0
   private started = 0
   private due = 0
@@ -150,6 +155,11 @@ export class MainSdkHost {
   private cancelInit?: () => void
   private pendingStops = 0
   private halted = false
+  /**
+   * After a refused start (not signed in, bad launch settings) that the owner can fix: where the wake file is and what it said, so a
+   * NEW owner message starts Main again. Never a timer: an unchanged wake starts nothing, so a refusal is not retried on its own.
+   */
+  private refusal: { home: string; wake: string | null } | undefined
   // A Stop may arrive while another runtime operation owns the serial queue.
   requestStop() {
     this.pendingStops++
@@ -231,6 +241,7 @@ export class MainSdkHost {
     this.blockedStop = undefined
     this.attempt = -1
     this.recheckUntil = 0
+    this.refusal = undefined
     await this.launch()
   }
   private restoreProcess() {
@@ -455,7 +466,9 @@ export class MainSdkHost {
       this.state.stage = stage
       this.d.tell?.({ kind: 'sdk_line', text: note })
       this.d.audit('main_sdk_start_refused', { stage })
+      const wakeHome = this.env?.TALOS_APP_HOME ?? this.home
       await this.finish('start_failed')
+      if (this.state.phase === 'stopped') this.refusal = { home: wakeHome, wake: mainWake(wakeHome) }
     } finally {
       this.cancelInit = undefined
       if (launchClaim && !this.process) removeFile(launchClaim)
@@ -542,6 +555,11 @@ export class MainSdkHost {
       closed: this.permissionLife.signal,
       clock: { ...realClock, now: deps.now },
     })
+    const context = new SdkContextRecorder({
+      home: bridgeHome,
+      now: this.d.wallMs,
+      file: () => join(bridgeHome, MAIN_CONTEXT_FILE),
+    })
     const turnUsage = createTurnUsageHook({ ...deps, ledger: new TokenLedger(deps) })
     let error: unknown
     const finishedResults = new Set<string>()
@@ -554,6 +572,7 @@ export class MainSdkHost {
           finishedResults.add(msg.uuid)
         }
         usage.onMessage('main', this.state.sessionId ?? '', msg, child)
+        context.onMessage('main', this.state.sessionId ?? '', msg) // Main's context meter (sdk-thread/context-meter.ts)
         const rootOutput = (msg.type === 'assistant' || msg.type === 'stream_event') && msg.parent_tool_use_id === null
         if (!this.busy && rootOutput) {
           this.busy = true
@@ -705,6 +724,15 @@ export class MainSdkHost {
       this.d.audit('main_sdk_restart', { session: this.state.sessionId ?? '' })
       await this.launch()
     }
+    if (this.state.phase === 'stopped' && this.state.stopReason === 'start_failed' && this.refusal) {
+      // the owner wrote after the refusal: try once more (a refusal again waits for the next message)
+      const wake = mainWake(this.refusal.home)
+      if (wake && wake !== this.refusal.wake) {
+        this.d.audit('main_sdk_retry_on_message')
+        await this.start()
+      }
+      return
+    }
     if (this.state.phase !== 'running') return
     // the app reads the marker as "a turn is running" (MAIN_TURN_FILE): a long quiet tool call must not let it age out
     if (this.busy) this.touchBusy()
@@ -738,6 +766,19 @@ export class MainSdkHost {
         () => active.interrupt(),
         (text) => this.send(text),
       ).catch(() => this.d.audit('main_turn_control_failed'))
+    if (active && !this.answeringCommand) {
+      this.answeringCommand = true
+      void takeMainCommand(
+        home,
+        this.d.wallMs,
+        () => (this.child === active && !this.halted && this.state.phase === 'running' ? this.epoch : undefined),
+        (text) => this.answerCommand(active, text),
+      )
+        .catch(() => this.d.audit('main_command_failed'))
+        .finally(() => {
+          this.answeringCommand = false
+        })
+    }
     const cfg = this.d.config()
     if (!('error' in cfg) && this.turnIdle() && lastFlagValue(cfg.args, '--model') !== this.model) {
       this.d.audit('main_sdk_model_changed')
@@ -776,6 +817,28 @@ export class MainSdkHost {
       this.state.bridgeLive = live
       this.publish()
     }
+  }
+  /** A slash command typed on the phone for Main: answered by the same rules as an SDK thread's (slash.ts), with this query as the seat. */
+  private answerCommand(active: SdkQuery, text: string) {
+    const stateNow = () =>
+      this.child === active && !this.halted && this.state.phase === 'running'
+        ? this.busy
+          ? ('running' as const)
+          : ('idle' as const)
+        : ('off' as const)
+    const rec = {
+      get state() {
+        return stateNow()
+      },
+      initCommands: [] as string[],
+      q: active,
+    }
+    const seat = slashSeat(
+      rec,
+      (p) => bounded(realClock, p, 15_000),
+      (line) => stateNow() === 'idle' && this.send(line),
+    )
+    return answerSlash(seat, text)
   }
   private close(graceMs = 0) {
     this.bridge.endSession()

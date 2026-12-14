@@ -1,6 +1,6 @@
 // Jump-to-latest bookkeeping for the thread timeline (pure, unit-tested).
 
-/** Same threshold the scroll anchor uses: within this many px of the end counts as "at the bottom". */
+/** Hide the jump button within this many pixels of the end. */
 export const NEAR_BOTTOM_PX = 80
 
 export const isNearBottom = (el: { scrollHeight: number; scrollTop: number; clientHeight: number }): boolean =>
@@ -20,7 +20,7 @@ export const isFollowing = (el: { scrollHeight: number; scrollTop: number; clien
   el.scrollHeight - el.scrollTop - el.clientHeight <
   (FOLLOW_NEW_TEXT ? Math.max(NEAR_BOTTOM_PX, el.clientHeight) : NEAR_BOTTOM_PX)
 
-/** After a tap or key in the thread, growth is the owner's own doing (an expanded row), not news: not followed for this long. */
+/** Allow a row the owner expanded to settle in place for this long. */
 export const OWN_CHANGE_MS = 600
 
 type R = {

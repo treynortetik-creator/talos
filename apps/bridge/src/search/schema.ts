@@ -2,17 +2,27 @@
 // store, inside the indexer's own try: a process that opens history.sqlite after the table was dropped recreates it.
 import type { Database } from 'bun:sqlite'
 
-/** One column per `match_in` value, in this order. rowid = messages.ord. */
-export const FTS_COLUMNS = ['text', 'transcript', 'names', 'files', 'card'] as const
+/** Highlight order. Both text and share map to the text badge. `share_names` and `share_files` are `names` and `files`
+ * for a shared page's attachments; owner-only search excludes all three share columns. rowid = messages.ord. */
+export const FTS_COLUMNS = [
+  'text',
+  'share',
+  'transcript',
+  'names',
+  'files',
+  'card',
+  'share_names',
+  'share_files',
+] as const
 /** `ORDER BY bm25(...)` weights, same order as FTS_COLUMNS. */
-export const BM25_WEIGHTS = '4.0, 3.0, 2.0, 1.0, 1.5'
+export const BM25_WEIGHTS = '4.0, 4.0, 3.0, 2.0, 1.0, 1.5, 2.0, 1.0'
 
 const FILE_TABLE = `CREATE TABLE IF NOT EXISTS fts_files (
   media_id TEXT NOT NULL, ord INTEGER NOT NULL, state TEXT NOT NULL, PRIMARY KEY (ord, media_id))`
 
 const SCHEMA = `
 CREATE VIRTUAL TABLE IF NOT EXISTS msg_fts USING fts5(
-  text, transcript, names, files, card,
+  ${FTS_COLUMNS.join(', ')},
   tokenize = 'unicode61 remove_diacritics 2', prefix = '2 3');
 ${FILE_TABLE};
 `
@@ -25,11 +35,14 @@ export function ensureSchema(db: Database): void {
   const tables = db.query<{ count: number }, []>(
     "SELECT count(*) AS count FROM sqlite_master WHERE type = 'table' AND name IN ('msg_fts', 'fts_files')",
   )
-  const missingTable = () => tables.get()?.count !== 2
-  if (missingTable()) {
+  const shareColumn = db.query("SELECT 1 FROM pragma_table_info('msg_fts') WHERE name = 'share_files'")
+  const needsSchema = () => tables.get()?.count !== 2 || !shareColumn.get()
+  if (needsSchema()) {
     db.transaction(() => {
       // Another opener may have recovered the tables while we waited for the write lock.
-      if (!missingTable()) return
+      if (!needsSchema()) return
+      // Older indexes combined notes and page text, or kept a shared page's files in `names` and `files`. Rebuild from history under the same recovery marker.
+      if (!shareColumn.get()) db.exec('DROP TABLE IF EXISTS msg_fts')
       db.exec(SCHEMA)
       // A repair or a running rebuild can already have queued recovery. Keep that marker without rewriting it.
       db.query(`INSERT OR REPLACE INTO kv (key, value)

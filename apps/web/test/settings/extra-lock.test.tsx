@@ -12,7 +12,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useSession } from '../../src/features/auth/session.ts'
-import { AccountSection } from '../../src/features/settings/sections.tsx'
+import { ApprovalsSection } from '../../src/features/settings/sections.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
 import { createFakeClient } from '../../src/lib/fakeClient.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
@@ -39,7 +39,7 @@ function mount(opts: { macOnline?: boolean; fail?: string } = {}) {
     <ClientProvider client={client}>
       <StorageProvider storage={createMemoryStorage()}>
         <MemoryRouter>
-          <AccountSection readOnly={false} />
+          <ApprovalsSection />
         </MemoryRouter>
       </StorageProvider>
     </ClientProvider>,
@@ -63,12 +63,11 @@ describe('Account page: the experimental extra lock', () => {
     for (const l of OS_SANDBOX_MCP_LIMITS) expect(row().textContent).toContain(l)
   })
 
-  it('sits after Trust mode and before the sign-out buttons', () => {
+  it('sits after Trust mode and the settings lock, inside Approvals', () => {
     mount()
     const trust = screen.getByRole('heading', { name: 'Trust mode' })
     expect(trust.compareDocumentPosition(row()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    const out = screen.getByRole('button', { name: 'Sign out of this device' })
-    expect(row().compareDocumentPosition(out) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Sign out of this device' })).toBeNull()
   })
 
   it('one tap sends exactly os_sandbox true, and back sends false', async () => {

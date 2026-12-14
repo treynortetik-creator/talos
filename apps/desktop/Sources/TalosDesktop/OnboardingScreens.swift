@@ -15,6 +15,10 @@ struct OnboardingExtras: Equatable {
   var failureDetail: String?
   /// Copy details was pressed on the failed screen showing now.
   var detailsCopied = false
+  /// #1393: the failed Start screen offers "Replace the old background helper" (the helper's refusal names an older kit's helper).
+  var replaceHelperOffered = false
+  /// #1393: "Replace the old background helper" is running (up to two minutes): the screen says so and Start again waits.
+  var replacing = false
 }
 
 /// The buttons and links of every screen, handed in by the coordinator (a screenshot passes empty ones).
@@ -44,6 +48,8 @@ struct OnboardingActions {
   var retryPairing: () -> Void = {}
   /// A start that failed: try again, or copy the details.
   var startAgain: () -> Void = {}
+  /// "Replace the old background helper" on a failed start whose cause is an older kit's helper.
+  var replaceHelper: () -> Void = {}
   var macTryAgain: () -> Void = {}
   var copyDetails: () -> Void = {}
   var showAppleWindow: () -> Void = {}
@@ -633,6 +639,7 @@ struct OnboardingWindowView: View {
 
   var body: some View {
     OnboardingRootView(flow: coordinator.flow, extras: coordinator.extras, actions: coordinator.actions, join: coordinator.join)
+      .background(PressWindowReader(site: .setup))
       .onAppear {
         OnboardingDismissal.clear(home: NSHomeDirectory())  // opened again (the menu or a launch): the earlier close is forgotten
         coordinator.windowOpened()

@@ -427,6 +427,37 @@ it('a seal that is not ok holds the start with the app’s reason, and the start
   await main.stop()
 })
 
+it('the app closed (stale flag, no reason): Main is held in plain words, goes on by itself once the flag is fresh, and an owner stop stays stopped (#1468)', async () => {
+  const w = world('sdk')
+  const seal = join(w.home, 'sdk-host', 'seal-ok')
+  const fresh = () => writeFileSync(seal, `ok ${Math.floor(Date.now() / 1000)}\n`)
+  writeFileSync(seal, `ok ${Math.floor(Date.now() / 1000) - 600}\n`) // 10 minutes old: the app is closed
+  const main = w.runtime()
+  await main.attachOrStart(true)
+  expect(w.sdk.children).toHaveLength(0)
+  expect(main.status().phase).toBe('starting')
+  expect(main.status().note).toBe('waiting for the Talos app to open')
+  await w.advance(main, 2)
+  await w.advance(main, 2)
+  expect(w.sdk.children).toHaveLength(0)
+  fresh() // the app opens and rewrites the flag; nobody presses Restart
+  await w.advance(main, 2)
+  expect(w.sdk.children).toHaveLength(1)
+  expect(main.status()).toMatchObject({ phase: 'running' })
+  expect(main.status().note).toBeUndefined()
+  await main.stop()
+  // an owner stop in force: the flag coming back starts nothing
+  rmSync(seal)
+  const again = w.runtime()
+  await again.attachOrStart(true)
+  expect(again.status().note).toBe('waiting for the Talos app to open')
+  await again.stop()
+  const children = w.sdk.children.length
+  fresh()
+  for (let i = 0; i < 3; i++) await w.advance(again, 5)
+  expect(w.sdk.children).toHaveLength(children)
+})
+
 it('a folder the app has not prepared, or refuses, holds the start with the app’s words', async () => {
   const w = world('sdk')
   const real = realpathSync(w.agent)

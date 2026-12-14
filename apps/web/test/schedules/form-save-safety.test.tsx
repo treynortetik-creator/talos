@@ -215,3 +215,39 @@ describe('the form shows and saves from the same read of the job', () => {
     expect((screen.getByLabelText('What to do') as HTMLTextAreaElement).value).toBe('My new words')
   })
 })
+
+describe('a second edit after Back to the form', () => {
+  it('sends the revision the first Save produced, not the one the form opened on', async () => {
+    const client = createFakeClient()
+    const opened = row()
+    const NEW_ETAG = `sha256:${'c'.repeat(64)}`
+    const seen: ScheduleChangeT[] = []
+    vi.spyOn(client.schedules, 'proposeScheduleChange').mockImplementation(async (change) => {
+      seen.push(change)
+      if (change.op === 'update' && change.base_etag !== (seen.length === 1 ? opened.etag : NEW_ETAG))
+        throw new TalosClientError('schedule_conflict', 'The job changed on your computer. Reload it and try again.')
+      return { clientRef: '01JAAAAAAAAAAAAAAAAAAAAAA1', saved: true }
+    })
+    const after = { ...opened, name: 'First edit', etag: NEW_ETAG }
+    vi.spyOn(client.schedules, 'getSchedule').mockResolvedValue({ detail: detailOf(after), report: null })
+    render(
+      <ClientProvider client={client}>
+        <MemoryRouter>
+          <ScheduleForm mode="edit" schedule={opened} detail={detailOf(opened)} onCancel={() => {}} onDone={() => {}} />
+        </MemoryRouter>
+      </ClientProvider>,
+    )
+    const name = screen.getByLabelText('Name')
+    await userEvent.clear(name)
+    await userEvent.type(name, 'First edit')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findByTestId('saved-line')
+    await userEvent.click(screen.getByRole('button', { name: 'Back to the form' }))
+    const again = await screen.findByLabelText('Name')
+    await userEvent.clear(again)
+    await userEvent.type(again, 'Second edit')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findByTestId('saved-line')
+    expect(seen[1]).toMatchObject({ op: 'update', base_etag: NEW_ETAG })
+  })
+})

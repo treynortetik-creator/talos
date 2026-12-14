@@ -6,7 +6,7 @@ SKIPPED=() SKIP_WHY="swift is not installed"
 # The steps of apps/desktop/scripts/ci.sh that always run, as its NOT RUN lines name them (scripts/desktop-ci-steps.test.ts keeps the two
 # lists equal): for a desktop job that never started ci.sh (no usable tmux, the desktop lock not had in time). guards-test.sh runs the
 # seven scripts in its name.
-DESKTOP_STEPS="test.sh pty-watch-test.sh starvation-tests.sh gui-tests-test.sh build-app.sh test.sh(BuiltAppArt)
+DESKTOP_STEPS="test.sh pty-watch-test.sh starvation-tests.sh gui-tests-test.sh build-app.sh path-leak-check.sh test.sh(BuiltAppArt)
   guards-test.sh(auto-update-apply-test.sh,release-publish-test.sh,path-leak-test.sh,keychain-acl-check-test.sh,nested-code-test.sh,bundle-modes-check-test.sh,rpath-scrub-test.sh)
   install-lock-test.sh install-test.sh release-install-test.sh review-d6-install-test.sh bundle-tools-test.sh tmux-probe-test.sh release-dryrun-wanted-test.sh release-dryrun.sh
   install-record-clone-test.sh relay-wait-test.sh"
@@ -54,7 +54,10 @@ job_desktop() {
   # Its pty use, while ci.sh runs under the mutex: the peak of /dev/ttys* and the limit, in its log and in timings.tsv (pty=peak/max).
   local rc peak
   rm -f "$RESULTS/desktop.ptypeak" # ci_pty_during writes it when ci.sh starts: no file after a failure means the lock was not had
-  CI_NOTRUN_FILE="${log%.log}.notrun" TALOS_SIGN_ID=- TALOS_TOOLS_CACHE="$CACHE/tools" TALOS_GUI_TESTS="${TALOS_GUI_TESTS:-0}" TALOS_SWIFTPM_CACHE="$CACHE/swiftpm" TALOS_SWIFT_SCRATCH="$CACHE/desktop-build" \
+  # TALOS_DESKTOP_BASE: the desktop job's last green commit (plan_skips), or empty. TALOS_DESKTOP_FULL=1 on a --full run, the nightly
+  # and CI_RELEASE=1 (ci-local keeps CI_NIGHTLY and CI_RELEASE out of every child's environment, export -n, so ci.sh cannot read them).
+  # ci.sh (release-dryrun-wanted.sh --steps) skips some install steps and the universal release build only with a base and no FULL.
+  CI_NOTRUN_FILE="${log%.log}.notrun" TALOS_DESKTOP_BASE="${DESKTOP_BASE:-}" TALOS_DESKTOP_FULL="$([ "$FULL" = 0 ] && [ "${CI_NIGHTLY:-}" != 1 ] && [ "${CI_RELEASE:-}" != 1 ] || echo 1)" TALOS_SIGN_ID=- TALOS_TOOLS_CACHE="$CACHE/tools" TALOS_GUI_TESTS="${TALOS_GUI_TESTS:-0}" TALOS_SWIFTPM_CACHE="$CACHE/swiftpm" TALOS_SWIFT_SCRATCH="$CACHE/desktop-build" \
     run "$log" ci_mutex "$LOCKS" desktop ci_pty_during "$RESULTS/desktop.ptypeak" bash apps/desktop/scripts/ci.sh "$WT/.desktop-out"
   rc=$?
   [ "$rc" = 0 ] || [ -e "$RESULTS/desktop.ptypeak" ] || not_run "$log" "the desktop lock was not had in time" $DESKTOP_STEPS

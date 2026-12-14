@@ -2,7 +2,7 @@
 // files.put, FilesPane + FilesUpload). It sat under Memory until Memory became the Nyx setup screen (2026-11-27). Which
 // thread is open is in the URL (`?t=<thread id>`), so Back works; old `/memory?af=<id>` links are sent here.
 import { useEffect, useRef } from 'react'
-import { Link, useSearchParams } from 'react-router'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
 import { useTalos } from '../../lib/client.ts'
 import { IconBack } from '../../ui/icons.tsx'
 import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
@@ -53,7 +53,7 @@ export function ThreadFilesScreen() {
             <IconBack width={18} height={18} aria-hidden="true" />
             {THREAD_FILES_TEXT.back}
           </Link>
-          <ThreadFolder key={t} threadId={t} />
+          <ThreadFolder key={t} threadId={t} cite={sp.get('path')} line={Number(sp.get('line')) || undefined} />
         </>
       ) : (
         <ThreadFolderList />
@@ -87,10 +87,43 @@ function ThreadFolderList() {
   )
 }
 
-/** One thread's folder: the tree and a file beside it on a wide screen, one at a time on a phone. */
-function ThreadFolder({ threadId }: { threadId: string }) {
+/** On a phone the preview replaces the tree. Give it one history entry, keeping the file path out of the URL. */
+function useThreadFolder(threadId: string, wide: boolean) {
   const b = useFilesBrowser(threadId)
+  const { view, clearView } = b
+  const { pathname, search, hash, state } = useLocation()
+  const navigate = useNavigate()
+  const preview: string | undefined = state?.filePreview
+
+  useEffect(() => {
+    if (preview) void view(preview)
+    else clearView()
+  }, [preview, view, clearView])
+
+  if (wide && !preview) return b
+  return {
+    ...b,
+    view: async (path: string) => {
+      if (path === preview) return view(path) // retry the read in place
+      await navigate(
+        { pathname, search, hash },
+        { state: { ...state, filePreview: path }, replace: Boolean(preview), preventScrollReset: true },
+      )
+    },
+    clearView: preview ? () => void navigate(-1) : clearView,
+  }
+}
+
+/** One thread's folder: the tree and a file beside it on a wide screen, one at a time on a phone. */
+function ThreadFolder({ threadId, cite, line }: { threadId: string; cite: string | null; line: number | undefined }) {
   const wide = useMediaQuery('(min-width: 768px)')
+  const b = useThreadFolder(threadId, wide)
+  // A reply's file citation (`?path=&line=`) opens that file once, at the cited line; a missing file shows the viewer's error.
+  const { view, available } = b
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once per citation
+  useEffect(() => {
+    if (cite && available) void view(cite)
+  }, [cite, available])
   const name = useTalos((s) => s.threads.find((x) => x.id === threadId)?.name ?? threadId)
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => heading.current?.focus(), [])
@@ -104,7 +137,7 @@ function ThreadFolder({ threadId }: { threadId: string }) {
         {b.subtitle}
         {b.root ? <span title={b.root}> · {shortRoot(b.root)}</span> : null}
       </p>
-      <FilesPane b={b} layout={wide ? 'pane' : 'sheet'} />
+      <FilesPane b={b} layout={wide ? 'pane' : 'sheet'} line={cite && b.viewing?.path === cite ? line : undefined} />
     </div>
   )
 }

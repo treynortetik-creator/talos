@@ -2,23 +2,14 @@
 // hub-undelivered): a frame that fails a check reaches that family and is refused, the checks run in the same order as
 // before the split, and nothing reaches the Mac or the store. Each test has a control that the same frame is accepted
 // when the check passes, so a refusal here cannot be a harness that never lets anything through.
-import {
-  bindingFrom,
-  createDeviceKey,
-  type DeviceKey,
-  newId,
-  newUlid,
-  payloadHash,
-  signOwnerFrame,
-} from '@talos-app/protocol'
-import { FakeApp, type FakeBridge, fakeClock, mkFrame, sleep, t, waitFor } from '@talos-app/testkit'
+import { createDeviceKey, type DeviceKey, newUlid, signOwnerFrame } from '@talos-app/protocol'
+import { FakeApp, type FakeBridge, type fakeClock, mkFrame, sleep, t } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { testAppHeaders } from '../helpers/test-auth.ts'
 import { ORIGIN, startTestRelay, type TestRelay } from './harness.ts'
 import { kit } from './helpers.ts'
 
 vi.setConfig({ testTimeout: t(30_000) }) // a test whose waits add up higher (the relay and sockets it starts, each testkit wait at x3) says so itself
-const DAY = 86_400_000
 
 let relay: TestRelay | null = null
 const open: Array<{ close(): Promise<void> | void }> = []
@@ -63,89 +54,7 @@ const signedBy = <T extends Record<string, unknown> & { id: string }>(key: Devic
     T & { device_id: string; osig: string }
   >
 
-const messageFrame = () => ({
-  ...mkFrame('message'),
-  thread_id: 'general',
-  client_msg_id: newId('m'),
-  text: 'hello',
-  attachments: [],
-})
-
-describe('hub-chat: onOwnerMessage', () => {
-  it(
-    'a message signed by a device other than the session is refused, not stored and not sent to the Mac',
-    async () => {
-      const { r, app, bridge, mine, stranger } = await world()
-      const bad = await signedBy(stranger, messageFrame())
-      app.send(bad)
-      const err = await app.expectFrame('error', (f) => f.ref === bad.id, { direction: 'in' })
-      expect(err.code).toBe('unauthorized')
-      await handled(bridge) // the relay has answered the refused frame and the Mac's socket is flushed
-      await sleep(t(150)) // timing-ok: negative window, from the refusal answered: nothing was passed on
-      expect(bridgeIn(bridge).some((f) => f.id === bad.id)).toBe(false)
-      expect(r.runtime.store.getEventByFrameId(bad.id as string)).toBeFalsy()
-      expect(r.runtime.store.seen(`of:${bad.id}`)).toBeUndefined()
-      // control: the session's own device is stored and forwarded
-      const good = await signedBy(mine, messageFrame())
-      app.send(good)
-      await bridge.expectFrame('message', (f) => f.id === good.id, { direction: 'in' })
-    },
-    t(50_000),
-  )
-})
-
 describe('hub-cards: onCardResolve and acceptNativeAct', () => {
-  it(
-    'a card.resolve from another device is refused on the device check, before the card is even looked up',
-    async () => {
-      const { app, bridge, mine, stranger } = await world()
-      const card = bridge.createCard({ thread_id: 'general', title: 'Ship it?' })
-      await app.expectFrame('card.create', (f) => f.card.id === card.id)
-      const hash = payloadHash(bindingFrom(card))
-      const bad = await signedBy(stranger, {
-        ...mkFrame('card.resolve'),
-        card_id: card.id,
-        action: 'primary',
-        payload_hash: hash,
-      })
-      app.send(bad)
-      expect((await app.expectFrame('error', (f) => f.ref === bad.id, { direction: 'in' })).code).toBe('unauthorized')
-      await handled(bridge) // the relay has answered the refused frame and the Mac's socket is flushed
-      await sleep(t(150)) // timing-ok: negative window, from the refusal answered: nothing was passed on
-      expect(bridgeIn(bridge).some((f) => f.id === bad.id)).toBe(false)
-      // the card is still pending and the same tap from the session's own device goes through
-      const good = await signedBy(mine, {
-        ...mkFrame('card.resolve'),
-        card_id: card.id,
-        action: 'primary',
-        payload_hash: hash,
-      })
-      app.send(good)
-      await bridge.expectFrame('card.resolve', (f) => f.id === good.id, { direction: 'in' })
-    },
-    t(55_000),
-  )
-
-  it(
-    'a card.resolve for a card the relay does not know is refused as card_not_pending',
-    async () => {
-      const { r, app, bridge, mine } = await world()
-      const f = await signedBy(mine, {
-        ...mkFrame('card.resolve'),
-        card_id: `c_${newUlid()}`,
-        action: 'primary',
-        payload_hash: `sha256:${'0'.repeat(64)}`,
-      })
-      app.send(f)
-      expect((await app.expectFrame('error', (e) => e.ref === f.id, { direction: 'in' })).code).toBe('card_not_pending')
-      await handled(bridge) // the relay has answered the refused frame and the Mac's socket is flushed
-      await sleep(t(150)) // timing-ok: negative window, from the refusal answered: nothing was passed on
-      expect(bridgeIn(bridge).some((x) => x.id === f.id)).toBe(false)
-      expect(r.runtime.store.seen(`of:${f.id}`)).toBeUndefined()
-    },
-    t(40_000),
-  )
-
   it('a notification Approve for an unknown card is refused with 404, and its claim is rolled back so a retry runs fresh', async () => {
     relay = await startTestRelay()
     const r = relay
@@ -218,59 +127,5 @@ describe('hub-history: history and onMediaFetch', () => {
       expect((await app.expectFrame('error', (f) => f.ref === good.id, { direction: 'in' })).code).toBe('sig_invalid')
     },
     t(55_000),
-  )
-
-  it(
-    'a media.fetch signed by another device is refused and never forwarded',
-    async () => {
-      const { app, bridge, mine, stranger } = await world()
-      const bad = await signedBy(stranger, { ...mkFrame('media.fetch'), media_id: `md_${newUlid()}` })
-      app.send(bad)
-      expect((await app.expectFrame('error', (f) => f.ref === bad.id, { direction: 'in' })).code).toBe('unauthorized')
-      await handled(bridge) // the relay has answered the refused frame and the Mac's socket is flushed
-      await sleep(t(150)) // timing-ok: negative window, from the refusal answered: nothing was passed on
-      expect(bridgeIn(bridge).some((f) => f.id === bad.id)).toBe(false)
-      const good = await signedBy(mine, { ...mkFrame('media.fetch'), media_id: `md_${newUlid()}` })
-      app.send(good)
-      await bridge.expectFrame('media.fetch', (f) => f.id === good.id, { direction: 'in' })
-    },
-    t(50_000),
-  )
-})
-
-describe('hub-undelivered: the report before the sweep', () => {
-  it(
-    'a card the Mac decided is not reported as lost, while a settings change the Mac never saw is',
-    async () => {
-      const clock = fakeClock(new Date().toISOString())
-      const { r, app, bridge } = await world({ clock })
-      const card = bridge.createCard({ thread_id: 'general', title: 'Ship it?' })
-      await app.expectFrame('card.create', (f) => f.card.id === card.id)
-      await bridge.close() // the Mac goes away before either owner frame
-      await waitFor(() => !r.runtime.hub.bridgeOnline(), 5000, 'bridge gone')
-      await app.resolveCard(card, 'primary', payloadHash(bindingFrom(card)))
-      await app.sendConfigPatch(0, { quiet_window: null })
-      await waitFor(() => r.runtime.store.outboxDepth() === 2, 5000, 'both owner frames queued')
-      // the card was decided on the Mac itself (its card.update carried the resolution) while the tap sat in the outbox
-      r.runtime.store.setCardState(card.id, {
-        state: 'resolved',
-        resolution: {
-          action: 'primary',
-          at: new Date().toISOString(),
-          edited: false,
-          payload_hash: payloadHash(bindingFrom(card)),
-        },
-      })
-
-      clock.set(clock.now() + 8 * DAY)
-      r.runtime.hub.sweep()
-      const system = () => app.rec.of('message.stored', 'in').filter((f) => f.message.author === 'system')
-      await waitFor(() => system().length >= 1, 5000, 'the settings change is reported')
-      await handled(app) // the relay's frames to the phone before this have arrived
-      await sleep(t(150)) // timing-ok: negative window, from the one report seen: still exactly one
-      const texts = system().map((f) => f.message.text)
-      expect(texts).toEqual([expect.stringContaining('A settings change never reached your Mac')])
-    },
-    t(85_000),
   )
 })

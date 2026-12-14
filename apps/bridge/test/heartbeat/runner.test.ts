@@ -1,8 +1,8 @@
 // HB2: the heartbeat check runner, driven against a REAL bridge context (history store, outbox, transport, FakeRelay) with
 // fake sources (small scripts) and real processes. The agent side is a spy: a heartbeat run must not reach it unless a wake is
 // called for, so "zero notifications" is the bridge's own emit, which `h.notes` records.
-import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { afterEach, beforeEach, describe, expect, jest, setDefaultTimeout, test } from 'bun:test'
+import { existsSync, mkdirSync, readFileSync, realpathSync, watch, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fakeClock, t } from '@talos-app/testkit'
 import {
@@ -285,6 +285,24 @@ describe('wake and cap', () => {
   )
 })
 
+/** The source's input file is created after the runner starts the subprocess and arms its timeout. */
+async function runPastDeadline(cfg: Parameters<Kit['run']>[0], ms: number) {
+  const { promise: started, resolve: sourceStarted } = Promise.withResolvers<void>()
+  const watcher = watch(dir, () => {
+    if (existsSync(join(dir, 'hang.stdin'))) sourceStarted()
+  })
+  jest.useFakeTimers()
+  try {
+    const result = k.run(cfg)
+    await started
+    jest.advanceTimersByTime(ms)
+    return await result
+  } finally {
+    watcher.close()
+    jest.useRealTimers()
+  }
+}
+
 describe('failing and hanging sources', () => {
   test(
     'a hanging source is killed by process group (grandchild too) and the others still deliver',
@@ -318,7 +336,7 @@ describe('failing and hanging sources', () => {
       await start((c) => c, { secondMs: 60 }) // the smallest run limit is 30 s: 1.8 s here
       const hang = script(dir, 'hang', 'sleep 300')
       // the source's own limit (60 s = 3.6 s here) is longer than the run's (30 s = 1.8 s), so only the run limit can stop it
-      const out = await k.run(config([cmd('hang', hang, { timeout_s: 60 })], { run_timeout_s: 30 }), {})
+      const out = await runPastDeadline(config([cmd('hang', hang, { timeout_s: 60 })], { run_timeout_s: 30 }), 1800)
       expect(sourceOf(out.result, 'hang')?.ok).toBe(false)
       expect(sourceOf(out.result, 'hang')?.error).toContain("run's time limit")
       expect(out.result.outcome).toBe('failed')
@@ -342,7 +360,9 @@ describe('failing and hanging sources', () => {
     async () => {
       await start((c) => c, { secondMs: 60 }) // timeout_s 5 would be 0.3 s here
       const slowish = script(dir, 'slowish', `sleep 1.5\necho '${ok([item('late')])}'`)
-      const out = await k.run(config([cmd('slowish', slowish)]))
+      // the run's own limit must stay out of this half: the default 30 s is 1.8 s here (no floor), which a loaded machine can pass
+      // while the 1.5 s source is still spawning; 150 s (the most allowed) is 9 s, past the source's 5 s floor
+      const out = await k.run(config([cmd('slowish', slowish)], { run_timeout_s: 150 }))
       expect(sourceOf(out.result, 'slowish')?.ok).toBe(true)
       // the same scaling makes the 30 s run limit 1.8 s: a source still running then is stopped by the run, not by its own (5 s) limit
       const hang = script(dir, 'hang2', 'sleep 300')
@@ -1462,12 +1482,12 @@ describe('the group of a running source is recorded in the store', () => {
     async () => {
       await start()
       const hang = script(dir, 'hang', 'sleep 300')
-      const out = await k.run(config([cmd('hang', hang)]))
+      const out = await runPastDeadline(config([cmd('hang', hang)]), 5000)
       expect(sourceOf(out.result, 'hang')?.ok).toBe(false)
       expect(k.store().running).toEqual({})
     },
     HARNESS_START_MS + t(15_000),
-  ) // the source's 5 s limit (the floor) has to run out first: over bun's 5 s default
+  )
 
   test(
     'a dry run records nothing and writes no file',

@@ -219,3 +219,83 @@ it('reports busy when a turn begins while the command list is being read', async
   expect(r.runner.stateOf('trip')).toBe('running')
   expect(typed(child)).not.toContain('/compact')
 })
+
+describe('/mcp on an SDK thread (#1469)', () => {
+  const SERVERS = [
+    { name: 'echo-test', status: 'connected' },
+    { name: 'files', status: 'failed' },
+    { name: 'old', status: 'disabled' },
+  ]
+
+  it('a bare /mcp lists each server and its status, and types nothing into the session', async () => {
+    const r = mk({ mcp: SERVERS })
+    const child = await idle(r)
+    const a = await r.runner.slash('trip', '/mcp')
+    expect(a).toEqual({ ok: true, text: 'echo-test: connected\nfiles: failed\nold: disabled' })
+    expect(typed(child)).toHaveLength(1) // only the pointer
+  })
+
+  it('/mcp disable <name> and /mcp enable <name> call the SDK toggle with (name, false) and (name, true)', async () => {
+    const r = mk({ mcp: SERVERS })
+    const child = await idle(r)
+    expect(await r.runner.slash('trip', '/mcp disable echo-test')).toEqual({ ok: true, text: 'echo-test is off now.' })
+    expect(await r.runner.slash('trip', '/mcp enable echo-test')).toEqual({ ok: true, text: 'echo-test is on now.' })
+    expect(child.toggles).toEqual([
+      ['echo-test', false],
+      ['echo-test', true],
+    ])
+    expect(typed(child)).toHaveLength(1)
+  })
+
+  it('works while a turn runs: it is a control call, not a turn', async () => {
+    const r = mk({ mcp: SERVERS })
+    const child = await idle(r)
+    await r.runner.slash('trip', '/compact')
+    expect(r.runner.stateOf('trip')).toBe('running')
+    expect((await r.runner.slash('trip', '/mcp disable files')).text).toBe('files is off now.')
+    expect(child.toggles).toEqual([['files', false]])
+  })
+
+  it('a server the session does not have is answered in words, and nothing is toggled', async () => {
+    const r = mk({ mcp: SERVERS })
+    const child = await idle(r)
+    expect(await r.runner.slash('trip', '/mcp disable nope')).toEqual({
+      ok: false,
+      text: SLASH_WORDS.mcpNoServer('nope'),
+    })
+    expect(await r.runner.slash('trip', '/mcp enable')).toEqual({ ok: false, text: SLASH_WORDS.mcpUsage('enable') })
+    expect(child.toggles).toEqual([])
+  })
+
+  it('a session that is not running is answered as not running', async () => {
+    const r = mk({ mcp: SERVERS })
+    expect(await r.runner.slash('trip', '/mcp')).toEqual({ ok: false, text: SLASH_WORDS.notRunning })
+  })
+})
+
+it('accepts a command after a transcript-only user message', async () => {
+  const r = mk()
+  const child = await idle(r)
+  child.say({
+    type: 'user',
+    shouldQuery: false,
+    parent_tool_use_id: null,
+    message: { role: 'user', content: 'Context for the next turn' },
+  })
+  await flush()
+  expect(child.turnOpen).toBe(false)
+  expect(await r.runner.slash('trip', '/review')).toMatchObject({ ok: true })
+  expect(typed(child).at(-1)).toBe('/review')
+})
+
+it('returns local slash output in the trace for an accepted command', async () => {
+  const r = mk({ commands: [{ name: 'cost' }] })
+  const child = await idle(r)
+  expect((await r.runner.slash('trip', '/cost')).ok).toBe(true)
+  expect(typed(child).at(-1)).toBe('/cost')
+  child.say({ type: 'system', subtype: 'local_command_output', content: 'Total cost: $0.04' })
+  child.finishTurn()
+  await flush()
+  expect(r.runner.stateOf('trip')).toBe('idle')
+  expect(JSON.stringify(r.trace.page('trip', 0, 50).events)).toContain('Total cost: $0.04')
+})

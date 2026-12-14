@@ -35,7 +35,7 @@ export function FirstRunGate() {
         if (opened) nav(`/t/${SETUP_THREAD_ID}`)
       })
       .catch(() => {
-        // offline or refused: nothing to show; Settings → Agent still starts it
+        // offline or refused: nothing to show; Settings → My agent & threads → Agent still starts it
       })
   }, [due, ready, bridgeOnline, welcome, pathname, client, nav])
   return null
@@ -84,7 +84,9 @@ export function FirstRunCard() {
       <Button variant="outline" onClick={skip} aria-busy={busy} data-testid="first-run-skip" className="w-full">
         Skip for now
       </Button>
-      <p className="m-0 text-xs text-text-2">You can start setup any time from Settings → Agent.</p>
+      <p className="m-0 text-xs text-text-2">
+        You can start setup any time from Settings → My agent &amp; threads → Agent.
+      </p>
       {error ? (
         <p role="alert" className="m-0 text-danger">
           {error}

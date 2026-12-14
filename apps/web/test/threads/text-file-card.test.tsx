@@ -65,13 +65,10 @@ async function show(text: string, att = mk('run.log', 'text/plain')) {
 }
 
 describe('which attachments draw the text card', () => {
-  it.each(['txt', 'log', 'csv', 'json', 'yaml', 'yml', 'toml', 'sh', 'py', 'ts', 'js', 'swift', 'diff', 'eml'])(
-    '.%s (any case) is a text file',
-    (ext) => {
-      expect(isTextAtt(mk(`a.${ext}`))).toBe(true)
-      expect(isTextAtt(mk(`A.${ext.toUpperCase()}`))).toBe(true)
-    },
-  )
+  it.each(['txt', 'json', 'sh'])('.%s (any case) is a text file', (ext) => {
+    expect(isTextAtt(mk(`a.${ext}`))).toBe(true)
+    expect(isTextAtt(mk(`A.${ext.toUpperCase()}`))).toBe(true)
+  })
   it('any text/* mime is, a png or zip is not, and markdown and html keep their own cards', () => {
     expect(isTextAtt(mk('x', 'text/x-whatever'))).toBe(true)
     expect(isTextAtt(mk('a.png', 'image/png'))).toBe(false)

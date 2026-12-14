@@ -38,7 +38,7 @@ struct InputBoxAttributesTests {
 
   /// REAL 2.1.346 capture (issue 1462): the idle suggestion is one dim run after `❯` NBSP, with no reverse cursor cell.
   @Test func theReal2_1_346SuggestionIsNotADraftButTheSameTextAtNormalIntensityIs() throws {
-    let rows = try RealScreens.rows("idle-suggestion", in: "real-2.1.346-suggestion")
+    let rows = try RealScreens.rows("idle-suggestion.ansi", in: "real-2.1.346-suggestion")
     #expect(rows.contains { $0.contains("\u{1B}[2mcheck the end-of-turn hook now") }, "control: the capture has the dim run")
     #expect(PointerTyper.draftPresent(rows: rows.map { InputBoxAttributes.stripEscapes($0) }), "control: the plain text alone reads as a draft")
     #expect(InputBoxAttributes.draftPresent(escapedRows: rows) == false)

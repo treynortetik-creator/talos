@@ -66,7 +66,15 @@ export const keyNotSent = (r: PtySendResult): boolean => r === 'failed' || r ===
 /** The keys a dialog answer may press. Nothing else is ever sent to a dialog. */
 export type PtyDialogKey = 'Up' | 'Down' | 'Enter'
 /** The screen a dialog key is meant for: the host's key guard checks the live screen is exactly that one (no kind, no key). */
-export type DialogKeyKind = 'theme' | 'security_notes' | 'trust' | 'mcp_consent' | 'dev_channels' | 'bypass'
+export type DialogKeyKind =
+  | 'theme'
+  | 'security_notes'
+  | 'trust'
+  | 'mcp_consent'
+  | 'dev_channels'
+  | 'bypass'
+  | 'account_switch'
+  | 'account_confirm'
 
 export interface PtyExit {
   pid: number

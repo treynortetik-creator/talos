@@ -73,6 +73,12 @@ final class Counts {
   var startReasons: [String] = []
   /// Held start: the start does not answer until this is set.
   var startHeld = false
+  /// The helper's refusal of the start was a sign-in one (`needsYou` dialog login); the account then also reads signed out (#1432).
+  var startNeedsSignIn = false
+  /// #1393: the background helper's last problem, and how many times "Replace the old background helper" asked the install again.
+  /// The replace does not answer until this is cleared.
+  var replaceHeld = false
+  var replaces = 0
   var copied: [(String?, String)] = []
   let mac = FakeMacPairing()
   /// The order things happened in, for "before" claims.
@@ -166,8 +172,15 @@ struct OnboardingCoordinatorGuiTests {
       c.agentStarts += 1
       c.startNeedsServer.append(needsServer)
       c.log.append("start")
+      if c.startNeedsSignIn { c.facts = .fake(signedIn: false) }
       while c.startHeld { try? await Task.sleep(nanoseconds: 10_000_000) }
       return c.startReasons.isEmpty ? nil : c.startReasons.removeFirst()
+    }
+    d.startNeedsSignIn = { c.startNeedsSignIn }
+    d.replaceHelper = {
+      c.replaces += 1
+      while c.replaceHeld { try? await Task.sleep(nanoseconds: 10_000_000) }
+      c.log.append("replace")
     }
     d.macPairing = c.mac
     d.thisMacPinned = { macPinned }
@@ -624,6 +637,67 @@ struct OnboardingCoordinatorGuiTests {
     co.actions.startAgain()
     #expect(await pumpUntil(3) { co.flow.step == .phone })
     #expect(c.agentStarts == 2)
+  }
+
+  /// #1432 item 4: a start the helper refused because Claude is signed out leads to the app's own sign-in step (the Claude row's Sign in
+  /// button), not to the failed screen that carries the Terminal command.
+  @Test func aSignInRefusalLeadsToTheAppsOwnSignInStepNotTheTerminalCommand() async throws {
+    let (co, _, c, h) = make(provisions: [.ok], signedIn: true)
+    defer { try? FileManager.default.removeItem(atPath: h) }
+    c.startNeedsSignIn = true
+    c.startReasons = ["Talos is not signed in to Claude. Run `claude auth login` in a Terminal."]
+    co.send(.getStarted)
+    #expect(await pumpUntil(3) { co.flow.claude == .signIn })
+    #expect(co.flow.step == .readiness && co.flow.start == .idle, "no failed screen, no Terminal command: \(co.flow.start)")
+    #expect(co.flow.readinessRows.first?.detail == OnboardingCopy.rowSignIn)
+  }
+
+  /// #1393: the failed Start screen offers "Replace the old background helper" only when the helper's refusal names an older helper; the
+  /// button asks the install again (once), then starts again.
+  @Test func theReplaceButtonShowsOnlyForTheOldHelperRefusalAndAsksTheInstallThenStartsAgain() async throws {
+    let (co, _, c, h) = make(provisions: [.ok], signedIn: true)
+    defer { try? FileManager.default.removeItem(atPath: h) }
+    c.startReasons = ["The old background helper would not stop, so the app did not replace it.", "Talos is taking too long to start."]
+    co.send(.getStarted)
+    #expect(await pumpUntil(3) { if case .failed = co.flow.start { return true } else { return false } })
+    #expect(co.extras.replaceHelperOffered)
+    co.actions.replaceHelper()
+    #expect(c.replaces == 0 || c.replaces == 1)
+    #expect(await pumpUntil(3) { co.flow.step == .phone || c.agentStarts == 2 })
+    #expect(c.replaces == 1, "the install was asked again once")
+    let order = c.log.filter { $0 == "start" || $0 == "replace" }
+    #expect(order == ["start", "replace", "start"], "the replace comes before the second start: \(order)")
+    #expect(!co.extras.replaceHelperOffered)
+    // any other refusal: no button
+    let (co2, _, c2, h2) = make(provisions: [.ok], signedIn: true)
+    defer { try? FileManager.default.removeItem(atPath: h2) }
+    c2.startReasons = ["Talos is taking too long to start."]
+    co2.send(.getStarted)
+    #expect(await pumpUntil(3) { if case .failed = co2.flow.start { return true } else { return false } })
+    #expect(!co2.extras.replaceHelperOffered)
+    co2.actions.replaceHelper()
+    await pump(0.2)
+    #expect(c2.replaces == 0, "a press without the offer does nothing")
+  }
+
+  /// #1393 R1-6: while Replace runs the button says "Replacing…" and Start again does nothing; when it is done the start goes once.
+  @Test func whileTheReplaceRunsTheScreenSaysSoAndStartAgainWaits() async throws {
+    let (co, _, c, h) = make(provisions: [.ok], signedIn: true)
+    defer { try? FileManager.default.removeItem(atPath: h) }
+    c.startReasons = ["The old background helper would not stop, so the app did not replace it."]
+    co.send(.getStarted)
+    #expect(await pumpUntil(3) { if case .failed = co.flow.start { return true } else { return false } })
+    c.replaceHeld = true
+    co.actions.replaceHelper()
+    #expect(await pumpUntil(3) { co.extras.replacing })
+    #expect(!co.extras.replaceHelperOffered || co.extras.replacing)
+    let starts = c.agentStarts
+    co.actions.startAgain()
+    co.actions.replaceHelper()
+    await pump(0.2)
+    #expect(c.agentStarts == starts && c.replaces == 1, "Start again and a second Replace do nothing meanwhile")
+    c.replaceHeld = false
+    #expect(await pumpUntil(3) { !co.extras.replacing && c.agentStarts == starts + 1 })
   }
 
   @Test func copyDetailsHandsOverTheReasonOnScreenAndTheStepsName() async throws {

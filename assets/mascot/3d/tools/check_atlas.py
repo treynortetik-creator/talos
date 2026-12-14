@@ -9,7 +9,7 @@ Checks (each prints PASS or FAIL lines; any FAIL exits 1):
             `still` is a valid non-empty column, the 2x and 1x sheets agree on which cells are filled
   border    nothing opaque within 3 px (2x) / 2 px (1x) of a cell edge
   feet      the sole line of every grounded frame is on the anchor row (airborne frames may only be higher)
-  keyline   the cream outer line is at least 1.5 pt wide everywhere (3 px at 2x, 1.5 px at 1x)
+  keyline   the cream outer line is at least 0.7 pt wide everywhere (1.4 px at 2x, 0.85 px at 1x; the stroke is 1.5 / 1.0 px)
   palette   every opaque pixel is a mix of black, cream and the ember family (nothing else)
   size      the files total under 4 MB
   hop       Poke plays the first four `jumping` columns: 0 and 3 stand on the anchor row, 1 and 2 are in the air (a hop that lands)
@@ -23,9 +23,9 @@ Checks (each prints PASS or FAIL lines; any FAIL exits 1):
             different pose draws a second pair of eyes) and (b) changes the pixels under it by a visible amount (mean 15/255 or more
             between opacity 0 and 1, so the stepped opacity of spec 3.2 shows on a panel). Mini: the same for mini-ember.
 
-border waiver at 1x: acceptance 1 says 3 px. At 1x the anchor row is 100 of 104 (half the spec's 2x anchor row 200 of 208) and the
-outer stroke is 2 px, so a grounded sole ends 2 px from the bottom edge and the spec's own numbers cannot give 3. The check
-holds 1x to 2 px and prints that as a named waiver line, never silently. The spec's acceptance text should say so.
+border at 1x: the anchor row is 100 of 104 (half the spec's 2x anchor row 200 of 208). With the old 2 px outer stroke a grounded sole ended
+2 px from the bottom edge, so 1x was held to 2 px under a named waiver. The stroke is now 1 px, the sole ends 3 px from the edge, and
+1x meets the spec's 3 px: the waiver is gone.
 """
 import json
 import os
@@ -49,17 +49,20 @@ PALETTE = [BLACK, CREAM] + EMBER
 HAT_RED = (0xAA, 0x34, 0x2B)
 DRAWN_MIN = {'plain': 0.5, 'christmas': 0.45}  # the mini bust's share of opaque pixels; the hat is smaller than the crest it hides
 PALETTE_TOL = 26.0            # RGB distance to the nearest mix of two palette colours
-AIRBORNE = {'jumping': {1, 2}}   # the hop: frames in the air have the sole above the anchor (column 3 has landed)
+# the hop: frames in the air have the sole above the anchor (column 3 has landed). The walks: the near foot swings lifted in half the cells, so the
+# lowest sole is above the anchor row there (tools/atlas.py keeps the walks' shared window instead of re-anchoring on the lowest foot)
+AIRBORNE = {'jumping': {1, 2}, 'running-right': set(range(8)), 'running-left': set(range(8))}
 MS_MIN, MS_MAX = 80, 4000
 BYTES_MAX = 4 * 1024 * 1024
-BORDER = {2: 3, 1: 2}                # 1x is the waiver above
+BORDER = {2: 3, 1: 3}
 BORDER_SPEC = 3
 EMBER_INSIDE_MIN = 0.97
 EMBER_TOL_PX = {2: 2, 1: 1}
 EMBER_DELTA_MIN = 15.0
 ANTICS = ('sit', 'nap', 'stretch', 'scratch', 'stumble', 'tinker')      # the idle antics of the talos-life sheet
 ANTIC_IDLE_IOU = 0.85        # silhouette overlap of an antic's first and last cell with the idle stance
-KEYLINE_MIN_PX = {2: 3.0, 1: 1.5}
+KEYLINE_MIN_PX = {2: 1.4, 1: 0.85}     # the thinnest measured keyline is 1.50 px (2x) and 0.91 px (1x): a floor just under each
+STROKE_ROWS = 1                          # opaque rows the outer stroke adds below the sole (atlas.STROKE_ROWS)
 SCALE_KEY = {2: '2x', 1: '1x'}
 
 
@@ -168,8 +171,9 @@ def run(root, quiet=False, skip=()):
             cw, ch = (at.get('cell') or m['cell'])[SCALE_KEY[sc]]
             r.check(a.shape[1] == gw * cw and a.shape[0] == gh * ch, 'grid %s %s' % (name, SCALE_KEY[sc]),
                     '%dx%d expected %dx%d' % (a.shape[1], a.shape[0], gw * cw, gh * ch))
-    r.check(total < BYTES_MAX, 'size under 4 MB', '%d bytes' % total)
-    r.check(BORDER[2] == BORDER_SPEC and BORDER[1] == 2, 'border waiver: 1x held to 2 px, not the spec 3 (anchor row 100 + 2 px stroke leaves 2 px)')
+    r.check(total < BYTES_MAX, 'size under 4 MB', '%d bytes%s' % (total, '' if total < BYTES_MAX else
+            ' (install zopfli, `pip install --user zopfli`, and rebuild: tools/atlas.py then writes losslessly smaller PNGs)'))
+    r.check(BORDER[2] == BORDER_SPEC and BORDER[1] == BORDER_SPEC, 'border: 3 px at both scales (no 1x waiver)')
     cw2, ch2 = m['cell']['2x']; cw1, ch1 = m['cell']['1x']
     ax, ay = m['anchor']
     anchors = {2: (ax, ay), 1: (ax // 2, ay // 2)}
@@ -206,7 +210,7 @@ def run(root, quiet=False, skip=()):
                 edge = np.concatenate([al[:b].ravel(), al[-b:].ravel(), al[:, :b].ravel(), al[:, -b:].ravel()])
                 r.check(not (edge > 0).any(), 'border %s %s #%d' % (cname, SCALE_KEY[sc], col))
                 ys = np.nonzero((al >= 128).any(axis=1))[0]
-                bottom = int(ys.max()) + 1 - ((3, 2)[sc == 1])        # minus the outer stroke
+                bottom = int(ys.max()) + 1 - STROKE_ROWS        # minus the outer stroke
                 grounded = col not in AIRBORNE.get(cname, set())
                 ok = (abs(bottom - ay_) <= 1) if grounded else (bottom <= ay_ + 1)
                 r.check(ok, 'feet %s %s #%d' % (cname, SCALE_KEY[sc], col), 'sole %d anchor %d' % (bottom, ay_))

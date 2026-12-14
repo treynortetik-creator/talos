@@ -262,6 +262,6 @@ describe('request rules', () => {
   });
   it('/healthz answers with the database state and no auth', async () => {
     const r = await new Client(api).get('/healthz');
-    expect(r.status).toBe(200); expect(r.json).toEqual({ ok: true, db: 'up', upload_max: 200 * 1024 * 1024, routes_hash: EDGE_ROUTES_HASH });
+    expect(r.status).toBe(200); expect(r.json).toEqual({ ok: true, db: 'up', upload_max: 200 * 1024 * 1024, routes_hash: EDGE_ROUTES_HASH, features: ['claude-com-callback', 'relay-callback-list'] });
   });
 });

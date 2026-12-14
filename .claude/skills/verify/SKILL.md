@@ -2,6 +2,7 @@
 
 name: verify
 description: The pre-commit smoke-test recipe for Talos. Run it before every commit that changes behaviour (skip docs-only and test-only changes) and before calling any Talos change done. It says what to drive on each surface (Mac app, web client in fake mode, iPhone simulator, bridge/CLI), how to capture before/after screenshots or transcripts as evidence, how to list every route the change reaches, how to check every theme (colours only, fonts identical), and how to end the commit message with a Verified trailer.
+disable-model-invocation: true
 version: 1.1.0
 ---
 

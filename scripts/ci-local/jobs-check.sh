@@ -3,20 +3,70 @@
 # KIT_SKIP (plan_skips): nothing the install and kit tests run changed since the last green commit, so they are left out.
 # Arguments, if any, go to Vitest last (the macOS-only subset's files: step_macos_subset).
 step_vitest() {
-  local skip=()
+  # Files the scripts project leaves out go in TALOS_VITEST_SKIP (comma-separated globs, read by vitest.config.ts): Vitest ignores a
+  # command-line --exclude for projects. The globs are relative to the scripts folder.
+  local skip=""
   if [ "${KIT_SKIP:-0}" = 1 ]; then
-    skip=(--exclude '**/root-install*.test.ts' --exclude '**/kit-tests.test.ts')
+    skip="**/root-install*.test.ts,**/kit-tests.test.ts"
     echo "ci-local: install and kit tests skipped: nothing they run changed since the last green commit"
   fi
-  # The full run (--full, and every dispatch of the runner) also runs self-test.sh's suites inside test-default-agent.sh;
-  # every other run leaves out that second run of the kit suites (scripts/kit-tests.test.ts).
+  # The two longest installer tests (kit-tests 529 s, root-install-v1-gate 506 s) set the length of this run, so only the nightly and a
+  # release dispatch (CI_RELEASE=1) take them; the other installer tests stay in every run.
+  if [ "${CI_NIGHTLY:-}" != 1 ] && [ "${CI_RELEASE:-}" != 1 ]; then
+    skip="${skip:+$skip,}**/kit-tests.test.ts,**/root-install-v1-gate.test.ts"
+  fi
+  # The full run (--full, and every dispatch of the runner) also runs self-test.sh's suites inside test-default-agent.sh; kit-tests.test.ts
+  # (its full self-test) runs only in the nightly and a release dispatch now, as the long installer tests above.
   # --retry=0: no test runs twice, whatever the commit's own config says (the owner's rule: no retries anywhere; scripts/ci-no-retries.test.ts).
   # The flake reporter (ours, not the commit's) stays: it writes a test that passed only on a retry to CI_FLAKE_FILE, and none can now.
   # The WSL distro's tests (vitest.config.ts, OFF_PUSH_LANE) are off the push lanes: they run on Linux (Titan), in the nightly and on --full.
   local lane=""
   if [ "$(uname -s)" = Linux ] || [ "$FULL" != 0 ] || [ "${CI_NIGHTLY:-}" = 1 ]; then lane=1; fi
-  TALOS_LINUX_LANE="$lane" TALOS_KIT_FULL_SELF_TEST="$FULL" pnpm test --maxWorkers="$CI_WORKERS" ${skip[@]+"${skip[@]}"} \
-    --retry=0 --reporter=default --reporter="$ROOT/scripts/ci-flake-vitest.ts" --reporter="$ROOT/scripts/ci-test-results-vitest.ts" "$@"
+  # CI_VITEST_WORKERS (repository variable, docs/CI-MACHINES.md): Vitest's own worker count, 1 to the core count; bun and the other steps keep CI_WORKERS.
+  # Inside the owner's weekday window (schedule.sh) it is capped at TALOS_CI_DAY_WORKERS (5) like CI_WORKERS is. A bad value is a line in
+  # $RESULTS/<job>.warn, which report() prints into the GitHub job log (the step's own output goes to the check log file only).
+  local w="$CI_WORKERS" wsrc=CI_WORKERS v="${CI_VITEST_WORKERS:-}" dcap="${TALOS_CI_DAY_WORKERS:-5}" bad=""
+  if [ -n "$v" ]; then
+    case "$v" in
+      *[!0-9]* | ???????*) bad=1 ;;
+      *) if [ "$((10#$v))" -ge 1 ] && [ "$((10#$v))" -le "$CI_CPUS" ]; then w=$((10#$v)); wsrc=CI_VITEST_WORKERS; else bad=1; fi ;;
+    esac
+    if [ -n "$bad" ]; then
+      echo "::warning::ci-local: CI_VITEST_WORKERS '$v' is not a whole number from 1 to $CI_CPUS; Vitest uses CI_WORKERS ($CI_WORKERS)"
+      echo "warning: CI_VITEST_WORKERS '$v' is not a whole number from 1 to $CI_CPUS; Vitest used CI_WORKERS ($CI_WORKERS)" >> "$RESULTS/${CI_JOBNAME:-check}.warn"
+    fi
+  fi
+  if [ "$wsrc" = CI_VITEST_WORKERS ] && case "$dcap" in '' | *[!0-9]*) false ;; *) [ "$w" -gt "$dcap" ] ;; esac &&
+    [ -f "$CI_LOCAL_LIB/../ci-runner/schedule.sh" ] && (. "$CI_LOCAL_LIB/../ci-runner/schedule.sh" && ci_in_day_window); then
+    echo "warning: CI_VITEST_WORKERS $w capped at $dcap: inside the owner's weekday window" >> "$RESULTS/${CI_JOBNAME:-check}.warn"
+    w=$dcap wsrc="CI_VITEST_WORKERS capped by the weekday window"
+  fi
+  echo "[vitest] workers $w ($wsrc)"
+  # A light sampler: the peak 1-minute load average during this step, every 10 s. It ends with the step, and when ci-local.sh's main shell
+  # is gone (a killed run) it ends itself; the run's cleanup (ci_end_run) stops the job's group too, so it is never left behind.
+  local peakf sampler rc=0
+  peakf="$(mktemp)" || peakf=""
+  if [ -n "$peakf" ]; then
+    (
+      parent=$$ # in a subshell $$ is still ci-local.sh's main shell, whose end ends the sampler
+      sl=""
+      trap '[ -z "$sl" ] || kill "$sl" 2>/dev/null; exit 0' TERM INT
+      while kill -0 "$parent" 2>/dev/null; do
+        l=$(LC_ALL=C uptime | sed 's/.*load averages*: //' | awk '{gsub(",","",$1); print $1}')
+        [ -z "$l" ] || { p=$(cat "$peakf" 2>/dev/null); awk -v a="$l" -v b="${p:-0}" 'BEGIN{exit !(a+0>b+0)}' && echo "$l" > "$peakf"; }
+        sleep 10 & sl=$!; wait "$sl"; sl="" # a reaped sleep's pid is never signalled
+      done
+    ) </dev/null >/dev/null 2>&1 &
+    sampler=$!
+  fi
+  TALOS_LINUX_LANE="$lane" TALOS_VITEST_SKIP="$skip" TALOS_KIT_FULL_SELF_TEST="$FULL" pnpm test --maxWorkers="$w" \
+    --retry=0 --reporter=default --reporter="$ROOT/scripts/ci-flake-vitest.ts" --reporter="$ROOT/scripts/ci-test-results-vitest.ts" "$@" || rc=$?
+  if [ -n "$peakf" ]; then
+    kill "$sampler" 2>/dev/null; wait "$sampler" 2>/dev/null
+    printf '[vitest] peak load %.2f\n' "$(cat "$peakf" 2>/dev/null || echo 0)"
+    rm -f "$peakf"
+  fi
+  return "$rc"
 }
 # The installer's core tests once more with a corepack pnpm first on PATH (scripts/corepack-install-tests.sh, as `pnpm
 # test:corepack-install`), as a Mac set up by SETUP.md has it: its own step, because a harness fault that only a corepack pnpm
@@ -81,7 +131,7 @@ reuse_val() { # reuse_val <key>: the record's value for it, when it has exactly 
 reuse_env_now() { # NAME=<sha256 of the value> for each knob this process has, in the record's order
   local v
   for v in $(compgen -e | LC_ALL=C sort); do
-    case "$v" in TALOS_* | BUN_* | NODE_OPTIONS | TZ | CI_HOSTILE | CI_NIGHTLY) ;; *) continue ;; esac
+    case "$v" in TALOS_* | BUN_* | NODE_OPTIONS | TZ | CI_HOSTILE | CI_NIGHTLY | CI_RELEASE) ;; *) continue ;; esac
     case " $REUSE_ENV_IGNORED " in *" $v "*) continue ;; esac
     printf '%s=%s\n' "$v" "$(printf '%s' "${!v}" | reuse_sha)"
   done
@@ -195,7 +245,9 @@ step_chronos() {
     return 0
   fi
   t=$(date +%s)
-  env -u CHRONOS_PR_BASE bash apps/chronos/tests/run.sh
+  # 4 files at a time (tests/run.sh, CHRONOS_TEST_JOBS): they mostly sleep on real clocks, so side by side they end in about the
+  # slowest one's time (530 s one at a time on the Mac, 12-11). A commit whose run.sh predates it ignores the setting.
+  env -u CHRONOS_PR_BASE CHRONOS_TEST_JOBS="${CI_CHRONOS_JOBS:-4}" bash apps/chronos/tests/run.sh
   rc=$?
   echo "$(($(date +%s) - t))" > "$RESULTS/chronos.secs"
   return $rc
@@ -292,13 +344,33 @@ quiet_suites() {
   : > "$RESULTS/quiet-done"
   return $rc
 }
-# the corepack variant is in the same hold (a second take of the mutex that was not had in time would read as a red), after the
-# suites that run side by side
+# the corepack variant is in the same hold (a second take of the mutex that was not had in time would read as a red), side by side
+# with the other two: it runs the installer tests in a temp folder of its own (TMPDIR per run) and a corepack cache only it uses,
+# so it shares nothing with Vitest or the bun suite, and it is ~80 s that no longer follow Vitest. A red part is named in the log
+# by its own step line, and any red one turns the job red.
+# check:personal (~110 s, warn-only) runs in the background from the start of the loud hold, never beside the quiet group (whose design
+# is that nothing runs beside it), into a log of its own that is added to the job's log whole once the scan is waited on. Its
+# warning and its place in the result are what they were when it ran first.
+personal_start() { # personal_start <log>
+  [ ! -f "$RESULTS/personal-started" ] || return 0
+  : > "$RESULTS/personal-started"
+  : > "$1.personal"
+  warn_step check "$1.personal" "personal data found (a warning by default)" pnpm check:personal &
+  PERSONAL_PID=$!
+}
+personal_wait() { # personal_wait <log>
+  [ -n "${PERSONAL_PID:-}" ] || return 0
+  wait "$PERSONAL_PID" 2> /dev/null
+  PERSONAL_PID=""
+  cat "$1.personal" >> "$1" && rm -f "$1.personal"
+}
 loud_suites() {
   : > "$RESULTS/suites-loud"
-  local bad=""
-  together "$1" step_bun_rest step_vitest || bad="step_bun_rest or step_vitest failed"
-  suite_seq "$1" "$bad" step_corepack_install
+  personal_start "$1"
+  local rc=0
+  together "$1" step_bun_rest step_vitest step_corepack_install || rc=1
+  personal_wait "$1"
+  return $rc
 }
 
 # The parts of check that run on another machine (docs/CI-MACHINES.md, "check in three places"), posted as ci-part/<job> and
@@ -308,13 +380,36 @@ loud_suites() {
 # step_vitest runs it. CI_PART_JOBS and CI_PART_WORKERS are the machine's own process and worker counts (its runner's .env).
 # The plan's tools for each shard's machine (CI_SHARD_TOOLS), handed to the commit's runner when it knows --pile-tools: the same
 # on every machine, so every machine deals the same piles.
-pile_tools() { [ -z "${CI_SHARD_TOOLS:-}" ] || ! grep -q -- '--pile-tools' "$BUN_RUNNER" 2>/dev/null || echo --pile-tools "$CI_SHARD_TOOLS"; }
+# A plan whose piles have `macos` (a Linux machine takes a pile too) also hands the runner the bridge's macOS-only files
+# (macos-only.sh, bun's lines, from the bridge folder), so no machine without macos is dealt one. Written once per run.
+macos_list() {
+  local f="${RESULTS:-.}/macos-only.bun"
+  [ -s "$f" ] || { bash "$CI_LOCAL_LIB/macos-only.sh" . | sed -n 's#^bun apps/bridge/##p' > "$f.$$" && mv "$f.$$" "$f"; } || return 1
+  echo "$f"
+}
+# A runner from before --macos-only does not know the tool `macos` (it exits 64 on it): it is not passed that tool, and a machine
+# that is not a Mac refuses the pile (part_tools_ok), as it cannot tell which files are macOS-only.
+runner_macos_ok() { grep -q -- '--macos-only' "$BUN_RUNNER" 2>/dev/null; }
+pile_tools() {
+  local tools="${CI_SHARD_TOOLS:-}"
+  [ -z "$tools" ] || ! grep -q -- '--pile-tools' "$BUN_RUNNER" 2>/dev/null || {
+    runner_macos_ok || tools="$(printf '%s' "$tools" | sed -e 's/,macos//g' -e 's/macos,//g' -e 's/macos//g')"
+    echo --pile-tools "$tools"
+  }
+  case "${CI_SHARD_TOOLS:-}" in *macos*) ! runner_macos_ok || echo --macos-only "$(macos_list)" ;; esac
+}
 part_tools_ok() { # part_tools_ok <log> <K>: this machine has every tool its pile needs, or the part is refused (an error)
   local need t
+  case "${CI_SHARD_TOOLS:-}" in # before the no-pile-tools return: a runner that deals by size alone has no macOS rule either
+    *macos*) if ! runner_macos_ok && [ "$(uname -s)" != Darwin ]; then
+      echo "bridge-shard-$2 needs macOS, which $WHERE does not have (this commit's runner cannot tell which files need it); it runs on Lemnos" | tee -a "$1" > "$RESULTS/bridge-shard-$2.refused"
+      return 1
+    fi ;;
+  esac
   [ -n "$(pile_tools)" ] || return 0
   need="$(bun run "$BUN_RUNNER" --skip "$SLOW_PREFIX" --shard "$2/2" $(pile_tools) --needs 2>>"$1")" || return 1
   for t in $need; do
-    case "$t" in tmux) ! ci_tmux_ok || continue; t="tmux 3.2+" ;; esac
+    case "$t" in tmux) ! ci_tmux_ok || continue; t="tmux 3.2+" ;; macos) [ "$(uname -s)" != Darwin ] || continue; t=macOS ;; esac
     echo "bridge-shard-$2 needs $t, which $WHERE does not have; it runs on Lemnos" | tee -a "$1" > "$RESULTS/bridge-shard-$2.refused"
     return 1
   done
@@ -331,7 +426,7 @@ job_vitest() {
   local log="$1"
   setup_ok "$log" &&
   job_tmp vitest &&
-  CI_WORKERS="${CI_PART_WORKERS:-$CI_WORKERS}" run "$log" step_vitest
+  CI_VITEST_WORKERS="" CI_WORKERS="${CI_PART_WORKERS:-$CI_WORKERS}" run "$log" step_vitest # a part machine keeps its own count
 }
 # Real Linux (Hestia): report-only, on its 2 pinned cores. What skips on every Mac runs here: the supervisor's tests, the
 # permission hook's fence and clean-shell cases (permission-hook.test.ts, about 70 s here) and the Linux secret store, plus
@@ -454,7 +549,6 @@ job_check() {
 # Today's check, step for step: also what a take-back runs (check_with_part).
 check_today() {
   local log="$1" rc=0 bad="" s
-  warn_step check "$log" "personal data found (a warning by default)" pnpm check:personal
   for s in $CHECK_PRE; do
     if [ -n "$bad" ]; then not_run "$log" "pnpm $bad failed" "$s"; continue; fi
     run "$log" pnpm "$s" || { rc=1; bad="$s"; }
@@ -477,6 +571,9 @@ check_today() {
       TALOS_TYPECHECK=tsc run "$log" pnpm "$s" || { rc=1; echo "FAILED: pnpm $s (tsc, the nightly's second look)" >> "$log"; break; }
     done
   fi
+  # the scan ran beside the loud suites (personal_start); a run that never reached them (a red gate or quiet suite, a lock not had)
+  # still scans, here, so the warning is never skipped
+  [ -f "$RESULTS/personal-started" ] || warn_step check "$log" "personal data found (a warning by default)" pnpm check:personal
   # with parts on other machines (CI_REMOTE_PARTS) their tests are not here: the file says which, so a shadow join knows
   local elsewhere=""
   if [ -f "$RESULTS/parts-wanted" ]; then
@@ -523,6 +620,9 @@ part_machine() { awk -v p="$1" '$1 == p { print $2 }' "$RESULTS/parts-wanted"; }
 # beat setting of its own) plus a poll and 30 s, or CI_PART_BEAT_STALE seconds, it is gone and the part counts as only working.
 # No clock of the other machine is read. Every number read in arithmetic goes through 10#: "08" is eight, not a bad octal.
 CI_PART_LOCK_WAIT_MAX="${CI_PART_LOCK_WAIT_MAX:-2700}"
+# Titan's pile 1 (the part whose machine is titan-shard) has a shorter cap of its own: it shares Titan's heavy lock with the other
+# check jobs there, and Lemnos finishes the same pile in about that time, so a pile that queued longer is taken back (not a new lock).
+part_lock_cap() { case "$1" in titan-shard) echo 600 ;; *) echo "$CI_PART_LOCK_WAIT_MAX" ;; esac; } # <machine>
 PART_LOCK_SAYS="waiting for lock: "
 part_beat_secs() { echo $((10#${CI_PART_BEAT:-30})); } # the part's beat: never under 10 s (ci-local.sh refuses it). Tests replace this function, never set a lower knob
 part_beat_post() { # the part's side, once a second from the main shell: a pending status for each job still running that waits for a lock
@@ -578,7 +678,7 @@ part_lock_ended() { # part_lock_ended <seen file>: the wait it last saw is over:
   case "$n" in '' | *[!0-9]*) ;; *) echo $((10#$(cat "$1.done" 2>/dev/null || echo 0) + 10#$n)) > "$1.done" ;; esac
   rm -f "$1"
 }
-part_lockwait() { # part_lockwait <its rows: "state<TAB>description", newest first> <seen file>: "queued <total> <what>", "stuck <total> <what>" or "working"
+part_lockwait() { # part_lockwait <its rows: "state<TAB>description", newest first> <seen file> [machine]: "queued <total> <what>", "stuck <total> <what>" or "working"
   local top desc n b what rest tail now seen last stale poll="${CI_PART_POLL:-30}" sn total
   top="$(printf '%s\n' "$1" | head -1)"
   case "$top" in "pending"$'\t'"$PART_LOCK_SAYS"*) ;; *) part_lock_ended "$2"; echo working; return 0 ;; esac
@@ -599,12 +699,12 @@ part_lockwait() { # part_lockwait <its rows: "state<TAB>description", newest fir
   stale="${CI_PART_BEAT_STALE:-$((b + 10#${poll:-0} + 30))}" # the part's beat, a poll to see it, and 30 s of slack
   [ $((now - last)) -le "$stale" ] || { echo working; return 0; } # its words did not change: nobody beats
   total=$((10#$(cat "$2.done" 2>/dev/null || echo 0) + 10#$n))
-  if [ "$total" -gt "$CI_PART_LOCK_WAIT_MAX" ]; then echo "stuck $total $what"; else echo "queued $total $what"; fi
+  if [ "$total" -gt "$(part_lock_cap "${3:-}")" ]; then echo "stuck $total $what"; else echo "queued $total $what"; fi
 }
 part_stuck_why() { # part_stuck_why <"stuck <total> <what>"> <machine>: for the log and the status of the take-back
   local _ n what
   read -r _ n what <<< "$1"
-  echo "waiting for a lock on $2 for ${n}s in all, over CI_PART_LOCK_WAIT_MAX (${CI_PART_LOCK_WAIT_MAX}s): $what"
+  echo "waiting for a lock on $2 for ${n}s in all, over its queue cap ($(part_lock_cap "$2")s): $what"
 }
 step_bun_shard1() { bun run "$BUN_RUNNER" --jobs "$CI_WORKERS" --skip "$SLOW_PREFIX" --shard 1/2 $(pile_tools); }
 step_bun_shard2() { bun run "$BUN_RUNNER" --jobs "$CI_WORKERS" --skip "$SLOW_PREFIX" --shard 2/2 $(pile_tools); }
@@ -632,8 +732,10 @@ quiet_and_parts() { # under the suites mutex: the quiet group, then the first lo
     for p in bridge-shard-1 bridge-shard-2; do printf '%s\n' ${here[@]+"${here[@]}"} | grep -qx "$p" || here+=("$p"); done
   fi
   printf '%s\n' ${here[@]+"${here[@]}"} > "$RESULTS/parts-taken"
+  personal_start "$log" # after the quiet group, as in loud_suites
   parts_here "$log" ${here[@]+"${here[@]}"} || { rc=1; bad="the parts run here failed"; }
   suite_seq "$log" "$bad" step_corepack_install || rc=1
+  personal_wait "$log"
   return $rc
 }
 parts_not_run() { # parts_not_run <log> <why>: the parts nobody here took or looked at, because an earlier suite was red

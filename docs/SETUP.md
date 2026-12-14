@@ -414,6 +414,11 @@ button; a reply the agent also gives a spoken version (`voice_text`) still comes
   `BRIDGE_PUBKEY=` line into Railway. Also add `BRIDGE_PUBKEY_FORCE=1` and press **Deploy**: on that start the relay makes
   that key the only trusted key and forgets every rotated one. Then remove `BRIDGE_PUBKEY_FORCE` (or set it to `0`) and
   press **Deploy** again so `talos-app rotate` works. The key stays the one you set; no older key comes back.
+- **Moving a Mac to a new key by invite (#1420).** On a relay that already has a Mac, make an invite and run `talos-app join --link <invite> --replace`
+  on the Mac that is connected now. It proves it holds the key the relay trusts, and the relay swaps to the new key in one step; the old key stops at
+  once. A plain invite on such a relay is still refused. If the Mac or its key is lost, set `JOIN_CODE_REPLACES` next to `JOIN_CODE` to the
+  first 8 characters of the invite's sha256 (`printf %s "$JOIN_CODE" | sha256sum | cut -c1-8`) and press **Deploy**: whoever uses that one invite
+  becomes the Mac. It names that one invite, so a value left behind does nothing for the next invite (the relay warns at boot). Remove it when the join is done.
 - **If a bridge says "superseded".** Two bridges used the same key. The relay logs a warning, the app says "Another bridge connected" and, once the newer one is gone, "Bridge superseded" until the older one rejoins by itself (within a minute or two). If you did not start a second bridge, stop it or run `talos-app rotate`.
 - **Moving to a new address.** Change `PUBLIC_ORIGIN` and `RP_ID` on Railway, press **Deploy**, then run `talos-app enroll` for
   each device and `talos-app devices revoke <id>` for the old ones. Passkeys cannot be moved; they must be recreated.

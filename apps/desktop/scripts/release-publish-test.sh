@@ -192,7 +192,7 @@ rows() {  # rows <state of check> [omit-job]: the five statuses, newest first, p
   : > "$GH_ROWS"
   for j in check mod image desktop mobile; do
     [ "$j" = "${2:-}" ] && continue
-    if [ "$j" = check ]; then printf 'local-ci/%s\t%s\tpassed on delphi\n' "$j" "$1" >> "$GH_ROWS"
+    if [ "$j" = check ]; then printf 'local-ci/%s\t%s\tpassed on delphi (release)\n' "$j" "$1" >> "$GH_ROWS"
     else printf 'local-ci/%s\tsuccess\tpassed on delphi\n' "$j" >> "$GH_ROWS"; fi
   done
   printf 'local-ci/desktop\tfailure\tfailed on delphi\n' >> "$GH_ROWS"
@@ -235,6 +235,10 @@ rows success mobile; OUT="$(pub --dry-run)"; rc=$?
 rows success; sed -i '' 's#^local-ci/check\tsuccess\tpassed on delphi#local-ci/check\tsuccess\tskipped: no check inputs changed since abcdef1#' "$GH_ROWS"
 OUT="$(pub --dry-run)"; rc=$?
 [ "$rc" = 1 ] && case "$OUT" in *"was skipped, not passed"*) true ;; *) false ;; esac && ok "a skipped check job is not a pass" || bad "skipped check: $OUT"
+rows success; sed -i.bak 's# (release)$##' "$GH_ROWS"; OUT="$(pub --dry-run)"; rc=$?
+[ "$rc" = 1 ] && case "$OUT" in *'not a release run'*) true ;; *) false ;; esac && ok "a check run without the (release) mark is refused" || bad "plain check: $OUT"
+printf 'nightly-ci/check\tsuccess\tpassed on delphi\n' >> "$GH_ROWS"; OUT="$(pub --dry-run)"; rc=$?
+[ "$rc" = 0 ] && ok "a plain check run is accepted with a green nightly-ci/check on the commit" || bad "plain check, green nightly: exit $rc: $OUT"
 rows success; GH_TAG_SHA="fedcba9876543210fedcba9876543210fedcba98"; OUT="$(pub --dry-run)"; rc=$?
 [ "$rc" = 1 ] && case "$OUT" in *"never ahead of the public code"*) true ;; *) false ;; esac && ok "a public tag at another commit is refused" || bad "tag elsewhere: $OUT"
 GH_TAG_SHA=""; OUT="$(pub --dry-run)"; rc=$?

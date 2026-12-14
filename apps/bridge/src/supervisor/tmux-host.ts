@@ -27,7 +27,10 @@ import {
   type PtyLaunch,
   type PtySendResult,
 } from '@talos-app/protocol'
+import { readDialog } from './dialog-reader.ts'
 import {
+  type AccountBind,
+  AccountSwitchRecord,
   type KeyIntent,
   type KeyRefusal,
   keyRefusal,
@@ -37,6 +40,7 @@ import {
 } from './key-guard.ts'
 import { OAUTH_TOKEN_FILE_ENV } from './oauth-token.ts'
 import { groupAlive, type ProcIdentity, type RunResult, runTool, signalOwnGroup, systemIdentity } from './proc.ts'
+import { stripEscapes } from './screen.ts'
 import {
   IN_MODE_MARKER,
   isEmptyPaneRow,
@@ -529,14 +533,15 @@ export class TmuxPtyHost implements PtyHost {
    * be exactly that, and nothing goes to Claude Code's usage-limit menu, to a pane that cannot be read, or with no intent. The
    * owner presses keys at the pane itself (tmux attach), never through these.
    */
-  private async keysRefused(intent?: KeyIntent): Promise<boolean> {
+  private async keysRefused(intent?: KeyIntent, bind?: AccountBind | null, key?: string): Promise<boolean> {
     const escaped = await this.visibleRowsEscaped()
+    this.guarded = escaped
     if (this.opts.keyGuard) {
       const ok = this.opts.keyGuard(escaped, intent)
       this.refusal = ok ? null : { why: 'test_guard' }
       return !ok
     }
-    this.refusal = keyRefusal(escaped, intent)
+    this.refusal = keyRefusal(escaped, intent, bind, key)
     return this.refusal !== null
   }
 
@@ -549,6 +554,10 @@ export class TmuxPtyHost implements PtyHost {
     return takeUnknownShapes()
   }
   private refusal: KeyRefusal | null = null
+  /** The screen the last key was judged on. */
+  private guarded: readonly string[] | null = null
+  /** This pane's last account-question answer (key-guard.ts), which the screen after it is bound to. */
+  private readonly accountAnswered = new AccountSwitchRecord()
 
   async send(keys: Uint8Array): Promise<PtySendResult> {
     // keys go to our own pane only, never to "the active pane"; leaving copy mode and sending are one tmux invocation
@@ -559,8 +568,17 @@ export class TmuxPtyHost implements PtyHost {
 
   async sendDialogKey(key: PtyDialogKey, kind?: DialogKeyKind): Promise<PtySendResult> {
     if (!this.paneId || (key !== 'Up' && key !== 'Down' && key !== 'Enter')) return 'failed'
-    if (await this.keysRefused(kind ? { type: 'dialog', kind } : undefined)) return 'refused'
-    return this.sent(await this.tmux(this.cmd.sendDialogKey(key)))
+    const bind = kind === 'account_confirm' ? this.accountAnswered.peek(Date.now()) : null
+    if (await this.keysRefused(kind ? { type: 'dialog', kind } : undefined, bind, key)) return 'refused'
+    // the record is good for one key: spent as that key goes, whatever comes of it
+    if (kind === 'account_confirm') this.accountAnswered.spend()
+    // the account question's Enter, on its fourth row: what the screen after it is bound to
+    const answered =
+      kind === 'account_switch' && key === 'Enter' ? readDialog((this.guarded ?? []).map(stripEscapes)) : null
+    const r = this.sent(await this.tmux(this.cmd.sendDialogKey(key)))
+    if (r === 'sent' && answered?.kind === 'account_switch' && answered.cursor === 3 && answered.accounts)
+      this.accountAnswered.note(answered.accounts, Date.now())
+    return r
   }
 
   /**

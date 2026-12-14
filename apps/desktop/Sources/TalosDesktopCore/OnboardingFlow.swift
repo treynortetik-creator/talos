@@ -104,6 +104,8 @@ public struct OnboardingFlow: Equatable, Sendable {
     case agentUp(hasServer: Bool, thisMacPinned: Bool)
     /// Talos did not come up (the plain reason).
     case agentFailed(String)
+    /// The start was refused because Claude is signed out (#1432): the readiness screen's own sign-in step, not a failed start.
+    case agentNeedsSignIn
     case startAgainPressed
     /// This Mac's own chat window is signed in (the page itself said so), or it could not be.
     case macPaired
@@ -411,6 +413,13 @@ public struct OnboardingFlow: Equatable, Sendable {
     case .agentFailed(let message):
       guard step == .readiness, start == .starting else { return [] }
       start = .failed(message)
+      return []
+
+    case .agentNeedsSignIn:
+      guard step == .readiness, start == .starting else { return [] }
+      start = .idle
+      signIn = .idle
+      claude = .signIn
       return []
 
     case .startAgainPressed:

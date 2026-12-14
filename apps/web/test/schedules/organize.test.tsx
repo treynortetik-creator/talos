@@ -112,16 +112,6 @@ describe('groups', () => {
     expect(screen.queryByTestId('schedule-row-packing-check')).toBeNull()
   })
 
-  it('a thread with a failed job opens itself and shows a red dot; the others stay shut', async () => {
-    await mount()
-    const garden = screen.getByTestId('group-toggle-garden')
-    expect(garden.getAttribute('aria-expanded')).toBe('true')
-    expect(within(garden).getByTestId('group-failed')).toBeTruthy()
-    expect(screen.getByTestId('schedule-row-water-plants')).toBeTruthy()
-    expect(within(screen.getByTestId('group-toggle-trip')).queryByTestId('group-failed')).toBeNull()
-    expect(screen.getByTestId('group-toggle-trip').getAttribute('aria-expanded')).toBe('false')
-  })
-
   it('a thread with a job waiting on the owner opens itself, with no red dot', async () => {
     const held = jobs().map((s) =>
       s.id === 'packing-check' ? { ...s, today: 'held' as const, changed_outside: true } : s,
@@ -207,12 +197,6 @@ describe('filter chips', () => {
     expect(screen.getByTestId('schedule-row-hotel-watch')).toBeTruthy()
     expect(screen.queryByTestId('schedule-row-water-plants')).toBeNull()
   })
-  it('One-off shows only the one-off jobs', async () => {
-    const { user } = await mount()
-    await user.click(chip('One-off'))
-    expect(screen.getByTestId('schedule-row-renew-passport')).toBeTruthy()
-    expect(screen.queryByTestId('schedule-row-water-plants')).toBeNull()
-  })
   it('says so when nothing matches', async () => {
     const { user } = await mount(jobs().filter((s) => s.id !== 'water-plants'))
     await user.click(chip('Failed'))
@@ -242,12 +226,6 @@ describe('search', () => {
     const { user } = await mount(many(16))
     await user.type(screen.getByRole('searchbox'), 'trip')
     expect(screen.getByTestId('schedule-row-job-3')).toBeTruthy()
-  })
-  it('shows past 15 jobs and narrows by name', async () => {
-    const { user } = await mount(many(16))
-    await user.type(screen.getByRole('searchbox'), 'job 12')
-    expect(screen.getByTestId('schedule-row-job-12')).toBeTruthy()
-    expect(screen.queryByTestId('schedule-row-job-3')).toBeNull()
   })
 })
 

@@ -12,6 +12,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
+import { newUlid } from '@talos-app/protocol'
 import { fakeClock, t } from '@talos-app/testkit'
 import { Bridge } from '../src/bridge.ts'
 import { runCli } from '../src/cli.ts'
@@ -45,6 +46,13 @@ const cliIO = () => {
   }
 }
 
+/** Waits for the bridge to read a relay frame and for its earlier socket writes to reach the relay. */
+async function relayRoundTrip(h: Harness) {
+  const nonce = newUlid()
+  h.relay.sendToBridge({ type: 'ping', nonce }, { durable: false })
+  await h.relay.expectFrame('pong', (f) => f.nonce === nonce, { direction: 'from_bridge' })
+}
+
 const helloKeyIds = (hh: Harness) =>
   hh.relay.frames
     .filter((r) => r.direction === 'from_bridge' && r.frame.type === 'hello')
@@ -52,14 +60,17 @@ const helloKeyIds = (hh: Harness) =>
 
 describe('#6 rotate reconnect', () => {
   test('talos-app rotate opens exactly one new socket and the bridge stays live past the first backoff', async () => {
-    h = await startHarness({ relay: { bridgeAuth: 'off' }, bridge: { random: () => 0 } })
+    const clock = fakeClock(new Date().toISOString())
+    h = await startHarness({ clock, relay: { bridgeAuth: 'off' }, bridge: { random: () => 0 } })
     const { err, io } = cliIO()
     expect(await runCli(['rotate'], io, { TALOS_APP_HOME: h.home, TALOS_APP_RELAY_URL: h.relay.httpUrl })).toBe(0)
     expect(err).toEqual([])
     const newKey = JSON.parse(readFileSync(paths(h.home).bridgeKey, 'utf8')).key_id as string
     await h.bridge.poll()
     await waitFor(() => helloKeyIds(h).includes(newKey), 4000, 'hello with the new key')
-    await sleep(1600) // timing-ok: negative window: longer than the first backoff (800 ms with random=0), a stray timer would fire by now
+    // Longer than the first backoff (800 ms with random=0): a stray timer would fire by now.
+    clock.advance(1600)
+    await relayRoundTrip(h)
     expect(helloKeyIds(h).filter((k) => k === newKey)).toHaveLength(1)
     expect(h.bridge.live).toBe(true)
     expect(h.relay.bridgeConnected).toBe(true)
@@ -96,7 +107,8 @@ describe('#7 oversized durable frames', () => {
   })
 
   test('an oversized row already in the outbox is dropped on ready instead of wedging the Mac offline', async () => {
-    h = await startHarness({ startBridge: false, bridge: { random: () => 0 } })
+    const clock = fakeClock(new Date().toISOString())
+    h = await startHarness({ clock, startBridge: false, bridge: { random: () => 0 } })
     const frame = {
       v: 1,
       type: 'reply',
@@ -108,7 +120,9 @@ describe('#7 oversized durable frames', () => {
     h.bridge.start()
     await h.relay.expectFrame('ready', () => true, { direction: 'to_bridge' })
     await waitFor(() => h.bridge.ctx.store.outboxCount() === 0, 4000, 'oversized outbox row dropped')
-    await sleep(1500) // timing-ok: negative window: a close-and-resend loop would have reconnected by now
+    // A close-and-resend loop would have reconnected by now.
+    clock.advance(1500)
+    await relayRoundTrip(h)
     expect(h.relay.frames.filter((r) => r.direction === 'to_bridge' && r.frame.type === 'ready')).toHaveLength(1)
     expect(h.relay.bridgeConnected).toBe(true)
   })
@@ -308,7 +322,8 @@ describe('#18 unhandled rejections', () => {
     const onRej = (r: unknown) => seen.push(r)
     process.on('unhandledRejection', onRej)
     try {
-      h = await startHarness()
+      const clock = fakeClock(new Date().toISOString())
+      h = await startHarness({ clock })
       h.bridge.setEmit(async () => {
         throw new Error('channel closed')
       })
@@ -323,11 +338,10 @@ describe('#18 unhandled rejections', () => {
         expires_in_s: 1,
       })
       expect(res.isError).toBeUndefined()
-      // timing-ok: product deadline: the card expires in 1 s
-      await sleep(1500)
+      clock.advance(1500) // the card expires in 1 s
       h.bridge.expiry.sync() // also covers the sweep path for cards already past due
-      // timing-ok: negative window: no unhandled rejection follows the failed emit
-      await sleep(200)
+      clock.advance(200)
+      await relayRoundTrip(h) // let the failed emit's promise settle
       expect(seen).toEqual([])
     } finally {
       process.off('unhandledRejection', onRej)

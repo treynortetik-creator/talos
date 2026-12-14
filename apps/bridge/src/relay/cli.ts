@@ -68,6 +68,14 @@ export async function cmdRelay(env: BridgeEnv, args: string[], io: CliIO, deps: 
       case 'auto':
         return autoSwitch(env, rest, io)
       case 'disconnect':
+        if (rest[0] === '--help' || rest[0] === '-h' || rest[0] === 'help') {
+          io.out(RELAY_USAGE)
+          return 0
+        }
+        if (rest.length > 0) {
+          io.err('usage: talos-app relay disconnect')
+          return 2
+        }
         return await disconnect(env, io, secrets)
       default:
         io.err(RELAY_USAGE)

@@ -4,6 +4,12 @@ import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Mascot, mascotSource, mascotStill } from '../src/ui/Mascot.tsx'
 
+// The mascot draws only in the Mac app's window (owner, 2026-12-13): these tests are about the mascot, so they run as the Mac app.
+vi.mock('../src/lib/native/detect.ts', async (orig) => ({
+  ...(await orig<typeof import('../src/lib/native/detect.ts')>()),
+  detectShell: () => 'desktop' as const,
+}))
+
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()

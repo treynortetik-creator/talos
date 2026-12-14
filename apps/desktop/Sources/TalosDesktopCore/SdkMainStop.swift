@@ -12,6 +12,9 @@ public struct SdkMainStop: Equatable, Sendable {
   /// supervisor restamps that at every republish of the same status). nil from a supervisor that does not write it.
   public var startId: String?
 
+  /// The supervisor's status file in the Talos home (the helper writes it; OnboardingLive.supervisorStatusFile is this name).
+  public static let statusFile = "supervisor-status.json"
+
   /// Stop reasons that end a start for good: it will not come up by waiting.
   public static let failures: Set<String> = ["start_failed", "crash_loop"]
 
@@ -35,6 +38,47 @@ public struct SdkMainStop: Equatable, Sendable {
   /// in any other phase names no old stop: a start still `starting` has not failed yet, and when it ends as `start_failed` that is the news.
   public static func startId(of data: Data?) -> String? {
     read(data)?.startId
+  }
+
+  /// Whether the helper's published phase is `stopped` (any reason: the owner's Stop, a failed start, a crash loop). The menu reads Main as not
+  /// running then, and Restart starts it. Torn or unknown shapes are false, never a guess.
+  public static func helperStopped(_ data: Data?) -> Bool {
+    guard let data, let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return false }
+    return o["phase"] as? String == "stopped"
+  }
+
+  /// The helper's status says Claude is signed out (`needsYou`: a login dialog, what the bridge's `signin` flag is made from). The setup then
+  /// leads to its own sign-in step; the helper's sentence names a Terminal command, which the app does not show for this.
+  /// It counts for THIS start only when a launch after the start began wrote it (#1432 R1-1): every launch clears `needsYou` and mints a new
+  /// `startId`, so the login must carry an id other than the one on file when the start began (`ignoringStartId`), and a stamp not before
+  /// `notBefore` (the supervisor restamps `updated` at every republish, so the stamp alone would take an old login for new). No id, or no
+  /// readable time when `notBefore` is given: no launch is proven, so it is not this start's.
+  public static func signedOut(_ data: Data?, notBefore: Date?, ignoringStartId: String?) -> Bool {
+    guard let data, let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let n = o["needsYou"] as? [String: Any],
+      n["kind"] as? String == "dialog", n["dialog"] as? String == "login"
+    else { return false }
+    guard let startId = line(o["startId"]), startId != ignoringStartId else { return false }
+    if let notBefore {
+      let updated = ((o["supervisor"] as? [String: Any])?["updated"] as? String).flatMap(BridgeStatus.isoDate)
+      guard let updated, updated >= notBefore else { return false }
+    }
+    return true
+  }
+
+  /// The start attempt on file, in whatever phase (what a start notes when it begins, to tell its own launch from an earlier one).
+  public static func anyStartId(of data: Data?) -> String? {
+    guard let data, let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
+    return line(o["startId"])
+  }
+
+  /// The helper's stop marker (`supervisor-stopped`, Talos home) names the OWNER's stop: the file is there and is not an agent's
+  /// (`stopped-by: agent session|terminal`, the helper's own rule, `stopMarkerKind`). The helper refuses the app's start then; this file, not
+  /// the helper's sentence, is how the app tells that refusal from a failed send.
+  public static let stopMarkerFile = "supervisor-stopped"
+  public static func ownerStopMarker(_ data: Data?) -> Bool {
+    guard let data else { return false }
+    let head = String(decoding: data.prefix(256), as: UTF8.self)
+    return !head.split(separator: "\n").contains { $0 == "stopped-by: agent session" || $0 == "stopped-by: agent terminal" }
   }
 
   /// One short line: the first line of the text, trimmed, at most 200 characters; nil when empty.

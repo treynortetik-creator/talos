@@ -4,7 +4,7 @@
 // it finished and none of the one it was in.
 import { Database } from 'bun:sqlite'
 import { describe, expect, test } from 'bun:test'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fakeClock } from '@talos-app/testkit'
 import { nullLogger } from '../src/log.ts'
@@ -33,6 +33,27 @@ function homeWithNotes(n: number): string {
   )
   return home
 }
+
+test('polling recovers a notes folder missing at startup', async () => {
+  const home = homeWithNotes(1)
+  const folder = join(home, 'agent/notes')
+  const away = `${folder}-away`
+  renameSync(folder, away)
+  const clock = fakeClock()
+  const svc = new MemoryBrowser({ home, clock, log: nullLogger, switchOn: () => true, watch: false })
+  try {
+    expect(svc.available).toBe(true)
+    expect(svc.enabled()).toBe(false)
+    renameSync(away, folder)
+    clock.advance(5 * 60_000)
+    await svc.idle()
+    expect(svc.enabled()).toBe(true)
+    expect(svc.count()).toBe(1)
+    expect(committed(home)).toEqual({ files: 1, fts: 1, orphans: 0 })
+  } finally {
+    svc.stop()
+  }
+})
 
 /** What another connection sees committed: rows in idx_files, rows in mem_fts, and rows of either without the other. */
 function committed(home: string) {

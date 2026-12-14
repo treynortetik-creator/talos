@@ -50,6 +50,7 @@ export const RUNNER_VARS = [
   'CI_SLOTS',
   'CI_DELPHI',
   'CI_CYCLOPS',
+  'CI_TITAN_SHARD', // Titan's half of the bridge rest (plan)
   'CI_HESTIA',
   'CI_PLAN_SHA',
   'CI_REMOTE_PARTS',
@@ -57,6 +58,7 @@ export const RUNNER_VARS = [
   'CI_SHARD_TOOLS',
   'CI_TOOLS_DELPHI',
   'CI_TOOLS_CYCLOPS',
+  'CI_TOOLS_TITAN',
   'CI_RUNNERS_TOKEN',
   'CI_FALLBACK',
   'CI_RUN_PREFIX',
@@ -96,6 +98,7 @@ export const RUNNER_VARS = [
   'CI_CHECK_SHADOW_QUEUED',
   'CI_CHECK_SHADOW_POLL',
   'CI_WORKERS',
+  'CI_VITEST_WORKERS', // Vitest's own worker count in check (docs/CI-MACHINES.md)
   'CI_RUN_JOBS',
   'CI_OWNER_MACHINE',
   'CI_JOB_STATUS', // the sweep's: a leaked 'cancelled' would close a test's pending as not tested
@@ -103,6 +106,8 @@ export const RUNNER_VARS = [
   'CI_TESTS_OUT',
   // the nightly (ci-runner.sh exports it on a schedule run): a test's ci-local copy would post under nightly-ci/
   'CI_NIGHTLY',
+  // a release dispatch (ci-runner.yml sets it): a test's ci-local copy would run the release-only installer tests and mark its status
+  'CI_RELEASE',
   // the hostile nightly (the workflow sets it for the whole run): a test's ci-local copy would post under hostile-ci/ and burn
   'CI_HOSTILE',
   // the mod job's opt-in to the real claude and npm (ci-runner.sh sets it for a CI run): a test's copy must never have it
@@ -160,6 +165,12 @@ export function cleanEnv(): Record<string, string> {
 /** scripts/ci-local/ (the parts scripts/ci-local.sh sources in place) copied into `scriptsDir`, beside a copy of ci-local.sh. */
 export function copyCiLocalParts(scriptsDir: string): void {
   cpSync(join(dirname(fileURLToPath(import.meta.url)), 'ci-local'), join(scriptsDir, 'ci-local'), { recursive: true })
+  // the weekday window check step_vitest reads (ci_in_day_window)
+  mkdirSync(join(scriptsDir, 'ci-runner'), { recursive: true })
+  cpSync(
+    join(dirname(fileURLToPath(import.meta.url)), 'ci-runner', 'schedule.sh'),
+    join(scriptsDir, 'ci-runner', 'schedule.sh'),
+  )
   // the group limiter the browser job's tests run under (ci_group_limit)
   mkdirSync(join(scriptsDir, 'gate'), { recursive: true })
   cpSync(

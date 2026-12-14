@@ -1,9 +1,13 @@
 // The Calendar Apps Script (spec 7.6), shipped as a template. Like the Gmail script, the rendered text holds a one-time
 // claim code and never a live signing secret. `claim_` and `post_` are inlined (the spec shows them as shorthand), and each
-// changed/invite item also carries `version` (the state hash) so the normalizer can build a dedup key per change.
+// changed item carries a version combining the state hash and the batch revision for the normalizer’s dedup key.
 import { jsLiteral } from '../gmail/apps-script.ts'
 
-const TEMPLATE = `/** Talos Calendar: your calendar changes → your Talos relay. Paste into a new Apps Script project, Run ▸ install. */
+const TEMPLATE = `/**
+ * Talos Calendar
+ * 1. Next to Services, click +, choose Google Calendar API and click Add.
+ * 2. Select install, then click Run and Allow.
+ */
 const TALOS = {
   HOOK_URL: '{{HOOK_URL}}', // https://<host>/hook/gcal/<connection_id>
   CLAIM_CODE: '{{CLAIM_CODE}}', // single use; useless after install
@@ -12,6 +16,7 @@ const TALOS = {
   MAX_EVENTS: 80,
 }
 function install() {
+  if (typeof Calendar === 'undefined') throw new Error('Talos: click + next to Services, add Google Calendar API, then run install again.')
   claim_()
   ScriptApp.getProjectTriggers().forEach((t) => ScriptApp.deleteTrigger(t))
   ScriptApp.newTrigger('sync').forUserCalendar(Session.getActiveUser().getEmail()).onEventUpdated().create()
@@ -41,6 +46,41 @@ function claim_() {
 function sync() {
   run_(false)
 }
+// CalendarApp exposes only the shared iCalUID. The Calendar API gives each instance an id that survives moves.
+function startMillis_(start, cal) {
+  return start.dateTime ? Date.parse(start.dateTime) : Utilities.parseDate(start.date, cal.getTimeZone(), 'yyyy-MM-dd').getTime()
+}
+function occurrenceIds_(cal, now, end, keyOf) {
+  const ids = {}
+  const query = {
+    singleEvents: true, timeMin: new Date(now).toISOString(), timeMax: new Date(end).toISOString(),
+    fields: 'nextPageToken,items(id,iCalUID,start,recurringEventId)',
+  }
+  do {
+    const page = Calendar.Events.list('primary', query)
+    for (const event of page.items || []) {
+      if (event.recurringEventId) ids[keyOf(event.iCalUID, startMillis_(event.start, cal))] = event.id
+    }
+    query.pageToken = page.nextPageToken
+  } while (query.pageToken)
+  return ids
+}
+function occurrence_(cal, instanceId) {
+  let event
+  try {
+    event = Calendar.Events.get('primary', instanceId)
+  } catch (err) {
+    if (err.details && (err.details.code === 404 || err.details.code === 410)) return null
+    throw err // retry on the next sync without committing state
+  }
+  if (event.status === 'cancelled') return null
+  const start = startMillis_(event.start, cal)
+  // Read the same CalendarApp fields used for in-window changes, including the owner's response.
+  const found = cal.getEvents(new Date(start), new Date(start + 1000))
+    .find((e) => e.getId() === event.iCalUID && e.getStartTime().getTime() === start)
+  if (!found) throw new Error('Talos: calendar changed during lookup. Retrying next sync.')
+  return found
+}
 function run_(silent) {
   const lock = LockService.getScriptLock()
   if (!lock.tryLock(5000)) return
@@ -48,21 +88,24 @@ function run_(silent) {
     const p = PropertiesService.getScriptProperties()
     const secret = p.getProperty('TALOS_SECRET')
     if (!secret) throw new Error('Talos: not installed. Run install.')
-    const prev = JSON.parse(p.getProperty('TALOS_STATE') || '{}') // key -> [hash, startEpochMin, startingSent, idHash, millisWithinMinute?]
+    const prev = JSON.parse(p.getProperty('TALOS_STATE') || '{}') // key -> [hash, startEpochMin, startingSent, idHash, millisWithinMinute?, instanceId?]
     const startOf = (entry) => entry[1] * 6e4 + (entry[4] || 0) // older records have minute precision
     const prevIds = JSON.parse(p.getProperty('TALOS_IDS') || '{}') // idHash -> the event id, to look a vanished event up
     const idOf = {}
     const now = Date.now(),
       end = now + TALOS.DAYS_AHEAD * 864e5
-    const events = CalendarApp.getDefaultCalendar().getEvents(new Date(now), new Date(end)).slice(0, TALOS.MAX_EVENTS)
+    const cal = CalendarApp.getDefaultCalendar()
+    const events = cal.getEvents(new Date(now), new Date(end)).slice(0, TALOS.MAX_EVENTS)
     const lastStart = events.length === TALOS.MAX_EVENTS ? events[events.length - 1].getStartTime().getTime() : end
     const md5 = (s) => Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, s))
+    const keyOf = (id, start) => md5(id + '|' + start).slice(0, 12)
+    let occurrenceIds
     const next = {},
       items = [],
       fresh = []
     events.forEach((e) => {
       const start = e.getStartTime().getTime()
-      const key = md5(e.getId() + '|' + start).slice(0, 12) // getId() is the iCalUID, shared by every instance of a recurring event
+      const key = keyOf(e.getId(), start)
       const idh = md5(e.getId()).slice(0, 6)
       idOf[idh] = e.getId()
       const h = md5([e.getTitle(), start, e.getEndTime().getTime(), e.getLocation(), e.getMyStatus()].join('|')).slice(
@@ -83,57 +126,58 @@ function run_(silent) {
       }
       let startingSent = old ? old[2] : 0
       // a key not seen before: an invite, or a known event at a new time (decided below, once the vanished keys are known)
-      if (!old) fresh.push({ idh: idh, start: start, info: info, invited: String(e.getMyStatus()) === 'INVITED' })
+      if (!old) fresh.push({ idh: idh, info: info, invited: String(e.getMyStatus()) === 'INVITED' })
       else if (old[0] !== h) items.push(Object.assign({ change: 'changed' }, info))
       if (!startingSent && start > now && start - now <= TALOS.STARTING_MIN * 6e4) {
         items.push(Object.assign({ change: 'starting' }, info))
         if (!silent) startingSent = 1 // the silent first run posts nothing: the reminder is still owed
       }
       next[key] = [h, Math.floor(start / 6e4), startingSent, idh, start % 6e4]
+      if (e.isRecurringEvent()) {
+        // Only list instances when a new slot enters the scan (including upgrades from older state).
+        const knownId = old && old[5]
+        if (!knownId && !occurrenceIds) occurrenceIds = occurrenceIds_(cal, now, end, keyOf)
+        next[key].push(knownId || occurrenceIds[key] || null)
+      }
     })
     // Vanished = known before, inside the window, not past the last fetched event (events cut by the cap aren't vanished).
     const gone = Object.keys(prev).filter((k) => {
       const st = startOf(prev[k])
       return !next[k] && st > now && st <= lastStart
     })
-    // A rescheduled event (RELAY-10): its key holds its start, so moving it makes a new key and the old one vanish. A new key
-    // whose event matches a vanished one's (the idHash; the nearest start when a series has several) is that event, changed.
+    // A reschedule changes the slot key. Match the exact occurrence before treating a fresh slot as an invite.
     fresh.forEach((f) => {
-      let best = -1
-      gone.forEach((k, i) => {
-        if (prev[k][3] !== f.idh) return
-        if (best < 0 || Math.abs(startOf(prev[k]) - f.start) < Math.abs(startOf(prev[gone[best]]) - f.start)) best = i
-      })
-      if (best >= 0) {
-        items.push(Object.assign({ change: 'changed', previous_key: gone[best] }, f.info))
-        gone.splice(best, 1)
+      const instanceId = next[f.info.event_key][5]
+      const match = instanceId === null ? -1 : gone.findIndex((k) => prev[k][3] === f.idh && prev[k][5] === instanceId)
+      if (match >= 0) {
+        items.push(Object.assign({ change: 'changed', previous_key: gone[match] }, f.info))
+        gone.splice(match, 1)
       } else if (f.invited) items.push(Object.assign({ change: 'invite' }, f.info))
     })
-    // A vanished key is a deletion, or an event that left the window (moved later than the window or into the stretch the cap
-    // cut off). Ask the calendar for it by id, one lookup per vanished event: gone is cancelled; a one-off found elsewhere
-    // is moved; an occurrence of a series is cancelled (the series goes on). No id kept for it: cancelled, as before.
-    const cal = CalendarApp.getDefaultCalendar()
+    // Check vanished slots even when a sibling is still in view. A move can cross either scan limit.
     gone.forEach((k) => {
+      const instanceId = prev[k][5]
+      if (instanceId === null) return // the two calendar reads disagreed, so this occurrence was never identified
       const id = prevIds[prev[k][3]]
-      if (!id || Object.keys(next).some((n) => next[n][3] === prev[k][3]))
-        return items.push({ change: 'cancelled', event_key: k }) // the series lives in the window: this occurrence is gone
-      let e = cal.getEventById(id) // a failure throws: nothing is saved or posted, and the next run tries again
+      let e = instanceId ? occurrence_(cal, instanceId) : id && cal.getEventById(id)
+      // Older state can identify the series only. A live series tells us nothing about this slot.
+      if (!instanceId && e && e.isRecurringEvent()) return
       // getEventById may still hand back a deleted event; getEvents never lists one. Found only when the calendar lists it.
-      if (e && !e.isRecurringEvent()) {
+      if (e && !instanceId) {
         const from = e.getStartTime()
         const to = new Date(Math.max(e.getEndTime().getTime(), from.getTime() + 1))
         if (!cal.getEvents(from, to).some((x) => x.getId() === id)) e = null
       }
-      if (!e || e.isRecurringEvent()) return items.push({ change: 'cancelled', event_key: k })
+      if (!e) return items.push({ change: 'cancelled', event_key: k })
       const start = e.getStartTime().getTime()
-      if (md5(e.getId() + '|' + start).slice(0, 12) === k) {
+      if (keyOf(e.getId(), start) === k) {
         next[k] = prev[k] // still where it was: just not fetched (the cap)
         return
       }
       items.push({
         change: 'changed',
         previous_key: k,
-        event_key: md5(e.getId() + '|' + start).slice(0, 12),
+        event_key: keyOf(e.getId(), start),
         event_id: e.getId(),
         version: md5([e.getTitle(), start, e.getEndTime().getTime(), e.getLocation(), e.getMyStatus()].join('|')).slice(0, 10),
         title: e.getTitle(),
@@ -165,12 +209,19 @@ function run_(silent) {
         idsJson = JSON.stringify(ids)
       }
     }) // an event without its id is read as cancelled if it vanishes
+    const state = { TALOS_IDS: idsJson, TALOS_STATE: json }
     if (!silent && items.length) {
+      // A return to the same room or time repeats the hash. Advance the revision with the saved state only after
+      // a 2xx, so a retry keeps its version even when the webhook id changes. Keep the hash for edits between tries.
+      const revision = Number(p.getProperty('TALOS_REVISION') || 0) + 1
+      items.forEach((item) => {
+        if (item.change === 'changed') item.version += '_' + revision.toString(36)
+      })
+      state.TALOS_REVISION = String(revision)
       const code = post_(JSON.stringify({ v: 1, account: Session.getActiveUser().getEmail(), items: items }), secret)
       if (code < 200 || code >= 300) return // keep the old state: the next run sends these changes again
     }
-    p.setProperty('TALOS_IDS', idsJson)
-    p.setProperty('TALOS_STATE', json) // only after a 2xx (or when there was nothing to send)
+    p.setProperties(state)
   } finally {
     lock.releaseLock()
   }

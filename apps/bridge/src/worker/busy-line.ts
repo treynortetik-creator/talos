@@ -9,6 +9,7 @@ import { threadRef } from '../context.ts'
 import { statusFrame } from '../frames-out.ts'
 import type { Notification } from '../notify.ts'
 import type { RouteRow } from './store.ts'
+import { noteStatusSent } from './working-row.ts'
 
 const shown = new WeakMap<BridgeContext, Map<string, string>>() // thread -> the line now shown there
 
@@ -58,6 +59,16 @@ export function deadlineLine(name: string, e: WorkerEntryT): string | null {
  */
 export function sessionSpoke(ctx: BridgeContext, thread: string): void {
   shown.get(ctx)?.delete(thread)
+}
+
+/** A status frame of the thread's own session was SENT: record it, and drop our line. A failed send leaves our line eligible to clear. */
+export function workerStatusSent(
+  ctx: BridgeContext,
+  thread: string,
+  state: Parameters<typeof noteStatusSent>[2],
+): void {
+  noteStatusSent(ctx, thread, state)
+  sessionSpoke(ctx, thread)
 }
 
 /** Shows, changes or takes down the lines to match the messages that wait now (`rows`: every unclaimed route). */

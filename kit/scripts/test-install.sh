@@ -159,6 +159,39 @@ PY
 out="$(bash "$KIT/install.sh" --agent-dir "$A" --chronos-path "$STUB" --no-load 2>&1)"; rc=$?
 { [ "$rc" != 0 ] && <<<"$out" grep -q 'bin/talos-update" update --agent' && ! <<<"$out" grep -q 'upgrade.sh'; } && ok "re-running install on an installed folder is refused and points at the release's talos-update" || no "second install was not refused with the talos-update hint (rc=$rc)"
 
+# A fresh install can set aside the default folder, including an earlier stamped agent.
+for earlier in folder agent; do
+  fresh_home "earlier $earlier"
+  agent="$HOME/talos-agent"
+  mkdir -p "$agent/notes"
+  printf 'old\0notes\377' > "$agent/notes/.private"
+  [ "$earlier" != agent ] || echo 'version=old' > "$agent/.talos-version"
+  cp -R "$agent" "$HOME/expected"
+  out="$(bash "$KIT/install.sh" --no-chronos 2>&1)"; rc=$?
+  { [ "$rc" != 0 ] && diff -r "$HOME/expected" "$agent"; } && ok "earlier $earlier stays in place by default" || no "earlier $earlier changed or install succeeded"
+  if [ "$earlier" = folder ]; then
+    grep -Fq 'Choose a new folder, or let Talos set this one aside.' <<<"$out" && ok "refusal explains the choice" || no "missing folder choice"
+    grep -Fq 'with --move-existing-aside' <<<"$out" && ok "refusal names the flag that sets the folder aside" || no "refusal does not name --move-existing-aside" "$out"
+  fi
+
+  # Pin the timestamp and occupy its name so the earlier save must survive, too.
+  printf '#!/bin/sh\nif [ "$1" = "+%%Y%%m%%d-%%H%%M%%S" ]; then echo 20261210-123456; else exec /bin/date "$@"; fi\n' > "$HOME/bin/date"
+  chmod +x "$HOME/bin/date"
+  first="$agent-old-20261210-123456"; mkdir "$first"
+  saved="$first-1"
+  out="$(bash "$KIT/install.sh" --no-chronos --move-existing-aside --dry-run 2>&1)"; rc=$?
+  { [ "$rc" = 0 ] && [ ! -e "$saved" ] && diff -r "$HOME/expected" "$agent" && ! grep -q '^AGENT_DIR_MOVED_ASIDE=' <<<"$out"; } \
+    && ok "dry run leaves the earlier $earlier in place" || no "dry run mishandled the earlier $earlier"
+  out="$(bash "$KIT/install.sh" --no-chronos --move-existing-aside 2>&1)"; rc=$?
+  message="Talos set your earlier folder aside as ${saved##*/}. Nothing was deleted."
+  [ "$earlier" != agent ] || message="Talos found your earlier agent. It was saved as ${saved##*/}."
+  { [ "$rc" = 0 ] && [ -d "$first" ] && diff -r "$HOME/expected" "$saved" && [ ! -e "$agent/notes/.private" ] \
+    && [ -f "$agent/BOOTSTRAP.md" ] && cmp -s "$agent/BOOTSTRAP.md" "$KIT/BOOTSTRAP.md" && grep -q '^version=' "$agent/.talos-version" \
+    && grep -Fxq "$message" <<<"$out" && grep -Fxq "AGENT_DIR_MOVED_ASIDE=$saved" <<<"$out"; } \
+    && ok "saved the earlier $earlier intact and installed a fresh agent" || no "earlier $earlier reinstall failed (rc=$rc)" "$out"
+  grep -Fq 'Quit the Talos app and stop any agent sessions' <<<"$out" && ok "the move warns to quit the app and stop sessions first" || no "no quit-the-app line before the move" "$out"
+done
+
 # ---- 3b. --add-to-existing: Chronos and the jobs are added to an agent that exists, and nothing in the folder is overwritten
 fresh_home h3b2; A="$HOME/agent"
 bash "$KIT/install.sh" --agent-dir "$A" --no-chronos >/dev/null 2>&1 || no "setup for --add-to-existing failed"
@@ -658,11 +691,9 @@ uout="$(bash "$A/uninstall.sh" 2>&1)"
 <<<"$uout" grep -q 'Your agent folder .* was not touched' && ok "when uninstall edited nothing in the agent folder it says it was not touched" || no "wrong message when nothing was edited" "$(printf '%s' "$uout" | tail -2)"
 
 # ---- 7b. uninstall deletes ONLY the names the kit writes in ~/.config/talos; everything else survives (K0, R1-2)
-# pty(): run a command on a real pseudo-terminal and type $1 after a second. macOS `script -q /dev/null CMD...`.
-# script(1) differs: BSD takes `script -q FILE cmd...`, util-linux (Linux) takes `script -q -c "cmd" FILE`.
-pty(){ local typed="$1"; shift; local run=(script -q /dev/null "$@")
-  if script -V 2>/dev/null | grep -q util-linux; then run=(script -q -e -c "$(printf '%q ' "$@")" /dev/null); fi
-  (sleep 1; printf '%s\n' "$typed"; sleep 2) | perl -e 'alarm 60; exec @ARGV' "${run[@]}"; }
+# Feed the answer through a real terminal. The pty queues input until uninstall reads it.
+pty(){ local typed="$1"; shift
+  python3 "$KIT/scripts/fixtures/tty-run.py" --timeout 60 --send "$typed" -- "$@"; }
 plant(){ # the user's own entries, which the kit never wrote
   T="$XDG_CONFIG_HOME/talos"
   mkdir -p "$T/app" "$T/secrets" "$T/browser/profile/Default" "$T/voice" "$T/mystery-dir"
@@ -686,7 +717,8 @@ uout="$(bash "$A/uninstall.sh" 2>&1)"
 fresh_home h8d; A="$HOME/agent"
 bash "$KIT/install.sh" --agent-dir "$A" --chronos-path "$STUB" --no-load --notify macos >/dev/null 2>&1
 plant
-uout="$(pty purge-app bash "$A/uninstall.sh" --purge-app 2>&1)"
+uout="$(pty purge-app bash "$A/uninstall.sh" --purge-app 2>&1)"; rc=$?
+[ "$rc" = 0 ] || no "--purge-app with purge-app exited $rc (expected 0)" "$uout"
 { [ -z "$(survivors)" ] && [ ! -e "$XDG_CONFIG_HOME/talos/app" ] && [ ! -e "$XDG_CONFIG_HOME/talos/action-rules.yaml" ] && [ ! -e "$XDG_CONFIG_HOME/talos/brand.json" ]; } \
   && ok "--purge-app (typed on a pty) removes the app's data but never secrets/, browser/, voice/ or unknown entries" || no "--purge-app deleted unknown entries or kept the app data: missing:$(survivors)" "$(printf '%s' "$uout" | tail -8)"
 <<<"$uout" grep -q 'kept secrets (not the kit.s)' && ok "--purge-app lists the unknown entries it left, for the user to delete by hand" || no "--purge-app did not list kept entries" "$(printf '%s' "$uout" | tail -8)"
@@ -698,7 +730,8 @@ plant
 snap(){ (cd "$HOME" && find . -path ./bin -prune -o -type f -print0 | sort -z | xargs -0 cksum; find . -path ./bin -prune -o -type l -print) 2>/dev/null; }
 snap > "$SB/before.snap"; notify_before="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["notify"])' "$CHRONOS_CONFIG")"
 jobs_before="$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' "$HOME/.config/chronos/jobs.json")"
-uout="$(pty wrong-word bash "$A/uninstall.sh" --purge-app 2>&1)"
+uout="$(pty wrong-word bash "$A/uninstall.sh" --purge-app 2>&1)"; rc=$?
+[ "$rc" = 1 ] || no "--purge-app with wrong-word exited $rc (expected 1)" "$uout"
 snap > "$SB/after.snap"
 notify_after="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["notify"])' "$CHRONOS_CONFIG")"
 jobs_after="$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' "$HOME/.config/chronos/jobs.json")"

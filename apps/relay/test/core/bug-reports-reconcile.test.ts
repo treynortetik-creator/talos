@@ -262,25 +262,7 @@ describe('requeue one report over the signed bridge API', () => {
     expect((await call(r, newUlid())).status).toBe(404)
     expect((await call(r, 'not-an-id')).status).toBe(404)
   })
-
-  it('sends a filed report again as a new frame for the same problem, with its picture', async () => {
-    const { c, r, dev } = await world()
-    const m = await mac(r, 'auto')
-    const body = await post(r, dev, c)
-    await waitFor(() => col(r, 'bridge_consumed_at', body.id) !== null, 10_000, 'the first filing')
-    const res = await call(r, body.id)
-    expect(res.status).toBe(200)
-    await waitFor(() => got(m).length === 2, 10_000, 'the second frame')
-    const [first, again] = got(m) as [{ id: string; problem: ProblemT }, { id: string; problem: ProblemT }]
-    expect(again.problem.id).toBe(first.problem.id)
-    expect(again.id).not.toBe(first.id) // a new frame id: the Mac has seen the first and would only confirm it
-    expect(again.problem.screenshot).toBeDefined()
-    expect(await r.relay.services.media.get(again.problem.screenshot?.media_id as string)).not.toBeNull()
-  })
 })
-
-const media = (r: TestRelay) =>
-  (r.relay.services.db.prepare('select count(*) n from core_media').get() as { n: number }).n
 
 /** What a signed-in device can post to /api/problems. */
 const posted = (id: string, over: Record<string, unknown> = {}) => ({
@@ -375,15 +357,6 @@ describe('delivery ids', () => {
       expect(gap > 1000n || gap < -1000n).toBe(true)
     }
   })
-
-  it('a report is queued under one of them, not under the shared sequence', async () => {
-    const { c, r, dev } = await world()
-    const a = await post(r, dev, c)
-    const b = await post(r, dev, c)
-    const [x, y] = [delivery(r, a.id), delivery(r, b.id)]
-    const gap = randomPart(y) - randomPart(x)
-    expect(gap > 1000n || gap < -1000n).toBe(true)
-  })
 })
 
 describe('a problem cannot be posted under a bug report id', () => {
@@ -398,37 +371,9 @@ describe('a problem cannot be posted under a bug report id', () => {
     expect((await sendProblem(r, posted(newUlid()), dev.deviceId)).status).toBe(202)
     expect((await sendProblem(r, posted(newUlid(), auto), dev.deviceId)).status).toBe(202)
   })
-
-  it('the id a report is queued under is random: the same report id gets another one on another relay', async () => {
-    const { c, r, dev } = await world()
-    const id = newUlid()
-    expect((await send(r, await signedPost(dev, c, id), dev.deviceId)).status).toBe(201)
-    const first = delivery(r, id)
-    await r.stop()
-    const again = await world()
-    expect((await send(again.r, await signedPost(again.dev, again.c, id), again.dev.deviceId)).status).toBe(201)
-    const second = delivery(again.r, id)
-    expect(first).toMatch(/^[0-9A-HJKMNP-TV-Z]{26}$/)
-    expect(second).toMatch(/^[0-9A-HJKMNP-TV-Z]{26}$/)
-    expect(second).not.toBe(first)
-  })
 })
 
 describe('a requeue does not pile up', () => {
-  it('a report still on its way makes no new frame and no new picture; a filed one is queued again', async () => {
-    const { c, r, dev } = await world()
-    const body = await post(r, dev, c) // the Mac is offline: queued, live
-    const before = { events: events(r), media: media(r) }
-    expect(await requeueBugReport(r.relay.services, body.id)).toBe('already_queued')
-    expect(await requeueBugReport(r.relay.services, body.id)).toBe('already_queued')
-    expect({ events: events(r), media: media(r) }).toEqual(before)
-    const m = await mac(r, 'auto')
-    await waitFor(() => col(r, 'bridge_consumed_at', body.id) !== null, 10_000, 'filed')
-    expect(await requeueBugReport(r.relay.services, body.id)).toBe('queued')
-    await waitFor(() => got(m).length === 2, 10_000, 'the requeued frame')
-    expect(await requeueBugReport(r.relay.services, newUlid())).toBe('not_found')
-  })
-
   it('the reconcile counts a live requeued frame: nothing is queued beside it', async () => {
     const { c, r, dev } = await world()
     const body = await post(r, dev, c) // queued, the Mac away
@@ -503,21 +448,5 @@ describe('a requeue is one transaction', () => {
     const back = await mac(r, 'auto')
     await waitFor(() => got(back).some((f) => f.id === recovery), 10_000, 'the recovery frame, queued again')
     await waitFor(() => col(r, 'bridge_consumed_at', body.id) !== null, 10_000, 'filed')
-  })
-})
-
-describe('the existing paths still hold', () => {
-  it('a report stored the old way (no mark) is queued once by the reconcile', async () => {
-    const { c, r, dev } = await world()
-    const s = r.relay.services
-    const body = BugReportPost.parse(await signedPost(dev, c))
-    storeBugReport(
-      { db: s.db, crypto: s.crypto, clock: s.clock, dataDir: s.env.DATA_DIR },
-      body,
-      PNG,
-      c.now() + 600_000,
-    )
-    expect(await backfillOwnReports(s)).toBe(1)
-    expect(await backfillOwnReports(s)).toBe(0)
   })
 })

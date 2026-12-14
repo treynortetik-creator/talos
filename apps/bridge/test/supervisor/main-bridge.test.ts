@@ -287,3 +287,45 @@ test(
   },
   t(45_000),
 )
+
+// The note reflex's off switch (TALOS_MEMORY_REFLEX_OFF) is read by the hosted bridge's own lookup, so Main's launch environment
+// has to reach that process: a switch set for Main stops the pointers in the owner's messages.
+test(
+  "the hosted bridge is started with Main's launch environment, so Main's note-reflex switch reaches its lookup",
+  async () => {
+    const phone = await startHarness({ startBridge: false })
+    const { home } = phone
+    const entry = mcpEntry(join(import.meta.dir, '../..'), home, home)
+    writeFileSync(join(home, 'bridge.env'), `TALOS_APP_RELAY_URL=${phone.relay.httpUrl}\n`)
+    const seen: Array<Record<string, string> | undefined> = []
+    const bridge = new MainBridge(() => 'build', undefined, undefined, {
+      makeTransport: (p) => {
+        seen.push(p.env)
+        return new StdioClientTransport(p)
+      },
+    })
+    expect(takeLock(home)).toBe(true)
+    try {
+      await bridge.attach(
+        {
+          cwd: home,
+          env: {
+            HOME: home,
+            PATH: process.env.PATH,
+            TALOS_APP_BRIDGE: '1',
+            TALOS_APP_MAIN_RUNTIME: 'sdk',
+            TALOS_MEMORY_REFLEX_OFF: '1',
+          },
+          mcpServers: { 'talos-app': entry },
+        },
+        home,
+      )
+      expect(seen[0]?.TALOS_MEMORY_REFLEX_OFF).toBe('1')
+    } finally {
+      await bridge.close()
+      releaseLock(home)
+      await phone.stop()
+    }
+  },
+  t(30_000),
+)

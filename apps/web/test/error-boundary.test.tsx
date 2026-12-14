@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // WP6 review fix (M5): one malformed row never blanks the thread, and a top-level crash says what to do.
-import { render, screen } from '@testing-library/react'
+import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AppErrorBoundary, CHUNK_RELOAD_FLAG, leaving, pageReload, RowErrorBoundary } from '../src/ui/ErrorBoundary.tsx'
 
@@ -8,7 +8,16 @@ function Boom(): never {
   throw new Error('bad frame')
 }
 
+const flakyRenders = { n: 0 }
+function Flaky({ ok }: { ok: boolean }) {
+  flakyRenders.n += 1
+  if (!ok) throw new Error('bad frame')
+  return <p>fixed</p>
+}
+
 describe('error boundaries', () => {
+  afterEach(cleanup)
+
   it('a throwing row renders "Couldn\'t show this message" and its siblings survive', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     render(
@@ -21,6 +30,46 @@ describe('error boundaries', () => {
     )
     expect(screen.getByText("Couldn't show this message.")).toBeTruthy()
     expect(screen.getByText('sibling')).toBeTruthy()
+  })
+
+  it('a failed row retries when its resetKey changes, and not while the key is unchanged', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    flakyRenders.n = 0
+    const { rerender } = render(
+      <RowErrorBoundary resetKey="m1:1">
+        <Flaky ok={false} />
+      </RowErrorBoundary>,
+    )
+    expect(screen.getByText("Couldn't show this message.")).toBeTruthy()
+    const after = flakyRenders.n
+    rerender(
+      <RowErrorBoundary resetKey="m1:1">
+        <Flaky ok={false} />
+      </RowErrorBoundary>,
+    )
+    expect(flakyRenders.n).toBe(after) // same data: no retry loop
+    expect(screen.getByText("Couldn't show this message.")).toBeTruthy()
+    rerender(
+      <RowErrorBoundary resetKey="m1:2">
+        <Flaky ok />
+      </RowErrorBoundary>,
+    )
+    expect(screen.getByText('fixed')).toBeTruthy()
+  })
+
+  it('a row that fails again under a new key shows the fallback once, without looping', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { rerender } = render(
+      <RowErrorBoundary resetKey="a">
+        <Boom />
+      </RowErrorBoundary>,
+    )
+    rerender(
+      <RowErrorBoundary resetKey="b">
+        <Boom />
+      </RowErrorBoundary>,
+    )
+    expect(screen.getByText("Couldn't show this message.")).toBeTruthy()
   })
 
   it('the app boundary offers a reload', () => {

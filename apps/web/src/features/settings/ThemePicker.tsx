@@ -99,9 +99,7 @@ export function ThemePicker({ readOnly: readOnlyProp }: { readOnly: boolean }) {
           A custom theme your agent drafted is applied. Default theme goes back to Talos.
         </p>
       )}
-      <p className="m-0 text-sm text-text-2">
-        The same on all your devices. Light, dark and text size stay per device.
-      </p>
+      <p className="m-0 text-sm text-text-2">On all your devices. Light, dark and text size stay per device.</p>
       {note?.kind === 'error' && (
         <p role="alert" className="m-0 text-sm text-danger">
           {note.text}

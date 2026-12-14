@@ -34,14 +34,16 @@ Ports: `edge` 8080, `web` 3000, `core` 3939, `embed` 8080, `rerank` 8080, `db` 5
 |---|---|---|---|---|---|---|---|
 | `edge` | `edge/Dockerfile` | `caddy-nonroot run --config /etc/caddy/Caddyfile --adapter caddyfile` | `/healthz` | 60 | on failure | 5 | |
 | `web` | `railway/web.Dockerfile` | `node web-start.mjs` | `/healthz` | 60 | on failure | 5 | |
-| `core` | `Dockerfile` | `node src/server.ts` | `/healthz` | 60 | on failure | 5 | |
+| `core` | `Dockerfile` | `node src/server.ts` | `/healthz/live` | 60 | on failure | 5 | |
 | `embed` | `railway/embed.Dockerfile` | `/app/entrypoint.sh text-embeddings-router --json-output` | `/health` | 120 | on failure | 5 | |
 | `rerank` | `railway/rerank.Dockerfile` | `/app/entrypoint.sh text-embeddings-router --json-output` | `/health` | 120 | on failure | 5 | |
 | `migrate` | `Dockerfile` | `node src/migrate-cli.ts` | | | never | | |
 | `admin` | `Dockerfile` | `node src/admin-cli.ts` | | | never | | |
 | `backup` | `railway/backup.Dockerfile` | `/app/railway/backup/entrypoint.sh node /app/railway/backup/backup.mjs` | | | never | | `17 3 * * *` |
 
-Timeouts are in seconds. An empty healthcheck cell means no healthcheck. `admin`'s start command is changed per run (see step 9) and put back to this one after.
+Timeouts are in seconds. An empty healthcheck cell means no healthcheck.
+
+**`core`'s healthcheck is `/healthz/live`, not `/healthz`.** It answers 200 only when the build has every feature live Nyx depends on (`src/live-features.ts`: Claude's claude.com sign-in callback, and several relays in `NYX_RELAY_CALLBACK` separated by commas), and 503 naming the missing one otherwise. A core built from an older commit has no such path and answers 404, so its deploy fails the healthcheck and Railway keeps serving the running core: a deploy that would cut off Claude's claude.com sign-in or a relay is refused. **Order when moving a running core to this path:** every source the core is deployed from (this repository's `apps/nyx` and the Nyx repository itself) must have `/healthz/live` first, or a good deploy from the one without it is refused. Then deploy a core that has it, check `GET /healthz/live` on it answers 200 from inside the platform's network, and only then change the healthcheck path in the service's Settings. Changed first, the redeploy the change starts fails its healthcheck and is refused, and the old core keeps serving with the old settings (rule 3). `admin`'s start command is changed per run (see step 9) and put back to this one after.
 
 Set the build context to `apps/nyx`. The Dockerfile paths in the table are relative to that directory.
 
@@ -128,7 +130,7 @@ On `core` set:
 - `NYX_HOST=0.0.0.0` (the image default). **If your environment is a legacy one (created before 2025-10-16, IPv6 only on the private network), set `NYX_HOST=::`** (Railway docs: Private Networking, How it works).
 - `NYX_DATABASE_URL`: the `nyx_app` login (user `nyx_app`, the password from `NYX_APP_PASSWORD`) on the **private** address of `db`.
 - `NYX_PUBLIC_URL`: `<PUBLIC_URL>` (https).
-- For hosted Talos access, set `NYX_RELAY_CALLBACK` to the exact HTTPS callback on your relay. See “Hosted relay access” in README.md for client registration and scopes.
+- For hosted Talos access, set `NYX_RELAY_CALLBACK` to the exact HTTPS callback on your relay, or to several separated by commas (one per relay whose Talos may connect). See “Hosted relay access” in README.md for client registration and scopes.
 - `NYX_JWT_KEYS`, `NYX_COOKIE_KEY`, `NYX_EDGE_KEY`.
 - `NYX_ALLOWED_EMAILS`, `NYX_GOOGLE_CLIENT_ID`, `NYX_GOOGLE_CLIENT_SECRET` (from step 2).
 - Do **not** set `NYX_DEV` or `NODE_ENV` (the image is production). The development token issuer and sign-in shortcut are not in the image at all, in no layer.

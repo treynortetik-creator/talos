@@ -9,7 +9,7 @@ import { EDGE_ROUTES_HASH } from '../src/edge.ts';
 const ROOT = new URL('..', import.meta.url).pathname;
 const read = (p: string) => readFileSync(`${ROOT}${p}`, 'utf8');
 const DOCKERFILES = ['Dockerfile', 'edge/Dockerfile', 'railway/web.Dockerfile', 'railway/embed.Dockerfile', 'railway/rerank.Dockerfile', 'railway/backup.Dockerfile'];
-const SERVICES: Record<string, { file: string; health: boolean; path?: string }> = { core: { file: 'Dockerfile', health: true }, web: { file: 'railway/web.Dockerfile', health: true }, edge: { file: 'edge/Dockerfile', health: true },
+const SERVICES: Record<string, { file: string; health: boolean; path?: string }> = { core: { file: 'Dockerfile', health: true, path: '/healthz/live' }, web: { file: 'railway/web.Dockerfile', health: true }, edge: { file: 'edge/Dockerfile', health: true },
   embed: { file: 'railway/embed.Dockerfile', health: true, path: '/health' }, rerank: { file: 'railway/rerank.Dockerfile', health: true, path: '/health' }, migrate: { file: 'Dockerfile', health: false }, admin: { file: 'Dockerfile', health: false }, backup: { file: 'railway/backup.Dockerfile', health: false } };
 
 describe('Dockerfiles (static)', () => {

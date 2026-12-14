@@ -195,6 +195,7 @@ describe('jira poller (fake fetch)', () => {
     expect(sent.jql).toBe(jqlFor(NOW, later))
     expect(sent.jql).toMatch(/updated >= -\d+m ORDER BY updated ASC$/)
     expect(sent.expand).toBe('changelog')
+    expect(sent.fields).toContain('creator')
     const cur = JSON.parse(r?.cursor ?? '{}')
     expect(cur.since).toBe(Date.parse('2026-10-28T15:02:00.000+0000'))
     expect(cur.since).toBeGreaterThan(NOW)
@@ -322,4 +323,96 @@ it('reports both assignment at creation and the first comment on the issue', asy
   const delivery = raw(JSON.stringify({ talos: { me: 'acct-me', since: NOW }, issue }), { 'x-talos-poll': 'jira' })
   const events = await jira.normalize(delivery, conn({ integration: 'jira' }))
   expect(events.map((event) => event.kind).sort()).toEqual(['jira.assigned', 'jira.comment'])
+})
+
+it('keeps a Jira comment mention and separates text across a hard break', async () => {
+  const body = {
+    type: 'doc',
+    version: 1,
+    content: [
+      {
+        type: 'paragraph',
+        content: [
+          { type: 'mention', attrs: { id: 'owner', text: '@Owner' } },
+          { type: 'text', text: ' review' },
+          { type: 'hardBreak' },
+          { type: 'text', text: 'tomorrow' },
+        ],
+      },
+    ],
+  }
+  const payload = {
+    webhookEvent: 'comment_created',
+    issue: { key: 'EX-1' },
+    comment: { id: '123', body },
+    user: { displayName: 'Alex Example' },
+  }
+  const [event] = await getIntegration('jira').normalize(raw(JSON.stringify(payload)), conn({ integration: 'jira' }))
+  expect(event?.summary).toContain('@Owner review tomorrow')
+})
+
+it('does not report a deleted Jira comment as newly posted', async () => {
+  const event = {
+    webhookEvent: 'comment_deleted',
+    issue: { key: 'EX-1', fields: { summary: 'Release' } },
+    comment: { id: '123', body: 'Withdrawn estimate' },
+    user: { displayName: 'Owner' },
+  }
+  const events = await getIntegration('jira').normalize(raw(JSON.stringify(event)), conn({ integration: 'jira' }))
+  expect(events.map((e) => e.summary).join(' ')).not.toContain('Owner commented: Withdrawn estimate')
+  expect(events).toMatchObject([{ kind: 'jira.comment', summary: 'Owner deleted a comment' }])
+})
+
+it.each([
+  ['comment_created', 'Owner commented: New estimate'],
+  ['comment_updated', 'Owner edited a comment: New estimate'],
+])('describes the Jira %s action and includes the comment text', async (webhookEvent, summary) => {
+  const event = {
+    webhookEvent,
+    issue: { key: 'EX-1', fields: { summary: 'Release' } },
+    comment: { id: '123', body: 'New estimate' },
+    user: { displayName: 'Owner' },
+  }
+  const events = await getIntegration('jira').normalize(raw(JSON.stringify(event)), conn({ integration: 'jira' }))
+  expect(events).toMatchObject([{ kind: 'jira.comment', summary }])
+})
+
+it('skips a polled issue the owner created and assigned to themselves', async () => {
+  const owner = { accountId: 'owner', displayName: 'Owner' }
+  const issue = {
+    key: 'EX-1',
+    fields: {
+      summary: 'Check report',
+      created: new Date(NOW).toISOString(),
+      reporter: owner,
+      assignee: owner,
+    },
+  }
+  const payload = { talos: { me: owner.accountId, since: NOW - 60_000 }, issue }
+  const events = await getIntegration('jira').normalize(
+    raw(JSON.stringify(payload), { 'x-talos-poll': 'jira' }),
+    conn({ integration: 'jira' }),
+  )
+  expect(events.map((e) => [e.kind, e.priority])).toEqual([])
+})
+
+it('uses the Jira creator over the reporter for assignments without dropping other comments', async () => {
+  const owner = { accountId: 'owner', displayName: 'Owner' }
+  const other = { accountId: 'other', displayName: 'Other' }
+  const created = new Date(NOW).toISOString()
+  const poll = (creator: typeof owner, reporter: typeof owner) => {
+    const comment = { comments: [{ id: '1', author: other, created, body: 'First comment' }] }
+    const issue = { key: 'EX-1', fields: { created, creator, reporter, assignee: owner, comment } }
+    const payload = { talos: { me: owner.accountId, since: NOW - 60_000 }, issue }
+    return getIntegration('jira').normalize(
+      raw(JSON.stringify(payload), { 'x-talos-poll': 'jira' }),
+      conn({ integration: 'jira' }),
+    )
+  }
+
+  expect(await poll(owner, other)).toMatchObject([{ kind: 'jira.comment' }])
+  expect(await poll(other, owner)).toMatchObject([
+    { kind: 'jira.comment' },
+    { kind: 'jira.assigned', priority: 'high', actor: { name: 'Other' }, dedup_key: 'jira:EX-1:created' },
+  ])
 })

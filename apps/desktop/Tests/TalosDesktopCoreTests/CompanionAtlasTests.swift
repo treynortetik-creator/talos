@@ -26,7 +26,7 @@ struct CompanionAtlasTests {
     #expect(a.cell == CGSize(width: 96, height: 104))
     #expect(a.anchor == CGPoint(x: 96, y: 200))
     // The fixture is the spec 9.1 art: the twelve original names. The antics sheet came later, and an older bundle simply lacks it.
-    let original = CompanionAtlas.knownClips.filter { !["sit", "nap", "stretch", "scratch", "stumble", "tinker", "sleep", "wake", "wake-low", "idle-loop", "idle-look", "needs-loop", "needs-beckon", "needs-tap"].contains($0) }
+    let original = CompanionAtlas.knownClips.filter { !["sit", "nap", "stretch", "scratch", "stumble", "tinker", "sleep", "wake", "wake-low", "idle-loop", "idle-look", "needs-loop", "needs-beckon", "needs-tap", "sleep-loop"].contains($0) }
     #expect(Set(a.clips.keys) == Set(original))
     #expect(a.rejected.isEmpty)
     #expect(a.clip("waving")?.frames.map(\.ms) == [140, 120, 120, 200])

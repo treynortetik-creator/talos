@@ -37,7 +37,11 @@ section if anything is unresolved, and a `## Related` section.
    someone reading this in a year, and that someone is you.
 6. **Supersede, don't delete.** Mark the old note `status: superseded` and point
    at what replaced it. History is useful; a stale note pretending to be current
-   is not.
+   is not. Put `superseded_by: [[new-note]]` on the old note and, if you like,
+   `supersedes: [[old-note]]` on the new one. Search still finds a superseded
+   note and labels it `[SUPERSEDED by ...]`, but ranks it lower: with the reranker on, below the
+   current notes the reranker ranked; without it, its score is multiplied by 0.3, so it can still
+   beat a weak current match.
 7. **The body is facts only.** Anything the agent *inferred* rather than read or
    was told goes at the bottom under `## Open questions`, phrased as a question
    for a human — never as a statement, and never cited or built on anywhere else.

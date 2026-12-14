@@ -223,7 +223,10 @@ export class SeenTracker {
    * (at most once), together with anything over 14 days old. Entries of this run, and of another process that is still alive
    * (a thread's own worker session, a superseded bridge), stay.
    */
-  takeUnansweredFromEarlierRuns(isAlive: (pid: number) => boolean = pidAlive): Map<string, string[]> {
+  takeUnansweredFromEarlierRuns(
+    isAlive: (pid: number) => boolean = pidAlive,
+    isQueued: (messageId: string) => boolean = () => false,
+  ): Map<string, string[]> {
     const out = new Map<string, string[]>()
     if (!this.persist) return out
     const now = this.persist.clock.now()
@@ -237,6 +240,13 @@ export class SeenTracker {
         continue
       }
       if (e.pid !== process.pid && isAlive(e.pid)) continue
+      // Still waiting in Main's inbox (queued before the restart, never read): this session will be handed it, so it is not lost.
+      // It is adopted by this run so the reply this session posts settles it; reporting it would make the agent answer twice (#1433).
+      if (isQueued(id)) {
+        all[id] = { thread: e.thread, at: e.at, run: this.run, pid: process.pid }
+        changed = true
+        continue
+      }
       out.set(e.thread, [...(out.get(e.thread) ?? []), id])
       delete all[id]
       changed = true
@@ -475,6 +485,17 @@ export async function postSystemNotice(
   }
 }
 
+/** Is the owner message still in Main's inbox (queued, not yet acknowledged by Main's next read)? */
+function queuedForMain(ctx: BridgeContext, messageId: string): boolean {
+  try {
+    return !!ctx.store.db
+      .query("SELECT 1 FROM main_inbound WHERE json_extract(notification,'$.meta.message_id')=? LIMIT 1")
+      .get(messageId)
+  } catch {
+    return false // no inbox table yet
+  }
+}
+
 /**
  * D39, once per process: tell the owner (a line in the thread) and the agent (a system notification) about owner messages an
  * EARLIER session was handed and never touched. Called from `ready`, which fires on every reconnect, so the once-per-process
@@ -483,7 +504,7 @@ export async function postSystemNotice(
  */
 export async function reportUnansweredFromEarlierRuns(ctx: BridgeContext): Promise<void> {
   if (ctx.mode !== 'live' || ctx.worker) return
-  const byThread = ctx.seen.takeUnansweredFromEarlierRuns()
+  const byThread = ctx.seen.takeUnansweredFromEarlierRuns(undefined, (id) => queuedForMain(ctx, id))
   if (byThread.size === 0) return
   const total = [...byThread.values()].reduce((n, ids) => n + ids.length, 0)
   const many = total > 1

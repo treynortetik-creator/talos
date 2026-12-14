@@ -2,10 +2,11 @@
 // systems). Against the in-memory fake client. None of them asks for a passkey (owner ruling 2026-11-14), trust mode or not.
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { HealthScreen } from '../../src/features/health/HealthScreen.tsx'
+import { HealthScreen, ToolApprovals } from '../../src/features/health/HealthScreen.tsx'
 import { PermissionRelaySwitch } from '../../src/features/health/PermissionRelaySwitch.tsx'
 import { WorkWording } from '../../src/features/integrations/WorkWording.tsx'
 import { NOT_CONNECTED_LINE } from '../../src/features/settings/offline.ts'
+import { ApprovalsSection } from '../../src/features/settings/sections.tsx'
 import { renderWith, setup } from '../cards/helpers.tsx'
 import { statusOf } from '../health/status.ts'
 
@@ -23,12 +24,20 @@ function stubStatus() {
 const withConfig = (client: ReturnType<typeof setup>, over: Record<string, unknown>) =>
   client.store.setState((s) => (s.config ? { ...s, config: { ...s.config, ...over } } : s))
 
-describe('Health: the permission relay switch', () => {
+// The Approvals panel of Privacy & sharing: trust mode, the settings lock, the extra lock, always-allowed and the tool-prompts switch.
+const Approvals = () => (
+  <>
+    <ApprovalsSection />
+    <ToolApprovals />
+  </>
+)
+
+describe('Approvals: the permission relay switch', () => {
   it('shows the saved state, and a change saves as one signed patch with no passkey', async () => {
     stubStatus()
     const client = setup()
     withConfig(client, { permission_relay: false })
-    renderWith(<HealthScreen />, client, '/settings/health')
+    renderWith(<Approvals />, client, '/settings/privacy-sharing')
     const row = screen.getByTestId('permission-relay-state')
     expect(row.textContent).toMatch(/approval cards: Off/)
     const sw = within(row).getByRole('switch')
@@ -62,7 +71,7 @@ describe('Health: the permission relay switch', () => {
     stubBeat(false)
     const client = setup()
     withConfig(client, { permission_relay: true })
-    renderWith(<HealthScreen />, client, '/settings/health')
+    renderWith(<Approvals />, client, '/settings/privacy-sharing')
     const row = screen.getByTestId('permission-relay-state')
     await waitFor(() => expect(row.textContent).toMatch(/approval cards: On after restart/))
     expect(row.textContent).toMatch(/Restart your agent/)
@@ -89,13 +98,13 @@ describe('Health: the permission relay switch', () => {
     vi.stubGlobal('fetch', f)
     const client = setup()
     withConfig(client, { permission_relay: true })
-    renderWith(<PermissionRelaySwitch declared={false} />, client, '/settings/health')
+    renderWith(<PermissionRelaySwitch declared={false} />, client, '/settings/privacy-sharing')
     expect(screen.getByTestId('permission-relay-state').textContent).toMatch(/On after restart/)
     cleanup()
-    renderWith(<PermissionRelaySwitch declared={true} />, client, '/settings/health')
+    renderWith(<PermissionRelaySwitch declared={true} />, client, '/settings/privacy-sharing')
     expect(screen.getByTestId('permission-relay-state').textContent).not.toMatch(/after restart/)
     cleanup()
-    renderWith(<PermissionRelaySwitch />, client, '/settings/health')
+    renderWith(<PermissionRelaySwitch />, client, '/settings/privacy-sharing')
     expect(screen.getByTestId('permission-relay-state').textContent).not.toMatch(/after restart/)
     expect(f).not.toHaveBeenCalled()
   })
@@ -104,7 +113,7 @@ describe('Health: the permission relay switch', () => {
     stubBeat(true)
     const client = setup()
     withConfig(client, { permission_relay: true })
-    renderWith(<HealthScreen />, client, '/settings/health')
+    renderWith(<Approvals />, client, '/settings/privacy-sharing')
     await waitFor(() => expect(screen.getByTestId('permission-relay-state').textContent).toMatch(/cards: On/))
     await new Promise((r) => setTimeout(r, 50))
     expect(screen.getByTestId('permission-relay-state').textContent).not.toMatch(/after restart/)
@@ -114,7 +123,7 @@ describe('Health: the permission relay switch', () => {
     stubBeat(undefined)
     const client = setup()
     withConfig(client, { permission_relay: true })
-    renderWith(<HealthScreen />, client, '/settings/health')
+    renderWith(<Approvals />, client, '/settings/privacy-sharing')
     await new Promise((r) => setTimeout(r, 50))
     expect(screen.getByTestId('permission-relay-state').textContent).not.toMatch(/after restart/)
   })
@@ -123,7 +132,7 @@ describe('Health: the permission relay switch', () => {
     stubStatus()
     const client = setup()
     withConfig(client, { permission_relay: false, trust_mode: true })
-    renderWith(<HealthScreen />, client, '/settings/health')
+    renderWith(<Approvals />, client, '/settings/privacy-sharing')
     fireEvent.click(within(screen.getByTestId('permission-relay-state')).getByRole('switch'))
     await waitFor(() => expect(client.store.getState().config?.permission_relay).toBe(true))
   })
@@ -135,7 +144,7 @@ describe('Health: the permission relay switch', () => {
     client.patchConfig = async () => {
       throw new Error('Your Mac said no')
     }
-    renderWith(<HealthScreen />, client, '/settings/health')
+    renderWith(<Approvals />, client, '/settings/privacy-sharing')
     fireEvent.click(within(screen.getByTestId('permission-relay-state')).getByRole('switch'))
     expect((await screen.findByRole('alert')).textContent).toMatch(/Your Mac said no/)
     expect(within(screen.getByTestId('permission-relay-state')).getByRole('switch').getAttribute('aria-checked')).toBe(
@@ -147,7 +156,7 @@ describe('Health: the permission relay switch', () => {
     stubStatus()
     const client = setup({ macOffline: true })
     withConfig(client, { permission_relay: true })
-    renderWith(<HealthScreen />, client, '/settings/health')
+    renderWith(<Approvals />, client, '/settings/privacy-sharing')
     const row = screen.getByTestId('permission-relay-state')
     expect(within(row).getByRole('switch').hasAttribute('disabled')).toBe(true)
     expect(row.textContent).toMatch(/is offline, so this can’t change now/)
@@ -158,7 +167,7 @@ describe('Health: the permission relay switch', () => {
     const client = setup({ macOffline: true }) // the last word about the Mac, from before the drop: not current
     withConfig(client, { permission_relay: true })
     client.store.setState({ connection: 'offline' } as never)
-    renderWith(<HealthScreen />, client, '/settings/health')
+    renderWith(<Approvals />, client, '/settings/privacy-sharing')
     const row = screen.getByTestId('permission-relay-state')
     expect(within(row).getByRole('switch').hasAttribute('disabled')).toBe(true)
     expect(row.textContent).toContain(NOT_CONNECTED_LINE)

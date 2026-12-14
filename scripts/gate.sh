@@ -548,9 +548,13 @@ swift_build() {
   # waits for it, and it for a CI run). This function runs again inside the hold, where `held desktop` is true and `lock` stays empty.
   # The hold is over before the gate's own heavy-lock hold starts, so the two never wait for each other.
   if [ -f "$GS/heavy-lock.sh" ] && ! bash "$GS/heavy-lock.sh" held desktop; then
-    export GS TALOS_TEST_TIME_FACTOR
-    export -f swift_build swift_limited say
-    bash "$GS/heavy-lock.sh" desktop "gate swift build ($p)" -- bash -c '[ ! -f "$GS/live-fence.sh" ] || . "$GS/live-fence.sh"; swift_build "$1"' swift_build "$p"
+    # the exports live in a subshell: in the gate's own shell they would hand `say` to every later step's children,
+    # shadowing a real or stand-in say on PATH
+    (
+      export GS TALOS_TEST_TIME_FACTOR
+      export -f swift_build swift_limited say
+      bash "$GS/heavy-lock.sh" desktop "gate swift build ($p)" -- bash -c '[ ! -f "$GS/live-fence.sh" ] || . "$GS/live-fence.sh"; swift_build "$1"' swift_build "$p"
+    )
     return $?
   fi
   swift_limited "$p" "$lim" swift build --build-tests "${flags[@]+"${flags[@]}"}"

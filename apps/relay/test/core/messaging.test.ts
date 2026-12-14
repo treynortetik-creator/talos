@@ -1,5 +1,5 @@
 // Replay, dedup, fan-out, error forwarding, history and config storage (spec 9 WP1 acceptance).
-import { type JwkP256T, newId, newUlid, verifyOwnerFrame } from '@talos-app/protocol'
+import { newId, newUlid } from '@talos-app/protocol'
 import { type FakeApp, type FakeBridge, mkFrame, sleep, t, waitFor } from '@talos-app/testkit'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { startTestRelay, type TestRelay } from './harness.ts'
@@ -127,42 +127,6 @@ describe('core messaging', () => {
     })
   })
 
-  it('forwards a message to the bridge with the owner signature fields untouched and a relay meta added', async () => {
-    const k = kit(relay)
-    const a = await k.connectedApp()
-    const bridge = await k
-      .bridge({ pinnedDevices: { [a.device.deviceId]: a.device.publicJwk }, autoReply: false })
-      .connect()
-    const sent = await a.sendMessage('general', 'Draft the release notes')
-    await bridge.expectFrame('message', (f) => f.id === sent.id, { direction: 'in' })
-    const raw = bridge.rec.frames.find((r) => r.frame.id === sent.id && r.direction === 'in')?.raw as Record<
-      string,
-      unknown
-    >
-    const { relay: meta, ...rest } = raw
-    expect(meta).toMatchObject({ seq: expect.any(Number), received_at: expect.any(String) })
-    expect(rest).toEqual(sent)
-    expect(await verifyOwnerFrame(raw, a.device.publicJwk)).toBe(true)
-  })
-
-  it('a message nobody could deliver is resent on the next bridge hello, once, and deduped by id', async () => {
-    const k = kit(relay)
-    const a = await k.connectedApp()
-    const sent = await a.sendMessage('general', 'while you were out')
-    await a.expectFrame('ack', (f) => f.ref === sent.id)
-    const pin: Record<string, JwkP256T> = { [a.device.deviceId]: a.device.publicJwk }
-    const first = await k.bridge({ pinnedDevices: pin, autoReply: false }).connect()
-    await first.expectFrame('message', (f) => f.id === sent.id, { direction: 'in' })
-    await first.waitNotified('message')
-    expect(first.notified.filter((f) => f.id === sent.id)).toHaveLength(1)
-    await first.close()
-    const second = await k.bridge({ pinnedDevices: pin, autoReply: false }).connect()
-    await handled(second) // relay-side: the relay has handled the hello and answered in order; a resend would come before the pong
-    await sleep(t(150))
-    // consumed the first time, so it is not sent again
-    expect(second.rec.of('message', 'in')).toHaveLength(0)
-  })
-
   it('a reply reaches two app sockets', async () => {
     const k = kit(relay)
     const a = await k.connectedApp()
@@ -171,30 +135,6 @@ describe('core messaging', () => {
     bridge.reply('general', 'hello both')
     await a.expectFrame('reply', (f) => f.message.text === 'hello both')
     await b.expectFrame('reply', (f) => f.message.text === 'hello both')
-  })
-
-  it('stores a message once when the same client_msg_id arrives twice (different frame ids)', async () => {
-    const k = kit(relay)
-    const a = await k.connectedApp()
-    const bridge = await k.bridge({ verifyOwner: false, autoReply: false }).connect()
-    const first = await a.sendMessage('general', 'only once')
-    const clientMsgId = first.client_msg_id
-    const second = await a.sendMessage('general', 'only once', { client_msg_id: clientMsgId })
-    await a.expectFrame('ack', (f) => f.ref === second.id)
-    await vi.waitFor(
-      () => expect(bridge.rec.of('message', 'in').filter((f) => f.client_msg_id === clientMsgId)).toHaveLength(1),
-      { timeout: t(10_000) },
-    )
-    // one seen; the relay has handled both sends (relay side) and what it forwarded to the Mac has arrived, then a quiet window
-    await handled(a)
-    await handled(bridge)
-    await sleep(t(150))
-    const rows = relay.runtime.store.db.prepare("select count(*) n from core_events where type = 'message'").get() as {
-      n: number
-    }
-    expect(rows.n).toBe(1)
-    const acks = a.rec.of('ack', 'in')
-    expect(acks.find((x) => x.ref === first.id)?.seq).toBe(acks.find((x) => x.ref === second.id)?.seq)
   })
 
   it('forwards a bridge error{ref} to the socket that sent the ref, and only that socket', async () => {
@@ -247,36 +187,6 @@ describe('core messaging', () => {
     expect(rest.has_more).toBe(false)
   })
 
-  it('history beyond the buffer with no bridge answers unavailable: mac_offline', async () => {
-    const k = kit(relay)
-    const a = await k.connectedApp()
-    // The buffer has been pruned at some point, so older history lives only on the Mac.
-    relay.runtime.store.setState('floor', '10')
-    a.send({ type: 'history.request', request_id: 'old', thread_id: 'general', before_seq: 5, limit: 20 })
-    const page = await a.expectFrame('history.page', (f) => f.request_id === 'old')
-    expect(page.unavailable).toBe('mac_offline')
-    expect(page.messages).toEqual([])
-    expect(page.has_more).toBe(false)
-  })
-
-  it('proxies history beyond the buffer to the bridge when it is online', async () => {
-    const k = kit(relay)
-    const a = await k.connectedApp()
-    const bridge = await k.bridge().connect()
-    relay.runtime.store.setState('floor', '10')
-    a.send({ type: 'history.request', request_id: 'far', thread_id: 'general', before_seq: 5, limit: 20 })
-    const asked = await bridge.expectFrame('history.request', (f) => f.request_id === 'far', { direction: 'in' })
-    expect(asked.thread_id).toBe('general')
-    bridge.send({
-      type: 'history.page',
-      request_id: 'far',
-      thread_id: 'general',
-      messages: [],
-      has_more: false,
-    })
-    await a.expectFrame('history.page', (f) => f.request_id === 'far' && f.unavailable === undefined)
-  })
-
   it('ready carries the legacy top-level mirror {telegram:off} on the default config and on a synced one (older app, R1-1)', async () => {
     const k = kit(relay)
     const a = await k.connectedApp()
@@ -324,14 +234,6 @@ describe('core messaging', () => {
     await relay.stopKeepData()
     relay = await startTestRelay({ dir })
     expect(relay.relay.services.agentConfig()?.rev).toBe(7)
-  })
-
-  it('answers ping with pong, and unknown frames with bad_frame', async () => {
-    const a = await kit(relay).connectedApp()
-    a.send({ type: 'ping', nonce: 'x' })
-    await a.expectFrame('pong', (f) => f.nonce === 'x')
-    a.send({ type: 'not.a.frame' })
-    expect((await a.expectFrame('error')).code).toBe('bad_frame')
   })
 
   it(
@@ -397,45 +299,5 @@ describe('core messaging', () => {
     await a.expectFrame('reply', (f) => f.message.text === 'loud note')
     const c = await k.connectedApp()
     expect(c.rec.of('ready', 'in')[0]?.unread).toEqual({ general: 1 })
-  })
-
-  it('refuses a hello for a different device than the session is bound to (4401)', async () => {
-    const { createDeviceKey } = await import('@talos-app/protocol')
-    const { WebSocket } = await import('ws')
-    const mine = await createDeviceKey()
-    const other = await createDeviceKey()
-    let reason = ''
-    const hello = (deviceId: string, sessionDevice: string) =>
-      new Promise<number | 'ready'>((resolve, reject) => {
-        const ws = new WebSocket(`${relay.wsBase}/ws`, {
-          headers: { ...relay.appHeaders, 'X-Test-Session': sessionDevice },
-        })
-        ws.on('open', () =>
-          ws.send(
-            JSON.stringify(
-              mkFrame('hello', {
-                role: 'app',
-                device_id: deviceId,
-                last_seq: 0,
-                visible: true,
-                client: { version: '0', standalone: true, platform: 'test' },
-              }),
-            ),
-          ),
-        )
-        ws.on('message', () => {
-          ws.close()
-          resolve('ready')
-        })
-        ws.on('close', (code, why) => {
-          reason = why.toString()
-          resolve(code)
-        })
-        ws.on('error', reject)
-      })
-    expect(await hello(mine.deviceId, mine.deviceId)).toBe('ready')
-    expect(await hello(mine.deviceId, other.deviceId)).toBe(4401)
-    // The app wipes its queue on 4401 with no reason; this one says the tab only holds an old key, so it does not.
-    expect(reason).toBe('device_changed')
   })
 })

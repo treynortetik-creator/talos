@@ -97,7 +97,7 @@ struct SetupFailureTests {
   }
 
   /// The installer's real exit-1 lines (install.sh in this tree; `theInstallerLinesAreTheScriptsOwn` pins them).
-  static let refusedLine = "FAILED at \"2/7 Agent folder\": /h/a exists, is not empty and is not a Talos agent. Nothing was touched. Pick a new folder with --agent-dir. If it is a partial copy from an earlier run of this script, move it aside (for example: mv /h/a /h/a.partial) and run ./install.sh again."
+  static let refusedLine = "FAILED at \"2/7 Agent folder\": /h/a exists, is not empty and is not a Talos agent. Nothing was touched. To keep it and start a fresh agent here, run: ./install.sh --move-existing-aside (quit the Talos app and stop agent sessions first). Or pick a new folder with --agent-dir. If it is a partial copy from an earlier run of this script, move it aside (for example: mv /h/a /h/a.partial) and run ./install.sh again."
   static let exit1Lines = [
     "FAILED at \"3/7\": pnpm install failed in /r. Nothing in /h/a was changed.",
     "FAILED at \"4/7\": The kit copy stopped part-way. /h/a now holds a partial copy. Move it aside (for example: mv /h/a /h/a.partial) and run ./install.sh again.",

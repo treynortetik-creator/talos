@@ -34,8 +34,9 @@ check() { local name="$1" want="$2" payload="$3"; shift 3; run "$payload"
   if [ "$got" = "allow" ] && [ "$(printf '%s' "$OUT" | tr -d '[:space:]')" != "{}" ]; then
     fail=$((fail+1)); printf "  FAIL %-66s allow was not exactly {}\n" "$name"; return; fi
   if [ "$got" != "$want" ]; then fail=$((fail+1)); printf "  FAIL %-66s got %s want %s\n" "$name" "$got" "$want"; return; fi
-  local n; for n in "$@"; do
-    if ! reason | grep -qF -- "$n"; then fail=$((fail+1)); printf "  FAIL %-66s reason lacks: %s\n" "$name" "$n"; return; fi
+  local n why; if [ "$#" -gt 0 ]; then why=$(reason); fi
+  for n in "$@"; do
+    if ! grep -qF -- "$n" <<<"$why"; then fail=$((fail+1)); printf "  FAIL %-66s reason lacks: %s\n" "$name" "$n"; return; fi
   done
   pass=$((pass+1)); printf "  ok   %-66s %s\n" "$name" "$got"; }
 

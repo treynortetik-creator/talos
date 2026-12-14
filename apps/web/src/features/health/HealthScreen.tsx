@@ -101,11 +101,10 @@ function ConnectionBlock() {
 }
 
 /** Settings shown here: the tool-prompts switch, and the relay limits (set on the server, so only a line). */
-function ReadOnlySettings({ limits, declared }: { limits: string | null; declared: boolean | undefined }) {
+function ReadOnlySettings({ limits }: { limits: string | null }) {
   return (
     <div data-testid="health-readonly" className="flex flex-col gap-1">
-      <h3 className="m-0 text-base font-medium">Tool prompts and limits</h3>
-      <PermissionRelaySwitch declared={declared} />
+      <h3 className="m-0 text-base font-medium">Server limits</h3>
       {limits && (
         <p className="m-0 text-sm" data-testid="relay-limits">
           <span className="font-medium">Talos server limits:</span>{' '}
@@ -114,6 +113,11 @@ function ReadOnlySettings({ limits, declared }: { limits: string | null; declare
       )}
     </div>
   )
+}
+
+export function ToolApprovals() {
+  const { state } = useHealthStatus()
+  return <PermissionRelaySwitch declared={state.status?.beat?.permission_relay_declared} />
 }
 
 export function HealthScreen() {
@@ -229,10 +233,7 @@ export function HealthScreen() {
         </ul>
       )}
 
-      <ReadOnlySettings
-        limits={status ? limitsLine(status.limits) : null}
-        declared={status?.beat?.permission_relay_declared}
-      />
+      <ReadOnlySettings limits={status ? limitsLine(status.limits) : null} />
 
       {notes.map((n) => (
         <p key={n} data-testid="health-note" className="m-0 text-sm text-text-2">

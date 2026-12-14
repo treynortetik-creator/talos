@@ -4,22 +4,63 @@
 // owner's, signed by a device key. The page runs in an opaque origin with no network, so everything must be inline.
 import { createHash } from 'node:crypto'
 import { basename } from 'node:path'
-import { type MessageT, newId, PAGE_LIMITS, PAGES_FULL, PageId, PagePublished, PageTitle } from '@talos-app/protocol'
+import {
+  newId,
+  PAGE_LIMITS,
+  PAGES_FULL,
+  PageId,
+  PagePublished,
+  type PagePublishedT,
+  PageTitle,
+} from '@talos-app/protocol'
 import type { BridgeContext } from '../context.ts'
+import { replyFrame } from '../frames-out.ts'
 import { type PagePost, postPage } from '../pages-relay.ts'
 import { AnswerLostError } from '../transport.ts'
 import { hubPage } from '../worker/hub-files.ts'
 import { fail, needStr, ok, postThreadArg, str, ToolError, threadProps } from './common.ts'
 import { OWN_THREAD, type ToolRecord } from './define.ts'
-import { deliverAgentMessage, snapshotUnanswered, workerOpts } from './send.ts'
+import { deliverAgentFrame, snapshotUnanswered, type UnansweredSnapshot, workerOpts } from './send.ts'
 
-/**
- * Pages the relay holds whose thread row the agent has not seen posted: the answer to the publish was lost, or the row failed to
- * post. The same bytes sent again come back `unchanged`, which alone posts no row; a page in here still gets its row.
- * Kept per process, on purpose: a session that restarts before the retry forgets it, and the owed row is then never posted. A row whose
- * ack was lost (the post threw, but the row went out) is posted a second time on the retry; the page itself is never made twice.
- */
-const rowOwed = new Set<string>()
+// Per session. A lost publish answer leaves a row to build. Once built, keep the original reply and the
+// owner messages it answers until the hub or relay takes it, even if the worker misses the acknowledgement.
+type PendingRow = {
+  settles: UnansweredSnapshot
+  frame?: ReturnType<typeof replyFrame>
+  sending?: Promise<void>
+}
+const pendingRows = new Map<string, PendingRow>()
+
+async function announcePage(
+  ctx: BridgeContext,
+  row: PendingRow,
+  page: PagePublishedT,
+  { threadId, title, pageId }: { threadId: string; title: string; pageId: string | undefined },
+) {
+  if (row.frame) {
+    // The hub shares history and the outbox with the worker. A local message alone proves nothing:
+    // we store it before sending. A relay sequence number or a queued frame means the hub took it.
+    if (ctx.store.outboxGet(row.frame.id) || ctx.store.getMessage(row.frame.message.id)?.seq !== undefined) {
+      ctx.seen.answered(threadId, row.settles)
+      return
+    }
+  } else {
+    const now = ctx.clock.now()
+    row.frame = replyFrame(now, {
+      id: newId('m'),
+      thread_id: threadId,
+      author: 'agent',
+      kind: 'text',
+      text: pageId ? `Updated the page “${title}”.` : `Published a page: “${title}”.`,
+      format: 'plain',
+      attachments: [],
+      via: ctx.mode === 'live' ? 'app' : 'headless',
+      created_at: new Date(now).toISOString(),
+      page: { page_id: page.page_id, title, version: page.version },
+    })
+  }
+  await deliverAgentFrame(ctx, row.frame, row.settles)
+}
 
 /** The page's bytes: the inline `html`, or the file at `file_path` under the path rules of `reply`'s `files`. */
 function pageBytes(ctx: BridgeContext, args: Record<string, unknown>): Uint8Array {
@@ -80,14 +121,16 @@ export const publishPage: ToolRecord = {
       if (pageId !== undefined && !PageId.safeParse(pageId).success)
         throw new ToolError('page_id is not a page id (it looks like pg_ followed by 26 letters and digits)')
       const html = pageBytes(ctx, args)
-      const key = `${threadId}:${pageId ?? ''}:${createHash('sha256').update(html).digest('hex')}`
       const args2 = { threadId, title, ...(pageId ? { pageId } : {}), html }
       let res: PagePost
       try {
         res = ctx.worker?.hub ? await hubPage(ctx.worker.hub, args2) : await postPage(ctx.http, args2)
       } catch (e) {
         // the page may be at the relay with no row in the thread: the retry must still post it
-        if (e instanceof AnswerLostError && pageId) rowOwed.add(key)
+        if (e instanceof AnswerLostError && pageId) {
+          const key = `${threadId}:${pageId}:${createHash('sha256').update(html).digest('hex')}`
+          if (!pendingRows.has(key)) pendingRows.set(key, { settles })
+        }
         throw e
       }
       if (res.status === 404)
@@ -102,26 +145,17 @@ export const publishPage: ToolRecord = {
         throw new ToolError(`The relay did not take the page (HTTP ${res.status}). Try again.`)
       const out = PagePublished.safeParse(res.body)
       if (!out.success) throw new ToolError('The relay answered with something that is not a published page.')
-      // the page in the chat: one agent message per new page or version (the same bytes again post nothing); an app that
-      // knows pages shows it as a page card and reads the live state (versions, share) from the relay when it shows it
-      if (!out.data.unchanged || rowOwed.has(key)) {
-        rowOwed.add(key)
-        const message: MessageT = {
-          id: newId('m'),
-          thread_id: threadId,
-          author: 'agent',
-          kind: 'text',
-          text: pageId ? `Updated the page “${title}”.` : `Published a page: “${title}”.`,
-          format: 'plain',
-          attachments: [],
-          via: ctx.mode === 'live' ? 'app' : 'headless',
-          created_at: new Date(ctx.clock.now()).toISOString(),
-          page: { page_id: out.data.page_id, title, version: out.data.version },
-        }
+      const key = `${threadId}:${out.data.page_id}:${out.data.version}`
+      const pending = pendingRows.get(key)
+      if (!out.data.unchanged || pending) {
+        const row: PendingRow = pending ?? { settles }
+        pendingRows.set(key, row)
         try {
-          await deliverAgentMessage(ctx, message, { settles })
-          rowOwed.delete(key)
+          row.sending ??= announcePage(ctx, row, out.data, { threadId, title, pageId })
+          await row.sending
+          pendingRows.delete(key)
         } catch (e) {
+          delete row.sending
           // the page is published either way: say so, so the agent does not publish it again
           return ok(
             JSON.stringify({ ...out.data, thread_message: `not posted: ${(e as Error).message}`.slice(0, 300) }),

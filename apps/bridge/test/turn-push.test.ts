@@ -420,3 +420,18 @@ test('a valid long Markdown reply produces a valid turn.push', async () => {
   expect(parseFrame(frame, direction).ok).toBe(true)
   expect(frame.text).toBe(markdownToPlain(prefix))
 })
+
+describe('turns completed between polls', () => {
+  test('two turns completed between polls each notify the owner', () => {
+    const x = setup()
+    const start = x.clock.now()
+    x.reply('First result.')
+    const firstEnd = ended(new Date(start + 100).toISOString())
+    x.clock.set(start + 200)
+    x.reply('Second result.')
+    x.clock.set(start + 300)
+    x.tp.onEvent(firstEnd)
+    x.tp.onEvent(ended(new Date(x.clock.now()).toISOString()))
+    expect(x.sent.map((p) => p.text)).toEqual(['First result.', 'Second result.'])
+  })
+})

@@ -234,6 +234,8 @@ public final class WorkerManager: @unchecked Sendable {
     var enterCheckToken = 0
     /// Since when (awake clock) the pointer has been held by text in Claude's input box; nil when it isn't.
     var draftSince: Double?
+    /// The pane's content and since when (awake clock) a hold that could go stale has held on it (WorkerStaleHold.swift); nil: none.
+    var staleHold: StaleHold?
     /// Whether this worker's notice records were checked against its screen since this copy of the app took it over.
     var recordsChecked = false
     /// The last screen text read and since when (awake clock): a dialog counts once the screen has held still.

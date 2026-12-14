@@ -26,6 +26,7 @@ import { writeJsonAtomic } from '../../src/fsutil.ts'
 import { openHistory } from '../../src/history-store.ts'
 import { claimMainInbound, mainEmitter, queueMainInbound } from '../../src/main-inbound.ts'
 import {
+  MAIN_CONTEXT_FILE,
   MAIN_POINTER,
   MAIN_SWITCH_FILE,
   MAIN_SWITCH_MAX_AGE_MS,
@@ -38,6 +39,7 @@ import { UsagePool } from '../../src/router/usage-pool.ts'
 import { sdkDesktopPath } from '../../src/sdk-thread/default-runtime.ts'
 import { TerminalFlip } from '../../src/sdk-thread/terminal-flip.ts'
 import { threadTraceService } from '../../src/sdk-thread/trace-service.ts'
+import { askMainCommand } from '../../src/session/sdk-main-command.ts'
 import { applyControl, claimControl, readSupervisorConfig, stopMarkerKind } from '../../src/supervisor/cli.ts'
 import { firstStartWiring } from '../../src/supervisor/first-start-wiring.ts'
 import { superviseHost } from '../../src/supervisor/host-platform.ts'
@@ -68,8 +70,13 @@ const roots: string[] = []
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
-function world(signedIn: boolean | Record<string, unknown> = true) {
-  const home = mkdtempSync(join(tmpdir(), 'talos-sdkhost-'))
+function world(signedIn: boolean | Record<string, unknown> = true, sdkOptions: Record<string, unknown> = {}) {
+  // The bridge refuses a chat socket past sun_path (104 bytes on macOS, 108 on Linux, counting the NUL; local-chat.ts), and a CI
+  // runner's per-run TMPDIR can be long enough to push <home>/run/chat.sock past it. Fall back to /tmp when it would.
+  const sockMax = process.platform === 'darwin' ? 104 : 108
+  const base =
+    Buffer.byteLength(join(tmpdir(), 'talos-sdkhost-XXXXXX', 'run', 'chat.sock')) < sockMax ? tmpdir() : '/tmp'
+  const home = mkdtempSync(join(base, 'talos-sdkhost-'))
   roots.push(home)
   const id = '11111111-2222-3333-4444-555555555555'
   const cfg = {
@@ -81,7 +88,12 @@ function world(signedIn: boolean | Record<string, unknown> = true) {
   }
   const save = () => writeFileSync(join(home, 'supervisor.json'), JSON.stringify(cfg))
   save()
-  const sdk = fakeSdkQuery(signedIn === true ? {} : signedIn === false ? { account: null } : { account: signedIn })
+  // kept so a test can sign in after a refusal: the fake child reads the account when it initializes
+  const sdkOpts: { account?: Record<string, unknown> | null } & Record<string, unknown> = {
+    ...(signedIn === true ? {} : signedIn === false ? { account: null } : { account: signedIn }),
+    ...sdkOptions,
+  }
+  const sdk = fakeSdkQuery(sdkOpts)
   let now = 100
   const audit: string[] = []
   const auditFields: Record<string, string>[] = []
@@ -122,12 +134,16 @@ function world(signedIn: boolean | Record<string, unknown> = true) {
     deps,
     pane,
     sdk,
+    sdkOpts,
     cfg,
     home,
     id,
     audit,
     auditFields,
     save,
+    advanceTo: (s: number) => {
+      now = s
+    },
     advance: async (s: number) => {
       now += s
       await host.tick()
@@ -2176,6 +2192,33 @@ it('pools SDK Main plan readings and counts each completed turn once', async () 
   await w.host.stop()
 })
 
+it('writes Main’s context from its own reply and the result’s window, and sdkMainState carries it (#1465)', async () => {
+  const w = world()
+  await w.host.start()
+  const child = w.sdk.last()
+  child.say({
+    type: 'assistant',
+    session_id: w.id,
+    parent_tool_use_id: null,
+    message: { usage: { input_tokens: 6, cache_creation_input_tokens: 1200, cache_read_input_tokens: 40000 } },
+  } as never)
+  child.say({
+    type: 'result',
+    subtype: 'success',
+    uuid: crypto.randomUUID(),
+    session_id: w.id,
+    usage: { input_tokens: 9, output_tokens: 3 },
+    modelUsage: { m: { contextWindow: 1_000_000 } },
+  } as never)
+  await flush()
+  expect(JSON.parse(readFileSync(join(w.home, MAIN_CONTEXT_FILE), 'utf8'))).toMatchObject({
+    session_id: w.id,
+    tokens: 41206,
+    window: 1_000_000,
+  })
+  await w.host.stop()
+})
+
 /** A clock that fires timers only when the test moves it, so a two-minute wait costs no real time. */
 function manualClock(): Clock & { advance(ms: number): void } {
   let t = 0
@@ -2305,6 +2348,94 @@ it('SDK Main wakes for a message queued while stopped', async () => {
   }
 })
 
+const SIGNED_IN = {
+  apiProvider: 'firstParty',
+  subscriptionType: 'Claude Max',
+  apiKeySource: 'none',
+  tokenSource: 'claude.ai',
+}
+function sendOwnerMessage(w: ReturnType<typeof world>, id: string) {
+  const history = openHistory(join(w.home, 'history.sqlite'))
+  try {
+    queueMainInbound(
+      history.db,
+      w.home,
+      { content: 'Hello', meta: { trust: 'owner', message_id: id, kind: 'text', thread_id: 'general' } },
+      w.deps.wallMs(),
+    )
+  } finally {
+    history.close()
+  }
+}
+
+it('SDK Main starts again on an explicit start after a refused sign-in', async () => {
+  const w = world(false)
+  try {
+    await w.host.start()
+    expect(w.host.status()).toMatchObject({ phase: 'stopped', stopReason: 'start_failed' })
+    expect(w.host.signedOut()).toBe(true)
+    w.sdkOpts.account = SIGNED_IN
+    await w.host.start()
+    await flush()
+    expect(w.sdk.children).toHaveLength(2)
+    expect(w.host.status().phase).toBe('running')
+  } finally {
+    await w.host.stop({ quiet: true })
+  }
+})
+
+it('the control-file start word starts SDK Main again after a refused sign-in', async () => {
+  const w = world(false)
+  const main = new MainRuntime(w.home, w.deps, w.sdk.queryFn)
+  try {
+    await main.attachOrStart(true)
+    expect(main.status()).toMatchObject({ phase: 'stopped', stopReason: 'start_failed' })
+    w.sdkOpts.account = SIGNED_IN
+    await applyControl(w.home, 'start', main)
+    await flush()
+    expect(w.sdk.children).toHaveLength(2)
+    expect(main.status().phase).toBe('running')
+  } finally {
+    await main.stop({ quiet: true })
+  }
+})
+
+it('SDK Main starts again for a new owner message after a refused sign-in', async () => {
+  const w = world(false)
+  try {
+    await w.host.start()
+    expect(w.host.status().phase).toBe('stopped')
+    w.sdkOpts.account = SIGNED_IN
+    sendOwnerMessage(w, 'm_after_refusal')
+    await w.advance(1)
+    await flush()
+    expect(w.sdk.children).toHaveLength(2)
+    expect(w.host.status().phase).toBe('running')
+    await w.host.tick()
+    expect(JSON.stringify(w.sdk.last().inputs)).toContain(MAIN_POINTER)
+  } finally {
+    await w.host.stop({ quiet: true })
+  }
+})
+
+it('SDK Main never retries a refused sign-in on its own across long waits', async () => {
+  const w = world(false)
+  try {
+    await w.host.start()
+    expect(w.host.status().phase).toBe('stopped')
+    w.sdkOpts.account = SIGNED_IN
+    for (let i = 1; i <= 5; i++) {
+      w.advanceTo(100 + i * 86_400)
+      await w.host.tick()
+      await flush()
+    }
+    expect(w.sdk.children).toHaveLength(1)
+    expect(w.host.status().phase).toBe('stopped')
+  } finally {
+    await w.host.stop({ quiet: true })
+  }
+})
+
 it('owner Stop interrupts SDK initialization', async () => {
   const w = world()
   const phases: string[] = []
@@ -2335,6 +2466,26 @@ it('owner Stop interrupts SDK initialization', async () => {
     whenStopWasPolled: 'stopped',
     ranAfterStop: false,
   })
+})
+
+it('the owner stop word keeps SDK Main stopped: no restart after it, even from a crash backoff (#1467)', async () => {
+  const w = world()
+  const main = new MainRuntime(w.home, w.deps, w.sdk.queryFn)
+  await main.attachOrStart(true)
+  w.sdk.last().exit(1)
+  await flush()
+  await main.tick()
+  expect(main.status().phase).toBe('waiting_to_restart')
+  await applyControl(w.home, 'stop', main)
+  expect(main.status().phase).toBe('stopped')
+  expect(stopMarkerKind(w.home)).toBe('owner')
+  for (let i = 0; i < 4; i++) {
+    await w.advance(30)
+    await main.tick()
+  }
+  expect(main.status().phase).toBe('stopped')
+  expect(w.sdk.children).toHaveLength(1)
+  expect(w.audit).not.toContain('main_sdk_restart')
 })
 
 it('ignores a cut marker after the wall clock moves back a day', async () => {
@@ -2371,6 +2522,101 @@ it('keeps the foreground query through an empty background task result', async (
     await flush()
     await w.host.tick()
     expect(child.closed).toBe(false)
+  } finally {
+    await w.host.stop()
+  }
+})
+
+// #1469: a typed slash command for SDK Main is answered by its host, through the one request and answer file
+async function mainCommand(w: ReturnType<typeof world>, line: string) {
+  // the run's live file (a real child's pid is not needed here): the epoch is the host's own
+  mkdirSync(join(w.home, 'run'), { recursive: true })
+  writeJsonAtomic(join(w.home, 'run/main-sdk-live'), {
+    session: w.id,
+    at: w.deps.wallMs(),
+    epoch: w.host['epoch'],
+    busy: false,
+  })
+  const ctx = {
+    paths: { home: w.home },
+    clock: { now: () => w.deps.wallMs(), setTimeout: (fn: () => void) => void setImmediate(fn), clearTimeout() {} },
+  } as unknown as BridgeContext
+  const asked = askMainCommand(ctx, line)
+  await flush()
+  await w.host.tick()
+  return asked
+}
+
+it('answers a typed /mcp for Main: the list in words, and enable and disable through the SDK toggle', async () => {
+  const w = world(true, {
+    mcp: [
+      { name: 'echo-test', status: 'connected' },
+      { name: 'files', status: 'failed' },
+    ],
+    commands: [{ name: 'compact' }],
+  })
+  await w.host.attachOrStart(true)
+  const child = w.sdk.last()
+  expect(await mainCommand(w, '/mcp')).toEqual({ ok: true, text: 'echo-test: connected\nfiles: failed' })
+  expect(await mainCommand(w, '/mcp disable echo-test')).toEqual({ ok: true, text: 'echo-test is off now.' })
+  expect(await mainCommand(w, '/mcp enable echo-test')).toEqual({ ok: true, text: 'echo-test is on now.' })
+  expect(child.toggles).toEqual([
+    ['echo-test', false],
+    ['echo-test', true],
+  ])
+  expect((await mainCommand(w, '/mcp disable nope')).ok).toBe(false)
+  expect(child.toggles).toHaveLength(2)
+  expect(child.inputs).toHaveLength(0) // nothing was typed into Main
+  await w.host.stop({ quiet: true })
+})
+
+it('types an SDK command into idle Main as a turn, and tells a busy Main to wait', async () => {
+  const w = world(true, { commands: [{ name: 'compact' }] })
+  await w.host.attachOrStart(true)
+  const child = w.sdk.last()
+  const a = await mainCommand(w, '/compact')
+  expect(a.ok).toBe(true)
+  expect(JSON.stringify(child.inputs)).toContain('/compact')
+  // that turn is still open: a second command waits
+  expect(await mainCommand(w, '/compact')).toMatchObject({
+    ok: false,
+    text: expect.stringContaining('turn is running'),
+  })
+  expect(child.inputs).toHaveLength(1)
+  await w.host.stop({ quiet: true })
+})
+
+it('starts with an appended prompt file relative to the agent folder', async () => {
+  for (const relative of [false, true]) {
+    const w = world()
+    const file = join(w.home, 'brief.md')
+    writeFileSync(file, 'Use short sentences.')
+    w.cfg.args.push('--append-system-prompt-file=' + (relative ? 'brief.md' : file))
+    w.save()
+    try {
+      await w.host.start()
+      expect(w.host.status().phase, relative ? 'relative path' : 'absolute path').toBe('running')
+      expect(w.sdk.last().options.systemPrompt).toMatchObject({ append: 'Use short sentences.' })
+    } finally {
+      await w.host.stop()
+    }
+  }
+})
+
+it('passes both configured plugin directories to the SDK child', async () => {
+  const w = world()
+  const dirs = ['calendar', 'notes'].map((name) => join(w.home, name))
+  for (const dir of dirs) {
+    mkdirSync(dir)
+    w.cfg.args.push('--plugin-dir', dir)
+  }
+  w.save()
+  try {
+    await w.host.start()
+    expect(w.host.status().phase).toBe('running')
+    const { args } = await sdkSpawn(w.sdk.last().options)
+    // the SDK writes each plugins entry as one `--plugin-dir=<path>` argument
+    expect(args.filter((arg) => arg.startsWith('--plugin-dir='))).toEqual(dirs.map((dir) => `--plugin-dir=${dir}`))
   } finally {
     await w.host.stop()
   }

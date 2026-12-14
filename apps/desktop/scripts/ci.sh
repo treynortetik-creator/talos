@@ -23,6 +23,15 @@ STAMP="$(bash scripts/tests-green-stamp.sh || true)"  # the tree the suite runs 
 # the install and release steps want the app that build-app.sh made. The names are the ones scripts/ci-local/jobs-swift.sh lists
 # (DESKTOP_STEPS), for a run that never started this script.
 FIRST_RED=""
+# Seven steps may be skipped, the install scripts' tests and the universal release build (is_release_step below), and only when no
+# release or install file changed since the last green desktop commit (release-dryrun-wanted.sh --steps: it says run for --full, the
+# nightly and a release, with no base, and whenever it fails or cannot tell; only its exit 1 skips). A skipped step is one `[skip]`
+# line saying why. guards-test.sh and the path-leak check of the release app (build-app.sh --release) are NEVER skipped.
+RELEASE_SKIP="" # asked at the first of them (a run that went red before them asks nothing)
+is_release_step() {
+  case "$1" in install-lock-test.sh | install-test.sh | release-install-test.sh | review-d6-install-test.sh | bundle-tools-test.sh | tmux-probe-test.sh | release-dryrun.sh) return 0 ;; esac
+  return 1
+}
 step() { # step <name> <command...>
   local name="$1"
   shift
@@ -32,11 +41,25 @@ step() { # step <name> <command...>
     [ -z "${CI_NOTRUN_FILE:-}" ] || echo "NOT RUN: $name ($FIRST_RED failed)" >> "$CI_NOTRUN_FILE"
     return 0
   fi
-  "$@" || FIRST_RED="$name"
+  if is_release_step "$name" && [ -z "$RELEASE_SKIP" ]; then
+    RELEASE_SKIP=0
+    bash scripts/release-dryrun-wanted.sh --steps || [ $? != 1 ] || RELEASE_SKIP=1
+  fi
+  if [ "$RELEASE_SKIP" = 1 ] && is_release_step "$name"; then
+    echo "[skip] $name: no release or install file changed since the last green desktop commit (nightly, release and --full runs do them all)"
+    return 0
+  fi
+  local t rc=0
+  t=$(date +%s)
+  "$@" || rc=$?
+  echo "[step] $(($(date +%s) - t))s exit $rc: $name" # same shape as ci-local's line, so a slow step shows in the job log
+  [ "$rc" -eq 0 ] || FIRST_RED="$name"
 }
 release_dryrun() {
-  if bash scripts/release-dryrun-wanted.sh; then bash scripts/release-dryrun.sh
-  else echo "release-dryrun: not run (no release script, entitlements or version changed)"; fi
+  local rc=0
+  bash scripts/release-dryrun-wanted.sh || rc=$?
+  if [ "$rc" = 1 ]; then echo "release-dryrun: not run (no release script, entitlements or version changed)" # only its exit 1 skips
+  else bash scripts/release-dryrun.sh; fi
 }
 # The main run is watched for pty masters its test process keeps (pty-watch.sh).
 if [ "${TALOS_GUI_TESTS:-0}" = 1 ]; then
@@ -56,8 +79,10 @@ step starvation-tests.sh bash scripts/starvation-tests.sh
 step gui-tests-test.sh bash scripts/gui-tests-test.sh
 step build-app.sh bash scripts/build-app.sh --release --out "$OUT"
 # The art inside the packed app must load too, not only the copy in the source tree.
+# Never skipped, whatever the skip says: the packed release app carries no path of this Mac but its TalosCheckout stamp (the universal dry run checks its own build too).
+step path-leak-check.sh bash scripts/path-leak-app-check.sh "$OUT/Talos.app" "$(cd ../.. && pwd)"
 step "test.sh(BuiltAppArt)" env TALOS_BUILT_APP="$OUT/Talos.app" bash scripts/test.sh --filter BuiltAppArt
-# guards-test.sh runs six scripts of its own (auto-update-apply-test.sh and the others in its name here): a NOT RUN line names them
+# guards-test.sh runs seven scripts of its own (auto-update-apply-test.sh and the others in its name here): a NOT RUN line names them
 step "guards-test.sh(auto-update-apply-test.sh,release-publish-test.sh,path-leak-test.sh,keychain-acl-check-test.sh,nested-code-test.sh,bundle-modes-check-test.sh,rpath-scrub-test.sh)" bash scripts/guards-test.sh
 step install-lock-test.sh bash scripts/install-lock-test.sh
 step install-test.sh bash scripts/install-test.sh "$OUT/Talos.app"

@@ -31,6 +31,7 @@ export function SettingsTab({ thread, form }: { thread: ThreadT; form: ThreadFor
         {!thread.archived && <ThreadFilesButton id={thread.id} />}
       </div>
 
+      <NotifyField form={form} />
       <NameField form={form} onEnter={() => void form.save()} />
       {rich ? (
         <>
@@ -42,7 +43,6 @@ export function SettingsTab({ thread, form }: { thread: ThreadT; form: ThreadFor
       )}
       <SaveRow form={form} />
 
-      <NotifyField form={form} />
       <LinkedThreadPicker thread={live} form={form} />
 
       {/* Sub-threads: hidden unless this Mac takes them (subthreads/1); the Mac judges the rules again and its refusal shows */}

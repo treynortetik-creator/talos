@@ -501,7 +501,7 @@ indexer's own try):
 
 ```sql
 CREATE VIRTUAL TABLE IF NOT EXISTS msg_fts USING fts5(
-  text, transcript, names, files, card,          -- one column per match_in value
+  text, share, transcript, names, files, card,
   tokenize = 'unicode61 remove_diacritics 2', prefix = '2 3');
 -- rowid = messages.ord. Filters join messages(thread_id, author, created_at). No change to the messages table.
 CREATE TABLE IF NOT EXISTS fts_files (media_id TEXT PRIMARY KEY, ord INTEGER NOT NULL, state TEXT NOT NULL);
@@ -513,6 +513,7 @@ CREATE TABLE IF NOT EXISTS fts_files (media_id TEXT PRIMARY KEY, ord INTEGER NOT
 | Column       | Content                                                                                                                                                           |
 | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `text`       | message text                                                                                                                                                      |
+| `share`      | Shared title, text and URL. Only searched under `from: any`. Both this column and the signed note in `text` use `match_in: text`.                                 |
 | `transcript` | `transcript.text`                                                                                                                                                 |
 | `names`      | attachment names, excluding `voice_reply`                                                                                                                         |
 | `files`      | text attachment contents (mime `text/*`, `application/json`, or `.md .txt .csv .log .json .yaml .yml`; ≤ 1 MiB; first 200 KB; the bridge's own media folder only) |
@@ -543,7 +544,7 @@ CREATE TABLE IF NOT EXISTS fts_files (media_id TEXT PRIMARY KEY, ord INTEGER NOT
   error, so it's dropped.
 - **Ranking, `relevance`** (fixed in rev 2; bm25 is lower-is-better):
   1. SQL takes the top 200 candidates by
-     `ORDER BY bm25(msg_fts, 4.0, 3.0, 2.0, 1.0, 1.5) ASC` (text, transcript, names, files, card).
+     `ORDER BY bm25(msg_fts, 4.0, 4.0, 3.0, 2.0, 1.0, 1.5) ASC` (text, share, transcript, names, files, card).
   2. JS re-ranks them by `score = (−bm25) / (1 + age_days / 30)` **descending**, ties broken by `created_at` newer
      first. A hit from today with the same relevance as one from a month ago scores about 2×.
   3. The cursor is an offset into the re-ranked 200, which is the cap for relevance results.
@@ -552,7 +553,7 @@ CREATE TABLE IF NOT EXISTS fts_files (media_id TEXT PRIMARY KEY, ord INTEGER NOT
   `EXISTS (SELECT 1 FROM json_each(m.json,'$.attachments') a WHERE json_extract(a.value,'$.role')='attachment' AND json_extract(a.value,'$.kind')!='voice_note')`.
   Voiced replies never count.
 - **`match_in`** for the page's hits (≤ 50): `highlight()` with the sentinels U+E000/U+E001 is run per column, in the
-  order text, transcript, names, files, card. The first column holding a sentinel wins, and its `snippet()` becomes the
+  order text, share, transcript, names, files, card. The first column holding a sentinel wins, and its `snippet()` becomes the
   snippet. Sentinels already in the source are stripped first. `marks` are the offsets after stripping.
 - **Cursor:** base64url of `{offset|ord, sort, qhash}`. A cursor for a different query → `bad_query`.
 - **Retention:** history keeps 90 days (`MESSAGE_RETENTION_MS`). WP-V2 adds `TALOS_APP_HISTORY_DAYS` (default 90,

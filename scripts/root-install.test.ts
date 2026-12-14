@@ -6,7 +6,19 @@ import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { calls, flag, MOD, mac, REPO, run, SCRIPT, sandbox, snapshot, treeHash } from './root-install-harness.ts'
+import {
+  calls,
+  firstInstall,
+  flag,
+  MOD,
+  mac,
+  REPO,
+  run,
+  SCRIPT,
+  sandbox,
+  snapshot,
+  treeHash,
+} from './root-install-harness.ts'
 
 describe('root install.sh', () => {
   it('a dry run on a fresh home lists every step and changes nothing', () => {
@@ -99,8 +111,8 @@ echo ${version}
   }, 120_000)
 
   it('a second run changes nothing and says so', () => {
-    const sb = sandbox()
-    expect(run(sb, ['--no-app', '--yes']).code).toBe(0)
+    const { sb, first } = firstInstall(['--no-app', '--yes'])
+    expect(first.code).toBe(0)
     const before = snapshot(sb.agent)
     const r = run(sb, ['--no-app', '--yes'])
     expect(r.code, r.out).toBe(0)
@@ -114,8 +126,8 @@ echo ${version}
   }, 120_000)
 
   it('refreshing an edited start-talos.sh keeps the old copy as a .bak', () => {
-    const sb = sandbox()
-    expect(run(sb, ['--no-app', '--yes']).code).toBe(0)
+    const { sb, first } = firstInstall(['--no-app', '--yes'])
+    expect(first.code).toBe(0)
     const launch = join(sb.agent, 'start-talos.sh')
     const edited = `${readFileSync(launch, 'utf8')}export ALEX_EXAMPLE_EDIT=1\n`
     writeFileSync(launch, edited)
@@ -185,8 +197,8 @@ echo ${version}
   }, 120_000)
 
   it('never overwrites a tuned CLAUDE.md', () => {
-    const sb = sandbox()
-    expect(run(sb, ['--no-app', '--yes']).code).toBe(0)
+    const { sb, first } = firstInstall(['--no-app', '--yes'])
+    expect(first.code).toBe(0)
     const tuned = '# Tuned by Alex Example\nKeep replies short.\n'
     writeFileSync(join(sb.agent, 'CLAUDE.md'), tuned)
     const r = run(sb, ['--no-app', '--yes'])

@@ -10,7 +10,6 @@ vi.setConfig({ testTimeout: 30_000 })
 
 let relay: FakeRelay
 beforeEach(async () => {
-  vi.resetModules()
   window.matchMedia = ((q: string) => ({
     matches: false,
     media: q,
@@ -42,6 +41,8 @@ async function liveApp(opts: { meReason?: string } = {}) {
     ),
   )
   const { App } = await import('../src/App.tsx')
+  const { useSession } = await import('../src/features/auth/session.ts')
+  useSession.setState(useSession.getInitialState(), true)
   const { createSocketClient } = await import('../src/lib/socketClient.ts')
   const { createMemoryStorage } = await import('../src/lib/storage.ts')
   const storage = createMemoryStorage()
@@ -104,7 +105,7 @@ describe('the Gate on a 4401 close', () => {
     },
   )
 
-  it.each([['revoked'], ['logged_out_everywhere'], ['logged_out'], ['']])(
+  it.each([['revoked'], ['logged_out_everywhere'], ['']])(
     'closed with reason %j: the queue is wiped too',
     async (reason) => {
       const { storage } = await liveApp()

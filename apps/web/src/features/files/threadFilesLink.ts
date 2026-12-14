@@ -7,7 +7,8 @@ import { useFeature } from '../../lib/v2Client.ts'
 export const THREAD_FILES_TITLE = 'Thread files'
 
 /** The path that opens one thread's folder. */
-export const threadFilesPath = (threadId: string) => `/files?t=${encodeURIComponent(threadId)}`
+export const threadFilesPath = (threadId: string, file?: string, line?: number) =>
+  `/files?t=${encodeURIComponent(threadId)}${file ? `&path=${encodeURIComponent(file)}` : ''}${file && line ? `&line=${line}` : ''}`
 
 /** Whether this Mac lists thread folders: the nav and the thread sheet offer Thread files only then. */
 export function useThreadFilesOn(): boolean {

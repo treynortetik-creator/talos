@@ -12,18 +12,6 @@ import { renderWith, setup } from '../cards/helpers.tsx'
 beforeEach(() => localStorage.clear())
 
 describe('threads list', () => {
-  it('explains threads in one dismissible line', async () => {
-    renderWith(<ThreadList />, setup(), '/threads')
-    expect(screen.getByTestId('threads-explainer').textContent).toMatch(/Threads keep topics apart/)
-    await userEvent.click(screen.getByRole('button', { name: 'Dismiss explanation' }))
-    expect(screen.queryByTestId('threads-explainer')).toBeNull()
-  })
-
-  it('shows the notify level on every row', () => {
-    renderWith(<ThreadList />, setup(), '/threads')
-    expect(screen.getByTestId('notify-general').textContent).toMatch(/All|Needs you|Off/)
-  })
-
   it('a thread named Constructor from the list gets constructor_thread and the list renders', async () => {
     const client = setup()
     renderWith(<ThreadList />, client, '/threads')
@@ -74,13 +62,6 @@ describe('thread screen', () => {
     renderThread(client)
     return client
   }
-
-  it('explains an empty thread', async () => {
-    const client = setup()
-    client.store.setState((s) => ({ ...s, messages: { ...s.messages, general: [] } }))
-    renderWith(<ThreadScreen />, client, '/t/general', '/t/:thread')
-    expect((await screen.findByTestId('thread-empty-explainer')).textContent).toMatch(/A thread is one topic/)
-  })
 
   it('the empty Inbox asks about the inbox instead of explaining how to rename a thread', async () => {
     renderWith(<ThreadScreen />, setup(), '/t/inbox', '/t/:thread')

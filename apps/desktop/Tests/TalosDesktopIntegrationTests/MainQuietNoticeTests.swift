@@ -51,10 +51,11 @@ struct MainQuietNoticeTests {
     defer { r.teardown(); keys.remove() }
     r.start()
     #expect(r.wait(25) { keys.keys.contains("DIGIT:2") }, why(r, keys))
-    // the rig's awake clock only moves when a test moves it: let the answer's wait for the screen to go run out, then the memory of a key that
-    // may have landed (the unchanged screen is offered again after it)
-    r.clock.advance(10)
-    #expect(r.wait(25) { r.audit.contains("main_notice_answered") }, why(r, keys))
+    // the rig's awake clock only moves when a test moves it, and the answer's wait for the screen to go starts its deadline only once the key has
+    // been sent (after it shows in the log). One jump can come before that deadline is set and then never reach it, so the clock moves on every
+    // look until the answer is audited: the wait runs out whatever the load, then the memory of a key that may have landed (the unchanged screen
+    // is offered again after it)
+    #expect(r.wait(25) { r.clock.advance(3); return r.audit.contains("main_notice_answered") }, why(r, keys))
     r.clock.advance(1000)
     #expect(r.wait(25) { r.sup.status.paneDialog != nil }, why(r, keys))
     // timing-ok: a negative window of several ticks

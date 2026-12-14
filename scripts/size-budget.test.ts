@@ -6,7 +6,7 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   type Budget,
@@ -86,7 +86,9 @@ const fnOfLines = (name: string, n: number) => `export function ${name}() {\n${'
 describe("today's tree against the budget", () => {
   const root = ROOT
   const b = loadBudget(root)
-  const agents = existsSync(join(root, 'AGENTS.md')) ? readFileSync(join(root, 'AGENTS.md'), 'utf8') : undefined
+  const agents = existsSync(join(root, 'docs/AGENT-GUIDE.md'))
+    ? readFileSync(join(root, 'docs/AGENT-GUIDE.md'), 'utf8')
+    : undefined
 
   it('passes when AGENTS.md fits, and prints every new file or function over the limit instead of failing on it', () => {
     const r = checkBudget(realTree(), b, agents)
@@ -99,8 +101,8 @@ describe("today's tree against the budget", () => {
   })
 })
 
-describe('AGENTS.md', () => {
-  const text = readFileSync(join(ROOT, 'AGENTS.md'), 'utf8')
+describe('docs/AGENT-GUIDE.md (the old AGENTS.md body)', () => {
+  const text = readFileSync(join(ROOT, 'docs/AGENT-GUIDE.md'), 'utf8')
 
   it('is under 12,000 characters', () => {
     expect(countChars(text)).toBeLessThanOrEqual(12000)
@@ -109,7 +111,9 @@ describe('AGENTS.md', () => {
   it('points only at files and folders that exist', () => {
     const noFences = text.replace(/```[\s\S]*?```/g, '')
     const spans = [...noFences.matchAll(/`([^`\n]+)`/g)].map((m) => m[1] ?? '')
-    const links = [...noFences.matchAll(/\]\(([^)#\s]+)(?:#[^)]*)?\)/g)].map((m) => m[1] ?? '')
+    const links = [...noFences.matchAll(/\]\(([^)#\s]+)(?:#[^)]*)?\)/g)].map((m) =>
+      relative(ROOT, resolve(ROOT, 'docs', m[1] ?? '')),
+    )
     const words = [...spans.flatMap((s) => s.split(/\s+/)), ...links]
     const KNOWN = /\.(ts|tsx|md|json|sh|yaml|yml|example|css|swift)$/
     const candidates = words

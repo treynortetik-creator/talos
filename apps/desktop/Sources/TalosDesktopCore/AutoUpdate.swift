@@ -18,6 +18,9 @@ public enum AutoUpdate {
   public static let quietCap: Double = 2 * 3600
   /// A key in an attached client this recently: the owner may be typing.
   public static let keysQuiet: Double = 120
+  /// The launch catch-up only (#1484): a thread session's draft, keys or busy read that has held on one unchanged pane, with no key in an
+  /// attached client, for this long (30 minutes: about 120 times the 15 s a live turn needs to rewrite its pane) no longer holds the catch-up.
+  public static let catchupStaleHold: Double = 1800
   /// Quiet must be seen this many looks in a row (a look every `quietPoll` seconds) before anything moves.
   public static let quietLooks = 2
   public static let quietPoll: Double = 30

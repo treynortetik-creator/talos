@@ -118,6 +118,32 @@ describe('publish_page', () => {
     expect(pageRows()).toHaveLength(2)
   })
 
+  test('a queued page row stays in the outbox and only answers messages from before the update', async () => {
+    h = await startHarness()
+    const args = { thread_id: 'general', title: 'Rota', html: HTML }
+    const first = json(await h.bridge.callTool('publish_page', args))
+    const update = { ...args, page_id: first.page_id, html: `${HTML}<p>v2</p>` }
+    const { transport, store, seen } = h.bridge.ctx
+    const send = transport.sendDurable.bind(transport)
+    const attempts: string[] = []
+    transport.sendDurable = async (frame) => {
+      if (frame.type !== 'reply') return send(frame)
+      attempts.push(frame.id)
+      store.outboxAdd(frame.id, frame.type, JSON.stringify(frame), h.bridge.ctx.clock.now())
+      throw new Error('connection closed after queueing')
+    }
+    seen.track('general', 'm_before_update')
+    const lost = json(await h.bridge.callTool('publish_page', update))
+    expect(lost.thread_message).toContain('not posted')
+    seen.track('general', 'm_after_update')
+    const retry = json(await h.bridge.callTool('publish_page', update))
+    expect(retry.unchanged).toBe(true)
+    expect(retry.thread_message).toBeUndefined()
+    expect(attempts).toHaveLength(1)
+    expect(store.outboxGet(attempts[0]!)).toBeDefined()
+    expect([...seen.unansweredIds('general')]).toEqual(['m_after_update'])
+  })
+
   test('another thread’s page is refused with what to do instead', async () => {
     h = await startHarness()
     h.relay.pages.set('pg_01JBF3V7Q8K2M4N6P8R0S2T4V9', { thread_id: 'work', title: 'x', versions: ['a'], current: 'a' })

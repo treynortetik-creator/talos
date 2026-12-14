@@ -37,6 +37,7 @@ export const DIALOG_KINDS = [
   'agent_question',
   'usage_limit',
   'generic_select',
+  'account_switch',
 ] as const
 export const DialogKind = z.enum(DIALOG_KINDS)
 export type DialogKindT = z.infer<typeof DialogKind>
@@ -174,6 +175,17 @@ export const usageLimitOptionsFit = (d: { kind?: string; dialog_kind?: string; o
 const freeTextFits = (d: { kind?: string; dialog_kind?: string; options: string[]; free_text?: number | undefined }) =>
   d.free_text === undefined || ((d.dialog_kind ?? d.kind) === 'agent_question' && d.free_text < d.options.length)
 
+/**
+ * `account_switch` is Claude Code's "This session belongs to another account" Select. Its card has ONE button, the row that keeps the session id
+ * and stops asking for this pair of accounts; the rows that copy the session (a new id) or exit are never offered. `subject` is `<started> → <current>`.
+ */
+/** The thread's `needs_you.kind` while it waits on that question. */
+export const NEEDS_YOU_ACCOUNT_SWITCH = 'an account-switch question'
+export const ACCOUNT_SWITCH_CHOICE_PREFIX = "Continue, and don't ask again for "
+export const accountSwitchOptionsFit = (d: { kind?: string; dialog_kind?: string; options: string[] }): boolean =>
+  (d.dialog_kind ?? d.kind) !== 'account_switch' ||
+  (d.options.length === 1 && (d.options[0] as string).startsWith(ACCOUNT_SWITCH_CHOICE_PREFIX))
+
 /** A login dialog has nothing to choose, and several questions have their options per question; the others have at least one option. */
 export const optionsFitKind = (d: { dialog_kind?: string; kind?: string; options: string[]; questions?: unknown }) =>
   (d.dialog_kind ?? d.kind) === 'login' || d.questions !== undefined ? d.options.length === 0 : d.options.length >= 1
@@ -226,6 +238,10 @@ export const WorkerDialog = z
     message: 'a usage-limit dialog offers only Stop and wait and Switch model',
   })
   .refine(genericSelectFits, GENERIC_SELECT_REFINE)
+  .refine(accountSwitchOptionsFit, {
+    path: ['options'],
+    message: 'an account-switch dialog offers only the row that continues with the same session',
+  })
 export type WorkerDialogT = z.infer<typeof WorkerDialog>
 
 /** What an answer carries: an option index, `open` (the login card's one button) or `answers` (several questions). Exactly one of choice and action. */

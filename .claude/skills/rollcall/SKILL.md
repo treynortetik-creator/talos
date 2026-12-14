@@ -2,6 +2,7 @@
 
 name: rollcall
 description: Who in the fleet is reachable, and each machine's one-line status. Use right after a session start or a plan switch, or when asked for a roll call, before you rely on another machine's session being there. Prints one table and sends nobody a message.
+disable-model-invocation: true
 version: 1.0.0
 ---
 

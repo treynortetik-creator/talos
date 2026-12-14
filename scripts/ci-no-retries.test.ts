@@ -4,7 +4,7 @@
 // This reads every place that can set a retry, so none comes back: Vitest, Vite and Playwright configs (every one, by name), shell
 // and workflow commands, per-test options and calls in the test files, and xcodebuild. `retryFindings` is the reader; the last test
 // shows it fails on each pattern (also bun --rerun-each, Playwright --repeat-each above 1 and swift test's --maximum-repetitions above 1 and --repeat-until, and xcodebuild's repeat flags). (A download's own curl --retry is not a test retry.) The tests of each command line are in
-// ci-local-jobs.test.ts, ci-affected.test.ts and ci-local-check-titan.test.ts.
+// ci-local-jobs.*.test.ts, ci-affected.test.ts and ci-local-check-titan.test.ts.
 import { spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

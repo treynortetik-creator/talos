@@ -20,6 +20,7 @@
 #   3. that public commit carries a Talos-Source trailer, and it is the commit the app was built from (release-app.sh's source_sha);
 #   4. that private commit has all five local-ci statuses (check mod image desktop mobile) final and green on --ci-repo: the
 #      newest of each is "success" and says "passed on ...", or, for a job other than check, "skipped: no <job> inputs changed since <sha>";
+#      and check's says "(release)" (a release=true run, which includes the longest installer tests) or nightly-ci/check is green;
 #   5. the release notes, made from a fixed template, pass scripts/check-no-personal.sh (with the private list when this clone has one).
 # Then: `gh release create` on the public repo with the notes and the four files (a release that already exists is refused, never
 # changed). gh must be signed in to an account that may write the public repo; this script never signs in or switches accounts.
@@ -111,6 +112,13 @@ for job in check mod image desktop mobile; do
     *) fail "local-ci/$job on ${SRC:0:7} says \"$desc\", not a pass" ;;
   esac
 done
+# A plain landing-gate run leaves out the two longest installer tests: check must carry the "(release)" mark of a release=true run, or
+# that night's nightly-ci/check (which runs them) must be green on this commit.
+case "$(printf '%s\n' "$ROWS" | awk -F'\t' '$1 == "local-ci/check" { print $3; exit }')" in
+  *" (release)"*) ;;
+  *) [ "$(printf '%s\n' "$ROWS" | awk -F'\t' '$1 == "nightly-ci/check" { print $2; exit }')" = success ] \
+    || fail "local-ci/check on ${SRC:0:7} is not a release run (no \"(release)\" mark) and nightly-ci/check is not green on it: dispatch the runner with release=true" ;;
+esac
 
 # 5. The notes: a fixed template, then the personal-data check over exactly them.
 NOTES_DIR="$(mktemp -d)"

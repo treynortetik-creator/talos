@@ -671,4 +671,111 @@ struct AutoUpdaterCatchupTests {
     #expect(!FileManager.default.fileExists(atPath: Self.pendingPath(r)), "the record is dropped at the cap")
     #expect(r.audit().contains("why=gave_up_after_tries"))
   }
+
+  // #1484: a catch-up that waits says why, in catchup.json and in the audit log
+  /// The note kept for this launch's pair (`<app commit>|<checkout head>`), nil when none.
+  static func note(_ r: Rig) throws -> String? {
+    let path = r.home + "/" + AutoUpdate.folder + "/catchup.json"
+    guard let d = FileManager.default.contents(atPath: path) else { return nil }
+    return (try JSONSerialization.jsonObject(with: d) as? [String: String])?[r.b + "|" + r.a]
+  }
+
+  /// One launch that waits the whole cap on `why` (the look's answer), then gives up: the note it left.
+  static func waitedNote(_ r: Rig, why: [String], hooks: (@Sendable (inout AutoUpdater.Hooks) -> Void)? = nil) throws -> String? {
+    r.busy.set(why)
+    let u = launch(r, commit: r.b, hooks: hooks)
+    u.tick()
+    r.clock.edit { $0 += AutoUpdate.quietCap + 60 }
+    u.tick()
+    u.tick()
+    return try note(r)
+  }
+
+  @Test func anAppThatIsNotHealthyEndsWithItsReasonInCatchupJson() throws {
+    let r = try Rig()
+    let note = try Self.waitedNote(r, why: [], hooks: { $0.healthy = { false } })
+    let token = UpdateWaitReason.appNotHealthy.logToken
+    #expect(note?.hasPrefix("tries:1 busy: " + token) == true, "\(String(describing: note))")
+    #expect(r.audit().contains("gave_up_waiting for=catchup") && r.audit().contains("why=" + token), "\(r.audit())")
+  }
+
+  @Test func aMainThatCouldNotRestartAndAnOwnerWhoWroteAreNamedToo() throws {
+    let r = try Rig()
+    let note = try Self.waitedNote(r, why: [], hooks: { $0.mainCanRestart = { false } })
+    #expect(note?.hasPrefix("tries:1 busy: " + UpdateWaitReason.mainWouldNotRestart.logToken) == true, "\(String(describing: note))")
+    let w = try Rig()
+    let counter = AutoUpdaterTests.Box(0)
+    let wrote = try Self.waitedNote(
+      w, why: [],
+      hooks: { h in
+        h.ownerActivity = { [counter] in
+          counter.edit { $0 += 1 }
+          return "m\(counter.get())"
+        }
+      })
+    #expect(wrote?.hasPrefix("tries:1 busy: " + UpdateWaitReason.ownerWrote.logToken) == true, "\(String(describing: wrote))")
+  }
+
+  @Test func theLooksOwnTokensAreInTheNoteAndAThirdTryKeepsGaveUpBusyAsAPrefix() throws {
+    let r = try Rig()
+    let first = try Self.waitedNote(r, why: ["main has a draft", "thread trip busy"])
+    #expect(first?.hasPrefix("tries:1 busy: main has a draft; thread trip busy ") == true, "\(String(describing: first))")
+    _ = try Self.waitedNote(r, why: ["main has a draft"])
+    let third = try Self.waitedNote(r, why: ["thread trip busy"])
+    #expect(third?.hasPrefix("gave_up:busy: thread trip busy ") == true, "\(String(describing: third))")
+    #expect(third?.hasSuffix(" v1.5.0") == true, "the version stamp stays last: \(String(describing: third))")
+    // every reader still sees the cap: the pair is open to the back-off offer, and a fourth launch does not count again
+    let again = Self.busyLaunch(r, commit: r.b)
+    #expect(again.status == .finishUpdate(version: "1.5.0"), "\(again.status)")
+  }
+
+  @Test func theNoteHoldsNoPaneTextAndIsCapped() throws {
+    let r = try Rig()
+    let hostile = "background work: rm -rf / --secret-from-the-pane"
+    let long = (0..<30).map { "thread t\($0) busy" }
+    let note = try Self.waitedNote(r, why: [hostile, "main drafting a long reply for the owner"] + long)
+    let text = note ?? ""
+    #expect(!text.contains("rm -rf") && !text.contains("secret") && !text.contains("drafting"), "\(text)")
+    let reasons = text.dropFirst("tries:1 busy: ".count).components(separatedBy: " 20").first ?? ""
+    #expect(reasons.count <= 120, "\(reasons.count): \(text)")
+    #expect(text.hasPrefix("tries:1 busy: "))
+  }
+
+  @Test func theWaitIsLoggedAboutOnceAMinuteWithItsReasons() throws {
+    let r = try Rig()
+    r.busy.set(["thread trip busy"])
+    let u = Self.launch(r, commit: r.b)
+    for _ in 0..<10 {  // ten looks, 15 s apart: 2.5 minutes
+      u.tick()
+      r.clock.edit { $0 += 15 }
+    }
+    let lines = r.audit().components(separatedBy: "\n").filter { $0.contains("catchup_waiting why=") }
+    #expect(lines.count >= 2 && lines.count <= 4, "about one a minute, not one a look: \(lines)")
+    #expect(lines.allSatisfy { $0.contains("why=thread trip busy") }, "\(lines)")
+  }
+
+  @Test func theAuditsWhyValuesAreCappedLikeTheNote() throws {
+    let r = try Rig()
+    let long = (0..<30).map { "thread t\($0) busy" }
+    _ = try Self.waitedNote(r, why: ["background work: rm -rf / --secret-from-the-pane"] + long)
+    let lines = r.audit().components(separatedBy: "\n").filter { $0.contains("catchup_waiting why=") || $0.contains("gave_up_waiting for=catchup") }
+    #expect(lines.count >= 2, "both events: \(lines)")
+    for line in lines {
+      let why = line.components(separatedBy: "why=").last ?? ""
+      #expect(why.count <= AutoUpdater.catchupNoteReasonMax && why.hasSuffix("..."), "\(why.count): \(line)")
+      #expect(!line.contains("rm -rf") && !line.contains("secret"), "\(line)")
+    }
+  }
+
+  @Test func onlyTheCatchupsLookLetsAStaleHoldFallThrough() {
+    let asked = AutoUpdaterTests.Box<[Double?]>([])
+    let looks = AutoUpdater.Hooks.looks { stale in
+      asked.edit { $0.append(stale) }
+      return []
+    }
+    _ = looks.look()
+    #expect(asked.get() == [nil], "the ordinary update's look never falls through: \(asked.get())")
+    _ = looks.catchup()
+    #expect(asked.get() == [nil, AutoUpdate.catchupStaleHold], "the catch-up's look does: \(asked.get())")
+  }
 }

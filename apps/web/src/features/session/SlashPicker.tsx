@@ -26,9 +26,14 @@ export function useSlashPicker(text: string, threadId: string) {
   // the mod is Main's: a thread with its own session types its commands (the badge says so)
   const modOnline = useStore(ctl.store, (s) => s.modOnline) && !ctl.ownSession(threadId)
   // with no inventory yet the fixed list of Claude Code's built-ins stands in for it
-  const commands = useMemo(() => inventory?.commands ?? fixedBuiltinCommands(), [inventory])
+  const own = ctl.ownSession(threadId)
+  const commands = useMemo(() => (own ? undefined : inventory?.commands) ?? fixedBuiltinCommands(), [inventory, own])
   const [dismissedFor, setDismissedFor] = useState<string | null>(null)
   const [active, setActive] = useState(0)
+  // Leaving the dismissed text ends the dismissal: a later, freshly typed query may open the list again.
+  useEffect(() => {
+    if (dismissedFor !== null && dismissedFor !== text) setDismissedFor(null)
+  }, [dismissedFor, text])
   const m = SLASH.exec(text)
   const open = m !== null && dismissedFor !== text
   const query = m?.[1] ?? ''

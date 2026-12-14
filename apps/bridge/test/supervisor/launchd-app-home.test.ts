@@ -98,7 +98,7 @@ describe('a supervise agent on the Mac app’s home', () => {
     const r = await superviseUntil(w, (s) => s.phase === 'starting' && s.paneRunBy === undefined)
     expect(r.status).toBeDefined()
     expect(r.status?.phase).toBe('starting')
-    expect(String(r.status?.note)).toContain('host seal')
+    expect(String(r.status?.note)).toContain('waiting for the Talos app to open') // no seal flag = the app is away (#1468)
     expect(r.status?.paneRunBy).toBeUndefined() // never the app's-pane answer ({ phase: 'idle', paneRunBy: 'app' })
     expect(r.code).toBe(143)
     expect(existsSync(w.mark)).toBe(false)

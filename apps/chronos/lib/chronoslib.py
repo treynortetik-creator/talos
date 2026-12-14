@@ -1251,6 +1251,18 @@ def job_is_due_today(job, at):
     return job.get("enabled") is True and is_due_day(job, at.date())
 
 
+def job_in_fire_window(job, at):
+    """Is `at` inside [fire, fire + catch-up window) of one of the job's CURRENT fires (yesterday's or today's; the one-shot's own date)?
+    No grace: a live session goes first. Guards an unattended claim from a timer armed against an older schedule."""
+    win = datetime.timedelta(minutes=window_minutes(job))
+    if job.get("once"):
+        fires = [fire_dt(job, parse_once(job["once"]).date())]
+    else:
+        days = (at.date() - datetime.timedelta(days=1), at.date())
+        fires = [f for d in days for _k, f in slots(job, d)] if is_times(job) else [fire_dt(job, d) for d in days if is_due_day(job, d)]
+    return any(f <= at < f + win for f in fires)
+
+
 # --------------------------------------------------------------------------- claim / done
 def claim(cfg, jid, unattended=False, at=None, ds=None):
     """Atomic claim. Returns CLAIMED, ALREADY_DONE, RUNNING_ELSEWHERE, NOT_DUE, HELD (approval_required and the job's content
@@ -1269,6 +1281,8 @@ def claim(cfg, jid, unattended=False, at=None, ds=None):
         return "NO_SUCH_JOB"
     if unattended and not job_is_due_today(job, at):
         return "NOT_DUE"
+    if unattended and not job_in_fire_window(job, at):
+        return "NOT_DUE"            # a timer armed before a schedule edit: the job's current fire time and catch-up window decide, not the timer's
     if unattended and (os.path.exists(cfg["pause_all"]) or is_paused(cfg, jid)):
         return "NOT_DUE"            # a timer firing in a live session honours the pause switches, like the tick and `api claim` do
     if is_held(cfg, job):
@@ -1312,7 +1326,14 @@ def _default_ds(cfg, jid):
     if is_times(job):
         live = live_claims(cfg, jid)
         return live[-1] if live else date_key(job, now())       # the run that is going, else the latest slot that has started
-    return day_str(now().date())
+    today = day_str(now().date())
+    # A run claimed yesterday that finishes after midnight must finish ITS claimed date, not today's.
+    dates = [k for k in live_claims(cfg, jid) if len(k) == 10]
+    if today in dates or not dates:
+        return today
+    if len(dates) == 1:
+        return dates[0]
+    raise ValueError("ambiguous run: %s has live claims for %s; pass the date" % (jid, ", ".join(dates)))
 
 
 def release(cfg, jid, ds=None):

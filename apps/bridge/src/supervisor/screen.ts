@@ -25,6 +25,17 @@ export const STRINGS = {
   login: ['Please run /login', 'Run /login', 'Not logged in', 'OAuth token has expired'],
 } as const
 
+export type AccountPair = { started: string; current: string }
+
+/** The title of the account-switch Select, its footer and the words in front of the two accounts. */
+export const ACCOUNT_SWITCH = {
+  title: 'This session belongs to another account',
+  footerStart: 'enter to confirm',
+  footerEnd: 'esc to exit',
+  startedAs: /^Started as {2,}(\S+)$/u,
+  loggedInAs: /^Logged in as {2,}(\S+)$/u,
+} as const
+
 /** The contract's DevChannelScreen. */
 export type DevChannels = DevChannelScreen
 
@@ -35,6 +46,8 @@ export type Screen =
   | { kind: 'bypass_disclaimer' }
   | { kind: 'login_expired' }
   | { kind: 'resume_missing' }
+  /** Claude Code's "This session belongs to another account" Select (issue 1288), with the two accounts its rows name. */
+  | { kind: 'account_switch'; accounts: AccountPair }
   /**
    * Claude Code's usage-limit screen (usage-limit.ts): one of its options spends usage credits, so it never gets a key of any kind,
    * and the owner is never told to "answer" it.
@@ -180,6 +193,8 @@ export function liveDevChannels(rows: string[], region = DEV_CHANNEL_SCREEN.titl
  * dialog's phrase below the rule, all in the bottom `region` rows. The input box (rule, `❯` row, rule) is not one.
  */
 export function liveDialog(rows: string[], region = 24): Screen {
+  const accounts = liveAccountSwitch(rows, region)
+  if (accounts) return { kind: 'account_switch', accounts }
   // the usage-limit screen has its own shape (no frame rule above its options), read on its own
   const usage = readUsageLimit(rows, region)
   if (usage) return { kind: 'usage_limit', info: usage }
@@ -214,6 +229,31 @@ export function liveDialog(rows: string[], region = 24): Screen {
       STRINGS.login.some((p) => r.startsWith(p) || r.toLowerCase().includes(`· ${p}`.toLowerCase())),
   )
   return phrase ? s : { kind: 'none' }
+}
+
+/** An account name as one row of the Select draws it: no control or format character, at most 100 code points. */
+const accountName = (s: string): string | null => (!/[\p{Cc}\p{Cf}]/u.test(s) && [...s].length <= 100 ? s : null)
+
+/**
+ * The account-switch Select is really on screen, not quoted: its footer is the last row with text, the title is above it in the bottom
+ * `region` rows, then the `Started as` and `Logged in as` rows and exactly one selection cursor. The exact read (every option row, the
+ * colours) is `readDialog`'s; this is what makes it a screen the supervisor reports and a key may be planned for.
+ */
+export function liveAccountSwitch(rows: string[], region = 24): AccountPair | null {
+  const tail = trimRight(rows)
+  const last = clean(tail[tail.length - 1] ?? '').toLowerCase()
+  if (!last.startsWith(ACCOUNT_SWITCH.footerStart) || !last.includes(ACCOUNT_SWITCH.footerEnd)) return null
+  const bottom = tail.slice(-region).map(clean)
+  const title = bottom.lastIndexOf(ACCOUNT_SWITCH.title)
+  if (title < 0) return null
+  const block = bottom.slice(title + 1)
+  if (block.filter(isHighlighted).length !== 1) return null
+  const started = block.flatMap((r) => ACCOUNT_SWITCH.startedAs.exec(r)?.[1] ?? [])
+  const current = block.flatMap((r) => ACCOUNT_SWITCH.loggedInAs.exec(r)?.[1] ?? [])
+  if (started.length !== 1 || current.length !== 1) return null
+  const a = accountName(started[0] as string)
+  const b = accountName(current[0] as string)
+  return a === null || b === null ? null : { started: a, current: b }
 }
 
 /**

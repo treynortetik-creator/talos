@@ -23,7 +23,11 @@ import { applyTheme, getTextSize, setTextSize, TEXT_SIZE_PERCENT } from '../../s
 import { statusOf } from '../health/status.ts'
 
 const theme = (f: string) => readFileSync(join(import.meta.dirname, '../../src/theme', f), 'utf8')
-const detect = vi.hoisted(() => ({ kind: 'none' as 'none' | 'desktop' }))
+const detect = vi.hoisted(() => ({ kind: 'none' as 'none' | 'desktop', ios: false }))
+vi.mock('../../src/lib/native.ts', async (orig) => ({
+  ...(await orig<typeof import('../../src/lib/native.ts')>()),
+  isNativeShell: () => detect.ios,
+}))
 vi.mock('../../src/lib/native/detect.ts', async (orig) => ({
   ...(await orig<typeof import('../../src/lib/native/detect.ts')>()),
   detectShell: () => detect.kind,
@@ -31,6 +35,7 @@ vi.mock('../../src/lib/native/detect.ts', async (orig) => ({
 
 beforeEach(() => {
   detect.kind = 'none'
+  detect.ios = false
   setMacNotifyPermission('unknown')
   localStorage.clear()
   document.documentElement.style.removeProperty('font-size')
@@ -93,6 +98,22 @@ function renderNotifications() {
     </ClientProvider>,
   )
 }
+
+describe('Synced notification choices show everywhere, and say they reach every device', () => {
+  it.each(['a browser', 'the Mac window', 'the iPhone app'] as const)(
+    '%s lists thread names and message text with an "On all your devices" note',
+    (where) => {
+      detect.kind = where === 'the Mac window' ? 'desktop' : 'none'
+      detect.ios = where === 'the iPhone app'
+      renderNotifications()
+      for (const name of ['Show thread names', 'Show message text in browser notifications']) {
+        const control = screen.getByLabelText(name)
+        expect(control, name).toBeTruthy()
+        expect(control.closest('div')?.textContent, name).toMatch(/On all your devices/)
+      }
+    },
+  )
+})
 
 describe('Mac notifications row (D48)', () => {
   it('a browser still gets the web push row', () => {

@@ -93,6 +93,15 @@ struct OnboardingStartFlowTests {
     #expect(f.apply(.startAgainPressed).isEmpty, "Start again is only for a failed start")
   }
 
+  @Test func aSignInRefusalOfTheStartShowsTheClaudeSignInRowNotAFailedStart() {
+    var f = at(toStart)
+    #expect(f.apply(.agentNeedsSignIn).isEmpty)
+    #expect(f.step == .readiness && f.start == .idle && f.claude == .signIn)
+    #expect(f.apply(.signInPressed) == [.startSignIn], "the row's own Sign in button works")
+    var late = at(toStart + [.agentUp(hasServer: false, thisMacPinned: true)])
+    #expect(late.apply(.agentNeedsSignIn).isEmpty && late.step == .phone, "late news from another step is ignored")
+  }
+
   @Test func lateStartNewsFromAnotherStepIsIgnored() {
     var f = at(toStart + [.agentUp(hasServer: false, thisMacPinned: true)])
     #expect(f.step == .phone)

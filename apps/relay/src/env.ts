@@ -47,6 +47,16 @@ const base = z.object({
     .regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/, { message: 'must be an ISO time ending in Z' })
     .refine((v) => !Number.isNaN(Date.parse(v)), { message: 'must be a real time' })
     .optional(),
+  /**
+   * The owner's say-so for ONE invite to retire the enrolled Mac (its key is lost): the first 8 hex characters of sha256(JOIN_CODE)
+   * (`talos-app relay invite` does not print it; the owner works it out as `printf %s "$JOIN_CODE" | sha256sum | cut -c1-8`).
+   * Whoever redeems that invite becomes THE Mac. It matches one code only: when JOIN_CODE changes, a value left behind does nothing
+   * (the relay says so at boot). Ignored while BRIDGE_PUBKEY_FORCE is on (the env key would win again at the next start).
+   */
+  JOIN_CODE_REPLACES: z
+    .string()
+    .regex(/^[0-9a-f]{8}$/)
+    .optional(),
   /** 1 = the env key wins over rotated keys in the database (recovery). */
   BRIDGE_PUBKEY_FORCE: flag01,
   /** 32 random bytes, base64 (`openssl rand -base64 32`). AES-256-GCM key for data at rest. */

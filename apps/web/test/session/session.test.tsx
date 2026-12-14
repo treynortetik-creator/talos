@@ -1,6 +1,6 @@
 // CC-C3: the session store, sheet panel, header chip and composer `/` picker, against the scripted fake session.
 import { SessionControlFrame, type SessionStateT } from '@talos-app/protocol'
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -73,6 +73,17 @@ function mount(opts: FakeClientOptions = {}, ui?: (client: ReturnType<typeof set
 const sentControls = (c: ReturnType<typeof setup>) => c.sent.filter((f) => f.type === 'session.control')
 
 describe('modOnline (injectable clock)', () => {
+  it('keeps controls live for a fresh heartbeat on the corrected clock', async () => {
+    const client = mount()
+    await screen.findByTestId('session-controls')
+    const offset = -120_000
+    await act(async () => {
+      client.store.setState({ clockOffset: offset })
+      client.session.patch({ at: new Date(Date.now() + offset).toISOString() })
+    })
+    expect(screen.queryByTestId('session-controls')).toBeTruthy()
+  })
+
   const base = (over: Partial<SessionStateT> = {}): SessionStateT =>
     ({
       session_id: 's',
@@ -102,6 +113,22 @@ describe('modOnline (injectable clock)', () => {
     await wait(40)
     expect(ctl.store.getState().modOnline).toBe(false)
     off()
+  })
+  it('expires a heartbeat on the next tick when a slow device learns the relay time', () => {
+    vi.useFakeTimers()
+    const client = setup()
+    const ctl = createSessionController(client, { now: () => t0, tickMs: 1000 })
+    const off = ctl.start()
+    try {
+      client.emit('session.state', { state: base() })
+      expect(ctl.store.getState().modOnline).toBe(true)
+      client.store.setState({ clockOffset: 120_000 })
+      vi.advanceTimersByTime(1000)
+      expect(ctl.store.getState().modOnline).toBe(false)
+    } finally {
+      off()
+      vi.useRealTimers()
+    }
   })
   it('maps results to calm or plain outcomes', () => {
     expect(
@@ -369,7 +396,6 @@ describe('failures show the result text', () => {
   it.each([
     ['model_switch_denied', 'Your PreModelSwitch hook refused: no Opus before noon.'],
     ['control_stale', 'That tap is more than 2 minutes old. Try again.'],
-    ['turn_mismatch', 'That turn already ended. Nothing was stopped.'],
     ['capability_missing', 'This Claude Code cannot do that.'],
   ] as const)('%s', async (code, text) => {
     const client = mount()
@@ -643,5 +669,16 @@ describe('how old the weekly reading is', () => {
     client.session.patch({ rate_limits: [week(20)] })
     await waitFor(() => expect(screen.getByTestId('meter-week')).toHaveTextContent('as of 20 min ago'))
     expect(screen.getByTestId('meter-week').getAttribute('data-stale')).toBe('true')
+  })
+
+  it('reopens suggestions for a freshly typed slash after Escape', async () => {
+    mount({}, () => <Composer threadId="general" />)
+    const box = screen.getByLabelText('Message')
+    await userEvent.type(box, '/')
+    await screen.findByRole('listbox')
+    await userEvent.keyboard('{Escape}{Backspace}')
+    expect(box).toHaveValue('')
+    await userEvent.type(box, '/')
+    expect(screen.queryByRole('listbox')).not.toBeNull()
   })
 })

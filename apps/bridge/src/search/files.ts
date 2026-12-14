@@ -1,6 +1,7 @@
 // Text attachment contents in the `files` column (docs/V2-FEATURES.md V3.1, P1). The LIVE bridge only, 20 files per 5 s
 // tick, never on the inbound queue. Only files in the bridge's own media folder are read: the sidecar `<media_id>.json`
 // names a path, and a path that resolves outside that folder (an agent upload from elsewhere on the Mac) is skipped.
+import type { Database } from 'bun:sqlite'
 import { closeSync, constants, existsSync, fstatSync, readSync, realpathSync } from 'node:fs'
 import { extname, join, sep } from 'node:path'
 import type { AttachmentRefT, MessageT } from '@talos-app/protocol'
@@ -22,6 +23,10 @@ export function isTextAttachment(a: Pick<AttachmentRefT, 'role' | 'kind' | 'mime
   if (a.role !== 'attachment' || a.kind === 'voice_note') return false
   if (a.size > MAX_FILE_BYTES) return false
   return a.mime.startsWith('text/') || a.mime === 'application/json' || EXTS.has(extname(a.name).toLowerCase())
+}
+
+export function queueFile(db: Database, ord: number, mediaId: string) {
+  db.query("INSERT OR IGNORE INTO fts_files (media_id, ord, state) VALUES (?, ?, 'pending')").run(mediaId, ord)
 }
 
 export class FileIndexer {
@@ -51,9 +56,16 @@ export class FileIndexer {
         mark.run('skipped', r.ord, r.media_id)
         continue
       }
+      // A shared page's files are page material: their text goes where owner-only search cannot reach it.
+      const shared = db
+        .query("SELECT json_type(json, '$.share_content') AS t FROM messages WHERE ord = ?")
+        .get(r.ord) as {
+        t: string | null
+      } | null
+      const col = shared?.t === 'object' ? 'share_files' : 'files'
       db.transaction(() => {
         db.query(
-          "UPDATE msg_fts SET files = CASE WHEN files = '' THEN ? ELSE files || char(10) || ? END WHERE rowid = ?",
+          `UPDATE msg_fts SET ${col} = CASE WHEN ${col} = '' THEN ? ELSE ${col} || char(10) || ? END WHERE rowid = ?`,
         ).run(text, text, r.ord)
         mark.run('done', r.ord, r.media_id)
       })()
@@ -69,7 +81,6 @@ export class FileIndexer {
       .query('SELECT ord, json FROM messages WHERE ord > ? ORDER BY ord LIMIT ?')
       .all(from, DISCOVER_BATCH) as Array<{ ord: number; json: string }>
     if (!rows.length) return
-    const ins = db.query("INSERT OR IGNORE INTO fts_files (media_id, ord, state) VALUES (?, ?, 'pending')")
     db.transaction(() => {
       for (const r of rows) {
         let msg: MessageT
@@ -78,7 +89,12 @@ export class FileIndexer {
         } catch {
           continue
         }
-        for (const a of msg.attachments ?? []) if (isTextAttachment(a)) ins.run(a.media_id, r.ord)
+        for (const a of Array.isArray(msg?.attachments) ? msg.attachments : []) {
+          // one malformed stored attachment must not abort the batch or hold back the high-water mark
+          try {
+            if (isTextAttachment(a) && typeof a.media_id === 'string') queueFile(db, r.ord, a.media_id)
+          } catch {}
+        }
       }
     })()
     this.store.kvSet(KV_FILES_HWM, String((rows[rows.length - 1] as { ord: number }).ord))

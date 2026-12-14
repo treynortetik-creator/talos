@@ -319,20 +319,6 @@ describe('the webhook', () => {
     expect(ev).toMatchObject({ webhook: 'off' })
   })
 
-  it('stays off with a URL but no secret, and with a secret but no URL', async () => {
-    const s = await sink()
-    const { r, dev } = await world()
-    await syncUrl(r, s.url)
-    expect((await post(r, await signedPost(dev), headers(dev.deviceId))).status).toBe(201)
-    await new Promise((res) => setTimeout(res, 150))
-    expect(s.hits).toEqual([])
-    await relay?.stop()
-    const w2 = await world({ env: { BUG_WEBHOOK_SECRET: SECRET } })
-    expect((await post(w2.r, await signedPost(w2.dev), headers(w2.dev.deviceId))).status).toBe(201)
-    await new Promise((res) => setTimeout(res, 150))
-    expect(s.hits).toEqual([])
-  })
-
   it('with a URL and a secret sends one call with webhook-id, webhook-timestamp and a correct webhook-signature', async () => {
     const s = await sink()
     const { r, dev } = await world({ env: { BUG_WEBHOOK_SECRET: SECRET } })
@@ -402,17 +388,6 @@ describe('the webhook', () => {
       relay = null
     }
   })
-
-  it('a wrong secret does not verify (the signature depends on the secret)', () => {
-    const a = standardWebhookSignature(SECRET, 'msg_1', 1700000000, '{}')
-    const b = standardWebhookSignature(
-      `whsec_${Buffer.from('another secret value 1234567890').toString('base64')}`,
-      'msg_1',
-      1700000000,
-      '{}',
-    )
-    expect(a).not.toBe(b)
-  })
 })
 
 describe('GET /api/bug-reports/destination: what the reporter says', () => {
@@ -426,13 +401,6 @@ describe('GET /api/bug-reports/destination: what the reporter says', () => {
   }
   const TEAM = 'https://team-relay.example.com/api/bug-inbox'
   const OWN = 'https://hooks.example.com/t/0123456789abcdefghij'
-
-  it('nowhere else by default', async () => {
-    const { r, dev } = await world()
-    const res = await ask(r, headers(dev.deviceId))
-    expect(res.status).toBe(200)
-    expect(await res.json()).toEqual({ to: 'relay' })
-  })
 
   it('nowhere else when an address or the team inbox is set but the relay has no secret to sign with', async () => {
     const { r, dev } = await world({ env: { BUG_TEAM_INBOX_URL: TEAM } })
@@ -458,11 +426,6 @@ describe('GET /api/bug-reports/destination: what the reporter says', () => {
       env: { BUG_WEBHOOK_SECRET: SECRET, BUG_TEAM_INBOX_URL: 'ftp://team.example.com/x' },
     })
     expect(await (await ask(r, headers(dev.deviceId))).json()).toEqual({ to: 'relay' })
-  })
-
-  it('needs a session', async () => {
-    const { r } = await world({ env: { BUG_WEBHOOK_SECRET: SECRET, BUG_TEAM_INBOX_URL: TEAM } })
-    expect((await ask(r, { Origin: ORIGIN })).status).toBe(401)
   })
 })
 

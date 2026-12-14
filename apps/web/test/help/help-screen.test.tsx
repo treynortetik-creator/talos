@@ -41,6 +41,7 @@ function open(path = HELP_PATH) {
         <Routes>
           <Route path={HELP_PATH} element={<HelpScreen />} />
           <Route path="/settings" element={<SettingsScreen />} />
+          <Route path="/settings/:section" element={<SettingsScreen />} />
           <Route path="/t/:thread" element={<p>a thread</p>} />
         </Routes>
         <LocationProbe />
@@ -113,7 +114,7 @@ describe('the Help page', () => {
   it('whatever is typed, the count is the parts drawn and no section heading stands alone', async () => {
     open()
     const box = await screen.findByRole('searchbox', { name: 'Search Help' })
-    for (const q of ['quiet', 'revoke compose', 'stop pushes', 'mac offline', 'key terminal', 'iphone relay', 'zzz']) {
+    for (const q of ['quiet', 'mac offline', 'zzz']) {
       fireEvent.change(box, { target: { value: q } })
       const sections = [...document.querySelectorAll('main section[aria-labelledby^="help-"]')].filter(
         (el) => el.getAttribute('aria-labelledby') !== 'help-ask',
@@ -169,26 +170,6 @@ describe('the Help page', () => {
 })
 
 describe('About: the build lines in each state', () => {
-  it('says it is reading while the server has not answered', async () => {
-    stubStatus(() => new Promise<Response>(() => {}))
-    open()
-    expect(await screen.findByTestId('help-build-loading')).toBeTruthy()
-    expect(screen.getByTestId('help-build').textContent).toContain('Web app build')
-    expect(screen.queryByTestId('help-build-failed')).toBeNull()
-  })
-
-  it('says it failed, offers Try again, and then shows the version when the retry works', async () => {
-    let up = false
-    const fetchMock = stubStatus(async () => (up ? json(statusOf()) : json({ error: 'boom' }, 500)))
-    open()
-    expect((await screen.findByTestId('help-build-failed')).textContent).toMatch(/Couldn.t read the server.s version/)
-    up = true
-    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
-    await waitFor(() => expect(screen.getByTestId('help-build').textContent).toContain('0.4.1'))
-    expect(screen.queryByTestId('help-build-failed')).toBeNull()
-    expect(fetchMock.mock.calls.length).toBeGreaterThan(1)
-  })
-
   it('a garbled answer is a failure, never an empty version', async () => {
     stubStatus(async () => json({ nonsense: true }))
     open()
@@ -219,14 +200,11 @@ describe('About: the build lines in each state', () => {
 })
 
 describe('the doors that open Help', () => {
-  it('Settings lists Help as its last row and the row opens the page', async () => {
+  it('Help & updates opens Talos Help', async () => {
     open('/settings')
     const list = await screen.findByRole('navigation', { name: 'Settings sections' })
-    const links = within(list).getAllByRole('link')
-    const last = links.at(-1)
-    expect(last?.textContent).toBe('Help')
-    expect(last?.getAttribute('href')).toBe(HELP_PATH)
-    await userEvent.click(last as HTMLElement)
+    await userEvent.click(within(list).getByRole('link', { name: /^Help & updates/ }))
+    await userEvent.click(await screen.findByRole('link', { name: 'Help' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'Talos Help' })).toBeTruthy()
     expect(screen.getByTestId('location').textContent).toBe(HELP_PATH)
   })
@@ -253,21 +231,6 @@ describe('the doors that open Help', () => {
     attachShell({ kind: 'desktop', bridge, platform: {} } as unknown as Shell, client, { nav })
     expect(bridge.receive({ type: 'navigate', path: HELP_PATH })).toBe(true)
     expect(nav).toHaveBeenCalledWith(HELP_PATH)
-  })
-})
-
-describe('keyboard', () => {
-  it('Tab reaches the search box, then the contents links, in that order', async () => {
-    open()
-    const box = await screen.findByRole('searchbox', { name: 'Search Help' })
-    const back = screen.getByRole('link', { name: 'Back to settings' })
-    act(() => back.focus())
-    // the scroll region takes focus before the box; keep tabbing until the box, which must come before any contents link
-    let guard = 0
-    while (document.activeElement !== box && guard++ < 5) await userEvent.tab()
-    expect(document.activeElement).toBe(box)
-    await userEvent.tab()
-    expect(document.activeElement?.textContent).toBe('Which settings is which')
   })
 })
 

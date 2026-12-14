@@ -389,8 +389,7 @@ export async function cmdSupervise(env: BridgeEnv, args: string[], io: CliIO): P
     const control = join(home, SUPERVISOR_FILES.control)
     let timedOut = false
     const queued = await queueControl(home, ask, requestedAt, async () => {
-      for (let i = 0; i < CONTROL_TAKE_WAIT_MS / 250 && existsSync(control); i++)
-        await new Promise((r) => setTimeout(r, 250))
+      for (let i = 0; i < CONTROL_TAKE_WAIT_MS / 250 && existsSync(control); i++) await io.sleep(250)
       if (existsSync(control)) {
         rmSync(control, { force: true })
         timedOut = true

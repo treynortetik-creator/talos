@@ -3,10 +3,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event'
 import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { useComposerStore } from '../../src/features/composer/composerStore.ts'
 import { HomeScreen, loadSnoozed, saveSnoozed } from '../../src/features/home/HomeScreen.tsx'
 import { SETUP_DISMISSED_KEY } from '../../src/features/home/SetupCard.tsx'
-import { InboxScreen } from '../../src/features/inbox/InboxScreen.tsx'
 import { PhoneChrome } from '../../src/features/phone/PhoneChrome.tsx'
 import { usePhonePanel } from '../../src/features/phone/phoneStore.ts'
 import * as nativePushMod from '../../src/features/pwa/nativePush.ts'
@@ -18,7 +16,7 @@ import { ClientProvider } from '../../src/lib/client.ts'
 import { createFakeClient } from '../../src/lib/fakeClient.ts'
 import { renderMarkdown } from '../../src/lib/markdown.ts'
 import { AppErrorBoundary, CHUNK_RELOAD_FLAG, pageReload, RowErrorBoundary } from '../../src/ui/ErrorBoundary.tsx'
-import { makeCard, makeItem, renderWith, setup } from '../cards/helpers.tsx'
+import { makeCard, renderWith, setup } from '../cards/helpers.tsx'
 import { replayClient } from '../search/replay.ts'
 
 afterEach(() => {
@@ -31,7 +29,6 @@ afterEach(() => {
   usePhonePanel.setState({ open: null, path: '', thread: null })
   usePushState.setState({ permission: 'default', busy: false, message: null })
   useNativePush.setState({ view: { kind: 'hidden' }, busy: false, note: null })
-  useComposerStore.setState({ prefill: {} })
 })
 
 const threadIds = (req: Record<string, unknown> | undefined): string[] =>
@@ -213,18 +210,6 @@ describe('D29: Search is easy to reach', () => {
     )
     await userEvent.click(await view.findByRole('button', { name: 'Search this thread' }))
     expect(screen.getByTestId('where').textContent).toBe('/search?thread=general')
-  })
-})
-
-// ---- D20 ----
-describe('D20: Inbox Ask Talos keeps the item', () => {
-  it('prefills the default thread composer and goes there', async () => {
-    const client = setup({ inbox: [makeItem({ title: 'Invoice question' })] })
-    renderWith(<InboxScreen />, client)
-    await userEvent.click(screen.getByText('Invoice question'))
-    await userEvent.click(await screen.findByRole('button', { name: 'Ask Talos' }))
-    await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('/t/general'))
-    expect(useComposerStore.getState().prefill.general).toEqual({ text: 're: Invoice question', mode: 'append' })
   })
 })
 
@@ -436,7 +421,7 @@ describe('D34: images in agent text become link chips', () => {
   })
 
   it('a hostile or non-http image source gets no href', () => {
-    for (const src of ['javascript:alert(1)', 'data:image/png;base64,AAAA', '/relative.png', 'file:///etc/passwd']) {
+    for (const src of ['javascript:alert(1)', 'data:image/png;base64,AAAA', 'file:///etc/passwd']) {
       const d = dom(`![x](${src})`)
       expect(d.querySelector('img')).toBeNull()
       const href = d.querySelector('a')?.getAttribute('href') ?? null

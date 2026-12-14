@@ -191,18 +191,25 @@ a {
   text-underline-offset: 2px;
 }
 .prose-talos code {
-  font-family: var(--font-mono);
+  font-family: var(--code-font, var(--font-mono));
   font-size: 0.9em;
   background: var(--surface-2);
   border-radius: 4px;
   padding: 0.1em 0.35em;
 }
 .prose-talos pre {
+  font-family: var(--code-font, var(--font-mono));
+  font-size: var(--code-size, 0.9em);
   overflow-x: auto;
   background: var(--surface);
   border: var(--hairline) solid var(--line);
   border-radius: var(--radius-button);
   padding: var(--space-3);
+}
+.prose-talos pre code {
+  font-size: inherit;
+  background: none;
+  padding: 0;
 }
 .prose-talos pre:has(> [data-copy-code]) {
   /* the Copy button sits in a band of its own above the code, so it never covers a character, however the lines wrap */
@@ -223,6 +230,11 @@ a {
   position: absolute;
   top: 44px;
   right: 4px;
+}
+.prose-talos pre[data-wrap] {
+  /* a local or device-default wrap: the unbroken token breaks at the edge, the bytes stay as they are */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .prose-talos pre code {
   background: none;
@@ -497,8 +509,8 @@ html[data-kb-compact] .composer-send {
     display: none;
   }
 }
-/* The chip list scrolls only while the keyboard is up; the box and chips are bounded by what is visible. */
-html[data-kb] .composer-chips {
+/* The chip list is bounded and scrolls, keyboard up or not: ten files and a long caption must leave Send on screen. */
+.composer-chips {
   max-height: min(5.5rem, 20dvh);
   overflow-y: auto;
 }

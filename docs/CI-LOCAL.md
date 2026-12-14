@@ -94,7 +94,7 @@ step. `kit/scripts/test-default-agent.sh` runs `self-test.sh` on a rendered agen
 suites again; `kit-tests.test.ts` sets `TALOS_SELF_TEST_SUITES=skip` so they run once (that script: 216 s before, 13 s after),
 except on a `--full` run, which sets `TALOS_KIT_FULL_SELF_TEST=1` and keeps the second run inside the rendered folder. Beyond
 that, `ci-affected.sh kit` says whether the change can reach these tests at all, and `plan` reports it as its third line. They are
-left out (`--exclude`) only when the plan has a green base and every changed path is under `apps/web`, `apps/relay`,
+left out (`TALOS_VITEST_SKIP`, read by `vitest.config.ts`) only when the plan has a green base and every changed path is under `apps/web`, `apps/relay`,
 `apps/mobile`, `apps/desktop`, `docs`, `CHANGELOG.md` or `scripts/`, except their own files: `root-install*.ts`,
 `kit-tests.test.ts`, `kit-run.ts` and `size-report.ts` (a test fails if they import a helper not on that list). `install.sh`,
 `kit/`, `plugins/`, `apps/bridge` (the CLI they call), `packages/`, the lockfile, root config and any unlisted path run them. The
@@ -161,8 +161,8 @@ bridge tests as not run here. A green run with a
 reused step has never tested that step itself: read it with that in mind.
 
 **Off.** `CI_REUSE=0` (or anything but 1) in the environment, or a `reuse-off` file in the cache (`touch ~/.cache/talos-ci/reuse-off`), runs everything as
-before; both are read at each step, so no restart is needed. Tests: `scripts/gate-push.test.ts` (the record) and
-`scripts/ci-local-jobs-gates.test.ts` (the rule, and a real `check` job).
+before; both are read at each step, so no restart is needed. Tests: `scripts/gate-push.*.test.ts` (the record) and
+`scripts/ci-local-jobs-gates.*.test.ts` (the rule, and a real `check` job).
 
 ## Inside a run
 
@@ -176,14 +176,14 @@ before; both are read at each step, so no restart is needed. Tests: `scripts/gat
    every core) wait for `check`'s quiet group (with check on Titan: for its macOS-only subset). `browser` waits for `check`
    (with check on Titan: for the subset only). Results post as they finish. One red job does not
    stop the others. A job that dies without a result is red.
-3. **Inside `check`:** the personal-data scan, which only warns, then the quick gates (types, lint, and `pnpm notices:check`: THIRD_PARTY_NOTICES.md must match what setup's web build
+3. **Inside `check`:** the quick gates (types, lint, and `pnpm notices:check`: THIRD_PARTY_NOTICES.md must match what setup's web build
    bundles), then the quiet group: the contract suite, then the bridge's
    `test/schedules/` files, `CI_SCHED_JOBS` at a time (a third of the cores, biggest file first), then Chronos's own suite
-   (`bash apps/chronos/tests/run.sh`, each test file by itself; skipped with a line in the log where python3 is older than 3.9,
-   or for a commit with no `apps/chronos`; no `CHRONOS_PR_BASE`, so its PR-range scan skips). It runs whatever the earlier two said. Then the loud group side by side: the other bridge files 4 at once and
-   Vitest. Output of the loud group goes to `<log>.<step>` while it runs and into the job log, whole, with failed steps
+   (`bash apps/chronos/tests/run.sh`, each test file in its own process, `CI_CHRONOS_JOBS` (4) files at a time, slowest first; skipped with a line in the log where python3 is older than 3.9,
+   or for a commit with no `apps/chronos`; no `CHRONOS_PR_BASE`, so its PR-range scan skips). It runs whatever the earlier two said. Then the loud group side by side: the other bridge files 4 at once, Vitest and the installer tests with a corepack pnpm. The personal-data scan
+   (which only warns, ~110 s) starts with the loud group, never beside the quiet one, and is waited on before the job ends; its lines join the job log whole. A run that never reaches the loud group (a red gate or quiet suite) still runs the scan, after them. Output of the loud group goes to `<log>.<step>` while it runs and into the job log, whole, with failed steps
    last so the reason is in the tail a failed job prints. A push run stops at the first red suite (the contract suite red: the
-   schedules suite and the loud group do not run; Chronos always does; the bun rest or Vitest red: the corepack variant does not;
+   schedules suite and the loud group do not run; Chronos always does; the bun rest or Vitest red: the corepack variant, which runs beside them, still runs without parts, and is NOT RUN on the parts path;
    a red type check, lint or notices check: no suite), and **every suite it leaves out is a log line, `NOT RUN: <suite> (<why>)`**,
    one each (also in `<short>-<job>.notrun` beside the log, the file a report reads), in any kind of run, so a report never reads as if they had passed. The same line is written wherever a job leaves
    steps out: after a red quick gate (the gates after it, every suite and the audit, the red one named; with parts on other machines
@@ -349,7 +349,7 @@ cannot run is not a pass. In order, stopping at the first that fails:
 2. **lint**: `biome check .`, the whole tree.
 3. **personal**: `scripts/check-no-personal.sh` on the working tree, with the private list (`scripts/personal-denylist.txt`) from
    this checkout or the main checkout of the repository. When there is none it says so, and only the generic rules run.
-4. **size**: the production file size budget (`scripts/size-budget.test.ts`). `AGENTS.md` past its limit, or a failed docs check in that step, refuses. A production
+4. **size**: the production file size budget (`scripts/size-budget.test.ts`). `docs/AGENT-GUIDE.md` past its limit, or a failed docs check in that step, refuses. A production
    file over 1,000 lines is a warning: after the step the gate prints `size: warning: <path> is <n> lines (limit 1000)` for each one (` (new)` is added to a file not on the closed list)
    (`node scripts/size-report.ts --warn`), and `--checks-only` shows the same lines. They never refuse.
 5. **suites**: the tests of what changed since the base (by default the merge base with `origin/main`), uncommitted and
@@ -394,9 +394,15 @@ gates waited a median 19 minutes for the heavy lock behind CI, and any bridge ch
   again with a corepack pnpm first on `PATH`, as a Mac set up by `SETUP.md` has it (shims in a temp folder made for the run, with
   `corepack enable --install-directory`; the machine's own corepack and `PATH` are untouched, and the folder is removed). A
   harness fault that only a corepack pnpm shows reached main (KIT-8, 2026-11-16), because no CI machine has one first on `PATH`.
-  No corepack fails the step ("corepack missing"); it never skips. CI's check job runs it as its own step, after the suites
+  No corepack fails the step ("corepack missing"); it never skips. CI's check job runs it as its own step, beside Vitest and the bun suite
   (`step_corepack_install`, left out with the install tests when `KIT_SKIP` says nothing they run changed), and the macOS-only
   subset that Lemnos runs for check on Titan ends with it.
+
+  The two longest installer tests, `scripts/kit-tests.test.ts` (529 s) and `scripts/root-install-v1-gate.test.ts` (506 s), set the
+  length of check's Vitest run, so `step_vitest` leaves them out (`TALOS_VITEST_SKIP`, beside `KIT_SKIP`'s own) except in the nightly
+  (`CI_NIGHTLY=1`) and in a release dispatch (`-f release=true`, `CI_RELEASE=1`, part of the run's settings key so a reuse never
+  crosses it). Every other installer test stays in every run. A release dispatch marks `local-ci/check`'s text "(release)", and
+  `release-publish.sh` and `publish-public.sh` accept a commit only with that mark or a green `nightly-ci/check` on it.
 
 Its personal-data step scans this change only: the changed files as they are on disk and the messages of its commits
 (`base..HEAD`), with the same rules, the private list included, so a hit refuses exactly as before. The full gate scans the
@@ -773,6 +779,13 @@ full gate ran on>`; seconds: all its full gates, lock wait included). `node scri
 rows and prints, for each of the last pushes, the lock wait, the gate's own run and the re-gates as three numbers (pushes from
 before the row get an inferred gate time, an upper bound, and `n/r` re-gates).
 
+To see how long the last five reviewed PRs took to reach burn, fetch burn into `origin/burn` and run
+`node scripts/push-latency.ts --review` with GitHub CLI signed in. Use `--last 10` to see ten.
+Queue runs from opening the PR until the first check starts on the landed revision, or until the matching LAND verdict if no check ran.
+Checks run until the last completed check or matching LAND review. Land runs from there to the landing commit on burn.
+A negative land time means the verdict was posted after the commit. Total covers the
+whole interval, even when GitHub has no check times. Skipped jobs do not count.
+
 **One heavy lock across WSL distros (Titan).** Titan's Ubuntu (gates, the whole-suite runs other machines ask for) and talos-ci
 (the runner) share one VM but each has its own `~/.cache/talos-ci` and its own PID namespace, so neither side's mutex can see
 the other's holder. `CI_SHARED_LOCK=/mnt/wsl/talos-ci-suites.lock` (`/mnt/wsl` is one tmpfs for every distro), set in the
@@ -1006,7 +1019,7 @@ in the failure line and left alone, since another git may own it. One that fails
 which remote and why: `ci-local: git fetch of https://github.com/<repo>.git failed (exit 128): no credential? (git may not ask
 for one here); git said: ...`, with no user or token in the link. The fetches are not required (the commit may already be
 here), so the run goes on; a PR head it cannot fetch is the run's failure, as before, and a PR head's `ls-remote` that fails
-leaves the run testing the head it was given. Tests: `scripts/ci-local-jobs.test.ts`
+leaves the run testing the head it was given. Tests: `scripts/ci-local-jobs.*.test.ts`
 and `scripts/ci-runner-machines.test.ts`, "git never waits for a person".
 
 ## A Mac that slept
@@ -1085,9 +1098,9 @@ check. `scripts/ci-runner.test.ts` covers `scripts/ci-runner.sh` and the two wor
 the sizing, the cache check, the call into `ci-local.sh`, the sweep, and what the workflows say (token, triggers, no
 interpolation into a command, `ci.yml` still manual-only).
 
-`scripts/ci-local-jobs.test.ts` covers a run from the inside: jobs that can only finish if they overlap, a failing job, a job
+`scripts/ci-local-jobs.*.test.ts` covers a run from the inside: jobs that can only finish if they overlap, a failing job, a job
 killed from outside, a cancelled run stopping what its jobs started, and one shared install and build.
-`scripts/ci-local-jobs-gates.test.ts` (the same harness) covers every gate of `check` and `browser` failing the run on its own.
+`scripts/ci-local-jobs-gates.*.test.ts` (the same harness) covers every gate of `check` and `browser` failing the run on its own.
 
 The tests are `scripts/ci-local-slots.test.ts` (part of `pnpm test`): the stale-takeover race with many waiters, a
 waiter that looked before someone else took the lock, pid reuse, the grace period, the load guard, the mutex, per-slot

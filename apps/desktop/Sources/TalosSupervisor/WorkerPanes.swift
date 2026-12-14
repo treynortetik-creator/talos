@@ -139,13 +139,21 @@ extension WorkerManager {
     return !isBusy(id, now: t)
   }
 
+  /// What a read of the pane's busy state came to: a pane that could not be read is told apart from one read as busy (#1484), because only
+  /// a read busy pane can go stale in the launch catch-up.
+  enum BusyRead { case quiet, busy, unreadable }
+
   /// Unknown counts as busy: only a pane read as quiet may be parked or chosen as the cap's victim.
-  func isBusy(_ id: String, now t: Double) -> Bool {
-    guard let r = rt[id], r.pgid > 0 else { return true }
+  func isBusy(_ id: String, now t: Double) -> Bool { busyRead(id, now: t) != .quiet }
+
+  func busyRead(_ id: String, now t: Double) -> BusyRead {
+    guard let r = rt[id], r.pgid > 0 else { return .unreadable }
     // the reading `advance` made a moment ago in this tick is the answer: nothing has been sent to the pane since (a send drops it).
     // `advance` has also looked at the screen with it (noteScreen), so its output time is already the one held: no repaint to judge.
-    if tickReads.active, let ps = tickReads.states[id], !ps.dead, ps.pid == r.pgid { return readsBusy(id, ps, now: t) }
-    guard case .state(var ps) = lookupPane(id), !ps.dead, ps.pid == r.pgid else { return true }
+    if tickReads.active, let ps = tickReads.states[id], !ps.dead, ps.pid == r.pgid {
+      return ps.activity == nil ? .unreadable : (readsBusy(id, ps, now: t) ? .busy : .quiet)
+    }
+    guard case .state(var ps) = lookupPane(id), !ps.dead, ps.pid == r.pgid, ps.activity != nil else { return .unreadable }
     // No screen look came with this read. An output time newer than the one held counts as activity only when the screen's body (the
     // idle clock's rule) has changed since the last look, or nothing but the screen is the same text (noise): a footer or status line
     // that alone changed is a repaint, and storing its time would renew the busy window on every beat of a waiting start.
@@ -153,12 +161,12 @@ extension WorkerManager {
     if let seen = ps.activity, let held = r.seenActivity, seen > held {
       // the screen and its output time in one call, as `advance` reads them: busy takes the time that belongs to the screen
       let look = run(tmux(id).captureWithActivity())
-      guard look.ok, let capture = TmuxCommands.parseCaptureWithActivity(look.out) else { return true }
+      guard look.ok, let capture = TmuxCommands.parseCaptureWithActivity(look.out) else { return .unreadable }
       ps.activity = capture.activity
       let rows = TmuxCommands.parseCapture(capture.text)
       repaint = r.body == WorkerActivity.body(rows: rows) && r.fullScreen != rows.joined(separator: "\n")
     }
-    return readsBusy(id, ps, now: t, repaint: repaint)
+    return readsBusy(id, ps, now: t, repaint: repaint) ? .busy : .quiet
   }
 
   /// Quiet by the wall clock alone isn't quiet: straight after a sleep or a clock change, a turn that was printing looks

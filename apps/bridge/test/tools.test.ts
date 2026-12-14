@@ -426,4 +426,17 @@ describe('tools', () => {
     h = await startHarness()
     expect((await h.bridge.callTool('nope', {})).isError).toBe(true)
   })
+
+  test('thread history includes the choices sent with a question', async () => {
+    h = await startHarness()
+    const question = 'Which pickup window works?'
+    const choices = ['Tuesday morning', 'Friday afternoon']
+    const sent = await h.bridge.callTool('reply', { thread_id: 'general', text: question, choices })
+    expect(sent.isError).toBeFalsy()
+    const frame = await h.relay.expectFrame('reply', (f) => f.message.text === question, { direction: 'from_bridge' })
+    expect(h.bridge.ctx.store.getMessage(frame.message.id)?.choices).toEqual(choices)
+    const history = text(await h.bridge.callTool('read_thread', { thread_id: 'general' }))
+    expect(history).toContain(question)
+    for (const choice of choices) expect(history).toContain(choice)
+  })
 })

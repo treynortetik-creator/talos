@@ -16,7 +16,7 @@ import {
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { t as scaled } from '../packages/testkit/src/time-factor.ts'
-import { REPO, run, type Sandbox, sandbox, treeHash, which } from './root-install-harness.ts'
+import { firstInstall, REPO, run, type Sandbox, sandbox, treeHash, which } from './root-install-harness.ts'
 
 const NOOP = 'the sealed kit release is already active'
 const vendor = (sb: Sandbox) => join(sb.home, '.local', 'share', 'talos', 'kit')
@@ -58,8 +58,8 @@ describe('root install.sh: the sealed kit release', () => {
   it(
     'an existing agent with no release gets current, and a second run says there is nothing to do',
     () => {
-      const sb = sandbox()
-      expect(run(sb, ['--no-app', '--yes']).code).toBe(0)
+      const { sb, first } = firstInstall(['--no-app', '--yes'])
+      expect(first.code).toBe(0)
       // the loss: the agent stays, the shared release folder is gone
       spawnChmod(vendor(sb))
       rmSync(vendor(sb), { recursive: true, force: true })
@@ -84,8 +84,8 @@ describe('root install.sh: the sealed kit release', () => {
   it(
     '--dry-run writes nothing and says what it would do',
     () => {
-      const sb = sandbox()
-      expect(run(sb, ['--no-app', '--yes']).code).toBe(0)
+      const { sb, first } = firstInstall(['--no-app', '--yes'])
+      expect(first.code).toBe(0)
       spawnChmod(vendor(sb))
       rmSync(vendor(sb), { recursive: true, force: true })
       const before = treeHash(sb.home)
@@ -101,8 +101,8 @@ describe('root install.sh: the sealed kit release', () => {
   it(
     'a failing ensure says why and how to fix it, leaves no current, and the install goes on',
     () => {
-      const sb = sandbox()
-      expect(run(sb, ['--no-app', '--yes']).code).toBe(0)
+      const { sb, first } = firstInstall(['--no-app', '--yes'])
+      expect(first.code).toBe(0)
       spawnChmod(vendor(sb))
       rmSync(vendor(sb), { recursive: true, force: true })
       // a run that died part-way leaves a .build-<pid> folder, as the real one would
@@ -133,8 +133,8 @@ describe('root install.sh: the sealed kit release', () => {
   it.each(CHANGES)(
     'ensure line "%s" is an ok line and counts as a change',
     (line) => {
-      const sb = sandbox()
-      expect(run(sb, ['--no-app', '--yes']).code).toBe(0)
+      const { sb, first } = firstInstall(['--no-app', '--yes'])
+      expect(first.code).toBe(0)
       breakEnsure(sb, `echo "${line}"; exit 0`)
       const r = run(sb, ['--no-app', '--yes'])
       expect(r.code, r.out).toBe(0)
@@ -148,8 +148,8 @@ describe('root install.sh: the sealed kit release', () => {
   it.each(NOTES)(
     'ensure line "%s" is a note, not a failure and not a change',
     (line) => {
-      const sb = sandbox()
-      expect(run(sb, ['--no-app', '--yes']).code).toBe(0)
+      const { sb, first } = firstInstall(['--no-app', '--yes'])
+      expect(first.code).toBe(0)
       breakEnsure(sb, `echo "${line}"; exit 0`)
       const r = run(sb, ['--no-app', '--yes'])
       expect(r.code, r.out).toBe(0)
@@ -163,8 +163,8 @@ describe('root install.sh: the sealed kit release', () => {
   it(
     'an agent on the old file layout gets its release too (the layout move needs one, and threads read only it)',
     () => {
-      const sb = sandbox()
-      expect(run(sb, ['--no-app', '--yes']).code).toBe(0)
+      const { sb, first } = firstInstall(['--no-app', '--yes'])
+      expect(first.code).toBe(0)
       spawnChmod(vendor(sb))
       rmSync(vendor(sb), { recursive: true, force: true })
       unlinkSync(join(sb.agent, 'scripts')) // the link into the release
@@ -179,8 +179,8 @@ describe('root install.sh: the sealed kit release', () => {
   it(
     'a current on an older release is left alone',
     () => {
-      const sb = sandbox()
-      expect(run(sb, ['--no-app', '--yes']).code).toBe(0)
+      const { sb, first } = firstInstall(['--no-app', '--yes'])
+      expect(first.code).toBe(0)
       // make `current` name another, older release that exists
       const old = join(vendor(sb), 'releases', '0.0.1')
       spawnChmod(join(vendor(sb), 'releases'))

@@ -62,6 +62,17 @@ describe('what the trace keeps', () => {
     })
   })
 
+  it('keeps only the display text of local commands, with the same byte limit as assistant text', () => {
+    const command = { type: 'system', subtype: 'local_command_output', session_id: 'omitted' }
+    const content = 'x'.repeat(32 * 1024 - 1)
+    expect(traceParts({ ...command, content: `${content}é` })).toEqual([
+      { type: 'assistant_message', status: 'completed', text: content, truncated: true },
+    ])
+    expect(traceParts({ ...command, content: { text: 'unexpected' } })).toEqual([])
+    expect(traceParts({ ...command, content: '' })).toEqual([])
+    expect(traceParts({ ...command, subtype: 'status', content: 'unrelated' })).toEqual([])
+  })
+
   it('shows a file edit as a diff: Edit, MultiEdit and Write', () => {
     expect(editDiff('Edit', { file_path: '/a/b.ts', old_string: 'x\ny', new_string: 'z' })).toBe(
       '--- a//a/b.ts\n+++ b//a/b.ts\n@@ edit 1 @@\n-x\n-y\n+z',

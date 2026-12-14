@@ -142,3 +142,54 @@ describe('memory set-root', () => {
     expect(readFileSync(memoryJson(home), 'utf8')).toBe(body)
   })
 })
+
+test('set-root can repoint a renamed folder', async () => {
+  const { renameSync } = await import('node:fs')
+  const home = tempHome()
+  made.push(home)
+  const agent = agentWith('before')
+  writeFileSync(memoryJson(home), JSON.stringify(cfgFile(agent, [root('notes', 'before')])))
+  renameSync(join(agent, 'before'), join(agent, 'after'))
+  const o = io()
+  const code = await cmdMemory({ home } as never, ['set-root', 'notes', 'after'], o.io)
+  expect({ code, path: JSON.parse(readFileSync(memoryJson(home), 'utf8')).roots[0].path }).toEqual({
+    code: 0,
+    path: 'after',
+  })
+})
+
+test('repair by label preserves the root filters, other roots and disabled state', async () => {
+  const home = tempHome()
+  made.push(home)
+  const agent = agentWith('after', 'wiki')
+  const notes = { ...root('notes', 'before'), label: 'My notes' }
+  const wiki = root('wiki', 'wiki')
+  const config = { ...cfgFile(agent, [notes, wiki]), enabled: false, max_file_kb: 128 }
+  writeFileSync(memoryJson(home), JSON.stringify(config))
+  expect(await cmdMemory({ home } as never, ['set-root', 'My notes', 'after'], io().io)).toBe(0)
+  expect(JSON.parse(readFileSync(memoryJson(home), 'utf8'))).toEqual({
+    ...config,
+    roots: [{ ...notes, path: 'after' }, wiki],
+  })
+})
+
+test('set-root leaves invalid configurations and failed repairs untouched', async () => {
+  const home = tempHome()
+  made.push(home)
+  const agent = agentWith('after', '.git')
+  writeFileSync(join(agent, 'file'), 'text')
+  const notes = root('notes', 'before')
+  for (const [roots, path] of [
+    [[notes, root('wiki', 'missing')], 'after'],
+    [[{ ...notes, include: 'invalid' }], 'after'],
+    [[root('notes', 'file')], 'after'],
+    [[root('notes', '../missing')], 'after'],
+    [[notes], 'missing'],
+    [[notes], '.git'],
+  ] as const) {
+    const body = JSON.stringify(cfgFile(agent, [...roots]))
+    writeFileSync(memoryJson(home), body)
+    expect(await cmdMemory({ home } as never, ['set-root', 'notes', path], io().io)).toBe(1)
+    expect(readFileSync(memoryJson(home), 'utf8')).toBe(body)
+  }
+})

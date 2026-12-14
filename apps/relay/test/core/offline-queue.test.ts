@@ -1,12 +1,12 @@
 // Owner messages sent while no bridge is connected wait in the relay's outbox and are all replayed, in order, once each, on
 // the next authed hello, including after the bridge process restarted. Presence (the stored last-seen time) moves on a hello
 // and on a close. The real hub, a fake clock.
-import { fakeClock, waitFor } from '@talos-app/testkit'
+import { fakeClock, t, waitFor } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { startTestRelay, type TestRelay } from './harness.ts'
 import { advance, kit, silentBridge } from './helpers.ts'
 
-vi.setConfig({ testTimeout: 30_000 })
+vi.setConfig({ testTimeout: t(30_000) })
 
 let relay: TestRelay | null = null
 afterEach(async () => {

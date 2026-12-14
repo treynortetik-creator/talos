@@ -12,7 +12,21 @@ import { isNativeShell } from '../../lib/native.ts'
 import { onIphone } from '../../lib/onIphone.ts'
 import { chatSoundsOn, getPlatform, setChatSounds } from '../../lib/platform.ts'
 import { useStorage } from '../../lib/storageContext.tsx'
-import { setTextSize, setTheme, type TextSize, type ThemeChoice, useTextSize, useTheme } from '../../lib/theme.ts'
+import {
+  CODE_FONTS,
+  CODE_SIZES,
+  type CodeFont,
+  resetCodeType,
+  setCodeFont,
+  setCodeSize,
+  setTextSize,
+  setTheme,
+  type TextSize,
+  type ThemeChoice,
+  useCodeType,
+  useTextSize,
+  useTheme,
+} from '../../lib/theme.ts'
 import { buttonVariants } from '../../ui/button.tsx'
 import { cn } from '../../ui/cn.ts'
 import { GreekIcon } from '../../ui/GreekIcon.tsx'
@@ -59,7 +73,21 @@ const SHARED_PASSKEY_AFTER =
 const SIGN_OUT_ALL_REFUSED = 'Your other devices are still signed in. Do this from the Mac.'
 
 // ---- Account ------------------------------------------------------------------------------------------------------
-export function AccountSection(_p: SectionProps) {
+export function ApprovalsSection() {
+  return (
+    <section aria-label="Approvals" className="flex flex-col gap-4">
+      <div>
+        <h3 className="m-0 mb-1 text-base font-medium">Trust mode</h3>
+        <TrustModeSwitch />
+      </div>
+      <SettingsLockSwitch />
+      <ExtraLockSwitch />
+      <AlwaysAllowedSection />
+    </section>
+  )
+}
+
+export function AccountSection(_props: SectionProps) {
   const client = useTalosClient()
   const nav = useNavigate()
   const agent = useAgentName()
@@ -243,13 +271,6 @@ export function AccountSection(_p: SectionProps) {
           device on your Mac before it can send anything.
         </p>
       </div>
-      <div>
-        <h3 className="m-0 mb-1 text-base font-medium">Trust mode</h3>
-        <TrustModeSwitch />
-      </div>
-      <SettingsLockSwitch />
-      <ExtraLockSwitch />
-      <AlwaysAllowedSection />
       <div className="flex flex-wrap gap-2">
         <Button
           variant="outline"
@@ -400,7 +421,7 @@ export function NotificationsSection({ readOnly }: SectionProps) {
           }}
         />
       </Row>
-      {ios && install !== 'installed' && (
+      {ios && !inShell && install !== 'installed' && (
         <p className="m-0 rounded-card border border-line bg-surface p-3 text-sm">
           On iPhone, notifications work from the Home Screen app. Tap Share, then Add to Home Screen, and open it from
           there.
@@ -451,7 +472,12 @@ export function NotificationsSection({ readOnly }: SectionProps) {
         </ul>
       </div>
       <Row>
-        <label htmlFor="names">Show thread names</label>
+        <span className="min-w-0">
+          <label htmlFor="names" className="block">
+            Show thread names
+          </label>
+          <span className="block text-xs text-text-2">On all your devices.</span>
+        </span>
         <select
           id="names"
           value={config?.notifications.show_thread_names ?? 'fixed_only'}
@@ -465,20 +491,22 @@ export function NotificationsSection({ readOnly }: SectionProps) {
         </select>
       </Row>
       {noteFor('names')}
-      <p className="m-0 text-xs text-text-2">
-        This changes browser notifications. iPhone notifications always show General and Inbox by name and call every
-        other thread &ldquo;a thread&rdquo;, whatever it is set to.
-      </p>
+      {!inShell && (
+        <p className="m-0 text-xs text-text-2">
+          This changes browser notifications. iPhone notifications always show General and Inbox by name and call every
+          other thread &ldquo;a thread&rdquo;, whatever it is set to.
+        </p>
+      )}
       <Row>
         <span className="min-w-0">
           <label htmlFor="message-text" className="block">
             Show message text in browser notifications
           </label>
           <span className="block text-xs text-text-2">
-            On by default: a browser or Home Screen notification shows the first 80 characters of a reply (passwords,
-            keys and link codes are hidden). Turn it off and it says only &ldquo;New reply in&rdquo; the thread. The
-            thread name has its own setting above. iPhone app notifications have their own switch in the app, also on by
-            default.
+            On all your devices. On by default: a browser or Home Screen notification shows the first 80 characters of a
+            reply (passwords, keys and link codes are hidden). Turn it off and it says only &ldquo;New reply in&rdquo;
+            the thread. The thread name has its own setting above. iPhone app notifications have their own switch in the
+            app, also on by default.
           </span>
         </span>
         <Switch
@@ -613,7 +641,10 @@ function QuietWindow({
             Quiet hours
           </label>
           <span className="block text-xs text-text-2">
-            Holds back pushes and Mac alerts between these times ({zone}).
+            On all your devices. Holds back pushes and Mac alerts between these times ({zone}).{' '}
+            <Link to="/settings/agent-threads?section=agent" className="text-accent-text underline">
+              Change time zone
+            </Link>
           </span>
         </span>
         <Switch
@@ -694,6 +725,53 @@ const TILES: Array<{ id: GreekTile; label: string }> = [
   { id: 'terracotta', label: 'Terracotta' },
   { id: 'cream', label: 'Cream' },
 ]
+function CodeTypeRow() {
+  const { font, size } = useCodeType()
+  return (
+    <div className="flex flex-col gap-2" data-testid="code-type">
+      <h3 className="m-0 mt-2 text-base font-medium">Code font and size</h3>
+      <div className="flex flex-wrap items-center gap-2">
+        <select
+          aria-label="Code font"
+          value={font}
+          onChange={(e) => setCodeFont(e.target.value as CodeFont)}
+          className="rounded-button border border-line bg-bg px-2 py-1"
+        >
+          {CODE_FONTS.map((f) => (
+            <option key={f.id} value={f.id}>
+              {f.label}
+            </option>
+          ))}
+        </select>
+        <select
+          aria-label="Code size"
+          value={size}
+          onChange={(e) => setCodeSize(Number(e.target.value))}
+          className="rounded-button border border-line bg-bg px-2 py-1"
+        >
+          {CODE_SIZES.map((n) => (
+            <option key={n} value={n}>
+              {n}px
+            </option>
+          ))}
+        </select>
+        <Button variant="outline" onClick={resetCodeType}>
+          Reset
+        </Button>
+      </div>
+      <pre
+        data-testid="code-preview"
+        className="m-0 overflow-x-auto rounded-button border border-line bg-bg p-2"
+        style={{ fontFamily: 'var(--code-font, var(--font-mono))', fontSize: 'var(--code-size, 12px)' }}
+      >
+        {'const answer = 42 // 0O 1lI'}
+      </pre>
+      <p className="m-0 text-sm text-text-2">
+        On this device. For source files and code blocks in chat; message text keeps the size above.
+      </p>
+    </div>
+  )
+}
 export function AppearanceSection(p: SectionProps) {
   const theme = useTheme()
   const size = useTextSize()
@@ -748,7 +826,8 @@ export function AppearanceSection(p: SectionProps) {
           </label>
         ))}
       </div>
-      <p className="m-0 text-sm text-text-2">Makes the whole app bigger or smaller on this device only.</p>
+      <p className="m-0 text-sm text-text-2">On this device. Makes the whole app bigger or smaller.</p>
+      <CodeTypeRow />
       <h3 className="m-0 mt-2 text-base font-medium">Icon tiles</h3>
       <div role="radiogroup" aria-label="Icon tiles" className="flex flex-wrap gap-2">
         {TILES.map((t) => (

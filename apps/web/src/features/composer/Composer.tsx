@@ -19,6 +19,7 @@ import { useComposerDraft } from './useComposerDraft.ts'
 import { useComposerKeyboard } from './useComposerKeyboard.ts'
 import { type Note, useComposerSend } from './useComposerSend.ts'
 import { useComposerTextBox } from './useComposerTextBox.ts'
+import { useReplyQuote } from './useReplyQuote.ts'
 
 export function Composer({ threadId, placeholder }: { threadId: string; placeholder?: string }) {
   const client = useTalosClient()
@@ -44,6 +45,7 @@ export function Composer({ threadId, placeholder }: { threadId: string; placehol
 
   useComposerDraft({ storage, threadId, text, setText, setError, taRef })
   useChipRefs({ storage, threadId, chips })
+  useReplyQuote({ storage, threadId, target: replyTarget })
   const { syncFromDom, keepFocus, emptyBox } = useComposerTextBox({ taRef, text, setText })
   const { send, uploading, tooLong, canSend } = useComposerSend({
     client,

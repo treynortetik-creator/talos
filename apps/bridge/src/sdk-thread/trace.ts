@@ -1,8 +1,8 @@
 // "Behind the curtain": the raw stream of an SDK thread, kept as `<home>/threads/<id>.trace.jsonl` (0600, in a 0700 folder), one JSON
 // line per item (an `SdkTraceItem` of packages/protocol/src/sdk-host.ts), oldest first, `seq` counting up for the life of the thread
-// (a roll never restarts it). A line written before v2 (`kind` instead of `type`) is read as the item it maps to. Kept: the assistant's
-// text, each tool call with its input and the state of its ask, the tool result cut at 4 KB, a file edit as a unified diff, a turn's end
-// with its usage, and errors. Streamed text is folded through the coalescer (text-coalescer.ts): held in memory while it streams
+// (a roll never restarts it). A line written before v2 (`kind` instead of `type`) is read as the item it maps to. Kept: assistant text,
+// local command output, each tool call with its input and ask state, tool results cut at 4 KB, file edits as unified diffs, turn results
+// with usage, and errors. Streamed text is folded through the coalescer (text-coalescer.ts): held in memory while it streams
 // (`live`), kept once as the finished message, or as an interrupted one when the stream breaks.
 // Also kept: the session's `init` (permission mode, MCP server names and statuses, whether the two channel tools were offered) and, on a
 // turn's end, the tool names it was refused. Left out: thinking blocks, and the pointer line the runner types. The file rolls at 5 MB (the one older file is kept beside it as
@@ -150,6 +150,16 @@ function cutInput(v: unknown): { value: unknown; truncated: boolean } {
 
 const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
 
+function assistantMessage(text: string): Part {
+  const c = cutBytes(text, EVENT_FIELD_MAX)
+  return {
+    type: 'assistant_message',
+    status: 'completed',
+    text: c.text,
+    ...(c.truncated ? { truncated: true } : {}),
+  }
+}
+
 /** One SDK message as the items the trace keeps (none for a message it leaves out). */
 export function traceParts(msg: unknown): Part[] {
   const m = (msg && typeof msg === 'object' ? msg : {}) as Record<string, unknown>
@@ -160,13 +170,7 @@ export function traceParts(msg: unknown): Part[] {
     for (const raw of content) {
       const b = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
       if (m.type === 'assistant' && b.type === 'text' && typeof b.text === 'string') {
-        const c = cutBytes(b.text, EVENT_FIELD_MAX)
-        out.push({
-          type: 'assistant_message',
-          status: 'completed',
-          text: c.text,
-          ...(c.truncated ? { truncated: true } : {}),
-        })
+        out.push(assistantMessage(b.text))
       } else if (m.type === 'assistant' && b.type === 'tool_use') {
         const name = String(b.name ?? '')
         const diff = editDiff(name, b.input)
@@ -195,6 +199,8 @@ export function traceParts(msg: unknown): Part[] {
       }
       // thinking blocks, and the user's own text (the pointer line), are not kept
     }
+  } else if (m.type === 'system' && m.subtype === 'local_command_output') {
+    if (typeof m.content === 'string' && m.content !== '') out.push(assistantMessage(m.content))
   } else if (m.type === 'system' && m.subtype === 'init') {
     // what the child says it starts with: names and statuses only (no paths, no env), for finding out why a tool was never offered
     const tools = Array.isArray(m.tools) ? m.tools.filter((t): t is string => typeof t === 'string') : []

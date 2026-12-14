@@ -7,7 +7,7 @@
 // own session (`clearUnswitchedSessions`), so nothing starts that the owner did not turn on.
 import { z } from 'zod'
 import { CompactWindowRead, CompactWindowStrict } from './compact-window.ts'
-import { TABS_WANTED_FILE, WorkerDialog } from './dialog-files.ts'
+import { NEEDS_YOU_ACCOUNT_SWITCH, TABS_WANTED_FILE, WorkerDialog } from './dialog-files.ts'
 import { HubPermAck, HubPermOver, HubPermSdk, HubPermToolUse } from './hub-perm-over.ts'
 import { IsoTs, ThreadId } from './ids.ts'
 import { ThreadPluginList } from './plugin-name.ts'
@@ -426,9 +426,8 @@ export const NEEDS_YOU_USAGE_LIMIT = 'usage limit'
  */
 export const NEEDS_YOU_UNTYPEABLE = 'something Talos does not type into'
 /**
- * The `needs_you.kind` names a supervisor writes for the prompts it knows (the Mac's SessionSwitcher.promptName; the Linux
- * supervisor uses the same words). Only these go to the app: any other kind is a screen's own title, which can name a file,
- * so `workers.status` says "a prompt" for it and the raw title stays on the Mac for Main's status tool.
+ * The `needs_you.kind` names a supervisor writes for the prompts it knows (the Mac's SessionSwitcher.promptName; Linux uses the same
+ * words). Any other kind is a screen's own title, which can name a file: `workers.status` says "a prompt" and the title stays on the Mac.
  */
 export const WORKER_NEEDS_YOU_KINDS = [
   'trust this folder',
@@ -438,6 +437,7 @@ export const WORKER_NEEDS_YOU_KINDS = [
   NEEDS_YOU_COMPUTER_USE,
   NEEDS_YOU_USAGE_LIMIT,
   NEEDS_YOU_UNTYPEABLE,
+  NEEDS_YOU_ACCOUNT_SWITCH,
   'development channels',
   'an unknown question',
   'conversation not found',

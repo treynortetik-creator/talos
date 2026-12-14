@@ -20,6 +20,8 @@ export type OutboxEntry = {
    * written, because that build did not say. Saved before the write, so a crash in between counts as written too.
    */
   writtenAt?: number | null
+  /** Offered to the owner as "Failed, tap to retry": a reload keeps it waiting for the tap instead of sending it. */
+  held?: true
 }
 export type SocketClientOptions = {
   storage: Storage

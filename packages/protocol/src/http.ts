@@ -675,6 +675,11 @@ export const routes = {
       code: z.string().regex(/^[A-Za-z0-9_-]{16,128}$/),
       pubkey: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
       sig: z.string().regex(/^[A-Za-z0-9_-]{86}$/),
+      // a Mac replacing its own key: signed by the key this relay trusts now, over host, code and the new key (joinReplaceSigString)
+      replace_sig: z
+        .string()
+        .regex(/^[A-Za-z0-9_-]{86}$/)
+        .optional(),
     }),
     res: z.union([
       z.object({ ok: z.literal(true), fp: z.string() }),
@@ -683,7 +688,7 @@ export const routes = {
         reason: z.enum(['used', 'expired', 'invalid', 'has_mac', 'wrong_host', 'revoked']),
       }),
     ]),
-    note: 'unsigned, rate limited; sig = Ed25519 by pubkey over "talos-join/1|<host>|<code>". One transaction burns the code and stores pubkey as the active bridge key; the same key again is answered ok again. 4xx ok:false carries the reason; has_mac = a Mac is already enrolled.',
+    note: 'unsigned, rate limited; sig = Ed25519 by pubkey over "talos-join/1|<host>|<code>". One transaction burns the code and stores pubkey as the active bridge key; the same key again is answered ok again. 4xx ok:false carries the reason; has_mac = a Mac is already enrolled and the caller did not show the key it trusts (replace_sig, or the same key as pubkey, or an owner-set JOIN_CODE_REPLACES): then the key is replaced in the same transaction and the old key stops at once.',
   },
   bridgeDeviceRevoke: {
     id: 'bridgeDeviceRevoke',

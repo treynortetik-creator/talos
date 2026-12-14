@@ -132,7 +132,7 @@ const DIRECT_PR_GUARDS = new Map([
   ['green', `!cancelled() && ${MAIN_PUSH} && needs.ci.outputs.superseded != 'true'`],
   ['relays', `!cancelled() && ${MAIN_PUSH}`],
 ])
-const PLAN_JOBS = ['delphi', 'cyclops', 'hestia', 'titan', 'check-titan', 'linux-titan']
+const PLAN_JOBS = ['delphi', 'cyclops', 'titan-shard', 'hestia', 'titan', 'check-titan', 'linux-titan']
 const planOutputGuard = (name: string) => `needs.plan.outputs.${name.replaceAll('-', '_')} != ''`
 const CLOSE_PR_GUARD = `!cancelled() && needs.plan.result == 'success' && (${PLAN_JOBS.map(planOutputGuard).join(' || ')})`
 const NIGHTLY_VERDICT_GUARD =

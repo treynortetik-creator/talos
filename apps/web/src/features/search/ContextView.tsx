@@ -3,12 +3,12 @@
 // list, renders the same MessageView, and has no composer.
 import type { InboxItemT, MessageT } from '@talos-app/protocol'
 import { ownValue } from '@talos-app/protocol'
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { SearchFallbackError, TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
 import { useConnectionMeta } from '../../lib/connectionMeta.ts'
 import { dayLabel } from '../../lib/format.ts'
-import { RowErrorBoundary } from '../../ui/ErrorBoundary.tsx'
+import { RowErrorBoundary, rowRevision } from '../../ui/ErrorBoundary.tsx'
 import { Button } from '../../ui/index.ts'
 import { BugCornerButton } from '../bugreport/BugButton.tsx'
 import { useComposerStore } from '../composer/composerStore.ts'
@@ -18,6 +18,21 @@ import { MessageView } from '../threads/MessageView.tsx'
 import { useImageViewer } from '../threads/useImageViewer.ts'
 
 type Load = 'loading' | 'ready' | 'offline' | 'missing' | 'error'
+const CACHE_PAGE_SIZE = 25
+type HistoryWindow = {
+  messages: MessageT[]
+  hasMore: boolean
+  hasNewer: boolean
+  cache?: { list: MessageT[]; from: number; to: number }
+}
+const EMPTY_HISTORY: HistoryWindow = { messages: [], hasMore: false, hasNewer: false }
+
+function cachedWindow(list: MessageT[], start: number, end: number): HistoryWindow {
+  const from = Math.max(0, start)
+  const to = Math.min(list.length, end)
+  return { messages: list.slice(from, to), hasMore: from > 0, hasNewer: to < list.length, cache: { list, from, to } }
+}
+
 const NONE: InboxItemT[] = []
 const cachedHistoryNote = {
   mac_offline: 'Your Mac is offline. Showing messages from this device.',
@@ -34,12 +49,11 @@ export function ContextView({ threadId, messageId }: ContextViewProps) {
   const client = useTalosClient()
   const nav = useNavigate()
   const cards = useTalos((s) => s.cards)
-  const [msgs, setMsgs] = useState<MessageT[]>([])
-  const [hasMore, setHasMore] = useState(false)
-  const [hasNewer, setHasNewer] = useState(true)
+  const [{ messages: msgs, hasMore, hasNewer, cache }, setHistory] = useState(EMPTY_HISTORY)
   const [load, setLoad] = useState<Load>('loading')
   const [fallbackReason, setFallbackReason] = useState<keyof typeof cachedHistoryNote>('mac_offline')
   const [attempt, setAttempt] = useState(0)
+  const macOnline = useTalos((s) => s.presence.bridge_online)
   const [busy, setBusy] = useState<'older' | 'newer' | null>(null)
   const [pageNote, setPageNote] = useState<{ dir: 'older' | 'newer'; text: string } | null>(null)
   // The Mac's reason when an Older / Newer page fails (clock off, update the app, no answer); cleared on the next try.
@@ -53,14 +67,6 @@ export function ContextView({ threadId, messageId }: ContextViewProps) {
   // Messages cached on this device are the offline fallback: the context works only inside that range.
   const cachedList = useTalos((s) => ownValue(s.messages, threadId))
   const pending = useConnectionMeta((s) => s.queuedIds.includes(messageId) || Boolean(ownValue(s.failed, messageId)))
-  const cachedAround = useCallback((): { list: MessageT[]; hasMore: boolean; hasNewer: boolean } | null => {
-    const list = [...(cachedList ?? [])]
-    const i = list.findIndex((m) => m.id === messageId)
-    if (i < 0) return null
-    const from = Math.max(0, i - 25)
-    const to = Math.min(list.length, i + 26)
-    return { list: list.slice(from, to), hasMore: from > 0, hasNewer: to < list.length }
-  }, [cachedList, messageId])
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: use the cache snapshot from the start of each request
   useEffect(() => {
@@ -71,21 +77,16 @@ export function ContextView({ threadId, messageId }: ContextViewProps) {
         const r = await client.search.context(threadId, { aroundId: messageId })
         if (!live) return
         if (r.messages.length === 0) return setLoad('missing')
-        setMsgs(r.messages)
-        setHasMore(r.hasMore)
-        setHasNewer(r.hasNewer)
+        setHistory(r)
         setLoad('ready')
       } catch (e) {
         if (!live) return
         if (!(e instanceof TalosClientError) || e.code !== 'mac_offline') return setLoad('error')
         const reason = e instanceof SearchFallbackError ? e.reason : 'mac_offline'
-        const c = cachedAround()
-        if (!c && reason === 'timeout') return setLoad('error')
-        if (c) {
-          setMsgs(c.list)
-          setHasMore(false)
-          setHasNewer(false)
-        }
+        const list = cachedList ?? []
+        const i = list.findIndex((m) => m.id === messageId)
+        if (i < 0 && reason === 'timeout') return setLoad('error')
+        setHistory(i < 0 ? EMPTY_HISTORY : cachedWindow(list, i - CACHE_PAGE_SIZE, i + 1 + CACHE_PAGE_SIZE))
         setFallbackReason(reason)
         setLoad('offline')
       }
@@ -94,6 +95,11 @@ export function ContextView({ threadId, messageId }: ContextViewProps) {
       live = false
     }
   }, [client, threadId, messageId, attempt])
+
+  // An offline view asks for the anchor again when the Mac comes back.
+  useEffect(() => {
+    if (macOnline && load === 'offline') setAttempt((previous) => previous + 1)
+  }, [macOnline, load])
 
   // The anchor scrolls into view and pulses for 1.2 s.
   useLayoutEffect(() => {
@@ -119,7 +125,22 @@ export function ContextView({ threadId, messageId }: ContextViewProps) {
     list.scrollTop += anchor.row.getBoundingClientRect().top - anchor.top
   }, [msgs])
 
+  const rememberFirstRow = () => {
+    const row = listRef.current?.querySelector('[id^="ctx-"]')
+    if (row) prependAnchor.current = { row, top: row.getBoundingClientRect().top }
+  }
+
   const page = async (dir: 'older' | 'newer') => {
+    if (cache) {
+      const { list, from, to } = cache
+      if (dir === 'older') {
+        rememberFirstRow()
+        setHistory(cachedWindow(list, from - CACHE_PAGE_SIZE, to))
+      } else {
+        setHistory(cachedWindow(list, from, to + CACHE_PAGE_SIZE))
+      }
+      return
+    }
     const edge = dir === 'older' ? msgs[0] : msgs[msgs.length - 1]
     if (!edge || !client.search) return
     setBusy(dir)
@@ -127,17 +148,14 @@ export function ContextView({ threadId, messageId }: ContextViewProps) {
     setPageError(null)
     try {
       const r = await client.search.context(threadId, dir === 'older' ? { beforeId: edge.id } : { afterId: edge.id })
-      if (dir === 'older') {
-        const row = listRef.current?.querySelector('[id^="ctx-"]')
-        if (row) prependAnchor.current = { row, top: row.getBoundingClientRect().top }
-      }
-      setMsgs((cur) => {
-        const seen = new Set(cur.map((m) => m.id))
+      if (dir === 'older') rememberFirstRow()
+      setHistory((cur) => {
+        const seen = new Set(cur.messages.map((m) => m.id))
         const add = r.messages.filter((m) => !seen.has(m.id))
-        return dir === 'older' ? [...add, ...cur] : [...cur, ...add]
+        return dir === 'older'
+          ? { ...cur, messages: [...add, ...cur.messages], hasMore: r.hasMore }
+          : { ...cur, messages: [...cur.messages, ...add], hasNewer: r.hasNewer }
       })
-      if (dir === 'older') setHasMore(r.hasMore)
-      else setHasNewer(r.hasNewer)
     } catch (e) {
       // The Mac's own refusal (clock off, update the app) is shown as it is; anything else says so and keeps the button:
       // a press that does nothing and shows nothing reads as the end of the conversation.
@@ -194,6 +212,7 @@ export function ContextView({ threadId, messageId }: ContextViewProps) {
   }
 
   let prevDay = ''
+  const canPage = load === 'ready' || load === 'offline'
   const upToDate = load === 'ready' && !hasNewer
   return (
     <div className="relative flex h-full min-h-0 flex-col" data-testid="context-view">
@@ -235,13 +254,18 @@ export function ContextView({ threadId, messageId }: ContextViewProps) {
           </div>
         )}
         {load === 'offline' && (
-          <p role="status" className="m-0 px-4 py-3 text-sm text-text-2">
-            {msgs.length
-              ? cachedHistoryNote[fallbackReason]
-              : fallbackReason === 'socket_offline'
-                ? "You're offline. Try again when you're back online."
-                : 'Your Mac is offline. This conversation lives there.'}
-          </p>
+          <div className="flex items-center gap-2 px-4 py-3 text-sm text-text-2">
+            <p role="status" className="m-0">
+              {msgs.length
+                ? cachedHistoryNote[fallbackReason]
+                : fallbackReason === 'socket_offline'
+                  ? "You're offline. Try again when you're back online."
+                  : 'Your Mac is offline. This conversation lives there.'}
+            </p>
+            <Button variant="ghost" onClick={() => setAttempt((previous) => previous + 1)}>
+              Retry
+            </Button>
+          </div>
         )}
         {pageError && (
           <p role="alert" data-testid="context-page-error" className="m-0 px-4 py-2 text-center text-sm text-text-2">
@@ -253,7 +277,7 @@ export function ContextView({ threadId, messageId }: ContextViewProps) {
             {pageNote.text}
           </p>
         )}
-        {hasMore && load === 'ready' && (
+        {hasMore && canPage && (
           <div className="flex justify-center py-2">
             <Button variant="ghost" onClick={() => void page('older')} disabled={busy !== null}>
               {busy === 'older' ? 'Loading…' : 'Older'}
@@ -278,7 +302,7 @@ export function ContextView({ threadId, messageId }: ContextViewProps) {
                 ref={m.id === messageId ? anchorRef : undefined}
                 data-anchor={m.id === messageId ? 'true' : undefined}
               >
-                <RowErrorBoundary>
+                <RowErrorBoundary resetKey={rowRevision(m)}>
                   <MessageView message={m} cards={cards} inbox={NONE} onOpenImage={openViewer} onOpenItem={() => {}} />
                 </RowErrorBoundary>
               </div>
@@ -290,7 +314,7 @@ export function ContextView({ threadId, messageId }: ContextViewProps) {
             {pageNote.text}
           </p>
         )}
-        {hasNewer && load === 'ready' && (
+        {hasNewer && canPage && (
           <div className="flex justify-center py-2">
             <Button variant="ghost" onClick={() => void page('newer')} disabled={busy !== null}>
               {busy === 'newer' ? 'Loading…' : 'Newer'}

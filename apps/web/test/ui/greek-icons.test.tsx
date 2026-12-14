@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { GREEK_THREAD_ICONS, GREEK_TILES, type ThreadT } from '@talos-app/protocol'
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PhoneChrome } from '../../src/features/phone/PhoneChrome.tsx'
 import { usePhonePanel } from '../../src/features/phone/phoneStore.ts'
 import { AppearanceSection } from '../../src/features/settings/sections.tsx'
@@ -24,6 +24,12 @@ import {
 import { ThreadIcon } from '../../src/ui/ThreadIcon.tsx'
 import { resolveThreadIcon } from '../../src/ui/threadIcons.ts'
 import { renderWith, setup } from '../cards/helpers.tsx'
+
+// The mascot draws only in the Mac app's window (owner, 2026-12-13): these tests are about the mascot, so they run as the Mac app.
+vi.mock('../../src/lib/native/detect.ts', async (orig) => ({
+  ...(await orig<typeof import('../../src/lib/native/detect.ts')>()),
+  detectShell: () => 'desktop' as const,
+}))
 
 const DIR = join(__dirname, '../../public/icons/greek')
 const SMALL = 8 * 1024 + 512 // 28 and 56 px: aim is under ~8 KB each; the busiest figures sit just over

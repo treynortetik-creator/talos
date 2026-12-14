@@ -4,6 +4,7 @@ import { type AgentConfigT, type CardT, type MessageT, ownValue } from '@talos-a
 import type { ClientState } from './client.ts'
 import { SNAPSHOT, UNREAD_SEQ_THREADS, UNREAD_SEQS_PER_THREAD } from './socket-constants.ts'
 import type { SocketCtx } from './socket-ctx.ts'
+import type { OutboxEntry } from './socket-types.ts'
 import { isUpdateNote } from './unknownFrames.ts'
 import { quietUnread } from './unreadUpdate.ts'
 
@@ -202,11 +203,22 @@ export function createSocketState(c: SocketCtx) {
   const setQueued = (ids: string[]) => setMeta({ queuedIds: ids })
   const refreshQueued = () => setQueued(c.outbox.map((e) => e.clientMsgId))
 
+  /** Keeps the retry state with the saved entry, so a reload does not send it without the owner's tap. Best effort. */
+  const saveHeld = (clientMsgId: string, held: boolean) => {
+    const e = c.outbox.find((x) => x.clientMsgId === clientMsgId)
+    if (!e || (e.held === true) === held) return
+    const { held: _h, ...plain } = e
+    const next: OutboxEntry = held ? { ...e, held: true } : plain
+    c.outbox = c.outbox.map((x) => (x.id === e.id ? next : x))
+    void storage.put('outbox', next.id, next).catch(() => {})
+  }
   const markFailed = (clientMsgId: string, kind: 'retry' | 'final') => {
     setMeta({ failed: { ...meta.getState().failed, [clientMsgId]: kind } })
+    if (kind === 'retry') saveHeld(clientMsgId, true)
     refreshQueued()
   }
   const clearFailed = (clientMsgId: string) => {
+    saveHeld(clientMsgId, false)
     const cur = meta.getState().failed
     if (!(clientMsgId in cur)) return
     const { [clientMsgId]: _gone, ...rest } = cur

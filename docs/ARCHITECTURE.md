@@ -1,7 +1,7 @@
 # Architecture
 
 This page is the one-screen version, and the place to start. The code is the final word. The original build spec is not part of this repository. It was kept as history for the reasons behind early decisions, and parts of it are out of date. For a task in
-the repo, start at [`AGENTS.md`](../AGENTS.md).
+the repo, start at [`AGENT-GUIDE.md`](AGENT-GUIDE.md).
 
 ```
  Phone / desktop PWA  ──HTTPS + WSS (passkey session)──▶  Relay (Hono, Node 24, SQLite on a volume)

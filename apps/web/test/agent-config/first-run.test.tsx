@@ -128,7 +128,7 @@ describe('first run', () => {
     markFirstRun()
     await runFirstRun(c)
     renderWith(<FirstRunCard />, c)
-    expect(screen.getByText('You can start setup any time from Settings → Agent.')).toBeTruthy()
+    expect(screen.getByText('You can start setup any time from Settings → My agent & threads → Agent.')).toBeTruthy()
     await userEvent.click(screen.getByTestId('first-run-skip'))
     await waitFor(() => expect(screen.queryByTestId('first-run-card')).toBeNull())
     expect(setupThread(c)?.archived).toBe(true)

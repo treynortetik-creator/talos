@@ -1,7 +1,7 @@
 // Adversarial review of WP-V2 (PR #45): shared material (V4.3/V4.7, always external) in search results. The bridge stores a
 // token share as author 'owner', via 'share', and indexes share_content into the `text` column (search/columns.ts), so
 // the hit comes back as `author:'owner', via:'share', match_in:'text'`. The hit row ignores `via`.
-import type { SearchHitT } from '@talos-app/protocol'
+import type { MessageT, SearchHitT } from '@talos-app/protocol'
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
@@ -128,5 +128,36 @@ describe('paging with a time filter', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Show more' }))
     await waitFor(() => expect(asked.length).toBe(2))
     expect(asked[1]?.after).toBe(asked[0]?.after)
+  })
+})
+
+describe('offline search and files attached to a share (#1527)', () => {
+  const owner = { thread_ids: [], from: 'owner' as const, has_file: null, after: null, before: null }
+  const any = { ...owner, from: 'any' as const }
+  const msg = (over: Record<string, unknown>) =>
+    ({
+      id: 'm_01JBF40000000000000000001527',
+      thread_id: 'inbox',
+      author: 'owner',
+      kind: 'text',
+      text: 'Lessons for next week',
+      format: 'plain',
+      attachments: [
+        { id: 'a_1527', name: 'oboe-reeds.md', role: 'attachment', kind: 'file', mime: 'text/markdown', size: 10 },
+      ],
+      via: 'app',
+      created_at: new Date().toISOString(),
+      ...over,
+    }) as unknown as MessageT
+
+  it('a signed share: its note is the owner\'s words, but its attached file names are page material, not "From: You"', () => {
+    const msgs = { inbox: [msg({ share_content: { title: 'Lessons' } })] }
+    expect(searchCached(msgs, 'oboe', owner, 'newest')).toEqual([])
+    expect(searchCached(msgs, 'oboe', any, 'newest')).toHaveLength(1)
+    expect(searchCached(msgs, 'lessons', owner, 'newest')).toHaveLength(1) // the note still counts (#1519)
+  })
+
+  it("an owner's own message with a file still matches the file's name from You", () => {
+    expect(searchCached({ inbox: [msg({})] }, 'oboe', owner, 'newest')).toHaveLength(1)
   })
 })

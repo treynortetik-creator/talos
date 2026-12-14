@@ -1,73 +1,88 @@
-// A message's undo point as the app sees it ("Undo to here"): its state rides on the message's `delivered` receipt
-// (protocol undo.ts), and on its history rows. Only to a relay that says undo/1: an older relay never sees the field.
-// A point recorded after the receipt went (late, or a turn with no folder) is sent on a second `delivered` receipt
-// then, so the app learns it without a new frame. A receipt never goes before the message was delivered.
+// A message's undo point as the app sees it ("Undo to here"): its state rides on the message's delivered receipt
+// and history rows. A late, replaced or pruned point updates the app with another receipt, only after delivery.
 import { UNDO_FEATURE, type UndoPointStateT } from '@talos-app/protocol'
 import type { BridgeContext } from '../context.ts'
 import { receiptFrame } from '../frames-out.ts'
-import { UndoPoints } from './points.ts'
+import type { UndoPoints } from './points.ts'
 
-/** Delivered messages remembered, at most: an older one is not sent a late or changed mark (its history row has it). */
-const WAITING_MAX = 500
+type Mark = { state: UndoPointStateT }
 
 export class UndoMarks {
   private relayFeatures: readonly string[] = []
-  /** Messages whose `delivered` receipt went before their point was recorded. */
-  private readonly waiting = new Set<string>()
-  /** The mark each delivered message was last sent with: a point replaced since (another folder) is sent again. */
-  private readonly sent = new Map<string, UndoPointStateT>()
-  private points: UndoPoints | undefined
-
-  constructor(private readonly ctx: BridgeContext) {}
+  constructor(
+    private readonly ctx: BridgeContext,
+    private readonly points: UndoPoints,
+  ) {
+    // A row means the message was delivered. NULL waits for a late point. Keep the last mark with the
+    // message so even a quiet thread's ready point can be retired after a bridge restart.
+    ctx.store.db.exec(`
+      CREATE TABLE IF NOT EXISTS undo_marks (message_id TEXT PRIMARY KEY, state TEXT);
+      CREATE INDEX IF NOT EXISTS undo_marks_ready ON undo_marks(message_id) WHERE state = 'ready';
+      CREATE TRIGGER IF NOT EXISTS forget_undo_mark AFTER DELETE ON messages BEGIN
+        DELETE FROM undo_marks WHERE message_id = OLD.id;
+      END;
+    `)
+  }
 
   setRelayFeatures(features: readonly string[]): void {
     this.relayFeatures = features
+    if (!this.on()) return
+    // A disconnect can lose the ephemeral receipt. A ready mark without a ready point is still due.
+    const pending = this.ctx.store.db
+      .query(`
+      SELECT m.message_id FROM undo_marks m LEFT JOIN undo_points p ON p.message_id = m.message_id
+      WHERE m.state = 'ready' AND p.state IS NOT 'ready'
+    `)
+      .all() as { message_id: string }[]
+    this.changed(pending.map((m) => m.message_id))
   }
 
-  /** The relay keeps and hands on a message's undo point. */
   on(): boolean {
     return this.relayFeatures.includes(UNDO_FEATURE)
   }
 
-  /** The point of an owner message, for its row or its receipt; undefined when it has none, or the relay would not know it. */
-  of(messageId: string): { state: UndoPointStateT } | undefined {
-    if (!this.on()) return undefined
-    this.points ??= new UndoPoints(this.ctx.store.db)
-    const row = this.points.get(messageId)
-    return row ? { state: row.state } : undefined
+  private last(id: string) {
+    return this.ctx.store.db.query('SELECT state FROM undo_marks WHERE message_id = ?').get(id) as {
+      state: UndoPointStateT | null
+    } | null
   }
 
-  /** The message was delivered: its receipt's mark, or none yet (then it is sent once its point is recorded). */
-  delivered(messageId: string): { state: UndoPointStateT } | undefined {
+  private remember(id: string, mark: Mark | undefined): void {
+    try {
+      this.ctx.store.db
+        .query('INSERT OR REPLACE INTO undo_marks (message_id, state) VALUES (?, ?)')
+        .run(id, mark?.state ?? null)
+    } catch (e) {
+      // The original delivery receipt must still go out if the bookkeeping write fails.
+      this.ctx.log.warn('undo mark not kept', { error: (e as Error).message })
+    }
+  }
+
+  /** A missing field would leave a cached ready action intact. Retire it explicitly on history rows too. */
+  of(messageId: string): Mark | undefined {
+    if (!this.on()) return undefined
+    const row = this.points.get(messageId)
+    if (row) return { state: row.state }
+    const state = this.last(messageId)?.state
+    return state ? { state: state === 'ready' ? 'not_saved' : state } : undefined
+  }
+
+  delivered(messageId: string): Mark | undefined {
     if (!this.on()) return undefined
     const mark = this.of(messageId)
-    if (mark) capped(this.sent, messageId, mark.state)
-    else capped(this.waiting, messageId)
+    this.remember(messageId, mark)
     return mark
   }
 
-  /**
-   * Points were recorded for these messages: one already delivered gets its mark (or its changed mark) on a second
-   * `delivered` receipt. One not delivered yet gets it on its own receipt.
-   */
-  recorded(messageIds: readonly string[]): void {
+  changed(messageIds: readonly string[]): void {
+    if (!this.on()) return
     for (const id of messageIds) {
-      const waited = this.waiting.delete(id)
-      if (!waited && !this.sent.has(id)) continue
+      const last = this.last(id)
+      if (!last) continue
       const mark = this.of(id)
-      if (!mark || this.sent.get(id) === mark.state) continue
-      capped(this.sent, id, mark.state)
-      this.ctx.transport.sendEphemeral(receiptFrame(this.ctx.clock.now(), id, 'delivered', mark))
+      if (!mark || last.state === mark.state) continue
+      if (this.ctx.transport.sendEphemeral(receiptFrame(this.ctx.clock.now(), id, 'delivered', mark)))
+        this.remember(id, mark)
     }
   }
-}
-
-/** Adds to a set or map that keeps only the newest WAITING_MAX entries. */
-function capped(c: Set<string>, id: string): void
-function capped(c: Map<string, UndoPointStateT>, id: string, state: UndoPointStateT): void
-function capped(c: Set<string> | Map<string, UndoPointStateT>, id: string, state?: UndoPointStateT): void {
-  c.delete(id)
-  if (c instanceof Set) c.add(id)
-  else c.set(id, state as UndoPointStateT)
-  if (c.size > WAITING_MAX) c.delete(c.keys().next().value as string)
 }

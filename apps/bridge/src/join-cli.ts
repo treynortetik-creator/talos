@@ -24,7 +24,6 @@ import {
   isDevInvite,
   JOIN_CODE_RE,
   parseInvite,
-  signJoin,
   signJoinMarker,
   verifyJoinMarker,
 } from '@talos-app/protocol'
@@ -32,10 +31,11 @@ import type { CliIO } from './cli-main.ts'
 import { assertSecureRelayUrl, type BridgeEnv, type BridgePaths, parseEnvFile, paths } from './config.ts'
 import { ensureDir, removeFile, writeFileAtomic, writeJsonAtomic } from './fsutil.ts'
 import { type Lock, lockTestSeam, takeLock } from './join-lock.ts'
+import { joinRequestBody, refusalWhy } from './join-replace.ts'
 import { type RestartAsk, type RestartDep, restartNote, withRestart } from './join-restart.ts'
 import { restorableKey } from './join-saved-key.ts'
 import { linkFromStdin, StdinTimeout } from './join-stdin.ts'
-import { JOIN_WHY, REASONS } from './join-text.ts'
+import { JOIN_WHY } from './join-text.ts'
 import { readJsonCapped } from './json-capped.ts'
 import {
   ensureKeyDirAt,
@@ -613,7 +613,8 @@ export async function joinServer(
     const current = hostOf(relayUrl)
     const leaving = current !== undefined && current !== invite.host
     if (leaving && !replace) return needReplace(current)
-    return await withRestart(p, deps, () => joinLocked(p, invite, deps, detail, lock, { leaving, current, marker }))
+    const at = { leaving, current, marker, replace }
+    return await withRestart(p, deps, () => joinLocked(p, invite, deps, detail, lock, at))
   } finally {
     lock.release()
   }
@@ -625,7 +626,7 @@ async function joinLocked(
   deps: JoinCliDeps,
   detail: (line: string) => void,
   lock: Lock,
-  at: { leaving: boolean; current: string | undefined; marker: Repair },
+  at: { leaving: boolean; current: string | undefined; marker: Repair; replace: boolean },
 ): Promise<JoinResult> {
   const fail = (e: unknown): JoinResult => {
     detail(`talos-app: ${(e as Error).message}`)
@@ -638,6 +639,7 @@ async function joinLocked(
   // server has accepted it. Nothing is stamped, made or moved before the server has answered.
   const reuse =
     !at.leaving &&
+    !at.replace && // --replace on the same server makes a new key, vouched for by the one in use (join-replace.ts)
     meta !== undefined &&
     (meta.for_host === invite.host || (meta.for_host === undefined && at.current === invite.host))
   const fresh = !reuse
@@ -657,13 +659,9 @@ async function joinLocked(
   }
   if (!key) return { ok: false, why: JOIN_WHY.setup }
   const fetchFn = deps.fetch ?? fetch
-  const body = {
-    v: 1,
-    host: invite.host,
-    code: invite.code,
-    pubkey: key.publicKeyB64,
-    sig: await signJoin(key.privateKey, invite.host, invite.code),
-  }
+  // --replace on the server this Mac already works with: the key in use vouches for the new one (join-replace.ts)
+  const vouch = at.replace && fresh && !at.leaving && existsSync(p.bridgeKey) ? p.bridgeKey : undefined
+  const body = await joinRequestBody(invite, key, vouch)
   let res: Response
   let json: unknown
   try {
@@ -681,7 +679,8 @@ async function joinLocked(
   if (res.status === 429) return { ok: false, why: JOIN_WHY.tooMany }
   const r = json as { ok?: unknown; reason?: unknown } | null
   if (!(res.ok && r?.ok === true)) {
-    const why = !res.ok && r?.ok === false && typeof r.reason === 'string' ? REASONS[r.reason] : undefined
+    const why =
+      !res.ok && r?.ok === false && typeof r.reason === 'string' ? refusalWhy(r.reason, at.replace) : undefined
     if (!why && (res.status === 404 || res.status === 405)) {
       const release = await preInviteRelease(invite.origin, fetchFn)
       if (release) return { ok: false, code: 'relay_too_old', release, why: JOIN_WHY.older(release) }
@@ -739,6 +738,7 @@ async function joinLocked(
         sweepKept(p) // and any stray kept state: this swap is saved, nothing needs one
         removeFile(candidatePath(p, invite.host))
         removeFile(swapPath(p))
+        if (at.replace && !at.leaving) dropUndoNotes(p) // the relay dropped the old key: nothing to go back to, so no undo is offered
       } else {
         // No key before: there is no old state to go back to, so no marker. A crash simply leaves a join to run again.
         copyKey(candidatePath(p, invite.host), p.bridgeKey, { for_host: invite.host })

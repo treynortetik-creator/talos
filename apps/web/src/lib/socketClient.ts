@@ -8,12 +8,14 @@
 // that wait for an answer (socket-requests), media upload (socket-upload), page lifecycle (socket-lifecycle) and the
 // client methods (socket-client-*).
 import {
+  type InboxItemT,
   newUlid,
   READINESS_ANSWER_MS,
   ReadinessResponseFrame,
   routes,
   ThreadTraceResponseFrame,
 } from '@talos-app/protocol'
+import { isPriority, tabCounts } from '../features/inbox/logic.ts'
 import type { TalosApi } from './client.ts'
 import { createClientOwner } from './socket-client-owner.ts'
 import { createClientSend } from './socket-client-send.ts'
@@ -92,8 +94,41 @@ export function createSocketClient(opts: SocketClientOptions): SocketClient {
     inbox: async (tab) => {
       const res = routes.inboxList.res.parse(await http.get(`${routes.inboxList.path}?tab=${tab}`))
       set((s) => {
-        const other = s.inbox.filter((i) => (i.priority !== 'low') !== (tab === 'priority'))
-        return { inbox: [...res.items, ...other], inboxTruncated: Boolean(res.truncated) }
+        // an item that moved tabs arrives in this list: drop its old copy from the other tab (#796)
+        const incoming = new Set(res.items.map((i) => i.id))
+        const other = s.inbox.filter((i) => isPriority(i) !== (tab === 'priority') && !incoming.has(i.id))
+        // Measure the gap between relay totals and cached rows before local changes, so queued edits
+        // still adjust the badges when either tab refreshes.
+        const otherBefore = other.map((i) => {
+          const before = c.inboxBefore.get(i.id)
+          return before ? { ...i, state: before.state } : i
+        })
+        const cached = tabCounts([...res.items, ...otherBefore])
+        // A change still queued for the relay is the owner's latest word: the relay's row (older) must not replace it.
+        const items = res.items.map((i): InboxItemT => {
+          const patch = c.inboxQueue.get(i.id)
+          if (!patch) return i
+          const { snooze_until: _was, ...rest } = i
+          return {
+            ...rest,
+            state: patch.state ?? i.state,
+            ...(patch.snoozeUntil
+              ? { snooze_until: patch.snoozeUntil }
+              : patch.state
+                ? {}
+                : i.snooze_until
+                  ? { snooze_until: i.snooze_until }
+                  : {}),
+          }
+        })
+        return {
+          inbox: [...items, ...other],
+          inboxCountOffsets: {
+            priority: res.counts.priority - cached.priority,
+            other: res.counts.other - cached.other,
+          },
+          inboxTruncated: Boolean(res.truncated),
+        }
       })
       return res
     },

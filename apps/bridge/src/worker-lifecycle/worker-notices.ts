@@ -8,6 +8,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
+  NEEDS_YOU_ACCOUNT_SWITCH,
   ThreadId,
   WORKER_TIMING,
   type WorkerEntryT,
@@ -20,7 +21,7 @@ import { WINDOWS_OPEN_SESSION, WINDOWS_SIGN_IN } from '../owner-words.ts'
 import { busyLine } from '../supervisor/bg-work.ts'
 import { detectPrompt, isIdle, isToolPrompt, type Prompt } from '../supervisor/dialog-reader.ts'
 import { DialogAbsence, PromptWatch } from '../supervisor/prompt-watch.ts'
-import { liveDialog, type Screen } from '../supervisor/screen.ts'
+import { type AccountPair, liveDialog, type Screen } from '../supervisor/screen.ts'
 import type { SignInCardState } from '../supervisor/signin-desk.ts'
 import { resetsAt, USAGE_LIMIT_KIND, UsageLimitWatch, usageLimitThreadLine } from '../supervisor/usage-limit.ts'
 import { workerDir } from '../worker/files.ts'
@@ -113,6 +114,8 @@ export function promptName(kind: Screen['kind']): string {
       return 'development channels'
     case 'unknown_selection':
       return 'an unknown question'
+    case 'account_switch':
+      return NEEDS_YOU_ACCOUNT_SWITCH
     case 'usage_limit':
       return USAGE_LIMIT_KIND
     case 'resume_missing':
@@ -145,6 +148,14 @@ const quoted = (names: string[]) =>
   names.map((n) => (/^and \d+ more$/.test(n) ? n : `"${n.replaceAll('"', "'")}"`)).join(', ')
 
 export const lines = {
+  /** The account-switch question (issue 1288), with no card to answer it: the two accounts are the screen's own rows, quoted as data. */
+  accountSwitch: (a: AccountPair) =>
+    `This thread's session is waiting on an account-switch question: it was saved under "${a.started}" and Claude is now signed in as "${a.current}". Talos could not put it on a card, so nothing was pressed and it still waits for your answer.`,
+  /** The account-switch question Talos answered itself: one quiet line. */
+  accountAnswered: () => "Answered an account-switch question: kept this thread's conversation.",
+  /** It chose the row that keeps the conversation but did not finish the screen after it: nothing more is pressed. */
+  accountUnfinished: () =>
+    "This thread's session is waiting on an account-switch question: Talos chose to keep this thread's conversation, but the screen after that was not one it could answer, so it pressed nothing more. Open the session to finish.",
   dialog: (kind: Screen['kind'], w: Where) =>
     // the questions that have a card (MCP server, bypass disclaimer, development channel): no terminal, no command. This line is what
     // the owner gets when no card could be made for it, and it says so (the screen could not be read whole, or no bridge made one)
@@ -310,6 +321,7 @@ export type NoticeRuntime = {
   folder: NoticeSlot
   settingsIgnored: NoticeSlot
   lockNote: NoticeSlot
+  accountAuto: NoticeSlot
   draftSince: number | null
   /** The records were checked against the screen since this supervisor took the worker over. */
   recordsChecked: boolean
@@ -356,6 +368,7 @@ export const newNoticeRuntime = (): NoticeRuntime => ({
   folder: newSlot(),
   settingsIgnored: newSlot(),
   lockNote: newSlot(),
+  accountAuto: newSlot(),
   draftSince: null,
   recordsChecked: false,
   screenText: null,
@@ -510,7 +523,9 @@ export class WorkerNotices {
         ? lines.login(where, card === 'posted')
         : scr.kind === 'usage_limit'
           ? usageLimitThreadLine(scr.info, where.attach, where.windows, this.d.autoContinue?.() === true)
-          : lines.dialog(scr.kind, where)
+          : scr.kind === 'account_switch'
+            ? lines.accountSwitch(scr.accounts)
+            : lines.dialog(scr.kind, where)
     this.send(id, r.dlg, prompt, text)
   }
 
@@ -679,6 +694,19 @@ export class WorkerNotices {
   workersReadable(thread: string | null, kind: string): void {
     if (thread) forgetNoticeRecord(this.d.home, thread, kind)
     resetSlot(this.frozenSlot)
+  }
+
+  /**
+   * Talos answered the account-switch question itself (`answered`: one quiet line) or chose its row and could not finish the screen after
+   * it (`unfinished`: the question is flagged and the line says what is left to do).
+   */
+  accountAnswered(id: string, r: NoticeRuntime, how: 'answered' | 'unfinished'): void {
+    resetSlot(r.accountAuto)
+    if (how === 'unfinished') {
+      r.needsYou = NEEDS_YOU_ACCOUNT_SWITCH
+      r.needsYouAt = this.wallIso()
+      this.send(id, r.accountAuto, 'account unfinished', lines.accountUnfinished())
+    } else this.send(id, r.accountAuto, 'account answered', lines.accountAnswered())
   }
 
   /** A start over the limit: one line, at most one in the notice window however often the thread is woken (the Mac's tellComputerBusy). */

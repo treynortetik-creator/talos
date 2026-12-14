@@ -4,7 +4,7 @@
 // Two kinds of marker keep the text honest, and `test/help/help-truth.test.ts` checks every one against the code:
 //   [[Name]]   a name on screen (a button, a switch, a menu item, a tab). It must exist in the app's own source.
 //   {{talos-app logs}}   a Terminal command. Its first word after `talos-app` must be a command the CLI really has.
-//   ((Settings → Agent → Timezone))   a path on screen. Its first part must be a real Settings section, Talos Settings tab or
+//   ((Settings → My agent & threads → Agent → Timezone))   a path on screen. Its first part must be a real Settings section, Talos Settings tab or
 //                        menu, and each later part must be a label on that very section or tab. Any other arrow in the text fails.
 // They work in prose, steps, row notes, limits and key text alike.
 // A row's `where` is a path (Settings, then a section, then a label). The test checks the section is a row of the real
@@ -12,11 +12,12 @@
 
 import { BUG_CAPTURE_LIMITS } from '../bugreport/text.ts'
 
-export type Place = 'settings' | 'mac' | 'thread' | 'menubar' | 'topmenu' | 'terminal'
+export type Place = 'settings' | 'agent' | 'mac' | 'thread' | 'menubar' | 'topmenu' | 'terminal'
 
 /** How each place reads on the page. Test: these names are the ones the rest of this file uses. */
 export const PLACE_NAME: Record<Place, string> = {
   settings: 'Settings',
+  agent: 'Your agent panel',
   mac: 'Talos Settings',
   thread: 'Thread settings',
   menubar: 'Menu bar',
@@ -73,103 +74,138 @@ export const HELP_SECTIONS: Section[] = [
         rows: [
           {
             q: 'See my devices, or end one',
-            where: [w('settings', 'Account', 'Your devices')],
+            where: [w('settings', 'Account & devices', 'Your devices')],
             note: '[[Remove]] ends that device’s access. On the Mac, ((Talos Settings → Phone & Mac)) has See and remove your devices, which opens this list.',
           },
-          { q: 'Sign out of this phone or browser', where: [w('settings', 'Account', 'Sign out of this device')] },
-          { q: 'Sign out of every device', where: [w('settings', 'Account', 'Sign out everywhere')] },
+          {
+            q: 'Sign out of this phone or browser',
+            where: [w('settings', 'Account & devices', 'Your devices', 'Sign out of this device')],
+          },
+          {
+            q: 'Sign out of every device',
+            where: [w('settings', 'Account & devices', 'Your devices', 'Sign out everywhere')],
+          },
           {
             q: 'Add a device',
-            where: [w('settings', 'Account', 'Add a device')],
-            note: 'In the Talos menu on your Mac, choose Connect a phone… to get the link. On a phone or computer browser, open that link on that device. For the iPhone app, copy the link and paste it into the app ([[Paste a setup link]], on its sign-in screen): opening the link on the iPhone opens Safari, which sets up a Home Screen copy instead. ((Settings → Account → Add a device)) gives the short version.',
+            where: [w('settings', 'Account & devices', 'Your devices', 'Add a device')],
+            note: 'In the Talos menu on your Mac, choose Connect a phone… to get the link. On a phone or computer browser, open that link on that device. For the iPhone app, copy the link and paste it into the app ([[Paste a setup link]], on its sign-in screen): opening the link on the iPhone opens Safari, which sets up a Home Screen copy instead. ((Settings → Account & devices → Your devices → Add a device)) gives the short version.',
           },
           {
             q: 'Stop chat notifications on every device',
-            where: [w('settings', 'Notifications', 'Chat notifications')],
+            where: [w('settings', 'Notifications & voice', 'Notifications', 'Chat notifications')],
             note: 'Alarms about your Mac or the server still come through.',
           },
           {
             q: 'Quiet hours',
-            where: [w('settings', 'Notifications', 'Quiet hours')],
-            note: 'The timezone they use is set under ((Settings → Agent → Timezone)).',
+            where: [
+              w('settings', 'Notifications & voice', 'Notifications', 'Quiet hours'),
+              w('settings', 'Notifications & voice', 'Notifications', 'Change time zone'),
+            ],
+            note: 'The time zone they use is written beside the switch. To change it, choose [[Change time zone]], or go to ((Settings → My agent & threads → Agent → Timezone)).',
           },
           {
             q: 'One thread’s notifications',
-            where: [w('thread', 'Notifications'), w('settings', 'Notifications', 'Per thread')],
+            where: [
+              w('thread', 'Notifications'),
+              w('settings', 'Notifications & voice', 'Notifications', 'Per thread'),
+            ],
           },
           {
             q: 'Hide thread names in notifications',
-            where: [w('settings', 'Notifications', 'Show thread names')],
+            where: [w('settings', 'Notifications & voice', 'Notifications', 'Show thread names')],
             note: 'This changes browser notifications. iPhone notifications always show General and Inbox by name and call every other thread “a thread”, whatever it is set to. It does not hide the message text: that has its own switch, below.',
           },
           {
             q: 'Hide the message text in browser notifications',
-            where: [w('settings', 'Notifications', 'Show message text in browser notifications')],
+            where: [
+              w('settings', 'Notifications & voice', 'Notifications', 'Show message text in browser notifications'),
+            ],
             note: 'It is on by default: a browser or Home Screen notification shows the first 80 characters of each reply, with passwords, keys and link codes hidden. Turn the switch off and it says only “New reply in” the thread. The iPhone app has its own switch for message words, also on by default: Apple never sees the words (they travel sealed, and only the phone opens them), and your Talos server can still read them, as it can your messages.',
           },
           {
             q: 'Turn notifications on for this browser',
-            where: [w('settings', 'Notifications', 'Push on this device')],
+            where: [w('settings', 'Notifications & voice', 'Notifications', 'Push on this device')],
           },
           {
             q: 'Turn notifications on for this iPhone',
-            where: [w('settings', 'Notifications', 'iPhone notifications')],
+            where: [w('settings', 'Notifications & voice', 'Notifications', 'iPhone notifications')],
           },
           {
             q: 'Send a test notification',
-            where: [w('settings', 'Notifications', 'Send a test notification')],
+            where: [w('settings', 'Notifications & voice', 'Notifications', 'Send a test notification')],
             note: 'The [[Send a test notification]] button is in a browser once its notifications are on, and in the iPhone app once iPhone notifications are on. The Mac app has no test button. In a browser, a test ignores the switch and the thread rules, so it can arrive while real notifications are off.',
           },
-          { q: 'The agent’s name, or yours', where: [w('settings', 'Agent', 'Names')] },
-          { q: 'Timezone', where: [w('settings', 'Agent', 'Timezone')] },
-          { q: 'Which thread new things land in', where: [w('settings', 'Agent', 'Default thread')] },
+          { q: 'The agent’s name, or yours', where: [w('settings', 'Account & devices', 'Names')] },
+          {
+            q: 'Timezone',
+            where: [w('settings', 'My agent & threads', 'Agent', 'Timezone')],
+            note: 'Quiet hours use it too.',
+          },
+          {
+            q: 'Which thread new things land in',
+            where: [w('settings', 'My agent & threads', 'Agent', 'Default thread')],
+          },
           {
             q: 'Rename, reorder or archive threads',
-            where: [w('settings', 'Agent', 'Manage threads')],
+            where: [w('settings', 'My agent & threads', 'Agent', 'Manage threads')],
             note: 'On a phone, one thread’s own settings are under Open menu, then the ⋯ beside its name. On a computer they are the ⋯ button at the top of the thread.',
           },
           {
             q: 'Stop the agent’s turn, compact, or start a new conversation',
             where: [
-              w('settings', 'Your agent', 'Stop'),
-              w('settings', 'Your agent', 'Compact'),
-              w('settings', 'Your agent', 'New conversation'),
+              w('agent', 'Stop'),
+              w('agent', 'Compact'),
+              w('agent', 'New conversation'),
+              w('settings', 'Advanced', 'Models and tools', 'Stop'),
+              w('settings', 'Advanced', 'Models and tools', 'Compact'),
+              w('settings', 'Advanced', 'Models and tools', 'New conversation'),
             ],
             note: '[[Stop]] shows only while the agent is working. Then there is also a Stop button on the line under the newest message in the thread.',
           },
           {
             q: 'The agent’s model or effort',
-            where: [w('settings', 'Your agent', 'Model'), w('settings', 'Your agent', 'Effort')],
+            where: [
+              w('agent', 'Model'),
+              w('agent', 'Effort'),
+              w('settings', 'Advanced', 'Models and tools', 'Model'),
+              w('settings', 'Advanced', 'Models and tools', 'Effort'),
+            ],
             note: 'Effort changes apply from the next message.',
           },
           {
             q: 'Let a thread have its own agent',
             where: [
-              w('settings', 'Thread agents', 'Allow threads to have their own agent'),
+              w('settings', 'My agent & threads', 'Thread agents', 'Allow threads to have their own agent'),
               w('thread', 'Its own agent'),
             ],
           },
           {
             q: 'When replies are spoken aloud',
-            where: [w('settings', 'Voice', 'Spoken replies')],
+            where: [w('settings', 'Notifications & voice', 'Voice', 'Spoken replies')],
             note: 'Your Mac reads them with its speech command.',
           },
-          { q: 'Driving mode', where: [w('settings', 'Voice', 'Driving mode')] },
-          { q: 'Connect an app, such as Gmail or GitHub', where: [w('settings', 'Integrations')] },
+          { q: 'Driving mode', where: [w('settings', 'Notifications & voice', 'Voice', 'Driving mode')] },
+          { q: 'Connect an app, such as Gmail or GitHub', where: [w('settings', 'Privacy & sharing', 'Integrations')] },
           {
             q: 'Share into Talos from other apps',
             where: [
-              w('settings', 'Share from other apps', 'Use the iPhone share sheet'),
-              w('settings', 'Share from other apps', 'Create a share link'),
+              w('settings', 'Privacy & sharing', 'Share from other apps', 'Use the iPhone share sheet'),
+              w('settings', 'Privacy & sharing', 'Share from other apps', 'Create a share link'),
             ],
           },
           {
             q: 'Check what is wrong, or send a test alert',
-            where: [w('settings', 'Health', 'Send test alert'), w('settings', 'Health', 'Copy diagnostics')],
+            where: [
+              w('settings', 'Help & updates', 'Connection details', 'Send test alert'),
+              w('settings', 'Help & updates', 'Connection details', 'Copy diagnostics'),
+            ],
           },
           {
             q: 'Light or dark theme, and text size',
-            where: [w('settings', 'Appearance', 'Theme'), w('settings', 'Appearance', 'Text size')],
+            where: [
+              w('settings', 'Appearance & shortcuts', 'Appearance', 'Theme'),
+              w('settings', 'Appearance & shortcuts', 'Appearance', 'Text size'),
+            ],
             note: 'Both are saved on this device only.',
           },
           {
@@ -279,7 +315,7 @@ export const HELP_SECTIONS: Section[] = [
             id: 'no-notifications',
             q: 'I get no notifications',
             steps: [
-              'Open ((Settings → Notifications)). Check [[Chat notifications]] is on, and that [[Quiet hours]] are not holding things back right now.',
+              'Open ((Settings → Notifications & voice → Notifications)). Check [[Chat notifications]] is on, and that [[Quiet hours]] are not holding things back right now.',
               'Under [[Per thread]], make sure the thread is not set to Off.',
               'On a browser, [[Push on this device]] must read On; press [[Turn on notifications]] if it does not. On the iPhone app, open [[iPhone notifications]]; if it says it is blocked, turn notifications back on for Talos in the iPhone Settings app. On the Mac app, [[Banners on this Mac]] shows what macOS allows; if it says Blocked, allow Talos under System Settings, then Notifications.',
               'To test, press [[Send a test notification]] in a browser that has notifications on, or in the iPhone app once [[iPhone notifications]] is on. The Mac app has no test button. In a browser, if the test arrives but real ones do not, a switch, quiet hours or a thread rule is holding them back.',
@@ -292,7 +328,7 @@ export const HELP_SECTIONS: Section[] = [
               'Look at the Talos icon in the Mac menu bar. A head with a slash through it means your agent, Talos on your Mac or the Talos server is down. Choose [[Start your agent]] if your agent is stopped.',
               'A Mac that has gone to sleep cannot answer. While it is plugged in, [[Keep my Mac awake while it’s plugged in]] in ((Talos Settings → General)) stops it sleeping on its own. A closed lid or Sleep from the Apple menu still puts it to sleep.',
               'Choose [[Show problem report]] in the Advanced menu: it opens the log file in Finder.',
-              '((Settings → Health)) on your phone shows what the server can see, even while the Mac is off.',
+              '((Settings → Help & updates → Connection details)) on your phone shows what the server can see, even while the Mac is off.',
             ],
           },
           {

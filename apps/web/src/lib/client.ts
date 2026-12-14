@@ -112,6 +112,8 @@ export type ClientState = {
   statuses: Record<string, ThreadStatusT>
   cards: CardT[]
   inbox: InboxItemT[]
+  /** Relay totals minus the open rows cached at the last list load. A stale tab can have a negative offset. */
+  inboxCountOffsets?: RouteRes<'inboxList'>['counts']
   catchup: CatchupSummary | null
   lastSeq: number
   /** The relay's newest seq at the last `ready` (0 before one). `lastSeq` stays 0 on a device that has not caught up. */
@@ -176,7 +178,7 @@ export interface TalosApi {
     credentials(id: string, fields: Record<string, string>): Promise<RouteRes<'connectionCredentials'>>
     deliveries(id: string): Promise<RouteRes<'connectionDeliveries'>>
   }
-  /** `GET /api/inbox?tab=`. Also refreshes `ClientState.inbox` and `inboxTruncated`. */
+  /** `GET /api/inbox?tab=`. Refreshes the cached rows, tab counts and truncation flag. */
   inbox(tab: 'priority' | 'other'): Promise<RouteRes<'inboxList'>>
 }
 

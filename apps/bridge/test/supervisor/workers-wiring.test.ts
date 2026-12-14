@@ -385,17 +385,35 @@ describe('the developer thread fence (owner ruling 2026-11-15)', () => {
     expect(w.settings.autoMemoryEnabled).toBe(true)
     expect(w.settings.autoMemoryDirectory).toContain('/projects/')
   })
-  onCaseExactTmp('a folder that cannot be told: the key is left out and one line is logged', () => {
-    const w = planWith(undefined, false, (userHome) => {
-      mkdirSync(join(userHome, 'agent', '.claude'), { recursive: true })
-      writeFileSync(
-        join(userHome, 'agent', '.claude', 'settings.local.json'),
-        JSON.stringify({ autoMemoryDirectory: 'relative/dir' }),
-      )
-    })
-    expect(Object.hasOwn(w.settings, 'autoMemoryDirectory')).toBe(false)
-    expect(w.events.filter((e) => e === 'worker_memory_dir_unknown')).toHaveLength(1)
-  })
+  onCaseExactTmp(
+    'a folder that cannot be told: auto memory is written off (no private second memory) and one line is logged',
+    () => {
+      const w = planWith(undefined, false, (userHome) => {
+        mkdirSync(join(userHome, 'agent', '.claude'), { recursive: true })
+        writeFileSync(
+          join(userHome, 'agent', '.claude', 'settings.local.json'),
+          JSON.stringify({ autoMemoryDirectory: 'relative/dir' }),
+        )
+      })
+      expect(w.settings.autoMemoryEnabled).toBe(false)
+      expect(Object.hasOwn(w.settings, 'autoMemoryDirectory')).toBe(false)
+      expect(w.events.filter((e) => e === 'worker_memory_dir_unknown')).toHaveLength(1)
+    },
+  )
+  onCaseExactTmp(
+    'a lead whose Main folder cannot be told is written off too, not left to Claude Code’s default',
+    () => {
+      const w = planWith(undefined, true, (userHome) => {
+        mkdirSync(join(userHome, 'agent', '.claude'), { recursive: true })
+        writeFileSync(
+          join(userHome, 'agent', '.claude', 'settings.local.json'),
+          JSON.stringify({ autoMemoryDirectory: 'relative/dir' }),
+        )
+      })
+      expect(w.settings.autoMemoryEnabled).toBe(false)
+      expect(Object.hasOwn(w.settings, 'autoMemoryDirectory')).toBe(false)
+    },
+  )
   onCaseExactTmp('a hook script in a skills folder stays denied with the fence on or off', () => {
     const setup = (userHome: string) => {
       const c = join(userHome, '.claude')

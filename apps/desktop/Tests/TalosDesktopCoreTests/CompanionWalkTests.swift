@@ -20,8 +20,8 @@ struct CompanionWalkTests {
     }
   }
 
-  @Test func aWanderGoesSixtyFourPointsOutAndRoundsOneHundredSeventySix() {
-    #expect(Kind.wander.reach == 64 && Kind.rounds.reach == 176)
+  @Test func aWanderGoesSixtyFourPointsOutAndRoundsOneHundredNinetyTwo() {
+    #expect(Kind.wander.reach == 64 && Kind.rounds.reach == 192)
     let size = CompanionPlacement.standardSize
     let screen = CGRect(x: 0, y: 70, width: 1920, height: 985)
     let start = CGPoint(x: 400, y: 78)
@@ -29,8 +29,8 @@ struct CompanionWalkTests {
       let xs = CompanionPlacement.roundsPath(start: start, size: size, in: screen, reach: k.reach).xs
       return xs.map { abs($0 - start.x) }.max() ?? 0
     }
-    #expect(farthest(.wander) == 64, "eight steps of 8 pt")
-    #expect(farthest(.rounds) == 176)
+    #expect(farthest(.wander) == 64, "one cycle of 64 pt")
+    #expect(farthest(.rounds) == 192, "three cycles of 64 pt")
   }
 
   @Test func neitherWalkStartsWhereHeCannotBeSeen() {
@@ -38,6 +38,63 @@ struct CompanionWalkTests {
       #expect(kind.mayStart(visible: true), "\(kind)")
       #expect(!kind.mayStart(visible: false), "\(kind): display asleep, screen locked or panel covered")
     }
+  }
+
+  // MARK: one clock
+
+  @Test func eachLegTakesItsDistanceOverFortyEightPointsASecondAndTheWalkIsUnderEightSeconds() {
+    let plan = CompanionWalkPlan(homeX: 400, places: [592, 400])
+    #expect(CompanionWalkPlan.speed == 48)
+    #expect(plan.legs.count == 2)
+    #expect(plan.legs[0].duration == 192.0 / 48.0 && plan.legs[1].duration == 4)
+    #expect(plan.total == 8 && plan.total <= CompanionWalkPlan.ceiling)
+    let wander = CompanionWalkPlan(homeX: 400, places: [464, 400])
+    #expect(wander.legs.map(\.duration) == [64.0 / 48.0, 64.0 / 48.0])
+  }
+
+  @Test func theTurnIsOneInstantTheNewLegStartsWhereTheOldOneEndsAndFacesBack() {
+    let plan = CompanionWalkPlan(homeX: 400, places: [592, 400])
+    #expect(plan.legs[1].start == plan.legs[0].end, "clip swap and the new leg share one timestamp")
+    #expect(plan.legs[0].facingRight && !plan.legs[1].facingRight)
+    let left = CompanionWalkPlan(homeX: 400, places: [208, 400])
+    #expect(!left.legs[0].facingRight && left.legs[1].facingRight)
+    #expect(plan.legIndex(at: 3.99) == 0 && plan.legIndex(at: 4.0) == 1 && plan.legIndex(at: 8.0) == nil)
+  }
+
+  @Test func positionIsLinearInTimeSoNoHopsAndEndsAtHome() {
+    let plan = CompanionWalkPlan(homeX: 400, places: [592, 400])
+    var prev = plan.x(at: 0)
+    #expect(prev == 400)
+    for i in 1...800 {
+      let x = plan.x(at: Double(i) / 100)
+      #expect(abs(abs(x - prev) - 0.48) < 1e-6, "0.48 pt every 10 ms at 48 pt/s, step \(i)")
+      prev = x
+    }
+    #expect(plan.x(at: 99) == 400)
+  }
+
+  @Test func theCellComesFromTheClipsOwnMillisecondsNotAFixedRate() {
+    for ms in [83, 140] {
+      let cells = Array(repeating: ms, count: 16)
+      #expect(CompanionWalkPlan.cell(at: 0, cellMs: cells) == 0)
+      #expect(CompanionWalkPlan.cell(at: Double(ms) / 1000 * 3.5, cellMs: cells) == 3)
+      #expect(CompanionWalkPlan.cell(at: Double(ms * 16) / 1000, cellMs: cells) == 0, "a whole cycle later: feet together")
+    }
+    #expect(CompanionWalkPlan.cell(at: 0.15, cellMs: [100, 200, 50]) == 1, "uneven cells keep their own length")
+  }
+
+  @Test func thePointerCheckUsesWhereHeIsNowNotWhereTheWalkStarted() {
+    let plan = CompanionWalkPlan(homeX: 400, places: [592, 400])
+    let size = CGSize(width: 96, height: 104)
+    let far = CGPoint(x: 560, y: 120)  // over him at t = 3 s (x = 544), 160 pt from home
+    #expect(!plan.pointerIsNear(far, at: 0, y: 78, size: size), "at the start he is 160 pt away")
+    #expect(plan.pointerIsNear(far, at: 3, y: 78, size: size), "at 3 s he is under it")
+    #expect(plan.pointerIsNear(CGPoint(x: 544 - 59, y: 120), at: 3, y: 78, size: size) && !plan.pointerIsNear(CGPoint(x: 544 - 61, y: 120), at: 3, y: 78, size: size), "60 pt margin")
+    #expect(!plan.pointerIsNear(CGPoint(x: 410, y: 120), at: 4, y: 78, size: size), "at the turn he is 192 pt from home")
+  }
+
+  @Test func theOnlyRepeatingTimerOfAWalkIsTheSixHertzPointerCheck() {
+    #expect(CompanionWalkPlan.checkInterval >= 1.0 / 6.0 - 1e-9, "no repeating timer faster than 6 Hz")
   }
 
   /// A rig with three Rounds slots later today and a wander waiting.

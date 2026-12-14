@@ -15,9 +15,13 @@ export function tabItems(items: InboxItemT[], tab: InboxTab): InboxItemT[] {
     .sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts))
 }
 
-export function tabCounts(items: InboxItemT[]): Record<InboxTab, number> {
+export function tabCounts(items: InboxItemT[], offsets?: Record<InboxTab, number>): Record<InboxTab, number> {
   const open = items.filter(isOpen)
-  return { priority: open.filter(isPriority).length, other: open.filter((i) => !isPriority(i)).length }
+  const priority = open.filter(isPriority).length
+  return {
+    priority: Math.max(0, priority + (offsets?.priority ?? 0)),
+    other: Math.max(0, open.length - priority + (offsets?.other ?? 0)),
+  }
 }
 
 /** `href` only for http(s) URLs that pass the protocol's `HttpsUrl`; anything else (javascript:, data:) is dropped. */

@@ -38,6 +38,8 @@ export type SetupOptions = {
   home?: string
   /** A supervisor that runs on this home (another one's) while the scenario keeps its own temp folder as `home`. */
   shareHome?: string
+  /** The HOME of the login environment the workers start with (default /home/alex). */
+  loginHome?: string
   hosts?: Map<string, FakeWorkerHost>
   maxLive?: () => number | null
   realFolder?: (cwd: string) => string | null
@@ -75,7 +77,7 @@ export function setup(o: SetupOptions = {}) {
   let monoS = () => 0
   let envOff = false
   const env = new LoginEnvCache(
-    async () => (o.env === false ? null : { PATH: '/usr/bin', HOME: '/home/alex' }),
+    async () => (o.env === false ? null : { PATH: '/usr/bin', HOME: o.loginHome ?? '/home/alex' }),
     () => monoS(),
   )
   const fake = fakeWorkerPort(clock, {

@@ -18,7 +18,7 @@
 // checked by the runner (checks.ts), which refuses a start that would bill per token. No `--bare` (it ignores the login) and no
 // `canUseTool` here: the runner adds its own per thread (can-use-tool.ts), and the hooks still decide first.
 import { readFileSync } from 'node:fs'
-import { basename, dirname } from 'node:path'
+import { basename, dirname, resolve } from 'node:path'
 import type { Options, PermissionMode } from '@anthropic-ai/claude-agent-sdk'
 import type { WorkerPlan } from '@talos-app/protocol'
 import { realFileSync } from '../real-file.ts'
@@ -86,6 +86,8 @@ export function buildSdkThreadOptions(plan: LaunchPlan, deps: SdkOptionDeps): Op
   let appendFile: string | undefined
   let snapshot: boolean | undefined
   const extra: Record<string, string | null> = {}
+  // --plugin-dir may repeat; extraArgs holds one value per flag, so each goes to the SDK's plugins list in order
+  const plugins: { type: 'local'; path: string }[] = []
   const rest = argv.slice(1)
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i] as string
@@ -108,6 +110,8 @@ export function buildSdkThreadOptions(plan: LaunchPlan, deps: SdkOptionDeps): Op
     else if (a.startsWith('--append-system-prompt-file=')) appendFile = a.slice('--append-system-prompt-file='.length)
     else if (a.startsWith('--append-system-prompt=')) appendText = a.slice('--append-system-prompt='.length)
     else if (a.startsWith('--system-prompt-snapshot=')) snapshot = a.slice('--system-prompt-snapshot='.length) !== 'off'
+    else if (a === '--plugin-dir' && rest[i + 1] !== undefined) plugins.push({ type: 'local', path: next() })
+    else if (a.startsWith('--plugin-dir=')) plugins.push({ type: 'local', path: a.slice('--plugin-dir='.length) })
     else if (a.startsWith('--')) {
       // anything else rides along as the CLI had it
       const eq = a.indexOf('=')
@@ -164,7 +168,7 @@ export function buildSdkThreadOptions(plan: LaunchPlan, deps: SdkOptionDeps): Op
   // the worker's prompt text (the preamble, outside the agent folder the instruction files too): the CLI's own prompt with it appended
   let append = appendText
   if (appendFile !== undefined) {
-    const text = readFile(appendFile)
+    const text = readFile(resolve(plan.cwd, appendFile))
     if (text === null) throw new SdkOptionsRefused(`the worker's prompt file ${appendFile} cannot be read`)
     append = text
   }
@@ -197,6 +201,7 @@ export function buildSdkThreadOptions(plan: LaunchPlan, deps: SdkOptionDeps): Op
       ...(append !== undefined ? { append } : {}),
       ...(snapshot !== undefined ? { snapshot } : {}),
     },
+    ...(plugins.length > 0 ? { plugins } : {}),
     ...(Object.keys(extra).length > 0 ? { extraArgs: extra } : {}),
   } as Options
 }

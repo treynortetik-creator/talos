@@ -70,6 +70,8 @@ export function useComposerDraft(o: {
   const consume = useComposerStore((s) => s.consumePrefill)
   // biome-ignore lint/correctness/useExhaustiveDependencies: setText is a state setter; the list is kept as it was
   useEffect(() => {
+    // React clears the ref before unmount cleanup. Keep the element so we can read its value when leaving.
+    const textarea = taRef.current
     const reset = composerResets()
     let departed = false
     let departingText = ''
@@ -101,9 +103,13 @@ export function useComposerDraft(o: {
     })
     return () => {
       departed = true
-      departingText = latest.current
+      departingText = textarea?.value ?? latest.current
+      // A pending read merges the edit above. Even the first input can reach the box before React records it.
+      if (!loaded.current || composerResets() !== reset) return
+      if (departingText !== latest.current) noteDraftEdit(threadId)
+      if (draftUnsaved(threadId)) void saveDraft(storage, threadId, departingText)
     }
-  }, [storage, threadId])
+  }, [storage, threadId, taRef])
   // biome-ignore lint/correctness/useExhaustiveDependencies: setText and taRef are stable; the list is kept as it was
   useEffect(() => {
     if (prefill !== undefined && draftRead) {
@@ -168,12 +174,4 @@ export function useComposerDraft(o: {
       document.removeEventListener('visibilitychange', onHidden)
     }
   }, [storage, threadId, taRef])
-  useEffect(
-    () => () => {
-      // Not before the stored draft has been read: what was typed meanwhile is still being merged with it, and the kept
-      // words may already be in it.
-      if (loaded.current && draftUnsaved(threadId)) void saveDraft(storage, threadId, latest.current)
-    },
-    [storage, threadId],
-  )
 }

@@ -1,7 +1,7 @@
 // @vitest-environment node
 // Races in the offline message queue. Each case injects the failure for real, in the storage object or the upload the
 // client uses, at the one await where the old code lost a message, resurrected a deleted one, or let order change.
-import { FakeBridge, FakeRelay, waitFor } from '@talos-app/testkit'
+import { FakeBridge, FakeRelay, t, waitFor } from '@talos-app/testkit'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { deleteDeviceKey } from '../src/lib/deviceKey.ts'
 import { createSocketClient, type SocketClient } from '../src/lib/socketClient.ts'
@@ -102,6 +102,39 @@ async function reopen(flushRetryMs?: number) {
   client = make(flushRetryMs)
   await client.start({ pinned: true })
 }
+it('drains a closed tab’s offline message once when the other tabs reconnect without reloading', async () => {
+  const sibling = make()
+  const observer = make()
+  const tabs = [client, sibling, observer]
+  const sawReply = (text: string) => observer.store.getState().messages.general?.some((m) => m.text === `echo: ${text}`)
+  try {
+    online = true
+    client.reconnect()
+    await Promise.all([sibling.start({ pinned: true }), observer.start({ pinned: true })])
+    await waitFor(() => tabs.every((tab) => tab.store.getState().connection === 'online'), 4000, 'tabs online')
+
+    online = false
+    relay.dropApps()
+    await waitFor(() => tabs.every((tab) => tab.store.getState().connection === 'offline'), 4000, 'tabs offline')
+    const queued = await client.sendMessage({ threadId: 'general', text: 'queued by the closed tab' })
+    expect(queued.state).toBe('queued')
+    client.close()
+
+    online = true
+    sibling.reconnect()
+    observer.reconnect()
+    await sibling.sendMessage({ threadId: 'general', text: 'sent by surviving tab' })
+    await waitFor(() => sawReply('sent by surviving tab') === true, 4000, 'fresh reply')
+    await vi.waitFor(() => expect(sawReply('queued by the closed tab')).toBe(true))
+    await vi.waitFor(async () => expect(await rows()).toHaveLength(0))
+    const deliveries = bridge.notified.filter((f) => f.type === 'message' && f.client_msg_id === queued.clientMsgId)
+    expect(deliveries).toHaveLength(1)
+  } finally {
+    sibling.close()
+    observer.close()
+  }
+})
+
 describe('a close that lands while a message is being marked as written', () => {
   it('keeps the only copy when the session only expired', async () => {
     online = true
@@ -418,3 +451,24 @@ it('keeps a new send behind an offline message being flushed', async () => {
   await waitFor(() => fromApp('message').length === 2, 4000, 'both sends')
   expect(fromApp('message').map((f) => f.raw.text)).toEqual(['first', 'second'])
 })
+
+it(
+  'keeps a failed message waiting for the owner across a page reload',
+  async () => {
+    const first = await client.sendMessage({ threadId: 'general', text: 'wait for my retry' })
+    hooks.beforePut = (s, _k, v) => {
+      if (s === 'outbox' && typeof (v as Row).writtenAt === 'number')
+        throw new DOMException('The quota has been exceeded.', 'QuotaExceededError')
+    }
+    await reopen()
+    await waitFor(() => client.meta.getState().failed[first.clientMsgId] === 'retry', 4000, 'retry offered')
+    expect(fromApp('message')).toHaveLength(0)
+    hooks = {} // storage works again
+    await reopen() // fresh client over the same saved queue, no Retry tap
+    await waitFor(() => client.store.getState().connection === 'online', 4000, 'online')
+    await client.sendMessage({ threadId: 'general', text: 'control' })
+    await waitFor(() => fromApp('message').some((f) => f.raw.text === 'control'), 4000, 'control delivered')
+    expect(fromApp('message').map((f) => f.raw.text)).not.toContain('wait for my retry')
+  },
+  t(40000),
+)

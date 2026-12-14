@@ -1,7 +1,7 @@
 // R0754 step 1b: a thread session loads no key. Its files and pages go through the live bridge on the session's own hub connection:
 // a real live bridge (the harness) with its hub socket and the fake relay, and a real worker-mode Bridge made `keyless` as server.ts
 // makes it. The relay sees only the main bridge's signed calls; the session holds nothing that signs.
-import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
+import { afterEach, describe, expect, jest, setDefaultTimeout, test } from 'bun:test'
 import { createHash } from 'node:crypto'
 import {
   linkSync,
@@ -18,15 +18,15 @@ import {
 import { createConnection } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { t } from '@talos-app/testkit'
+import { type FakeClock, fakeClock, t } from '@talos-app/testkit'
 import { Bridge } from '../src/bridge.ts'
 import { loadEnv, paths } from '../src/config.ts'
 import { pgidOf } from '../src/hub/server.ts'
 import { newStoredKey } from '../src/keys.ts'
 import { nullLogger } from '../src/log.ts'
 import { openSeam } from '../src/safe-open.ts'
-import { ANSWER_LOST, MAIN_NOT_ANSWERING } from '../src/transport.ts'
-import { eventually, fixture, type Harness, sleep, startHarness } from './helpers.ts'
+import { ANSWER_LOST, AnswerLostError, MAIN_NOT_ANSWERING } from '../src/transport.ts'
+import { eventually, fixture, type Harness, startHarness } from './helpers.ts'
 
 setDefaultTimeout(t(120_000))
 
@@ -67,12 +67,13 @@ const rows = (h: Harness, pageId: string, version: string) =>
   )
 
 /** A live bridge with a dedicated thread `trip`, an inbox root of its own, and (unless `hub` is false) a connected, key-less thread session. */
-async function start(o: { env?: Record<string, string>; hub?: boolean } = {}) {
+async function start(o: { env?: Record<string, string>; hub?: boolean; clock?: FakeClock } = {}) {
   base = mkdtempSync(join(realpathSync(tmpdir()), 'k1b-'))
   const inboxRoot = join(base, 'inbox')
   mkdirSync(join(inboxRoot, 'trip'), { recursive: true })
   mkdirSync(join(inboxRoot, 'other'), { recursive: true })
   x = await startHarness({
+    ...(o.clock ? { clock: o.clock } : {}),
     env: { TALOS_INBOX_ROOT: inboxRoot, ...(o.env ?? {}) },
     config: ((c: Record<string, unknown> & { threads: unknown[] }) => ({
       ...c,
@@ -370,6 +371,7 @@ describe('pages from a thread session', () => {
       }
       return orig.call(this, c, m)
     }
+    jest.useFakeTimers()
     try {
       const lost = await w.callTool('publish_page', {
         thread_id: 'trip',
@@ -379,7 +381,9 @@ describe('pages from a thread session', () => {
       })
       expect(lost.isError).toBe(true)
       expect(text(lost)).toBe(ANSWER_LOST)
+      jest.advanceTimersByTime(3000) // the hub client reconnects three seconds after the socket closes
     } finally {
+      jest.useRealTimers()
       hub.write = orig
     }
     expect(rows(h, first.page_id, sha(html2))).toHaveLength(0)
@@ -684,13 +688,15 @@ describe('who can reach the ops, and what is kept (review L5)', () => {
   })
 
   test('a page that goes quiet for 30 s is dropped', async () => {
-    const { w } = await start()
+    const clock = fakeClock(new Date().toISOString())
+    const { w } = await start({ clock })
     const token = await begun(w)
     expect((await piece(w, token, 0, 'ab')).ok).toBe(true)
-    await sleep(t(31_000))
+    clock.advance(31_000)
     const late = await finish(w, token)
     expect(late.ok).toBe(false)
     expect(late.text).toMatch(NOT_WHOLE)
+    expect(late.text).toContain('no page was started')
   })
 
   test('a page being sent is freed when its connection closes', async () => {
@@ -703,4 +709,55 @@ describe('who can reach the ops, and what is kept (review L5)', () => {
     w.hubClient?.close()
     await eventually(() => expect(mine?.page).toBeUndefined())
   })
+})
+
+test('retrying an updated page after its thread row ack is lost leaves one row for the version', async () => {
+  const { h, w } = await start()
+  const args = { thread_id: 'trip', title: 'Report', html: '<p>Draft</p>' }
+  const first = JSON.parse(text(await w.callTool('publish_page', args)))
+  const update = { ...args, page_id: first.page_id, html: '<p>Revised</p>' }
+  const hub = h.bridge.hub as unknown as {
+    write(c: { sock: { destroy(): void } }, m: Record<string, unknown>): void
+  }
+  const write = hub.write
+  hub.write = function (c, m) {
+    if (m.t === 'ack' && m.state === 'sent') return c.sock.destroy()
+    return write.call(this, c, m)
+  }
+  try {
+    const lost = JSON.parse(text(await w.callTool('publish_page', update)))
+    expect(lost.thread_message).toContain('not posted')
+  } finally {
+    hub.write = write
+  }
+  expect(rows(h, first.page_id, sha(update.html))).toHaveLength(1)
+  expect(await w.hubClient?.ensureConnected()).toBe(true)
+  const retry = JSON.parse(text(await w.callTool('publish_page', update)))
+  expect(retry.unchanged).toBe(true)
+  expect(rows(h, first.page_id, sha(update.html))).toHaveLength(1)
+})
+
+test('a page row lost before the hub took it retries the original frame', async () => {
+  const { h, w } = await start()
+  const args = { thread_id: 'trip', title: 'Report', html: '<p>Draft</p>' }
+  const first = JSON.parse(text(await w.callTool('publish_page', args)))
+  const update = { ...args, page_id: first.page_id, html: '<p>Revised</p>' }
+  const { transport } = w.ctx
+  const send = transport.sendDurable.bind(transport)
+  const attempts: unknown[] = []
+  transport.sendDurable = async (frame) => {
+    if (frame.type === 'reply') {
+      attempts.push(frame)
+      if (attempts.length === 1) throw new AnswerLostError()
+    }
+    return send(frame)
+  }
+  const lost = JSON.parse(text(await w.callTool('publish_page', update)))
+  expect(lost.thread_message).toContain('not posted')
+  expect(rows(h, first.page_id, sha(update.html))).toHaveLength(0)
+  const retry = JSON.parse(text(await w.callTool('publish_page', update)))
+  expect(retry.unchanged).toBe(true)
+  expect(attempts).toHaveLength(2)
+  expect(attempts[1]).toEqual(attempts[0])
+  expect(rows(h, first.page_id, sha(update.html))).toHaveLength(1)
 })

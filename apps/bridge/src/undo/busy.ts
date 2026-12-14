@@ -9,6 +9,7 @@ import { realpathSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { leadThreadFor, supervisorFresh, threadSessionMode, type WorkerEntryT } from '@talos-app/protocol'
 import type { BridgeContext } from '../context.ts'
+import { sdkMainState, withSdkMainTurn } from '../main-wake.ts'
 import { WorkersReader } from '../worker/files.ts'
 import { WorkerStore } from '../worker/store.ts'
 import { workerFolder } from './route-point.ts'
@@ -75,7 +76,9 @@ export function sessionActivity(ctx: BridgeContext, root: string, thread: string
 }
 
 function mainActivity(ctx: BridgeContext): SessionActivity {
-  const st = ctx.mod.liveState()
+  // the merged reading the app is shown: the SDK's busy flag wins over the mod's
+  const sdk = ctx.env.mainSdk ? sdkMainState(ctx.paths.home, ctx.clock.now())?.state : undefined
+  const st = withSdkMainTurn(ctx.mod.liveState(), sdk)
   // a message handed over a moment ago: busy until a turn has started since and the session is idle again (a message
   // queued behind a running turn is not released by that turn's end, which started before it)
   const handed = ctx.undo?.handOvers.recent(ctx.undo.mainFolder(), ctx.clock.now())

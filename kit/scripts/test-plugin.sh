@@ -443,7 +443,8 @@ rm -f "$R7h"/migrations/202612010002-fine.sh
 
 # R1-10. a fresh install never moves a current link other agents use
 fresh_home h7i; export TALOS_VENDOR_DIR="$HOME/.local/share/talos"; V7i="$TALOS_VENDOR_DIR/kit"
-mkkit(){ rm -rf "$1"; mkdir -p "$1"; ( cd "$KIT" && tar --exclude='./.git' --exclude='__pycache__' -cf - . ) | ( cd "$1" && tar -xf - ); printf '%s\n' "$2" > "$1/VERSION"; }
+( cd "$KIT" && tar --exclude='./.git' --exclude='__pycache__' -cf "$SB/kit.tar" . ) || exit 2
+mkkit(){ rm -rf "$1"; mkdir -p "$1"; tar -xf "$SB/kit.tar" -C "$1"; printf '%s\n' "$2" > "$1/VERSION"; }
 mkkit "$SB/kit7a" 1.0.0-cur-a; mkkit "$SB/kit7b" 1.0.0-cur-b
 bash "$SB/kit7a/install.sh" --agent-dir "$HOME/agentA" --no-chronos >/dev/null 2>&1
 out="$(bash "$SB/kit7b/install.sh" --agent-dir "$HOME/agentB" --no-chronos 2>&1)"; rc=$?
@@ -493,7 +494,7 @@ done
 # ================================================================ 4. current: swap it and the plugin path follows
 fresh_home h4; V4="$TALOS_VENDOR_DIR/kit"
 mkkit(){ # $1 = folder, $2 = version: a copy of the kit whose release carries a probe hook that records which release ran
-  rm -rf "$1"; mkdir -p "$1"; ( cd "$KIT" && tar --exclude='./.git' --exclude='__pycache__' -cf - . ) | ( cd "$1" && tar -xf - ); printf '%s\n' "$2" > "$1/VERSION"
+  rm -rf "$1"; mkdir -p "$1"; tar -xf "$SB/kit.tar" -C "$1"; printf '%s\n' "$2" > "$1/VERSION"
   printf '%s\n' '{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "cat \"${CLAUDE_PLUGIN_ROOT}/VERSION\" > \"$PWD/.probe-version\""}]}]}}' > "$1/hooks/hooks.json"
 }
 mkkit "$SB/kitA" 1.0.0-probe-a; mkkit "$SB/kitB" 1.0.0-probe-b; : > "$SB/kitB/scripts/MARKER-B"

@@ -41,7 +41,7 @@ import { lockHolder } from '../supervisor/lock.ts'
 import { setInstructionsAs } from '../tools/thread-setup.ts'
 import { runCreateThread } from '../tools/threads.ts'
 import { frameBytes } from '../transport.ts'
-import { sessionSpoke } from '../worker/busy-line.ts'
+import { workerStatusSent } from '../worker/busy-line.ts'
 import { readNonce, WorkersReader, writeReady } from '../worker/files.ts'
 import {
   type CheckedFolder,
@@ -53,7 +53,6 @@ import {
   sessionSettingsProblem,
 } from '../worker/project-settings.ts'
 import type { WorkerStore } from '../worker/store.ts'
-import { noteStatusSent } from '../worker/working-row.ts'
 import { cliParityRefusal } from './cli-parity.ts'
 import { LookNudges } from './look-nudge.ts'
 import { peerPidField } from './peer-pid.ts'
@@ -931,7 +930,6 @@ export class HubServer {
     const why = workerFrameProblem(f, thread, this.fenceDeps())
     if (why) return { ok: false, ...why }
     if (f.type === 'card.create') ctx.expiry?.sync()
-    if (f.type === 'status') sessionSpoke(ctx, f.thread_id) // its own word replaces the wait line
     // A worker's final word on a card: the hub outlives the worker, so it settles the claim here, before the send waits for the
     // relay. A worker that dies between this and recording the result must not have its finished card failed by the sweep.
     if (f.type === 'card.update' && (f.state === 'done' || f.state === 'failed'))
@@ -939,8 +937,8 @@ export class HubServer {
     if (!DURABLE.has(f.type)) {
       const sent = ctx.transport.sendEphemeral(f)
       // what the session last said about the thread: a `working` it never took back is cleared when its session is gone (working-row.ts)
-      if (sent && f.type === 'status') noteStatusSent(ctx, f.thread_id, f.state)
-      // an ephemeral frame is never replayed: with no app connection it went nowhere, and the worker must not be told it did
+      if (sent && f.type === 'status') workerStatusSent(ctx, f.thread_id, f.state)
+      // never replayed: with no app connection it went nowhere, and the worker must not be told it did
       if (!sent) return { ok: false, code: 'not_sent', message: 'the app connection is down; the update was not sent' }
       return { ok: true, state: 'sent' }
     }

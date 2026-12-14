@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { type MessageT, newId, newUlid } from '@talos-app/protocol'
+import { type MessageT, newId, newUlid, SpeakRequestFrame, VoiceLocalFrame } from '@talos-app/protocol'
 import { FakeApp, mkFrame, t } from '@talos-app/testkit'
 import { type Harness, sleep, startHarness, waitFor } from './helpers.ts'
 
@@ -148,4 +148,39 @@ describe('speak.request through the real Bridge', () => {
     expect(results(x, k.request_id as string)).toHaveLength(0)
     expect(x.relay.media.size).toBe(before)
   })
+})
+
+test('a fresh read after an engine change uses the newly selected engine', async () => {
+  h = await startHarness({
+    env: { TALOS_APP_TTS_CMD: TTS },
+    bridge: {
+      voice: { mac: true },
+      speak: {
+        synth: async (_env, paths, _text, id, _warm, route) => {
+          const file = join(paths.media, `tts-${id}.wav`)
+          writeFileSync(file, route!.steps()[0]!.kind)
+          return { ok: true, path: file, ext: 'wav', mime: 'audio/wav' }
+        },
+      },
+    },
+  })
+  const x = h
+  const msg = agentMsg(x, 'Read this message in the selected voice.')
+  const read = async () => {
+    const frame = await x.app.sign({
+      ...mkFrame('speak.request'),
+      request_id: newUlid(),
+      message_id: msg.id,
+      thread_id: msg.thread_id,
+      fresh: true,
+    })
+    const reply = await x.bridge.ctx.speak!.request(SpeakRequestFrame.parse(frame))
+    expect(reply.state).toBe('ready')
+    return x.relay.media.get(reply.media!.media_id)?.bytes.toString()
+  }
+  expect(await read()).toBe('command')
+  const change = await x.app.sign({ ...mkFrame('voice.local'), request_id: newUlid(), action: 'set', engine: 'local' })
+  const saved = await x.bridge.ctx.voiceLocal!.request(VoiceLocalFrame.parse(change))
+  expect(saved.using).toBe('say')
+  expect(await read()).toBe('say')
 })

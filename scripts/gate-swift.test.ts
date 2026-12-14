@@ -105,6 +105,7 @@ function repo() {
     uname: string
     swift?: string
     swiftc?: string
+    pnpm?: string
     noSwift?: boolean
     args?: string[]
     extra?: Record<string, string>
@@ -112,7 +113,7 @@ function repo() {
     put('node_modules/.bin/biome', '#!/bin/sh\necho "biome $*" >> "$CALLS"\nexit 0\n')
     const bin = join(T, 'bin')
     mkdirSync(bin, { recursive: true })
-    fakeTool(bin, 'pnpm', '#!/bin/sh\necho "pnpm $*" >> "$CALLS"\nexit 0\n')
+    fakeTool(bin, 'pnpm', opts.pnpm ?? '#!/bin/sh\necho "pnpm $*" >> "$CALLS"\nexit 0\n')
     fakeTool(bin, 'uname', `#!/bin/sh\n[ "$1" = -s ] && { echo ${opts.uname}; exit 0; }\nexec /usr/bin/uname "$@"\n`)
     if (opts.swift) fakeTool(bin, 'swift', opts.swift)
     if (opts.swift || opts.swiftc) fakeTool(bin, 'swiftc', opts.swiftc ?? '#!/bin/sh\nexit 0\n')
@@ -318,6 +319,25 @@ describe('the swift step builds the package with its tests, then runs them, and 
     // the same compiler flags both times (none under Xcode)
     expect(swift[1]?.split('--skip-build')[1]).toBe(swift[0]?.split('--build-tests')[1])
     expect(p.calls).toContain('width=')
+  })
+
+  it('the held swift step leaves no gate helper (say) exported to the steps after it', () => {
+    const r = repo()
+    // a stand-in heavy lock, so the held path runs: `held` is true only inside a hold; any other call runs the command after `--`
+    r.put(
+      'scripts/heavy-lock.sh',
+      'if [ "$1" = held ]; then [ -n "$STUB_HELD" ]; exit $?; fi\nwhile [ "$1" != -- ]; do shift; done\nshift\nSTUB_HELD=1 exec "$@"\n',
+    )
+    r.git('add', '-A')
+    r.git('commit', '-qm', 'lock')
+    // a TypeScript change too: its vitest step runs after the swift step, and the stand-in pnpm there is the probe
+    r.commit({ ...change, 'apps/web/src/a.ts': 'export const a = 2\n' })
+    const probe = '#!/bin/bash\necho "pnpm-say=[$(declare -F say)]" >> "$CALLS"\nexit 0\n'
+    const p = r.run({ uname: 'Darwin', swift: fakeSwift(RAN), extra: noWidth, pnpm: probe })
+    expect(p.status, p.stderr).toBe(0)
+    expect(p.stderr).toContain(`gate: swift build (${GUARD}) ok`)
+    // the last probe call is the one after the swift step (the others ran before it)
+    expect(p.calls.at(-1)).toBe('pnpm-say=[]')
   })
 
   it('the Mac app runs its Core tests only, with fewer tests at once than it has cores', () => {

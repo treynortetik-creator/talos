@@ -13,22 +13,33 @@ enum SuggestionScreen {
   /// The real capture, escape codes kept.
   static func escaped() throws -> String {
     let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-    return try String(contentsOf: dir.appendingPathComponent("Fixtures/real-2.1.346-suggestion/idle-suggestion.txt"), encoding: .utf8)
+    return try String(contentsOf: dir.appendingPathComponent("Fixtures/real-2.1.346-suggestion/idle-suggestion.ansi.txt"), encoding: .utf8)
   }
   /// The same screen with the text at normal intensity: the owner's draft.
   static func draft() throws -> String { try escaped().replacingOccurrences(of: esc + "2m", with: "") }
   static func plain(_ s: String) -> String { s.split(separator: "\n", omittingEmptySubsequences: false).map { InputBoxAttributes.stripEscapes(String($0)) }.joined(separator: "\n") }
 
   /// A tmux that prints `<dir>/plain` for a plain `capture-pane` and `<dir>/escaped` for one with `-e`, when the file exists. A capture
-  /// joined to another command (`;`, the output-time read) goes to the real tmux.
+  /// joined to another command (`;`, the output-time read) goes to the real tmux. `list-clients` prints `<dir>/clients` when it exists
+  /// (rows of "<last key, wall seconds> <session>"), so a test can attach a typing client without a terminal. The pane table (`list-panes -a`)
+  /// fails, loses its output times or reports output far in the future (always "just now") while `listfail`, `noactivity` or `freshactivity` exists in `dir` (#1484).
   static func shim(dir: String, tmux: String) throws -> String {
     let path = dir + "/tmux-suggestion"
     try """
     #!/bin/bash
     all=" $* "
     case "$all" in
+      *" list-panes -a "*)
+        # the pane table, spoilt on request: `listfail` fails it (`listfailonce`: the next read only), `noactivity` blanks every output time, `freshactivity` says "output just now"
+        if [ -f '\(dir)/listfail' ]; then exit 1; fi
+        if [ -f '\(dir)/listfailonce' ]; then mv '\(dir)/listfailonce' '\(dir)/listfailonce.used'; exit 1; fi
+        if [ -f '\(dir)/noactivity' ]; then '\(tmux)' "$@" | awk -F'|' -v OFS='|' '{ $6=""; print }'; exit 0; fi
+        if [ -f '\(dir)/freshactivity' ]; then '\(tmux)' "$@" | awk -F'|' -v OFS='|' -v n=9999999999 '{ $6=n; print }'; exit 0; fi ;;
+      *" list-clients "*)
+        if [ -f '\(dir)/clients' ]; then cat '\(dir)/clients'; exit 0; fi ;;
       *" capture-pane "*)
-        case "$all" in *" ; "*) ;; *)
+        case "$all" in *" ; "*)
+          if [ -f '\(dir)/freshactivity' ]; then out=$('\(tmux)' "$@"); printf '%s\\n' "${out%$'\\n'*}"; echo 9999999999; exit 0; fi ;; *)
           f='\(dir)/plain'; case "$all" in *" -e "*) f='\(dir)/escaped' ;; esac
           if [ -f "$f" ]; then cat "$f"; exit 0; fi ;;
         esac ;;

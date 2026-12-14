@@ -11,6 +11,7 @@ import { lstatSync, mkdirSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import {
+  ACCOUNT_SWITCH_FEATURE,
   ASK_TABS_FEATURE,
   buildDialogProof,
   cleanDialogText,
@@ -161,6 +162,7 @@ export class DialogCards {
   private relayTabs = false
   /** The relay also takes a generic menu card. */
   private relayGeneric = false
+  private relayAccountSwitch = false
   /** thread -> when its `tabs-wanted.json` was last written by this process; a thread with no entry has none of ours. */
   private readonly tabsWanted = new Map<string, number>()
   private stopped = false
@@ -180,6 +182,7 @@ export class DialogCards {
     this.signIn.setRelayFeatures(features)
     this.relayTabs = features.includes(ASK_TABS_FEATURE)
     this.relayGeneric = features.includes(GENERIC_SELECT_FEATURE)
+    this.relayAccountSwitch = features.includes(ACCOUNT_SWITCH_FEATURE)
     this.publishTabsWanted()
   }
 
@@ -467,6 +470,7 @@ export class DialogCards {
   /** Whether the relay takes a card of this dialog: the later card shapes each have a feature of their own. */
   private relayTakes(d: Dialog): boolean {
     if (d.questions !== undefined && !this.relayTabs) return false
+    if (d.kind === 'account_switch') return this.relayAccountSwitch
     return d.kind !== 'generic_select' || this.relayGeneric
   }
 

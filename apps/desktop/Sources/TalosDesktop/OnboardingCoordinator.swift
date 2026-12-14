@@ -98,6 +98,10 @@ final class OnboardingCoordinator: ObservableObject {
     /// Starts the agent (if it does not run yet) and waits until it runs and, with `needsServer`, until its connection to the server is up.
     /// nil: it is up. Otherwise the plain reason it is not (the supervisor's own sentence when it gave one). Before any pairing is offered.
     var startTalos: (_ needsServer: Bool) async -> String? = { _ in nil }
+    /// Read after a start fails: the helper refused it because Claude is signed out (#1432), so setup shows its own sign-in step.
+    var startNeedsSignIn: () -> Bool = { false }
+    /// "Replace the old background helper": the helper's install asked again (it replaces an older kit's helper); returns when it is taken in.
+    var replaceHelper: () async -> Void = {}
     /// This Mac's own chat window sign-in, and whether that window is already signed in (the page said so).
     var macPairing: any MacPairing = NoMacPairing()
     var thisMacPinned: () -> Bool = { true }
@@ -184,6 +188,8 @@ final class OnboardingCoordinator: ObservableObject {
     var next = flow
     let effects = next.apply(e)
     flow = next
+    // #1393 R1-5: the offer follows the reason the screen shows, never a separate read of the helper's last problem
+    if case .failed(let why) = flow.start { extras.replaceHelperOffered = SuperviseAgent.offersReplace(problem: why) } else { extras.replaceHelperOffered = false }
     // the finished-screen hold ends with any press of Continue or Back and with any change of step: it must never fire later, on a
     // screen the owner reached by going back
     if e == .continuePressed || e == .back || flow.step != .ready {
@@ -226,7 +232,12 @@ final class OnboardingCoordinator: ObservableObject {
       wordsMatch: { [weak self] e, b in self?.wordsMatch(event: e, button: b) },
       wordsDontMatch: { [weak self] in self?.send(.wordsDontMatch) },
       retryPairing: { [weak self] in self?.retryPairing() },
-      startAgain: { [weak self] in self?.send(.startAgainPressed) },
+      startAgain: { [weak self] in
+        SuperviseAgentHost.shared.notePress(site: .setup)  // #1487: the owner's own press, read inside the button's action
+        guard let self, !self.extras.replacing else { return }  // #1393 R1-6: not while the replace runs
+        self.send(.startAgainPressed)
+      },
+      replaceHelper: { [weak self] in self?.replaceHelper() },
       macTryAgain: { [weak self] in self?.send(.macTryAgain) },
       copyDetails: { [weak self] in self?.copyDetails() },
       showAppleWindow: { [weak self] in self?.showAppleWindow() },
@@ -653,7 +664,22 @@ final class OnboardingCoordinator: ObservableObject {
       guard let self else { return }
       let why = await self.deps.startTalos(needsServer)
       guard !Task.isCancelled, !self.ended else { return }
-      if let why { self.send(.agentFailed(why)) } else { self.send(.agentUp(hasServer: needsServer, thisMacPinned: self.deps.thisMacPinned())) }
+      if let why { self.send(self.deps.startNeedsSignIn() ? .agentNeedsSignIn : .agentFailed(why)) } else { self.send(.agentUp(hasServer: needsServer, thisMacPinned: self.deps.thisMacPinned())) }
+    }
+  }
+
+  /// #1393: "Replace the old background helper" on the failed Start screen: the install is asked again, then the start goes again.
+  func replaceHelper() {
+    guard flow.step == .readiness, case .failed = flow.start, extras.replaceHelperOffered else { return }
+    guard !extras.replacing else { return }
+    extras.replaceHelperOffered = false
+    extras.replacing = true
+    Task { [weak self] in
+      guard let self else { return }
+      await self.deps.replaceHelper()
+      self.extras.replacing = false
+      guard !self.ended else { return }
+      self.send(.startAgainPressed)
     }
   }
 

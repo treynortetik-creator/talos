@@ -17,6 +17,7 @@ import {
   type PtySendResult,
   signOwnerFrame,
   WORKER_TIMING,
+  WorkerDialog,
   type WorkerDialogT,
 } from '@talos-app/protocol'
 import { ensureDir } from '../../src/fsutil.ts'
@@ -100,7 +101,7 @@ async function setup<P extends TestPane = FakePane>(
     wallMs: () => wall,
     audit: (e) => audit.push(e),
     pinnedKey: (id) => (id === device.deviceId ? device.publicJwk : undefined),
-    sleep: async () => {},
+    sleep: async (ms) => (pane as { elapse?: (ms: number) => void }).elapse?.(ms),
   })
   let dialog: WorkerDialogT | undefined
   const target: OfferTarget = {
@@ -110,6 +111,7 @@ async function setup<P extends TestPane = FakePane>(
     setDialog: (x) => {
       dialog = x
     },
+    knownAccount: () => true, // the account question's two accounts are earlier sign-ins unless a test says otherwise
     ...(mcpNames ? { mcpNames } : {}),
   }
   const dir = workerDir(home, 'trip')
@@ -1021,5 +1023,411 @@ describe('the key gate for the safety questions (every key states its kind; the 
     const usage = cap('synthetic', 'usage-limit-cursor3')
     for (const kind of ['bypass', 'mcp_consent', 'dev_channels'] as const)
       expect(keyRefusal(usage, { type: 'dialog', kind })?.why, kind).toBe('usage_limit')
+  })
+})
+
+// ---- the account-switch question (issue 1288): answered by Talos itself, or by one card button; the row that keeps the session id, then Continue ----
+
+describe('the account-switch question', () => {
+  const SYN = resolve(FIX, 'synthetic')
+  const synth = (name: string) => parseCapture(readFileSync(resolve(SYN, `${name}.txt`), 'utf8'))
+  const BASE = synth('account-switch')
+  const CONFIRM = synth('account-confirm')
+  // the same screen with nothing in it that speaks of an account
+  const PLAIN_CONFIRM = CONFIRM.map((r) => r.replace('Switch this session to b@example.com?', 'Apply the update?'))
+  const ROWS = [
+    'Exit Claude Code',
+    'Change login',
+    'Copy to b@example.com and continue',
+    "Continue, and don't ask again for a@example.com → b@example.com",
+  ]
+  const first = BASE.findIndex((r) => r.includes('Exit Claude Code'))
+  const frame = (cursor: number) => {
+    const plain = [...BASE]
+    const coloured = [...BASE]
+    ROWS.forEach((l, i) => {
+      plain[first + i] = i === cursor ? ` ❯ ${l}` : `   ${l}`
+      coloured[first + i] = i === cursor ? ` ${CURSOR_ON}❯ ${l}\x1b[39m` : `   ${l}`
+    })
+    return { plain, coloured }
+  }
+
+  /**
+   * The question, then (after Enter on a row) the confirm screen, then the idle box; the cursor wraps as the real Select's does. A key takes
+   * effect `lag` ms after it is sent (the pane's clock moves with the sleeps of the answer), as a slow redraw does: an arrow sent before the
+   * last one shows stacks up, and an Enter that follows lands wherever the cursor is by then.
+   */
+  class AccountPane implements TestPane {
+    keys: PtyDialogKey[] = []
+    kinds: Array<string | undefined> = []
+    clients: number[] | null = []
+    cursor = 0
+    stage: 'question' | 'confirm' | 'done' | 'other' = 'question'
+    enteredRow: number | null = null
+    lag = 0
+    /** The confirm screen's own cursor (0: Continue, 1: Go back), and its words. */
+    confirmCursor = 0
+    confirmRows = CONFIRM
+    /** What shows instead of the confirm screen after the Enter (a screen nobody read). */
+    unreadable = false
+    /** After this many keys have taken effect the pane shows another screen (the screen changed mid-press). */
+    changeAfter: number | null = null
+    private clock = 0
+    private queue: Array<{ at: number; key: PtyDialogKey }> = []
+    private applied = 0
+    elapse(ms: number) {
+      this.clock += ms
+      this.apply()
+    }
+    private apply() {
+      for (const q of this.queue.filter((x) => x.at <= this.clock)) {
+        this.queue.splice(this.queue.indexOf(q), 1)
+        this.applied++
+        if (this.stage === 'question' || this.stage === 'other') this.questionKey(q.key)
+        else if (this.stage === 'confirm') this.confirmKey(q.key)
+        if (this.changeAfter !== null && this.applied >= this.changeAfter) this.stage = 'other'
+      }
+    }
+    private questionKey(k: PtyDialogKey) {
+      if (this.stage !== 'question') return
+      if (k === 'Enter') {
+        this.enteredRow = this.cursor
+        this.stage = 'confirm'
+      } else this.cursor = (this.cursor + (k === 'Down' ? 1 : 3)) % 4
+    }
+    private confirmKey(k: PtyDialogKey) {
+      if (k === 'Enter') this.stage = 'done'
+      else this.confirmCursor = (this.confirmCursor + 1) % 2
+    }
+    private now() {
+      this.apply()
+      if (this.stage === 'done') return IDLE
+      if (this.stage === 'other')
+        return { plain: ['something else', '❯ a', '  b'], coloured: ['something else', '❯ a', '  b'] }
+      if (this.stage === 'confirm') {
+        if (this.unreadable)
+          return { plain: ['something else', '❯ a', '  b'], coloured: ['something else', '❯ a', '  b'] }
+        const rows = this.confirmRows.map((r) =>
+          r.includes('Continue')
+            ? this.confirmCursor === 0
+              ? ' ❯ Continue'
+              : '   Continue'
+            : r.includes('Go back')
+              ? this.confirmCursor === 1
+                ? ' ❯ Go back'
+                : '   Go back'
+              : r,
+        )
+        return { plain: rows, coloured: rows }
+      }
+      return frame(this.cursor)
+    }
+    async visibleRows() {
+      return this.now().plain
+    }
+    async visibleRowsEscaped() {
+      return this.now().coloured
+    }
+    async clientActivities() {
+      return this.clients
+    }
+    async sendDialogKey(k: PtyDialogKey, kind?: string): Promise<PtySendResult> {
+      this.keys.push(k)
+      this.kinds.push(kind)
+      this.queue.push({ at: this.clock + this.lag, key: k })
+      this.apply()
+      return 'sent'
+    }
+    seen(): Screen {
+      return this.stage === 'question' ? liveScreen(frame(this.cursor).plain) : { kind: 'none' }
+    }
+  }
+
+  /** Talos has already tried the question itself once and could not finish (so the card is the way): the state a card's tests start from. */
+  const cardOnly = async (pane: AccountPane) => {
+    // a client types during the first look, so its one attempt by itself is made and fails; the offer stays as the card
+    pane.clients = [NOW]
+    const x = await setup(pane)
+    await x.sync()
+    expect(x.target.offer.autoFailed).toBe(true)
+    pane.clients = []
+    return x
+  }
+  const ANSWERED = (x: X) => ({ audit: x.audit.filter((e) => e === 'worker_account_auto').length })
+
+  it('read whole, it is answered by Talos itself: Down to the fourth row, Enter, then Continue; no card, no tap, a redraw 120 ms late', async () => {
+    const pane = new AccountPane()
+    pane.lag = 120
+    const x = await setup(pane)
+    expect(await x.sync()).toBe('answered')
+    expect(pane.keys).toEqual(['Down', 'Down', 'Down', 'Enter', 'Enter'])
+    expect(pane.kinds).toEqual([
+      'account_switch',
+      'account_switch',
+      'account_switch',
+      'account_switch',
+      'account_confirm',
+    ])
+    pane.elapse(500) // the last redraw
+    expect(pane.enteredRow).toBe(3)
+    expect(pane.stage).toBe('done')
+    // nothing stays on offer, so no card is made, and one audit line says what happened (no account values in it)
+    expect(x.offer()).toBeUndefined()
+    expect(ANSWERED(x).audit).toBe(1)
+    expect(x.audit).not.toContain('worker_dialog_answer')
+  })
+  it('from the first, second, third or fourth row the answer is the fourth row and nothing else', async () => {
+    for (const start of [0, 1, 2, 3]) {
+      const pane = new AccountPane()
+      pane.cursor = start
+      pane.lag = 70
+      const x = await setup(pane)
+      expect(await x.sync(), String(start)).toBe('answered')
+      expect(pane.enteredRow, String(start)).toBe(3)
+      expect(pane.keys.filter((k) => k === 'Enter')).toHaveLength(2)
+    }
+  })
+  it('the screen changes mid-press: nothing more is pressed, and the card is the fallback for that offer', async () => {
+    const pane = new AccountPane()
+    pane.lag = 60
+    pane.changeAfter = 1
+    const x = await setup(pane)
+    expect(await x.sync()).toBeNull()
+    expect(pane.keys).toEqual(['Down'])
+    expect(pane.enteredRow).toBeNull()
+    expect(ANSWERED(x).audit).toBe(1)
+  })
+  // R2-5: the one-attempt latch belongs to one offer; a NEW offer of the question is answered by Talos again
+  it('after a failed attempt of its own, a NEW offer of the question on the same worker is answered by itself again', async () => {
+    const pane = new AccountPane()
+    pane.lag = 60
+    pane.changeAfter = 1
+    const x = await setup(pane)
+    expect(await x.sync()).toBeNull()
+    expect(x.target.offer.autoFailed).toBe(true)
+    // the other screen settles (the offer ends), then the question is there again under a new id
+    await x.sync()
+    expect(x.offer()).toBeUndefined()
+    pane.stage = 'question'
+    pane.changeAfter = null
+    pane.cursor = 1
+    expect(await x.sync()).toBe('answered')
+    expect(pane.enteredRow).toBe(3)
+    expect(x.offer()).toBeUndefined()
+  })
+  it('within one offer a failed attempt is not repeated: the same offer stays a card', async () => {
+    const x = await cardOnly(new AccountPane())
+    await x.sync()
+    await x.sync()
+    expect(x.pane.keys).toEqual([])
+    expect(x.offer()).toMatchObject({ kind: 'account_switch', options: [ROWS[3]] })
+    await answerFor(x, { choice: 0 })
+    await x.d.answer(x.target, x.pane)
+    expect(x.result()).toMatchObject({ outcome: 'pressed', choice: 0, label: ROWS[3] })
+  })
+  it('a client typing in the pane keeps Talos from answering by itself: the card stands', async () => {
+    const pane = new AccountPane()
+    pane.clients = [NOW]
+    const x = await setup(pane)
+    expect(await x.sync()).toBeNull()
+    expect(pane.keys).toEqual([])
+    expect(x.offer()).toMatchObject({ kind: 'account_switch' })
+  })
+  // The question names two accounts; Talos answers it by itself only when BOTH are earlier sign-ins, else the history could go to the wrong one.
+  describe('which accounts the question names', () => {
+    const run = async (known: string[] | null) => {
+      const pane = new AccountPane()
+      const x = await setup(pane)
+      if (known === null) delete x.target.knownAccount
+      else x.target.knownAccount = (e) => known.includes(e)
+      return { x, pane, result: await x.sync() }
+    }
+    const CARD = (r: Awaited<ReturnType<typeof run>>) => {
+      expect(r.result).toBeNull()
+      expect(r.pane.keys).toEqual([])
+      expect(r.x.offer()).toMatchObject({ kind: 'account_switch' })
+      expect(r.x.audit).not.toContain('worker_account_auto')
+    }
+    it('both known: answered by itself', async () => {
+      const r = await run(['a@example.com', 'b@example.com'])
+      expect(r.result).toBe('answered')
+      expect(r.pane.keys).toHaveLength(5)
+    })
+    it('the started-as account unknown: no key, the card is offered', async () => CARD(await run(['b@example.com'])))
+    it('the logged-in-as account unknown: no key, the card is offered', async () => CARD(await run(['a@example.com'])))
+    it('neither known: no key, the card is offered', async () => CARD(await run([])))
+    it('a worker that cannot say (no check given): no key, the card is offered', async () => CARD(await run(null)))
+    it('the card still answers it when the owner taps', async () => {
+      const r = await run([])
+      await answerFor(r.x, { choice: 0 })
+      await r.x.d.answer(r.x.target, r.x.pane)
+      expect(r.x.result()).toMatchObject({ outcome: 'pressed', choice: 0, label: ROWS[3] })
+    })
+  })
+  it('after three answers of its own a question that keeps coming back is left to the card', async () => {
+    const x = await setup(new AccountPane())
+    x.target.offer.autoDone = 3
+    expect(await x.sync()).toBeNull()
+    expect(x.pane.keys).toEqual([])
+    expect(x.offer()).toMatchObject({ kind: 'account_switch' })
+  })
+  // R1-1/R1-3: the confirm screen is never moved by arrows, and a confirm that was not pressed is not reported as pressed
+  it('the confirm screen with the cursor NOT on Continue: no key is pressed on it, and it is reported as not finished', async () => {
+    const pane = new AccountPane()
+    pane.confirmCursor = 1
+    pane.lag = 80
+    const x = await setup(pane)
+    expect(await x.sync()).toBe('unfinished')
+    expect(pane.keys).toEqual(['Down', 'Down', 'Down', 'Enter'])
+    expect(pane.kinds).not.toContain('account_confirm')
+    expect(pane.stage).toBe('confirm')
+  })
+  it('the same on the card path: the result says it could not finish, never "pressed"', async () => {
+    const pane = new AccountPane()
+    pane.confirmCursor = 1
+    const x = await cardOnly(pane)
+    await x.sync()
+    await answerFor(x, { choice: 0 })
+    await x.d.answer(x.target, x.pane)
+    expect(pane.keys).toEqual(['Down', 'Down', 'Down', 'Enter'])
+    expect(x.result()).toMatchObject({ outcome: 'nothing_pressed', reason: 'unconfirmed' })
+  })
+  it('a confirm screen that speaks of no account of the question gets no key, though it reads as a Select with one Continue row', async () => {
+    const pane = new AccountPane()
+    pane.confirmRows = PLAIN_CONFIRM
+    const x = await setup(pane)
+    expect(await x.sync()).toBe('unfinished')
+    expect(pane.keys).toEqual(['Down', 'Down', 'Down', 'Enter'])
+    expect(pane.stage).toBe('confirm')
+  })
+  it('a confirm screen that cannot be read gets no key: nothing is pressed blind', async () => {
+    const pane = new AccountPane()
+    pane.unreadable = true
+    const x = await setup(pane)
+    expect(await x.sync()).toBe('unfinished')
+    expect(pane.keys).toEqual(['Down', 'Down', 'Down', 'Enter'])
+  })
+  // R2-2: a timeout on the Continue Enter may or may not have landed: never "pressed"
+  it('a timeout on the Continue Enter is unconfirmed on the card path and unfinished on the auto path', async () => {
+    const timeoutOnConfirm = (pane: AccountPane) => {
+      const real = pane.sendDialogKey.bind(pane)
+      pane.sendDialogKey = async (k, kind) => {
+        const r = await real(k, kind)
+        return kind === 'account_confirm' ? 'unknown' : r
+      }
+    }
+    const auto = new AccountPane()
+    timeoutOnConfirm(auto)
+    const a = await setup(auto)
+    expect(await a.sync()).toBe('unfinished')
+    expect(auto.kinds.at(-1)).toBe('account_confirm')
+    const card = new AccountPane()
+    const c = await cardOnly(card)
+    timeoutOnConfirm(card)
+    await c.sync()
+    await answerFor(c, { choice: 0 })
+    await c.d.answer(c.target, c.pane)
+    expect(card.kinds.at(-1)).toBe('account_confirm')
+    expect(c.result()).toMatchObject({ outcome: 'nothing_pressed', reason: 'unconfirmed' })
+    expect(c.result()).not.toHaveProperty('choice')
+  })
+  it('a client typing right after the row-4 Enter blocks the Continue key too', async () => {
+    const pane = new AccountPane()
+    const real = pane.sendDialogKey.bind(pane)
+    pane.sendDialogKey = async (k, kind) => {
+      const r = await real(k, kind)
+      if (k === 'Enter') pane.clients = [NOW] // someone types right after the Enter
+      return r
+    }
+    const x = await setup(pane)
+    expect(await x.sync()).toBe('unfinished')
+    expect(pane.keys).toEqual(['Down', 'Down', 'Down', 'Enter'])
+  })
+  it('as the fallback, the screen is offered as a card with ONE button and no key is pressed by itself', async () => {
+    const x = await cardOnly(new AccountPane())
+    await x.sync()
+    expect(x.offer()).toMatchObject({
+      kind: 'account_switch',
+      subject: 'a@example.com → b@example.com',
+      options: [ROWS[3]],
+      cursor: 0,
+    })
+    await x.sync()
+    await x.sync()
+    expect(x.pane.keys).toEqual([])
+    const card = composeDialogCard({
+      card_id: 'c_01JBF3V7Q8K2M4N6P8R0S2T403',
+      dialog: x.offer(),
+      thread_id: 'trip',
+      thread_name: 'Trip',
+      now: NOW,
+    }) as CardT
+    expect(JSON.stringify(card)).toContain('a@example.com → b@example.com')
+    expect(JSON.stringify(card)).not.toContain('Copy to')
+    expect(JSON.stringify(card)).not.toContain('Exit Claude Code')
+  })
+  it('a signed tap on the one button (the fallback): Down to the fourth row, Enter, then Continue, with a late redraw; never Copy, never Exit', async () => {
+    const pane = new AccountPane()
+    pane.lag = 90
+    const x = await cardOnly(pane)
+    await x.sync()
+    await answerFor(x, { choice: 0 })
+    await x.d.answer(x.target, x.pane)
+    expect(pane.keys).toEqual(['Down', 'Down', 'Down', 'Enter', 'Enter'])
+    expect(pane.kinds.at(-1)).toBe('account_confirm')
+    pane.elapse(500) // the last redraw
+    expect(pane.enteredRow).toBe(3)
+    expect(pane.stage).toBe('done')
+    expect(x.result()).toMatchObject({ outcome: 'pressed', choice: 0, label: ROWS[3] })
+  })
+  it('a dialog or card for another row (Copy, Exit), or for more than one row, does not fit the schema', () => {
+    const base = {
+      id: 'B'.repeat(22),
+      kind: 'account_switch',
+      subject: 'a@example.com → b@example.com',
+      cursor: 0,
+      seen_at: new Date(NOW).toISOString(),
+      expires_at: new Date(NOW + 1000).toISOString(),
+    }
+    expect(WorkerDialog.safeParse({ ...base, options: [ROWS[3]] }).success).toBe(true)
+    for (const options of [[ROWS[0]], [ROWS[2]], ROWS, [ROWS[3], ROWS[0]]])
+      expect(WorkerDialog.safeParse({ ...base, options }).success, String(options)).toBe(false)
+  })
+  it('the key guard refuses the key if the pane shows another screen by the time it goes', async () => {
+    expect(keyRefusal(frame(0).coloured, { type: 'dialog', kind: 'account_switch' })).toBeNull()
+    expect(keyRefusal(SCREENS.idle.coloured, { type: 'dialog', kind: 'account_switch' })).not.toBeNull()
+  })
+})
+
+// R1-9: every other kind keeps the press bound it always had (the number of options), not the account question's own
+describe('the press loop bound', () => {
+  it('a trust question whose cursor does not stay where the arrow put it is pressed at most options + 1 times, not more', async () => {
+    class Flapping extends FakePane {
+      echo = false
+      private shown: keyof typeof SCREENS = 'top'
+      override async visibleRows() {
+        this.pick()
+        return SCREENS[this.shown].plain
+      }
+      override async visibleRowsEscaped() {
+        return SCREENS[this.shown].coloured
+      }
+      // the first look after a key shows the arrow done; every later one shows the cursor back at the top
+      private pick() {
+        this.shown = this.echo ? 'yes' : 'top'
+        this.echo = false
+      }
+      override async sendDialogKey(k: PtyDialogKey): Promise<PtySendResult> {
+        this.keys.push(k)
+        this.echo = true
+        return 'sent'
+      }
+    }
+    const x = await setup(new Flapping())
+    await x.sync()
+    await answerFor(x, { choice: 1 })
+    await x.d.answer(x.target, x.pane)
+    expect(x.pane.keys.length).toBeLessThanOrEqual(3)
+    expect(x.result()).toMatchObject({ outcome: 'nothing_pressed' })
   })
 })

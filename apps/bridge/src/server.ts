@@ -170,7 +170,12 @@ async function main() {
     // (only while the relay is connected: with no app able to see the figure there is nothing to ask for)
     const relayLink = bridge.ctx.transport
     bridge.ctx.usage?.attachSpend(
-      createSpendMeterFromEnv(process.env, log, () => relayLink instanceof LiveTransport && relayLink.connected),
+      createSpendMeterFromEnv(
+        process.env,
+        log,
+        () => relayLink instanceof LiveTransport && relayLink.connected,
+        env.userHome,
+      ),
     )
   }
   const mcp = new Server(

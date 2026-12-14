@@ -215,7 +215,8 @@ ci_fallback() {
   # the nightly and a dispatch are full runs (and the nightly's fuzz is the long one), as Lemnos's own run was
   case "${GITHUB_EVENT_NAME:-}" in
     schedule) export TALOS_FUZZ_MS=60000; ci_exec_local "$cache" "$local_ci" --ref "$sha" --sha "$sha" --full --jobs "$take" ;;
-    workflow_dispatch) ci_exec_local "$cache" "$local_ci" --ref "$sha" --sha "$sha" --full --jobs "$take" ;;
+    # a plain dispatch is not --full; a release dispatch (CI_RELEASE=1) is, as ci-runner.sh run has it
+    workflow_dispatch) ci_exec_local "$cache" "$local_ci" --ref "$sha" --sha "$sha" $([ "${CI_RELEASE:-}" != 1 ] || echo --full) --jobs "$take" ;;
     # a PR's head is fetched from the PR (ci-local --pr) and pinned to the planned commit, as the run step did
     pull_request) ci_exec_local "$cache" "$local_ci" --pr "$PR_NUMBER" --sha "$sha" --jobs "$take" ;;
     *) ci_exec_local "$cache" "$local_ci" --ref "$sha" --sha "$sha" --jobs "$take" ;;

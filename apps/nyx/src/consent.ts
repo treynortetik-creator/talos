@@ -106,7 +106,7 @@ export async function handleConsent(d: Deps, req: http.IncomingMessage, res: htt
       return (await c.query('select * from nyx.oauth_request_decide($1,$2,$3,$4,$5,$6)',
         [reqId,nonce,sess.hash,sess.userId,decision === 'approve',sha256(code)])).rows[0] as { redirect_uri:string; state:string|null } | undefined;
     });
-    if (!row || !redirectAllowed(row.redirect_uri, d.relayCallback)) return startAgain(res, { 'set-cookie': clearAuthz(d) });
+    if (!row || !redirectAllowed(row.redirect_uri, d.relayCallbacks)) return startAgain(res, { 'set-cookie': clearAuthz(d) });
     const to = new URL(row.redirect_uri);
     if (decision === 'approve') to.searchParams.set('code', code); else to.searchParams.set('error', 'access_denied');
     if (row.state) to.searchParams.set('state', row.state);
@@ -122,7 +122,7 @@ export async function handleConsent(d: Deps, req: http.IncomingMessage, res: htt
   if (!nonce) return startAgain(res);
   const r = await q(d, async (c) => (await c.query('select * from nyx.oauth_request_open($1,$2,$3)', [reqId, nonce, sess.hash])).rows[0] as { client_name: string; redirect_uri: string; scope: string } | undefined);
   const name = r && await q(d, async (c) => (await c.query('select nyx.user_display($1) as n', [sess.userId])).rows[0].n as string | null);
-  if (!r || !name || !redirectAllowed(r.redirect_uri, d.relayCallback)) return startAgain(res);
+  if (!r || !name || !redirectAllowed(r.redirect_uri, d.relayCallbacks)) return startAgain(res);
   res.writeHead(200, PAGE_HEADERS);
   res.end(page('Approve a connection', `<h1>Connect an app to Nyx</h1>
 <div class="panel">
@@ -131,6 +131,6 @@ export async function handleConsent(d: Deps, req: http.IncomingMessage, res: htt
 <div><p>After you approve, you go back to:</p><p class="host">${esc(returnHost(r.redirect_uri))}</p></div>
 <p>It will be able to: <strong>${esc(scopeWords(r.scope))}</strong></p>
 </div>
-<p class="warn">Only approve if you started connecting ${d.relayCallback === r.redirect_uri ? 'this app' : 'Claude'} yourself just now.</p>
+<p class="warn">Only approve if you started connecting ${d.relayCallbacks.includes(r.redirect_uri) ? 'this app' : 'Claude'} yourself just now.</p>
 <form method="post" action="/oauth/consent" class="actions"><input type="hidden" name="req" value="${esc(reqId)}"><button class="go" type="submit" name="decision" value="approve">Approve</button><button type="submit" name="decision" value="deny">Deny</button></form>`));
 }

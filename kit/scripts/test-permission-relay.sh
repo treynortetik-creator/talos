@@ -36,7 +36,7 @@ TH="$SB/th"; mkdir -p "$TH"                    # TALOS_APP_HOME (the hook chdirs
 
 # ---- a fake hub: one connection, records the first line, answers per MODE ---------------------------------------------------
 cat > "$SB/fakehub.py" <<'PY'
-import json, os, socket, sys, time
+import json, os, select, socket, sys, time
 home, mode, rec = sys.argv[1], sys.argv[2], sys.argv[3]
 os.chdir(home)
 try: os.unlink("hub.sock")
@@ -71,7 +71,9 @@ elif mode == "partial": c.sendall(b'{"t":"perm_result","id":"' + rid.encode() + 
 elif mode == "hangup": pass
 elif mode == "slow": time.sleep(float(os.environ.get("SLOW_S", "5"))); send({"t": "perm_result", "id": rid, "decision": "allow"})
 elif mode == "extra-then-allow": send({"t": "perm_result", "id": rid, "decision": "none"}); send({"t": "perm_result", "id": rid, "decision": "allow"})
-time.sleep(0.2)
+# Keep the old hangup deadline for clients waiting on a partial reply.
+# A client that already consumed the reply closes its socket immediately.
+select.select([c], [], [], 0.2)
 PY
 
 start_hub(){ # $1 = mode, $2 = record file; waits until the socket is bound

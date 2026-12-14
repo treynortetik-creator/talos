@@ -2,7 +2,7 @@
 // bun, git and python3, and stubs for claude, swift, xcodebuild and xcode-select that only record that they were called. The
 // Mac app scripts are replaced by stubs too (the Swift build cannot run here); TALOS_INSTALL_OS (default Darwin) and
 // TALOS_FORCE_ARCH (arm64) pretend to be an Apple Silicon Mac, so the suite runs the same on Linux.
-import { spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   chmodSync,
@@ -20,7 +20,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { afterAll, expect } from 'vitest'
+import { afterAll, beforeAll, expect } from 'vitest'
 
 export const REPO = resolve(__dirname, '..')
 export const SCRIPT = join(REPO, 'install.sh')
@@ -49,6 +49,17 @@ export function which(name: string): string | undefined {
   return r.status === 0 && p.startsWith('/') ? p : undefined
 }
 
+const toolPaths = new Map<string, string>()
+beforeAll(() => {
+  const paths = execFileSync('sh', ['-c', 'for t do command -v "$t" || echo; done', 'sh', ...REAL_TOOLS], {
+    encoding: 'utf8',
+  }).split('\n')
+  for (const [i, tool] of REAL_TOOLS.entries()) {
+    const path = paths[i]
+    if (path?.startsWith('/')) toolPaths.set(tool, path)
+  }
+})
+
 /**
  * Replaces `bin/pnpm` with a wrapper that records `pnpm install ...` in `log` and does not run it; every other pnpm call is
  * the real one. Any test that runs the root install.sh for real needs it: the clone is this checkout, already installed and
@@ -56,7 +67,7 @@ export function which(name: string): string | undefined {
  * relink the shared node_modules (install.sh lets pnpm purge without a terminal).
  */
 export function recordPnpmInstall(bin: string, log: string) {
-  const pnpm = which('pnpm')
+  const pnpm = toolPaths.get('pnpm')
   if (!pnpm) return
   // install.sh never asks a corepack pnpm its version (asking makes corepack download pnpm into HOME, and a dry run must write
   // nothing there): it knows one by where the pnpm link ends. So when this Mac's pnpm is corepack's, the wrapper lives in a
@@ -95,10 +106,7 @@ export function sandbox(opts: { claude?: boolean } = {}): Sandbox {
   const log = join(root, 'calls.log')
   for (const d of [home, bin, desktop]) mkdirSync(d)
   writeFileSync(log, '')
-  for (const t of REAL_TOOLS) {
-    const p = which(t)
-    if (p) symlinkSync(p, join(bin, t))
-  }
+  for (const [tool, path] of toolPaths) symlinkSync(path, join(bin, tool))
   const stub = (dir: string, name: string, body: string) => {
     writeFileSync(join(dir, name), `#!/bin/sh\n${body}\n`)
     chmodSync(join(dir, name), 0o755)
@@ -116,7 +124,7 @@ export function sandbox(opts: { claude?: boolean } = {}): Sandbox {
   for (const t of tools) stub(bin, t, `${versions[t] ?? ''}\n${record(t)}`)
   // Chronos's own installer asks `uname -s`: here it is always a Mac (as TALOS_INSTALL_OS says for the kit), so the macOS branch runs the same on
   // Linux and on a Mac.
-  const realUname = which('uname')
+  const realUname = toolPaths.get('uname')
   if (realUname) {
     rmSync(join(bin, 'uname'), { force: true })
     stub(bin, 'uname', `case "$1" in -s) echo Darwin ;; *) exec "${realUname}" "$@" ;; esac`)
@@ -138,7 +146,7 @@ export function sandbox(opts: { claude?: boolean } = {}): Sandbox {
   )
   // Wrappers that call the real tool, except while a flag file exists: then they fail the way a full disk or a killed copy does.
   const wrap = (name: string, match: string, flagName: string, after: string) => {
-    const real = which(name)
+    const real = toolPaths.get(name)
     if (!real) return
     rmSync(join(bin, name), { force: true })
     stub(
@@ -148,7 +156,7 @@ export function sandbox(opts: { claude?: boolean } = {}): Sandbox {
     )
   }
   wrap('git', '*commit*', 'fail-commit', 'echo "fatal: could not write the commit" >&2; exit 1')
-  wrap('tar', '*-xf*', 'fail-tar', `"${which('tar')}" "$@"; exit 137`)
+  wrap('tar', '*-xf*', 'fail-tar', `"${toolPaths.get('tar')}" "$@"; exit 137`)
   wrap('python3', '*render-default.py*', 'fail-render', 'exit 1')
   recordPnpmInstall(bin, log)
   stub(desktop, 'build-app.sh', record('build-app.sh'))
@@ -210,6 +218,48 @@ export function run(
     'launchctl was called',
   ).toEqual([])
   return { code: r.status, out: `${r.stdout}${r.stderr}`, stdout: r.stdout, stderr: r.stderr }
+}
+
+type Cached = { sb: Sandbox; copy: string; value: unknown; test: string }
+const cachedSandboxes = new Map<string, Cached>()
+
+/**
+ * A sandbox with some set-up already done, for a test that only needs that state to start from. `make` runs for real once per
+ * file and per `key`; a later test gets the same folder (same paths, so nothing in the tree points anywhere else) put back from a
+ * copy of that moment, which costs a copy instead of the set-up. `value` is what `make` returned. A test that asks for the same
+ * key twice (two sandboxes at once would be one folder) gets a new sandbox and a real run of `make` instead.
+ */
+export function cachedSandbox<T>(key: string, make: (sb: Sandbox) => T): { sb: Sandbox; value: T } {
+  const test = expect.getState().currentTestName ?? ''
+  const have = cachedSandboxes.get(key)
+  if (!have) {
+    const sb = sandbox()
+    const value = make(sb)
+    const copy = `${sb.root}-first`
+    made.push(copy)
+    spawnSync('cp', ['-a', sb.root, copy])
+    cachedSandboxes.set(key, { sb, copy, value, test })
+    return { sb, value }
+  }
+  if (have.test === test) {
+    const sb = sandbox()
+    return { sb, value: make(sb) }
+  }
+  spawnSync('chmod', ['-R', 'u+w', have.sb.root])
+  rmSync(have.sb.root, { recursive: true, force: true })
+  spawnSync('cp', ['-a', have.copy, have.sb.root])
+  have.test = test
+  return { sb: have.sb, value: have.value as T }
+}
+
+/** A sandbox whose first install has finished (cachedSandbox); `first` is that run's result, for the test's own assertion on it. */
+export function firstInstall(
+  args: string[],
+  env: Record<string, string> = {},
+  opts: Parameters<typeof run>[3] = {},
+): { sb: Sandbox; first: ReturnType<typeof run> } {
+  const { sb, value } = cachedSandbox(JSON.stringify([args, env, opts]), (s) => run(s, args, env, opts))
+  return { sb, first: value }
 }
 
 export const calls = (sb: Sandbox) => readFileSync(sb.log, 'utf8').trim().split('\n').filter(Boolean)

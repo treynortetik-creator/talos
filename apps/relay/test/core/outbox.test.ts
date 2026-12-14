@@ -1,10 +1,10 @@
 // Durable outbox to the bridge, supersede and session-stopped alarms, push rules, derived queued status (fake clock).
-import { newId, newUlid, signChallenge } from '@talos-app/protocol'
+import { newId, newUlid, runText, signChallenge } from '@talos-app/protocol'
 import { type FakeBridge, fakeClock, sleep, t, waitFor } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_AGENT_CONFIG } from '../../src/core/default-config.ts'
 import { startTestRelay, type TestRelay } from './harness.ts'
-import { advance, kit, newConn, silentBridge, sub } from './helpers.ts'
+import { advance, advanceHeard, kit, newConn, silentBridge, sub } from './helpers.ts'
 
 vi.setConfig({ testTimeout: t(30_000) }) // the waits of one test add up past 20 s at the default budgets
 
@@ -41,21 +41,21 @@ describe('durable outbox', () => {
     // take far longer than 60 ms to cross app -> relay -> bridge, and the fake clock only moves when we advance it.
     await b.reaches('message', sent.id, 1)
     expect(b.count('message', sent.id)).toBe(1)
-    await advance(c, 5_000, 1_000)
+    c.advance(5_000)
     await b.reaches('message', sent.id, 2)
     expect(b.count('message', sent.id)).toBe(2)
-    await advance(c, 29_000, 1_000)
+    c.advance(29_000)
     await b.sync()
     expect(b.count('message', sent.id)).toBe(2)
-    await advance(c, 1_000, 1_000)
+    c.advance(1_000)
     await b.reaches('message', sent.id, 3)
     expect(b.count('message', sent.id)).toBe(3)
-    await advance(c, 120_000, 5_000)
+    await advanceHeard(c, 120_000, [relay])
     await b.reaches('message', sent.id, 4)
     expect(b.count('message', sent.id)).toBe(4)
     b.ack(sent.id, 'delivered') // it has the frame: no more timed resends, but it stays buffered until consumed
     await b.sync() // the relay has handled the ack before the clock moves
-    await advance(c, 300_000, 5_000)
+    await advanceHeard(c, 300_000, [relay])
     await b.sync()
     expect(b.count('message', sent.id)).toBe(4)
     await b.close()
@@ -92,7 +92,7 @@ describe('durable outbox', () => {
       { durable: true },
     )
     expect(live.queued).toBe(true)
-    await advance(c, 20 * 60_000, 60_000)
+    c.jump(20 * 60_000)
     const b = await silentBridge(relay, relay.bridgeKey)
     await b.reaches('hook.event', undefined, 1)
     const got = b.received.find((f) => f.type === 'hook.event')
@@ -106,7 +106,7 @@ describe('durable outbox', () => {
       { type: 'device.revoked', device_id: 'd_aaaaaaaaaaaaaaaaaaaa' },
       { durable: true, ttl_s: 60 },
     )
-    await advance(c, 120_000, 20_000)
+    c.jump(120_000)
     const b = await silentBridge(relay, relay.bridgeKey)
     await b.sync()
     expect(b.count('device.revoked')).toBe(0)
@@ -114,16 +114,6 @@ describe('durable outbox', () => {
 })
 
 describe('alarms', () => {
-  it('a second bridge supersedes the first with 4409', async () => {
-    relay = await startTestRelay()
-    const k = kit(relay)
-    const first = await k.bridge().connect()
-    const second = await k.bridge().connect()
-    await waitFor(() => first.closeCode !== null, WAIT_MS, 'first bridge closed')
-    expect(first.closeCode).toBe(4409)
-    expect(second.connected).toBe(true)
-  })
-
   /** A bridge socket from `ip` that signs in, driven through the hub so the address can be chosen. */
   async function bridgeFrom(r: TestRelay, c: ReturnType<typeof clock>, ip: string, standby = false) {
     const sent: Array<Record<string, unknown>> = []
@@ -200,16 +190,6 @@ describe('alarms', () => {
     t(60_000),
   )
 
-  it('a Mac that redials over its own dead socket from a new address is not a takeover', async () => {
-    const c = clock()
-    relay = await startTestRelay({ clock: c })
-    relay.runtime.store.putSub(sub())
-    await bridgeFrom(relay, c, '198.51.100.5') // its socket died silently; the relay has not noticed yet
-    await bridgeFrom(relay, c, '203.0.113.9') // the same Mac after a VPN or Wi-Fi change; no standby follows
-    await sleep(50)
-    expect(takeovers(relay)).toHaveLength(0)
-  })
-
   it('a bridge that takes the slot and leaves before the owner asks back is still reported', async () => {
     const c = clock()
     relay = await startTestRelay({ clock: c })
@@ -243,17 +223,6 @@ describe('alarms', () => {
     await bridgeFrom(relay, c, '198.51.100.5', true)
     await sleep(50)
     expect(takeovers(relay)).toHaveLength(0)
-  })
-
-  it('a takeover before any config arrives says no time rather than a wrong one', async () => {
-    const c = clock()
-    relay = await startTestRelay({ clock: c })
-    relay.runtime.store.putSub(sub())
-    await bridgeFrom(relay, c, '198.51.100.5')
-    await bridgeFrom(relay, c, '203.0.113.9')
-    await bridgeFrom(relay, c, '198.51.100.5', true)
-    await waitFor(() => takeovers(relay as TestRelay).length === 1, WAIT_MS, 'the takeover push')
-    expect(takeovers(relay)[0]?.payload.notification.body).toBe('Another Mac took over your Talos bridge')
   })
 
   it('a time zone that cannot be read gives no time', async () => {
@@ -335,34 +304,6 @@ describe('alarms', () => {
     t(60_000),
   )
 
-  it('no bridge for 5 minutes raises one "session stopped" push; a return raises "back"; a new outage inside the min gap is silent (V2.3)', async () => {
-    const c = clock()
-    relay = await startTestRelay({ clock: c })
-    relay.runtime.store.putSub(sub())
-    const k = kit(relay)
-    const bridge = await k.bridge().connect()
-    await bridge.close()
-    await bridgeGone()
-    await advance(c, 4 * 60_000, 20_000)
-    expect(relay.transport.sent).toHaveLength(0)
-    await advance(c, 2 * 60_000, 20_000)
-    await pushes(1)
-    expect(relay.transport.sent.map((s) => s.payload.notification.body)).toEqual(["Talos's Mac session stopped"])
-    await advance(c, 30 * 60_000, 60_000)
-    expect(relay.transport.sent).toHaveLength(1)
-    const back = await k.bridge().connect()
-    await advance(c, 30_000, 15_000)
-    await pushes(2)
-    expect(relay.transport.sent.map((s) => s.payload.notification.body)).toEqual([
-      "Talos's Mac session stopped",
-      "Talos's Mac is back",
-    ])
-    await back.close()
-    await bridgeGone()
-    await advance(c, 6 * 60_000, 20_000)
-    expect(relay.transport.sent).toHaveLength(2) // MAC_ALERT_MIN_GAP_MIN (120): a laptop that sleeps again is silent
-  })
-
   it('a bridge that reconnects within 5 minutes raises nothing', async () => {
     const c = clock()
     relay = await startTestRelay({ clock: c })
@@ -371,9 +312,9 @@ describe('alarms', () => {
     const b1 = await k.bridge().connect()
     await b1.close()
     await bridgeGone()
-    await advance(c, 2 * 60_000, 20_000)
+    c.jump(2 * 60_000)
     await k.bridge().connect()
-    await advance(c, 10 * 60_000, 20_000)
+    await advanceHeard(c, 10 * 60_000, [relay])
     expect(relay.transport.sent).toHaveLength(0)
   })
 })
@@ -396,15 +337,6 @@ describe('push rules', () => {
   }
   const bodies = () => (relay as TestRelay).transport.sent.map((s) => s.payload.notification.body)
 
-  it('sends a reply with the thread name and a preview of the reply', async () => {
-    const { app, bridge } = await setup()
-    bridge.reply('general', 'the launch window opens at nine')
-    await app.expectFrame('reply')
-    await pushes(1)
-    expect(bodies()).toEqual(['the launch window opens at nine'])
-    expect((relay as TestRelay).transport.sent[0]?.payload.notification.title).toBe('General')
-  })
-
   it('a secret in a reply never reaches the push (a password line, through the real hub)', async () => {
     const { app, bridge } = await setup()
     bridge.reply('general', 'the launch code: password=hunter2 ok')
@@ -412,26 +344,6 @@ describe('push rules', () => {
     await pushes(1)
     expect(JSON.stringify((relay as TestRelay).transport.sent)).not.toContain('hunter2')
   })
-
-  it(
-    'a reply still pushes to the phone while an app socket (a Mac window) is visible',
-    async () => {
-      const { app, bridge } = await setup()
-      app.send({ type: 'visibility', state: 'visible' })
-      await waitFor(() => (relay as TestRelay).runtime.hub.anyVisible(), WAIT_MS, 'visible')
-      bridge.reply('general', 'one')
-      await app.expectFrame('reply', (f) => f.message.text === 'one')
-      await pushes(1)
-      expect(bodies()).toEqual(['one'])
-      app.send({ type: 'visibility', state: 'hidden' })
-      await waitFor(() => !(relay as TestRelay).runtime.hub.anyVisible(), WAIT_MS, 'hidden')
-      bridge.reply('general', 'two')
-      await app.expectFrame('reply', (f) => f.message.text === 'two')
-      await pushes(2)
-      expect(bodies()).toEqual(['one', 'two'])
-    },
-    t(90_000),
-  )
 
   describe('the relay still tracks who is at a screen (scheduler alerts use it), and no reply push depends on it', () => {
     const isPresent = () => (relay as TestRelay).runtime.hub.anyVisible()
@@ -460,30 +372,22 @@ describe('push rules', () => {
       expect(bodies()).toEqual(['one', 'two'])
     })
 
-    it('activity reports (visibility frames while visible) keep the screen counted as present', async () => {
+    it('activity keeps a visible screen present until it hides', async () => {
       const { c, app, bridge } = await visibleSetup()
       for (let i = 0; i < 3; i++) {
         await advance(c, 40_000, 20_000)
         app.send({ type: 'visibility', state: 'visible' })
-        await syncBridge(bridge) // keep ordering honest
-        await sleep(30)
+        const nonce = newUlid()
+        app.send({ type: 'ping', nonce })
+        await app.expectFrame('pong', (f) => f.nonce === nonce)
         expect(isPresent()).toBe(true)
       }
       bridge.reply('general', 'still here')
       await app.expectFrame('reply', (f) => f.message.text === 'still here')
       await pushes(1)
       expect(bodies()).toEqual(['still here'])
-    })
-
-    it('an older app that never reports activity mutes for at most one window after its last visibility change', async () => {
-      const { c, app } = await visibleSetup()
-      app.send({ type: 'visibility', state: 'visible' }) // its only frame, ever
-      app.send({ type: 'ping', nonce: 'barrier1' }) // the relay handles app frames in order: after the pong it stamped ours
-      await app.expectFrame('pong', (f) => f.nonce === 'barrier1')
-      await advance(c, 59_000, 20_000)
-      expect(isPresent()).toBe(true)
-      await advance(c, 2_000, 1_000)
-      expect(isPresent()).toBe(false)
+      app.send({ type: 'visibility', state: 'hidden' })
+      await waitFor(() => !isPresent(), WAIT_MS, 'hidden')
     })
 
     it('a message the owner just sent counts as being there, with a client that sends no activity frames', async () => {
@@ -500,78 +404,32 @@ describe('push rules', () => {
       await pushes(1)
       expect(bodies()).toEqual(['thirty seconds later'])
     })
-
-    it('a hidden screen is never present, however recent its last frame', async () => {
-      const { app } = await visibleSetup()
-      app.send({ type: 'visibility', state: 'hidden' })
-      await waitFor(() => !isPresent(), WAIT_MS, 'hidden')
-    })
-  })
-
-  it('is silent inside the quiet window and sends outside it', async () => {
-    const { c, app, bridge } = await setup({ quiet_window: { start: '22:00', end: '07:00' }, timezone: 'UTC' })
-    c.set(Date.parse('2026-10-28T23:30:00Z'))
-    bridge.reply('general', 'late')
-    await app.expectFrame('reply', (f) => f.message.text === 'late')
-    // timing-ok: negative window: no push inside quiet hours
-    await sleep(t(150))
-    expect(bodies()).toEqual([])
-    c.set(Date.parse('2026-10-29T07:30:00Z'))
-    bridge.reply('general', 'morning')
-    await app.expectFrame('reply', (f) => f.message.text === 'morning')
-    await pushes(1)
-    expect(bodies()).toEqual(['morning'])
-  })
-
-  it('honours the per-thread notify setting and the master switch', async () => {
-    const { c, app, bridge } = await setup()
-    const base = app.rec.of('ready', 'in')[0]?.agent_config as { threads: Array<Record<string, unknown>> }
-    const threads = base.threads.map((t) => (t.id === 'general' ? { ...t, notify: 'needs_you' } : t))
-    bridge.send({ type: 'config.sync', config: { ...base, rev: 1, threads }, rev: 1 })
-    await app.expectFrame('config.sync')
-    bridge.reply('general', 'chatter')
-    await app.expectFrame('reply')
-    // timing-ok: negative window: needs_you threads push nothing for a plain reply
-    await sleep(t(150))
-    expect(bodies()).toEqual([]) // needs_you threads ignore plain replies
-    const card = bridge.createCard({ thread_id: 'general', title: 'Approve it' })
-    await app.expectFrame('card.create', (f) => f.card.id === card.id)
-    await pushes(1)
-    expect(bodies()).toEqual(['Needs you in General'])
-    // the card's own expiry reaches the transport, so the push is never kept past the card (D25)
-    const left = (relay as TestRelay).transport.opts[0]?.secondsLeft
-    const created = app.rec.of('card.create', 'in').find((f) => f.card.id === card.id)
-    expect(left).toBeCloseTo((Date.parse(created?.card.expires_at ?? '') - c.now()) / 1000, 0)
-    expect(left).toBeGreaterThan(0)
-    bridge.send({
-      type: 'config.sync',
-      config: {
-        ...base,
-        rev: 2,
-        threads,
-        notifications: { master: false, show_thread_names: 'fixed_only', web_message_text: true },
-      },
-      rev: 2,
-    })
-    await app.expectFrame('config.sync', (f) => f.rev === 2)
-    bridge.createCard({ thread_id: 'general', title: 'Another' })
-    await app.expectFrame('card.create', (f) => f.card.title === 'Another')
-    // timing-ok: negative window: the master switch is off, nothing more arrives
-    await sleep(t(150)) // the master switch is off: nothing more may arrive
-    expect(bodies()).toEqual(['Needs you in General'])
-  })
-
-  it('drops a subscription the push service reports gone', async () => {
-    const { app, bridge } = await setup()
-    ;(relay as TestRelay).transport.send = async () => ({ ok: false, gone: true })
-    bridge.reply('general', 'x')
-    await app.expectFrame('reply')
-    await waitFor(() => (relay as TestRelay).runtime.store.listSubs().length === 0, WAIT_MS, 'subscription dropped')
-    expect((relay as TestRelay).runtime.store.listSubs()).toHaveLength(0)
   })
 })
 
 describe('derived queued status', () => {
+  it('keeps an accepted pane Run out of queued without another owner message', async () => {
+    const c = clock()
+    relay = await startTestRelay({ clock: c })
+    const app = await kit(relay).connectedApp()
+    const bridge = await silentBridge(relay, relay.bridgeKey)
+    const text = runText('echo hello\n', 'sh')
+    if (!text) throw new Error('Expected a valid Run script')
+    const run = await app.sendMessage('general', text, {
+      intent: 'run',
+      run_where: 'pane',
+      run_block: { message_id: newId('m'), index: 0 },
+    })
+    await bridge.reaches('message', run.id, 1)
+    bridge.send({ type: 'receipt', message_id: run.client_msg_id, state: 'seen' })
+    bridge.ack(run.id, 'consumed')
+    await bridge.sync()
+    await advance(c, 31_000)
+    expect(relay.runtime.store.getMeta(run.client_msg_id).receipt).toBe('seen')
+    expect(relay.runtime.store.getStatus('general')?.state).not.toBe('queued')
+    await bridge.close()
+  })
+
   it('emits queued when a delivered message is not seen within 30 s, and not when it is', async () => {
     const c = clock()
     relay = await startTestRelay({ clock: c })

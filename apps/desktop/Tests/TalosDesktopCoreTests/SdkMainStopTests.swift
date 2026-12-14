@@ -106,4 +106,90 @@ struct SdkMainStopTests {
     #expect(OnboardingCopy.startHeldSeal.contains("download it again") && OnboardingCopy.startHeldSealRunning.contains("Quit Talos"))
     #expect(OnboardingCopy.startHeldOther.contains("open it again") && OnboardingCopy.startHeldOther.contains("download Talos again"))
   }
+
+  // #1432: the helper's published phase, for the menu, and its sign-in refusal, for setup
+  @Test func theHelpersStoppedPhaseIsReadAndNothingElseIs() {
+    func d(_ s: String) -> Data? { Data(s.utf8) }
+    #expect(SdkMainStop.helperStopped(d(#"{"phase":"stopped","stopReason":"user"}"#)))
+    #expect(SdkMainStop.helperStopped(d(#"{"phase":"stopped"}"#)))
+    #expect(!SdkMainStop.helperStopped(d(#"{"phase":"running"}"#)))
+    #expect(!SdkMainStop.helperStopped(d(#"{"phase":"starting"}"#)))
+    #expect(!SdkMainStop.helperStopped(d("{ torn")) && !SdkMainStop.helperStopped(d("[]")) && !SdkMainStop.helperStopped(nil))
+  }
+
+  @Test func theOwnersStopMarkerIsToldFromAnAgentsAndFromNone() {
+    func d(_ s: String) -> Data? { Data(s.utf8) }
+    #expect(SdkMainStop.ownerStopMarker(d("stopped\n")))
+    #expect(SdkMainStop.ownerStopMarker(d("")), "an unreadable or empty marker is the owner's, as the helper reads it")
+    #expect(!SdkMainStop.ownerStopMarker(d("stopped-by: agent session\n")))
+    #expect(!SdkMainStop.ownerStopMarker(d("x\nstopped-by: agent terminal\n")))
+    #expect(!SdkMainStop.ownerStopMarker(nil), "no file, no owner stop")
+  }
+
+  @Test func restartIsEnabledOnTheSdkWhileTheHelperIsStopped() {
+    func on(running: Bool, stopped: Bool) -> Bool {
+      RestartAgentMenu.enabled(configured: true, onSdk: true, sdkMainRunning: running, helperStopped: stopped, sessionIsUp: false, holdsSessionLock: false)
+    }
+    #expect(on(running: false, stopped: true))
+    #expect(on(running: true, stopped: false))
+    #expect(!on(running: false, stopped: false), "nothing known to restart")
+    #expect(!RestartAgentMenu.enabled(configured: false, onSdk: true, helperStopped: true, sessionIsUp: false, holdsSessionLock: false))
+  }
+
+  @Test func aSignInRefusalIsToldByTheNeedsYouLoginDialog() {
+    func d(_ s: String) -> Data? { Data(s.utf8) }
+    func out(_ s: String?) -> Bool { SdkMainStop.signedOut(s.map { Data($0.utf8) }, notBefore: nil, ignoringStartId: nil) }
+    #expect(out(#"{"phase":"stopped","startId":"a","needsYou":{"kind":"dialog","dialog":"login"}}"#))
+    #expect(!out(#"{"phase":"stopped","startId":"a","needsYou":{"kind":"stuck"}}"#))
+    #expect(!out(#"{"phase":"stopped","startId":"a","needsYou":{"kind":"dialog","dialog":"trust"}}"#))
+    #expect(!out(#"{"phase":"stopped"}"#) && !out("{ torn") && !out(nil))
+  }
+
+  /// #1432 R1-1: a login wanted in the file counts for THIS start only when a launch after it wrote it. Every launch clears `needsYou` and
+  /// mints a new `startId`; the supervisor restamps `updated` at each republish, so the stamp alone proves nothing.
+  private func login(startId: String?, at: Date?) -> Data {
+    var o: [String: Any] = ["phase": "stopped", "stopReason": "start_failed", "needsYou": ["kind": "dialog", "dialog": "login"]]
+    if let startId { o["startId"] = startId }
+    if let at { o["supervisor"] = ["pid": 1, "updated": ISO8601DateFormatter().string(from: at)] }
+    return (try? JSONSerialization.data(withJSONObject: o)) ?? Data()
+  }
+
+  @Test func aLoginOnFileCountsOnlyWhenALaunchOfThisStartWroteIt() {
+    func out(_ d: Data, notBefore: Date? = nil, old: String? = nil) -> Bool { SdkMainStop.signedOut(d, notBefore: notBefore, ignoringStartId: old) }
+    #expect(out(login(startId: "new", at: base), notBefore: base, old: "old"), "a launch after this start's mark said so")
+    #expect(!out(login(startId: "old", at: base), notBefore: base, old: "old"), "the old launch's login, republished with a fresh stamp")
+    #expect(!out(login(startId: "new", at: base.addingTimeInterval(-60)), notBefore: base, old: "old"), "written before this start began")
+    #expect(!out(login(startId: nil, at: base), notBefore: base, old: "old"), "no launch id: no launch is proven")
+    #expect(!out(login(startId: "new", at: nil), notBefore: base, old: "old"), "no readable time cannot be proven to be this start's")
+    #expect(out(login(startId: "first", at: base), notBefore: base, old: nil), "nothing was on file before: any launch is new")
+  }
+
+  @Test func theStartAttemptOnFileIsReadInAnyPhase() {
+    #expect(SdkMainStop.anyStartId(of: Data(#"{"phase":"starting","startId":"x"}"#.utf8)) == "x")
+    #expect(SdkMainStop.anyStartId(of: Data(#"{"phase":"running"}"#.utf8)) == nil && SdkMainStop.anyStartId(of: nil) == nil)
+  }
+
+  /// R1-5: the owner-stop sentence needs the owner's marker AND the helper's own refusal; a plain failure while a marker stands is not it.
+  @Test func theOwnerStopSentenceNeedsTheMarkerAndTheHelpersRefusal() {
+    // #1487 R1-5: a pty merges stderr into the output, so a warning (and colour escapes) can come before the helper's line
+    let warned = "(node:7) ExperimentalWarning: something\r\n\u{1B}[33m" + SuperviseAgent.ownerStoppedRefusal + "; he can start it from the phone\u{1B}[0m\r\n"
+    #expect(SupervisorNotice.sdkStartFailure(note: warned, marker: Data("stopped\n".utf8)) == SupervisorNotice.sdkStartOwnerStopped)
+    #expect(SupervisorNotice.sdkStartFailure(note: "see " + SuperviseAgent.ownerStoppedRefusal, marker: Data("stopped\n".utf8)) == SupervisorNotice.sdkStartNotSent)
+    let owner = Data("stopped\n".utf8), agent = Data("stopped-by: agent session\n".utf8)
+    let refusal = SuperviseAgent.ownerStoppedRefusal + "; he can start it from the phone"
+    #expect(SupervisorNotice.sdkStartFailure(note: refusal, marker: owner) == SupervisorNotice.sdkStartOwnerStopped)
+    #expect(SupervisorNotice.sdkStartFailure(note: SuperviseAgent.noSupervisorLine + " (start it with: x)", marker: owner) == SupervisorNotice.sdkStartNotSent)
+    #expect(SupervisorNotice.sdkStartFailure(note: "timed out", marker: owner) == SupervisorNotice.sdkStartNotSent)
+    #expect(SupervisorNotice.sdkStartFailure(note: refusal, marker: agent) == SupervisorNotice.sdkStartNotSent)
+    #expect(SupervisorNotice.sdkStartFailure(note: refusal, marker: nil) == SupervisorNotice.sdkStartNotSent)
+  }
+
+  /// Both sides say the same words: the TS CLI's two lines are the Swift constants' text (apps/bridge/test/supervisor pins them too).
+  @Test func theHelpersTwoLinesAreTheTextTheTsCliWrites() throws {
+    let cli = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+      .deletingLastPathComponent().appendingPathComponent("bridge/src/supervisor/cli.ts")
+    let text = try String(contentsOf: cli, encoding: .utf8)
+    #expect(text.contains("'\(SuperviseAgent.ownerStoppedRefusal)"), "cli.ts no longer says the owner-stop refusal the app looks for")
+    #expect(text.contains("`\(SuperviseAgent.noSupervisorLine)"), "cli.ts no longer says the no-supervisor line the app looks for")
+  }
 }

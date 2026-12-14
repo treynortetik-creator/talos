@@ -24,14 +24,21 @@ export const FILES_TEXT = {
   loading: 'Loading…',
   retry: 'Try again',
   empty: 'Nothing to show in this folder.',
+  emptyFolder: 'This folder is empty.',
   noMatch: 'No file here matches. Open a folder to look inside it.',
   pick: 'Pick a file to see it here.',
   more: 'Show more',
   truncated: 'The rest of this file is not shown: it is longer than the pane shows.',
   back: 'All files',
+  crumbs: 'File path',
+  siblings: (dir: string) => `Files in ${dir || 'the folder'}`,
+  lineOutOfRange: (line: number, total: number) => `Line ${line} is past the end of this file, which has ${total}.`,
   close: 'Close Files',
   offline: "Your Mac is offline, so its files can't be shown.",
   moreCount: FILES_WORDING.more,
+  showRaw: 'Show raw text',
+  showTable: 'Show table',
+  partialData: 'Partial data: more of this file is not loaded yet.',
 } as const
 
 const say = (e: unknown): string =>
@@ -122,6 +129,17 @@ export function useFilesBrowser(threadId: string) {
     [dirs, load],
   )
 
+  /** Opens a folder in the tree along with every folder above it. */
+  const reveal = useCallback(
+    (path: string) => {
+      const parts = path.split('/')
+      const chain = parts.map((_, i) => parts.slice(0, i + 1).join('/'))
+      setOpen((o) => new Set([...o, ...chain]))
+      for (const c of chain) if (dirs[c]?.state !== 'ok') void load(c)
+    },
+    [dirs, load],
+  )
+
   const view = useCallback(
     async (path: string) => {
       if (!files) return
@@ -137,6 +155,11 @@ export function useFilesBrowser(threadId: string) {
     },
     [files, threadId],
   )
+
+  const clearView = useCallback(() => {
+    want.current = null
+    setViewing(null)
+  }, [])
 
   const more = useCallback(async () => {
     const v = viewing
@@ -164,6 +187,7 @@ export function useFilesBrowser(threadId: string) {
     filter,
     setFilter,
     toggle,
+    reveal,
     view,
     viewing,
     more,
@@ -173,10 +197,7 @@ export function useFilesBrowser(threadId: string) {
     threadId,
     /** What the pane's title line says it does. */
     subtitle: uploads ? FILES_TEXT.subtitleUploads : FILES_TEXT.subtitle,
-    clearView: () => {
-      want.current = null
-      setViewing(null)
-    },
+    clearView,
   }
 }
 

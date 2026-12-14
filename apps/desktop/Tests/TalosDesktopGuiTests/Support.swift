@@ -61,11 +61,14 @@ struct ScratchWorld: SuiteTrait, TestScoping {
     // #1277: setup in a controller runs the background helper's install. Never the real one (it boots out the owner's live
     // com.talos.supervise): talos-app is "not found" and any launchctl call is a fake that executes nothing.
     let savedRun = await MainActor.run { SuperviseAgentHost.shared.run }
+    let savedOwnerRun = await MainActor.run { SuperviseAgentHost.shared.ownerRun }
     let savedResolve: @Sendable (DesktopConfig) -> TalosAppCLI.Resolved? = await MainActor.run { SuperviseAgentHost.shared.resolve }
     await MainActor.run {
       SuperviseAgentHost.shared.resetForTests()
       SuperviseAgentHost.shared.resolve = { _ in nil }
       SuperviseAgentHost.shared.run = { _, _, _ in RunResult(status: 113, stdout: Data(), stderr: Data(), timedOut: false) }
+      // #1487: the pty runner of an owner's press is a fake too: never a real talos-app under a real pty
+      SuperviseAgentHost.shared.ownerRun = { _, _, _ in RunResult(status: 113, stdout: Data(), stderr: Data(), timedOut: false) }
     }
     do {
       try await function()
@@ -73,6 +76,7 @@ struct ScratchWorld: SuiteTrait, TestScoping {
       await MainActor.run {
         SuperviseAgentHost.shared.resolve = savedResolve
         SuperviseAgentHost.shared.run = savedRun
+        SuperviseAgentHost.shared.ownerRun = savedOwnerRun
         SuperviseAgentHost.shared.resetForTests()  // no poll timer outlives the suite
       }
       throw error
@@ -80,6 +84,7 @@ struct ScratchWorld: SuiteTrait, TestScoping {
     await MainActor.run {
       SuperviseAgentHost.shared.resolve = savedResolve
       SuperviseAgentHost.shared.run = savedRun
+      SuperviseAgentHost.shared.ownerRun = savedOwnerRun
       SuperviseAgentHost.shared.resetForTests()  // no poll timer outlives the suite
     }
   }

@@ -169,7 +169,8 @@ touch -t 202601010000 "$F/.index/.last-index-ok"
 rm -f "$SB/refresh.called"
 ( cd "$F" && CHRONOS_RUN=1 CLAUDE_PROJECT_DIR="$F" python3 hooks/session-start.py >/dev/null 2>&1 ); sleep 1
 [ ! -e "$SB/refresh.called" ] && ok "a headless (CHRONOS_RUN=1) session start launches no indexer, even with a stale index" || no "indexer was launched in a headless run"
-( cd "$F" && CLAUDE_PROJECT_DIR="$F" python3 hooks/session-start.py >/dev/null 2>&1 ); sleep 1
+( cd "$F" && CLAUDE_PROJECT_DIR="$F" python3 hooks/session-start.py >/dev/null 2>&1 )
+for _ in {1..20}; do [ -s "$SB/refresh.called" ] && break; sleep 0.05; done
 [ -e "$SB/refresh.called" ] && grep -q 'mem_index.py' "$SB/refresh.called" && ok "an interactive session start with a stale index launches mem_index.py (detached)" || no "no refresh launched on a stale index"
 rm -f "$SB/refresh.called"; touch "$F/.index/.last-index-ok"
 ( cd "$F" && CLAUDE_PROJECT_DIR="$F" python3 hooks/session-start.py >/dev/null 2>&1 ); sleep 1
@@ -306,6 +307,20 @@ assert not bad, bad
 assert len(yes) >= 14 and len(no_) >= 14
 PY
 
+# ---- (c4) corroboration counts only the two search arms: a rerank tag is not a second arm
+python3 - "$FA/scripts" <<'PY' && ok "coverage: only lexical+semantic count as corroboration (rerank never does)" || no "coverage counts rerank as a search arm"
+import sys
+sys.path.insert(0, sys.argv[1])
+import recall
+row = lambda via: {"file": "wiki/x.md", "via": via, "snippet": "vendor contract", "chunk_score": 0.9}
+c = recall.coverage("vendor contract", [row(["lexical", "rerank"]), row(["lexical", "rerank"])])
+assert c["corroborated_hits"] == 0 and c["confidence"] == "low", c
+c = recall.coverage("vendor contract", [row(["lexical", "rerank", "semantic"]), row(["lexical", "semantic"])])
+assert c["corroborated_hits"] == 2 and c["confidence"] == "high", c
+c = recall.coverage("vendor contract", [row(["rerank", "semantic"])])
+assert c["corroborated_hits"] == 0 and c["confidence"] == "low", c
+PY
+
 # ---- (c4) preimage copies are never indexed or returned
 PRE="$FA/memory/dream/2026-11-15/preimage"; mkdir -p "$PRE"; printf -- '# Copy\nzebrafoxtrot vendor contract copy\n' > "$PRE/wiki__people__dana-ruiz.md"
 printf -- '# Kept\nzebrafoxtrot is in a real note\n' > "$FA/memory/dream-notes.md"
@@ -322,6 +337,100 @@ for p in ("memory/dream-notes.md", "memory/dream/2026-11-15/applied.md", "wiki/p
     assert not M.is_index_excluded(p), p
 assert not any("preimage" in f for f in corpus.source_files(corpus.ROOT))
 PY
+
+# ---- (b66) a note its frontmatter marks as replaced is still found, but ranks lower and says so
+SU="$SB/agent-sup"; mkfixture "$SU"
+mksup() {   # $1 = name, $2 = extra frontmatter lines, $3 = body
+  printf -- '---\ntitle: %s\ntype: concept\n%s---\n# %s\n%s\n' "$1" "$2" "$1" "$3" > "$SU/wiki/concepts/$1.md"
+}
+SR() { ( cd "$SU" && python3 scripts/recall.py "$@" 2>/dev/null ); }
+mksup lantern-old 'status: superseded
+superseded_by: [[lantern-new]]
+' 'lantern kiln lantern kiln lantern kiln lantern kiln glaze'
+mksup lantern-new 'status: living
+supersedes: lantern-old
+' 'lantern kiln notes. See [[lantern-old]].'
+out="$(SR "lantern kiln glaze" --json)"
+printf '%s' "$out" | python3 -c '
+import json,sys
+r=json.load(sys.stdin)["results"]
+f=[x["file"] for x in r]
+assert f[0]=="wiki/concepts/lantern-new.md" and "wiki/concepts/lantern-old.md" in f, f
+old=[x for x in r if x["file"].endswith("lantern-old.md")][0]; new=r[0]
+assert old.get("superseded") is True and old.get("superseded_by")=="lantern-new", old
+assert "superseded" not in new and "superseded_by" not in new, new' 2>/dev/null \
+  && ok "superseded note ranks below the current one; JSON marks the old row only" || no "superseded demotion/JSON wrong" "$out"
+out="$(SR "lantern kiln glaze")"
+{ <<<"$out" grep -q 'lantern-old.md.*\[SUPERSEDED by lantern-new\]' && ! { <<<"$out" grep 'lantern-new.md' | grep -q SUPERSEDED; }; } \
+  && ok "text output labels the superseded hit with its replacement" || no "text label missing" "$out"
+# control: without the marker the heavier note ranks first, so the demotion above is the marker's doing
+mksup lantern-old '' 'lantern kiln lantern kiln lantern kiln lantern kiln glaze'
+f1="$(SR "lantern kiln glaze" --json | files_of | head -1)"
+[ "$f1" = "wiki/concepts/lantern-old.md" ] && ok "control: unmarked, the heavier note ranks first" || no "control order unexpected" "$f1"
+# superseded_by alone demotes; empty values do not
+mksup lantern-old 'superseded_by: lantern-new
+' 'lantern kiln lantern kiln lantern kiln lantern kiln glaze'
+f1="$(SR "lantern kiln glaze" --json | files_of | head -1)"
+[ "$f1" = "wiki/concepts/lantern-new.md" ] && ok "superseded_by alone (no status) demotes" || no "superseded_by alone did not demote" "$f1"
+for v in 'superseded_by: null' 'superseded_by:' 'superseded_by: none' 'superseded_by: ~' 'superseded_by: []' 'superseded_by: ""'; do
+  mksup lantern-old "$v
+" 'lantern kiln lantern kiln lantern kiln lantern kiln glaze'
+  f1="$(SR "lantern kiln glaze" --json | files_of | head -1)"
+  [ "$f1" = "wiki/concepts/lantern-old.md" ] && ok "empty marker ($v) does not demote" || no "empty marker ($v) demoted" "$f1"
+done
+# the only match is still returned
+rm -f "$SU/wiki/concepts/lantern-new.md"
+mksup lantern-old 'status: superseded
+' 'lantern kiln glaze'
+out="$(SR "lantern kiln glaze" --json)"
+printf '%s' "$out" | python3 -c '
+import json,sys
+r=json.load(sys.stdin)["results"]
+assert len(r)==1 and r[0]["superseded"] is True and r[0]["superseded_by"]=="", r' 2>/dev/null \
+  && ok "a superseded note that is the only match is still returned" || no "only-match superseded note dropped" "$out"
+# the re-sink helper, the factor parser, the info helper
+python3 - "$SU/scripts" "$SB" <<'PY' && ok "re-sink keeps current rows above superseded ones (stable); bad factor falls back to 0.3" || no "re-sink / factor helper failed"
+import os, sys
+sys.path.insert(0, sys.argv[1])
+import recall
+d = os.path.join(sys.argv[2], "resink"); os.makedirs(d, exist_ok=True)
+def mk(name, fm):
+    p = os.path.join(d, name + ".md"); open(p, "w").write("---\n%s---\nbody\n" % fm); return p
+a = mk("a", "status: superseded\n"); b = mk("b", ""); c = mk("c", "superseded_by: x\n"); e = mk("e", "")
+assert recall._sink_superseded([a, b, c, e]) == [b, e, a, c]
+assert recall._sink_superseded([b, e]) == [b, e]
+assert recall._sink_superseded([a]) == [a]
+for bad in ("abc", "5", "-0.1", "nan", "inf", ""):
+    os.environ["RECALL_SUPERSEDED_FACTOR"] = bad
+    assert recall.superseded_factor() == 0.3, bad
+os.environ["RECALL_SUPERSEDED_FACTOR"] = "0.5"
+assert recall.superseded_factor() == 0.5
+os.environ["RECALL_SUPERSEDED_FACTOR"] = "0"
+assert recall.superseded_factor() == 0.0
+assert recall.superseded_info(os.path.join(d, "missing.md")) is None
+blk = mk("blk", 'superseded_by:\n  - "[[new-note]]"\n  - "[[other]]"\n'); assert recall.superseded_info(blk) == {"by": "new-note"}, recall.superseded_info(blk)
+blk2 = mk("blk2", 'superseded_by:\n  - plain-name\n'); assert recall.superseded_info(blk2) == {"by": "plain-name"}
+emp = mk("emp", 'superseded_by:\ntitle: x\n'); assert recall.superseded_info(emp) is None
+cafe = mk("cafe", 'superseded_by: "[[Caf\u00e9-Plan]]"\n'); assert recall.superseded_info(cafe) == {"by": "caf\u00e9-plan"}, recall.superseded_info(cafe)
+mk_ = mk("mk", 'superseded_by: "[[a<b>`c`|x]]"\n'); assert recall.superseded_info(mk_) == {"by": "abc"}, recall.superseded_info(mk_)
+assert recall.superseded_info(b) is None and recall.superseded_info(a) == {"by": ""} and recall.superseded_info(c) == {"by": "x"}
+PY
+# --expand marks a link to a superseded note
+mksup lantern-old 'status: superseded
+superseded_by: [[lantern-new]]
+' 'old lantern text'
+mksup lantern-new 'status: living
+' 'lantern kiln glaze notes. See [[lantern-old]].'
+out="$(SR "kiln glaze" --expand --json)"
+printf '%s' "$out" | python3 -c '
+import json,sys
+r=json.load(sys.stdin)["results"]
+row=[x for x in r if x["file"].endswith("lantern-new.md")][0]
+l=[e for e in row["link_menu"]["links"] if e["slug"]=="lantern-old"][0]
+assert l.get("superseded_by")=="lantern-new", l' 2>/dev/null \
+  && ok "--expand: a link to a superseded note carries superseded_by in JSON" || no "expand JSON mark missing" "$out"
+out="$(SR "kiln glaze" --expand)"
+<<<"$out" grep -q 'lantern-old (concept).*\[SUPERSEDED by lantern-new\]' && ok "--expand: the text menu labels a link to a superseded note" || no "expand text label missing" "$out"
 
 # ---- (c5) rerank by default for questions, degraded warning: a stub semantic arm and a stub reranker worker (real protocol)
 V="$XDG_DATA_HOME/talos/venv/bin"; mkdir -p "$V" "$SB/block" "$SB/rr-ok/onnx"; touch "$V/../.talos-memory-ok" "$SB/rr-ok/tokenizer.json" "$SB/rr-ok/onnx/model_int8.onnx"
@@ -381,6 +490,20 @@ out="$(RC "$Q" --json --rerank)"; [ "$(applied <<<"$out")" = True ] && ok "--rer
 out="$(TALOS_RECALL_RERANK=1 RC "$Q" --json)"; [ "$(applied <<<"$out")" = True ] && ok "TALOS_RECALL_RERANK=1 forces it on" || no "env on ignored"
 out="$(TALOS_RECALL_RERANK=0 RC "$Q" --json --rerank)"; [ "$(applied <<<"$out")" = True ] && ok "flags beat the environment (--rerank over TALOS_RECALL_RERANK=0)" || no "flag did not beat env"
 probe 3.0; out="$(TALOS_RECALL_RERANK=1 RC "$Q" --json --no-rerank)"; [ "$(applied <<<"$out")" = False ] && ok "flags beat the environment (--no-rerank over TALOS_RECALL_RERANK=1)" || no "--no-rerank did not beat env"
+# (b66) a replaced note stays in the top results after a rerank that ran: it is re-sunk only among the reranked notes
+mkdir -p "$F/wiki/concepts"
+printf -- '---\ntitle: zzq-old\ntype: concept\nstatus: superseded\n---\n# zzq-old\n%s\n' "zzqterm zzqterm zzqterm zzqterm zzqterm zzqterm zzqterm zzqterm" > "$F/wiki/concepts/zzq-old.md"
+for i in $(seq -w 1 24); do printf -- '---\ntitle: zzq-%s\ntype: concept\n---\n# zzq-%s\nzzqterm once\n' "$i" "$i" > "$F/wiki/concepts/zzq-weak-$i.md"; done
+probe 3.0
+out="$(RECALL_SUPERSEDED_FACTOR=0.84 RC "zzqterm" --json --rerank -k 16)"
+printf '%s' "$out" | python3 -c '
+import json,sys
+d=json.load(sys.stdin); f=[x["file"] for x in d["results"]]
+assert d["rerank"]["zzqterm"]["applied"] is True, d["rerank"]
+assert "wiki/concepts/zzq-old.md" in f, f
+assert f.index("wiki/concepts/zzq-old.md")==14, f   # last of the 15 reranked notes; the stub reranker alone would put it near the front' 2>/dev/null \
+  && ok "rerank ran: a replaced note is re-sunk among the reranked notes only and stays in the top k (weak tail matches do not jump it)" || no "superseded note dropped from the top k after a rerank" "$out"
+rm -f "$F"/wiki/concepts/zzq-*.md
 rm -f "$NOTE"; out="$(TALOS_RERANK_MODEL_DIR="$SB/rr-none" RC "$Q" --json)"; e="$(ERR)"
 { [ "$(applied <<<"$out")" = False ] && <<<"$e" grep -q '(model not installed)'; } && ok "rerank default: OFF with a fast probe but no reranker model, and says 'model not installed'" || no "model-missing case wrong" "$e"
 

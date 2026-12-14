@@ -28,6 +28,7 @@ export const BUG_SETTINGS_TEXT = {
   saved: 'Saved. Your Mac and Talos server will use it once they sync.',
   turnedOff: 'Address removed.',
   checking: 'Checking where reports go…',
+  unverified: 'Where reports go could not be verified (your Talos server could not be reached). Try again in a moment.',
   placeholder: 'https://hooks.example.com/…',
 } as const
 
@@ -35,26 +36,42 @@ export const BUG_SETTINGS_TEXT = {
  * The state line: the relay's own answer when it gave one; nothing claimed while it is being asked; and only when it could not
  * answer (an older relay has no such call) what the synced config says.
  */
-function stateText(dest: BugReportDestinationT | 'asking' | 'unknown', host: string | undefined): string {
+function stateText(
+  dest: BugReportDestinationT | 'asking' | 'unknown' | 'unverified',
+  host: string | undefined,
+): string {
   if (dest === 'asking') return BUG_SETTINGS_TEXT.checking
+  if (dest === 'unverified') return BUG_SETTINGS_TEXT.unverified
   if (dest === 'unknown') return host ? BUG_SETTINGS_TEXT.on(host) : BUG_SETTINGS_TEXT.off
   if (dest.to === 'webhook') return BUG_SETTINGS_TEXT.on(dest.host)
   if (dest.to === 'team') return BUG_SETTINGS_TEXT.team
   return host ? BUG_SETTINGS_TEXT.unused(host) : BUG_SETTINGS_TEXT.off
 }
 
+export function ReportProblem() {
+  return (
+    <div className="flex flex-col items-start gap-1">
+      <Button variant="outline" onClick={() => void openBugReport()} data-testid="settings-report-bug">
+        {BUG_SETTINGS_TEXT.report}
+      </Button>
+      <span className="text-xs text-text-2">{BUG_SETTINGS_TEXT.reportHint}</span>
+    </div>
+  )
+}
+
 export function BugReportsSection({ readOnly }: SectionProps) {
   const client = useTalosClient()
   const host = useTalos((s) => s.config?.bug_webhook_host)
   // What the relay really does (its environment decides too: the signing secret, a team inbox); asked again when the address changes
-  const [dest, setDest] = useState<BugReportDestinationT | 'asking' | 'unknown'>('asking')
+  const [dest, setDest] = useState<BugReportDestinationT | 'asking' | 'unknown' | 'unverified'>('asking')
   useEffect(() => {
     let alive = true
     setDest('asking')
     void host
     ;(client.bugs ? client.bugs.destination() : Promise.reject(new Error('none'))).then(
       (d) => alive && setDest(d),
-      () => alive && setDest('unknown'),
+      // a lost connection says nothing about the endpoint; only a real answer without it (an older relay) is 'unknown'
+      (e) => alive && setDest(e instanceof TypeError ? 'unverified' : 'unknown'),
     )
     return () => {
       alive = false
@@ -85,12 +102,6 @@ export function BugReportsSection({ readOnly }: SectionProps) {
       <h2 id="bug-reports" className="m-0 text-base font-semibold">
         {BUG_SETTINGS_TEXT.title}
       </h2>
-      <div className="flex flex-col items-start gap-1">
-        <Button variant="outline" onClick={() => void openBugReport()} data-testid="settings-report-bug">
-          {BUG_SETTINGS_TEXT.report}
-        </Button>
-        <span className="text-xs text-text-2">{BUG_SETTINGS_TEXT.reportHint}</span>
-      </div>
       <form
         className="flex flex-col gap-2"
         onSubmit={(e) => {

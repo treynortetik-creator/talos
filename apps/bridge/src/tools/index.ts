@@ -2,6 +2,7 @@ import { leadPostThreads, leadReadThreads, threadSessionMode } from '@talos-app/
 import type { BridgeContext } from '../context.ts'
 import { fail, type Tool, type ToolResult } from './common.ts'
 import { AGENT_TOOL_GROUPS, type AgentToolGroup, READ_THREAD_TOOLS, SUB_THREAD_POST_TOOLS } from './define.ts'
+import { memoryNoteReadTool } from './memory-note-read.ts'
 import { sdkPermissionWords } from './permission-mode.ts'
 import { readInboundTool, workerStoreOf } from './read-inbound.ts'
 import { AGENT_TOOLS, HEADLESS_BRIDGE_TOOLS, TOOL_RECORDS, tableProblems, WORKER_THREAD_LOCKED_TOOLS } from './table.ts'
@@ -50,6 +51,8 @@ export function toolsFor(env: {
     return [
       ...base.map((t) => (t.name === 'permission_mode' ? { ...t, description: sdkPermissionWords } : t)),
       readInboundTool,
+      // not pre-allowed (worker-allow.ts): Main reads a pointed note under its own permission mode, as a thread session does
+      memoryNoteReadTool,
       ...(env.apps ? APPS : []),
     ]
   return env.apps ? [...base, ...APPS] : base

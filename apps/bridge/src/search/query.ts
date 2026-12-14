@@ -22,10 +22,13 @@ const DAY = 24 * 3600_000
 const SNIPPET_MAX = 300
 const MATCH_IN: Record<(typeof FTS_COLUMNS)[number], SearchMatchInT> = {
   text: 'text',
+  share: 'text',
   transcript: 'transcript',
   names: 'attachment_name',
   files: 'attachment_text',
   card: 'card',
+  share_names: 'attachment_name',
+  share_files: 'attachment_text',
 }
 
 type Body = Awaited<ReturnType<SearchService['query']>>
@@ -169,7 +172,7 @@ export function createQuery(d: QueryDeps) {
       marks,
       ...(msg.heartbeat ? { heartbeat: true as const } : {}),
     }
-    if (colName === 'names') {
+    if (colName === 'names' || colName === 'share_names') {
       let offset = raw.indexOf(SENTINEL_OPEN)
       for (const a of namedAttachments(msg)) {
         const length = clean(a.name).length
@@ -207,7 +210,9 @@ export function createQuery(d: QueryDeps) {
         index: indexState(),
       })
       if (!q.match) return empty()
-      const hash = qhash(q.match, f.filters, f.sort)
+      // Scope the entire expression, including NOT terms, before ranking, counting and highlighting.
+      const match = f.filters.from === 'any' ? q.match : `-{share share_names share_files} : (${q.match})`
+      const hash = qhash(match, f.filters, f.sort)
       let cur: Record<string, unknown> | null = null
       if (f.cursor) {
         cur = unb64(f.cursor)
@@ -220,14 +225,14 @@ export function createQuery(d: QueryDeps) {
         let total: number
         if (f.sort === 'newest') {
           const after = cur && typeof cur.o === 'number' ? cur.o : null
-          const rows = candidates(q.match, f.filters, 'ord', after, f.limit + 1)
+          const rows = candidates(match, f.filters, 'ord', after, f.limit + 1)
           const more = rows.length > f.limit
           picked = rows.slice(0, f.limit)
           const last = picked[picked.length - 1]
           next = more && last ? b64({ o: last.ord, s: 'newest', h: hash }) : null
-          total = countCap(q.match, f.filters)
+          total = countCap(match, f.filters)
         } else {
-          const rows = candidates(q.match, f.filters, 'bm', null, SEARCH_LIMITS.relevanceCap)
+          const rows = candidates(match, f.filters, 'bm', null, SEARCH_LIMITS.relevanceCap)
           const nowMs = d.now()
           const scored = rows
             .map((r) => ({ r, score: -r.bm / (1 + Math.max(0, nowMs - Date.parse(r.created_at)) / DAY / 30) }))
@@ -242,7 +247,7 @@ export function createQuery(d: QueryDeps) {
           total = scored.length
         }
         if (Date.now() - t0 > budget) throw new ReadError('search_unavailable', 'Search took too long. Try again.')
-        const hits = picked.map((c) => hitFor(c, q.match as string)).filter((h): h is SearchHitT => h !== null)
+        const hits = picked.map((c) => hitFor(c, match)).filter((h): h is SearchHitT => h !== null)
         if (Date.now() - t0 > budget) throw new ReadError('search_unavailable', 'Search took too long. Try again.')
         return { hits, next_cursor: next, total_estimate: total, took_ms: Date.now() - t0, index: indexState() }
       } catch (e) {

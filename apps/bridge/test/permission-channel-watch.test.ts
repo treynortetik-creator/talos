@@ -9,8 +9,9 @@ import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFile
 import { createConnection } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { setImmediate as yieldToIo } from 'node:timers/promises'
 import type { CardT } from '@talos-app/protocol'
-import { t } from '@talos-app/testkit'
+import { fakeClock, t } from '@talos-app/testkit'
 import { type Clock, realClock } from '../src/clock.ts'
 import { eventually, type Harness, sleep, startHarness } from './helpers.ts'
 
@@ -248,48 +249,57 @@ describe('the flash fix: a short look before the channel card is raised again', 
   }
 
   test('the result is written a little AFTER the hook ended: no channel card is raised at all', async () => {
-    const x = await start({ reraiseLookMs: t(600) })
+    const clock = fakeClock(new Date().toISOString())
+    const x = await start({ reraiseLookMs: 600 }, clock)
     const { f, call, card } = await replaced(x)
     call.close()
     await eventually(() => expect(expiredReason(x, card.id)).toBe('hook_gone'))
-    await sleep(t(200)) // timing-ok: the result comes after the stop, inside the window
+    clock.advance(200) // the result comes after the stop, inside the window
     appendFileSync(f, result(ID))
-    await sleep(t(900)) // timing-ok: past the window
+    clock.advance(900)
+    await yieldToIo()
     expect(relayCards(x)).toHaveLength(1)
     expect(pendingPerm(x)).toHaveLength(0)
     expect(watching(x)).toBe(0)
   })
 
   test('no result within the window: the card is raised after it, and watched', async () => {
-    const x = await start({ reraiseLookMs: t(300) })
-    const { call } = await replaced(x)
+    const clock = fakeClock(new Date().toISOString())
+    const x = await start({ reraiseLookMs: 300 }, clock)
+    const { call, card } = await replaced(x)
     call.close()
-    await sleep(t(100)) // timing-ok: still inside the window
+    await eventually(() => expect(expiredReason(x, card.id)).toBe('hook_gone'))
+    clock.advance(100) // still inside the window
     expect(relayCards(x)).toHaveLength(1)
+    clock.advance(200)
     await eventually(() => expect(relayCards(x)).toHaveLength(2))
     await eventually(() => expect(watching(x)).toBe(1))
   })
 
   test('the bridge stopping during the window raises nothing', async () => {
-    const x = await start({ reraiseLookMs: t(500) })
-    const { call } = await replaced(x)
+    const clock = fakeClock(new Date().toISOString())
+    const x = await start({ reraiseLookMs: 500 }, clock)
+    const { call, card } = await replaced(x)
     call.close()
-    await sleep(t(100)) // timing-ok: inside the window
+    await eventually(() => expect(expiredReason(x, card.id)).toBe('hook_gone'))
+    clock.advance(100) // inside the window
     x.bridge.ctx.permission.closeAll()
-    await sleep(t(900)) // timing-ok: past the window
+    clock.advance(900)
+    await yieldToIo()
     expect(relayCards(x)).toHaveLength(1)
   })
 
   test('no id: raised at once, no delay', async () => {
-    const x = await start({ reraiseLookMs: t(5000) })
+    const clock = fakeClock(new Date().toISOString())
+    const x = await start({ reraiseLookMs: 5000 }, clock)
     const f = transcriptIn(tmp('fl-'))
     writeFileSync(f, use(ID))
     await x.bridge.ctx.permission.onRequest(relayParams())
     const call = hook(x.home, plain(undefined, { suggest: { rules: RULES } }))
     await eventually(() => expect(hookCards(x)).toHaveLength(1))
     call.close()
-    await sleep(t(500)) // timing-ok: well inside what a delay would be
-    expect(relayCards(x)).toHaveLength(2)
+    // The second card must arrive without advancing into the look window.
+    await eventually(() => expect(relayCards(x)).toHaveLength(2))
   })
 })
 
@@ -466,7 +476,8 @@ describe('smaller things', () => {
   })
 
   test('one card never gets two watch loops: starting a second replaces the first', async () => {
-    const x = await start()
+    const clock = fakeClock(new Date().toISOString())
+    const x = await start({}, clock)
     const { card } = await carried(x, () => plain(undefined))
     let first = 0
     let second = 0
@@ -482,25 +493,29 @@ describe('smaller things', () => {
         return false
       },
     })
-    await sleep(t(150)) // timing-ok: several polls pass
+    clock.advance(150) // several polls pass
     const at = first
-    await sleep(t(200)) // timing-ok: the first loop must be dead
+    clock.advance(200) // the first loop must be dead
     expect(first).toBe(at)
     expect(second).toBeGreaterThan(2)
     expect(watching(x)).toBe(1)
   })
 
   test('the relay switched off during the look window: nothing is raised', async () => {
-    const x = await start({ reraiseLookMs: t(500) })
+    const clock = fakeClock(new Date().toISOString())
+    const x = await start({ reraiseLookMs: 500 }, clock)
     const f = transcriptIn(tmp('fl-'))
     writeFileSync(f, use(ID))
     await x.bridge.ctx.permission.onRequest(relayParams())
     const call = hook(x.home, offer(f))
     await eventually(() => expect(hookCards(x)).toHaveLength(1))
+    const card = hookCards(x)[0] as CardT
     call.close()
-    await sleep(t(100)) // timing-ok: inside the window
+    await eventually(() => expect(expiredReason(x, card.id)).toBe('hook_gone'))
+    clock.advance(100) // inside the window
     x.bridge.ctx.permission.markDeclared(false) // the relay is off from here on
-    await sleep(t(900)) // timing-ok: past the window
+    clock.advance(900)
+    await yieldToIo()
     expect(relayCards(x)).toHaveLength(1)
   })
 })

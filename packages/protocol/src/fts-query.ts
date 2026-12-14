@@ -44,12 +44,34 @@ const literal = (t: string) => `"${t.replace(/"/g, '""')}"`
  * - The last bare (unquoted, non-negated) term of 2+ characters gets a prefix `*`.
  */
 export function buildFtsQuery(input: string): FtsQuery {
+  const terms = parseQueryTerms(input)
+  const pos = terms.filter((t) => !t.neg)
+  if (pos.length === 0) return { match: null, terms: [] }
+  let lastBare = -1
+  terms.forEach((t, k) => {
+    if (!t.neg && !t.quoted) lastBare = k
+  })
+  const parts: string[] = []
+  terms.forEach((t, k) => {
+    const lit = literal(t.text)
+    if (t.neg) parts.push(`NOT ${lit}`)
+    else parts.push(k === lastBare && [...t.text].length >= 2 ? `${lit}*` : lit)
+  })
+  // FTS5: `a NOT b` is valid, `NOT b a` is not. Positives first, then negatives.
+  const positives = parts.filter((p) => !p.startsWith('NOT '))
+  const negatives = parts.filter((p) => p.startsWith('NOT '))
+  return { match: [...positives, ...negatives].join(' '), terms: pos.map((t) => t.text) }
+}
+
+export type QueryTerm = { text: string; quoted: boolean; neg: boolean }
+
+/** The words, `"phrases"` and `-excluded` terms of a query, as buildFtsQuery and the offline fallback both read them. */
+export function parseQueryTerms(input: string): QueryTerm[] {
   // well-formed first, then cut by code points (never inside a surrogate pair)
   const text = Array.from(wellFormed(String(input ?? '')).replace(CONTROL, ' '))
     .slice(0, MAX_QUERY_CHARS)
     .join('')
-  type Term = { text: string; quoted: boolean; neg: boolean }
-  const terms: Term[] = []
+  const terms: QueryTerm[] = []
   let i = 0
   while (i < text.length && terms.length < MAX_QUERY_TERMS) {
     const rest = text.slice(i)
@@ -78,22 +100,7 @@ export function buildFtsQuery(input: string): FtsQuery {
     // a word is only its letters, digits and inner punctuation; stray quotes inside it are kept as literal characters
     if (word && /[\p{L}\p{N}]/u.test(word)) terms.push({ text: word, quoted: false, neg })
   }
-  const pos = terms.filter((t) => !t.neg)
-  if (pos.length === 0) return { match: null, terms: [] }
-  let lastBare = -1
-  terms.forEach((t, k) => {
-    if (!t.neg && !t.quoted) lastBare = k
-  })
-  const parts: string[] = []
-  terms.forEach((t, k) => {
-    const lit = literal(t.text)
-    if (t.neg) parts.push(`NOT ${lit}`)
-    else parts.push(k === lastBare && [...t.text].length >= 2 ? `${lit}*` : lit)
-  })
-  // FTS5: `a NOT b` is valid, `NOT b a` is not. Positives first, then negatives.
-  const positives = parts.filter((p) => !p.startsWith('NOT '))
-  const negatives = parts.filter((p) => p.startsWith('NOT '))
-  return { match: [...positives, ...negatives].join(' '), terms: pos.map((t) => t.text) }
+  return terms
 }
 
 /** Case- and accent-folded substring test, for the app's offline fallback over cached messages (V3.2). */

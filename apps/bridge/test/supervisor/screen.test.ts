@@ -273,7 +273,7 @@ describe('a draft in the input box, by its colours', () => {
       expect([code, draftPresent([rule, `\u276F\u00A0\u001b[${code}mhello\u001b[0m`, rule])]).toEqual([code, true])
   })
   it('the real 2.1.346 idle suggestion (one dim run, no cursor cell) is no draft; the same text at normal intensity is (#1462)', () => {
-    const real = rows('real-2.1.346-suggestion/idle-suggestion.txt')
+    const real = rows('real-2.1.346-suggestion/idle-suggestion.ansi.txt')
     expect(real.some((r) => r.includes('\u001b[2mcheck the end-of-turn hook now'))).toBe(true)
     expect(draftPresent(real)).toBe(false)
     expect(draftPresent(real.map((r) => r.replace('\u001b[2m', '')))).toBe(true)

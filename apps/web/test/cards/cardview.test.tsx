@@ -280,6 +280,24 @@ describe('CardView: pending card', () => {
   })
 })
 
+describe('CardView: reconnect', () => {
+  it('drops the "nothing was sent" warning once the connection is back, keeping the buttons to try again', async () => {
+    const card = makeCard()
+    const client = setup({ cards: [card] })
+    const errors = await import('../../src/lib/client.ts')
+    client.setConnection('offline')
+    client.resolveCard = async () => {
+      throw new errors.NotSentError('internal', "You're offline.")
+    }
+    renderWith(view(card), client)
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect((await screen.findByRole('alert')).textContent).toMatch(/You're offline\. Nothing was sent\./)
+    act(() => client.setConnection('online'))
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    expect(screen.getByRole('button', { name: 'Send' })).toBeTruthy()
+  })
+})
+
 describe('CardView: editing', () => {
   it('editing a field changes edited_hash and the primary button reads "Send edited"', async () => {
     const card = makeCard()

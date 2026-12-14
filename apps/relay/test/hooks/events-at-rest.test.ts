@@ -2,6 +2,7 @@
 // one row that no longer opens degrades only itself. Writing sealed rows is tested in events-sealed-at-rest.test.ts.
 import { HookDigestFrame, newId } from '@talos-app/protocol'
 import { afterEach, describe, expect, it } from 'vitest'
+import { tabItems } from '../../../web/src/features/inbox/logic.ts'
 import { resetAuthImplementation } from '../../src/auth/contract.ts'
 import { sealEvent } from '../../src/hooks/event-seal.ts'
 import { listInbox } from '../../src/hooks/inbox.ts'
@@ -60,6 +61,36 @@ describe('sealed rows are read', () => {
     await s.tick()
     const digest = framesOf(s.f.bus.toBridgeLog, 'hook.digest')[0] as Loose
     expect(digest.events.map((e: Loose) => e.title)).toEqual(['overnight one'])
+  })
+
+  it('keeps an open priority item reachable behind snoozed rows', () => {
+    const s = setup()
+    const openId = sealedRow(s, 'Still needs attention')
+    s.f.db.prepare("update hooks_events set ts = '2020-01-01T00:00:00Z' where event_id = ?").run(openId)
+    for (let i = 0; i < 200; i++) sealedRow(s, `Deferred ${i}`)
+    s.f.db
+      .prepare("update hooks_events set state = 'snoozed', snooze_until = '2099-01-01T00:00:00Z' where event_id != ?")
+      .run(openId)
+    const reply = listInbox(s.rt, 'priority')
+    expect(tabItems(reply.items, 'priority').map((item) => item.id)).toContain(openId)
+    expect(reply.items.filter((item) => item.state === 'snoozed')).toHaveLength(200)
+    expect(reply.counts).toEqual({ priority: 1, other: 0 })
+    expect(reply.truncated).toBeUndefined()
+  })
+
+  it('limits open Other items without displacing a snoozed item from Up next', () => {
+    const s = setup()
+    const snoozed = sealedRow(s, 'Deferred')
+    for (let i = 0; i < 201; i++) sealedRow(s, `Open ${i}`)
+    s.f.db.prepare("update hooks_events set priority = 'low', state = 'read'").run()
+    s.f.db
+      .prepare("update hooks_events set state = 'snoozed', ts = '2020-01-01T00:00:00Z' where event_id = ?")
+      .run(snoozed)
+    const reply = listInbox(s.rt, 'other')
+    expect(tabItems(reply.items, 'other')).toHaveLength(200)
+    expect(reply.items.at(-1)?.id).toBe(snoozed)
+    expect(reply.counts).toEqual({ priority: 0, other: 201 })
+    expect(reply.truncated).toBe(true)
   })
 
   it('plain and sealed rows list together', () => {

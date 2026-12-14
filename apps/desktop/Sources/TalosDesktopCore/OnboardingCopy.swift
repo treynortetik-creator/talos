@@ -125,6 +125,11 @@ public enum OnboardingCopy {
   public static let copiedDetails = "Copied"
   public static let sendThis = "Send this to whoever gave you Talos."
   public static let startStopped = "Talos stopped before it was ready."
+  /// #1393: the button for an install refused because an older kit's helper is in the way, and the notice after one was replaced.
+  public static let replaceHelper = "Replace the old background helper"
+  public static let replacingHelper = "Replacing\u{2026}"
+  public static let helperReplaced = SuperviseAgent.replacedLine
+  public static let dismissNotice = "Dismiss"
   public static let startSlow = "Talos is taking too long to start."
   public static let startHeldSeal =
     "Talos is held: this copy of the app was changed after it was installed, so Talos won\u{2019}t run it. Delete Talos and download it again, then open the new copy."
@@ -219,7 +224,7 @@ public enum OnboardingCopy {
       phoneNoBody, pairTitle, pairScanLabel, pairPoint, pairMatch, pairNoMatch, pairFooter, pairMaking, pairConnecting, pairNoCode, pairNoAgent, pairFailed,
       updatingTitle, updatingBody, offlineTitle, offlineBody, offlineSafe, offlineNote, offlineButton, downloadStopped, helloAsk, menuSetUp, menuUseFolder,
       advancedTitle, stepLabel(1), stepLabel(2), stepLabel(3), offlinePaused(pct: 62), appleLeft(minutes: 1), appleLeft(minutes: 3),
-      startTitle, startBody, startConnecting, startFailedTitle, startAgain, copyDetails, copiedDetails, sendThis, startStopped, startSlow, startNoServer, startNoStatus,
+      startTitle, startBody, startConnecting, startFailedTitle, startAgain, copyDetails, copiedDetails, sendThis, startStopped, startSlow, replaceHelper, replacingHelper, helperReplaced, dismissNotice, startNoServer, startNoStatus,
       startConnectionStopped, startDidNotStart, startKeptStopping, startNotStarted, startClosed, macTitle, macBody, macWorking, macFailed, macClosed, macNotSignedIn,
       MacSettingsText.noRelayYet,
       readinessTitle, readinessBody, readinessStartHint, rowClaude, rowPhone, rowFolder, rowChecking, rowInstalling, rowInstall, rowUpdate,

@@ -40,3 +40,8 @@ export function judgeTurn(seen: TurnSeen, result: SdkMessage, pointerTurn: boole
     return { reason: 'no_read', denied, tools, line: `${base} (it never opened the inbox).` }
   return null
 }
+/** A message Claude sends while idle that begins a turn by itself (a background task ended). A transcript-only user message (shouldQuery false) does not (#1071). */
+export function startsTurn(m: { type: string }): boolean {
+  if (m.type === 'assistant' || m.type === 'stream_event') return true
+  return m.type === 'user' && (m as { shouldQuery?: boolean }).shouldQuery !== false
+}

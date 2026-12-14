@@ -4,7 +4,7 @@
 # cut while main moves on; origin/green, the five-green commit CI keeps at refs/heads/green, is one): every such HEAD, main's
 # tip too, must carry
 # five local-ci successes (check mod image desktop mobile, the newest of each "passed on ..." or, but for check,
-# "skipped: no <job> inputs changed since <sha>"), read with gh from the CI repo (origin's GitHub name, or
+# "skipped: no <job> inputs changed since <sha>"; check's also says "(release)", or nightly-ci/check is green), read with gh from the CI repo (origin's GitHub name, or
 # PUBLISH_CI_REPO=OWNER/NAME). Any other HEAD is refused:
 #
 #   scripts/publish-public.sh [--parent TAG] PUBLIC_REPO_URL WORKDIR
@@ -108,6 +108,13 @@ HEAD_SHA="$(git -C "$SRC" rev-parse HEAD)"
       *) die "${HEAD_SHA:0:7} is not five-green: local-ci/$job says \"$desc\", not a pass. Nothing was done." ;;
     esac
   done
+  # a plain landing-gate run leaves out the two longest installer tests: check must carry the "(release)" mark of a release=true run,
+  # or that night's nightly-ci/check (which runs them) must be green on this commit
+  case "$(awk -F'\t' '$1 == "local-ci/check" { print $3; exit }' <<<"$ROWS")" in
+    *" (release)"*) ;;
+    *) [ "$(awk -F'\t' '$1 == "nightly-ci/check" { print $2; exit }' <<<"$ROWS")" = success ] ||
+      die "${HEAD_SHA:0:7} is not release-green: local-ci/check has no \"(release)\" mark and nightly-ci/check is not green on it. Nothing was done." ;;
+  esac
 }
 [ -z "$(git -C "$SRC" status --porcelain --untracked-files=no)" ] || die "the checkout has uncommitted changes. Nothing was done."
 # never the private repository itself

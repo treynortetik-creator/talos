@@ -32,6 +32,8 @@ import {
   isModOnline,
   NEEDS_UPDATE_TEXT,
   NO_ANSWER_TEXT,
+  type Phase,
+  phaseOf,
   SLOW_CONTROL_TIMEOUT_MS,
   sdkMainControls,
 } from './logic.ts'
@@ -40,8 +42,10 @@ export type Outcome = {
   kind: 'ok' | 'pending' | 'error'
   text: string
   code?: ErrorCodeT
-  /** Refused on the phone before anything was sent. */
+  /** Refused on the phone before anything was sent (offline). */
   local?: boolean
+  /** The bridge refused it and nothing ran, so the composer gives the command text back. Not "offline". */
+  giveBack?: boolean
 }
 export type Pending = { controlId: string; label: string /** agent_stop: the row being stopped. */; agentId?: string }
 
@@ -54,6 +58,7 @@ export type SessionStoreState = {
   agents: AgentsSnapshotT | undefined
   now: number
   modOnline: boolean
+  phase: Phase
   pending: Record<string, Pending>
   last: (Outcome & { at: number }) | undefined
   /** Agent Stop outcomes by agent id, apart from `last`: they outlive the row's detail and are announced by that row only. */
@@ -111,9 +116,10 @@ export function outcomeFromResult(f: { ok: boolean; code?: ErrorCodeT | undefine
   if (code && PENDING_CODES.includes(code))
     return { kind: 'pending', text: f.text || 'Waiting for confirmation at the Mac.', code }
   if (code === 'stopped_at_mac' || isStoppedAtMacReason(f.text)) {
-    return { kind: 'error', text: STOPPED_AT_MAC_TEXT, ...(code ? { code } : {}) }
+    return { kind: 'error', text: STOPPED_AT_MAC_TEXT, giveBack: true, ...(code ? { code } : {}) }
   }
-  return { kind: 'error', text: f.text || 'That did not work.', ...(code ? { code } : {}) }
+  // the bridge refused it (nothing ran): the owner's command text goes back in the box, as for a refusal on the phone
+  return { kind: 'error', text: f.text || 'That did not work.', giveBack: true, ...(code ? { code } : {}) }
 }
 
 export type ControllerOptions = { now?: () => number; timeoutMs?: number; tickMs?: number }
@@ -155,6 +161,7 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
     agents: undefined,
     now: now(),
     modOnline: false,
+    phase: 'absent',
     pending: {},
     last: undefined,
     agentOutcomes: {},
@@ -167,7 +174,10 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
   const patch = (p: Partial<SessionStoreState>) =>
     store.setState((s) => {
       const n = { ...s, ...p }
-      return { ...n, modOnline: isModOnline(n.state, n.now) }
+      // Heartbeats use relay time. Keep n.now on the device clock for the usage panel.
+      const relayNow = n.now + (client.store.getState().clockOffset ?? 0)
+      const modOnline = isModOnline(n.state, relayNow)
+      return { ...n, modOnline, phase: phaseOf(n.state, modOnline, relayNow) }
     })
 
   const outcomeFor = (controlId: string, o: Outcome): Partial<SessionStoreState> => {
@@ -240,7 +250,7 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
                   : {}),
                 ...('args' in f && f.args !== undefined ? { args: f.args } : {}),
               },
-              { now: now(), state: s.state, inventory: s.inventory, allowedModels: allowedModels() },
+              { now: now(), state: s.state, inventory: inventoryFor(threadId), allowedModels: allowedModels() },
             )
     if (!pre.ok) return local(pre.message, pre.code)
     const send_ = client.sendOwnerFrame
@@ -276,11 +286,14 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
     return !!config && leadThreadFor(config, threadId) !== undefined
   }
 
+  // The inventory is Main's: a thread with its own session has none, and the fixed list of built-ins stands in.
+  const inventoryFor = (threadId: string) => (ownSession(threadId) ? undefined : store.getState().inventory)
+
   async function runPalette(threadId: string, pick: { source: string; name: string; args: string }): Promise<Outcome> {
     const s = store.getState()
     // the mod is Main's: a thread with its own session never goes through it
     const plan = planPaletteRun(pick, {
-      inventory: s.inventory,
+      inventory: inventoryFor(threadId),
       allowedModels: allowedModels(),
       modOnline: (s.modOnline || (pick.name === 'compact' && sdkMainControls(s.state))) && !ownSession(threadId),
     })
@@ -292,8 +305,8 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
     }
     if (plan.kind === 'message') {
       try {
-        await client.sendMessage({ threadId, text: plan.text })
-        return { kind: 'ok', text: 'Sent.' }
+        const res = await client.sendMessage({ threadId, text: plan.text })
+        return { kind: 'ok', text: res.state === 'sent' ? 'Sent.' : 'Queued, will send when back online.' }
       } catch {
         return local("Couldn't send.")
       }
@@ -385,7 +398,7 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
     ownSession,
     typed(threadId, text) {
       const m = /^\/(\S+)(?:\s+(.*))?$/s.exec(text.trim())
-      const inv = store.getState().inventory
+      const inv = inventoryFor(threadId)
       if (!m) return null
       const name = m[1] as string
       const same: InventoryCommandT[] = (inv?.commands ?? fixedBuiltinCommands()).filter((c) => c.name === name)

@@ -2,12 +2,12 @@
 // timer (timers are armed at boot only for cards pending then). When the Mac then refused the decision the card went back
 // to `pending` and stayed there: no `card.update{expired}` was stored or sent, and the sweep keeps every pending card.
 // The first half of the old file (a `stale` refusal reopens the card) is in stale-resolve-reopens.test.ts.
-import { fakeClock, waitFor } from '@talos-app/testkit'
+import { fakeClock, t, waitFor } from '@talos-app/testkit'
 import { afterEach, expect, it, vi } from 'vitest'
 import { startTestRelay, type TestRelay } from '../core/harness.ts'
 import { advance, kit, silentBridge } from '../core/helpers.ts'
 
-vi.setConfig({ testTimeout: 40_000 })
+vi.setConfig({ testTimeout: t(40_000) })
 const relays: TestRelay[] = []
 afterEach(async () => {
   for (const r of relays.splice(0)) await r.stop().catch(() => undefined)

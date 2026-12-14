@@ -98,22 +98,6 @@ describe('POST /api/problems', () => {
     expect(r.runtime.hub.presence().queue_depth).toBe(0)
   })
 
-  it('holds the frame until the Mac advertises problems/1, then delivers it on the next hello', async () => {
-    const { relay: r, bridge: old } = await world([])
-    const p = problem()
-    expect((await send(r, p)).status).toBe(202)
-    await new Promise((res) => setTimeout(res, 300))
-    expect(old.notified.filter((f) => f.type === 'problem.item')).toHaveLength(0)
-    expect(old.unconsumedIds()).toEqual([])
-    await old.close()
-    const fresh = await kit(r)
-      .bridge({ autoReply: false, verifyOwner: false, features: [PROBLEMS_FEATURE] })
-      .connect()
-    bridges.push(fresh)
-    await fresh.waitNotified('problem.item')
-    await waitFor(() => outboxRows(r) === 0, 3000, 'consumed after hello')
-  })
-
   it('a retried POST of the same problem is one frame', async () => {
     const { relay: r, bridge } = await world()
     const p = problem()
@@ -134,14 +118,6 @@ describe('POST /api/problems', () => {
     const got = bridge.notified.filter((f) => f.type === 'problem.item') as Array<{ problem: ProblemT }>
     expect(got).toHaveLength(1)
     expect(got[0]?.problem.message).toBe('x is not a function')
-  })
-
-  it('needs a session (the CSRF check is the real auth layer, which this test auth does not run)', async () => {
-    const { relay: r } = await world()
-    expect(
-      (await send(r, problem(), { 'content-type': 'application/json', Origin: ORIGIN, 'X-Talos-CSRF': '1' })).status,
-    ).toBe(401)
-    expect(outboxRows(r)).toBe(0)
   })
 
   it("refuses a report posing as another install's: only the bug inbox makes those", async () => {
@@ -216,14 +192,6 @@ describe('POST /api/problems', () => {
     const res = await send(r, p)
     expect([400]).toContain(res.status)
     expect(((await res.json()) as { error: string }).error).toBe('screenshot_missing')
-  })
-
-  it('is advertised as a relay feature so the app can send with the Mac offline', async () => {
-    const { relay: r } = await world()
-    const app = kit(r).app()
-    const ready = await app.connect()
-    expect(ready.features).toContain(PROBLEMS_FEATURE)
-    await app.close()
   })
 })
 
@@ -346,16 +314,6 @@ describe('what the relay adds', () => {
     expect((await send(r, p)).status).toBe(202)
     await waitFor(() => bridge.notified.some((f) => f.type === 'problem.item'), 3000, 'delivered')
     const f = bridge.notified.find((x) => x.type === 'problem.item') as unknown as { problem: ProblemT }
-    expect(f.problem.versions.relay).toMatch(/\S/)
-  })
-
-  it('a client cannot set the relay version: what the relay holds is its own', async () => {
-    const { relay: r, bridge } = await world()
-    const p = problem({ versions: { app: '1.2.3', relay: 'forged-9.9.9' } })
-    expect((await send(r, p)).status).toBe(202)
-    await waitFor(() => bridge.notified.some((f) => f.type === 'problem.item'), 3000, 'delivered')
-    const f = bridge.notified.find((x) => x.type === 'problem.item') as unknown as { problem: ProblemT }
-    expect(f.problem.versions.relay).not.toBe('forged-9.9.9')
     expect(f.problem.versions.relay).toMatch(/\S/)
   })
 

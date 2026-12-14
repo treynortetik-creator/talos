@@ -21,19 +21,38 @@ export function itemOf(rt: HooksRuntime, row: EventRow): InboxItemT {
 /** `state: 'done'` is the Done view: finished items of either tab, newest first. Everything else excludes done. */
 export function listInbox(rt: HooksRuntime, tab: 'priority' | 'other', state?: 'done') {
   const { db } = rt.services
-  const prio = tab === 'priority' ? "priority in ('high', 'normal')" : "priority = 'low'"
+  const priority = "priority in ('high', 'normal')"
+  const other = "priority = 'low'"
+  const prio = tab === 'priority' ? priority : other
+  const needsAttention = "state in ('new', 'read')"
+  const count = (where: string) =>
+    (db.prepare(`select count(*) as n from hooks_events where ${where}`).get() as { n: number }).n
+  const attentionCounts = {
+    priority: count(`${needsAttention} and ${priority}`),
+    other: count(`${needsAttention} and ${other}`),
+  }
+  // Truncation covers both groups in the requested list, including snoozes that the badges exclude.
+  const nonDoneCount = state === 'done' ? 0 : count(`state != 'done' and ${prio}`)
+
+  // The tabs show open items and Home's Up next shows snoozes. Limit each before merging them newest first.
+  const newest = (where: string) => `select * from hooks_events where ${where} order by ts desc, event_id desc limit ?`
   const rows = (
     state === 'done'
-      ? db.prepare("select * from hooks_events where state = 'done' order by ts desc, event_id desc limit ?")
-      : db.prepare(
-          `select * from hooks_events where state != 'done' and ${prio} order by ts desc, event_id desc limit ?`,
-        )
-  ).all(LIST_LIMIT + 1) as EventRow[]
+      ? db.prepare(newest("state = 'done'")).all(LIST_LIMIT + 1)
+      : db
+          .prepare(
+            `select * from (${newest(`${needsAttention} and ${prio}`)})
+             union all
+             select * from (${newest(`state = 'snoozed' and ${prio}`)})
+             order by ts desc, event_id desc`,
+          )
+          .all(LIST_LIMIT, LIST_LIMIT)
+  ) as EventRow[]
+  const truncated = state === 'done' ? rows.length > LIST_LIMIT : nonDoneCount > rows.length
+  if (state === 'done' && truncated) rows.pop()
   let unreadable = 0
-  const count = (where: string) =>
-    (db.prepare(`select count(*) as n from hooks_events where state != 'done' and ${where}`).get() as { n: number }).n
   return {
-    items: rows.slice(0, LIST_LIMIT).flatMap((row) => {
+    items: rows.flatMap((row) => {
       try {
         return [itemOf(rt, row)]
       } catch (err) {
@@ -46,8 +65,8 @@ export function listInbox(rt: HooksRuntime, tab: 'priority' | 'other', state?: '
         return []
       }
     }),
-    counts: { priority: count("priority in ('high', 'normal')"), other: count("priority = 'low'") },
-    ...(rows.length > LIST_LIMIT ? { truncated: true } : {}),
+    counts: attentionCounts,
+    ...(truncated ? { truncated: true } : {}),
     ...(unreadable > 0 ? { unreadable } : {}),
   }
 }

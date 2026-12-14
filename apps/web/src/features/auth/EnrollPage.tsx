@@ -78,6 +78,8 @@ export function EnrollPage() {
       clearTimeout(homeTimer.current) // the redirect belongs to the pairing that scheduled it, not to this new link
       setCode(c)
       setPasted('')
+      setCopied(false) // the clipboard still holds the previous link
+      setCopyFailed(false)
       setStep(ios && !installed ? { kind: 'ios-install' } : { kind: 'ready' })
     }
     addEventListener('hashchange', onHash)
@@ -155,6 +157,12 @@ export function EnrollPage() {
     setCopyFailed(!ok)
   }
   const paste = async (text: string | null) => {
+    // #937: null means the browser would not let us read the clipboard (we never saw the link), so don't call it invalid.
+    if (text === null)
+      return setStep({
+        kind: 'paste',
+        error: "Your browser wouldn't let Talos read the clipboard. Paste the setup link into the field below instead.",
+      })
     const c = text ? parseSetupLink(text) : null
     if (!c) return setStep({ kind: 'paste', error: "That doesn't look like a setup link." })
     setCode(c)

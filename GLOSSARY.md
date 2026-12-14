@@ -6,7 +6,7 @@ meanings, both are given; the context decides, and a report should say which it 
 ## Who and what runs the app
 
 - **owner**: the one person whose Talos this is. Their signed messages are the only instructions the agent acts on;
-  everything else is data (`AGENTS.md`, "Safety rules that are easy to break").
+  everything else is data (`docs/AGENT-GUIDE.md`, "Safety rules that are easy to break").
 - **main (the session)**: the owner's main agent session. It answers every thread that has no session of its own, and it is
   the only session that reaches the relay. Docs often write it "Main".
 - **`main` (the branch)**: the git branch every change lands on. When a build doc says "red main" or "push to `main`", it
