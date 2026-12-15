@@ -3,10 +3,10 @@
 // gets its card. A passed undo sends the app no card at all: no card.create, no card.update, no card id in the result.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { type CardT, UNDO_FEATURE } from '@talos-app/protocol'
+import { type CardT, newUlid, UNDO_FEATURE } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { UndoPoints } from '../src/undo/points.ts'
 import { onUndoRequest } from '../src/undo/request.ts'
@@ -38,8 +38,17 @@ function repo(): string {
   return r
 }
 
-async function setup(o: { newFile?: boolean; idle?: boolean; grant?: boolean } = {}) {
-  const r = repo()
+function plainFolder(): string {
+  const r = realpathSync(mkdtempSync(join(tmpdir(), 'talos-undo-grant-copy-')))
+  writeFileSync(join(r, 'a.txt'), 'a\n')
+  return r
+}
+
+async function setup(
+  o: { newFile?: boolean; idle?: boolean; grant?: boolean; unreadable?: 'with-edit' | 'alone' } = {},
+) {
+  // a folder outside git gets a copy point: only a copy plan lists the folders it cannot read
+  const r = o.unreadable ? plainFolder() : repo()
   h = await startHarness({
     relay: { relayFeatures: ['schedules/1', UNDO_FEATURE] },
     bridge: { undo: { agentDir: undefined } },
@@ -58,7 +67,12 @@ async function setup(o: { newFile?: boolean; idle?: boolean; grant?: boolean } =
   await waitFor(() => pts.get(id) !== undefined, 8000, "the router's point")
   const s = await snapshotFolder({ folder: r, thread: 'general', turn: id, undoDir: join(h.home, 'undo') })
   pts.record({ message_id: id, thread_id: 'general', turn: id, snapshot: s, at: 1 }, { replace: true })
-  writeFileSync(join(r, 'a.txt'), 'edited\n')
+  if (o.unreadable !== 'alone') writeFileSync(join(r, 'a.txt'), 'edited\n')
+  if (o.unreadable) {
+    mkdirSync(join(r, 'cache'))
+    writeFileSync(join(r, 'cache', 'blob'), 'x')
+    chmodSync(join(r, 'cache'), 0o000)
+  }
   if (o.newFile) writeFileSync(join(r, 'made.txt'), 'made by the turn\n')
   if (o.idle !== false) {
     // the mod reports main idle, a turn started since
@@ -134,6 +148,49 @@ describe('an undo under an undo grant', () => {
   })
 })
 
+describe('an undo under a grant, with a folder Talos cannot read', () => {
+  // skip: root reads any folder, so a folder the owner cannot read does not exist for it
+  const ordinary = process.getuid?.() !== 0
+  const unlock = (r: string) => chmodSync(join(r, 'cache'), 0o700)
+
+  // skip: root reads any folder, so a folder the owner cannot read does not exist for it
+  test.skipIf(!ordinary)(
+    'a readable edit and an unreadable new folder: not passed silently, the card names the folder',
+    async () => {
+      const { hh, r, id } = await setup({ unreadable: 'with-edit' })
+      try {
+        const f = await hh.app.sendUndoRequest('general', id)
+        await hh.relay.expectFrame('undo.request.result', (x) => x.control_id === f.control_id, {
+          direction: 'from_bridge',
+        })
+        const cards = undoCards(hh)
+        expect(cards).toHaveLength(1)
+        expect(cards[0]?.body).toContain("a folder Talos can't read is in the way")
+        expect(cards[0]?.body).toContain('cache')
+        expect(readFileSync(join(r, 'a.txt'), 'utf8')).toBe('edited\n') // nothing restored until he taps
+      } finally {
+        unlock(r)
+      }
+    },
+  )
+
+  // skip: root reads any folder, so a folder the owner cannot read does not exist for it
+  test.skipIf(!ordinary)('an unreadable new folder as the only change: a card, never "nothing to undo"', async () => {
+    const { hh, r, id } = await setup({ unreadable: 'alone' })
+    try {
+      const f = await hh.app.sendUndoRequest('general', id)
+      const res = await hh.relay.expectFrame('undo.request.result', (x) => x.control_id === f.control_id, {
+        direction: 'from_bridge',
+      })
+      expect(JSON.stringify(res)).not.toContain('Nothing to undo')
+      expect(undoCards(hh)).toHaveLength(1)
+      expect(undoCards(hh)[0]?.fields).toEqual([]) // never offered for deletion
+    } finally {
+      unlock(r)
+    }
+  })
+})
+
 describe('a passed undo and a restart or a slow restore', () => {
   const systemLines = (hh: Harness) =>
     hh.bridge.ctx.store
@@ -201,5 +258,105 @@ describe('a passed undo and a restart or a slow restore', () => {
     expect(systemLines(hh).some((t) => t.includes('restarted during the undo'))).toBe(true)
     expect(fromBridge(hh, 'card.update')).toHaveLength(0)
     expect(hh.bridge.ctx.ledger.list('resolved')).toHaveLength(0)
+  })
+})
+
+describe('a second tap while a restore runs (#1562)', () => {
+  const RUNNING = 'An undo is already running here. It will finish first.'
+  // holds the restore open (or makes it throw), counting how many reach the restore step
+  function holdRestores(hh: Harness, mode: 'wait' | 'throw') {
+    const undo = hh.bridge.ctx.undo
+    if (!undo) throw new Error('undo is not wired')
+    const real = undo.restoring.hold.bind(undo.restoring)
+    const seen = { starts: 0, open: () => {} }
+    const gate = new Promise<void>((res) => {
+      seen.open = res
+    })
+    undo.restoring.hold = (async (folder: string, fn: () => Promise<unknown>) => {
+      seen.starts++
+      if (mode === 'throw') throw new Error('disk went away')
+      await gate
+      return real(folder, fn)
+    }) as never
+    return { seen, restore: () => (undo.restoring.hold = real as never) }
+  }
+  const resultOf = (hh: Harness, controlId: string) =>
+    hh.relay.expectFrame('undo.request.result', (x) => x.control_id === controlId, { direction: 'from_bridge' })
+
+  test(
+    'two requests while the first restore is held open: one restore runs, the second is told one is running',
+    async () => {
+      const { hh, r, id } = await setup()
+      const { seen } = holdRestores(hh, 'wait')
+      const first = await hh.app.sendUndoRequest('general', id)
+      expect((await resultOf(hh, first.control_id)).ok).toBe(true)
+      await waitFor(() => seen.starts === 1, 8000, 'the first restore to start')
+      const second = await hh.app.sendUndoRequest('general', id) // a new control id, as a second tap sends
+      const res = await resultOf(hh, second.control_id)
+      expect(res.ok).toBe(false)
+      expect(res.text).toBe(RUNNING)
+      expect(seen.starts).toBe(1)
+      seen.open()
+      await waitFor(() => readFileSync(join(r, 'a.txt'), 'utf8') === 'a\n', 8000, 'the file back')
+      expect(seen.starts).toBe(1) // exactly one restore ran
+      // it ended: the next request is judged on its merits again (the files already match), not told one is running
+      await waitFor(
+        () =>
+          hh.bridge.ctx.store
+            .page({ thread_id: 'general', limit: 50 })
+            .messages.some((m) => m.text?.startsWith('Undo done')),
+        8000,
+        'the result line',
+      )
+      const third = await hh.app.sendUndoRequest('general', id)
+      expect((await resultOf(hh, third.control_id)).text).toBe('Nothing to undo: the files already match.')
+    },
+    t(90_000),
+  )
+
+  test('a restore that throws clears the guard: the next undo is not refused', async () => {
+    const { hh, r, id } = await setup()
+    const held = holdRestores(hh, 'throw')
+    const first = await hh.app.sendUndoRequest('general', id)
+    await resultOf(hh, first.control_id)
+    await waitFor(() => held.seen.starts === 1, 8000, 'the failing restore')
+    held.restore()
+    const second = await hh.app.sendUndoRequest('general', id)
+    const res = await resultOf(hh, second.control_id)
+    expect(res.text).not.toBe(RUNNING)
+    await waitFor(() => readFileSync(join(r, 'a.txt'), 'utf8') === 'a\n', 8000, 'the second restore ran')
+  })
+
+  test('a failing lookup in the fast path falls back to the lane: the request is answered and later frames still run', async () => {
+    const { hh, r, id } = await setup()
+    const cards = hh.bridge.ctx.undoCards as unknown as { undoRunningFor: () => boolean }
+    cards.undoRunningFor = () => {
+      throw new Error('database is locked')
+    }
+    const f = await hh.app.sendUndoRequest('general', id)
+    expect((await resultOf(hh, f.control_id)).ok).toBe(true)
+    await waitFor(() => readFileSync(join(r, 'a.txt'), 'utf8') === 'a\n', 8000, 'the file back')
+    await hh.app.sendMessage('general', 'and one more')
+    await hh.waitNotes(2)
+  })
+
+  test('the fast path only answers a refusal: if the restore ended before the job ran, it goes back to the lane', async () => {
+    const { hh, id } = await setup({ grant: false })
+    let asked = 0
+    const requeued: string[] = []
+    // a frame as Inbound hands it over once the owner check has passed; nothing is running, so there is nothing to refuse
+    const frame = {
+      v: 1,
+      type: 'undo.request',
+      id: newUlid(),
+      ts: new Date().toISOString(),
+      control_id: newUlid(),
+      thread_id: 'general',
+      message_id: id,
+    }
+    await onUndoRequest(hh.bridge.ctx, frame as never, () => asked++, { requeue: () => requeued.push('back') } as never)
+    expect(requeued).toEqual(['back'])
+    expect(hh.bridge.ctx.store.kvGet(`urq:${frame.control_id}`)).toBeUndefined() // nothing answered
+    expect(asked).toBe(0) // finish not called by the handed-back call
   })
 })

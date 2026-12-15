@@ -12,6 +12,14 @@ export type LibraryRow =
   | { kind: 'page'; key: string; at: string; page: PageInfoT }
 
 const fold = (s: string) => s.normalize('NFKD').toLowerCase()
+// the Mac's own folding of a file name (apps/bridge/src/files/sent.ts), so both sides agree on a match
+const foldName = (s: string) => s.normalize('NFKC').toLowerCase().replaceAll('ς', 'σ')
+
+/** The Mac is asked only for the first 100 characters of the name; the whole of it is checked here. */
+export function fileNameMatches(f: SentFileT, s: SentFilterState): boolean {
+  const name = foldName(s.name.trim())
+  return !name || foldName(f.file.name).includes(name)
+}
 
 /** Does a published page pass the filters (the switch, the kind, the name, the thread, the date)? */
 export function pageMatches(p: PageInfoT, s: SentFilterState, nowMs: number): boolean {
@@ -32,8 +40,9 @@ export function mergeLibrary(
   nowMs: number,
   revealed?: ReadonlySet<string>,
 ): LibraryRow[] {
+  const named = files.filter((f) => fileNameMatches(f, s))
   const shownFiles =
-    s.kind === 'files' && s.type === 'all' ? files.filter((f) => sentFileType(f.file) !== 'pages') : files
+    s.kind === 'files' && s.type === 'all' ? named.filter((f) => sentFileType(f.file) !== 'pages') : named
   const oldest = shownFiles.length ? Date.parse(shownFiles[shownFiles.length - 1]?.created_at ?? '') : null
   const rows: LibraryRow[] = shownFiles.map((f) => ({ kind: 'file', key: `f:${rowKey(f)}`, at: f.created_at, f }))
   for (const page of pages) {
@@ -43,5 +52,10 @@ export function mergeLibrary(
     if (more && oldest !== null && Date.parse(page.updated_at) < oldest && !revealed?.has(page.id)) continue
     rows.push({ kind: 'page', key: `p:${page.id}`, at: page.updated_at, page })
   }
-  return rows.sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || (a.key < b.key ? -1 : 1))
+  // equal times: files first, in the bridge's own order (the sort is stable); pages by key
+  return rows.sort(
+    (a, b) =>
+      Date.parse(b.at) - Date.parse(a.at) ||
+      (a.kind !== b.kind ? (a.kind === 'file' ? -1 : 1) : a.kind === 'file' ? 0 : a.key < b.key ? -1 : 1),
+  )
 }

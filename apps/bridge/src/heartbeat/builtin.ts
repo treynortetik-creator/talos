@@ -83,7 +83,9 @@ function scheduleFailures(req: HeartbeatSourceRequestT, d: BuiltinDeps): Answer 
   return { cursor: { at }, items: items.slice(0, HEARTBEAT_SOURCE_MAX_ITEMS) }
 }
 
-const SHARE_HEAD = /^## (\d{2}:\d{2}) · Shared via (.+?) · share (\S+)\s*$/gm
+// A heading is one \n-terminated line. `.` and `^`/`$` also stop at \r, U+0085, U+2028 and U+2029, so an older file whose device
+// label holds one of those would be missed; this reads a line by \n only and lets such a character sit inside the label.
+const SHARE_HEAD = /(?<![^\n])## (\d{2}:\d{2}) · Shared via ([^\n]+?) · share (\S+)[^\S\n]*(?=\n|$)/g
 function inbox(req: HeartbeatSourceRequestT, d: BuiltinDeps): Answer {
   const dir = sharedInboxDir(d.home)
   const days = existsSync(dir)

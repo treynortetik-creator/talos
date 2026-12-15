@@ -81,3 +81,21 @@ describe('doctor: relay release and relay connect', () => {
     expect(r.find((x) => x.name === 'relay release')?.detail).toContain('talos-app relay update')
   })
 })
+
+describe('doctor: a damaged connection file', () => {
+  test('doctor identifies the unreadable connection that blocks its proposed fix', async () => {
+    const { writeFileSync } = await import('node:fs')
+    const w = world()
+    writeFileSync(join(w.home, 'relay-connect.json'), '{')
+    const checks = await rows(w)
+    const connect = await cli(w, ['relay', 'connect'])
+    expect(connect.code).toBe(1)
+    expect(connect.err).toContain('not readable')
+    expect(checks.find((r) => r.name === 'relay release')?.detail).toContain('talos-app relay connect')
+    const row = checks.find((r) => r.name === 'relay connect')
+    expect(row?.level).toBe('warn')
+    // the row names the file and says to remove it
+    expect(row?.detail).toContain('relay-connect.json')
+    expect(row?.detail).toContain('remove the file')
+  })
+})

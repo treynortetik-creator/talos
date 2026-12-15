@@ -556,6 +556,73 @@ describe('inbox', () => {
     expect(first.items_new + second.items_new).toBe(51)
   })
 
+  test('heartbeat counts a filed share whose label contains a Unicode line separator', async () => {
+    await start()
+    const cfg = config([{ id: 'inbox', kind: 'inbox', enabled: true, args: {}, timeout_s: 5 }])
+    expect((await k.run(cfg)).result.outcome).toBe('silent')
+    const path = fileShare(h.bridge.ctx, {
+      shareId: '01JBF3V7Q8K2M4N6P8R0S2T4V6',
+      label: 'Work\u2028Phone',
+      files: [],
+      message: {
+        id: 'm_01JBF3V7Q8K2M4N6P8R0S2T4V6',
+        thread_id: 'inbox',
+        author: 'owner',
+        kind: 'text',
+        text: 'Article',
+        format: 'plain',
+        attachments: [],
+        via: 'share',
+        created_at: MON_1000_UTC,
+      } as never,
+    })
+    expect(readFileSync(path as string, 'utf8')).toContain('Article')
+    const { result } = await k.run(cfg)
+    expect(sourceOf(result, 'inbox')?.ok).toBe(true)
+    expect(result.items_new).toBe(1)
+  })
+
+  test('filing turns line and paragraph separators and control characters in a device label into spaces', async () => {
+    await start()
+    const path = fileShare(h.bridge.ctx, {
+      shareId: 'sh_label',
+      label: 'A\u2028B\u2029C\u0085D\rE\u0007F',
+      files: [],
+      message: {
+        id: 'm_l',
+        thread_id: 'inbox',
+        author: 'owner',
+        kind: 'text',
+        text: 'x',
+        format: 'plain',
+        attachments: [],
+        via: 'share',
+        created_at: MON_1000_UTC,
+      } as never,
+    })
+    const head = readFileSync(path as string, 'utf8')
+      .split('\n')
+      .find((l) => l.startsWith('## '))
+    expect(head).toContain(' · Shared via A B C DEF · share ')
+    expect(head).not.toMatch(/[\u2028\u2029\u0085\r]/)
+  })
+
+  test('an older day file whose heading already holds a line separator in the label is still read', async () => {
+    await start()
+    const cfg = config([{ id: 'inbox', kind: 'inbox', enabled: true, args: {}, timeout_s: 5 }])
+    const path = file('seed', 'seed') as string
+    expect((await k.run(cfg)).result.outcome).toBe('silent')
+    for (const [i, sep] of ['\u2028', '\u2029', '\u0085', '\r'].entries()) {
+      writeFileSync(
+        path,
+        `${readFileSync(path, 'utf8')}## 10:0${i} · Shared via Work${sep}Phone · share old${i}\n\nbody\n\n`,
+      )
+    }
+    const { result } = await k.run(cfg)
+    expect(sourceOf(result, 'inbox')?.ok).toBe(true)
+    expect(result.items_new).toBe(4)
+  })
+
   test('an unchanged baseline with 301 filed shares stays silent', async () => {
     await start()
     const cfg = config([{ id: 'inbox', kind: 'inbox', enabled: true, args: {}, timeout_s: 5 }])

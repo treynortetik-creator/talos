@@ -305,7 +305,10 @@ export type SocketCtx = {
       | 'memory.folders_result'
       | 'nyx.read_result'
       | 'voice.local_result'
+      | 'mcp_added.result'
       | 'readiness.response'
+      | 'mcp_sign_in_started'
+      | 'mcp_sign_in_completed'
       | 'thread.trace.response',
     timeoutMs?: number,
   ) => Promise<Record<string, unknown>>

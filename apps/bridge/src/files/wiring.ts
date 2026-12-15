@@ -129,6 +129,7 @@ export function installFiles(
   const config = () => ctx.config.config
   const files = new FilesService({
     ...filesDeps({ talosHome: o.talosHome, config, media: ctx.media }),
+    onOmitted: (n) => ctx.log.info('files: listing left out entries whose full path a read would refuse', { count: n }),
     ...(opts.files ?? {}),
   })
   ctx.files = files

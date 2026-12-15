@@ -282,3 +282,27 @@ test('a final sigma matches a literal uppercase sigma in the filename filter', (
   add('general', 'owner', [att('κόσμος.pdf', 'application/pdf'), att('κόσμοςXpdf', 'application/pdf')], 1)
   expect(svc.list(ask({ name: 'Σ.pdf' })).files.map((row) => row.file.name)).toEqual(['κόσμος.pdf'])
 })
+
+test('pasting a full filename in Library excludes a different suffix', async () => {
+  const { filtersFor, NO_FILTERS } = await import('../../web/src/features/files/sentLogic.ts')
+  const { mergeLibrary } = await import('../../web/src/features/files/libraryLogic.ts')
+  const { svc, add } = setup()
+  const prefix = 'a'.repeat(100)
+  const wanted = prefix + '-final.txt'
+  add('general', 'agent', [att(wanted, 'text/plain'), att(prefix + '-draft.txt', 'text/plain')], 1)
+  const filter = { ...NO_FILTERS, name: wanted }
+  const { files } = svc.list(ask(filtersFor(filter, 0)))
+  const rows = mergeLibrary(files, [], filter, false, 0)
+  expect(rows.map((r) => r.kind === 'file' && r.f.file.name)).toEqual([wanted])
+})
+
+test('Library keeps the order of two attachments from one message', async () => {
+  const { mergeLibrary } = await import('../../web/src/features/files/libraryLogic.ts')
+  const { NO_FILTERS } = await import('../../web/src/features/files/sentLogic.ts')
+  const { svc, add } = setup()
+  add('general', 'agent', [att('first.txt', 'text/plain'), att('second.txt', 'text/plain')], 1)
+  const { files } = svc.list(ask())
+  expect(files.map((f) => f.index)).toEqual([1, 0])
+  const rows = mergeLibrary(files, [], NO_FILTERS, false, Date.now())
+  expect(rows.map((r) => r.kind === 'file' && r.f.index)).toEqual([1, 0])
+})

@@ -138,6 +138,8 @@ export const appFrames = {
       case 'memory.graph':
       // the thread's trace (frames-thread-trace.ts): an owner-signed read from the Mac, never stored here
       case 'readiness.request':
+      case 'mcp_sign_in_start':
+      case 'mcp_sign_in_complete':
       case 'thread.trace.request':
       case 'speak.request':
       case 'fs.list':
@@ -156,6 +158,8 @@ export const appFrames = {
       // which folders Memory's Notes show (frames-memory-roots.ts): the list and the save go to the Mac and back, never stored
       case 'memory.folders':
       case 'memory.roots_set':
+      // the tools the owner adds from the app (mcp-added.ts): the list, an add and a remove go to the Mac and back, never stored here
+      case 'mcp_added.request':
       // the Memory view's read of Nyx (frames-nyx-read.ts): the ask and the answer go to the Mac and back, snippets never stored here
       case 'nyx.read':
         if (!this.ownerDeviceOk(a, frame.device_id, frame.id)) return

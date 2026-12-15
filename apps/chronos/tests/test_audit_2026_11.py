@@ -11,6 +11,7 @@ import subprocess
 import sys
 import time
 import unittest
+import unittest.mock
 import warnings
 
 warnings.simplefilter("ignore", ResourceWarning)
@@ -312,6 +313,43 @@ class NegativeContentLength(unittest.TestCase):
             c.close()
         self.assertEqual(status, 400)
         self.assertFalse(os.path.exists(self.e.cfg["pause_all"]))
+
+
+class ClaimRechecksMarkersUnderTheClaim(unittest.TestCase):
+    """#450: a caller that read the markers before the first run finished must not be granted the date after the finish."""
+
+    def setUp(self):
+        self.e = Env([job("daily", in_session=True)])
+        self.at = C.datetime.datetime.fromisoformat("2026-10-05T09:10")
+
+    def tearDown(self):
+        self.e.cleanup()
+
+    def _race(self, call):
+        first = RL.new_run_id()
+        self.assertTrue(RL.claim_run(self.e.cfg, "daily", {"ds": "2026-10-05", "run_id": first}, self.at)["ok"])
+        sweep = C.sweep_stale_claim
+
+        def finish_then_sweep(*args):
+            self.assertTrue(RL.finish_run(self.e.cfg, "daily", {"run_id": first, "status": "ok"}, self.at)["ok"])
+            return sweep(*args)
+        with unittest.mock.patch.object(C, "sweep_stale_claim", finish_then_sweep):
+            return call()
+
+    def test_claim_run_after_finish_is_already_done(self):
+        r = self._race(lambda: RL.claim_run(self.e.cfg, "daily", {"ds": "2026-10-05", "run_id": RL.new_run_id()}, self.at))
+        self.assertEqual(r, {"ok": False, "reason": "already_done"})
+        self.assertFalse(os.path.exists(C.claim_path(self.e.cfg, "daily", "2026-10-05")))
+
+    def test_lib_claim_after_finish_is_already_done(self):
+        r = self._race(lambda: C.claim(self.e.cfg, "daily", unattended=True, at=self.at, ds="2026-10-05"))
+        self.assertEqual(r, "ALREADY_DONE")
+        self.assertFalse(os.path.exists(C.claim_path(self.e.cfg, "daily", "2026-10-05")))
+
+    def test_live_claim_still_blocks(self):
+        self.assertTrue(RL.claim_run(self.e.cfg, "daily", {"ds": "2026-10-05", "run_id": RL.new_run_id()}, self.at)["ok"])
+        r = RL.claim_run(self.e.cfg, "daily", {"ds": "2026-10-05", "run_id": RL.new_run_id()}, self.at)
+        self.assertEqual(r, {"ok": False, "reason": "running_elsewhere"})
 
 
 class UiPlistSurvivesASpaceInThePath(unittest.TestCase):

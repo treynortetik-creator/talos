@@ -9,6 +9,25 @@ export function splitFrontmatter(text: string): { front: string; body: string } 
   return { front: m[1] ?? '', body: text.slice(m[0].length) }
 }
 
+/** The first `# ` heading outside a fenced code block. */
+function firstHeading(body: string): string | undefined {
+  let fence: { ch: string; len: number } | null = null
+  for (const line of body.split(/\r?\n/)) {
+    const f = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line)
+    if (f) {
+      const run = f[1] as string
+      if (!fence) {
+        if (!(run[0] === '`' && (f[2] as string).includes('`'))) fence = { ch: run[0] as string, len: run.length }
+      } else if (run[0] === fence.ch && run.length >= fence.len && !(f[2] as string).trim()) fence = null
+      continue
+    }
+    if (fence) continue
+    const m = /^#[ \t]+(.+?)[ \t#]*$/.exec(line)
+    if (m) return m[1]?.trim()
+  }
+  return undefined
+}
+
 /** `title:` from frontmatter, else the first `# ` heading, else the file name. */
 export function titleOf(text: string, fileName: string): string {
   const { front, body } = splitFrontmatter(text)
@@ -17,7 +36,7 @@ export function titleOf(text: string, fileName: string): string {
     ?.replace(/^["']|["']$/g, '')
     .trim()
   if (t) return t.slice(0, 200)
-  const h = /^#[ \t]+(.+?)[ \t#]*$/m.exec(body)?.[1]?.trim()
+  const h = firstHeading(body)
   if (h) return h.slice(0, 200)
   return fileName.replace(/\.[^.]+$/, '').slice(0, 200)
 }
@@ -41,6 +60,9 @@ export type FileIndex = {
 
 /** A normalised path that leaves the root (`..`, `../x`) or is absolute. A file called `..notes.md` is not one. */
 const climbs = (p: string) => p === '..' || p.startsWith('../') || p.startsWith('/')
+
+const NOTE_EXT = /\.(md|markdown|txt)$/i
+const extOf = (p: string) => NOTE_EXT.exec(p)?.[0].toLowerCase() ?? null
 
 const stem = (p: string) => p.toLowerCase().replace(/\.(md|markdown|txt)$/, '')
 
@@ -68,11 +90,13 @@ export function resolveLinks(
   const out: MemoryLinkT[] = []
   const better = (x: [number, number, string], y: [number, number, string]) =>
     x[0] !== y[0] ? x[0] < y[0] : x[1] !== y[1] ? x[1] < y[1] : x[2] < y[2]
-  const findIn = (rootId: string, want: string): string | null => {
+  const findIn = (rootId: string, want: string, ext: string | null): string | null => {
     let best: { key: [number, number, string]; path: string } | null = null
     for (const p of index.paths(rootId)) {
       const s = stem(p)
       if (s !== want && !s.endsWith(`/${want}`)) continue
+      // an explicit extension in the link (`[[plan.txt]]`) must match the file's own extension
+      if (ext && extOf(p) !== ext) continue
       // a candidate that is gone or hidden right now is passed over for the next nearest
       if (!visible(rootId, p)) continue
       const key = nearness(rootId === from.rootId ? from.path : '', p)
@@ -90,8 +114,9 @@ export function resolveLinks(
         const joined = posix.normalize(posix.join(posix.dirname(from.path), raw))
         if (!climbs(joined) && joined !== '.') {
           const want = stem(joined)
+          const ext = extOf(joined)
           for (const p of index.paths(from.rootId)) {
-            if (stem(p) === want) {
+            if (stem(p) === want && (!ext || extOf(p) === ext)) {
               rootId = from.rootId
               path = p
               break
@@ -102,9 +127,10 @@ export function resolveLinks(
         const norm = posix.normalize(raw)
         // `a/../b` inside the name is fine; one that climbs out is not a name at all
         const want = climbs(norm) ? null : stem(norm)
+        const ext = extOf(norm)
         const order = [from.rootId, ...index.rootIds().filter((r) => r !== from.rootId)]
         for (const r of order) {
-          const hit = want === null ? null : findIn(r, want)
+          const hit = want === null ? null : findIn(r, want, ext)
           if (hit) {
             rootId = r
             path = hit

@@ -202,8 +202,10 @@ export const signWithShortcutsCli = (
     })
   })
 
+const shellQuote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`
+
 export const signCommand = (input: string, output: string) =>
-  `shortcuts sign --mode anyone --input '${input}' --output '${output}'`
+  `shortcuts sign --mode anyone --input ${shellQuote(input)} --output ${shellQuote(output)}`
 
 /** The by-hand steps (the same recipe as docs/SHARE.md). Never contains the secret: it goes in the recipe file. */
 export function manualSteps(files: boolean): string[] {

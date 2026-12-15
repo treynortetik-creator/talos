@@ -27,6 +27,7 @@ import {
   stripClaudeMarkers,
 } from '../claude-env.ts'
 import { type OsSandboxPieces, withOsSandbox } from '../guards/os-sandbox.ts'
+import { readMcpOff, withMcpOff } from '../mcp-off.ts'
 import { realFileSync } from '../real-file.ts'
 import { pathIssue } from '../secrets/platform.ts'
 import { COMPACT_WINDOW_ENV, compactWindowEnv } from './compact-window.ts'
@@ -686,9 +687,11 @@ export function buildWorkerSpec(i: WorkerInputs): WorkerSpec {
   settings.autoContinueAtUsageLimit = i.autoContinueAtLimit ?? AUTO_CONTINUE_AT_LIMIT_DEFAULT // always written: a missing key reads as on
   if (i.autoMemory) Object.assign(settings, i.autoMemory)
   // Claude Code's own computer use is off for every session; a list also turns off the browser server
-  settings.deniedMcpServers = (connectorsOff(mcp) ? MCP_NEVER_OPEN : MCP_ALWAYS_DENIED).map((serverName) => ({
-    serverName,
-  }))
+  // and the servers the owner switched off with /mcp disable (mcp-off.ts): only ever added to the denied ones, never in their place
+  settings.deniedMcpServers = withMcpOff(
+    (connectorsOff(mcp) ? MCP_NEVER_OPEN : MCP_ALWAYS_DENIED).map((serverName) => ({ serverName })),
+    readMcpOff(i.talosHome),
+  )
   if (connectorsOff(mcp)) settings.disableClaudeAiConnectors = true
   // on a Talos distro the guards' file is the talos user's, whatever it holds: a hook (its PreToolUse one can answer "allow"), an
   // allow rule, or a defaultMode, which also sets Main's ceiling (so "held by the ceiling" would be circular). Present at all:

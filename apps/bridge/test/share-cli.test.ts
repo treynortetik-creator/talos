@@ -153,6 +153,21 @@ describe('talos-app share shortcut', () => {
     expect(out.join('\n')).toContain(file)
   })
 
+  test('an explicitly empty device ID cannot mint a link for another device', async () => {
+    const { env } = await setup([{ id: DEV_NEW, pinned_at: '2026-10-20T00:00:00.000Z' }])
+    for (const args of [['--device', ''], ['--device', '   '], ['--device=']]) {
+      const { err, io } = cliIO()
+      const code = await runCli(['share', 'shortcut', ...args], io, env, { platform: 'linux' })
+      const requestedDevices = seen.filter((r) => r.method === 'POST').map((r) => JSON.parse(r.body).device_id)
+      expect({ args, succeeded: code === 0, requestedDevices }).toEqual({
+        args,
+        succeeded: false,
+        requestedDevices: [],
+      })
+      expect(err.join('\n')).toContain('--device needs a device id')
+    }
+  })
+
   test('non-macOS: no signing attempted; the output says exactly how to sign on a Mac', async () => {
     const { env } = await setup([{ id: DEV_NEW, pinned_at: '2026-10-20T00:00:00.000Z' }])
     const signed: string[][] = []

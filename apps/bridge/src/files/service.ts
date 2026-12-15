@@ -36,6 +36,7 @@ import {
   FILES_TIME_MS,
   FILES_WORDING,
   type FilesEntryT,
+  FilesPath,
   type FrameOf,
   filesNameHidden,
   filesPathParts,
@@ -63,6 +64,8 @@ export type FilesDeps = {
   /** The clock for how long an upload is reused (default: Date.now), and how many are remembered (default 64). For tests. */
   now?: () => number
   uploadsKept?: number
+  /** Told when a listing leaves out an entry whose full path a read request would refuse (the app could never open it). */
+  onOmitted?: (n: number) => void
 }
 
 export type FilesTimers = {
@@ -369,6 +372,7 @@ export class FilesService {
       const entries: FilesEntryT[] = []
       let seen = 0
       let partial = false
+      let unaskable = 0
       try {
         if (!(await fsp.stat(real)).isDirectory()) this.refuse()
         const dir = await fsp.opendir(real)
@@ -381,6 +385,11 @@ export class FilesService {
           const name = e.name
           if (name.length === 0 || name.length > FILES_NAME_MAX || CONTROL.test(name) || name.includes('�')) continue
           if (name.includes('/') || hiddenName(name)) continue
+          // an entry the app is shown must be one it can ask to read: the same path check the request goes through
+          if (!FilesPath.safeParse(f.path ? `${f.path}/${name}` : name).success) {
+            unaskable++
+            continue
+          }
           const at = join(real, name)
           let st: Stats | null
           if (e.isSymbolicLink()) {
@@ -412,6 +421,7 @@ export class FilesService {
       } catch {
         return this.refuse()
       }
+      if (unaskable > 0) this.d.onOmitted?.(unaskable)
       entries.sort(byKindThenName)
       const max = this.d.listMax ?? FILES_LIST_MAX
       // cut to the cap, and to what fits in one frame

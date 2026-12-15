@@ -575,6 +575,29 @@ describe('file contents (P1)', () => {
     return { home, media, s, svc, put }
   }
 
+  test('search finds words in a UTF-16 text file with a byte-order mark', async () => {
+    const { s, svc, put } = setup()
+    const file = put(1, 'minutes.txt', Buffer.from('\uFEFForchard meeting', 'utf16le'), { mime: 'text/plain' })
+    const m = msg({ attachments: [file] })
+    s.addMessage(m)
+    while (svc.tickFiles());
+    expect(ids(await svc.query(q('minutes')))).toEqual([m.id])
+    expect(ids(await svc.query(q('orchard')))).toEqual([m.id])
+  })
+
+  test('search reports indexing while a local text attachment is pending', async () => {
+    const { s, svc, put } = setup()
+    for (let i = 1; i <= 21; i++) {
+      s.addMessage(msg({ attachments: [put(i, 'notes.txt', i === 21 ? 'orchard' : 'cedar')] }))
+    }
+    expect(svc.tickFiles()).toBe(true)
+    const pending = await svc.query(q('orchard'))
+    expect(ids(pending)).toEqual([])
+    svc.tickFiles()
+    expect(ids(await svc.query(q('orchard')))).toHaveLength(1)
+    expect(pending.index).toBe('indexing')
+  })
+
   test('an attachment added after file discovery is searchable by its contents', async () => {
     const { s, svc, put } = setup()
     const m = msg({ text: 'caption' })
@@ -1293,4 +1316,67 @@ test('Date-filtered search drops messages with valid UTC offsets', async () => {
   expect(SearchFilters.safeParse(query.filters).success).toBe(true)
   expect(Date.parse(m.created_at)).toBeLessThan(Date.parse(query.filters.before as string))
   expect(ids(await svc.query(query))).toEqual([m.id])
+})
+
+test('context paging preserves the hit when a neighboring stored row is unreadable', async () => {
+  const s = open()
+  const svc = createSearchService(s)
+  const broken = msg()
+  const anchor = msg({ text: 'orchard' })
+  s.addMessage(broken)
+  s.addMessage(anchor)
+  s.db.query('UPDATE messages SET json = ? WHERE id = ?').run('{', broken.id)
+  expect(ids(await svc.query(q('orchard')))).toEqual([anchor.id])
+  const page = svc.history?.({
+    ...mkFrame('history.request'),
+    request_id: newUlid(),
+    thread_id: 'general',
+    limit: 50,
+    around_id: anchor.id,
+  })
+  expect(page?.messages.map((m) => m.id)).toEqual([anchor.id])
+})
+
+test('a damaged matching row does not hide the other search hits', async () => {
+  const s = open()
+  const svc = createSearchService(s)
+  const broken = msg({ text: 'orchard' })
+  const healthy = msg({ text: 'orchard' })
+  s.addMessage(broken)
+  s.addMessage(healthy)
+  s.db.query('UPDATE messages SET json = ? WHERE id = ?').run('{', broken.id)
+  await expect(svc.query(q('orchard')).then(ids)).resolves.toEqual([healthy.id])
+})
+
+test('cached search matches words split between a caption and a filename', async () => {
+  const { searchCached } = await import('../../web/src/features/search/logic.ts')
+  const s = open()
+  const m = msg({ text: 'orchard', attachments: [att('budget.txt')] })
+  s.addMessage(m)
+  const request = q('orchard budget')
+  expect(ids(await createSearchService(s).query(request))).toEqual([m.id])
+  const cached = searchCached({ general: [m] }, request.q, request.filters, request.sort)
+  expect(ids({ hits: cached })).toEqual([m.id])
+})
+
+test('best match includes the latest message when 201 rows tie on text relevance', async () => {
+  const s = open()
+  const today = Date.UTC(2026, 0, 10)
+  const svc = createSearchService(s, { now: () => today })
+  const old = new Date(today - 30 * DAY).toISOString()
+  s.db.transaction(() => {
+    for (let i = 0; i < 200; i++) s.addMessage(msg({ text: 'orchard', created_at: old }))
+  })()
+  const latest = msg({ text: 'orchard', created_at: new Date(today).toISOString() })
+  s.addMessage(latest)
+  expect(ids(await svc.query(q('orchard', { sort: 'newest', limit: 1 })))).toEqual([latest.id])
+  const ranked: string[] = []
+  let cursor: string | null = null
+  do {
+    const page = await svc.query(q('orchard', { limit: 50, cursor }))
+    ranked.push(...ids(page))
+    cursor = page.next_cursor
+  } while (cursor)
+  expect(ranked).toHaveLength(200)
+  expect(ranked).toContain(latest.id)
 })

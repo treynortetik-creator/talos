@@ -48,6 +48,7 @@ export type FrameFamily =
   | 'undo'
   | 'plugin_add'
   | 'quiet_lines'
+  | 'thread_commands'
   | 'v2_read'
   | 'app'
   | 'term'
@@ -161,6 +162,8 @@ export const FRAME_TABLE = {
   'heartbeat.test_result': row({ dirs: [R2A, B2R], ephemeral: 'schedule', family: 'heartbeat' }),
   'session.state': row({ dirs: [R2A, B2R], family: 'session', toApps: true }),
   'session.inventory': row({ dirs: [R2A, B2R], family: 'session', toApps: true }),
+  // one SDK thread's own `/` list: sent live to the apps whose hello listed session-thread-commands/1 (core/hub-bridge-frames.ts), never stored
+  'session.thread_inventory': row({ dirs: [R2A, B2R], family: 'thread_commands' }),
   'session.control': row({ dirs: [A2R, R2B], signed: 'owner', durable: true, consume: 'result', family: 'session' }),
   'session.control.result': row({ dirs: [R2A, B2R], durable: true, family: 'session', toApps: true, code: true }),
   'session.list': row({ dirs: [R2A, B2R], family: 'session', toApps: true }),
@@ -200,6 +203,7 @@ export const FRAME_TABLE = {
   'quiet.lines': row({ dirs: [R2A, B2R], family: 'quiet_lines' }),
   'workers.status': row({ dirs: [R2A, B2R], family: 'thread_session', toApps: true }),
   'session.agents': row({ dirs: [R2A, B2R], family: 'session', toApps: true }),
+  'session.mcp_servers': row({ dirs: [R2A, B2R], family: 'session', toApps: true }),
   'health.beat': row({ dirs: [B2R] }),
   // the end of a dedicated thread's turn: the relay pushes it as a reply and keeps nothing for the apps (turn-push.ts); it acks it
   // itself, as before the table, so it is not durable here
@@ -216,6 +220,10 @@ export const FRAME_TABLE = {
   'memory.graph_result': row({ dirs: [R2A, B2R], ephemeral: 'read', family: 'v2_read' }),
   'readiness.request': row({ dirs: [A2R, R2B], signed: 'owner', ephemeral: 'read', family: 'v2_read' }),
   'readiness.response': row({ dirs: [R2A, B2R], ephemeral: 'read', family: 'v2_read' }),
+  mcp_sign_in_start: row({ dirs: [A2R, R2B], signed: 'owner', ephemeral: 'read', family: 'v2_read' }),
+  mcp_sign_in_started: row({ dirs: [R2A, B2R], ephemeral: 'read', family: 'v2_read' }),
+  mcp_sign_in_complete: row({ dirs: [A2R, R2B], signed: 'owner', ephemeral: 'read', family: 'v2_read' }),
+  mcp_sign_in_completed: row({ dirs: [R2A, B2R], ephemeral: 'read', family: 'v2_read' }),
   'thread.trace.request': row({ dirs: [A2R, R2B], signed: 'owner', ephemeral: 'read', family: 'v2_read' }),
   'thread.trace.response': row({ dirs: [R2A, B2R], ephemeral: 'read', family: 'v2_read' }),
   'speak.request': row({ dirs: [A2R, R2B], signed: 'owner', ephemeral: 'read', family: 'v2_read' }),
@@ -240,6 +248,8 @@ export const FRAME_TABLE = {
   'nyx.read_result': row({ dirs: [R2A, B2R], ephemeral: 'read', family: 'v2_read' }),
   'memory.folders': row({ dirs: [A2R, R2B], signed: 'owner', ephemeral: 'read', family: 'v2_read' }),
   'memory.roots_set': row({ dirs: [A2R, R2B], signed: 'owner', ephemeral: 'read', family: 'v2_read' }),
+  'mcp_added.request': row({ dirs: [A2R, R2B], signed: 'owner', ephemeral: 'read', family: 'v2_read' }),
+  'mcp_added.result': row({ dirs: [R2A, B2R], ephemeral: 'read', family: 'v2_read' }),
   'memory.folders_result': row({ dirs: [R2A, B2R], ephemeral: 'read', family: 'v2_read' }),
   'voice.local': row({ dirs: [A2R, R2B], signed: 'owner', ephemeral: 'read', family: 'v2_read' }),
   'voice.local_result': row({ dirs: [R2A, B2R], ephemeral: 'read', family: 'v2_read' }),

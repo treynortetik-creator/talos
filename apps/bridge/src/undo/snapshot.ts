@@ -15,7 +15,20 @@
 // clone on macOS and a reflink where Linux has one (a plain copy otherwise). A folder over the cap is not copied.
 import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { chmod, copyFile, lstat, mkdtemp, readdir, realpath, rename, rm, stat, utimes } from 'node:fs/promises'
+import {
+  chmod,
+  copyFile,
+  link,
+  lstat,
+  mkdtemp,
+  open,
+  readdir,
+  realpath,
+  rename,
+  rm,
+  stat,
+  utimes,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { ensureDir } from '../fsutil.ts'
@@ -224,23 +237,24 @@ async function gitSnapshot(
     // writes an index to a lock file and renames it), and add stores no ignored file, so each version lists the same
     ignoredP = listIgnored(o, root, env, listing.signal).catch(() => undefined) // undefined: no record
     // The same cap as a copy, on what add would newly store: untracked files that are not ignored, and tracked files that
-    // changed (the refresh, on the temp index only, keeps an untouched file from counting). It is measured before add
+    // changed (the refresh, on the temp index only, keeps an untouched file from counting; a deleted one adds no content, so it
+    // is left out: --diff-filter=d). It is measured before add
     // runs, so a point that is too large writes no object and no ref, and its temp index is removed. Two edges: a file
     // whose mode alone changed counts with its whole size (so the cap errs toward too_large), and in an LFS repo the
     // refresh runs git-lfs's clean filter on a touched file, which can store its content in .git/lfs/objects.
     const untracked = await git('ls-files', '-z', '--others', '--exclude-standard', '--no-directory')
     if (untracked.code !== 0) return notSaved(untracked.stderr || 'git ls-files failed')
     await git('update-index', '-q', '--refresh')
-    const changed = await git('diff-files', '--name-only', '-z')
+    const changed = await git('diff-files', '--name-only', '-z', '--diff-filter=d')
     if (changed.code !== 0) return notSaved(changed.stderr || 'git diff-files failed')
     const names = [...untracked.stdout.split('\0'), ...changed.stdout.split('\0')].filter(Boolean)
     if (await overCap(root, names, { ...COPY_LIMITS, ...o.limits }, o.signal))
       return { state: 'too_large', kind: 'git', root }
     // --sparse: in a sparse checkout, untracked files outside it are saved too, and the files it leaves out keep their
     // place in the index (git 2.34+; an older git has no sparse checkout to need it)
-    let add = await git('add', '-A', '--sparse', '--', '.', NO_PROBES, NO_RESTORE_TMPS)
+    let add = await git('add', '-A', '--sparse', '--', '.', ...NO_PROBES, NO_RESTORE_TMPS)
     if (add.code !== 0 && /unknown option|usage: git add/.test(add.stderr))
-      add = await git('add', '-A', '--', '.', NO_PROBES, NO_RESTORE_TMPS)
+      add = await git('add', '-A', '--', '.', ...NO_PROBES, NO_RESTORE_TMPS)
     if (add.code !== 0) return notSaved(add.stderr || 'git add failed')
     const tree = await git('write-tree')
     if (tree.code !== 0) return notSaved(tree.stderr || 'git write-tree failed')
@@ -295,7 +309,7 @@ type IgnoredRecord = {
 /** The names a listing is about: a restore's own probe and temp files are nobody's. */
 const ownNames = (p: string) => {
   const name = p.split('/').pop() ?? ''
-  return !!p && !name.startsWith(PROBE_PREFIX) && !isRestoreTmpName(name)
+  return !!p && !leftOutOfPoint(name) && !isRestoreTmpName(name)
 }
 
 /** [size, digest] of each file now (the digest only within ignored-digest.ts's bounds). `gone`: one was gone while listed, so its state then is not known. */
@@ -503,6 +517,16 @@ export async function copyIndex(from: string, to: string): Promise<void> {
  * ms), so a later undo never brings one back, and a restore never lists one as a file of the owner's.
  */
 export const PROBE_PREFIX = '.talos-undo-probe-'
+export const PROBE_BYTES = 8
+const PROBE_HEX = '[0-9a-f]'.repeat(PROBE_BYTES * 2)
+const PROBE_NAME = new RegExp(`^${PROBE_PREFIX.replaceAll('.', '\\.')}${PROBE_HEX}(-moved)?$`, 'u')
+/** A fresh probe name: the prefix and a random token no owner file carries by chance. The probe renames it to `<name>-moved`. */
+export const newProbeName = (): string => `${PROBE_PREFIX}${randomBytes(PROBE_BYTES).toString('hex')}`
+/**
+ * Whether `name` is a probe file Talos made: the exact generated shape, never just the prefix, so an owner's own
+ * `.talos-undo-probe-notes.txt` is an ordinary file (kept in a point, never offered for deletion).
+ */
+export const isProbeName = (name: string): boolean => PROBE_NAME.test(name)
 /** A restore's temp file, written next to the file it puts back: one a kill leaves behind is nobody's file. */
 export const RESTORE_TMP_PREFIX = '.talos-restore-'
 export const RESTORE_TMP_BYTES = 6
@@ -510,8 +534,27 @@ const RESTORE_TMP_HEX = '[0-9a-f]'.repeat(RESTORE_TMP_BYTES * 2)
 const RESTORE_TMP_SUFFIX = new RegExp(`^${RESTORE_TMP_HEX}$`, 'u')
 export const isRestoreTmpName = (name: string): boolean =>
   name.startsWith(RESTORE_TMP_PREFIX) && RESTORE_TMP_SUFFIX.test(name.slice(RESTORE_TMP_PREFIX.length))
-/** The pathspecs that keep probe files and a restore's temp files out of a git point, at any depth. */
-const NO_PROBES = `:(exclude,glob)**/${PROBE_PREFIX}*`
+/**
+ * The probe the first versions wrote: the prefix, the writer's process id in decimal, a dash and 12 hex digits (and `-moved`
+ * after its rename). A leftover of that exact shape is no owner's file, so a point does not keep it, and the restore planners
+ * leave it out of what they list (leftOutOfPoint). That only narrows a plan: nothing is deleted because of this name.
+ */
+const OLD_PROBE_NAME = new RegExp(`^${PROBE_PREFIX.replaceAll('.', '\\.')}[0-9]{1,10}-[0-9a-f]{12}(-moved)?$`, 'u')
+export const isOldProbeName = (name: string): boolean => OLD_PROBE_NAME.test(name)
+/** What a point leaves out at the top of a folder or among the ignored files: a current probe, or a leftover of the old shape. */
+export const leftOutOfPoint = (name: string): boolean => isProbeName(name) || isOldProbeName(name)
+// git globs have no repeat, so the old shape is spelled out for each length of process id (a pid is at most 10 digits)
+const OLD_PROBE_SPECS = Array.from({ length: 10 }, (_, i) => {
+  const base = `:(exclude,glob)**/${PROBE_PREFIX}${'[0-9]'.repeat(i + 1)}-${'[0-9a-f]'.repeat(12)}`
+  return [base, `${base}-moved`]
+}).flat()
+/** The pathspecs that keep probe files (current and old shape) out of a git point, at any depth. */
+const NO_PROBES = [
+  `:(exclude,glob)**/${PROBE_PREFIX}${PROBE_HEX}`,
+  `:(exclude,glob)**/${PROBE_PREFIX}${PROBE_HEX}-moved`,
+  ...OLD_PROBE_SPECS,
+]
+/** The same for a restore's temp files. */
 const NO_RESTORE_TMPS = `:(exclude,glob)**/${RESTORE_TMP_PREFIX}${RESTORE_TMP_HEX}`
 
 /** True when `p` is `dir` or anywhere under it. */
@@ -556,7 +599,7 @@ async function namesOf(dir: string): Promise<Set<string>> {
       const name = Buffer.from(raw)
       const text = name.toString('utf8')
       // a restore's own temp file, left by a crash, is nobody's file at any depth (the copy drops it)
-      if ((!rel.length && text.startsWith(PROBE_PREFIX)) || isRestoreTmpName(text)) continue
+      if ((!rel.length && leftOutOfPoint(text)) || isRestoreTmpName(text)) continue
       const p = rel.length ? Buffer.concat([rel, Buffer.from('/'), name]) : name
       out.add(p.toString('hex'))
       // a name gone since its folder was read is still a name (the compare then fails on it), never a folder to walk
@@ -603,6 +646,93 @@ async function discardPartialCopy(part: string): Promise<void> {
   }
 }
 
+/**
+ * The saved copy keeps hard links, because restore reads them from it (a name linked in the copy is linked again after a
+ * restore). GNU cp -a does that; BSD cp (macOS, -pR and -c) writes every name as its own file. So after such a copy the
+ * folder is walked once: the names of each group (a regular file with more than one name) are linked to the first one's
+ * copy. A name is linked only when its copy holds the same bytes as that first one, so a name written while the copy ran
+ * stays its own file; any failure leaves the plain copy, as before. Real folders only, never a link followed.
+ */
+export async function relinkCopy(root: string, copy: string, o: { signal?: AbortSignal } = {}): Promise<void> {
+  const groups = new Map<string, string[]>()
+  const walk = async (rel: string) => {
+    for (const e of await readdir(join(root, rel), { withFileTypes: true })) {
+      if (o.signal?.aborted) return
+      const p = rel ? `${rel}/${e.name}` : e.name
+      if (!rel && leftOutOfPoint(e.name)) continue
+      if (e.isDirectory()) await walk(p)
+      else if (e.isFile()) {
+        const st = await lstat(join(root, p)).catch(() => undefined)
+        if (!st?.isFile() || st.nlink < 2) continue
+        const id = `${st.dev}:${st.ino}`
+        groups.set(id, [...(groups.get(id) ?? []), p])
+      }
+    }
+  }
+  await walk('')
+  for (const names of groups.values()) {
+    if (o.signal?.aborted) return
+    const [first, ...rest] = names
+    // a file whose other names are all outside the folder has nothing to link here: it is not read (Opus R1-3)
+    if (first === undefined || rest.length === 0) continue
+    const anchor = join(copy, first)
+    const anchorStat = await lstat(anchor).catch(() => undefined)
+    if (!anchorStat?.isFile()) continue
+    for (const p of rest) {
+      const to = join(copy, p)
+      try {
+        const st = await lstat(to)
+        if (!st.isFile() || st.ino === anchorStat.ino || st.size !== anchorStat.size) continue
+        if (!(await sameBytes(anchor, to, o))) continue
+        await linkInPlace(anchor, to)
+      } catch {
+        // the plain copy stays
+      }
+    }
+  }
+}
+
+/** Whether two files hold the same bytes, read a chunk at a time (a large linked file is never held whole). */
+async function sameBytes(a: string, b: string, o: { signal?: AbortSignal }): Promise<boolean> {
+  const [fa, fb] = [await open(a, 'r'), await open(b, 'r').catch(() => undefined)]
+  try {
+    if (!fb) return false
+    const size = 1 << 20
+    const [ba, bb] = [Buffer.alloc(size), Buffer.alloc(size)]
+    for (let at = 0; ; at += size) {
+      if (o.signal?.aborted) return false
+      const [ra, rb] = [await fa.read(ba, 0, size, at), await fb.read(bb, 0, size, at)]
+      if (ra.bytesRead !== rb.bytesRead || !ba.subarray(0, ra.bytesRead).equals(bb.subarray(0, rb.bytesRead)))
+        return false
+      if (ra.bytesRead === 0) return true
+    }
+  } finally {
+    await fa.close()
+    await fb?.close()
+  }
+}
+
+/**
+ * `to` becomes a second name of `anchor`, through a temp name and a rename. A read-only folder (cp -p keeps its 0555) is made
+ * writable for the link and given its mode back after it, so its names are not left split (Opus R1-4).
+ */
+async function linkInPlace(anchor: string, to: string): Promise<void> {
+  const dir = dirname(to)
+  const tmp = `${to}.relink-${randomBytes(4).toString('hex')}`
+  const mode = (await stat(dir)).mode & 0o7777
+  const opened = (mode & 0o200) === 0
+  if (opened) await chmod(dir, mode | 0o200)
+  try {
+    await link(anchor, tmp)
+    await rename(tmp, to)
+  } catch (e) {
+    await rm(tmp, { force: true }).catch(() => undefined)
+    throw e
+  } finally {
+    if (opened) await chmod(dir, mode).catch(() => undefined)
+  }
+}
+
 async function copySnapshot(
   o: SnapshotOpts,
   folder: string,
@@ -640,8 +770,9 @@ async function copySnapshot(
       if (r.code === 0 && !o.signal?.aborted) {
         // a probe file caught by the copy is dropped from it. The probe only writes at a git toplevel or in its git dir,
         // so only the copy's top level is looked at: no walk, so no link to a folder is ever followed
-        for (const n of await readdir(part)) if (n.startsWith(PROBE_PREFIX)) await rm(join(part, n), { force: true })
+        for (const n of await readdir(part)) if (leftOutOfPoint(n)) await rm(join(part, n), { force: true })
         await dropRestoreTmps(part)
+        if (process.platform === 'darwin') await relinkCopy(root, part, { signal: o.signal }).catch(() => undefined)
         // the copy must hold exactly the folder's names, byte for byte: a case-insensitive undo store keeps one of A.txt
         // and a.txt, and a restore would then take the other for a new file. Not trusted, so not saved
         const same = await sameNames(root, part).catch(() => undefined)

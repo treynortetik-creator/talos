@@ -119,6 +119,17 @@ export class AgentsMdService {
     }
   }
 
+  /** At a session start: `post` the change notice when there is a change; when it fails, the change is told again next start. */
+  async tellChange(threadId: string, post: () => Promise<unknown>): Promise<void> {
+    if (!(await this.changedOutside(threadId))) return
+    try {
+      await post()
+    } catch (err) {
+      rmSync(join(this.d.stateDir(threadId), 'agents-md.told'), { force: true }) // not in the history: told again next start
+      throw err
+    }
+  }
+
   /** The thread's folder and AGENTS.md path, or the refusal that says why there is none to edit. */
   private async folder(threadId: string): Promise<{ root: string; path: string }> {
     if (!this.d.ownFolder(threadId)) throw new ReadError('bad_frame', AGENTS_MD_WORDING.shared)
@@ -141,12 +152,18 @@ export class AgentsMdService {
     const dir = this.d.stateDir(threadId)
     try {
       mkdirSync(dir, { recursive: true, mode: 0o700 })
-      if (prev) replaceFile(join(dir, 'agents-md.prev'), prev)
       replaceFile(join(dir, 'agents-md.saved'), bytes)
       replaceFile(join(dir, 'agents-md.folder'), Buffer.from(root))
       replaceFile(join(dir, 'agents-md.told'), Buffer.from(`${sha256(bytes)}\n`))
     } catch {
       // saved, but not recorded: the next look may call this save a change made outside Settings, which is only a line
+      return
+    }
+    // the baseline above is what classifies an outside edit, so a failed backup must not stop it being recorded
+    try {
+      if (prev) replaceFile(join(dir, 'agents-md.prev'), prev)
+    } catch {
+      // saved and recorded, only the backup of the text before it is missing
     }
   }
 
@@ -184,8 +201,8 @@ export class AgentsMdService {
     const CUT = '\n… (cut)'
     const room = ANSWER_JSON_MAX - used - jsonBytes(CUT)
     if (room < 64) return {}
-    let body = diff.slice(0, AGENTS_MD_DIFF_MAX)
-    while (body.length > 0 && jsonBytes(body) > room) body = body.slice(0, body.length >> 1)
+    let body = wholeCut(diff, AGENTS_MD_DIFF_MAX)
+    while (body.length > 0 && jsonBytes(body) > room) body = wholeCut(body, body.length >> 1)
     if (!body) return {}
     return { outside_diff: body.length < diff.length ? `${body}${CUT}` : body }
   }
@@ -203,6 +220,13 @@ export class AgentsMdService {
     })
     return run
   }
+}
+
+/** The first `end` UTF-16 units of `s`, moved back so a surrogate pair is never split. */
+function wholeCut(s: string, end: number): string {
+  if (end >= s.length) return s
+  const c = s.charCodeAt(end - 1)
+  return s.slice(0, c >= 0xd800 && c <= 0xdbff ? end - 1 : end)
 }
 
 /** AGENTS.md as it is now, through one handle that follows no link anywhere in the path. */

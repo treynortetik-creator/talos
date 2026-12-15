@@ -28,3 +28,17 @@ describe('CardView: Copy while editing', () => {
     expect(written[0]).not.toContain('thanks for holding the room')
   })
 })
+
+describe('CardView: oversized body edit', () => {
+  it('says the 20,000-character limit instead of sending an over-long body', async () => {
+    const card = makeCard()
+    const client = setup({ cards: [card] })
+    const spy = vi.spyOn(client, 'resolveCard')
+    renderWith(<LiveCard id={card.id} />, client)
+    await userEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message body' }), { target: { value: 'z'.repeat(20_001) } })
+    await userEvent.click(screen.getByRole('button', { name: /edited$/ }))
+    expect((await screen.findByRole('alert')).textContent).toMatch(/20,000/)
+    expect(spy).not.toHaveBeenCalled()
+  })
+})

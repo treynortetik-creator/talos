@@ -15,6 +15,7 @@ import type { z } from 'zod'
 import { assertSecureRelayUrl } from './config.ts'
 import type { KeyMaterial } from './keys.ts'
 
+const PEER_LINK_STATES: readonly string[] = ['open', 'redeemed', 'collected', 'expired']
 export type PeerRowT = z.infer<typeof PeerRow>
 export type FetchFn = (input: string, init?: RequestInit) => Promise<Response>
 
@@ -59,6 +60,8 @@ export class RelayHttp {
     private readonly getKey: () => KeyMaterial,
     private readonly fetchFn: FetchFn = (i, init) => fetch(i, init),
     private readonly timeoutMs = 15_000,
+    /** Where a note about an answer this build does not know goes (the bridge's logger); nothing when unset. */
+    private readonly warn?: (message: string, fields?: Record<string, unknown>) => void,
   ) {}
 
   async request(
@@ -175,7 +178,37 @@ export class RelayHttp {
   async getPeerLink(name: string): Promise<PeerLinkStateT> {
     const res = await this.request('GET', `/bridge/peers/${encodeURIComponent(name)}/link`)
     if (!res.ok) throw new RelayHttpError(res.status, `GET /bridge/peers/link -> ${res.status}`, await relayReason(res))
-    return PeerLinkState.parse(await res.json())
+    return this.readPeerLink(await res.json())
+  }
+
+  /**
+   * Reads a link state the way a newer relay may send it: only the known keys are kept (an extra field is ignored), and a state
+   * this build does not know is read as `redeemed` (with one log line), so the collector handles it as it does a real redeem:
+   * stored when the url and secret came with it, closed as unfinished when they did not. An answer that is not an object, or has
+   * no string state, is a broken relay and still throws.
+   */
+  private readPeerLink(raw: unknown): PeerLinkStateT {
+    if (
+      typeof raw !== 'object' ||
+      raw === null ||
+      Array.isArray(raw) ||
+      typeof (raw as { state?: unknown }).state !== 'string'
+    )
+      throw new Error('relay answered the link poll with something that is not a link state')
+    const r = raw as Record<string, unknown>
+    const known: Record<string, unknown> = { state: r.state }
+    for (const k of ['back_url', 'back_secret', 'replayed']) if (k in r) known[k] = r[k]
+    if (!PEER_LINK_STATES.includes(known.state as string)) {
+      // relay text into the log: control characters out, and cut short
+      const seen = Array.from(known.state as string, (ch) =>
+        ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127 ? ' ' : ch,
+      )
+        .join('')
+        .slice(0, 40)
+      this.warn?.('peer link: unknown relay state read as redeemed', { state: seen })
+      known.state = 'redeemed'
+    }
+    return PeerLinkState.parse(known)
   }
 
   rotatePeer(name: string) {

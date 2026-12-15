@@ -135,8 +135,14 @@ function cutInput(v: unknown): { value: unknown; truncated: boolean } {
       if (c.truncated) truncated = true
       return c.text
     }
-    if (depth > 8) return '[deep]'
-    if (Array.isArray(x)) return x.slice(0, 200).map((e) => walk(e, depth + 1))
+    if (depth > 8) {
+      truncated = true
+      return '[deep]'
+    }
+    if (Array.isArray(x)) {
+      if (x.length > 200) truncated = true
+      return x.slice(0, 200).map((e) => walk(e, depth + 1))
+    }
     if (x && typeof x === 'object')
       return Object.fromEntries(Object.entries(x as Record<string, unknown>).map(([k, e]) => [k, walk(e, depth + 1)]))
     return x
@@ -387,9 +393,10 @@ export class TraceStore {
     }
   }
 
-  /** An error line: a child that died, a stream that broke. Text still streaming is kept first, as interrupted. */
+  /** An error line: a child that died, a stream that broke. Text still streaming is kept first, as interrupted. No text (a stream that ended cleanly): that is all, no line is added. */
   error(thread: string, text: string): void {
     this.interrupt(thread)
+    if (text === '') return
     this.write(thread, { type: 'error', status: 'failed', text: cutBytes(text, 1024).text })
   }
 

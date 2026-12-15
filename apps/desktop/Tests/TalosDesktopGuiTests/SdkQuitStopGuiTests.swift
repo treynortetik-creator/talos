@@ -65,6 +65,7 @@ struct SdkQuitStopGuiTests {
     let m = try model(sdk: true, live: liveJSON(), calls: calls)
     defer { QuitCoordinator.shared.resetForTests() }
     m.installQuitHooks()
+    QuitCoordinator.shared.stopRequested = true  // the owner's "Quit and stop"
     let hooks = try #require(QuitCoordinator.shared.hooks)
     hooks.stop()
     #expect(await waitFor { calls.list.contains(Self.stopCall) }, "the helper was never told to stop: \(calls.list)")
@@ -80,10 +81,24 @@ struct SdkQuitStopGuiTests {
     let m = try model(sdk: false, live: nil, calls: calls)
     defer { QuitCoordinator.shared.resetForTests() }
     m.installQuitHooks()
+    QuitCoordinator.shared.stopRequested = true  // the owner's "Quit and stop"
     let hooks = try #require(QuitCoordinator.shared.hooks)
     hooks.stop()
     try? await Task.sleep(nanoseconds: 300_000_000)
     #expect(calls.list.isEmpty)
+  }
+
+  /// #1555: a plain quit on the app's own terminal (its pane runs Main, the runtime has just gone back to the SDK) stops the app's pane
+  /// only. A helper Stop here stood as the owner's and kept SDK Main off after the app came back.
+  @Test func aPlainQuitNeverStopsSdkMainThroughTheHelper() async throws {
+    let calls = Calls()
+    let m = try model(sdk: true, live: nil, calls: calls)
+    defer { QuitCoordinator.shared.resetForTests() }
+    m.installQuitHooks()
+    let hooks = try #require(QuitCoordinator.shared.hooks)
+    hooks.stop()
+    try? await Task.sleep(nanoseconds: 300_000_000)  // timing-ok: a window in which no call may come
+    #expect(!calls.list.contains(Self.stopCall), "a plain quit told the helper to stop: \(calls.list)")
   }
 
   @Test func aHelperThatCannotBeAskedDoesNotHoldTheQuit() async throws {
@@ -91,6 +106,7 @@ struct SdkQuitStopGuiTests {
     let m = try model(sdk: true, live: liveJSON(), calls: calls, status: 1)
     defer { QuitCoordinator.shared.resetForTests() }
     m.installQuitHooks()
+    QuitCoordinator.shared.stopRequested = true  // the owner's "Quit and stop"
     let hooks = try #require(QuitCoordinator.shared.hooks)
     hooks.stop()
     #expect(await waitFor { calls.list.contains(Self.stopCall) })

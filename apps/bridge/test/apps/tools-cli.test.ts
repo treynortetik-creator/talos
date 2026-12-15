@@ -5,6 +5,7 @@ import { readCatalog } from '../../src/apps/catalog.ts'
 import type { AppsCliDeps } from '../../src/apps/cli.ts'
 import { serverIdOf } from '../../src/apps/keychain.ts'
 import { appPaths } from '../../src/apps/paths.ts'
+import { readPending } from '../../src/apps/pending.ts'
 import { type CliIO, runCli } from '../../src/cli-main.ts'
 import { loadEnv } from '../../src/config.ts'
 import { callTool } from '../../src/tools/index.ts'
@@ -549,4 +550,71 @@ describe('the agent folder is never the home folder', () => {
     expect(await c.run(['install-app-hooks', '--agent-dir', userHome])).toBe(1)
     expect(existsSync(join(userHome, '.claude'))).toBe(false)
   })
+})
+
+it('deep doctor checks for new apps after an empty scan', async () => {
+  const home = tmp()
+  const dir = tmp('agent-')
+  const sec = memSecrets()
+  const empty = cli(home, { source: new ScriptedSource('2.1.312', [], {}), secrets: sec.secrets })
+  expect(await empty.run(['apps', 'scan', '--agent-dir', dir])).toBe(0)
+  const probe = await readProbe()
+  const source = () =>
+    new ScriptedSource(
+      '2.1.312',
+      [{ name: 'probe', status: 'connected', source: 'local', config: stdioConfig(), tools: probe.tools as never }],
+      { 'probe:ui://probe/view.html': probe.contents },
+    )
+  const check = cli(home, { source: source(), secrets: sec.secrets })
+  expect(await check.run(['apps', 'scan', '--check', '--agent-dir', dir])).toBe(1)
+  expect(check.out.join('\n')).toContain('new app')
+  const diagnosticSource = source()
+  const doctor = cli(home, { source: diagnosticSource, secrets: sec.secrets })
+  await doctor.run(['doctor', '--agent-dir', dir, '--deep'])
+  expect([diagnosticSource.started, doctor.out.some((line) => line.includes('new app'))]).toEqual([1, true])
+  // timing-ok: a ceiling for spawning the real probe twice, not a wait
+}, 20_000)
+
+describe('list_apps describes taps the way strict mode actually asks for them', () => {
+  it('the live tool listing describes a strict read that raises a card', async () => {
+    const a = await mkApps({ fx: { strict: true } })
+    live.push(a)
+    const view = await a.showView()
+    const req = await a.call(view.viewId, 'read_note', {})
+    expect((await a.cardFor(req.request_id)).kind).toBe('app_action')
+    const listing = await a.h.bridge.callTool('list_apps', {})
+    expect(listing.content[0]?.text).toContain('read_note: card')
+  })
+
+  // Each row boots its own bridge, asks list_apps, then makes the real call and sees whether a card was raised.
+  const rows: Array<{
+    name: string
+    tool: string
+    fx: NonNullable<Parameters<typeof mkApps>[0]>['fx']
+    trust?: boolean
+    card: boolean
+  }> = [
+    { name: 'read, not strict', tool: 'read_note', fx: {}, card: false },
+    { name: 'read, strict', tool: 'read_note', fx: { strict: true }, card: true },
+    { name: 'read, forced to ask each time', tool: 'read_note', fx: { askEach: ['read_note'] }, card: true },
+    { name: 'read, strict and trust mode', tool: 'read_note', fx: { strict: true }, trust: true, card: true },
+    { name: 'read, trust mode only', tool: 'read_note', fx: {}, trust: true, card: false },
+    { name: 'write, not strict', tool: 'set_note', fx: {}, card: true },
+    { name: 'write, strict', tool: 'set_note', fx: { strict: true }, card: true },
+  ]
+  for (const row of rows) {
+    it(`wording matches the card actually raised: ${row.name}`, async () => {
+      const a = await mkApps({
+        fx: row.fx,
+        ...(row.trust ? { config: (c) => ({ ...c, trust_mode: true }) } : {}),
+      })
+      live.push(a)
+      const listing = (await a.h.bridge.callTool('list_apps', {})).content[0]?.text ?? ''
+      expect(listing).toContain(`${row.tool}: ${row.card ? 'card' : 'no tap'}`)
+      const view = await a.showView()
+      const req = await a.call(view.viewId, row.tool, {})
+      await a.waitFor(() => readPending(a.fx.P, req.request_id) !== undefined, 3000, 'pending file')
+      expect(readPending(a.fx.P, req.request_id)?.state).toBe(row.card ? 'awaiting_card' : 'authorised')
+    })
+  }
 })

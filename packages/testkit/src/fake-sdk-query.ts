@@ -31,7 +31,11 @@ export type FakeSdkOptions = {
   /** The commands the session lists: in the init message (`slash_commands`) and from `supportedCommands()`. Absent: none listed. */
   commands?: Array<{ name: string; description?: string; argumentHint?: string }>
   /** The MCP servers the session has (`mcpServerStatus()`); `toggleMcpServer()` flips one between `disabled` and `connected`. Absent: none. */
-  mcp?: Array<{ name: string; status: string }>
+  mcp?: Array<{ name: string; status: string; config?: unknown; scope?: string; tools?: Array<{ name: string }> }>
+  /** The sign-in page `mcpAuthenticate()` hands back, and how long (ms, on the real clock) each sign-in call takes. Absent: no page. */
+  signIn?: { authUrl?: string; callMs?: number }
+  /** What `setMcpServers()` does: answer with these errors (by server name), never answer (a wedged call), or throw. Absent: answers with no errors. */
+  setMcpServers?: { errors: Record<string, string> } | 'hang' | 'throw'
   /** What `getContextUsage()` answers (the numbers of the session's own `/context`). Absent: the call fails, as on a child that cannot answer it. */
   contextUsage?:
     | { totalTokens: number; maxTokens: number; rawMaxTokens: number; percentage: number; model?: string }
@@ -326,14 +330,63 @@ export class FakeSdkChild {
 
   /** The `toggleMcpServer(name, enabled)` calls, in order. */
   readonly toggles: Array<[string, boolean]> = []
-  private mcpServers: Array<{ name: string; status: string }> | undefined
+  /** The sign-in calls, in order (`authenticate:<name>`, `submit:<name>`, `reconnect:<name>`): what was asked, never what was sent. */
+  readonly signInCalls: string[] = []
+  private mcpServers:
+    | Array<{ name: string; status: string; config?: unknown; scope?: string; tools?: Array<{ name: string }> }>
+    | undefined
   private servers() {
-    if (!this.mcpServers) this.mcpServers = (this.o.mcp ?? []).map((m) => ({ ...m }))
+    if (!this.mcpServers) {
+      this.mcpServers = (this.o.mcp ?? []).map((m) => ({ ...m }))
+      this.takeServers(this.options.mcpServers as Record<string, unknown> | undefined)
+    }
     return this.mcpServers
   }
 
-  async mcpServerStatus(): Promise<Array<{ name: string; status: string }>> {
+  /** The names `takeServers` put in the list (what a later `setMcpServers()` may take out again). */
+  private taken = new Set<string>()
+  /** The servers named in `options.mcpServers` / `setMcpServers()` join the status list (not talos-app's in-process one). As the real
+   * session: a web address with no headers answers `needs-auth` until a sign-in + `reconnectMcpServer()`, any other is `connected`.
+   * `replace`: a `setMcpServers()` set is the whole set, so a server it no longer names leaves the list (one already there keeps its status). */
+  private takeServers(set: Record<string, unknown> | undefined, replace = false) {
+    const list = this.mcpServers
+    // an explicit `mcp` list is the whole status: nothing joins it
+    if (!list || !set || this.o.mcp) return
+    if (replace)
+      for (const name of [...this.taken])
+        if (!(name in set)) {
+          this.taken.delete(name)
+          const at = list.findIndex((m) => m.name === name)
+          if (at >= 0) list.splice(at, 1)
+        }
+    for (const [name, c] of Object.entries(set)) {
+      const cfg = c as { type?: string; headers?: Record<string, string> }
+      if (cfg.type === 'sdk' || list.some((m) => m.name === name)) continue
+      const bare = cfg.type === 'http' && Object.keys(cfg.headers ?? {}).length === 0
+      list.push({ name, status: bare ? 'needs-auth' : 'connected' })
+      this.taken.add(name)
+    }
+  }
+
+  async mcpServerStatus(): Promise<
+    Array<{ name: string; status: string; config?: unknown; scope?: string; tools?: Array<{ name: string }> }>
+  > {
     return this.servers().map((m) => ({ ...m }))
+  }
+
+  private async signInCall(note: string): Promise<void> {
+    this.signInCalls.push(note)
+    const ms = this.o.signIn?.callMs ?? 0
+    if (ms > 0) await new Promise<void>((r) => setTimeout(r, ms))
+  }
+  /** As the real call: the sign-in page of a server that needs one. */
+  async mcpAuthenticate(name: string): Promise<unknown> {
+    await this.signInCall(`authenticate:${name}`)
+    return { requiresUserAction: true, authUrl: this.o.signIn?.authUrl }
+  }
+  async mcpSubmitOAuthCallbackUrl(name: string, _callbackUrl: string): Promise<unknown> {
+    await this.signInCall(`submit:${name}`)
+    return {}
   }
 
   /** As the real call: it throws for a server the session does not have. */
@@ -358,6 +411,39 @@ export class FakeSdkChild {
   async applyFlagSettings(settings: Record<string, unknown>): Promise<void> {
     if (this.closed) throw new Error('Query closed')
     this.flagSettings.push(settings)
+  }
+
+  /** The `reconnectMcpServer(name)` and `mcpClearAuth(name)` calls, in order. */
+  readonly reconnects: string[] = []
+  readonly clearAuths: string[] = []
+
+  /** As the real call: it throws for a server the session does not have. A reconnect of a server that was signed in to leaves it connected. */
+  async reconnectMcpServer(name: string): Promise<void> {
+    if (!this.servers().some((m) => m.name === name)) throw new Error(`No MCP server found with name: ${name}`)
+    this.reconnects.push(name)
+    await this.signInCall(`reconnect:${name}`)
+    const server = this.servers().find((m) => m.name === name)
+    if (server) server.status = 'connected'
+  }
+
+  async mcpClearAuth(name: string): Promise<unknown> {
+    if (!this.servers().some((m) => m.name === name)) throw new Error(`No MCP server found with name: ${name}`)
+    this.clearAuths.push(name)
+    return {}
+  }
+
+  /** The `setMcpServers(servers)` calls, in order (the sets as given). */
+  readonly mcpSets: Array<Record<string, unknown>> = []
+
+  async setMcpServers(servers: Record<string, unknown>) {
+    this.mcpSets.push(servers)
+    this.servers()
+    const removed = [...this.taken].filter((n) => !(n in servers))
+    this.takeServers(servers, true)
+    const how = this.o.setMcpServers
+    if (how === 'hang') return new Promise<never>(() => {})
+    if (how === 'throw') throw new Error('the set failed with a header Authorization: Bearer sk-example-secret')
+    return { added: Object.keys(servers), removed, errors: how?.errors ?? {} }
   }
 
   /** The `getContextUsage(opts)` calls' options, in order. */

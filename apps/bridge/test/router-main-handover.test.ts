@@ -581,3 +581,82 @@ test('reading an update resend emits a valid seen receipt for the owner message'
     ctx.transport.sendEphemeral = send
   }
 })
+
+test('pruning after a backward clock correction does not redeliver a claimed message', async () => {
+  const { bridge } = await hub()
+  const { fakeClock } = await import('@talos-app/testkit')
+  const clock = fakeClock('2026-11-12T12:00:00Z')
+  const ctx = { ...bridge.ctx, clock }
+  const store = workerStoreOf(ctx)
+  const sentAt = clock.now()
+  const id = 'm_01K0000000000000000000000B'
+  store.addRoute({
+    message_id: id,
+    thread_id: 'trip',
+    notification: ownerNote(id),
+    woke_at: sentAt,
+    deadline_at: sentAt + 60_000,
+    cold: false,
+  })
+  clock.set(sentAt - 60_000)
+  const read = () => readInbound(ctx, 'trip').messages.map((m) => m.meta.message_id)
+  expect(read()).toEqual([id])
+  expect(read()).toEqual([])
+  clock.set(sentAt + 7 * 24 * 3600_000 - 30_000)
+  store.prune(clock.now())
+  expect(read()).toEqual([])
+})
+
+describe('dedicated sessions turned off while a routed message is replayed', () => {
+  async function setup1061() {
+    const hh = await hub()
+    liveWorker(hh)
+    const ctx = hh.bridge.ctx
+    const main = recorder()
+    const router = new ThreadRouter(ctx, main.emit)
+    const { DedicatedConfig, newId } = await import('@talos-app/protocol')
+    const disable = () => ctx.config.update((c) => ({ ...c, dedicated: DedicatedConfig.parse({ enabled: false }) }))
+    return { ctx, main, router, disable, id: newId('m') }
+  }
+
+  test('a replay after disabling dedicated sessions respects the worker’s claim', async () => {
+    const { ctx, main, router, disable, id } = await setup1061()
+    const n = ownerNote(id)
+    try {
+      await router.route(n)
+      expect(readInbound(ctx, 'trip').messages.map((m) => m.meta.message_id)).toEqual([id])
+      disable()
+      expect(router.decide(n).to).toBe('main')
+      await router.route(n)
+      expect(main.got.map((m) => m.meta.message_id)).toEqual([])
+    } finally {
+      router.close()
+    }
+  })
+
+  test('a routed message the worker did not read still reaches main once after disabling', async () => {
+    const { main, router, disable, id } = await setup1061()
+    const n = ownerNote(id)
+    try {
+      await router.route(n)
+      disable()
+      await router.route(n)
+      expect(main.got.map((m) => m.meta.message_id)).toEqual([id])
+      await router.route(n)
+      expect(main.got.map((m) => m.meta.message_id)).toEqual([id])
+    } finally {
+      router.close()
+    }
+  })
+
+  test('a new message with no route row goes straight to main after disabling', async () => {
+    const { main, router, disable, id } = await setup1061()
+    try {
+      disable()
+      await router.route(ownerNote(id))
+      expect(main.got.map((m) => m.meta.message_id)).toEqual([id])
+    } finally {
+      router.close()
+    }
+  })
+})

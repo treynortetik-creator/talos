@@ -17,3 +17,13 @@ it('explains an empty file and continues uploading the other files', async () =>
   expect(send.mock.calls.map(([file]) => file.size)).toEqual([1])
   expect(await screen.findByRole('treeitem', { name: 'control.txt' })).toBeTruthy()
 })
+
+it('explains the 200-character name limit before sending the bytes', async () => {
+  const client = setup()
+  const send = vi.spyOn(client, 'uploadMedia')
+  renderWith(<ThreadFilesScreen />, client, '/files?t=general')
+  const files = [new File(['sample'], `${'a'.repeat(197)}.txt`)]
+  fireEvent.change(await screen.findByTestId('files-upload-input'), { target: { files } })
+  await waitFor(() => expect(screen.getByTestId('files-upload-line').textContent).toMatch(/200|shorten|rename/i))
+  expect(send).not.toHaveBeenCalled()
+})

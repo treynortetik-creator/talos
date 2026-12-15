@@ -348,4 +348,25 @@ describe('the review of 2026-11-11', () => {
     expect(readFileSync(md(), 'utf8')).toBe('the agent, just now\n')
     expect(readdirSync(root)).toEqual(['AGENTS.md'])
   })
+
+  test('a Settings save does not become an outside edit after a record-write failure', async () => {
+    const first = await svc.write({ thread_id: T, text: 'first', base_sha: null })
+    const prev = join(home, 'threads', T, 'agents-md.prev')
+    mkdirSync(prev)
+    const second = await svc.write({ thread_id: T, text: 'second', base_sha: first.sha })
+    expect(second.saved).toBe(true)
+    expect(readFileSync(md(), 'utf8')).toBe('second')
+    rmSync(prev, { recursive: true })
+    expect(await make().changedOutside(T)).toBe(false)
+  })
+
+  test('a cut outside diff keeps whole Unicode characters', async () => {
+    const { AGENTS_MD_DIFF_MAX, lineDiff } = await import('@talos-app/protocol')
+    await svc.write({ thread_id: T, text: 'old', base_sha: null })
+    const prefix = lineDiff('old', 'X').indexOf('X')
+    writeFileSync(md(), `${'a'.repeat(AGENTS_MD_DIFF_MAX - prefix - 1)}😀tail`)
+    const diff = (await svc.read({ thread_id: T })).outside_diff
+    expect(diff).toContain('… (cut)')
+    expect((diff as unknown as { isWellFormed(): boolean }).isWellFormed()).toBe(true)
+  })
 })

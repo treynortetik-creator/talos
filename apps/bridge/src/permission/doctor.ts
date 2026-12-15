@@ -37,6 +37,11 @@ export function channelNames(line: string): string[] {
       if (inList && eq > 0) pushEntry(t.slice(eq + 1), out)
       continue
     }
+    // A short option (`-p <prompt>`) ends the channel list; what follows it is not a channel.
+    if (/^-[A-Za-z]/.test(t)) {
+      inList = false
+      continue
+    }
     if (inList) pushEntry(t, out)
   }
   return out

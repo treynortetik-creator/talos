@@ -134,6 +134,8 @@ export class FilesPutService {
       }
       // the fence after the fetch too: a marker or a folder changed during the download counts
       const target = await this.fenceOf(f.thread_id, f.dir)
+      // the thread's folder moved during the download: the owner chose the first one, so nothing goes into the new one
+      if (target.dir !== first.dir) throw new ReadError('bad_frame', FILES_PUT_WORDING.folder)
       if (!target.allows(name)) throw new ReadError('bad_frame', FILES_PUT_WORDING.protectedName)
       const got = createExclusive(target.dir, name, bytes, target.allows)
       return { thread_id: f.thread_id, dir: f.dir, name: got, size: bytes.length }

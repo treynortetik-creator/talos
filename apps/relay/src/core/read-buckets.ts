@@ -1,9 +1,11 @@
 // Per-socket rate buckets and timeouts for the relay's signed reads. Other reads use the default memory bucket and timeout.
-import { FILES_PUT_ANSWER_MS, READINESS_ANSWER_MS } from '@talos-app/protocol'
+import { FILES_PUT_ANSWER_MS, MCP_SIGN_IN_ANSWER_MS, READINESS_ANSWER_MS } from '@talos-app/protocol'
 
 export const READ_ANSWER_MS: Partial<Record<string, number>> = {
   'files.put': FILES_PUT_ANSWER_MS,
   'readiness.request': READINESS_ANSWER_MS,
+  mcp_sign_in_start: MCP_SIGN_IN_ANSWER_MS,
+  mcp_sign_in_complete: MCP_SIGN_IN_ANSWER_MS,
 }
 
 export const READ_BUCKETS: Partial<Record<string, string>> = {
@@ -18,5 +20,7 @@ export const READ_BUCKETS: Partial<Record<string, string>> = {
   'agents_md.write': 'files',
   'files.put': 'files',
   'bug.context': 'bug_context',
+  mcp_sign_in_start: 'mcp_sign_in', // a few a minute at most: each one reaches the owner's own computer
+  mcp_sign_in_complete: 'mcp_sign_in',
   'thread.trace.request': 'trace', // polled every couple of seconds while the sheet is open
 }

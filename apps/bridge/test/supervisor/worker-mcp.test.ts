@@ -1154,6 +1154,84 @@ describe('the planner with a list', () => {
   })
 })
 
+describe('tools added from the app are selectable next to the owner’s own', () => {
+  const ADDED_SECRET = 'sk-example-added-not-real-777'
+  function world() {
+    const t = new Tree()
+    t.standard()
+    t.write(join(t.talosHome, 'mcp-added.json'), {
+      v: 1,
+      servers: [
+        {
+          name: 'example-notes',
+          type: 'http',
+          url: 'https://tools.example.test/mcp',
+          headers: { Authorization: `Bearer ${ADDED_SECRET}` },
+        },
+        { name: 'example-files', type: 'stdio', command: 'npx', args: ['-y', 'example-files-server'], env: {} },
+        // the owner's own definition of this name wins
+        { name: 'github', type: 'stdio', command: 'not-this-one', args: [], env: {} },
+      ],
+    })
+    const planner = workerPlanner({
+      threadFolders: () => [],
+      kitVendor: sealedRelease(),
+      talosHome: t.talosHome,
+      userHome: t.home,
+      agentDir: t.agentDir,
+      claudeDir: t.claudeDir,
+      resolveClaude: () => '/usr/bin/claude',
+      mainArgs: () => ['--permission-mode=default'],
+      managedDir: NO_MANAGED,
+    })
+    const plan = (mcpAllow: string[]) =>
+      planner({
+        thread: { id: 'trip', cwd: t.cwd, model: 'inherit', effort: null, parentCwd: null, mcpAllow },
+        sessionId: SID,
+        resume: false,
+        nonce: 'ab'.repeat(16),
+        baseEnv: { PATH: '/usr/bin', HOME: t.home },
+      })
+    return { t, plan }
+  }
+  const file = (t: Tree): Json => JSON.parse(readFileSync(t.mcpFile, 'utf8'))
+
+  it('the plan copies an added tool into the generated file, and denies the added tools the list leaves out', () => {
+    const { t } = world()
+    const p = t.mustPlan(['example-notes'])
+    expect(p.allowed).toEqual(['example-notes'])
+    expect(p.missing).toEqual([])
+    expect(JSON.parse(p.configJSON).mcpServers['example-notes']).toMatchObject({
+      type: 'http',
+      url: 'https://tools.example.test/mcp',
+    })
+    expect(p.denyRules).toContain('mcp__example-files__*')
+    expect(p.denyRules).not.toContain('mcp__example-notes__*')
+    expect(p.refusal).toBeNull()
+  })
+  it('without the added list the same name is missing (the tool is only found because it was added)', () => {
+    const t = new Tree()
+    t.standard()
+    expect(t.mustPlan(['example-notes']).missing).toEqual(['example-notes'])
+  })
+  it('the owner’s own definition of a name keeps its definition', () => {
+    const { t } = world()
+    const p = t.mustPlan(['github'])
+    expect(JSON.parse(p.configJSON).mcpServers.github.command).toBe('npx')
+  })
+  onCaseExactTmp(
+    'through the planner: Main’s ceiling lets the list name an added tool, and the file holds it (0600)',
+    () => {
+      const { t, plan } = world()
+      const p = plan(['example-notes', 'github'])
+      if ('refused' in p) throw new Error(p.refused.detail)
+      expect(statSync(t.mcpFile).mode & 0o777).toBe(0o600)
+      expect(Object.keys(file(t).mcpServers).sort()).toEqual(['example-notes', 'github', 'talos-app'])
+      expect(JSON.stringify(p)).not.toContain(ADDED_SECRET)
+    },
+  )
+})
+
 describe('the list as config.json has it', () => {
   const config = (opts: unknown) => ({
     default_thread: 'general',

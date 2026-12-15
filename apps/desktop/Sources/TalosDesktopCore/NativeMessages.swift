@@ -31,7 +31,8 @@ public enum WebToNative: Equatable, Sendable {
   /// The Terminal screen was left (`terminal_leave`). A `terminal_view` with no rect is only "no terminal to show right now".
   case terminalLeave
   /// Where the page's open modal sheet is (`modal_view`), or nil when none is: the companion keeps off it.
-  case modalView(TerminalViewRect?)
+  /// `composer`: the rectangle is the message composer's box, not a sheet (issue 1416): he stays off it but may walk clear of it.
+  case modalView(TerminalViewRect?, composer: Bool)
   /// Choose… next to a thread's folder (`pick_folder`): show the open panel, beginning at `start` when it is given.
   case pickFolder(req: String, start: String?)
   /// Where the page left room for a thread's Terminal pane, or nil while the slot is not showing (`shell_pane`). Geometry and a
@@ -155,10 +156,15 @@ public enum WebToNative: Equatable, Sendable {
       }
       return .captureAck(req: req, ok: ok, reason: reason)
     case "modal_view":
-      guard only(["rect"]) else { return nil }
-      if o["rect"] is NSNull { return .modalView(nil) }
+      guard allowed(required: ["rect"], optional: ["composer"]) else { return nil }
+      var composer = false
+      if let raw = o["composer"] {
+        guard let b = raw as? Bool, b else { return nil }  // only ever true
+        composer = true
+      }
+      if o["rect"] is NSNull { return .modalView(nil, composer: false) }
       guard let r = rect(o["rect"]) else { return nil }
-      return .modalView(r)
+      return .modalView(r, composer: composer)
     case "terminal_view":
       guard allowed(required: ["rect"], optional: ["session"]) else { return nil }
       // Absent = Main (a page that predates the tabs). Present and not "main" or a thread id = refused, the whole message.

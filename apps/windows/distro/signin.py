@@ -288,9 +288,14 @@ def main():
             fail("not_a_code", "That is not a sign-in code. Copy the whole code the sign-in page shows, then try again.")
         del out[:]
         os.write(fd, line.encode() + b"\r")
+        # the pty (or Claude Code) shows the typed code back; what was sent is not Claude's answer, and a code with the
+        # letters "expired" in it must not read as an expiry error (#1194)
+        sent = line
         line = None
 
         def result(t):
+            if sent:
+                t = t.replace(sent, "")
             m = TOKEN_DONE.search(t)
             if m:
                 return ("token", m.group(1))
@@ -304,6 +309,7 @@ def main():
             return None
 
         got = read_until(RESULT_WAIT_S, result)
+        sent = None
         if not got:
             fail("no_answer", "The code was sent, but there was no answer from Claude in %d seconds. Make sure this PC is online."
                  % RESULT_WAIT_S)

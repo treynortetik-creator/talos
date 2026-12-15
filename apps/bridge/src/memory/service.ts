@@ -1,7 +1,7 @@
 // The memory browser (docs/V2-FEATURES.md V5): read-only tree, chunked notes and FTS5 search over the folders listed in
 // memory.json. Nothing here ever writes under the agent dir. Logs carry ids and counts only, never names or text.
 import { Database } from 'bun:sqlite'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { type FSWatcher, lstatSync, rmSync, watch } from 'node:fs'
 import {
   buildFtsQuery,
@@ -83,7 +83,7 @@ const YIELD_BYTES = 2 * 1024 * 1024
 const MEM_FTS_DDL = `CREATE VIRTUAL TABLE IF NOT EXISTS mem_fts USING fts5(title, body,
   tokenize = 'unicode61 remove_diacritics 2', prefix = '2 3')`
 /** Bump to force every install to rebuild its search index once. */
-const INDEX_VERSION = 4
+const INDEX_VERSION = 6
 
 /** Replaces the live index's rows with the ones in the finished index file `from`, in one transaction. */
 function swapIndex(live: Database, from: string) {
@@ -191,6 +191,8 @@ export class MemoryBrowser implements MemoryService {
           db.exec(`PRAGMA user_version = ${INDEX_VERSION}`)
         })()
       }
+      // where each root's folder really was when its rows were indexed (set-root can point it at another folder)
+      db.exec('CREATE TABLE IF NOT EXISTS idx_roots (root TEXT PRIMARY KEY, dir TEXT NOT NULL)')
       this.db = db
       return true
     } catch (e) {
@@ -398,6 +400,25 @@ export class MemoryBrowser implements MemoryService {
         have.set(`${r.root}\0${r.path}`, r)
       const del = db.prepare('DELETE FROM idx_files WHERE id = ?')
       const delFts = db.prepare('DELETE FROM mem_fts WHERE rowid = ?')
+      // A root whose folder moved keeps no rows: matching path, size and mtime in the new folder prove nothing.
+      const dirOf = new Map<string, string>()
+      for (const r of db.query('SELECT root, dir FROM idx_roots').all() as Array<{ root: string; dir: string }>)
+        dirOf.set(r.root, r.dir)
+      const upRoot = db.prepare(
+        'INSERT INTO idx_roots (root, dir) VALUES (?, ?) ON CONFLICT(root) DO UPDATE SET dir = excluded.dir',
+      )
+      for (const r of scope.roots) {
+        if (dirOf.get(r.id) === r.dir) continue
+        for (const [key, row] of have) {
+          if (!key.startsWith(`${r.id}\0`)) continue
+          write(() => {
+            del.run(row.id)
+            delFts.run(row.id)
+          })
+          have.delete(key)
+        }
+        write(() => upRoot.run(r.id, r.dir))
+      }
       // gone, or no longer visible (an exclude was added, a .talos-private appeared)
       for (const [key, r] of have) {
         const [root, path] = key.split('\0') as [string, string]
@@ -431,6 +452,7 @@ export class MemoryBrowser implements MemoryService {
           const old = have.get(`${rootId}\0${path}`)
           const prefixBytes = Math.min(info.size, maxBytes)
           if (old && old.size === info.size && old.mtime_ms === info.mtimeMs && old.prefix_bytes === prefixBytes) {
+            if (info.title !== old.title) this.titleGen++
             info.title = old.title
             textBytes += prefixBytes
             continue
@@ -468,6 +490,7 @@ export class MemoryBrowser implements MemoryService {
           }
           const text = loaded.buf.toString('utf8')
           const title = titleOf(text, path.split('/').pop() as string)
+          if (info.title !== title) this.titleGen++
           info.title = title
           textBytes += Buffer.byteLength(text)
           // the same transaction: a kill between the row and its text would leave a row that claims the note is indexed
@@ -507,7 +530,8 @@ export class MemoryBrowser implements MemoryService {
   async reindex() {
     const live = this.db
     if (live) {
-      const scratch = `${this.o.indexPath ?? memoryIndexPath(this.o.home)}.new`
+      // unique per rebuild so overlapping reindexes never share (or clean up) each other's file
+      const scratch = `${this.o.indexPath ?? memoryIndexPath(this.o.home)}.new-${process.pid}-${randomUUID()}`
       const clear = () => {
         for (const ext of ['', '-wal', '-shm']) rmSync(scratch + ext, { force: true })
       }
@@ -568,13 +592,19 @@ export class MemoryBrowser implements MemoryService {
   }
 
   /** Built once per file list (a new walk makes a new map), so opening the graph again is instant. */
-  private graphCache: { files: Map<string, Map<string, Info>>; body: GraphBody } | null = null
+  private graphCache: { files: Map<string, Map<string, Info>>; gen: number; body: GraphBody } | null = null
+  /** Bumped whenever indexing fills in a title in place, which a file-map identity check cannot see. */
+  private titleGen = 0
 
   graph(): GraphBody {
     const scope = this.need()
     const c = this.graphCache
     // reused only while every note in it may still be shown (a private marker or a move since the walk rebuilds it)
-    if (c?.files === this.files && c.body.nodes.every((n) => scope.allowed(c.body.roots[n.r]?.id ?? '', n.p)))
+    if (
+      c?.files === this.files &&
+      c.gen === this.titleGen &&
+      c.body.nodes.every((n) => scope.allowed(c.body.roots[n.r]?.id ?? '', n.p))
+    )
       return c.body
     const body = buildGraph({
       roots: scope.roots.map((r) => ({ id: r.id, label: r.cfg.label })),
@@ -582,7 +612,7 @@ export class MemoryBrowser implements MemoryService {
       read: (r, p) => this.loadFile(scope, r, p)?.buf.toString('utf8') ?? null,
       visible: (r, p) => scope.allowed(r, p),
     })
-    this.graphCache = { files: this.files, body }
+    this.graphCache = { files: this.files, gen: this.titleGen, body }
     return body
   }
 

@@ -27,6 +27,12 @@ class DueForSession(unittest.TestCase):
     def ids(self, now, **kw):
         return [(d["id"], d["ds"]) for d in due_session(self.e, now, **kw)["due"]]
 
+    def test_spring_forward_preserves_thirty_minute_catchup_window(self):
+        self.e.set_jobs([job("early", time="01:50", days="daily", catchup_min=30,
+                             in_session=True, headless=False)])
+        self.assertIn(("early", "2026-03-08"), self.ids("2026-03-08T01:55:00-05:00", tz=NY))
+        self.assertIn(("early", "2026-03-08"), self.ids("2026-03-08T03:05:00-04:00", tz=NY))
+
     def test_offered_at_fire_time_with_no_grace_and_never_a_headless_job(self):
         self.assertEqual(self.ids("2026-10-05T07:29"), [])
         self.assertEqual(self.ids("2026-10-05T07:30"), [("morning", "2026-10-05")])      # the headless tick would wait grace_min; the session does not

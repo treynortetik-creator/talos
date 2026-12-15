@@ -1,0 +1,54 @@
+// Main's half of the Tools tab: the SDK's tool-server list (`mcpServerStatus()`) written to the file the bridge sends the app from
+// (session.mcp_servers, session/main-mcp-servers.ts). Read at init, after each /mcp command, and now and then while Main runs.
+// Apart from main-sdk-mcp.ts, which keeps only the servers that need a sign-in.
+import { mcpServersFromSdk } from '@talos-app/protocol'
+import { realClock } from '../clock.ts'
+import type { SdkQuery } from '../sdk-thread/port.ts'
+import { bounded } from '../sdk-thread/runner-util.ts'
+import { writeMainMcpServers } from '../session/main-mcp-servers.ts'
+
+export class MainMcpList {
+  private readAt = 0
+  private pending = false
+  private reading = false
+
+  constructor(
+    private readonly d: {
+      home: () => string
+      /** The live session's id: none, nothing is written. */
+      session: () => string | undefined
+      wallMs: () => number
+      current: () => SdkQuery | null
+    },
+  ) {}
+
+  /** A server still starting is read again soon; a settled list only now and then (a sign-in done elsewhere changes it). */
+  tick(active: SdkQuery) {
+    if (this.d.wallMs() - this.readAt > (this.pending ? 3_000 : 60_000)) void this.publish(active)
+  }
+
+  /** After a typed /mcp command (enable, disable, reconnect...): the list follows. */
+  after<T>(active: SdkQuery, text: string, answer: Promise<T>): Promise<T> {
+    return answer.finally(() => {
+      if (/^\/mcp(\s|$)/.test(text.trim())) void this.publish(active)
+    })
+  }
+
+  /** Never throws; one read at a time. */
+  async publish(active: SdkQuery) {
+    const session = this.d.session()
+    if (this.reading || !active.mcpServerStatus || this.d.current() !== active || !session) return
+    this.reading = true
+    this.readAt = this.d.wallMs()
+    try {
+      const servers = mcpServersFromSdk(await bounded(realClock, active.mcpServerStatus(), 10_000))
+      if (this.d.current() !== active || this.d.session() !== session) return
+      this.pending = servers.some((x) => x.status === 'pending')
+      writeMainMcpServers(this.d.home(), session, this.d.wallMs(), servers)
+    } catch {
+      // the next read tries again
+    } finally {
+      this.reading = false
+    }
+  }
+}

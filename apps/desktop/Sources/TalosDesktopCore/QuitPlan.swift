@@ -39,6 +39,11 @@ public enum QuitPlan {
     return .terminateNow
   }
 
+  /// Whether this quit's stop goes to the background helper for SDK Main too. Only the owner's "Quit and stop" does (#1467): a plain
+  /// quit on the app's own terminal stops the app's pane, and the helper keeps SDK Main running past the app. A Stop sent on a plain
+  /// quit stood as the owner's and kept SDK Main off after the runtime went back to the SDK (#1555).
+  public static func stopsSdkMain(stopRequested: Bool, onSdk: Bool) -> Bool { onSdk && stopRequested }
+
   /// The longest a quit waits for the stop (SIGTERM, then SIGKILL after the grace). Logout never waits at all.
   public static let stopLimit: Double = 15
 }

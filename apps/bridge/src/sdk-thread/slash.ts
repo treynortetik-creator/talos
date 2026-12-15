@@ -4,17 +4,29 @@
 // does not list (the CLI answers it in its own words). Only a sign-out is refused. Nothing is dropped without an answer.
 // The command list is the SDK's own (`supportedCommands()`, else the names the init message gave), never a list kept here.
 import { typedCommandLine } from '@talos-app/protocol'
+import { writeThreadNeeds } from '../session/mcp-signin-needs.ts'
 import { isSlashCommand, resolveMessageDispatch, type ThreadProjection } from './command-policy.ts'
 import { CONTEXT_ASK_MS } from './context-meter.ts'
+import {
+  MCP_SIGN_IN,
+  MCP_SIGN_IN_WORDS,
+  type McpSignInFlow,
+  type McpSignInQuery,
+  type McpSignInResult,
+  mcpSignInComplete,
+  mcpSignInStart,
+  needsSignIn,
+} from './mcp-signin.ts'
 import type { SdkContextUsage } from './port.ts'
 import { SLASH_REPLY_MS, type SlashReplyPort, type SlashReplyWait } from './slash-reply.ts'
 import { answerSetting, type SlashSettings } from './slash-setting.ts'
 import type { SdkState } from './states.ts'
 
 export type SdkCommandInfo = { name: string; description?: string; argumentHint?: string }
-export type SlashAnswer = { ok: boolean; text: string }
+/** `url` and `status` ride only on a sign-in's answer (mcp-signin.ts) and only to the bridge that asked: never into a thread. */
+export type SlashAnswer = { ok: boolean; text: string; url?: string; status?: string }
 /** One MCP server as the SDK's `mcpServerStatus()` reports it (the name and the status are all that is read). */
-export type SdkMcpInfo = { name: string; status: string }
+export type SdkMcpInfo = { name: string; status: string; config?: unknown }
 
 /** What the answer needs of one session (the runner builds it). */
 export interface SlashSeat {
@@ -27,6 +39,13 @@ export interface SlashSeat {
   mcp?: {
     status(): Promise<SdkMcpInfo[]>
     toggle(name: string, enabled: boolean): Promise<void>
+    reconnect(name: string): Promise<void>
+    clearAuth(name: string): Promise<void>
+    /** Signing in to a server that needs it; absent where no card can be raised (a thread's runner) or the session cannot be asked. */
+    signIn?: {
+      start(name: string): Promise<McpSignInResult>
+      complete(name: string, pasted?: string): Promise<McpSignInResult>
+    }
   }
   /** The session's own `/context` figures, asked through the SDK; absent when the session cannot be asked. */
   context?: { usage(): Promise<SdkContextUsage> }
@@ -47,22 +66,27 @@ export const SLASH_WORDS = {
   sent: (name: string) => `Sent /${name} to the session.`,
   context: (used: string, window: string, percent: number) => `Context: ${used} of ${window} tokens (${percent}%).`,
   mcpNone: 'The session has no MCP servers.',
-  mcpLine: (name: string, status: string) => `${name}: ${status}`,
+  mcpLine: (name: string, status: string) =>
+    needsSignIn({ status }) ? `${name}: ${status} (${MCP_SIGN_IN_WORDS.needsAuthMark})` : `${name}: ${status}`,
   mcpNoServer: (name: string) => `The session has no MCP server called ${name}.`,
   mcpOff: (name: string) => `${name} is off now.`,
   mcpOn: (name: string) => `${name} is on now.`,
   mcpFailed: (name: string) => `Couldn't change ${name}. Try again.`,
   mcpUsage: (verb: string) => `Say which server: /mcp ${verb} <name>.`,
+  mcpReconnected: (name: string) => `${name} is reconnecting.`,
+  mcpSignedOut: (name: string) => `Signed out of ${name}.`,
 }
 
 /**
- * `/mcp` for a session that has no terminal: bare, it lists the servers one per line; `enable|disable <name>` flips one through the
- * SDK. Anything else (`/mcp add ...`) is not handled here (undefined): it takes the usual road. Nothing is typed into the session.
+ * `/mcp` for a session that has no terminal: bare, it lists the servers one per line; `enable|disable <name>` flips one, `reconnect <name>` redials one and
+ * `sign-out <name>` forgets its sign-in, all through the SDK. Anything else (`/mcp add ...`) is not handled here (undefined): it takes the usual road. Nothing is typed into the session.
  */
-async function answerMcp(seat: SlashSeat, args: string): Promise<SlashAnswer | undefined> {
+async function answerMcp(seat: SlashSeat, args: string, owner: boolean): Promise<SlashAnswer | undefined> {
   const [verb = '', ...rest] = args.split(/\s+/).filter(Boolean)
+  // a sign-in verb is always answered, never typed into the session (it carries a login code): not the owner's, or no way to sign in, is a refusal
+  if (verb === MCP_SIGN_IN.startVerb || verb === MCP_SIGN_IN.completeVerb) return answerSignIn(seat, verb, rest, owner)
   const on = verb === 'enable'
-  if (verb !== '' && !on && verb !== 'disable') return undefined
+  if (verb !== '' && !on && !['disable', 'reconnect', 'sign-out'].includes(verb)) return undefined
   if (seat.state !== 'idle' && seat.state !== 'running') return { ok: false, text: SLASH_WORDS.notRunning }
   const mcp = seat.mcp
   if (!mcp) return undefined
@@ -78,10 +102,37 @@ async function answerMcp(seat: SlashSeat, args: string): Promise<SlashAnswer | u
     const name = rest.join(' ')
     if (!name) return { ok: false, text: SLASH_WORDS.mcpUsage(verb) }
     if (!servers.some((m) => m.name === name)) return { ok: false, text: SLASH_WORDS.mcpNoServer(name) }
+    if (verb === 'reconnect') {
+      await mcp.reconnect(name)
+      return { ok: true, text: SLASH_WORDS.mcpReconnected(name) }
+    }
+    if (verb === 'sign-out') {
+      await mcp.clearAuth(name)
+      return { ok: true, text: SLASH_WORDS.mcpSignedOut(name) }
+    }
     await mcp.toggle(name, on)
     return { ok: true, text: on ? SLASH_WORDS.mcpOn(name) : SLASH_WORDS.mcpOff(name) }
   } catch {
     return { ok: false, text: verb === '' ? SLASH_WORDS.notRunning : SLASH_WORDS.mcpFailed(rest.join(' ')) }
+  }
+}
+
+async function answerSignIn(seat: SlashSeat, verb: string, rest: string[], owner: boolean): Promise<SlashAnswer> {
+  if (!owner) return { ok: false, text: MCP_SIGN_IN_WORDS.ownerOnly }
+  if (seat.state !== 'idle' && seat.state !== 'running') return { ok: false, text: SLASH_WORDS.notRunning }
+  const signIn = seat.mcp?.signIn
+  if (!signIn) return { ok: false, text: MCP_SIGN_IN_WORDS.cantAsk }
+  const done = verb === MCP_SIGN_IN.completeVerb
+  // `done <name> [<address>]`: the address is the last word when there is more than the name
+  const pasted = done && rest.length > 1 ? rest[rest.length - 1] : undefined
+  const name = (done && pasted !== undefined ? rest.slice(0, -1) : rest).join(' ')
+  if (!name) return { ok: false, text: MCP_SIGN_IN_WORDS.usage(verb) }
+  try {
+    const r = done ? await signIn.complete(name, pasted) : await signIn.start(name)
+    return { ok: r.ok, text: r.text, ...(r.url ? { url: r.url } : {}), ...(r.status ? { status: r.status } : {}) }
+  } catch {
+    // an error's own text can quote the address: it is never passed on
+    return { ok: false, text: MCP_SIGN_IN_WORDS.startFailed(name) }
   }
 }
 
@@ -148,7 +199,9 @@ const isSignInOrOut = (name: string) => ['logout', 'login'].includes(name.toLowe
 export async function answerSlash(
   seat: SlashSeat,
   text: string,
-  opts: { budgetMs?: number; now?: () => number } = {},
+  /** `owner`: the line came from the owner's own signed control (a wake the hub wrote with `by: owner`, or the bridge's request to
+   * Main). Only that may sign in to a server. */
+  opts: { budgetMs?: number; now?: () => number; owner?: boolean } = {},
 ): Promise<SlashAnswer> {
   const now = opts.now ?? Date.now
   const started = now()
@@ -159,7 +212,7 @@ export async function answerSlash(
   const name = cut < 0 ? body : body.slice(0, cut)
   const args = cut < 0 ? '' : body.slice(cut).trim()
   if (name === 'mcp') {
-    const mcp = await answerMcp(seat, args)
+    const mcp = await answerMcp(seat, args, opts.owner === true)
     if (mcp) return mcp
   }
   if (name === 'context') {
@@ -205,12 +258,17 @@ export async function answerSlash(
 /** The seat of one thread's session for a slash command: its state, its command list (the live one if it can be asked, else the init message's names) and where a line is typed. */
 export function slashSeat(
   rec: {
+    id?: string
     state: SlashSeat['state']
     initCommands: string[]
     q: {
       supportedCommands?: () => Promise<unknown>
       mcpServerStatus?: () => Promise<SdkMcpInfo[]>
       toggleMcpServer?: (name: string, enabled: boolean) => Promise<void>
+      reconnectMcpServer?: (name: string) => Promise<void>
+      mcpClearAuth?: (name: string) => Promise<unknown>
+      mcpAuthenticate?: (name: string) => Promise<unknown>
+      mcpSubmitOAuthCallbackUrl?: (name: string, callbackUrl: string) => Promise<unknown>
       getContextUsage?: (opts?: { detail?: 'summary' | 'full' }) => Promise<SdkContextUsage>
     } | null
   } | null,
@@ -218,6 +276,20 @@ export function slashSeat(
   type: SlashSeat['type'],
   replies?: SlashReplyPort,
   settings?: SlashSettings,
+  /** Seat extras, by name so the next one cannot collide with a position. `keepToggle`: called after `/mcp enable|disable` took effect,
+   * to keep the choice across a restart (mcp-off.ts). */
+  extra: {
+    keepToggle?: (name: string, enabled: boolean) => void
+    /** This seat can sign in to a server (Main's: the card is raised by the bridge). `within` bounds its SDK calls, `flows` and `now` tie a paste to its start. */
+    signIn?: {
+      audit?: (event: string, fields?: Record<string, string>) => void
+      within?: <T>(p: Promise<T>, ms?: number) => Promise<T>
+      flows?: Map<string, McpSignInFlow>
+      now?: () => number
+    }
+    /** The Talos home: with it, each status read of a thread (`rec.id`) leaves the names of its needs-auth servers for the bridge's note that points at Main (never an address). */
+    home?: string
+  } = {},
 ): SlashSeat {
   return {
     ...(settings ? { settings } : {}),
@@ -247,10 +319,48 @@ export function slashSeat(
     },
     get mcp() {
       const q = rec?.q
-      if (!q?.mcpServerStatus || !q.toggleMcpServer) return undefined
+      if (!q?.mcpServerStatus || !q.toggleMcpServer || !q.reconnectMcpServer || !q.mcpClearAuth) return undefined
+      const sq = extra.signIn && q.mcpAuthenticate && q.mcpSubmitOAuthCallbackUrl ? q : null
+      const deps = sq
+        ? {
+            q: sq as unknown as McpSignInQuery,
+            within: extra.signIn?.within ?? within,
+            ...(extra.signIn?.audit ? { audit: extra.signIn.audit } : {}),
+            ...(extra.signIn?.flows ? { flows: extra.signIn.flows } : {}),
+            ...(extra.signIn?.now ? { now: extra.signIn.now } : {}),
+          }
+        : null
       return {
-        status: () => within(q.mcpServerStatus!()),
-        toggle: (name: string, enabled: boolean) => within(q.toggleMcpServer!(name, enabled)),
+        status: async () => {
+          const list = await within(q.mcpServerStatus!())
+          try {
+            if (extra.home && rec?.id)
+              writeThreadNeeds(
+                extra.home,
+                rec.id,
+                list.filter(needsSignIn).map((m) => m.name),
+              )
+          } catch {
+            // a note that cannot be kept never fails the read
+          }
+          return list
+        },
+        toggle: async (name: string, enabled: boolean) => {
+          await within(q.toggleMcpServer!(name, enabled))
+          extra.keepToggle?.(name, enabled)
+        },
+        reconnect: (name: string) => within(q.reconnectMcpServer!(name)),
+        clearAuth: async (name: string) => {
+          await within(q.mcpClearAuth!(name))
+        },
+        ...(deps
+          ? {
+              signIn: {
+                start: (name: string) => mcpSignInStart(deps, name),
+                complete: (name: string, pasted?: string) => mcpSignInComplete(deps, name, pasted),
+              },
+            }
+          : {}),
       }
     },
   }

@@ -12,6 +12,7 @@ import { SourceAvatar } from './sourceIcon.tsx'
 export function DoneList() {
   const client = useTalosClient()
   const stored = useTalos((s) => s.inbox)
+  const states = useTalos((s) => s.inboxStates)
   const now = useNow(60_000)
   const [fetched, setFetched] = useState<InboxItemT[] | null>(null)
   const [cut, setCut] = useState(false)
@@ -39,12 +40,14 @@ export function DoneList() {
   // (just restored) is off the list at once.
   const items = useMemo(() => {
     const byId = new Map<string, InboxItemT>((fetched ?? []).map((i) => [i.id, i]))
+    // Another tab restored an item this list still holds: the store has no row for it, but the relay's update said so.
+    for (const [id, state] of Object.entries(states ?? {})) if (state !== 'done') byId.delete(id)
     for (const s of stored) {
       if (s.state === 'done') byId.set(s.id, s)
       else byId.delete(s.id)
     }
     return [...byId.values()].sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts))
-  }, [fetched, stored])
+  }, [fetched, stored, states])
 
   const restore = async (it: InboxItemT) => {
     setNote(`Restored to ${it.priority === 'low' ? 'Other' : 'Priority'}.`)
@@ -100,7 +103,9 @@ export function DoneList() {
                     {sourceLabel(it)}
                   </span>
                 </span>
-                <span className="block text-sm text-text-2">{it.agent_summary ?? it.summary}</span>
+                <span className="block text-sm text-text-2 [overflow-wrap:anywhere]">
+                  {it.agent_summary ?? it.summary}
+                </span>
                 <span className="block font-mono text-xs tabular-nums text-text-2">{shortAge(it.ts, now)}</span>
               </span>
               <Button variant="outline" aria-label={`Restore ${it.title}`} onClick={() => void restore(it)}>

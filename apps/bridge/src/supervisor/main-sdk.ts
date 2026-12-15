@@ -17,6 +17,7 @@ import {
   mainSessionHome,
   mainWake,
 } from '../main-wake.ts'
+import { setMcpOff } from '../mcp-off.ts'
 import { noteInit } from '../nyx-agents/entry.ts'
 import { accountReport } from '../readiness-account.ts'
 import { claimSdkStop } from '../router/main-stop-claim.ts'
@@ -34,7 +35,6 @@ import type { SdkQuery, SdkQueryFn } from '../sdk-thread/port.ts'
 import { bounded, exitOf, TimedOut } from '../sdk-thread/runner-util.ts'
 import { answerSlash, slashSeat } from '../sdk-thread/slash.ts'
 import { SlashReply } from '../sdk-thread/slash-reply.ts'
-import type { SlashSettings } from '../sdk-thread/slash-setting.ts'
 import { spawnDetached } from '../sdk-thread/spawn.ts'
 import { type StartDiag, startFailureFields } from '../sdk-thread/start-diag.ts'
 import { classifyClaudeStartError } from '../sdk-thread/start-errors.ts'
@@ -49,6 +49,7 @@ import { TokenLedger } from '../usage/token-ledger.ts'
 import { createTurnUsageHook } from '../usage/turn-usage.ts'
 import { isSessionId } from './launch-approval.ts'
 import { buildMainEnv } from './launch-env.ts'
+import { AddedMcpSync } from './main-added-mcp.ts'
 import { MainBridge } from './main-bridge.ts'
 import { CONTINUE_PROMPT, cutMarkerFresh, MainContinuation } from './main-continuation.ts'
 import type { MainDeps } from './main-deps.ts'
@@ -56,7 +57,10 @@ import { MAIN_HOLD_RETRY_S } from './main-mac-host.ts'
 import { MAIN_CONNECTION_WARNING } from './main-mcp-scope.ts'
 import { restoredMainMode } from './main-permission-state.ts'
 import { applyMainPermission, mainResultLine } from './main-sdk-control.ts'
+import { MainMcpSignIn } from './main-sdk-mcp.ts'
+import { MainMcpList } from './main-sdk-mcp-list.ts'
 import { mainSdkOptions } from './main-sdk-options.ts'
+import { type MainModel, mainSettings } from './main-sdk-settings.ts'
 import { MainStreamWatch } from './main-stream-watch.ts'
 import { backoffDelay, CrashLoop, nextAttempt } from './restart-rules.ts'
 import { blockerText } from './takeover.ts'
@@ -153,9 +157,24 @@ export class MainSdkHost {
   private trace?: ReturnType<typeof mainTraceStore>
   private permissionLife = new AbortController()
   private changingPermission: SdkQuery | null = null
+  /** The tools added from the app, kept in step with the live query (main-added-mcp.ts). */
+  private addedMcp: AddedMcpSync | undefined
   private answeringCommand = false
   /** Catches the CLI's own answer to a typed command (sdk-thread/slash-reply.ts). */
   private readonly reply = new SlashReply(undefined, () => this.child)
+  private readonly mcp = new MainMcpSignIn({
+    home: () => this.env?.TALOS_APP_HOME ?? this.home,
+    epoch: () => this.epoch,
+    wallMs: () => this.d.wallMs(),
+    audit: (e, f) => this.d.audit(e, f),
+    current: () => this.child,
+  })
+  private readonly mcpList = new MainMcpList({
+    home: () => this.env?.TALOS_APP_HOME ?? this.home,
+    session: () => this.state.sessionId ?? undefined,
+    wallMs: () => this.d.wallMs(),
+    current: () => this.child,
+  })
   private startedWallMs = 0
   private started = 0
   private due = 0
@@ -394,6 +413,9 @@ export class MainSdkHost {
         }
         return child.proc
       }
+      const say = (text: string) => this.d.tell?.({ kind: 'sdk_line', text })
+      this.addedMcp = new AddedMcpSync({ home: bridgeHome, clock: realClock, audit: this.d.audit, say })
+      this.addedMcp.started(options.mcpServers)
       this.turnFile = join(bridgeHome, MAIN_TURN_FILE)
       const marker = readJsonFile<{ session?: string; times?: unknown; at?: unknown }>(this.turnFile)
       const cut = marker?.session === id && cutMarkerFresh(marker.at, this.d.wallMs())
@@ -625,8 +647,11 @@ export class MainSdkHost {
             this.publish()
           }
         }
-        if (msg.type === 'system' && msg.subtype === 'init')
+        if (msg.type === 'system' && msg.subtype === 'init') {
           noteInit(this.env?.TALOS_APP_HOME ?? this.home, 'main', msg)
+          void this.mcpList.publish(child)
+        }
+        this.mcp.onMessage(child, msg)
         if (msg.type === 'system' && (msg.subtype === 'init' || msg.subtype === 'commands_changed'))
           void this.shareCommands(child, msg) // the `/` list of the app's picker (session/sdk-main-inventory.ts)
         if (msg.type === 'system' && (msg.subtype === 'init' || msg.subtype === 'status'))
@@ -794,6 +819,7 @@ export class MainSdkHost {
         () => active.interrupt(),
         (text) => this.send(text),
       ).catch(() => this.d.audit('main_turn_control_failed'))
+    if (active && this.state.phase === 'running') this.mcp.tick(active)
     if (active && !this.answeringCommand) {
       this.answeringCommand = true
       void takeMainCommand(
@@ -832,6 +858,8 @@ export class MainSdkHost {
           if (this.changingPermission === child) this.changingPermission = null
         })
     }
+    if (this.child) this.mcpList.tick(this.child)
+    if (this.state.phase === 'running') this.addedMcp?.tickFor(child, () => child === this.child && !this.halted)
     const status = this.d.readBridgeStatus?.(this.env?.TALOS_APP_HOME)
     const stamp = Date.parse(status?.updated_at ?? '')
     const live =
@@ -879,51 +907,21 @@ export class MainSdkHost {
       (p, ms) => bounded(realClock, p, ms ?? 15_000),
       (line) => stateNow() === 'idle' && this.send(line),
       this.reply,
-      this.d.saveFlag ? this.settingsOf(active) : undefined,
+      this.d.saveFlag ? mainSettings(active, this.d, this.modelHost) : undefined,
+      {
+        keepToggle: (name, enabled) => setMcpOff(this.env?.TALOS_APP_HOME ?? this.home, name, !enabled),
+        signIn: this.mcp.seat(),
+      },
     )
-    return answerSlash(seat, text)
+    return this.mcpList.after(active, text, this.mcp.after(active, text, answerSlash(seat, text, { owner: true })))
   }
-  /**
-   * `/model x` and `/effort x`: the live session changes and the value is saved (supervisor.json `main_flags`, never the owner's
-   * `args`), so a restart keeps it and the model check in tick (which restarts Main when the saved `--model` differs from `this.model`)
-   * sees no difference: `this.model` is read back from the saved settings with no wait after the write. A failed save puts the live
-   * value back; a Main that restarted meanwhile saves nothing.
-   */
-  private settingsOf(active: SdkQuery): SlashSettings {
-    const config = () => {
-      const cfg = this.d.config()
-      if ('error' in cfg) throw new Error(cfg.error)
-      return cfg
-    }
-    const save = (flag: '--model' | '--effort', value: string) => {
-      if (this.child !== active) throw new Error('Main restarted')
-      this.d.saveFlag?.(flag, value)
-      if (flag === '--model') this.model = lastFlagValue(config().args, '--model')
-    }
-    return {
-      setModel: async (model) => {
-        if (!active.setModel) throw new Error('This session cannot change its model.')
-        const was = this.model
-        await active.setModel(model ?? undefined)
-        try {
-          save('--model', model ?? 'default')
-        } catch (err) {
-          await active.setModel(was).catch(() => {}) // the live model goes back to the saved one
-          throw err
-        }
-      },
-      setEffort: async (level) => {
-        if (!active.applyFlagSettings) throw new Error('This session cannot change its effort.')
-        const was = lastFlagValue(config().args, '--effort')
-        await active.applyFlagSettings({ effortLevel: level })
-        try {
-          save('--effort', level ?? 'auto')
-        } catch (err) {
-          await active.applyFlagSettings({ effortLevel: was ?? null }).catch(() => {})
-          throw err
-        }
-      },
-    }
+  /** The host's side of `/model x` and `/effort x` (main-sdk-settings.ts). */
+  private readonly modelHost: MainModel = {
+    current: () => this.child,
+    model: () => this.model,
+    setModel: (model) => {
+      this.model = model
+    },
   }
   private close(graceMs = 0) {
     this.bridge.endSession()
@@ -934,6 +932,7 @@ export class MainSdkHost {
     const q = this.child
     this.permissionLife.abort()
     this.child = null
+    this.mcp.end()
     this.asked.withdrawAll()
     this.asked.clear()
     this.input?.end()

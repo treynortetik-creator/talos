@@ -20,6 +20,25 @@ function isMostlyText(b: Uint8Array): boolean {
   }
 }
 
+/** A UTF-16 byte-order mark: the text decoder to use, or null. Checked before MPEG, whose sync word is also FF Fx. */
+function utf16Bom(b: Uint8Array): 'utf-16le' | 'utf-16be' | null {
+  if (b[0] === 0xff && b[1] === 0xfe) return 'utf-16le'
+  if (b[0] === 0xfe && b[1] === 0xff) return 'utf-16be'
+  return null
+}
+
+/** An MPEG audio frame header: sync, a real version and layer, and a valid bitrate and sample-rate index. */
+function isMpegFrame(b: Uint8Array): boolean {
+  if (b[0] !== 0xff || ((b[1] as number) & 0xe0) !== 0xe0) return false
+  if ((((b[1] as number) >> 3) & 3) === 1) return false // version 01 is reserved
+  if ((((b[1] as number) >> 1) & 3) === 0) return false // layer 00 is reserved
+  if (b.length > 2) {
+    if ((b[2] as number) >> 4 === 0x0f) return false // bitrate index 1111 is invalid
+    if ((((b[2] as number) >> 2) & 3) === 3) return false // sample-rate index 11 is reserved
+  }
+  return true
+}
+
 /**
  * @param claimed the uploader's Content-Type; only used to choose between audio and video for containers that can be
  *   either (WebM, MP4), never to widen what is served.
@@ -38,7 +57,7 @@ export function sniffMime(bytes: Uint8Array, claimed = ''): string {
   if (ascii(bytes, 0, 5) === '%PDF-') return 'application/pdf'
   if (ascii(bytes, 0, 4) === 'OggS') return c.startsWith('video/') ? 'video/ogg' : 'audio/ogg'
   if (ascii(bytes, 0, 4) === 'fLaC') return 'audio/flac'
-  if (ascii(bytes, 0, 3) === 'ID3' || (bytes[0] === 0xff && ((bytes[1] as number) & 0xe0) === 0xe0)) return 'audio/mpeg'
+  if (ascii(bytes, 0, 3) === 'ID3' || (!utf16Bom(bytes) && isMpegFrame(bytes))) return 'audio/mpeg'
   if (startsWith(bytes, [0x1a, 0x45, 0xdf, 0xa3])) return c.startsWith('audio/') ? 'audio/webm' : 'video/webm'
   if (ascii(bytes, 4, 8) === 'ftyp') {
     const brand = ascii(bytes, 8, 12)
@@ -49,8 +68,13 @@ export function sniffMime(bytes: Uint8Array, claimed = ''): string {
     return 'video/mp4'
   }
   if (ascii(bytes, 0, 4) === 'PK\x03\x04') return 'application/zip'
-  if (isMostlyText(bytes)) {
-    const head = new TextDecoder().decode(bytes.subarray(0, 2048)).replace(/^﻿/, '').trimStart().toLowerCase()
+  const bom = utf16Bom(bytes)
+  if (bom || isMostlyText(bytes)) {
+    const head = new TextDecoder(bom ?? 'utf-8')
+      .decode(bytes.subarray(0, bom ? 4096 : 2048))
+      .replace(/^﻿/, '')
+      .trimStart()
+      .toLowerCase()
     if (/^<\?xml[\s\S]*?<svg[\s>]/.test(head) || /^<svg[\s>]/.test(head) || /^<!doctype svg/.test(head))
       return 'image/svg+xml'
     if (

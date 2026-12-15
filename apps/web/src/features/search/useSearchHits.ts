@@ -2,7 +2,7 @@
 // thread, best match first. A debounced query in, hits and a status out.
 import type { SearchHitT } from '@talos-app/protocol'
 import { useEffect, useRef, useState } from 'react'
-import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
+import { SearchFallbackError, TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { DEBOUNCE_MS, filtersFor, MIN_CHARS, searchCached } from './logic.ts'
 
@@ -14,6 +14,8 @@ export type SearchHitsState =
       hits: SearchHitT[]
       total: number
       offline: boolean
+      /** Why the device copy is shown, when the Mac's request failed. */
+      reason?: SearchFallbackError['reason']
       /** The Mac's index is still building or stale, so results may be missing. */
       indexing?: boolean
       more?: () => void
@@ -55,9 +57,9 @@ export function useSearchHits(text: string, opts: { threadId?: string; limit?: n
     }
     setState({ kind: 'loading' })
     const filters = filtersFor({ threadId, from: 'any', hasFile: false, range: 'any' }, Date.now())
-    const local = () => {
+    const local = (reason?: SearchFallbackError['reason']) => {
       const hits = searchCached(cachedRef.current, q, filters, 'relevance', limit)
-      return { kind: 'done', hits, total: hits.length, offline: true } as const
+      return { kind: 'done', hits, total: hits.length, offline: true, ...(reason ? { reason } : {}) } as const
     }
     const t = setTimeout(async () => {
       try {
@@ -109,7 +111,8 @@ export function useSearchHits(text: string, opts: { threadId?: string; limit?: n
         show()
       } catch (e) {
         if (mine !== gen.current) return
-        if (e instanceof TalosClientError && e.code === 'mac_offline') return setState(local())
+        if (e instanceof TalosClientError && e.code === 'mac_offline')
+          return setState(local(e instanceof SearchFallbackError ? e.reason : undefined))
         setState({
           kind: 'error',
           message: e instanceof TalosClientError && e.message ? e.message : 'Search failed. Try again.',

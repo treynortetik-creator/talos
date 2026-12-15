@@ -20,6 +20,23 @@ private func scratchModel(_ store: SettingsStore = MemoryStore()) throws -> Supe
   return SupervisorController(store: store, socket: guiTestSocket)
 }
 
+/// A relaunch over the file Import just wrote only sees "a file" when `StaleConfig` (#1362) keeps it. Two things make it set the file aside:
+/// the agent folder the default `desktop.json` names (`~/talos-agent`, under the scratch HOME) is missing, and the `setup_by` stamp is not a
+/// version. Import stamps `SupervisorController.appVersion`, which is "dev" when the main bundle has no CFBundleShortVersionString (a test
+/// run). This makes the folder and returns it; remove it at the end of the test. Call `stampLikeARelease()` after Import wrote the file.
+@MainActor
+private func makeDefaultAgentFolder() throws -> String {
+  let dir = DesktopConfig.defaults.expandedAgentDir(home: NSHomeDirectory())
+  try #require(dir.hasPrefix(TmuxWorld.root), "refusing to make the agent folder outside the scratch HOME")
+  try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+  return dir
+}
+
+@MainActor
+private func stampLikeARelease() throws {
+  try #require(SetupStamp.write(version: "0.1.0", atPath: SupervisorController.configPath) == .written)
+}
+
 @MainActor
 private func removeScratchConfig() {
   let dir = (SupervisorController.configPath as NSString).deletingLastPathComponent
@@ -630,8 +647,10 @@ struct SetupGuiTests {
   @Test func aLaunchWithAFileDropsWhatWasHeld() throws {
     let store = MemoryStore()
     let m = try scratchModel(store)
-    defer { removeScratchConfig() }
+    let agent = try makeDefaultAgentFolder()  // else the relaunch finds a stale file and sets it aside
+    defer { removeScratchConfig(); try? FileManager.default.removeItem(atPath: agent) }
     #expect(m.importCommand("claude --one") == nil)
+    try stampLikeARelease()  // Import stamped "dev": a relaunch would set that file aside
     PreSetup.record(.defaults, in: store)
     store.setString("ctrl+opt+Space", forKey: PreSetup.hotkeyKey)
     #expect(PreSetup.load(store) != nil)
@@ -641,8 +660,10 @@ struct SetupGuiTests {
 
   @Test func aSetUpLaunchWiresTheCloneQuestionSoAnUnsafeFolderCanNeverBeAccepted() throws {
     let m = try scratchModel()
-    defer { removeScratchConfig() }
+    let agent = try makeDefaultAgentFolder()  // else the relaunch finds a stale file and sets it aside
+    defer { removeScratchConfig(); try? FileManager.default.removeItem(atPath: agent) }
     #expect(m.importCommand("claude --one") == nil)
+    try stampLikeARelease()  // Import stamped "dev": a relaunch would set that file aside
     CloneConfirmCenter.shared.unsafe = { [] }  // what an unwired app has
     let again = SupervisorController(store: MemoryStore(), socket: guiTestSocket)  // a relaunch with desktop.json present
     #expect(again.configured)

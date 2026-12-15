@@ -65,6 +65,7 @@ export function onInboxItem(ctx: FrameContext, frame: FrameOf<'inbox.item'>, isC
 export function onInboxUpdate(ctx: FrameContext, frame: FrameOf<'inbox.update'>): void {
   const { set, bumpSeq } = ctx
   set((s) => ({
+    ...(frame.state ? { inboxStates: { ...s.inboxStates, [frame.event_id]: frame.state } } : {}),
     inbox: s.inbox.map(
       (i): InboxItemT =>
         i.id === frame.event_id

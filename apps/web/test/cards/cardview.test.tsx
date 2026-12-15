@@ -174,6 +174,20 @@ describe('CardView: pending card', () => {
     expect(frame.note).toBe('shorter please')
   })
 
+  it('a revision note over 2,000 characters says the limit and sends nothing', async () => {
+    const card = makeCard()
+    const client = setup({ cards: [card] })
+    renderWith(view(card), client)
+    await userEvent.click(screen.getByRole('button', { name: 'More' }))
+    await userEvent.click(screen.getByRole('menuitem', { name: /Tell Talos what to change/ }))
+    const box = screen.getByRole('textbox', { name: /What should Talos change/ })
+    await userEvent.click(box)
+    await userEvent.paste('w'.repeat(2001))
+    await userEvent.click(screen.getByRole('button', { name: 'Send note' }))
+    expect((await screen.findByRole('alert')).textContent).toMatch(/2,000/)
+    expect(client.sent.some((f) => f.type === 'card.resolve')).toBe(false)
+  })
+
   it('a revision note that is still sending locks its field, so a later edit is not discarded', async () => {
     const card = makeCard()
     const client = setup({ cards: [card] })

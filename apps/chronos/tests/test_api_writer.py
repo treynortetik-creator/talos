@@ -329,6 +329,15 @@ class UiAndApiShareOneWriter(unittest.TestCase):
         fcntl.flock(fh, fcntl.LOCK_EX)
         return fh
 
+    def test_open_ui_uses_new_session_runner_for_create(self):
+        self.assertEqual(self.e.cfg["session_runner"], "hook")
+        api(self.e, ["config", "set", "session_runner", "talos"])
+        status, body = self.ui.req("POST", "/api/jobs", {
+            "name": "Live job", "id": "live-job", "prompt": "Summarize",
+            "time": "09:00", "days": "daily", "in_session": True})
+        self.assertEqual(status, 201, body)
+        self.assertEqual(sched(self.e, "live-job")["runner"], "session")
+
     def test_a_ui_prompt_save_waits_for_the_lock_then_applies(self):
         fh = self.hold_lock()
         res = {}

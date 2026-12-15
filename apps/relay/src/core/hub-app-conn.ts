@@ -10,6 +10,7 @@ import {
   newUlid,
   parseFrameText,
   QUIET_LINES_FEATURE,
+  SESSION_THREAD_COMMANDS_FEATURE,
   WIDE_FEATURES_FEATURE,
   WS_CLOSE,
 } from '@talos-app/protocol'
@@ -83,6 +84,7 @@ export const appConnFrames = {
       wideFeatures: false,
       quietLines: false,
       cardCode: false,
+      threadCommands: false,
     }
     this.apps.set(a.id, a)
     a.handshake = this.timers.later(() => {
@@ -190,7 +192,10 @@ export const appConnFrames = {
     a.wideFeatures = frame.client.features?.includes(WIDE_FEATURES_FEATURE) === true
     a.quietLines = frame.client.features?.includes(QUIET_LINES_FEATURE) === true
     a.cardCode = frame.client.features?.includes(CARD_CODE_FEATURE) === true
+    a.threadCommands = frame.client.features?.includes(SESSION_THREAD_COMMANDS_FEATURE) === true
     this.sendApp(a, this.ready(!a.limited, appReader(a)))
+    // the lists the Mac already sent, for an app that listed the feature (never to one that did not, nor to an unpaired socket)
+    if (!a.limited && a.threadCommands) for (const text of this.ephemeral.threadLists.texts()) a.conn.send(text)
     if (!a.limited && frame.last_seq > 0) this.sendCatchup(a, frame.last_seq)
   },
 }

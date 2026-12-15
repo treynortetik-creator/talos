@@ -150,6 +150,13 @@ async function shareShortcut(env: BridgeEnv, args: string[], io: IO, deps: CliDe
     io.err(`talos-app share shortcut: ${(e as Error).message}\n${SHARE_USAGE}`)
     return 2
   }
+  // Only an absent --device means "the default device"; one that is given but empty must not fall back to it.
+  if (values.device !== undefined && values.device.trim() === '') {
+    io.err(
+      `talos-app share shortcut: --device needs a device id (leave it out to use the newest pinned device).\n${SHARE_USAGE}`,
+    )
+    return 2
+  }
   const deviceId = pickDevice(env, values.device)
   if (!deviceId) {
     io.err(

@@ -19,19 +19,25 @@ export function UndoToHere({ m, onCard }: { m: MessageT; onCard: () => void }) {
   const feature = useFeature(UNDO_FEATURE)
   const [asking, setAsking] = useState(false)
   const [said, setSaid] = useState<string | null>(null)
+  // the bridge answered with words and no card: a restore is running. It lasts until the menu closes (this unmounts)
+  const [running, setRunning] = useState(false)
   const waiting = useRef<{ id: string; timer: ReturnType<typeof setTimeout> } | null>(null)
-  const done = useRef<(r: { ok: boolean; text: string }) => void>(() => {})
+  const done = useRef<(r: { ok: boolean; text: string; card?: boolean }) => void>(() => {})
   done.current = (r) => {
     if (waiting.current) clearTimeout(waiting.current.timer)
     waiting.current = null
     setAsking(false)
-    if (r.ok) onCard()
-    else setSaid(r.text || `${capital(words.computer)} couldn't undo that. Nothing was changed.`)
+    // a card is on its way: close the menu. An ok with words and no card (Always Allow started the restore) stays open, saying them
+    if (r.ok && (r.card || !r.text)) onCard()
+    else if (r.ok) {
+      setRunning(true)
+      setSaid(r.text)
+    } else setSaid(r.text || `${capital(words.computer)} couldn't undo that. Nothing was changed.`)
   }
 
   useEffect(() => {
     const off = client.onFrame('undo.request.result', (f: FrameOf<'undo.request.result'>) => {
-      if (waiting.current?.id === f.control_id) done.current({ ok: f.ok, text: f.text })
+      if (waiting.current?.id === f.control_id) done.current({ ok: f.ok, text: f.text, card: f.card_id !== undefined })
     })
     // the menu closed: no more waiting, and a late answer finds nobody
     return () => {
@@ -50,6 +56,7 @@ export function UndoToHere({ m, onCard }: { m: MessageT; onCard: () => void }) {
     )
 
   const ask = async () => {
+    if (running) return // a restore is running: the bridge refuses another, so none is asked for
     if (waiting.current) return // never disabled while waiting: a disabled control drops keyboard focus on some phones
     setSaid(null)
     if (!client.sendOwnerFrame) {
@@ -91,6 +98,7 @@ export function UndoToHere({ m, onCard }: { m: MessageT; onCard: () => void }) {
         data-testid="msg-undo"
         className={`${ITEM} hover:bg-surface-2`}
         aria-busy={asking}
+        aria-disabled={running}
         onClick={() => void ask()}
       >
         {asking ? 'Asking…' : 'Undo to here'}

@@ -78,6 +78,26 @@ describe('numbered jobs', () => {
   const openNums = (db: Database) =>
     (db.query('SELECT num FROM handoffs WHERE open = 1 ORDER BY num').all() as Array<{ num: number }>).map((r) => r.num)
 
+  test('an unnumbered answer closes the first task recorded in the same millisecond, whatever the ids sort like', () => {
+    const l = new HandoffLedger(new Database(':memory:'))
+    // ids in reverse order of recording: sorting by id would hand the answer to job 2
+    const ids = ['m_01K0000000000000000000000Z', 'm_01K0000000000000000000000A']
+    for (const [i, id] of ids.entries()) {
+      const v = l.record(row({ id, dir: 'to_lead', at: 1000 }), { timezone: ZONE })
+      expect(v.ok && v.row.num).toBe(i + 1)
+    }
+    const v = answer(l, 1001)
+    expect(v.ok && v.row.num).toBe(1)
+  })
+
+  test('the same holds when both jobs are over a day old (the oldest-of-all answer)', () => {
+    const l = new HandoffLedger(new Database(':memory:'))
+    for (const id of ['m_01K0000000000000000000000Z', 'm_01K0000000000000000000000A'])
+      expect(l.record(row({ id, dir: 'to_lead', at: 1000 }), { timezone: ZONE }).ok).toBe(true)
+    const v = answer(l, 1000 + 3 * 24 * 3600_000)
+    expect(v.ok && v.row.num).toBe(1)
+  })
+
   test('each TASK for a lead gets the next number; another lead counts on its own', () => {
     const l = new HandoffLedger(new Database(':memory:'))
     const nums = [task(l, T0), task(l, T0 + 1)].map((v) => (v.ok ? v.row.num : -1))

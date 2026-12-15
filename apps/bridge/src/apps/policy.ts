@@ -94,6 +94,37 @@ const fail = (
   ...extra,
 })
 
+/** Does this server have a label-check connection (http/sse, and the owner allowed direct)? The one definition. */
+export const hasLabelConnection = (server: CatalogServerT, resource: CatalogResourceT): boolean =>
+  (server.direct?.type === 'http' || server.direct?.type === 'sse') && resource.owner.direct
+
+/**
+ * Strict mode makes a read-only tool draw a card when Talos has no label-check connection to re-check its labels.
+ * decideCall and the list_apps wording both ask this, so what the agent is told is what the approval path does.
+ */
+export const strictForcesCard = (catalog: Pick<AppCatalogT, 'strict'> | undefined, hasConn: boolean): boolean =>
+  !hasConn && catalog?.strict === true
+
+/** What list_apps says for a read on a label-check server: it runs on its own only while the label check works. */
+export const NO_TAP_IF_CHECKED = "no tap (a card if Talos can't re-check its labels, e.g. signed out)"
+
+/**
+ * What list_apps says about one tool's run rule, from the same inputs decideCall uses. On a label-check server a read
+ * needs the call-time check to pass (signed out, a missing Keychain item, a paused or down server all make it fail and
+ * draw a card), so the answer is conditional unless the check is already known to fail (`checkFailing`: then "card").
+ */
+export const tapRule = (
+  catalog: Pick<AppCatalogT, 'strict'> | undefined,
+  server: CatalogServerT,
+  tool: CatalogToolT,
+  hasConn: boolean,
+  checkFailing = false,
+): string => {
+  if (!toolRunsWithoutTap(server, tool) || strictForcesCard(catalog, hasConn)) return 'card'
+  if (!hasConn) return 'no tap'
+  return checkFailing ? 'card' : NO_TAP_IF_CHECKED
+}
+
 export type DecideCtx = {
   now: number
   catalog: AppCatalogT | undefined
@@ -172,7 +203,8 @@ export async function decideCall(c: DecideCtx, r: CallReq): Promise<Decision> {
   // (user_gesture is only a hint), so nothing a view starts is sent or changed on its say-so.
   const needsCard = !toolRunsWithoutTap(server, tool)
   if (needsCard) return { kind: 'run', card: true, ...base }
-  if (c.hasLabelConnection(server, resource)) {
+  const hasConn = c.hasLabelConnection(server, resource)
+  if (hasConn) {
     const check = await c.labelCheck(server, tool)
     if (check === 'changed')
       return fail('approval_changed', 'This app changed how it labels its tools.', {
@@ -183,7 +215,7 @@ export async function decideCall(c: DecideCtx, r: CallReq): Promise<Decision> {
     return { kind: 'run', card: false, ...base }
   }
   // no label-check connection: the approved labels decide, unless strict
-  if (c.catalog?.strict) return { kind: 'run', card: true, couldntCheck: true, ...base }
+  if (strictForcesCard(c.catalog, hasConn)) return { kind: 'run', card: true, couldntCheck: true, ...base }
   return { kind: 'run', card: false, ...base }
 }
 

@@ -191,7 +191,7 @@ export async function ingestReceipts(d: IngestDeps, id: string, o: { command?: b
       const saved = d.mem.save(id, `${rc.prompt_sha256}.${rc.epoch}`, {
         receipt: r.runId,
         result: { ds: res.ds, ok: res.status === 'ok', summary: summaryOf(res.status, res.report, o.command === true) },
-        ...(notepad !== null ? { notepad: notepad.slice(0, NOTEPAD_INPUT_CHARS) } : {}),
+        ...(notepad !== null ? { notepad: notepad.slice(0, NOTEPAD_INPUT_CHARS), notepadRun: r.runId } : {}),
       })
       if (!saved.ok && !saved.stale) break
       if (saved.ok) kept++

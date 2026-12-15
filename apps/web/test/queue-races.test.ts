@@ -472,3 +472,66 @@ it(
   },
   t(40000),
 )
+
+describe('a Delete whose stored copy fails to go (#470)', () => {
+  /** A failed message, then storage whose first outbox delete aborts. Returns the message id. */
+  async function failedWithAbortingDelete(text: string) {
+    const msg = await client.sendMessage({ threadId: 'general', text })
+    hooks.beforePut = (s, _k, v) => {
+      if (s === 'outbox' && typeof (v as Row).writtenAt === 'number') throw new Error('write refused')
+    }
+    await reopen()
+    await waitFor(() => client.meta.getState().failed[msg.clientMsgId] === 'retry', 4000, 'Delete available')
+    hooks = {}
+    const original = storage.del.bind(storage)
+    let failOnce = true
+    storage.del = async (s, key) => {
+      if (s === 'outbox' && failOnce) {
+        failOnce = false
+        throw new DOMException('Transaction aborted', 'AbortError')
+      }
+      return original(s, key)
+    }
+    return msg.clientMsgId
+  }
+
+  it(
+    'honors a retried Delete after one IndexedDB delete aborts',
+    async () => {
+      const id = await failedWithAbortingDelete('discard this')
+      await expect(client.discardMessage(id)).rejects.toThrow()
+      await client.discardMessage(id)
+      expect(await rows()).toHaveLength(0)
+      await reopen()
+      await waitFor(() => client.store.getState().connection === 'online', 4000, 'online')
+      await client.sendMessage({ threadId: 'general', text: 'still connected' })
+      await waitFor(() => fromApp('message').some((f) => f.raw.text === 'still connected'), 4000, 'control')
+      expect(fromApp('message').map((f) => f.raw.text)).not.toContain('discard this')
+    },
+    t(40000),
+  )
+
+  it(
+    'a failed Delete leaves the message failed and visible, and a retried Delete stays gone after a reload',
+    async () => {
+      const id = await failedWithAbortingDelete('discard this too')
+      await expect(client.discardMessage(id)).rejects.toThrow()
+      // Not reported as done: the row is still there and still failed, so the owner can try again.
+      expect(client.store.getState().messages.general?.some((m) => m.id === id)).toBe(true)
+      expect(client.meta.getState().failed[id]).toBe('retry')
+      expect(await rows()).toHaveLength(1)
+      await client.discardMessage(id)
+      expect(client.store.getState().messages.general?.some((m) => m.id === id) ?? false).toBe(false)
+      await reopen()
+      await waitFor(() => client.store.getState().connection === 'online', 4000, 'online')
+      await sleep(t(200))
+      expect(
+        client.store.getState().messages.general?.some((m) => m.id === id || m.text === 'discard this too'),
+      ).toBeFalsy()
+      expect(client.meta.getState().failed[id]).toBeUndefined()
+      expect(await rows()).toHaveLength(0)
+      expect(fromApp('message').map((f) => f.raw.text)).not.toContain('discard this too')
+    },
+    t(40000),
+  )
+})

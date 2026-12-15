@@ -122,6 +122,17 @@ describe('catalog and connections API', () => {
     expect(later).toMatchObject({ received_24h: 0, kept_24h: 0 })
   })
 
+  it('drops an event when its URL contains the filter text after character 500', async () => {
+    const s = setup()
+    const url = 'https://example.com/' + 'a'.repeat(500) + '/archive'
+    const c = await s.create('generic', {
+      advanced: [{ field: 'url', op: 'contains', value: '/archive', effect: 'drop' }],
+    })
+    expect((await s.send('generic', c.id, c.secret, { title: 'Archived', url })).status).toBe(200)
+    await s.drain()
+    expect(s.eventBodies().map((e) => e.url)).toEqual([])
+  })
+
   it('patches name, thread, filters; pause and resume', async () => {
     const s = setup()
     const c = await s.create('github', { fields: { token: 'ghp_exampletoken0000000000000000000000' } })

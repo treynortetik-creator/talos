@@ -1,0 +1,28 @@
+{
+  "v": 1,
+  "type": "mcp_added.result",
+  "id": "01JBF3V7Q8K2M4N6P8R0S2T47W",
+  "ts": "2026-10-28T15:32:10.120Z",
+  "request_id": "01JBF3V7Q8K2M4N6P8R0S2T47V",
+  "ok": true,
+  "servers": [
+    {
+      "name": "example-notes",
+      "type": "http",
+      "target": "https://tools.example.test",
+      "has_secrets": false
+    }
+  ],
+  "candidates": [
+    {
+      "name": "example-linked",
+      "type": "http",
+      "target": "https://tools.example.test",
+      "values_to_enter": [
+        "Authorization"
+      ],
+      "added": false
+    }
+  ],
+  "left_out": 0
+}

@@ -11,6 +11,7 @@ import {
   type Frame,
   HISTORY_UPDATE_APP_MESSAGE,
   MAX_FRAME_BYTES,
+  MCP_ADDED_WORDING,
   MEDIA_FETCH_UPDATE_APP_MESSAGE,
   MEMORY_ROOTS_WORDING,
   Message,
@@ -49,6 +50,8 @@ export const readsFrames = {
         if (
           it.frame.type === 'files.put' ||
           it.frame.type === 'readiness.request' ||
+          it.frame.type === 'mcp_sign_in_start' ||
+          it.frame.type === 'mcp_sign_in_complete' ||
           it.frame.type === 'nyx.read' ||
           (it.frame.type === 'voice.local' && it.frame.action === 'sample')
         )
@@ -212,6 +215,12 @@ export const readsFrames = {
           out = readAnswerFrame(now(), V2_READ_RESPONSE_FOR[f.type], f.request_id, await ctx.search.query(f))
           break
         }
+        case 'mcp_sign_in_start':
+        case 'mcp_sign_in_complete': {
+          const { answerMcpSignIn } = await import('./mcp-signin-reads.ts')
+          out = await answerMcpSignIn(ctx, f)
+          break
+        }
         case 'readiness.request': {
           const { welcomeReport } = await import('./welcome-report.ts')
           out = readAnswerFrame(now(), 'readiness.response', f.request_id, { report: await welcomeReport(ctx.env) })
@@ -340,6 +349,13 @@ export const readsFrames = {
           if (!mr?.available) return fail('internal', MEMORY_ROOTS_WORDING.notSetUp)
           const body = f.type === 'memory.folders' ? mr.list() : await mr.set(f.names)
           out = readAnswerFrame(now(), 'memory.folders_result', f.request_id, body)
+          break
+        }
+        case 'mcp_added.request': {
+          // the tools the owner added (src/mcp-added/service.ts): the list, an add, a remove, and a read of Claude's own setup
+          const ma = ctx.mcpAdded
+          if (!ma?.available) return fail('internal', MCP_ADDED_WORDING.notReady)
+          out = readAnswerFrame(now(), 'mcp_added.result', f.request_id, ma.handle(f))
           break
         }
         case 'nyx.read': {

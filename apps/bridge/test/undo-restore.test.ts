@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process'
 import {
   chmodSync,
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -15,14 +16,23 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { type RunAsync, runCommandAsync } from '../src/run-command.ts'
 import { UndoPoints } from '../src/undo/points.ts'
-import { applyRestore, planRestore, probeBirthTimes, TRUST_TTL_MS, type TrustCache } from '../src/undo/restore.ts'
-import { IGNORED_MAX_BYTES, IGNORED_MAX_PATHS, PROBE_PREFIX, snapshotFolder } from '../src/undo/snapshot.ts'
+import {
+  applyRestore,
+  linkBack,
+  planRestore,
+  probeBirthTimes,
+  restoreDirModes,
+  TRUST_TTL_MS,
+  type TrustCache,
+} from '../src/undo/restore.ts'
+import { IGNORED_MAX_BYTES, IGNORED_MAX_PATHS, newProbeName, snapshotFolder } from '../src/undo/snapshot.ts'
 
 const root = mkdtempSync(join(tmpdir(), 'talos-undo-restore-'))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
@@ -487,7 +497,7 @@ describe('restore: a git folder', () => {
     const r = repo()
     const { row, undoDir } = await point(r)
     writeFileSync(join(r, 'made.txt'), 'new\n')
-    writeFileSync(join(r, `${PROBE_PREFIX}1-abc`), '')
+    writeFileSync(join(r, newProbeName()), '')
     const plan = await planRestore(row, { ...trusted(), undoDir, env })
     if (!plan.ok) throw new Error(plan.why)
     expect(plan.extra).toEqual(['made.txt'])
@@ -971,5 +981,352 @@ describe('restore: a copy', () => {
     const { row, undoDir } = await point(d)
     const done = await applyRestore({ ...row, state: 'not_saved' }, { ...trusted(), undoDir, env, deletes: [] })
     expect(done.ok).toBe(false)
+  })
+})
+
+describe('copy undo and an owner file named like the probe', () => {
+  test('copy undo keeps an owner file whose name starts with the probe prefix', async () => {
+    const d = fresh('plain')
+    const name = '.talos-undo-probe-notes.txt'
+    writeFileSync(join(d, name), 'owner notes')
+    const { row, undoDir } = await point(d)
+    const plan = await planRestore(row, { ...trusted(), undoDir })
+    if (!plan.ok) throw new Error(plan.why)
+    const done = await applyRestore(row, { ...trusted(), undoDir, deletes: plan.extra })
+    expect(done.ok).toBe(true)
+    expect({ offered: plan.extra, survives: existsSync(join(d, name)) }).toEqual({ offered: [], survives: true })
+  })
+
+  test('naming an owner probe-prefix file in the approved list still never deletes it (copy)', async () => {
+    const d = fresh('plain')
+    const name = '.talos-undo-probe-notes.txt'
+    writeFileSync(join(d, name), 'owner notes')
+    writeFileSync(join(d, 'doc.txt'), 'before')
+    const { row, undoDir } = await point(d)
+    writeFileSync(join(d, name), 'edited in the turn')
+    writeFileSync(join(d, 'doc.txt'), 'after')
+    const done = await applyRestore(row, { ...trusted(), undoDir, deletes: [name] })
+    // the file was in the point: it comes back as it was, and it is not deleted
+    expect(done).toMatchObject({ ok: true, deleted: [] })
+    expect({ notes: read(join(d, name)), doc: read(join(d, 'doc.txt')) }).toEqual({
+      notes: 'owner notes',
+      doc: 'before',
+    })
+  })
+
+  test('a probe file Talos itself left behind (the generated shape) is neither offered nor kept as an owner file (copy)', async () => {
+    const d = fresh('plain')
+    writeFileSync(join(d, 'a.txt'), 'a')
+    const { row, undoDir } = await point(d)
+    writeFileSync(join(d, `${newProbeName()}-moved`), '')
+    const plan = await planRestore(row, { ...trusted(), undoDir })
+    if (!plan.ok) throw new Error(plan.why)
+    expect({ extra: plan.extra, left: plan.leftInPlace }).toEqual({ extra: [], left: [] })
+  })
+
+  // the first versions named the probe <prefix><pid>-<12 hex>: a point leaves such a leftover out, so a plan must not list it either
+  const OLD_PROBE = '.talos-undo-probe-4242-0123456789ab'
+
+  test('an old-shape probe leftover is never listed or offered on a git folder, and a delete line naming it removes nothing', async () => {
+    const r = repo()
+    const { row, undoDir } = await point(r)
+    writeFileSync(join(r, OLD_PROBE), '')
+    writeFileSync(join(r, `${OLD_PROBE}-moved`), '')
+    const plan = await planRestore(row, { ...trusted(), undoDir, env })
+    if (!plan.ok) throw new Error(plan.why)
+    expect({ extra: plan.extra, left: plan.leftInPlace }).toEqual({ extra: [], left: [] })
+    const done = await applyRestore(row, { ...trusted(), undoDir, env, deletes: [OLD_PROBE, `${OLD_PROBE}-moved`] })
+    expect(done).toMatchObject({ ok: true, deleted: [] })
+    expect(existsSync(join(r, OLD_PROBE))).toBe(true)
+  })
+
+  test('an old-shape probe leftover is never listed or offered on a copy folder', async () => {
+    const d = fresh('plain')
+    writeFileSync(join(d, 'a.txt'), 'a')
+    const { row, undoDir } = await point(d)
+    writeFileSync(join(d, OLD_PROBE), '')
+    const plan = await planRestore(row, { ...trusted(), undoDir })
+    if (!plan.ok) throw new Error(plan.why)
+    expect({ extra: plan.extra, left: plan.leftInPlace }).toEqual({ extra: [], left: [] })
+  })
+
+  test('a git point keeps an owner probe-prefix file: it comes back after an edit and is never offered', async () => {
+    const r = repo()
+    const name = '.talos-undo-probe-notes.txt'
+    writeFileSync(join(r, name), 'owner notes')
+    const { row, undoDir } = await point(r)
+    writeFileSync(join(r, name), 'edited in the turn')
+    const plan = await planRestore(row, { ...trusted(), undoDir, env })
+    if (!plan.ok) throw new Error(plan.why)
+    expect(plan.extra).not.toContain(name)
+    const done = await applyRestore(row, { ...trusted(), undoDir, env, deletes: [name] })
+    expect(done).toMatchObject({ ok: true, deleted: [] })
+    expect(read(join(r, name))).toBe('owner notes')
+  })
+})
+
+describe('copy undo with folders it cannot read, recreate or keep linked', () => {
+  // skip: root reads any folder, so a folder the owner cannot read does not exist for it
+  test.skipIf(process.getuid?.() === 0)('copy undo restores a sibling of an unreadable new directory', async () => {
+    const d = fresh('plain')
+    const doc = join(d, 'document.txt')
+    writeFileSync(doc, 'before')
+    const { row, undoDir } = await point(d)
+    writeFileSync(doc, 'after')
+    const cache = join(d, 'cache')
+    mkdirSync(cache, { mode: 0o000 })
+    try {
+      const done = await applyRestore(row, { undoDir, deletes: [] })
+      expect({ ok: done.ok, text: read(doc) }).toEqual({ ok: true, text: 'before' })
+    } finally {
+      chmodSync(cache, 0o700)
+    }
+  })
+
+  // skip: root reads any folder, so a folder the owner cannot read does not exist for it
+  test.skipIf(process.getuid?.() === 0)(
+    'a saved file under a folder that is unreadable now: the folder is named, and nothing there is restored, offered or deleted',
+    async () => {
+      const d = fresh('plain')
+      mkdirSync(join(d, 'locked'))
+      writeFileSync(join(d, 'locked', 'inner.txt'), 'before')
+      writeFileSync(join(d, 'doc.txt'), 'before')
+      const { row, undoDir } = await point(d)
+      writeFileSync(join(d, 'doc.txt'), 'after')
+      writeFileSync(join(d, 'locked', 'made.txt'), 'new in the turn')
+      chmodSync(join(d, 'locked'), 0o000)
+      try {
+        const plan = await planRestore(row, { ...trusted(), undoDir })
+        if (!plan.ok) throw new Error(plan.why)
+        expect({
+          extra: plan.extra,
+          blocked: plan.blocked,
+          rewrite: plan.rewrite,
+          unreadable: plan.unreadable,
+        }).toEqual({
+          extra: [],
+          blocked: [],
+          rewrite: ['doc.txt'],
+          unreadable: ['locked'],
+        })
+        const done = await applyRestore(row, { ...trusted(), undoDir, deletes: ['locked/made.txt'] })
+        expect(done).toMatchObject({ ok: true, deleted: [], blocked: [], unreadable: ['locked'] })
+      } finally {
+        chmodSync(join(d, 'locked'), 0o700)
+      }
+      expect({ doc: read(join(d, 'doc.txt')), made: read(join(d, 'locked', 'made.txt')) }).toEqual({
+        doc: 'before',
+        made: 'new in the turn',
+      })
+    },
+  )
+
+  // skip: root reads any folder, so a folder the owner cannot read does not exist for it
+  test.skipIf(process.getuid?.() === 0)(
+    'a new unreadable folder as the only change is in the plan, and never deletable',
+    async () => {
+      const d = fresh('plain')
+      writeFileSync(join(d, 'doc.txt'), 'same')
+      const { row, undoDir } = await point(d)
+      mkdirSync(join(d, 'cache'))
+      writeFileSync(join(d, 'cache', 'blob'), 'x')
+      chmodSync(join(d, 'cache'), 0o000)
+      try {
+        const plan = await planRestore(row, { ...trusted(), undoDir })
+        if (!plan.ok) throw new Error(plan.why)
+        expect({
+          unreadable: plan.unreadable,
+          extra: plan.extra,
+          rewrite: plan.rewrite,
+          recreate: plan.recreate,
+        }).toEqual({
+          unreadable: ['cache'],
+          extra: [],
+          rewrite: [],
+          recreate: [],
+        })
+        const done = await applyRestore(row, { ...trusted(), undoDir, deletes: ['cache', 'cache/blob'] })
+        expect(done).toMatchObject({ ok: true, deleted: [], unreadable: ['cache'] })
+      } finally {
+        chmodSync(join(d, 'cache'), 0o700)
+      }
+      expect(read(join(d, 'cache', 'blob'))).toBe('x')
+    },
+  )
+
+  test('copy undo restores the saved directory permissions', async () => {
+    const d = fresh('plain')
+    const assets = join(d, 'assets')
+    mkdirSync(assets)
+    chmodSync(assets, 0o750)
+    writeFileSync(join(assets, 'logo'), 'before')
+    const { row, undoDir } = await point(d)
+    rmSync(assets, { recursive: true })
+    const mask = process.umask(0o022)
+    try {
+      const done = await applyRestore(row, { undoDir, deletes: [] })
+      expect(done).toMatchObject({ ok: true, recreated: ['assets/logo'] })
+      expect(read(join(assets, 'logo'))).toBe('before')
+      expect((statSync(assets).mode & 0o777).toString(8)).toBe('750')
+    } finally {
+      process.umask(mask)
+    }
+  })
+
+  test('a recreated read-only directory still gets its files, then its mode; one already there keeps its own mode', async () => {
+    const d = fresh('plain')
+    mkdirSync(join(d, 'kept'))
+    mkdirSync(join(d, 'gone', 'deep'), { recursive: true })
+    writeFileSync(join(d, 'kept', 'k.txt'), 'before')
+    writeFileSync(join(d, 'gone', 'deep', 'g.txt'), 'before')
+    chmodSync(join(d, 'gone', 'deep'), 0o500)
+    chmodSync(join(d, 'gone'), 0o710)
+    const { row, undoDir } = await point(d)
+    chmodSync(join(d, 'gone', 'deep'), 0o700)
+    rmSync(join(d, 'gone'), { recursive: true })
+    rmSync(join(d, 'kept', 'k.txt'))
+    chmodSync(join(d, 'kept'), 0o700) // changed in the turn: a folder that is still there is not touched by a restore
+    try {
+      const done = await applyRestore(row, { undoDir, deletes: [] })
+      expect(done).toMatchObject({ ok: true, failed: [] })
+      expect(read(join(d, 'gone', 'deep', 'g.txt'))).toBe('before')
+      expect({
+        gone: (statSync(join(d, 'gone')).mode & 0o777).toString(8),
+        deep: (statSync(join(d, 'gone', 'deep')).mode & 0o777).toString(8),
+        kept: (statSync(join(d, 'kept')).mode & 0o777).toString(8),
+      }).toEqual({ gone: '710', deep: '500', kept: '700' })
+    } finally {
+      chmodSync(join(d, 'gone', 'deep'), 0o700)
+      chmodSync(join(undoDir, 'main', 'm_1', 'gone', 'deep'), 0o700) // so the suite can remove the saved copy
+    }
+  })
+
+  test('restoreDirModes leaves a folder alone that is a link now, or sits behind one', async () => {
+    const d = fresh('plain')
+    const outside = fresh('outside')
+    mkdirSync(join(outside, 'inner'))
+    chmodSync(outside, 0o755)
+    chmodSync(join(outside, 'inner'), 0o755)
+    symlinkSync(outside, join(d, 'gone')) // the folder the restore made was swapped for a link to another one
+    await restoreDirModes(d, [
+      ['gone/inner', 0o700],
+      ['gone', 0o700],
+    ])
+    expect({
+      outside: (statSync(outside).mode & 0o777).toString(8),
+      inner: (statSync(join(outside, 'inner')).mode & 0o777).toString(8),
+    }).toEqual({ outside: '755', inner: '755' })
+  })
+
+  test('restoreDirModes sets the mode of a real folder it made, children first', async () => {
+    const d = fresh('plain')
+    mkdirSync(join(d, 'gone', 'deep'), { recursive: true })
+    await restoreDirModes(d, [
+      ['gone', 0o710],
+      ['gone/deep', 0o500],
+    ])
+    expect({
+      gone: (statSync(join(d, 'gone')).mode & 0o777).toString(8),
+      deep: (statSync(join(d, 'gone', 'deep')).mode & 0o777).toString(8),
+    }).toEqual({ gone: '710', deep: '500' })
+    chmodSync(join(d, 'gone', 'deep'), 0o700) // so the suite can remove it
+  })
+
+  test('copy undo keeps two hard-linked names linked', async () => {
+    const d = fresh('plain')
+    const a = join(d, 'current')
+    const b = join(d, 'alias')
+    writeFileSync(a, 'before')
+    linkSync(a, b)
+    const { row, undoDir } = await point(d)
+    writeFileSync(a, 'during')
+    const done = await applyRestore(row, { undoDir, deletes: [] })
+    expect(done.ok).toBe(true)
+    expect([read(a), read(b)]).toEqual(['before', 'before'])
+    writeFileSync(a, 'later')
+    expect(read(b)).toBe('later')
+  })
+
+  test('a group of three linked names, one of them gone, comes back as one file; a lone file next to it is its own', async () => {
+    const d = fresh('plain')
+    mkdirSync(join(d, 'sub'))
+    writeFileSync(join(d, 'one'), 'before')
+    linkSync(join(d, 'one'), join(d, 'two'))
+    linkSync(join(d, 'one'), join(d, 'sub', 'three'))
+    writeFileSync(join(d, 'solo'), 'before')
+    const { row, undoDir } = await point(d)
+    writeFileSync(join(d, 'one'), 'during')
+    rmSync(join(d, 'sub', 'three'))
+    writeFileSync(join(d, 'solo'), 'during')
+    const done = await applyRestore(row, { undoDir, deletes: [] })
+    expect(done).toMatchObject({ ok: true, failed: [], deleted: [] })
+    const ino = (p: string) => statSync(join(d, p)).ino
+    expect(['one', 'two', 'sub/three', 'solo'].map((p) => read(join(d, p)))).toEqual([
+      'before',
+      'before',
+      'before',
+      'before',
+    ])
+    expect({
+      linked: ino('one') === ino('two') && ino('two') === ino('sub/three'),
+      solo: statSync(join(d, 'solo')).nlink,
+    }).toEqual({
+      linked: true,
+      solo: 1,
+    })
+  })
+
+  test('a name the turn replaced with its own file comes back as the saved content, and an unrelated hard-linked pair is left alone', async () => {
+    const d = fresh('plain')
+    writeFileSync(join(d, 'one'), 'before')
+    linkSync(join(d, 'one'), join(d, 'two'))
+    const { row, undoDir } = await point(d)
+    rmSync(join(d, 'two'))
+    writeFileSync(join(d, 'two'), 'my own file')
+    writeFileSync(join(d, 'extra'), 'mine too')
+    linkSync(join(d, 'extra'), join(d, 'extra-link'))
+    writeFileSync(join(d, 'one'), 'during')
+    const done = await applyRestore(row, { undoDir, deletes: [] })
+    expect(done.ok).toBe(true)
+    expect(['one', 'two', 'extra', 'extra-link'].map((p) => read(join(d, p)))).toEqual([
+      'before',
+      'before',
+      'mine too',
+      'mine too',
+    ])
+    expect(statSync(join(d, 'extra')).ino).toBe(statSync(join(d, 'extra-link')).ino)
+  })
+
+  test('linkBack never links through a folder that is a link now: a file outside the folder stays unlinked', async () => {
+    const d = fresh('plain')
+    const outside = fresh('outside')
+    writeFileSync(join(outside, 'id'), 'private')
+    // the folder 'sub' was swapped for a link to another folder between the copy and the link
+    symlinkSync(outside, join(d, 'sub'))
+    writeFileSync(join(d, 'target'), 'old')
+    expect(await linkBack(d, 'sub/id', 'target')).toBe(false)
+    expect({ target: read(join(d, 'target')), nlink: statSync(join(outside, 'id')).nlink }).toEqual({
+      target: 'old',
+      nlink: 1,
+    })
+  })
+
+  test('linkBack never writes through a link on the way to the new name either', async () => {
+    const d = fresh('plain')
+    const outside = fresh('outside')
+    writeFileSync(join(d, 'first'), 'saved')
+    symlinkSync(outside, join(d, 'sub'))
+    expect(await linkBack(d, 'first', 'sub/second')).toBe(false)
+    expect(readdirSync(outside)).toEqual([])
+  })
+
+  test('linkBack, with real folders all the way, makes the second name the same file', async () => {
+    const d = fresh('plain')
+    mkdirSync(join(d, 'sub'))
+    writeFileSync(join(d, 'first'), 'saved')
+    writeFileSync(join(d, 'sub', 'second'), 'old')
+    expect(await linkBack(d, 'first', 'sub/second')).toBe(true)
+    expect(statSync(join(d, 'sub', 'second')).ino).toBe(statSync(join(d, 'first')).ino)
+    expect(readdirSync(d).sort()).toEqual(['first', 'sub'])
   })
 })

@@ -932,4 +932,21 @@ describe('the Mac’s words are exactly the ones it had (Fable R1-8: every sente
     )
     expect(mac.notWritten).toBe('Not restarted: the request for the Mac could not be written. Nothing was counted.')
   })
+
+  test('the retry time for a fourth restart honors both active limits', async () => {
+    const { hub } = await desk()
+    writeCheck(hub.home)
+    const go = () => call(hub.bridge, { action: 'go', why: 'stuck' })
+    for (let n = 0; n < 3; n++) {
+      if (n) aged(hub, 121_000)
+      expect((await go()).isError).toBeUndefined()
+    }
+    const refused = await go()
+    expect(refused.isError).toBe(true)
+    const delay = text(refused).match(/(?:Try again in|next is possible in) (\d+) (minutes|seconds)/i)
+    expect(delay).toBeTruthy()
+    aged(hub, Number(delay![1]) * (delay![2] === 'minutes' ? 60_000 : 1_000))
+    const retry = await go()
+    expect(retry.isError, text(retry)).toBeFalsy()
+  })
 })

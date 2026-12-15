@@ -38,6 +38,7 @@ export const SENT_TEXT = {
   removed: 'Greyed files were removed from your Mac (Settings, Storage) and can no longer be opened.',
   gone: 'On your Mac: tap to get it',
   fetching: 'Getting it from your Mac…',
+  removedForever: 'Removed from your Mac. It can no longer be opened.',
   openFailed: "Couldn't open that file. Try again.",
 } as const
 

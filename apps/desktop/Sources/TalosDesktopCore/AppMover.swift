@@ -7,20 +7,25 @@ public enum AppMoveCopy {
     "Talos works best from the Applications folder in your home folder: that is where it can update itself and start when you log in. It will copy itself there and open again."
   public static let bodyTemporary =
     "macOS is running Talos from a temporary copy, so it can't update itself or start when you log in. Move it to your Applications folder? It copies itself there and opens again."
-  public static let bodySystemFolder =
-    "Talos can only update itself from the Applications folder in your home folder, not the one for everyone on this Mac. Move it there so Talos can update itself? It copies itself there and opens again."
+  /// Said once, after a copy opened from /Applications moved itself to ~/Applications without a question (#1422).
+  public static let movedFromSystemFolder = "Talos moved itself to the Applications folder in your home folder, where it can update itself."
   public static func body(_ r: AppLocation.Reason) -> String {
     switch r {
     case .temporary: return bodyTemporary
-    case .systemApplications: return bodySystemFolder
+    case .systemApplications: return bodyElsewhere  // never shown: a copy in /Applications moves without a question
     case .elsewhere: return bodyElsewhere
     }
   }
   public static let move = "Move to Applications folder"
   public static let doNotMove = "Do Not Move"
+  public static let movedTitle = "Talos moved"
   public static let failedTitle = "Talos couldn't move itself"
   public static func failed(_ why: String) -> String {
     "\(why) You can drag Talos into your Applications folder yourself, then open it from there."
+  }
+  /// The same failure for a copy that was already in /Applications: the owner did drag it there, so that advice would send them in a circle.
+  public static func failedFromSystemFolder(_ why: String) -> String {
+    "\(why) Talos keeps running from /Applications, where it can't update itself. Talos won't say this again."
   }
   public static let keptTitle = "Talos is already in your Applications folder"
   public static let keptTalos = "There's already a Talos in your Applications folder. Talos will keep using that one."
@@ -34,8 +39,8 @@ public enum AppMoveCopy {
     "An older Talos is running from \(dir) and wouldn't quit, so Talos didn't replace it. Quit it yourself, then open this Talos again."
   }
   public static let all = [
-    title, bodyElsewhere, bodyTemporary, bodySystemFolder, move, doNotMove, failedTitle, keptTitle, keptTalos, keptOther, keptOlder,
-    replaceTitle, replaceBody, replace, keepOlder, wontQuit("x"),
+    title, bodyElsewhere, bodyTemporary, movedFromSystemFolder, failedFromSystemFolder("x"), move, doNotMove, failedTitle, keptTitle, keptTalos, keptOther, keptOlder,
+    replaceTitle, replaceBody, replace, keepOlder, wontQuit("x"), movedTitle,
   ]
 }
 
@@ -117,6 +122,8 @@ public enum AppMover {
     public var facts: (String) -> BundleFacts?
     /// Quits the app at a path and waits a bounded time for it to be gone; false: it is still running.
     public var terminate: (String) -> Bool
+    /// Whether the current user owns the bundle at a path (its owner is this user's uid).
+    public var ownedByMe: (String) -> Bool
     /// Asks once whether an older Talos that is not the same signer's may be replaced. false: leave it.
     public var confirmReplace: () -> Bool
 
@@ -125,8 +132,9 @@ public enum AppMover {
       copy: @escaping (String, String) throws -> Void, stripQuarantine: @escaping (String) -> Bool, trash: @escaping (String) -> String?,
       restore: @escaping (String, String) -> Bool, rename: @escaping (String, String) throws -> Void, remove: @escaping (String) -> Void,
       facts: @escaping (String) -> BundleFacts?, terminate: @escaping (String) -> Bool = { _ in false },
-      confirmReplace: @escaping () -> Bool = { false }
+      confirmReplace: @escaping () -> Bool = { false }, ownedByMe: @escaping (String) -> Bool = { _ in false }
     ) {
+      self.ownedByMe = ownedByMe
       self.isWritableDir = isWritableDir
       self.exists = exists
       self.makeDir = makeDir
@@ -153,6 +161,8 @@ public enum AppMover {
     /// The older Talos at the destination is running and did not quit in time; nothing was changed. Carries the folder.
     case wontQuit(dir: String)
     case failed(String)
+    /// This copy already is the one at the destination (the same folder through a link): nothing was changed and nothing should open.
+    case alreadyInstalled
   }
 
   public static func destination(home: String, name: String) -> String { AppLocation.destinationFolder(home: home) + "/" + name }
@@ -180,7 +190,13 @@ public enum AppMover {
     let name = (source as NSString).lastPathComponent
     let dest = destination(home: home, name: name)
     let dir = (dest as NSString).deletingLastPathComponent
-    if (source as NSString).standardizingPath == dest { return .failed("Talos is already in \(dir).") }
+    func resolved(_ p: String) -> String { URL(fileURLWithPath: p).resolvingSymlinksInPath().path }
+    // the same app through a link (~/Applications pointing at /Applications) is already installed: never copy it onto itself or reopen it
+    if (source as NSString).standardizingPath == dest || resolved(source) == resolved(dest)
+      || (resolved((source as NSString).deletingLastPathComponent) == resolved(dir) && (source as NSString).lastPathComponent == name)
+    {
+      return .alreadyInstalled
+    }
     if !seam.exists(dir), !seam.makeDir(dir) { return .failed("Talos couldn't make the folder \(dir).") }
     guard seam.isWritableDir(dir) else { return .failed("Talos may not write to \(dir).") }
 
@@ -228,8 +244,13 @@ public enum AppMover {
       }
       return .failed("Talos couldn't finish putting itself in \(dir).")
     }
-    // A copy run from ~/Downloads stays there: the Trash step would need that folder, and macOS asks the owner about it.
-    let original = !AutoUpdate.isTranslocated(source) && !isInDownloads(source, home: home) && seam.trash(source) != nil
+    // A copy run from ~/Downloads stays there: the Trash step would need that folder, and macOS asks the owner about it. A copy in
+    // /Applications goes to the Trash only when its folder is writable (a standard user can't) and this user owns the bundle (on a shared
+    // Mac, another admin's copy must not land in this user's Trash); otherwise it stays, and nothing offers it again (#1422).
+    let trashable = !AutoUpdate.isTranslocated(source) && !isInDownloads(source, home: home)
+      && (!AppLocation.isSystemApplications(source)
+        || (seam.isWritableDir((source as NSString).deletingLastPathComponent) && seam.ownedByMe(source)))
+    let original = trashable && seam.trash(source) != nil
     return .moved(to: dest, originalTrashed: original)
   }
 
@@ -279,7 +300,11 @@ public enum AppMover {
       rename: { try fm.moveItem(atPath: $0, toPath: $1) },
       remove: { try? fm.removeItem(atPath: $0) },
       facts: { BundleFacts.read(path: $0, team: team($0), running: isRunning($0)) },
-      terminate: terminate, confirmReplace: confirmReplace)
+      terminate: terminate, confirmReplace: confirmReplace,
+      ownedByMe: { p in
+        var st = stat()
+        return stat(p, &st) == 0 && st.st_uid == getuid()
+      })
   }
 }
 
@@ -311,6 +336,10 @@ public enum AppMoveOffer {
     case failed(String)
   }
 
+  static func sameApp(_ a: String, _ b: String) -> Bool {
+    URL(fileURLWithPath: a).resolvingSymlinksInPath().path == URL(fileURLWithPath: b).resolvingSymlinksInPath().path
+  }
+
   /// The other running Talos is the copy at the destination, and the move would replace it (the same rule `AppMover.move` uses: an
   /// older copy of this app, not a source build; an unknown version never).
   static func moveReplacesCopyAtDestination(_ otherPath: String?, bundlePath: String, home: String, facts: (String) -> BundleFacts?) -> Bool {
@@ -321,11 +350,16 @@ public enum AppMoveOffer {
     return AppMover.verdict(existing: there, mine: mine) != .leave
   }
 
+  /// What a silent move from /Applications can end in that is worth one alert: each is said once and then left alone, since the owner
+  /// was never asked and has no way to stop an alert on every launch.
+  public enum AlertKind: String, Sendable, CaseIterable { case keptOther, keptOlder, failed }
+
   public static func run(
     bundlePath: String, home: String, isRelease: Bool, declinedBefore: Bool, otherInstanceRunning: Bool,
     ask: (_ reason: AppLocation.Reason) -> Bool, move: (String) -> AppMover.Outcome, relaunch: (String) -> Void, activateOther: () -> Void,
     rememberDecline: () -> Void, report: (_ title: String, _ message: String) -> Void, otherPath: String? = nil,
-    facts: (String) -> BundleFacts? = { _ in nil }
+    facts: (String) -> BundleFacts? = { _ in nil }, alertedBefore: (AlertKind) -> Bool = { _ in false },
+    rememberAlerted: (AlertKind) -> Void = { _ in }, forgetAlerted: () -> Void = {}
   ) -> Result {
     guard let reason = AppLocation.moveReason(bundlePath: bundlePath, home: home, isRelease: isRelease) else { return .notNeeded }
     // a second copy is never started beside the first, and never asks a question the running one already settled; except a copy sitting
@@ -341,21 +375,44 @@ public enum AppMoveOffer {
       return r
     }
     // a copy that is not temporary, already declined: not asked again. A temporary copy is asked every time: it cannot update.
-    if reason != .temporary, declinedBefore { return result(.declined) }
-    guard ask(reason) else {
-      if reason != .temporary { rememberDecline() }
-      return result(.declined)
+    // A copy the owner dragged into /Applications is not asked: they just did the move, and it only needs the other folder (#1422). An
+    // earlier Do Not Move (the key is global, and was answered about another copy) does not apply to it.
+    let silent = reason == .systemApplications
+    if reason != .temporary, !silent, declinedBefore { return result(.declined) }
+    // said "keep the older one" once: asking Replace again at every launch would be the question this path no longer has. Only while
+    // a copy is still at the destination: once it is gone, the move goes ahead (a kept answer never switches the move off for good)
+    let destination = AppMover.destination(home: home, name: (bundlePath as NSString).lastPathComponent)
+    if silent, alertedBefore(.keptOlder), facts(destination) != nil { return result(.declined) }
+    // an alert for a silent move is said once per kind
+    func say(_ kind: AlertKind, _ title: String, _ message: String) {
+      if silent {
+        if alertedBefore(kind) { return }
+        rememberAlerted(kind)
+      }
+      report(title, message)
+    }
+    if !silent {
+      guard ask(reason) else {
+        if reason != .temporary { rememberDecline() }
+        return result(.declined)
+      }
     }
     switch move(bundlePath) {
     case .moved(let to, _):
+      // a move that worked starts the once-alerts afresh: a later, different failure is said again
+      forgetAlerted()
+      if silent { report(AppMoveCopy.movedTitle, AppMoveCopy.movedFromSystemFolder) }
       relaunch(to)
       return .moved(to)
     case .kept(let at, let isTalos):
-      report(AppMoveCopy.keptTitle, isTalos ? AppMoveCopy.keptTalos : AppMoveCopy.keptOther)
-      if isTalos, !replacing { relaunch(at) }
+      // this very app, reached through a link: nothing to say and nothing to open
+      if sameApp(at, bundlePath) { return result(.kept(at)) }
+      // the copy left in /Applications that is opened again: the one in ~/Applications is the one that runs, with no word about it
+      if !(silent && isTalos) { say(.keptOther, AppMoveCopy.keptTitle, isTalos ? AppMoveCopy.keptTalos : AppMoveCopy.keptOther) }
+      if isTalos, !replacing, !sameApp(at, bundlePath) { relaunch(at) }
       return result(.kept(at))
     case .keptOlder(let at):
-      report(AppMoveCopy.keptTitle, AppMoveCopy.keptOlder)
+      say(.keptOlder, AppMoveCopy.keptTitle, AppMoveCopy.keptOlder)
       return result(.kept(at))
     case .wontQuit(let dir):
       // said in its own words: the "drag Talos in yourself" advice does not fit a copy that is merely still running
@@ -363,8 +420,10 @@ public enum AppMoveOffer {
       report(AppMoveCopy.failedTitle, why)
       return result(.failed(why))
     case .failed(let why):
-      report(AppMoveCopy.failedTitle, AppMoveCopy.failed(why))
+      say(.failed, AppMoveCopy.failedTitle, silent ? AppMoveCopy.failedFromSystemFolder(why) : AppMoveCopy.failed(why))
       return result(.failed(why))
+    case .alreadyInstalled:
+      return result(.notNeeded)
     }
   }
 }

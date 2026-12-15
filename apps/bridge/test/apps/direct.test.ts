@@ -6,6 +6,7 @@ import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js'
 import { fakeClock } from '@talos-app/testkit'
 import type { CatalogServerT } from '../../src/apps/catalog.ts'
 import {
+  CLOSE_WAIT_MS,
   DIRECT_CAPABILITIES,
   DirectAuthError,
   type DirectConfigT,
@@ -453,5 +454,127 @@ describe('tools as the catalog stores them (toCatalogTool)', () => {
     expect(mapDirectError(Object.assign(new Error('x'), { code: 403 }))).toBeInstanceOf(DirectAuthError)
     expect(mapDirectError(new Error('ECONNREFUSED'))).toBeInstanceOf(DirectUnavailableError)
     expect(mapDirectError(new McpError(ErrorCode.InternalError, 'x'))).toBeInstanceOf(DirectUnavailableError)
+  })
+})
+
+describe('pool capacity and shutdown count connections still opening', () => {
+  it('closing a pool drains an opening session', async () => {
+    const script = new Script()
+    const started = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    const connector: DirectConnector = {
+      async connect(cfg) {
+        started.resolve()
+        await resume.promise
+        return script.connect(cfg)
+      },
+    }
+    const server = await peekServer()
+    const { pool } = await poolWith(server, CFG, connector)
+    const listing = pool.tools(server)
+    await started.promise
+    const closing = pool.closeAll()
+    resume.resolve()
+    await Promise.allSettled([closing, listing])
+    expect([pool.openCount, script.closes]).toEqual([0, 1])
+  })
+  it('a connection that never finishes does not hold shutdown, and closes if it arrives later', async () => {
+    const script = new Script()
+    const started = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    const connector: DirectConnector = {
+      async connect(cfg) {
+        started.resolve()
+        await resume.promise
+        return script.connect(cfg)
+      },
+    }
+    const server = await peekServer()
+    const { pool, clock } = await poolWith(server, CFG, connector)
+    const listing = pool.tools(server).catch((e) => e)
+    await started.promise
+    let done = false
+    const closing = pool.closeAll().then(() => {
+      done = true
+    })
+    await Promise.resolve()
+    expect(done).toBe(false)
+    clock.advance(CLOSE_WAIT_MS)
+    await closing
+    expect(done).toBe(true)
+    resume.resolve()
+    expect(await listing).toBeInstanceOf(DirectUnavailableError)
+    expect([pool.openCount, script.closes]).toEqual([0, 1])
+  })
+  it('a pool works again after closeAll; only connections begun before it are closed', async () => {
+    const script = new Script()
+    const server = await peekServer()
+    const { pool } = await poolWith(server, CFG, script)
+    await pool.tools(server)
+    await pool.closeAll()
+    await pool.tools(server)
+    expect([pool.openCount, script.connects, script.closes]).toEqual([1, 2, 1])
+  })
+  it('parallel first listings respect the shared session limit', async () => {
+    const script = new Script()
+    const base = await peekServer()
+    const servers = ['one', 'two', 'three', 'four'].map((server) => ({ ...base, server }))
+    const { pool, secrets } = await poolWith(base, undefined, script)
+    for (const server of servers) await secrets.saveConfig(serverIdOf(server.server, server.source), CFG)
+    await Promise.allSettled(servers.map((server) => pool.tools(server)))
+    expect(pool.openCount).toBeLessThanOrEqual(3)
+  })
+  it('a connection that fails gives its slot back, and so does one that is abandoned by shutdown', async () => {
+    const script = new Script()
+    const base = await peekServer()
+    const servers = ['one', 'two', 'three', 'four'].map((server) => ({ ...base, server }))
+    const { pool, secrets } = await poolWith(base, undefined, script)
+    for (const server of servers) await secrets.saveConfig(serverIdOf(server.server, server.source), CFG)
+    script.failConnect = new DirectUnavailableError('down')
+    await Promise.allSettled(servers.slice(0, 3).map((server) => pool.tools(server)))
+    script.failConnect = undefined
+    await Promise.all(
+      servers.map((server) =>
+        pool.tools(server).then(
+          () => 1,
+          () => 0,
+        ),
+      ),
+    )
+    expect(pool.openCount).toBe(3)
+    expect(script.connects).toBe(3)
+    // a connect still hanging when the pool is closed does not keep a slot
+    const hang = Promise.withResolvers<void>()
+    let hold = true
+    const entered = Promise.withResolvers<void>()
+    let enteredCount = 0
+    const hanging: DirectConnector = {
+      connect: async (cfg) => {
+        if (hold) {
+          if (++enteredCount === 3) entered.resolve()
+          await hang.promise
+        }
+        return script.connect(cfg)
+      },
+    }
+    const second = await poolWith(base, undefined, hanging)
+    for (const server of servers) await second.secrets.saveConfig(serverIdOf(server.server, server.source), CFG)
+    const stuck = servers.slice(0, 3).map((server) =>
+      second.pool.tools(server).then(
+        () => 1,
+        () => 0,
+      ),
+    )
+    await entered.promise
+    const closing = second.pool.closeAll()
+    second.clock.advance(CLOSE_WAIT_MS)
+    await closing
+    hold = false
+    await Promise.all(servers.slice(0, 3).map((server) => second.pool.tools(server)))
+    expect(second.pool.openCount).toBe(3)
+    hold = true
+    hang.resolve()
+    await Promise.all(stuck)
+    expect(second.pool.openCount).toBe(3)
   })
 })

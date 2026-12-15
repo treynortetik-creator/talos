@@ -8,6 +8,7 @@
 // `schedules.snapshot` / `schedule.detail` through `onResponse()`.
 import { RateLimiter } from '../auth/limits.ts'
 import type { Clock, Logger } from '../services.ts'
+import { ThreadLists } from './thread-lists.ts'
 
 /** A request_id is answerable for 30 s. */
 export const EPHEMERAL_TTL_MS = 30_000
@@ -41,6 +42,8 @@ type Pending = {
 }
 
 export class EphemeralRouter {
+  /** The Mac's last list for each SDK thread, for an app that connects later (thread-lists.ts). Held here because both app and bridge sides already share this router. */
+  readonly threadLists = new ThreadLists()
   private routes = new Map<string, Route>()
   private responses = new Set<string>()
   private reqs = new Map<string, Pending>()

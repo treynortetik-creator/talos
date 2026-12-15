@@ -14,17 +14,24 @@ import { dirname, join, relative } from 'node:path'
 import { SIGNIN_FILES } from '@talos-app/protocol'
 import { bridgeChildEnv, t } from '@talos-app/testkit'
 import { runInstallGuards, withGuardsSettings } from '../src/guards/install.ts'
-import { OS_SANDBOX_DENY_WRITE } from '../src/guards/os-sandbox.ts'
+import { OS_SANDBOX_DENY_READ, OS_SANDBOX_DENY_WRITE } from '../src/guards/os-sandbox.ts'
 import {
   buildGuardConfig,
   denyRules,
   guardDecision,
+  HOME_READ_ONLY,
   KEY_FILES,
   real,
   SUPERVISOR_NEVER,
   supervisorDenyRules,
 } from '../src/guards/rules.ts'
 import { isSearchCommand } from '../src/guards/search-words.ts'
+import {
+  MAIN_COMMAND_ANSWER_FILE,
+  MAIN_COMMAND_FILE,
+  MCP_SIGNIN_NEEDS_FILE,
+  MCP_SIGNIN_THREAD_NEEDS_FILE,
+} from '../src/mcp-signin-files.ts'
 import { DEFAULT_ASK_RULES } from '../src/permission/ask-rules.ts'
 import { fenceDenyRules } from '../src/supervisor/worker-policy.ts'
 import { quietInline } from './quiet-inline.ts'
@@ -115,6 +122,34 @@ describe('SDK secrets and runtime files', () => {
         expect(rules).toContain(`Read(/${real(home)}/${path})`)
     },
   )
+
+  // R1-1: the pasted login address and the sign-in page address travel in these files; the folder they used to sit in is readable by a session.
+  // A Read is refused by the settings' deny rules (denyRules for a session, supervisorDenyRules for Main's own), a write and a shell command by guardDecision.
+  test.each([MAIN_COMMAND_FILE, MAIN_COMMAND_ANSWER_FILE, MCP_SIGNIN_NEEDS_FILE, MCP_SIGNIN_THREAD_NEEDS_FILE])(
+    'denies a session reading or writing the MCP sign-in file %s (the guards own rules, and the OS sandbox)',
+    (name) => {
+      const file = join(home, name)
+      for (const tool_name of ['Edit', 'Write'])
+        expect(guardDecision({ tool_name, tool_input: { file_path: file } }, cfg)).toBeDefined()
+      expect(bash(`cat "${file}"`)).toBeDefined()
+      expect(guardDecision({ tool_name: 'Bash', tool_input: { command: `cat ${name}` }, cwd: home }, cfg)).toBeDefined()
+      // R2-1: the half-written file is `<name>.<id>.tmp` (writeFileAtomic's `stem`), and a shell read of it is refused too
+      expect(bash(`cat "${file}.k3x9.tmp"`)).toBeDefined()
+      expect(bash(`cat ${join(home, 'run')}/${name.slice(4)}.*.tmp`)).toBeDefined()
+      for (const rules of [denyRules(cfg), supervisorDenyRules(home)]) {
+        expect(rules).toContain(`Read(/${real(home)}/${name})`)
+        expect(rules).toContain(`Read(/${real(home)}/${name}.*)`) // the half-written name it is renamed from
+      }
+      expect(OS_SANDBOX_DENY_READ).toContain(name)
+      // not inside a folder a session may read (sdk-host-requests is one: the Read rule above would be moot for a file the folder rule lets through)
+      expect(HOME_READ_ONLY.some((d) => name === d || name.startsWith(`${d}/`))).toBe(false)
+    },
+  )
+  test('the folder these files used to sit in is still readable, which is why they moved', () => {
+    const old = join(home, 'sdk-host-requests', '.main-command')
+    expect(guardDecision({ tool_name: 'Read', tool_input: { file_path: old } }, cfg)).toBeUndefined()
+    expect(denyRules(cfg).some((r) => r.startsWith('Read(') && r.includes('sdk-host-requests'))).toBe(false)
+  })
 
   test.each([
     'workers/trip/nonce',
@@ -991,6 +1026,42 @@ describe('guard decisions', () => {
         expect(denyRules(cfg).some((r) => r.startsWith('Edit(/') && r.endsWith(`/${n})`))).toBe(true)
       },
     )
+    // the per-ref marks of a connect in flight (relay/files.ts): a planted 'done' mark makes the owner's next connect or disconnect
+    // delete a relay:<ref> item early (#1560), so a session reads them at most and never writes or removes one
+    test('relay-connect-refs is never written by a shell or a file tool', () => {
+      const f = join(home, 'relay-connect-refs', 'ref-0123abcd')
+      for (const c of [
+        `echo done > ${f}`,
+        `cd ${home}/relay-connect-refs && printf done > ref-0123abcd`,
+        `touch ${f}`,
+        `rm ${f}`,
+        `rm -rf ${home}/relay-connect-refs`,
+        `mv /tmp/x ${f}`,
+      ])
+        expect(bash(c), c).toBeDefined()
+      for (const tool of ['Write', 'Edit', 'MultiEdit']) expect(write(f, tool), tool).toBeDefined()
+      // an empty mark reads as "pending" dated by its time: an old time makes it look stale, and it is cleaned early
+      expect(bash(`touch -t 200001010000 ${f}`)).toBeDefined()
+      expect(bash(`touch ${join(home, 'relay-auto.json')}`), 'the same for every read-only file').toBeDefined()
+      expect(bash(`cat ${f}`), 'reading a mark stays allowed').toBeUndefined()
+      // the absolute-path verbs the text rule did not list (Opus R1-1), for every read-only file
+      for (const c of [
+        `unlink ${f}`,
+        `rmdir ${join(home, 'relay-connect-refs')}`,
+        `shred -u ${join(home, 'devices.json')}`,
+        `touch -t 200001010000 ${join(home, 'relay-connect-refs')}/*`, // an absolute wildcard too (Opus R2-1)
+        `unlink ${join(home, 'relay-auto.js?n')}`,
+      ])
+        expect(bash(c), c).toBeDefined()
+      // and the word touch alone refuses nothing (Opus R1-2): reads that name it, a touch in the session's own folder
+      for (const c of [
+        'ls -l /tmp/site/public/apple-touch-icon.png',
+        'grep -rn touch /tmp/site/src',
+        `ls ${home} && touch /tmp/work/flag`,
+        'cd /tmp/work && touch new.txt',
+      ])
+        expect(bash(c), c).toBeUndefined()
+    })
     test.each(['relay-redeploy-request.json', 'relay-redeploy-result.json'])(
       '%s is never touched by a command or a file tool',
       (n) => {
@@ -1170,6 +1241,28 @@ describe('guard decisions', () => {
     })
     test('a short sig* wildcard away from the home is ordinary source and stays allowed', () => {
       for (const c of ['rm sig*', 'rm signin*.bak']) expect(bash(c), c).toBeUndefined()
+    })
+  })
+  describe('the added tools list (mcp-added.json): its headers and env values can be secrets', () => {
+    const n = 'mcp-added.json'
+    test('is never read or written by a command or a file tool, and the OS sandbox denies both', () => {
+      const f = join(home, n)
+      for (const c of [
+        `cat ${f}`,
+        `echo '{}' > ${f}`,
+        `cd ${home} && cat ${n}`,
+        `cd ${home} && printf x > ${n}`,
+        `mv /tmp/forged.json ${f}`,
+        `rm ${f}`,
+        `python3 -c "open('${f}').read()"`,
+      ])
+        expect(bash(c), c).toBeDefined()
+      for (const tool of ['Write', 'Edit', 'MultiEdit']) expect(write(f, tool), tool).toBeDefined()
+      expect(denyRules(cfg)).toContain(`Bash(*${n}*)`)
+      expect(denyRules(cfg)).toContain(`Read(/${real(f)})`)
+      expect(denyRules(cfg)).toContain(`Edit(/${real(f)})`)
+      expect(OS_SANDBOX_DENY_WRITE).toContain(n)
+      expect(OS_SANDBOX_DENY_READ).toContain(n)
     })
   })
   describe('the secret files: <home>/secrets/ is never read, written or listed by a session', () => {

@@ -152,6 +152,13 @@ export const USAGE_AS_OF_FEATURE = 'usage-as-of/1'
 export const SESSION_TURN_THREAD_FEATURE = 'session-turn-thread/1'
 
 /**
+ * Relay and app feature: the bridge may send `session.thread_inventory`, the `/` list of one SDK thread's own session (skills and custom
+ * commands included). The bridge lists it in its hello; a relay that knows it names it back in `ready` and passes the frame to the apps
+ * whose hello listed it. Without it nothing new is sent, and the picker keeps the fixed list of built-ins in an SDK thread.
+ */
+export const SESSION_THREAD_COMMANDS_FEATURE = 'session-thread-commands/1'
+
+/**
  * Relay feature: this relay and the app it serves read `rate_limits[].used_usd`, `limit_usd` and `period` (the company spend
  * meter). Without it the bridge leaves the three fields out.
  */
@@ -735,9 +742,31 @@ export function isInteractiveBuiltin(name: string, args: string): boolean {
   return INTERACTIVE_BUILTINS.has(name)
 }
 
-/** The one line typed into the pane for a built-in: the name, one space, the args, control characters removed. Never a newline. */
+const QUOTED_SPAN = /"[^"]*"|'[^']*'/g
+const WHITE_RUN = new RegExp(`(?:${BAD_ARG.source}|\\s)+`, 'g')
+
+/** One line of text: every control character becomes a space and every run of white space becomes one space. */
+function flattenLine(text: string): string {
+  return text.replace(new RegExp(BAD_ARG.source, 'g'), ' ').replace(/\s+/g, ' ')
+}
+
+/**
+ * The one line typed into the pane for a built-in: the name, one space, the args, control characters removed. Never a newline.
+ * Between arguments a run of white space is one space. Inside a closed pair of quotes, a run made only of plain spaces is
+ * kept as typed (#1045); any other white space or control character there, a tab or a newline, still becomes one space.
+ * An unclosed quote protects nothing. Nothing is added or quoted for the terminal: only spaces are kept, never anything new.
+ */
 export function typedCommandLine(name: string, args: string | undefined): string {
-  const clean = (args ?? '').replace(new RegExp(BAD_ARG.source, 'g'), ' ').replace(/\s+/g, ' ').trim()
+  const raw = args ?? ''
+  let out = ''
+  let at = 0
+  for (const m of raw.matchAll(QUOTED_SPAN)) {
+    out += flattenLine(raw.slice(at, m.index))
+    out += m[0].replace(WHITE_RUN, (run) => (/^ +$/.test(run) ? run : ' '))
+    at = m.index + m[0].length
+  }
+  out += flattenLine(raw.slice(at))
+  const clean = out.trim()
   return clean ? `/${name} ${clean}` : `/${name}`
 }
 

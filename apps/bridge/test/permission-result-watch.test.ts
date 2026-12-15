@@ -90,6 +90,17 @@ describe('safeTranscriptPath: only the shape Claude Code gives a hook', () => {
 })
 
 describe('ResultWatch: an exact id, a top-level user record, appended bytes', () => {
+  test('finds a whole result starting at the lookback boundary', () => {
+    const path = transcriptIn(tmp('rw-'))
+    const window = 1024 * 1024
+    const match = result(ID)
+    const padding = (n: number) => JSON.stringify({ type: 'system', pad: 'x'.repeat(n) }) + '\n'
+    const tail = padding(window - Buffer.byteLength(match + padding(0)))
+    expect(Buffer.byteLength(match + tail)).toBe(window)
+    writeFileSync(path, use(OTHER) + match + tail)
+    expect(new ResultWatch(path, ID).poll()).toBe(true)
+  })
+
   test('the result for the id is found; another id, an assistant record, and other record kinds are not', () => {
     const f = transcriptIn(tmp('rw-'))
     writeFileSync(f, use(ID))

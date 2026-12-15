@@ -88,7 +88,8 @@ export function buildGraph(g: GraphInput): GraphBody {
       const key = `${link.kind}\0${link.target}`
       if (tried.has(key)) continue
       tried.add(key)
-      const want = lastOf(link.target.replace(/\\/g, '/').replace(/[#?].*$/, ''))
+      // a wiki target is the note's name as written (a `?` or `#` can be part of it), exactly as resolveLinks reads it
+      const want = lastOf(link.target.replace(/\\/g, '/'))
       const narrow: FileIndex = {
         has: (r, p) => everyone.has(`${r}\0${p}`),
         paths: (r) => byLast.get(r)?.get(want) ?? [],

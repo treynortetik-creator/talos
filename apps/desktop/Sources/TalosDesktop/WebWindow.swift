@@ -31,7 +31,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
         onPageGone?()
         companionGone()
         // The room the page asked for belonged to the document that is gone; a new document asks again.
-        terminalRect = nil; modalRect = nil; applyModal()
+        terminalRect = nil; modalRect = nil; modalIsComposer = false; applyModal()
         terminal.close()
         stopTerminalSessions()
         forgetShellPaneSlot()
@@ -79,8 +79,8 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
   let terminal = EmbeddedTerminal()
 
   private(set) var terminalRect: TerminalViewRect?
-  var onModalKeepOut: ((CGRect?) -> Void)?  // the page's open sheet on the screen, or nil (WebWindowModal.swift)
-  var modalRect: TerminalViewRect?
+  var onModalKeepOut: ((CGRect?, Bool) -> Void)?  // the page's open sheet on the screen, or nil (WebWindowModal.swift)
+  var modalRect: TerminalViewRect?; var modalIsComposer = false  // the page's sheet, or (composer) its message box
   /// The owner's own shell laid over the page's Terminal pane slot (`shell_pane`, WebWindowShellPane.swift), and the slot the
   /// page last asked for. The page places it; it cannot type into it, read it, or choose what it runs.
   let shellPane = OwnerShellPane()
@@ -551,7 +551,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
       startTerminalSessions()
       applyTerminal()
     case .terminalLeave: pauseTerminalSessions()
-    case .modalView(let r): modalRect = r; applyModal()
+    case .modalView(let r, let composer): modalRect = r; modalIsComposer = composer; applyModal()
     case .shellPane(let thread, let rect): shellPaneAsked(thread: thread, rect: rect)
     case .shellPaneClose(let thread):
       guard signedIn, !shellPaneBarred else { break }  // like `companionState`: a signed-out page, or one past a sign-out, closes nothing

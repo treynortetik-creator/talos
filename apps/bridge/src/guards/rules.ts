@@ -6,10 +6,11 @@ import { homedir } from 'node:os'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { MAIN_DIALOG_CARD_FILE, MAIN_DIALOG_RESULT_FILE, SIGNIN_FILES, WORKER_FILES } from '@talos-app/protocol'
 import { MAIN_APP_SIGNAL_FILES, MAIN_WAKE_FILE } from '../main-wake.ts'
+import { MCP_SIGNIN_NEVER, MCP_SIGNIN_READ_DENIED } from '../mcp-signin-files.ts'
 import { realFileSync, walkLinks } from '../real-file.ts'
 import { appOnly, kitVendorDir, terminalOnly, terminalOnlyNames } from '../talos.ts'
 import { installerRefused } from './installer-words.ts'
-import { KEY_DIRS, KEY_FILES } from './key-files.ts'
+import { KEY_DIRS, KEY_FILES, MCP_ADDED_FILE } from './key-files.ts'
 import { appHomeDirs, pipIntoApp } from './pip-guard.ts'
 import { hasAbsoluteSearchFiles, isSearchCommand, refusedSearchOption, searchPathWords } from './search-words.ts'
 import {
@@ -130,7 +131,7 @@ export function denyRules(cfg: GuardConfig): string[] {
     // the secret store's folder (a keyring-less computer's file_0600 backend): no read through the tools either
     `Read(/${join(cfg.home, 'secrets')})`,
     `Read(/${join(cfg.home, 'secrets')}/**)`,
-    ...SIGNIN_NEVER.map((f) => `Read(/${join(cfg.home, f)})`),
+    ...[...SIGNIN_NEVER, ...MCP_SIGNIN_READ_DENIED, MCP_ADDED_FILE].map((f) => `Read(/${join(cfg.home, f)})`),
   ]
   const gated = [
     ...terminalOnlyNames('talos-app').map((n) => `Bash(talos-app ${n}:*)`),
@@ -153,7 +154,7 @@ export function denyRules(cfg: GuardConfig): string[] {
     'Bash(talos-update:*)',
     'Bash(*talos-update.py*)',
     'Bash(*enroll-pending*)',
-    'Bash(*agent-request.json*)',
+    ...['agent-request.json', MCP_ADDED_FILE].map((f) => `Bash(*${f}*)`),
     'Bash(*permission-mode-request.json*)',
     ...SUPERVISOR_NEVER.map((f) => `Bash(*${f}*)`),
     'Bash(*main-restart-check.json*)',
@@ -181,14 +182,13 @@ export const SUPERVISOR_NEVER = [
   'run/main-sdk-turn',
   'run/main-sdk-switch',
   ...MAIN_APP_SIGNAL_FILES,
+  ...MCP_SIGNIN_NEVER, // typed-command and MCP sign-in files (mcp-signin-files.ts)
 ]
 /** The supervisor's files a session may read but never write: the launch, and the launch scripts. */
 export const SUPERVISOR_READ_ONLY = ['supervisor.json', 'launch']
-
 const SDK_LOGIN_ENV = 'sdk-host/login-env.json'
 // Holds per-thread nonces and Main's live proof, including threads created after launch.
 export const WORKER_PROOF_DIR = 'workers'
-
 export function sdkPrivateReadRules(home: string): string[] {
   const workers = join(home, WORKER_PROOF_DIR)
   return [`Read(/${join(home, SDK_LOGIN_ENV)})`, `Read(/${workers})`, `Read(/${workers}/**)`]
@@ -200,8 +200,8 @@ export function supervisorDenyRules(talosHome: string): string[] {
   return [
     ...sdkPrivateReadRules(home),
     ...HOME_WRITE_DENIED.flatMap((f) => [`Edit(/${join(home, f)})`, `Edit(/${join(home, f)}/**)`]),
-    ...SIGNIN_NEVER.map((f) => `Read(/${join(home, f)})`),
-    ...[...SUPERVISOR_NEVER, ...SIGNIN_NEVER].map((f) => `Bash(*${f}*)`),
+    ...[...SIGNIN_NEVER, ...MCP_SIGNIN_READ_DENIED, MCP_ADDED_FILE].map((f) => `Read(/${join(home, f)})`),
+    ...[...SUPERVISOR_NEVER, ...SIGNIN_NEVER, MCP_ADDED_FILE].map((f) => `Bash(*${f}*)`),
   ]
 }
 
@@ -232,7 +232,7 @@ export const HOME_NEVER = [
   'guards.json',
   'tripwire.json',
   'tripwire.writing',
-  'agent-request.json',
+  ...['agent-request.json', MCP_ADDED_FILE], // the added tools list holds headers and env values that can be keys: only the bridge touches it
   'permission-mode-request.json',
   'main-restart-check.json',
   // the relay update request and the Mac app's answer: the bridge and the app are the only writers (relay/files.ts)
@@ -283,7 +283,7 @@ export const HOME_READ_ONLY = [
   ...['nyx-agents.json', 'nyx-agents-seen.json'], // the Nyx approvals: readable, never written by a command
   // which relay service is redeployed, the auto-update switch and the one attempt being followed (no secret in either)
   'relay-connect.json',
-  'relay-auto.json',
+  ...['relay-auto.json', 'relay-connect-refs'], // relay-connect-refs: the per-ref marks of a connect in flight (#1560)
   // `talos-app join`'s swap marker and lock: readable (a doctor or a person may look), never written by a command
   'join.swap',
   'join.lock',
@@ -331,14 +331,14 @@ export const HOME_WRITE_DENIED = [
   'screen',
   'config.json',
   'owner-folders.json',
-  'agent-request.json',
+  ...['agent-request.json', MCP_ADDED_FILE],
   'permission-mode-request.json',
   'main-restart-check.json',
   ...['nyx-agents.json', 'nyx-agents-seen.json'], // the Nyx approvals and what each session showed: an agent that could write them would approve itself
   'last-good',
   'config-history',
   'relay-connect.json',
-  'relay-auto.json',
+  ...['relay-auto.json', 'relay-connect-refs'],
   'relay-redeploy-request.json',
   'relay-redeploy-result.json',
   // `talos-app join`'s swap marker and lock: a repair acts on them, so a session must not plant or remove them
@@ -380,12 +380,12 @@ const BARE_STEMS = [
   'main-sdk-wake',
   'main-sdk-turn',
   'main-sdk-switch',
-  ...MAIN_APP_SIGNAL_FILES.map((f) => f.slice('run/'.length)),
+  ...[...MAIN_APP_SIGNAL_FILES, ...MCP_SIGNIN_NEVER].map((f) => f.slice('run/'.length)),
   'guards.json',
   'tripwire.json',
   'tripwire.writing',
   'enroll-pend',
-  'agent-request.json',
+  ...['agent-request.json', MCP_ADDED_FILE],
   'permission-mode-request.json',
   'main-restart-check.json',
   'relay-redeploy-request.json',
@@ -654,15 +654,14 @@ const DIR_WRITERS = /\btar\b|\bunzip\b|\s-delete\b|--work-tree\b|\bfind\b[^;|&]*
 const HAS_GLOB = /[*?[{]/
 
 /**
- * Whether one simple command writes a read-only file of the home (HOME_READ_ONLY) by a name that is not absolute: each write target
- * is resolved against the folder the command runs in (`candidates`, the one the secrets rules use). A wildcard in the last segment
- * is matched as a real glob against every read-only name when its folder is the home (`> *-auto.json`, `rm *`, `tee {config,x}.json`);
- * a wildcard in the folder part is judged by its stem. A copy-like verb whose destination folder is the home (`cp x .`, `cp -t .
- * x`, `cp x talos` from ~/.config) is judged by its sources' names, and a recursive copy into the home is refused whole: what it
- * brings is not known. Reads are not write targets and stay allowed; the same name in an agent's own folder resolves elsewhere.
+ * Whether one simple command writes a read-only file of the home (HOME_READ_ONLY). An absolute target counts for every write verb,
+ * as touch, unlink, rmdir and shred are not in the text rule's words (#1560); a relative one is resolved against the folder the
+ * command runs in (`candidates`). A wildcard in the last segment is matched as a real glob against every read-only name when its
+ * folder is the home (`> *-auto.json`, `rm *`); one in the folder part is judged by its stem. A copy-like verb whose destination is
+ * the home (`cp x .`) is judged by its sources' names; a recursive copy into the home is refused whole. Reads stay allowed.
  */
 function touchesReadOnly(r: Ran, cfg: GuardConfig, candidates: (r: Ran, w: string) => string[]): boolean {
-  if (typeof r.at !== 'string' && r.at !== MAYBE) return false
+  const folderKnown = typeof r.at === 'string' || r.at === MAYBE
   const names = HOME_READ_ONLY.map((n) => n.toLowerCase())
   const files = HOME_READ_ONLY.flatMap((n) => spellings(join(cfg.home, n)))
   const homes = spellings(cfg.home)
@@ -686,7 +685,8 @@ function touchesReadOnly(r: Ran, cfg: GuardConfig, candidates: (r: Ran, w: strin
     const dirs = candidates(r, dir === '' ? '.' : dir)
     return dirs.some((d) => inside(d) || (homes.includes(d) && named(last)))
   }
-  if (targetsOf(r.p).some((t) => !t.startsWith('/') && hit(t))) return true
+  if (targetsOf(r.p).some((t) => (t.startsWith('/') || folderKnown) && hit(t))) return true
+  if (!folderKnown) return false
   const { i, head } = headOf(r.p.words)
   if (head !== 'mv' && head !== 'ln' && !TARGET_LAST.has(head)) return false
   const spec = copySpec(r.p.words, i + 1)

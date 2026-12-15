@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process'
 import {
   chmodSync,
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -23,7 +24,9 @@ import {
   IGNORED_RELIST_MS,
   type IgnoredCache,
   NAMES_DIFFER,
+  newProbeName,
   PROBE_PREFIX,
+  relinkCopy,
   snapshotFolder,
 } from '../src/undo/snapshot.ts'
 
@@ -90,6 +93,16 @@ function busyRepo(): string {
   return r
 }
 
+// the first versions named the probe <prefix><pid>-<12 hex> (and -moved): a leftover of exactly that shape is nobody's file
+const OLD_PROBE = `${PROBE_PREFIX}4242-0123456789ab`
+// names that only look like it: kept like any owner file
+const NEAR_MISSES = [
+  `${PROBE_PREFIX}4242-0123456789a`,
+  `${PROBE_PREFIX}x42-0123456789ab`,
+  `${PROBE_PREFIX}4242-0123456789ab.bak`,
+  `${PROBE_PREFIX}-0123456789ab`,
+]
+
 /** The snapshot reads global git config from HOME: point it at an empty one so the owner's settings cannot change a result. */
 const home = fresh('home')
 const snap = (o: Parameters<typeof snapshotFolder>[0]) =>
@@ -117,8 +130,8 @@ describe('snapshotFolder: a git folder', () => {
   test('a restore probe file caught in the folder, at the top or deeper, is never in the point', async () => {
     const repo = busyRepo()
     mkdirSync(join(repo, 'sub'))
-    writeFileSync(join(repo, `${PROBE_PREFIX}1-abc`), '')
-    writeFileSync(join(repo, 'sub', `${PROBE_PREFIX}2-def-moved`), '')
+    writeFileSync(join(repo, newProbeName()), '')
+    writeFileSync(join(repo, 'sub', `${newProbeName()}-moved`), '')
     const s = await snap({ folder: repo, thread: 'main', turn: 'm_01', undoDir: fresh('store') })
     if (s.state !== 'ready' || s.kind !== 'git') throw new Error('expected a git point')
     const files = treeFiles(repo, s.commit)
@@ -126,10 +139,39 @@ describe('snapshotFolder: a git folder', () => {
     expect(files).toContain('new.txt') // every other untracked file is still saved
   })
 
+  test('an old-shape probe leftover, at the top or deeper, is not in a git point; a near miss is', async () => {
+    const repo = busyRepo()
+    mkdirSync(join(repo, 'sub'))
+    writeFileSync(join(repo, OLD_PROBE), '')
+    writeFileSync(join(repo, 'sub', `${OLD_PROBE}-moved`), '')
+    for (const n of NEAR_MISSES) writeFileSync(join(repo, n), 'owner')
+    const s = await snap({ folder: repo, thread: 'main', turn: 'm_01', undoDir: fresh('store') })
+    if (s.state !== 'ready' || s.kind !== 'git') throw new Error('expected a git point')
+    expect(
+      treeFiles(repo, s.commit)
+        .filter((f) => f.includes(PROBE_PREFIX))
+        .sort(),
+    ).toEqual([...NEAR_MISSES].sort())
+  })
+
+  test('an owner file that only starts with the probe prefix is in a git point, at any depth', async () => {
+    const repo = busyRepo()
+    mkdirSync(join(repo, 'sub'))
+    writeFileSync(join(repo, `${PROBE_PREFIX}notes.txt`), 'owner notes')
+    writeFileSync(join(repo, 'sub', `${PROBE_PREFIX}more`), 'owner notes')
+    const s = await snap({ folder: repo, thread: 'main', turn: 'm_01', undoDir: fresh('store') })
+    if (s.state !== 'ready' || s.kind !== 'git') throw new Error('expected a git point')
+    expect(
+      treeFiles(repo, s.commit)
+        .filter((f) => f.includes(PROBE_PREFIX))
+        .sort(),
+    ).toEqual([`${PROBE_PREFIX}notes.txt`, `sub/${PROBE_PREFIX}more`])
+  })
+
   test('an ignored probe file caught in the folder is not in the record of ignored files', async () => {
     const repo = busyRepo()
     writeFileSync(join(repo, '.gitignore'), `.env\n${PROBE_PREFIX}*\n`)
-    writeFileSync(join(repo, `${PROBE_PREFIX}1-abc`), '')
+    writeFileSync(join(repo, newProbeName()), '')
     const s = await snap({ folder: repo, thread: 'main', turn: 'm_01', undoDir: fresh('store') })
     if (s.state !== 'ready' || s.kind !== 'git') throw new Error('expected a git point')
     expect(s.ignored).toEqual(['.env'])
@@ -409,6 +451,39 @@ describe('snapshotFolder: a git folder', () => {
       spawnSync('git', ['rev-parse', '-q', '--verify', 'refs/talos/undo/main/m_07'], { cwd: repo }).status,
     ).not.toBe(0)
   })
+
+  test('deleted tracked files do not spend the file allowance for new content', async () => {
+    const folder = fresh('repo')
+    git(folder, 'init', '-q')
+    writeFileSync(join(folder, 'keep'), 'unchanged')
+    const generated = join(folder, 'generated')
+    mkdirSync(generated)
+    for (let i = 0; i < 20_001; i++) writeFileSync(join(generated, String(i)), '')
+    git(folder, 'add', '-A')
+    git(folder, 'commit', '-qm', 'initial')
+    rmSync(generated, { recursive: true })
+    const opts = { folder, thread: 'main', undoDir: fresh('store') }
+    const unstaged = await snap({ ...opts, turn: 'm_1' })
+    git(folder, 'add', '-u')
+    const staged = await snap({ ...opts, turn: 'm_2' })
+    expect(staged.state).toBe('ready')
+    expect(unstaged.state).toBe('ready')
+  }, 60_000) // timing-ok: 20,001 files are written, so the test needs a longer limit than the default
+
+  test('files a turn rewrote still count: one over the allowance is too_large, however many were deleted', async () => {
+    const folder = fresh('repo')
+    git(folder, 'init', '-q')
+    for (const n of ['a', 'b', 'c', 'gone1', 'gone2']) writeFileSync(join(folder, n), 'x')
+    git(folder, 'add', '-A')
+    git(folder, 'commit', '-qm', 'initial')
+    rmSync(join(folder, 'gone1'))
+    rmSync(join(folder, 'gone2'))
+    for (const n of ['a', 'b', 'c']) writeFileSync(join(folder, n), 'changed')
+    writeFileSync(join(folder, 'fresh'), 'new')
+    const opts = { folder, thread: 'main', undoDir: fresh('store') }
+    expect((await snap({ ...opts, turn: 'm_1', limits: { files: 3, bytes: 1e9 } })).state).toBe('too_large')
+    expect((await snap({ ...opts, turn: 'm_2', limits: { files: 4, bytes: 1e9 } })).state).toBe('ready')
+  })
 })
 
 describe('snapshotFolder: a folder that is not git', () => {
@@ -420,9 +495,31 @@ describe('snapshotFolder: a folder that is not git', () => {
     return d
   }
 
+  test('an owner file that only starts with the probe prefix is kept in a copy point', async () => {
+    const d = plain()
+    writeFileSync(join(d, `${PROBE_PREFIX}notes.txt`), 'owner notes')
+    const s = await snap({ folder: d, thread: 'main', turn: 'm_10', undoDir: fresh('store') })
+    if (s.state !== 'ready' || s.kind !== 'copy') throw new Error(`expected a copy, got ${JSON.stringify(s)}`)
+    expect(readdirSync(s.path).sort()).toEqual([`${PROBE_PREFIX}notes.txt`, 'a.txt', 'sub'])
+  })
+
+  test('an old-shape probe leftover is not in a copy point; a near miss is', async () => {
+    const d = plain()
+    writeFileSync(join(d, OLD_PROBE), '')
+    writeFileSync(join(d, `${OLD_PROBE}-moved`), '')
+    for (const n of NEAR_MISSES) writeFileSync(join(d, n), 'owner')
+    const s = await snap({ folder: d, thread: 'main', turn: 'm_10', undoDir: fresh('store') })
+    if (s.state !== 'ready' || s.kind !== 'copy') throw new Error(`expected a copy, got ${JSON.stringify(s)}`)
+    expect(
+      readdirSync(s.path)
+        .filter((n) => n.startsWith(PROBE_PREFIX))
+        .sort(),
+    ).toEqual([...NEAR_MISSES].sort())
+  })
+
   test('a restore probe file caught in the folder is never in the copy', async () => {
     const d = plain()
-    writeFileSync(join(d, `${PROBE_PREFIX}1-abc-moved`), '') // the probe writes only at the top (a git toplevel)
+    writeFileSync(join(d, `${newProbeName()}-moved`), '') // the probe writes only at the top (a git toplevel)
     const s = await snap({ folder: d, thread: 'main', turn: 'm_10', undoDir: fresh('store') })
     if (s.state !== 'ready' || s.kind !== 'copy') throw new Error(`expected a copy, got ${JSON.stringify(s)}`)
     expect(readdirSync(s.path).sort()).toEqual(['a.txt', 'sub'])
@@ -519,6 +616,69 @@ describe('snapshotFolder: a folder that is not git', () => {
     expect(readFileSync(join(s.path, 'sub', 'b.txt'), 'utf8')).toBe('b\n')
     writeFileSync(join(d, 'a.txt'), 'changed\n')
     expect(readFileSync(join(s.path, 'a.txt'), 'utf8')).toBe('a\n') // a clone, not a link
+  })
+
+  test('hard-linked names are still one file in the saved copy (BSD cp alone writes each name as its own file)', async () => {
+    const d = plain()
+    writeFileSync(join(d, 'current'), 'before')
+    linkSync(join(d, 'current'), join(d, 'alias'))
+    mkdirSync(join(d, 'deep'), { recursive: true })
+    linkSync(join(d, 'current'), join(d, 'deep', 'third'))
+    writeFileSync(join(d, 'solo'), 'alone')
+    const s = await snap({ folder: d, thread: 'main', turn: 'm_link', undoDir: fresh('store') })
+    if (s.state !== 'ready' || s.kind !== 'copy') throw new Error(`expected a copy, got ${JSON.stringify(s)}`)
+    const ino = (p: string) => statSync(join(s.path, p)).ino
+    expect({
+      one: ino('current') === ino('alias') && ino('alias') === ino('deep/third'),
+      nlink: statSync(join(s.path, 'alias')).nlink,
+      solo: statSync(join(s.path, 'solo')).nlink,
+    }).toEqual({ one: true, nlink: 3, solo: 1 })
+  })
+
+  test('relinkCopy links only names whose copy holds the same bytes, and leaves the rest', async () => {
+    const live = fresh('live')
+    const copy = fresh('copy')
+    writeFileSync(join(live, 'a'), 'same')
+    linkSync(join(live, 'a'), join(live, 'b'))
+    linkSync(join(live, 'a'), join(live, 'c'))
+    for (const [n, text] of [
+      ['a', 'same'],
+      ['b', 'same'],
+      ['c', 'written while the copy ran'],
+    ] as const)
+      writeFileSync(join(copy, n), text)
+    await relinkCopy(live, copy)
+    const ino = (n: string) => statSync(join(copy, n)).ino
+    expect({
+      ab: ino('a') === ino('b'),
+      c: ino('c') === ino('a'),
+      cText: readFileSync(join(copy, 'c'), 'utf8'),
+    }).toEqual({
+      ab: true,
+      c: false,
+      cText: 'written while the copy ran',
+    })
+    expect(readdirSync(copy).sort()).toEqual(['a', 'b', 'c']) // no temp name left
+  })
+
+  test('relinkCopy links the names in a read-only folder too, and gives the folder its mode back (Opus R1-4)', async () => {
+    const live = fresh('live-ro')
+    const copy = fresh('copy-ro')
+    for (const d of [live, copy]) mkdirSync(join(d, 'ro'))
+    writeFileSync(join(live, 'ro', 'a'), 'same')
+    linkSync(join(live, 'ro', 'a'), join(live, 'ro', 'b'))
+    for (const n of ['a', 'b']) writeFileSync(join(copy, 'ro', n), 'same')
+    chmodSync(join(copy, 'ro'), 0o555)
+    try {
+      await relinkCopy(live, copy)
+      const ino = (n: string) => statSync(join(copy, 'ro', n)).ino
+      expect({ linked: ino('a') === ino('b'), mode: statSync(join(copy, 'ro')).mode & 0o777 }).toEqual({
+        linked: true,
+        mode: 0o555,
+      })
+    } finally {
+      chmodSync(join(copy, 'ro'), 0o755)
+    }
   })
 
   test('git missing from PATH: the folder is treated as not git', async () => {

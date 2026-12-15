@@ -1,7 +1,7 @@
 // Slash commands on an SDK thread (src/sdk-thread/slash.ts and the runner's `slash` and `commandList`), on the testkit's scripted
 // fake query and fake clock. No process, no model, no real folder.
 import { afterEach, describe, expect, it } from 'bun:test'
-import { mkdtempSync, realpathSync } from 'node:fs'
+import { mkdtempSync, readFileSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { WorkerEntryT } from '@talos-app/protocol'
@@ -20,6 +20,7 @@ import { SdkThreadRunner } from '../../src/sdk-thread/runner.ts'
 import { answerSlash, SLASH_WORDS, type SlashSeat } from '../../src/sdk-thread/slash.ts'
 import { SLASH_REPLY_MS, SlashReply } from '../../src/sdk-thread/slash-reply.ts'
 import { TraceStore } from '../../src/sdk-thread/trace.ts'
+import { readThreadNeeds } from '../../src/session/mcp-signin-needs.ts'
 import { hostPart } from './host-part.ts'
 
 const flush = async () => {
@@ -53,7 +54,9 @@ function rig(o: FakeSdkOptions = {}) {
       settingsJSON: '{}',
       cwd: r.thread.cwd,
     }),
-    ...hostPart(),
+    ...hostPart(home),
+    // a real folder: the runner's note for the bridge (run/mcp-signin-thread-needs) is written under it
+    homePaths: { home, threadsDir: join(home, 'threads'), workersFile: join(home, 'sdk-workers.json') },
     loginEnv: () => ({ PATH: '/usr/bin', HOME: '/home/alex' }),
     sessionSaved: () => false,
     newSessionId: () => `aaaaaaaa-0000-4000-8000-${String(++ids).padStart(12, '0')}`,
@@ -70,6 +73,7 @@ function rig(o: FakeSdkOptions = {}) {
   return {
     clock,
     sdk,
+    home: port.homePaths.home,
     trace,
     runner: new SdkThreadRunner(port),
     entry: (): WorkerEntryT | undefined => map.get('trip')?.entry,
@@ -235,6 +239,22 @@ describe('/mcp on an SDK thread (#1469)', () => {
     expect(typed(child)).toHaveLength(1) // only the pointer
   })
 
+  it('a thread that reports a needs-auth server writes its name for the bridge (the note that points at Main), and never signs in itself (R1-8)', async () => {
+    const r = mk({
+      mcp: [{ name: 'docs', status: 'needs-auth' }, ...SERVERS],
+      signIn: { authUrl: 'https://auth.example.com/a' },
+    })
+    const child = await idle(r)
+    expect((await r.runner.slash('trip', '/mcp')).text).toContain('docs: needs-auth (sign in needed)')
+    expect(readThreadNeeds(r.home)).toEqual({ trip: ['docs'] })
+    // the thread's own session has no sign-in seam: even the owner's sign-in line is refused there and reaches nothing
+    const a = await r.runner.slash('trip', '/mcp signin docs', { owner: true })
+    expect(a.ok).toBe(false)
+    expect(a.url).toBeUndefined()
+    expect(child.signInCalls).toEqual([])
+    expect(typed(child)).toHaveLength(1)
+  })
+
   it('/mcp disable <name> and /mcp enable <name> call the SDK toggle with (name, false) and (name, true)', async () => {
     const r = mk({ mcp: SERVERS })
     const child = await idle(r)
@@ -270,6 +290,48 @@ describe('/mcp on an SDK thread (#1469)', () => {
   it('a session that is not running is answered as not running', async () => {
     const r = mk({ mcp: SERVERS })
     expect(await r.runner.slash('trip', '/mcp')).toEqual({ ok: false, text: SLASH_WORDS.notRunning })
+    for (const verb of ['reconnect', 'sign-out'])
+      expect(await r.runner.slash('trip', `/mcp ${verb} files`)).toEqual({ ok: false, text: SLASH_WORDS.notRunning })
+  })
+
+  it('/mcp reconnect <name> redials that server and /mcp sign-out <name> clears its sign-in; nothing is toggled or typed', async () => {
+    const r = mk({ mcp: SERVERS })
+    const child = await idle(r)
+    expect(await r.runner.slash('trip', '/mcp reconnect files')).toEqual({ ok: true, text: 'files is reconnecting.' })
+    expect(await r.runner.slash('trip', '/mcp sign-out echo-test')).toEqual({
+      ok: true,
+      text: 'Signed out of echo-test.',
+    })
+    expect(child.reconnects).toEqual(['files'])
+    expect(child.clearAuths).toEqual(['echo-test'])
+    expect(child.toggles).toEqual([])
+    expect(typed(child)).toHaveLength(1)
+  })
+
+  it('reconnect and sign-out for an unknown server, or with no name, are refused and call nothing', async () => {
+    const r = mk({ mcp: SERVERS })
+    const child = await idle(r)
+    for (const verb of ['reconnect', 'sign-out']) {
+      expect(await r.runner.slash('trip', `/mcp ${verb} nope`)).toEqual({
+        ok: false,
+        text: SLASH_WORDS.mcpNoServer('nope'),
+      })
+      expect(await r.runner.slash('trip', `/mcp ${verb}`)).toEqual({ ok: false, text: SLASH_WORDS.mcpUsage(verb) })
+    }
+    expect(child.reconnects).toEqual([])
+    expect(child.clearAuths).toEqual([])
+  })
+
+  it("/mcp disable keeps the name in the home's mcp_off list, and /mcp enable takes it out; reconnect leaves it alone", async () => {
+    const r = mk({ mcp: SERVERS })
+    await idle(r)
+    const list = () => (JSON.parse(readFileSync(join(r.home, 'mcp-off.json'), 'utf8')) as { mcp_off: string[] }).mcp_off
+    await r.runner.slash('trip', '/mcp disable files')
+    await r.runner.slash('trip', '/mcp disable echo-test')
+    expect(list()).toEqual(['files', 'echo-test'])
+    await r.runner.slash('trip', '/mcp reconnect files')
+    await r.runner.slash('trip', '/mcp enable files')
+    expect(list()).toEqual(['echo-test'])
   })
 })
 
@@ -700,5 +762,23 @@ describe('/model and /effort with a seat that keeps its settings', () => {
       setEffort: async () => {},
     }
     expect((await answerSlash(broken.seat, '/model opus')).ok).toBe(false)
+  })
+})
+
+describe('a command the session announced', () => {
+  it('uses the latest announced commands if command lookup fails', async () => {
+    const r = mk()
+    const child = await idle(r)
+    child.say({
+      type: 'system',
+      subtype: 'commands_changed',
+      commands: [{ name: 'notes', description: 'Show notes', argumentHint: '' }],
+    })
+    await flush()
+    child.supportedCommands = async () => {
+      throw new Error('command lookup unavailable')
+    }
+    expect(await slashAnswered(r, 'trip', '/notes')).toMatchObject({ ok: true })
+    expect(typed(child).at(-1)).toBe('/notes')
   })
 })

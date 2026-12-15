@@ -69,7 +69,7 @@ struct ShellPaneTests {
 
   @Test func theAppTellsThePageItHasTheShellPane() {
     #expect(WebPolicy.shellFeatures.contains("shell-pane"))
-    #expect(WebPolicy.userAgentApplicationName(version: "1.2.3").contains("TalosFeatures/pick-folder,shell-pane,new-pair-code,modal-view"))
+    #expect(WebPolicy.userAgentApplicationName(version: "1.2.3").contains("TalosFeatures/pick-folder,shell-pane,new-pair-code,modal-view,modal-composer"))
   }
 
   // MARK: what the shell starts with

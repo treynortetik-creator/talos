@@ -28,6 +28,7 @@ function setup(
   const kv = new Map<string, string>()
   let entry: Record<string, unknown> | undefined = { state: 'busy', session_id: 's-1', cwd: '/home/alex/p' }
   let readable = true
+  let staleSupervisor = false
   let reason: StopReason | undefined = 'reason' in o ? o.reason : { kind: 'none' }
   let card = o.card ?? false
   const cardSince: number[] = []
@@ -47,7 +48,9 @@ function setup(
       readable
         ? ({
             v: 1,
-            supervisor: { heartbeat_at: new Date(clock.now()).toISOString() },
+            supervisor: {
+              heartbeat_at: staleSupervisor ? '2031-03-10T11:00:00.000Z' : new Date(clock.now()).toISOString(),
+            },
             threads: entry ? { trip: entry } : {},
           } as unknown as WorkersFileT)
         : null,
@@ -68,7 +71,11 @@ function setup(
   /** What the hub does with one of the session's replies. */
   const take = (text: string, silent = false, session = 'trip') =>
     tp.take(session, { thread_id: session, text, format: 'markdown' }, silent)
-  const reply = (text: string, silent = false, session = 'trip') => take(text, silent, session).mark
+  const reply = (text: string, silent = false, session = 'trip') => {
+    const r = take(text, silent, session)
+    r.accepted() // a reply whose send already settled
+    return r.mark
+  }
   return {
     clock,
     kv,
@@ -83,6 +90,9 @@ function setup(
     },
     setReadable: (r: boolean) => {
       readable = r
+    },
+    setStaleSupervisor: (s: boolean) => {
+      staleSupervisor = s
     },
     setReason: (r: StopReason | undefined) => {
       reason = r
@@ -439,5 +449,113 @@ describe('turns completed between polls', () => {
     x.tp.onEvent(firstEnd)
     x.tp.onEvent(ended(new Date(x.clock.now()).toISOString()))
     expect(x.sent.map((p) => p.text)).toEqual(['First result.', 'Second result.'])
+  })
+})
+
+describe('clock and timing edge cases', () => {
+  test('a delayed turn push does not silence a later turn’s question', () => {
+    const x = setup()
+    x.reply('First result.')
+    const firstEnd = ended(x.clock.iso())
+    x.clock.advance(500)
+    const questionAt = x.clock.now()
+    x.clock.advance(500)
+    x.tp.onEvent(firstEnd)
+    expect(x.sent.map((p) => p.text)).toEqual(['First result.'])
+    expect(x.tp.quietsLine('trip', { busy: false, reasonAt: questionAt })).toBe(false)
+  })
+
+  test('on the polling path the paid mark is the observed turn end, not the poll time', () => {
+    const x = setup()
+    x.reply('First result.')
+    const endedAt = x.clock.now() + 100
+    x.setEntry({ state: 'busy', session_id: 's-1', last_turn_at: new Date(endedAt).toISOString() })
+    x.clock.advance(1000)
+    x.tp.tick()
+    expect(x.sent.map((p) => p.text)).toEqual(['First result.'])
+    expect(x.tp.quietsLine('trip', { busy: false, reasonAt: endedAt })).toBe(true)
+    expect(x.tp.quietsLine('trip', { busy: false, reasonAt: endedAt + 500 })).toBe(false)
+  })
+  test('a turn_ended still pays when an older owed reply is stamped after it (a backward clock step)', () => {
+    const x = setup()
+    x.clock.advance(5_000)
+    x.reply('Stamped before the step.') // at start + 5 s
+    x.clock.set(x.clock.now() - 5_000) // the clock steps back to the start
+    x.reply('Stamped after the step.') // at the start
+    const end = new Date(x.clock.now() + 500).toISOString() // the end falls between the two stamps
+    x.tp.onEvent(ended(end))
+    expect(x.sent.map((p) => p.text)).toEqual(['Stamped after the step.'])
+    // the next tick sees workers.json busy with this very end: nothing is left owed
+    x.clock.advance(1000)
+    x.setEntry({ state: 'busy', session_id: 's-1', last_turn_at: end })
+    x.tp.tick()
+    x.tp.tick()
+    expect(x.sent.map((p) => p.text)).toEqual(['Stamped after the step.'])
+  })
+  for (const state of ['busy', 'idle']) {
+    test(`a turn_ended after a clock step pays the turn's last reply once, not an older-stamped one then again (${state})`, () => {
+      const x = setup()
+      x.clock.advance(5_000)
+      x.reply('Stamped before the step.') // A, at start + 5 s
+      x.clock.set(x.clock.now() - 5_000)
+      x.reply('Stamped after the step.') // B, at the start: the turn's last reply
+      const end = new Date(x.clock.now() + 500).toISOString()
+      x.tp.onEvent(ended(end))
+      expect(x.sent.map((p) => p.text)).toEqual(['Stamped after the step.'])
+      x.clock.advance(1000)
+      x.setEntry({ state, session_id: 's-1', last_turn_at: end })
+      x.tp.tick()
+      x.clock.advance(UNKNOWN_MS)
+      x.tp.tick()
+      x.tp.tick()
+      expect(x.sent).toHaveLength(1)
+    })
+  }
+  test('a stale supervisor does not take a last_turn_at the reply already sat after as its end; the 10 minutes backstop pays', () => {
+    const x = setup()
+    x.setStaleSupervisor(true)
+    const previousEnd = x.clock.iso()
+    x.clock.set(x.clock.now() - MIN) // the clock steps back: the reply is stamped before the earlier turn end
+    x.setEntry({ state: 'busy', session_id: 's-1', last_turn_at: previousEnd })
+    expect(x.reply('Part one.')).toBe(true)
+    x.tp.tick()
+    expect(x.sent).toEqual([])
+    x.clock.set(x.clock.now() + UNKNOWN_MS - 1)
+    x.tp.tick()
+    expect(x.sent).toEqual([])
+    x.clock.set(x.clock.now() + 1)
+    x.tp.tick()
+    x.tp.tick()
+    expect(x.sent.map((p) => p.text)).toEqual(['Part one.'])
+  })
+  test('a stop line decided at a turn_ended while the turn owes its push is silent, even if its record is stamped after the end', () => {
+    const x = setup()
+    x.reply('Result.')
+    const endedAt = x.clock.now() + 100
+    // The stop watch runs first at an event (quiet-wiring.ts), while the push is still owed: the record time is not consulted.
+    expect(x.tp.quietsLine('trip', { event: 'turn_ended', busy: false, reasonAt: endedAt + 5_000 })).toBe(true)
+    x.tp.onEvent(ended(new Date(endedAt).toISOString()))
+    expect(x.sent).toHaveLength(1)
+  })
+  test('a backward clock correction does not announce a still-busy turn as done', () => {
+    const x = setup()
+    const previousEnd = x.clock.iso()
+    x.clock.set(x.clock.now() - MIN)
+    x.setEntry({ state: 'busy', session_id: 's-1', turn_started_at: x.clock.iso(), last_turn_at: previousEnd })
+    expect(x.reply('Part one.')).toBe(true)
+    x.tp.tick()
+    expect(x.sent).toEqual([])
+  })
+  test('after a backward clock correction, a real new completion still pays the push', () => {
+    const x = setup()
+    const previousEnd = x.clock.iso()
+    x.clock.set(x.clock.now() - MIN)
+    x.setEntry({ state: 'busy', session_id: 's-1', turn_started_at: x.clock.iso(), last_turn_at: previousEnd })
+    x.reply('Part one.')
+    x.tp.tick()
+    x.clock.advance(1000)
+    x.setEntry({ state: 'live', session_id: 's-1', last_turn_at: x.clock.iso() })
+    x.tp.tick()
+    expect(x.sent.map((p) => p.text)).toEqual(['Part one.'])
   })
 })

@@ -15,6 +15,13 @@ import { realFileSync } from '../real-file.ts'
 
 export const LAUNCH_APPROVED_FILE = '/etc/talos/launch-approved'
 
+/**
+ * The most an approval file may hold, for the root side that writes it (launch.py APPROVED_MAX, held equal by a test) and this
+ * reader. The file keeps the launch as the owner was shown it (up to 6,000 characters), so it needs room well past 4 KB: a launch
+ * the window could show must read back as approved (#830).
+ */
+export const LAUNCH_APPROVED_MAX = 8192
+
 /** What a start launches, as supervisor.json says it (as written: no `~` expanded, no PATH looked up). */
 export interface LaunchInputs {
   agentDir: string
@@ -77,7 +84,7 @@ export type Approved = { fingerprint: string; parts: Record<string, string> } | 
 
 /**
  * Reads the approval: the folder and the file both owned by root and writable by nobody else, the file a regular file (never
- * through a link) of at most 4 KB, opened without blocking or following a link and judged by its own descriptor. `root` is the
+ * through a link) of at most LAUNCH_APPROVED_MAX bytes, opened without blocking or following a link and judged by its own descriptor. `root` is the
  * owner the folder and the file must have (0; tests pass their own).
  */
 export function readApproved(path: string = LAUNCH_APPROVED_FILE, root = 0): Approved {
@@ -102,9 +109,9 @@ export function readApproved(path: string = LAUNCH_APPROVED_FILE, root = 0): App
     if (!st.isFile()) return { refused: `${path} is not a plain file` }
     if (st.uid !== root || (st.mode & 0o022) !== 0)
       return { refused: `${path} can be written by someone other than root` }
-    if (st.size > 4096) return { refused: `${path} is larger than 4 KB` }
-    const buf = Buffer.alloc(4097)
-    const n = readSync(fd, buf, 0, 4097, 0)
+    if (st.size > LAUNCH_APPROVED_MAX) return { refused: `${path} is larger than ${LAUNCH_APPROVED_MAX} bytes` }
+    const buf = Buffer.alloc(LAUNCH_APPROVED_MAX + 1)
+    const n = readSync(fd, buf, 0, LAUNCH_APPROVED_MAX + 1, 0)
     const raw = JSON.parse(buf.subarray(0, n).toString('utf8')) as {
       v?: unknown
       fingerprint?: unknown

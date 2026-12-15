@@ -820,7 +820,7 @@ describe('the request file', () => {
     const src = readFileSync(join(import.meta.dir, '../../src/sdk-thread/host-gate.ts'), 'utf8')
     expect(src).toMatch(/writeFileAtomic\(file, `\$\{JSON\.stringify\(\{ folder \}\)\}/)
     const fsu = readFileSync(join(import.meta.dir, '../../src/fsutil.ts'), 'utf8')
-    expect(fsu).toContain('`.${Math.random().toString(36).slice(2)}.tmp`')
+    expect(fsu).toContain('join(dirname(path), `.${id}.tmp`)')
   })
 })
 

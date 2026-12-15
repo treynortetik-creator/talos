@@ -1,0 +1,208 @@
+// Tools the owner added from the app ("Add a tool"): a Talos-owned list of servers, each by name with either a command (stdio) or a
+// web address (http). The bridge keeps the list in its own folder and hands it to Main; it never writes Claude's own config files.
+// The request is an owner frame answered on the bridge's read queue (like agents_md.*): the relay passes it to the Mac and the answer
+// back to the asking socket, and stores or replays neither. A secret (a header, an env value, an OAuth client secret) travels only
+// inside the signed `add` request, never in an answer: the answer names each tool and says whether it holds any secret.
+import { z } from 'zod'
+import { frame, ownerFrame } from './frame-base.ts'
+import { Ulid } from './ids.ts'
+import { MCP_NEVER_OPEN, WORKER_MCP_APP } from './worker-mcp.ts'
+
+/** The Mac answers `mcp_added.request` (a live main bridge): the app offers "Add a tool" only then. */
+export const MCP_ADDED_FEATURE = 'mcp-added/1'
+/** The list's file in the Talos home: a session may not read or write it (the guards and the OS sandbox name it). */
+export const MCP_ADDED_FILE = 'mcp-added.json'
+/** The most tools the list holds, and the most one answer lists. */
+export const MCP_ADDED_MAX = 50
+export const MCP_ADDED_CANDIDATES_MAX = 100
+/** Bounds on one tool's fields (a request is untrusted input). */
+export const MCP_ADDED_FIELD_MAX = 2000
+export const MCP_ADDED_ARGS_MAX = 50
+export const MCP_ADDED_VARS_MAX = 30
+
+/** Servers Talos starts itself: a name an added tool may not take. Compared lower-cased. */
+const RESERVED = new Set<string>([WORKER_MCP_APP, 'talos-nyx', ...MCP_NEVER_OPEN].map((n) => n.toLowerCase()))
+
+/** A name Claude Code can use in a tool prefix: letters, digits, `-` and `_`, up to 64. */
+export const McpAddedName = z
+  .string()
+  .regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/, 'letters, digits, - and _, up to 64')
+  .refine((n) => !RESERVED.has(n.toLowerCase()), 'that name is one Talos keeps for itself')
+
+/** A header name is an RFC 7230 token; an environment name is a shell-style identifier. */
+const HEADER_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
+export const isHeaderName = (n: string) => HEADER_NAME.test(n)
+export const isEnvName = (n: string) => ENV_NAME.test(n)
+
+/** A value that reaches a header line or a process environment: a CR, LF, NUL or any other control character would split or end it. */
+export const hasControlChar = (t: string) => [...t].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127)
+const VarValue = z
+  .string()
+  .max(MCP_ADDED_FIELD_MAX)
+  .refine((v) => !hasControlChar(v), 'no line breaks or other control characters')
+const varsOf = (name: RegExp) =>
+  z
+    .record(z.string().regex(name).max(200), VarValue)
+    .refine((r) => Object.keys(r).length <= MCP_ADDED_VARS_MAX, 'too many')
+const HeaderVars = varsOf(HEADER_NAME)
+const EnvVars = varsOf(ENV_NAME)
+
+// `${NAME}`, `${NAME:-default}` and `${env:NAME}` are expanded by Claude Code when a session starts.
+const ENV_REFERENCE = /\$\{(?:env:)?[A-Za-z_][A-Za-z0-9_]*(?::-[^}]*)?\}/g
+
+/** Whether `text` is an http(s) address once its `${VAR}` references are filled in (a leading one may supply the scheme). */
+export function isWebAddress(text: string): boolean {
+  const url = text.trim()
+  if (url.length === 0 || url.length > MCP_ADDED_FIELD_MAX || /\s/.test(url) || hasControlChar(url)) return false
+  if (url.search(ENV_REFERENCE) === 0) return true
+  // a port needs digits, but a numeric last host label (`mcp.0`) is read as a bad IPv4
+  const filled = url.replace(ENV_REFERENCE, (_m, at: number) => (/:\d*$/.test(url.slice(0, at)) ? '0' : 'x'))
+  try {
+    const u = new URL(filled)
+    return (u.protocol === 'http:' || u.protocol === 'https:') && u.hostname.length > 0
+  } catch {
+    return false
+  }
+}
+
+export const McpAddedOauth = z.strictObject({
+  client_id: z.string().min(1).max(500),
+  client_secret: z.string().max(MCP_ADDED_FIELD_MAX).optional(),
+})
+
+export const McpAddedStdio = z.strictObject({
+  name: McpAddedName,
+  type: z.literal('stdio'),
+  command: z.string().trim().min(1).max(MCP_ADDED_FIELD_MAX),
+  args: z.array(z.string().max(MCP_ADDED_FIELD_MAX)).max(MCP_ADDED_ARGS_MAX),
+  env: EnvVars,
+})
+
+export const McpAddedHttp = z.strictObject({
+  name: McpAddedName,
+  type: z.literal('http'),
+  url: z.string().trim().refine(isWebAddress, 'a web address starting with http:// or https://'),
+  headers: HeaderVars,
+  oauth: McpAddedOauth.optional(),
+})
+
+export const McpAddedServer = z.discriminatedUnion('type', [McpAddedStdio, McpAddedHttp])
+export type McpAddedServerT = z.infer<typeof McpAddedServer>
+
+/**
+ * The stored file (`mcp-added.json`). Read leniently: one bad entry is dropped (and counted), never the whole list, and a newer
+ * file's unknown keys are ignored. The writer always writes the strict shape.
+ */
+export const McpAddedFile = z.object({ v: z.literal(1), servers: z.array(z.unknown()).max(MCP_ADDED_MAX * 4) })
+
+export function parseMcpAddedFile(value: unknown): { servers: McpAddedServerT[]; dropped: number } {
+  const f = McpAddedFile.safeParse(value)
+  if (!f.success) return { servers: [], dropped: 0 }
+  const seen = new Set<string>()
+  const servers: McpAddedServerT[] = []
+  let dropped = 0
+  for (const raw of f.data.servers) {
+    // an entry a newer writer made may carry keys this reader does not know: keep the ones it does
+    const p = McpAddedServer.safeParse(stripUnknown(raw))
+    if (p.success && !seen.has(p.data.name) && servers.length < MCP_ADDED_MAX) {
+      seen.add(p.data.name)
+      servers.push(p.data)
+    } else dropped++
+  }
+  return { servers, dropped }
+}
+
+const KNOWN = new Set(['name', 'type', 'command', 'args', 'env', 'url', 'headers', 'oauth'])
+function stripUnknown(raw: unknown): unknown {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw
+  return Object.fromEntries(Object.entries(raw).filter(([k]) => KNOWN.has(k)))
+}
+
+/** What the sheet derives a name from: the host of an address, or the last word of a command that is not a flag. */
+export function suggestMcpAddedName(input: string): string {
+  const text = input.trim()
+  let base = ''
+  if (/^https?:\/\//i.test(text)) {
+    try {
+      const labels = new URL(text).hostname.split('.')
+      // the name of the site is the label before the top-level one (mcp.linear.app is "linear")
+      base = labels.length >= 2 ? (labels[labels.length - 2] ?? '') : (labels[0] ?? '')
+    } catch {
+      base = ''
+    }
+  } else {
+    const words = text.split(/\s+/).filter((w) => w && !w.startsWith('-'))
+    const word = [...words].reverse().find((w) => !/^(npx|uvx|node|bun|python3?|docker|run|exec)$/.test(w)) ?? ''
+    base = (word.split('/').pop() ?? '').replace(/^(@|mcp-server-|server-)/, '').replace(/\.(js|ts|py|mjs)$/, '')
+  }
+  const name = base
+    .replace(/[^A-Za-z0-9_-]+/g, '-')
+    .replace(/^[^A-Za-z0-9]+/, '')
+    .replace(/-+$/, '')
+    .slice(0, 64)
+  return McpAddedName.safeParse(name).success ? name : ''
+}
+
+/** Plain words the Mac says, in one place. */
+export const MCP_ADDED_WORDING = {
+  notReady: 'Your Mac is not ready to add tools.',
+  invalid: 'That tool is not complete. Check its name and its web address or command.',
+  taken: 'A tool with that name is already added.',
+  full: `You can add up to ${MCP_ADDED_MAX} tools.`,
+  gone: 'That tool is not in the list any more.',
+  saveFailed: "Your Mac couldn't save the list of tools.",
+  unreadable: "Your Mac couldn't read the list of tools it had saved.",
+  importFailed: "Your Mac couldn't read your Claude setup.",
+  importGone: 'That tool is not in your Claude setup any more.',
+  importValues: 'Type the values Claude had written for this tool, then add it.',
+} as const
+
+export const McpAddedRequestFrame = ownerFrame('mcp_added.request', {
+  request_id: Ulid,
+  /** `list`: what is added. `add`: `server`. `remove`: `name`. `candidates`: what Claude's own setup has (read only). `import`: add the tool of that `name` from Claude's setup (the Mac reads it again itself). */
+  op: z.enum(['list', 'add', 'remove', 'candidates', 'import']),
+  server: McpAddedServer.optional(),
+  name: z.string().max(200).optional(),
+  /** With `import`: the values the owner typed again, by the name of the header or environment variable. Nothing else of the tool travels. */
+  values: varsOf(HEADER_NAME).optional(),
+})
+
+/** One added tool as an answer shows it: never a secret, only whether it holds one. */
+export const McpAddedRow = z.object({
+  name: z.string().max(200),
+  type: z.enum(['stdio', 'http']),
+  /** The web address or the command line (its first word), cut short. */
+  target: z.string().max(300),
+  has_secrets: z.boolean(),
+})
+export type McpAddedRowT = z.infer<typeof McpAddedRow>
+
+/**
+ * A server Claude's own setup already has, as an answer shows it: its name, its kind and where it points (an address without its query
+ * or sign-in part, or a command's first word), never its arguments or values. Importing one sends back the NAME: the Mac reads Claude's
+ * setup again and copies the tool itself. A written secret is not copied: `values_to_enter` names each header or environment variable
+ * whose value the owner types again (a `${VAR}` reference is kept as it was).
+ */
+export const McpAddedCandidate = z.object({
+  name: z.string().max(200),
+  type: z.enum(['stdio', 'http']),
+  target: z.string().max(300),
+  /** A folder when the server applies to one project only (the owner's own words: a path he chose), else absent. */
+  project: z.string().max(500).optional(),
+  values_to_enter: z.array(z.string().max(200)).max(MCP_ADDED_VARS_MAX * 2),
+  /** Already in the Talos list. */
+  added: z.boolean(),
+})
+export type McpAddedCandidateT = z.infer<typeof McpAddedCandidate>
+
+export const McpAddedResultFrame = frame('mcp_added.result', {
+  request_id: Ulid,
+  ok: z.boolean(),
+  servers: z.array(McpAddedRow).max(MCP_ADDED_MAX),
+  candidates: z.array(McpAddedCandidate).max(MCP_ADDED_CANDIDATES_MAX).optional(),
+  /** With `candidates`: how many of Claude's servers Talos cannot add (another kind, or a name or address it does not take). */
+  left_out: z.number().int().min(0).max(10_000).optional(),
+  /** Plain words for the owner when `ok` is false. */
+  error: z.string().max(300).optional(),
+})

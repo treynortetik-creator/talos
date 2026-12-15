@@ -249,9 +249,10 @@ extension SupervisorController {
 }
 
 extension SupervisorController {
-  /// "Quit and stop" on the SDK runtime: nothing of the app's runs Main, so the stop goes to the background helper (#1467).
+  /// "Quit and stop" on the SDK runtime: nothing of the app's runs Main, so the stop goes to the background helper (#1467). A plain
+  /// quit never does (QuitPlan.stopsSdkMain, #1555).
   func stopSdkMainThroughHelper() {
-    guard mainOnSdkNow else { return }
+    guard QuitPlan.stopsSdkMain(stopRequested: QuitCoordinator.shared.stopRequested, onSdk: mainOnSdkNow) else { return }
     let cfg = supervisor.currentConfig()
     SuperviseAgentHost.shared.askToStopSdkMain(config: cfg, home: Self.talosHome(cfg: cfg, env: launchEnv))
   }

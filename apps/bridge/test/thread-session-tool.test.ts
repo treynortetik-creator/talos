@@ -823,3 +823,25 @@ describe("the owner's thread.session.control after the move to the shared check"
     expect((await call(hh, { action: 'restart', thread_id: 'trip', why: 'x' })).error).toBe(false)
   })
 })
+
+describe('thread_session status with an SDK thread whose old pane entry is unreadable', () => {
+  test('a valid SDK session reports its state when the old pane entry is unreadable', async () => {
+    const hh = await hub()
+    hh.bridge.ctx.config.update((c) => ({
+      ...c,
+      threads: c.threads.map((t) => (t.id === 'trip' ? { ...t, runtime: 'sdk' as const } : t)),
+    }))
+    writeWorkers(hh.home, Date.now(), { trip: { state: 'not-a-state' } })
+    writeFileSync(
+      join(hh.home, 'sdk-workers.json'),
+      JSON.stringify({
+        v: 1,
+        threads: { trip: { state: 'busy', session_id: SID, tmux: 't-trip', pane_pid: 99, cwd: hh.home, error: null } },
+      }),
+    )
+    expect(new WorkersReader(hh.home).read()?.threads.trip).toMatchObject({ runtime: 'sdk', state: 'busy' })
+    const r = await call(hh, { action: 'status', thread_id: 'trip' })
+    expect(r.error).toBe(false)
+    expect(JSON.parse(r.text).threads[0].state).toBe('busy')
+  })
+})

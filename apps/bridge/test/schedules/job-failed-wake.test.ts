@@ -519,3 +519,21 @@ describe('a failure after the repair worked (audit #8)', () => {
     expect(Object.values(side?.repairs ?? {}).map((r) => r.state)).toEqual(['repaired'])
   })
 })
+
+test('a successful owner rerun closes the outstanding repair before Main can rerun it', async () => {
+  h = await startSched({ now: BEFORE_0730, jobs: [draft()] })
+  await firstFailure(h)
+  await waitFor(() => wakes(h).length === 1, 10_000, 'repair wake')
+  const request = await h.app.runScheduleNow('daily-digest', { again: true })
+  await h.app.expectFrame('ack', (a) => a.ref === request.id)
+  const second = h.notesOf('schedule_run')[1]!.meta.run_id as string
+  expect(await h.agent.start(second)).toBe('GO')
+  expect(await h.agent.done(second, true, 'Recovered')).toBe('recorded')
+  expect(h.notesOf('schedule_run')).toHaveLength(2)
+  const repair = await rerun(h)
+  if (!repair.isError) {
+    const third = h.notesOf('schedule_run')[2]!.meta.run_id as string
+    expect(await h.agent.start(third)).toBe('GO')
+  }
+  expect(h.notesOf('schedule_run')).toHaveLength(2)
+})

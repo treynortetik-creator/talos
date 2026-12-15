@@ -193,4 +193,64 @@ describe('Undo to here', () => {
     )
     await waitFor(() => expect(screen.getByTestId('msg-undo-said').textContent).toMatch(/couldn't undo that/))
   })
+
+  it('shows the bridge status while an always-allowed undo runs without a card', async () => {
+    const client = mount(msg())
+    client.sendOwnerFrame = vi.fn(async () => {})
+    openMenu()
+    fireEvent.click(await screen.findByTestId('msg-undo'))
+    const frame = vi.mocked(client.sendOwnerFrame).mock.calls[0]?.[0] as Record<string, unknown>
+    const text = 'Undoing now (you always allow undos). The result will be in the thread.'
+    act(() =>
+      client.emit('undo.request.result', {
+        control_id: frame.control_id as string,
+        ok: true,
+        text,
+        at: msg().created_at,
+      }),
+    )
+    expect(screen.queryByText(text)).toBeTruthy()
+  })
+
+  it('the button is off while the bridge says a restore is running, and a tap then sends nothing', async () => {
+    const client = mount(msg())
+    client.sendOwnerFrame = vi.fn(async () => {})
+    openMenu()
+    const button = await screen.findByTestId('msg-undo')
+    fireEvent.click(button)
+    const frame = vi.mocked(client.sendOwnerFrame).mock.calls[0]?.[0] as Record<string, unknown>
+    expect(button.getAttribute('aria-disabled')).not.toBe('true')
+    act(() =>
+      client.emit('undo.request.result', {
+        control_id: frame.control_id as string,
+        ok: true,
+        text: 'Undoing now (you always allow undos). The result will be in the thread.',
+        at: msg().created_at,
+      }),
+    )
+    // aria-disabled, not disabled: a disabled control drops keyboard focus on some phones
+    expect(button.getAttribute('aria-disabled')).toBe('true')
+    fireEvent.click(button)
+    expect(client.sendOwnerFrame).toHaveBeenCalledTimes(1)
+  })
+
+  it('a refusal leaves the button on: the owner can try again', async () => {
+    const client = mount(msg())
+    client.sendOwnerFrame = vi.fn(async () => {})
+    openMenu()
+    const button = await screen.findByTestId('msg-undo')
+    fireEvent.click(button)
+    const frame = vi.mocked(client.sendOwnerFrame).mock.calls[0]?.[0] as Record<string, unknown>
+    act(() =>
+      client.emit('undo.request.result', {
+        control_id: frame.control_id as string,
+        ok: false,
+        text: 'Nothing to undo: the files already match.',
+        at: msg().created_at,
+      }),
+    )
+    expect(button.getAttribute('aria-disabled')).not.toBe('true')
+    fireEvent.click(button)
+    expect(client.sendOwnerFrame).toHaveBeenCalledTimes(2)
+  })
 })

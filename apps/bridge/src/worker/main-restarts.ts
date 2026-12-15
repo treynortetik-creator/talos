@@ -74,15 +74,17 @@ export class MainRestartLedger {
     const run = this.db.transaction((): RestartAttempt<T> => {
       const ats = this.counted(thread, now)
       const last = ats[ats.length - 1]
-      if (o.minGapMs && last !== undefined && last > now - o.minGapMs)
-        return { ok: false, refused: true, next_at: last + o.minGapMs, limit: 'gap' }
-      if (ats.length >= MAIN_RESTARTS_PER_HOUR)
-        return {
-          ok: false,
-          refused: true,
-          next_at: (ats[ats.length - MAIN_RESTARTS_PER_HOUR] as number) + WINDOW_MS,
-          limit: 'hour',
-        }
+      const gapAt = o.minGapMs && last !== undefined && last > now - o.minGapMs ? last + o.minGapMs : undefined
+      const hourAt =
+        ats.length >= MAIN_RESTARTS_PER_HOUR
+          ? (ats[ats.length - MAIN_RESTARTS_PER_HOUR] as number) + WINDOW_MS
+          : undefined
+      // Both can bind at once; the retry time is when the later one lets go, or the caller is told to retry too soon.
+      if (gapAt !== undefined || hourAt !== undefined) {
+        if (hourAt !== undefined && (gapAt === undefined || hourAt >= gapAt))
+          return { ok: false, refused: true, next_at: hourAt, limit: 'hour' }
+        return { ok: false, refused: true, next_at: gapAt as number, limit: 'gap' }
+      }
       this.db.query('DELETE FROM main_restarts WHERE at < ?').run(now - KEEP_MS)
       this.db.query('INSERT INTO main_restarts(thread_id, at, why) VALUES (?, ?, ?)').run(thread, now, why)
       const r = act()

@@ -513,6 +513,29 @@ describe('share.item (Shortcut token path)', () => {
     expect(readFileSync(filed, 'utf8').split(`share ${f.share_id}`).length - 1).toBe(1)
   })
 
+  test('refiling the same share after a timezone change keeps one entry', async () => {
+    const { fileShare } = await import('../src/share/inbox-file.ts')
+    h = await startHarness({ config: (c) => ({ ...c, timezone: 'UTC' }) })
+    const ctx = h.bridge.ctx
+    const entry = {
+      shareId: newUlid(),
+      label: 'Phone',
+      files: [],
+      message: msg({ thread_id: 'inbox', via: 'share', created_at: '2026-10-05T01:00:00Z' }),
+    }
+    // 01:00 UTC is still the day before ten hours west of it: the two filings must pick different day files
+    const dayIn = (zone: string) =>
+      new Intl.DateTimeFormat('en-CA', { timeZone: zone }).format(new Date(entry.message.created_at))
+    expect(dayIn('Pacific/Honolulu')).not.toBe(dayIn('UTC'))
+    const first = fileShare(ctx, entry)
+    expect(first).toBeDefined()
+    expect(ctx.config.applyPatch(ctx.config.config.rev, { timezone: 'Pacific/Honolulu' }, Date.now()).ok).toBe(true)
+    expect(fileShare(ctx, entry)).toBe(first)
+    const dir = join(h.home, 'shared-inbox')
+    const copies = readdirSync(dir).filter((name) => readFileSync(join(dir, name), 'utf8').includes(entry.shareId))
+    expect(copies).toHaveLength(1)
+  })
+
   test('a share.item that is not an owner inbox row via share is rejected, not notified', async () => {
     h = await startHarness()
     const f = shareItem()

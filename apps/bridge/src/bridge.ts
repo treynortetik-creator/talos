@@ -51,6 +51,8 @@ import { startMainCards } from './main-cards-wiring.ts'
 import { deliverMain, mainEmitter, replayMainInbound } from './main-inbound.ts'
 import { bugReportWake, inboxRef, makeMainWake, retryMainWake } from './main-wake/wiring.ts'
 import { sdkMainState, withSdkMainTurn } from './main-wake.ts'
+import { mcpAddedFor } from './mcp-added/service.ts'
+import { raiseMcpSignInCards } from './mcp-signin-cards.ts'
 import { MediaStore } from './media.ts'
 import { MediaRetention } from './media-retention.ts'
 import { installMemory } from './memory/install.ts'
@@ -76,6 +78,7 @@ import { ScheduleService } from './schedules/service.ts'
 import { threadTraceService } from './sdk-thread/trace-service.ts'
 import { createSearchService, type SearchServiceHandle } from './search/install.ts'
 import { SessionControls } from './session/controls.ts'
+import { mcpServersTick } from './session/main-mcp-servers-tick.ts'
 import { StatusWriter, statusStartFacts } from './status-file.ts'
 import { PendingResults, within } from './stopping.ts'
 import { createPaneIO, createTermService } from './term/wiring.ts'
@@ -236,7 +239,7 @@ export class Bridge {
       if (!this.keyRef) throw new Error(`no bridge key at ${p.bridgeKey}; run: talos-app init --relay-url <url>`)
       return this.keyRef
     }
-    const http = new RelayHttp(env.relayUrl ?? '', getKey, opts.fetchFn)
+    const http = new RelayHttp(env.relayUrl ?? '', getKey, opts.fetchFn, undefined, (m, f) => this.log.warn(m, f))
     const macWorkers = new WorkersReader(p.home)
     // what the Mac's supervisor says it can do, while its heartbeat is fresh (workers.json)
     const config = new ConfigFile(p.configJson, {
@@ -397,6 +400,7 @@ export class Bridge {
     // WP-V5: the memory browser (only a live bridge answers the app; headless processes would just hold a second index)
     if (live) this.stopMemory = installMemory(this.ctx)
     if (live && !worker) this.ctx.memoryRoots = memoryRootsFor(this.ctx, opts.undo?.agentDir) // Settings > Memory folders
+    if (live && !worker) this.ctx.mcpAdded = mcpAddedFor(this.ctx, opts.mcpAdded) // "Add a tool" (src/mcp-added/)
     // the play button on agent messages: reads a stored message aloud with the owner's own TTS command
     if (live) installVoice(this.ctx, Boolean(worker), opts)
     if (live && !worker) this.ctx.threadTrace = threadTraceService(p.home, () => this.clock.now(), this.ctx.env.mainSdk) // Behind the curtain
@@ -683,6 +687,7 @@ export class Bridge {
     this.noteTrust()
     this.expiry.sync()
     this.relayFeatureNames = ready?.features ?? []
+    this.ctx.session.setRelayFeatures(ready?.features ?? [])
     this.router?.setRelayFeatures(ready?.features ?? [])
     ctx.usage?.setRelayFeatures(ready?.features ?? [])
     this.usageSentKey = '' // the relay may read `as_of` now (or no longer): main's state goes again at the next poll
@@ -839,6 +844,8 @@ export class Bridge {
     if (!r || this.ctx.mode !== 'live') return
     this.ctx.dialogs?.tick()
     this.ctx.session.pollMain()
+    // a server of Main's session that needs a sign-in gets its card (mcp-signin-cards.ts): never rejects
+    if (this.ctx.env.mainSdk) void raiseMcpSignInCards(this.ctx)
     const now = this.clock.now()
     const sdk = this.ctx.env.mainSdk ? sdkMainState(this.ctx.paths.home, now)?.state : undefined
     r.tick(
@@ -848,6 +855,7 @@ export class Bridge {
     )
     // a thread session's newer usage reading changes what main's state says: send it now, not at the mod's next change
     const main = withSdkMainTurn(this.ctx.mod.liveState(), sdk)
+    mcpServersTick(this.ctx, sdk?.session_id, now, this.relayFeatureNames)
     if (main && this.ctx.usage) {
       const out = this.ctx.usage.forApp(main, now)
       const key = JSON.stringify(sdk ? out : out.rate_limits)

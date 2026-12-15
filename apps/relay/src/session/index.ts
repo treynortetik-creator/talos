@@ -9,6 +9,7 @@
 import {
   AGENTS_FEATURE,
   MAX_THREAD_SESSION_STATES,
+  MCP_SERVERS_FEATURE,
   newUlid,
   REWIND_FEATURE,
   THREAD_SESSIONS_FEATURE,
@@ -109,6 +110,12 @@ export function register(services: RelayServices): void {
     lastAgents = { v: 1, type: 'session.agents', id: frame.id, ts: frame.ts, agents: ctx.raw.agents }
     return bus.toApps(lastAgents)
   })
+  // SDK Main's tool servers (the SDK's own list): passed to the apps as it comes, never kept; the bridge sends it again every
+  // MCP_SERVERS_HEARTBEAT_MS, so an app that connects later is filled in within that time.
+  bus.onBridgeFrame('session.mcp_servers', (frame) =>
+    bus.toApps({ v: 1, type: 'session.mcp_servers', id: frame.id, ts: frame.ts, servers: frame.servers, at: frame.at }),
+  )
+  registerRelayFeature(MCP_SERVERS_FEATURE)
   registerRelayFeature(AGENTS_FEATURE)
   // Option C: this relay passes thread.session.control and workers.status (and keeps per-thread states for ready)
   registerRelayFeature(THREAD_SESSIONS_FEATURE)

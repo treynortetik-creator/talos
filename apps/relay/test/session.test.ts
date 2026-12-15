@@ -56,6 +56,16 @@ describe('relay session module', () => {
     expect(rig().ready()).toEqual({})
   })
 
+  test('session.mcp_servers: passed to apps ephemerally, only its checked fields, nothing kept for ready', async () => {
+    const r = rig()
+    const f = fx('session.mcp_servers')
+    await r.bus.injectBridgeFrame(f)
+    expect(r.ready()).toEqual({})
+    expect(r.bus.toAppsLog.map((x) => x.frame.type)).toEqual(['session.mcp_servers'])
+    expect(r.bus.toAppsLog[0]?.opts).toBeUndefined()
+    expect(r.bus.toAppsLog[0]?.frame).toMatchObject({ servers: f.servers })
+  })
+
   test('a control result is acked to the bridge and sent to apps once, durably', async () => {
     const r = rig()
     const res = fx('session.control.result')

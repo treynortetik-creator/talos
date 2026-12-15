@@ -639,3 +639,20 @@ test('a restart after saving memory but before acknowledging it keeps one result
   expect(r.mem.read('a-job', bindingOf(P, r.sidecar.memoryEpoch('a-job')!))?.results).toHaveLength(1)
   expect(r.mem.receipts('a-job')).toHaveLength(0)
 })
+
+test('a delayed older run result preserves the newer notepad', async () => {
+  const r = rig()
+  const id = 'a-job'
+  r.sidecar.setMemory(id, true)
+  r.receipt(id, 1)
+  r.receipt(id, 2)
+  r.out(id, 1, 'cursor=10')
+  r.out(id, 2, 'cursor=20')
+  r.finish(id, 2)
+  await r.ingest(id)
+  r.finish(id, 1)
+  await r.ingest(id)
+  const mem = JSON.parse(r.fileOf(id)!)
+  expect(mem.results).toHaveLength(2)
+  expect(mem.notepad).toBe('cursor=20')
+})

@@ -4,6 +4,7 @@
 // `unreadable` entry plus an issue, never a dead list), anything else failing the schema is an AdapterError that the
 // service turns into a `registry_unreadable` health issue carrying the zod path.
 import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import {
@@ -46,6 +47,12 @@ export class AdapterError extends Error {
   ) {
     super(message)
   }
+}
+
+/** The job revision the bridge exposes: Chronos's own, folded with the result thread when one is set (the sidecar holds it). */
+export function exposedEtag(raw: string, thread: string | null): string {
+  if (thread === null) return raw
+  return `sha256:${createHash('sha256').update(`${raw}\0thread:${thread}`).digest('hex')}`
 }
 
 /** What the adapter needs from Talos's own sidecar to fill the Talos-only fields of a row (S3.5, N6). */
@@ -467,12 +474,13 @@ export class ChronosAdapter implements SchedulerAdapter {
     this.ds.clear()
     const schedules = p.jobs.map((j) => {
       this.ds.set(j.id, j.ds)
-      return scheduleFromChronos(j, {
+      const row = scheduleFromChronos(j, {
         thread_id: (meta?.threadOf(j.id) ?? null) as ScheduleT['thread_id'],
         memory: meta?.memoryOf?.(j.id) === true,
         offerAgeS: meta?.offerAgeS(j.id, j.ds) ?? null,
         sessionBeatAgeS: p.head.session_beat_age_s,
       })
+      return { ...row, etag: exposedEtag(row.etag, meta?.threadOf(j.id) ?? null) }
     })
     const health = await this.healthFrom(p.head, schedules, p.unreadable)
     return {
@@ -494,11 +502,14 @@ export class ChronosAdapter implements SchedulerAdapter {
     this.ds.set(id, x.schedule.ds)
     return {
       detail: {
-        schedule: scheduleFromChronos(x.schedule, {
-          thread_id: (this.o.meta?.threadOf(id) ?? null) as ScheduleT['thread_id'],
-          memory: this.o.meta?.memoryOf?.(id) === true,
-          offerAgeS: this.o.meta?.offerAgeS(id, x.schedule.ds) ?? null,
-        }),
+        schedule: {
+          ...scheduleFromChronos(x.schedule, {
+            thread_id: (this.o.meta?.threadOf(id) ?? null) as ScheduleT['thread_id'],
+            memory: this.o.meta?.memoryOf?.(id) === true,
+            offerAgeS: this.o.meta?.offerAgeS(id, x.schedule.ds) ?? null,
+          }),
+          etag: exposedEtag(x.schedule.etag, this.o.meta?.threadOf(id) ?? null),
+        },
         prompt,
         prompt_truncated: x.prompt_truncated || prompt !== x.prompt,
         guard: x.guard,
@@ -530,6 +541,30 @@ export class ChronosAdapter implements SchedulerAdapter {
 
   // ---- the one writer -------------------------------------------------------------------------------------------
 
+  /**
+   * The etag the bridge shows (and an edit carries) also covers the result thread, which only the sidecar holds. Chronos
+   * compares its own revision: turn the carried one back into it, or refuse when the job (thread included) has moved on.
+   */
+  private async rawBase(
+    change: ChronosChangeT,
+  ): Promise<{ ok: true; change: ChronosChangeT } | { ok: false; result: ValidateResult }> {
+    if (change.op !== 'update' && change.op !== 'delete') return { ok: true, change }
+    const d = await this.call('detail', ['detail', change.id])
+    // not readable here: leave it to Chronos, which answers its own not-found
+    if (errOf(d)) return { ok: true, change }
+    const raw = (d as ChronosDetailT).schedule.etag
+    if (exposedEtag(raw, this.o.meta?.threadOf(change.id) ?? null) !== change.base_etag)
+      return {
+        ok: false,
+        result: {
+          ok: false,
+          code: 'schedule_conflict',
+          errors: [{ path: 'base_etag', message: 'The job changed after this change was drawn.' }],
+        },
+      }
+    return { ok: true, change: { ...change, base_etag: raw } as ChronosChangeT }
+  }
+
   async validate(change: ChronosChangeT): Promise<ValidateResult> {
     // Off a Mac there is no background timer yet (Chronos's Linux install loads nothing): a job that would run by itself in the
     // background would never run, so it is refused in words before Chronos is asked (Pantheon, Chronos on Linux)
@@ -540,6 +575,10 @@ export class ChronosAdapter implements SchedulerAdapter {
     // is refused in words instead of being sent, or read back as an unreadable answer.
     const tooClose = changeTimesProblem(change)
     if (tooClose) return { ok: false, code: 'schedule_invalid', errors: [{ path: 'when.times', message: tooClose }] }
+    const based = await this.rawBase(change)
+    if (!based.ok) return based.result
+    const carried = change
+    change = based.change
     const out = await this.raw(['validate'], change)
     const answerTooClose = changeTimesProblem((out as { normalized?: unknown } | null)?.normalized)
     if (answerTooClose && !errOf(out))
@@ -553,13 +592,22 @@ export class ChronosAdapter implements SchedulerAdapter {
       return { ok: false, code, errors: e.fields.length ? e.fields : [{ path: '', message: e.message }] }
     }
     const r = v as { normalized: ChronosChangeT; preview: SchedulePreviewT; expected_etag: string | null }
-    return { ok: true, normalized: r.normalized, preview: r.preview, expectedEtag: r.expected_etag }
+    // the card binds the revision the owner saw, not Chronos's own
+    const normalized =
+      carried.op === 'update' || carried.op === 'delete'
+        ? ({ ...r.normalized, base_etag: carried.base_etag } as ChronosChangeT)
+        : r.normalized
+    return { ok: true, normalized, preview: r.preview, expectedEtag: r.expected_etag }
   }
 
   async apply(change: ChronosChangeT, expectedEtag: string | null): Promise<ApplyResult> {
     // the same refusal as validate's, at the writer too: a change that reaches apply by any other path is refused alike (Fable)
     const background = headlessOffMac(change, this.o.ownerHost ?? ownerHost(), await this.tickAlive())
     if (background) return { ok: false, code: 'schedule_invalid', message: background }
+    const based = await this.rawBase(change)
+    if (!based.ok)
+      return { ok: false, code: 'schedule_conflict', message: 'The job changed after this change was drawn.' }
+    change = based.change
     this.invalidate()
     const a = await this.call('apply', ['apply'], { change, expected_etag: expectedEtag })
     this.invalidate()

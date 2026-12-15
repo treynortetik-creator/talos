@@ -421,6 +421,15 @@ struct QuitPlanTests {
     #expect(QuitPlan.decide(I(hostKeepsAgent: true, sessionActive: true)) == .terminateNow)
   }
 
+  /// #1555: a plain quit on the app's own terminal stops the app's pane, never SDK Main: the background helper runs that and keeps
+  /// it running when the app quits. Only the owner's "Quit and stop" sends the helper the Stop, which stands until a Start.
+  @Test func onlyQuitAndStopStopsSdkMainThroughTheHelper() {
+    #expect(QuitPlan.stopsSdkMain(stopRequested: true, onSdk: true))
+    #expect(!QuitPlan.stopsSdkMain(stopRequested: false, onSdk: true))
+    #expect(!QuitPlan.stopsSdkMain(stopRequested: true, onSdk: false))
+    #expect(!QuitPlan.stopsSdkMain(stopRequested: false, onSdk: false))
+  }
+
   @Test func quitAndStopStopsEvenWithTmux() {
     #expect(QuitPlan.decide(I(hostKeepsAgent: true, stopRequested: true, sessionActive: true)) == .stopThenTerminate)
   }

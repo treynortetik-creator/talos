@@ -74,7 +74,19 @@ export function orderTimelineRows(messages: MessageT[], cards: CardT[], nowMs: n
     else past.push({ key: c.id, at: placedAt(c), card: c })
   }
   stored.sort((a, b) => (a.message?.seq ?? 0) - (b.message?.seq ?? 0))
-  local.sort((a, b) => Date.parse(a.at) - Date.parse(b.at)) // stable: ties keep insertion order
+  // Local messages keep the order they were added: a clock moved back between two sends must not swap them. A message
+  // never sorts earlier than the local message added before it; cards still go by their own time.
+  let latestLocal = Number.NEGATIVE_INFINITY
+  const localAt = new Map<Row, number>()
+  for (const r of local) {
+    let t = Date.parse(r.at)
+    if (r.message && !r.card) {
+      t = Math.max(t, latestLocal)
+      latestLocal = t
+    }
+    localAt.set(r, t)
+  }
+  local.sort((a, b) => (localAt.get(a) as number) - (localAt.get(b) as number)) // stable: ties keep insertion order
   past.sort((a, b) => {
     const byTime = Date.parse(a.at) - Date.parse(b.at)
     if (byTime) return byTime

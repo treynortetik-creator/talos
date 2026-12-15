@@ -316,7 +316,11 @@ export class StopWatch implements StopPort {
     void this.d
       .post(thread, line, { ...(m.event ? { event: m.event } : {}), busy: !m.event && e.state === 'busy' })
       .catch((err) => {
-        this.d.unmark(stopToldKey(thread)) // nothing was told: the quiet notice may speak
+        // nothing was told: the quiet notice may speak. A store closed by a stop while the post was in flight throws here:
+        // this runs detached, so it must not throw out of the catch.
+        try {
+          this.d.unmark(stopToldKey(thread))
+        } catch {}
         this.d.warn?.('stop line not posted', { thread, error: (err as Error).message })
       })
   }

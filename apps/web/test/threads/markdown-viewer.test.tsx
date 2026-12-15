@@ -317,3 +317,45 @@ describe('large files (> 1 MB): chunked, drawn on demand', () => {
     expect(chunks.length).toBeGreaterThan(100)
   })
 })
+
+describe('reference links in a large file', () => {
+  const ref = '[Read the guide][guide]'
+  const padding = `${'x'.repeat(65536)}\n\n`
+  const guide = 'https://example.com/guide'
+  const large = (...parts: string[]) => [ref, padding.repeat(17), ...parts].join('\n\n')
+  const link = () => within(screen.getByTestId('md-region')).queryByRole('link', { name: 'Read the guide' })
+
+  it('resolves a reference in the visible chunk using a definition later in the file', async () => {
+    const definition = `[guide]: ${guide}`
+    const text = [ref, padding.repeat(17), definition].join('\n\n')
+    expect(splitDoc(text).chunks.length).toBeGreaterThan(1)
+    const control = await show([ref, definition, padding.repeat(17)].join('\n\n'))
+    expect(screen.getByRole('link', { name: 'Read the guide' }).getAttribute('href')).toBe(guide)
+    control.unmount()
+    await show(text)
+    const region = screen.getByTestId('md-region')
+    expect(region.textContent).toContain('Read the guide')
+    expect(link()?.getAttribute('href')).toBe(guide)
+  })
+  it('the first of two definitions with one label wins, and labels match without regard to case', async () => {
+    await show(large(`[GUIDE]: ${guide}`, '[guide]: https://example.com/second'))
+    expect(link()?.getAttribute('href')).toBe(guide)
+  })
+  it('a definition-looking line inside a fenced block is not a definition, so the real one later still wins', async () => {
+    const fenced = '```\n[guide]: https://example.com/fenced\n```'
+    await show([ref, fenced, padding.repeat(17), `[guide]: ${guide}`].join('\n\n'))
+    expect(link()?.getAttribute('href')).toBe(guide)
+  })
+  it('a fenced definition alone gives no link at all', async () => {
+    await show([ref, padding.repeat(17), '```\n[guide]: https://example.com/fenced\n```'].join('\n\n'))
+    expect(screen.getByTestId('md-region').textContent).toContain('Read the guide')
+    expect(link()).toBeNull()
+  })
+  it('Source shows the chunk exactly as written, with no definitions added', async () => {
+    await show(large(`[guide]: ${guide}`))
+    fireEvent.click(screen.getByRole('button', { name: 'Source' }))
+    const first = screen.getAllByTestId('md-source')[0] as HTMLElement
+    expect(first.textContent).toBe(splitDoc(large(`[guide]: ${guide}`)).chunks[0]?.text)
+    expect(first.textContent).not.toContain(guide)
+  })
+})

@@ -108,13 +108,12 @@ function setup(pane: PaneIO | undefined, o: Setup = {}) {
   let at = Date.now()
   const mainHost = (fn: () => void) => {
     const main = o.main
-    const req = main ? join(main.home, 'sdk-host-requests', '.main-command') : ''
+    const req = main ? join(main.home, 'run', 'main-command') : ''
     if (main && existsSync(req)) {
       const r = JSON.parse(readFileSync(req, 'utf8')) as { id: string; text: string }
       unlinkSync(req)
       const a = main.answer(r)
-      if (a)
-        writeFileSync(join(main.home, 'sdk-host-requests', '.main-command-answer'), JSON.stringify({ id: r.id, ...a }))
+      if (a) writeFileSync(join(main.home, 'run', 'main-command-answer'), JSON.stringify({ id: r.id, ...a }))
     }
     at += 250
     queueMicrotask(fn)
@@ -207,6 +206,15 @@ describe('type_command: the bridge types a built-in into the live pane', () => {
     t.run({ command: 'compact', args: 'keep the plan' })
     await waitFor(() => t.rows.length > 0, 4000, 'row')
     expect(pane.writes[0]).toBe('/compact keep the plan')
+    expect(pane.writes.join('')).not.toMatch(/\n/)
+  })
+
+  test('runs of spaces inside a quoted argument are typed unchanged, and no newline is typed (#1045)', async () => {
+    const pane = fakePane({ rows: [] }, () => ['done'])
+    const t = setup(pane.io)
+    t.run({ command: 'compact', args: 'keep "a    b"   x   y' })
+    await waitFor(() => t.rows.length > 0, 4000, 'row')
+    expect(pane.writes[0]).toBe('/compact keep "a    b" x y')
     expect(pane.writes.join('')).not.toMatch(/\n/)
   })
 
@@ -630,6 +638,29 @@ describe('type_command on Main running on the SDK (#1469)', () => {
   }
   const panes = () => fakePane({ rows: [], live: [] }, () => [])
 
+  test.each(['signin docs', 'signin-done docs http://localhost:3118/cb?code=a'])(
+    '/mcp %s typed as a line is refused: no pane write, no request to Main, no wake',
+    async (args) => {
+      const pane = panes()
+      const asked: string[] = []
+      const t = setup(pane.io, {
+        main: {
+          home: mainHome(),
+          answer: (r) => {
+            asked.push(r.text)
+            return { ok: true, text: 'x' }
+          },
+        },
+      })
+      const c = t.run({ thread_id: 'general', command: 'mcp', args })
+      await waitFor(() => c.finished(), 4000, 'result')
+      expect(t.result(c.id)).toMatchObject({ ok: false, text: TYPED_WORDS.signInElsewhere })
+      expect(JSON.stringify(t.result(c.id))).not.toContain('localhost')
+      expect(asked).toEqual([])
+      expect(pane.writes).toEqual([])
+    },
+  )
+
   test.each(['general', 'loose', 'loose-sub'])(
     "/mcp disable x from %s reaches Main's host, not the pane path",
     async (thread) => {
@@ -673,7 +704,7 @@ describe('type_command on Main running on the SDK (#1469)', () => {
     const c = t.run({ command: 'mcp' })
     await waitFor(() => c.finished(), 4000, 'result')
     expect(t.result(c.id)).toMatchObject({ ok: false, code: 'worker_unavailable' })
-    expect(existsSync(join(home, 'sdk-host-requests', '.main-command'))).toBe(false)
+    expect(existsSync(join(home, 'run', 'main-command'))).toBe(false)
   })
 
   test('no live SDK Main (its live file is gone): not running, nothing written', async () => {
@@ -683,7 +714,7 @@ describe('type_command on Main running on the SDK (#1469)', () => {
     const c = t.run({ command: 'mcp' })
     await waitFor(() => c.finished(), 4000, 'result')
     expect(t.result(c.id)).toMatchObject({ ok: false, text: TYPED_WORDS.notRunning })
-    expect(existsSync(join(home, 'sdk-host-requests', '.main-command'))).toBe(false)
+    expect(existsSync(join(home, 'run', 'main-command'))).toBe(false)
   })
 
   test('Main on tmux (no SDK Main): the pane path is as before', async () => {
@@ -702,4 +733,24 @@ test('a command result retains output that mentions the command name', async () 
   t.run({ command: 'context' })
   await waitFor(() => t.rows.length > 0, 4000, 'result row')
   expect(t.rows[0]).toContain(output.join('\n'))
+})
+
+test('clipping command output leaves well-formed Unicode in the thread', async () => {
+  const pane = fakePane({ rows: [] }, (line) => ['❯ ' + line, 'abc '.repeat(49) + 'end' + '🙂'])
+  const t = setup(pane.io)
+  t.run({ command: 'context' })
+  await waitFor(() => t.rows.length > 0, 4000, 'result row')
+  const row = t.rows[0]!
+  expect(row).toContain('abc '.repeat(49) + 'end')
+  expect(new TextDecoder().decode(new TextEncoder().encode(row))).toBe(row)
+})
+
+test('typing add-dir preserves spaces inside a quoted directory name', async () => {
+  const pane = fakePane({ rows: [] }, () => [])
+  const t = setup(pane.io, { noInventory: true })
+  const args = '"/tmp/Release  Notes"'
+  const c = t.run({ command: 'add-dir', args })
+  await waitFor(() => c.finished(), 4000, 'command result')
+  expect(t.result(c.id)).toMatchObject({ ok: true })
+  expect(pane.writes).toEqual(['/add-dir ' + args, '\r'])
 })

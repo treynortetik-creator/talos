@@ -31,8 +31,17 @@ export function createClientSend(
       discarding.add(clientMsgId)
       try {
         await c.withEntryLock(clientMsgId, async () => {
-          for (const e of c.outbox.filter((x) => x.clientMsgId === clientMsgId)) await c.dropFromOutbox(e.id)
+          for (const e of c.outbox.filter((x) => x.clientMsgId === clientMsgId)) {
+            // The stored copy goes first and must be confirmed: until it is, the entry stays in memory, so a second try
+            // finds it and deletes it again, and a reload cannot send what the owner threw away.
+            await c.storage.del('outbox', e.id)
+            await c.dropFromOutbox(e.id)
+          }
         })
+      } catch (err) {
+        // Not deleted: the message stays on screen as failed, so the owner can see it and tap Delete again.
+        if (c.outbox.some((x) => x.clientMsgId === clientMsgId)) c.markFailed(clientMsgId, 'retry')
+        throw err
       } finally {
         discarding.delete(clientMsgId)
       }

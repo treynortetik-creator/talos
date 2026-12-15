@@ -1,6 +1,7 @@
 // `/t/:thread?m=<id>` (docs/V2-FEATURES.md V3.2): a read-only view of a past conversation around one message, built from
 // `history.request{around_id}` and its Older / Newer pages. It is NEVER merged into the live timeline: it holds its own
 // list, renders the same MessageView, and has no composer.
+
 import type { InboxItemT, MessageT } from '@talos-app/protocol'
 import { ownValue } from '@talos-app/protocol'
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
@@ -8,6 +9,7 @@ import { useNavigate } from 'react-router'
 import { SearchFallbackError, TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
 import { useConnectionMeta } from '../../lib/connectionMeta.ts'
 import { dayLabel } from '../../lib/format.ts'
+import { replyExcerpt } from '../../lib/replyExcerpt.ts'
 import { RowErrorBoundary, rowRevision } from '../../ui/ErrorBoundary.tsx'
 import { Button } from '../../ui/index.ts'
 import { BugCornerButton } from '../bugreport/BugButton.tsx'
@@ -198,13 +200,12 @@ export function ContextView({ threadId, messageId }: ContextViewProps) {
     cachedAnchor?.receipt !== 'not_delivered'
   const reply = () => {
     if (!canReply) return
-    const text = (target.text ?? '').replace(/\s+/g, ' ').trim()
     useComposerStore.getState().setReplyTo(
       threadId,
       {
         id: target.id,
         author: target.author === 'owner' ? 'owner' : target.author === 'agent' ? 'agent' : 'other',
-        excerpt: (text.length > 80 ? `${text.slice(0, 79)}…` : text) || 'An earlier message',
+        excerpt: replyExcerpt(target.text ?? '') || 'An earlier message',
       },
       { focus: true },
     )

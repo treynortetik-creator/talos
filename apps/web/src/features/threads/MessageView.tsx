@@ -8,6 +8,7 @@ import { useConnectionMeta } from '../../lib/connectionMeta.ts'
 import { clockTime, formatDuration } from '../../lib/format.ts'
 import { placeWords, useHost } from '../../lib/hostWords.ts'
 import { getPlatform } from '../../lib/platform.ts'
+import { replyExcerpt } from '../../lib/replyExcerpt.ts'
 import type { SocketClient } from '../../lib/socketClient.ts'
 import { cn } from '../../ui/cn.ts'
 import { IconArrowUpRight, IconCheck, IconChecks, IconClock, IconCopy, IconMic } from '../../ui/icons.tsx'
@@ -82,7 +83,7 @@ function FailedActions({ m }: { m: MessageT }) {
       <button
         type="button"
         data-testid="send-failed-delete"
-        onClick={() => void discard()}
+        onClick={() => void discard().catch(() => {})} // a refused delete leaves the row failed; Delete can be tapped again
         className="min-h-11 rounded-pill px-3 text-sm text-danger underline"
       >
         Delete
@@ -177,10 +178,7 @@ function Receipt({ m }: { m: MessageT }) {
   return null
 }
 
-const excerptOf = (t: string) => {
-  const one = t.replace(/\s+/g, ' ').trim()
-  return one.length > 80 ? `${one.slice(0, 79)}…` : one
-}
+const excerptOf = replyExcerpt
 
 /** The most of a selected passage that goes into the reply bar. */
 const QUOTE_MAX = 200

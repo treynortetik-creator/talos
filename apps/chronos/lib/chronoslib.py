@@ -640,8 +640,17 @@ def slots(job, d):
     return [(day_str(d), fire_dt(job, d))]
 
 
+def _utc(dt):
+    """An instant for comparing: a naive local datetime is read in the scheduler's zone with its fold kept, so the second pass
+    through a repeated hour is a later instant than the first. Same-zone aware datetimes would compare by wall clock."""
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=zone_info())
+    return dt.astimezone(datetime.timezone.utc)
+
+
 def next_fires(job, after, count=3, horizon_days=800):
     out = []
+    after_u = _utc(after)
     if not clock_on(job):
         return out
     if job.get("once"):
@@ -649,11 +658,11 @@ def next_fires(job, after, count=3, horizon_days=800):
             dt = parse_once(job["once"])
         except ValueError:
             return out
-        return [dt] if dt > after else []
+        return [dt] if _utc(localize(dt)) > after_u else []
     day = after.date()
     for _ in range(horizon_days):
         for _key, f in slots(job, day):
-            if f > after:
+            if _utc(f) > after_u:
                 out.append(f)
                 if len(out) >= count:
                     return out
@@ -862,14 +871,20 @@ def claim_has_pid(cp):
     return isinstance(pid, int) and not isinstance(pid, bool) and pid > 0
 
 
+def elapsed_s(at, claimed_at):
+    """Real seconds from an RFC 3339 `claimed_at` to the naive local `at`, taken as instants (not wall-clock differences, which a
+    spring-forward or fall-back hour skews). A `claimed_at` without an offset is local time. Raises ValueError on a bad string."""
+    t = datetime.datetime.fromisoformat(claimed_at)
+    if t.tzinfo is None:
+        t = localize(t)
+    return (localize(at) - t).total_seconds()
+
+
 def claim_age_s(cp):
     """Seconds since the claim was made: the owner file's claimed_at when there is one, else the folder's mtime (as `sweep_stale_claim`)."""
     try:
         with open(cp + ".owner.json", encoding="utf-8") as fh:
-            t = datetime.datetime.fromisoformat(json.load(fh)["claimed_at"])
-        if t.tzinfo is not None:
-            t = t.astimezone(zone_info()).replace(tzinfo=None)
-        return (now() - t).total_seconds()
+            return elapsed_s(now(), json.load(fh)["claimed_at"])
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         pass
     try:
@@ -948,6 +963,20 @@ def sweep_dead_claims(cfg, jid):
             remove_claim(cp)
 
 
+@contextlib.contextmanager
+def claim_lock(cfg, jid):
+    """Held across a claim's live-claim scan and its mkdir, so a scheduled claim, a Run now and a headless start of one job cannot all
+    pass the scan before any of them creates its directory. flock on its own descriptor excludes other threads as well as processes."""
+    import fcntl
+    os.makedirs(cfg["state_dir"], exist_ok=True)
+    fd = os.open(os.path.join(cfg["state_dir"], "lock-claim-%s" % jid), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)                                  # closing releases the lock
+
+
 def other_run_live(cfg, job, ds, at=None):
     """True when a job with `times` has a live claim under a key other than `ds`: one run of a job at a time."""
     if not (is_times(job) and not job.get("once")):
@@ -987,7 +1016,7 @@ def settle_run_now(cfg, job, ds, at=None, own=None):
         for k, f in slots(job, d):
             if not os.path.exists(stalled_path(cfg, job["id"], k)):
                 continue
-            if newest is not None and k == newest[0] and f.date() == t.date() and t < f + datetime.timedelta(minutes=window_minutes(job)):
+            if newest is not None and k == newest[0] and f.date() == t.date() and t < window_end(f, job):
                 try:
                     open(ran_path(cfg, job["id"], k), "a").close()
                 except OSError:
@@ -1111,10 +1140,7 @@ def claim_stale(cfg, cp, at=None):
             own = json.load(fh)
         if own.get("pid") and proc_alive(own["pid"], own.get("pid_start")):
             return False                 # the run script that owns this claim is still alive (a sleeping Mac moves the clock, not the run)
-        t = datetime.datetime.fromisoformat(own["claimed_at"])
-        if t.tzinfo is not None:
-            t = t.astimezone(zone_info()).replace(tzinfo=None)
-        age = (at - t).total_seconds()
+        age = elapsed_s(at, own["claimed_at"])
     except (OSError, ValueError, KeyError, TypeError):
         pass
     if age is None:
@@ -1281,13 +1307,12 @@ def job_is_due_today(job, at):
 def job_in_fire_window(job, at):
     """Is `at` inside [fire, fire + catch-up window) of one of the job's CURRENT fires (yesterday's or today's; the one-shot's own date)?
     No grace: a live session goes first. Guards an unattended claim from a timer armed against an older schedule."""
-    win = datetime.timedelta(minutes=window_minutes(job))
     if job.get("once"):
         fires = [fire_dt(job, parse_once(job["once"]).date())]
     else:
         days = (at.date() - datetime.timedelta(days=1), at.date())
         fires = [f for d in days for _k, f in slots(job, d)] if is_times(job) else [fire_dt(job, d) for d in days if is_due_day(job, d)]
-    return any(f <= at < f + win for f in fires)
+    return any(f <= at < window_end(f, job) for f in fires)
 
 
 # --------------------------------------------------------------------------- claim / done
@@ -1329,19 +1354,26 @@ def claim(cfg, jid, unattended=False, at=None, ds=None):
         ds = ds if (ds and DATE_RE.match(ds)) else date_key(job, at)     # the tick passes the ds `due` printed (yesterday's, after midnight)
     os.makedirs(cfg["state_dir"], exist_ok=True)
     cp = claim_path(cfg, jid, ds)
-    sweep_stale_claim(cfg, cp, at)
-    sweep_stale_claims(cfg, jid, at)     # also the job's other keys: an ownerless claim left by a dead tick must not block later slots
-    sweep_dead_claims(cfg, jid)
-    if os.path.exists(ran_path(cfg, jid, ds)) or prior_form_done(cfg, job, ds):
-        return "ALREADY_DONE"
-    if os.path.exists(failed_path(cfg, jid, ds)) or os.path.exists(stalled_path(cfg, jid, ds)):
-        return "FAILED_TODAY"            # a failed or stalled day is terminal for the tick; only Run now (which clears the marker first) takes it
-    if other_run_live(cfg, job, ds, at):
-        return "RUNNING_ELSEWHERE"      # one run of a job at a time, whichever slot (or Run now) holds it
-    try:
-        os.mkdir(cp)
-    except FileExistsError:
-        return "RUNNING_ELSEWHERE"
+    with claim_lock(cfg, jid):
+        sweep_stale_claim(cfg, cp, at)
+        sweep_stale_claims(cfg, jid, at)     # also the job's other keys: an ownerless claim left by a dead tick must not block later slots
+        sweep_dead_claims(cfg, jid)
+        if os.path.exists(ran_path(cfg, jid, ds)) or prior_form_done(cfg, job, ds):
+            return "ALREADY_DONE"
+        if os.path.exists(failed_path(cfg, jid, ds)) or os.path.exists(stalled_path(cfg, jid, ds)):
+            return "FAILED_TODAY"            # a failed or stalled day is terminal for the tick; only Run now (which clears the marker first) takes it
+        if other_run_live(cfg, job, ds, at):
+            return "RUNNING_ELSEWHERE"      # one run of a job at a time, whichever slot (or Run now) holds it
+        try:
+            os.mkdir(cp)
+        except FileExistsError:
+            return "RUNNING_ELSEWHERE"
+        if os.path.exists(ran_path(cfg, jid, ds)) or prior_form_done(cfg, job, ds):
+            remove_claim(cp)            # a run finished between the marker check and the mkdir: the claim is ours, the date is not
+            return "ALREADY_DONE"
+        if os.path.exists(failed_path(cfg, jid, ds)) or os.path.exists(stalled_path(cfg, jid, ds)):
+            remove_claim(cp)
+            return "FAILED_TODAY"
     return "CLAIMED"
 
 
@@ -2007,8 +2039,9 @@ def build_event_prompt(cfg, jid, event_file, etype, ds=None):
 
 
 # --------------------------------------------------------------------------- one-shot bookkeeping
-def disable_once(cfg, jid):
-    """After a one-shot job succeeds, switch it off (atomic write, same lock the UI takes)."""
+def disable_once(cfg, jid, **kw):
+    """After a one-shot job succeeds, switch it off (atomic write, same lock the UI takes). With `once=` (the claim's schedule), only a
+    job whose one-shot is still that one is switched off: a run that began under an older schedule must not disable a new date."""
     import fcntl
     f = cfg["jobs_file"]
     with open(f + ".lock", "a") as lk:
@@ -2016,7 +2049,7 @@ def disable_once(cfg, jid):
         jobs = load_jobs(cfg)
         hit = False
         for j in jobs:
-            if j.get("id") == jid and j.get("once") and j.get("enabled"):
+            if j.get("id") == jid and j.get("once") and j.get("enabled") and ("once" not in kw or j.get("once") == kw["once"]):
                 j["enabled"] = False
                 j["updated"] = iso(now())
                 hit = True
@@ -2032,9 +2065,14 @@ def disable_once(cfg, jid):
 def write_notice(cfg, jid, ds, log, report, status="ok"):
     """Tell the live interactive session (via the optional SessionStart hook) that Chronos ran a job."""
     os.makedirs(cfg["notices_dir"], exist_ok=True)
-    p = os.path.join(cfg["notices_dir"], "%s-%s.json" % (jid, ds))
-    with open(p, "w", encoding="utf-8") as fh:
+    # a distinct name per notice (a retry the same day must not overwrite a failure the session has not seen),
+    # written to a non-.json temp name and renamed in, so the hook never reads a half-written file
+    uniq = "%d-%s" % (time.time_ns(), secrets.token_hex(4))
+    p = os.path.join(cfg["notices_dir"], "%s-%s-%s.json" % (jid, ds, uniq))
+    tmp = os.path.join(cfg["notices_dir"], ".%s-%s-%s.tmp" % (jid, ds, uniq))
+    with open(tmp, "w", encoding="utf-8") as fh:
         json.dump({"job": jid, "date": ds, "status": status, "created": iso(now()), "report": report, "log": log}, fh)
+    os.replace(tmp, p)
     return p
 
 
@@ -2245,6 +2283,13 @@ def _closed_without_running(cfg, jid, ds):
     return "stalled" if os.path.exists(limited_day_path(cfg, jid, ds)) else "missed"
 
 
+def window_end(f, job):
+    """The instant a fire's catch-up window closes, as a naive local datetime: elapsed real minutes after the fire, added in UTC, so a DST
+    change inside the window does not stretch or shrink it (wall-clock arithmetic would)."""
+    u = localize(f).astimezone(datetime.timezone.utc) + datetime.timedelta(minutes=window_minutes(job))
+    return u.astimezone(zone_info()).replace(tzinfo=None)
+
+
 def window_minutes(job):
     try:
         return int(job.get("catchup_min", 180))
@@ -2287,7 +2332,7 @@ def day_state(cfg, job, d, at=None):
     f = fire_dt(job, d)
     if at < f:
         return "pending"
-    if at < f + datetime.timedelta(minutes=window_minutes(job)):
+    if at < window_end(f, job):
         return "waiting"
     return _closed_without_running(cfg, jid, ds)
 
@@ -2318,7 +2363,7 @@ def slot_state(cfg, job, d, ds, f, at):
         return "not_due"
     if at < f:
         st = "pending"
-    elif at < f + datetime.timedelta(minutes=window_minutes(job)):
+    elif at < window_end(f, job):
         st = "waiting"
         if newer_slot_started(job, ds, at):
             st = _closed_without_running(cfg, jid, ds)            # superseded by a later slot that has started
@@ -2365,7 +2410,12 @@ def current_day(cfg, job, at=None):
         _k, d, _f, st = current_slot(cfg, job, at)
         return d, st
     y = at.date() - datetime.timedelta(days=1)
-    if not job.get("once"):
+    if job.get("once"):
+        try:
+            y = parse_once(job["once"]).date() if parse_once(job["once"]).date() == y else None   # an open one-shot stays on its own date
+        except ValueError:
+            y = None
+    if y is not None:
         ys = day_state(cfg, job, y, at)
         if ys in ("waiting", "running"):
             return y, ys
@@ -2400,7 +2450,7 @@ def due_for_session(cfg, at=None):
                     for ds, f in slots(j, d):
                         if slot_state(cfg, j, d, ds, f, at) != "waiting":
                             continue
-                        end = f + datetime.timedelta(minutes=window_minutes(j))
+                        end = window_end(f, j)
                         out.append({"id": jid, "ds": ds, "fire_at": aware_iso(f), "window_ends": aware_iso(end)})
                 continue
             days = [parse_once(j["once"]).date()] if j.get("once") else [at.date() - datetime.timedelta(days=1), at.date()]
@@ -2410,11 +2460,36 @@ def due_for_session(cfg, at=None):
                 if day_state(cfg, j, d, at) != "waiting":
                     continue
                 f = fire_dt(j, d)
-                end = f + datetime.timedelta(minutes=window_minutes(j))
+                end = window_end(f, j)
                 out.append({"id": jid, "ds": day_str(d), "fire_at": aware_iso(f), "window_ends": aware_iso(end)})
         except Exception as e:
             sys.stderr.write("skip job %r: %s\n" % (j.get("id") if isinstance(j, dict) else j, e))
     return sorted(out, key=lambda x: (x["fire_at"], x["id"]))
+
+
+def parse_beat(txt):
+    """A heartbeat stamp -> datetime. Naive means local wall clock (the old tick wrote that); an offset (what the tick writes now,
+    like -0400 or -04:00) pins the instant. Raises ValueError."""
+    txt = txt.strip()
+    m = re.match(r"^(.*[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?)([+-]\d\d)(\d\d)$", txt)
+    if m:
+        txt = "%s%s:%s" % m.groups()
+    return datetime.datetime.fromisoformat(txt)
+
+
+def beat_age_s(path, at=None):
+    """Seconds since the heartbeat file's stamp, on the absolute timeline (a spring-forward or fall-back change in between
+    is not counted as elapsed time). A stamp that cannot be read falls back to the file's mtime; None if no file."""
+    at = at or now()
+    try:
+        t = parse_beat(_read_bytes(path).decode("utf-8"))
+        t = localize(t) if t.tzinfo is None else t
+        return max(0, int((localize(at).astimezone(datetime.timezone.utc) - t.astimezone(datetime.timezone.utc)).total_seconds()))
+    except (ValueError, OSError):
+        try:
+            return max(0, int(time.time() - os.path.getmtime(path)))
+        except OSError:
+            return None
 
 
 def session_beat_age_s(cfg, at=None):

@@ -10,7 +10,7 @@ extension WebController {
     if signedIn, pageReady, let r = modalRect, let wv = webView, let w = window, windowVisibleForTest ?? (w.isVisible && !w.isMiniaturized && !NSApp.isHidden) {
       keepOut = CompanionPlacement.screenRect(of: r, in: w.convertToScreen(wv.convert(wv.bounds, to: nil)))
     }
-    onModalKeepOut?(keepOut)
+    onModalKeepOut?(keepOut, modalIsComposer)
   }
 
   /// The page sends the new room a moment after a resize. Until then the terminal is cut to what the window has left.

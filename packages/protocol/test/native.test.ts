@@ -250,6 +250,13 @@ describe('modal_view', () => {
     )
     expect(NativeToWeb.safeParse({ type: 'modal_view', rect: null }).success).toBe(false)
   })
+
+  it('may say the rectangle is the composer, and only as true', () => {
+    const rect = { x: 1, y: 2, width: 3, height: 4 }
+    expect(WebToNative.safeParse({ type: 'modal_view', rect, composer: true }).success).toBe(true)
+    expect(WebToNative.safeParse({ type: 'modal_view', rect, composer: false }).success).toBe(false)
+    expect(WebToNative.safeParse({ type: 'modal_view', rect, composer: 'yes' }).success).toBe(false)
+  })
 })
 
 describe('terminal_leave and terminal_select', () => {

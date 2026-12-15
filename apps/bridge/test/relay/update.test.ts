@@ -125,4 +125,31 @@ describe('relay update', () => {
     expect(readFileSync(join(w.home, 'relay-auto.json'), 'utf8')).not.toContain(FAKE_PROJECT_TOKEN)
     void writeFileSync
   })
+  test('an update stops waiting after the Mac sleeps past the deadline', async () => {
+    const { cmdRelay } = await import('../../src/relay/cli.ts')
+    const { loadEnv } = await import('../../src/config.ts')
+    const { toFake } = await import('./helpers.ts')
+    const w = world()
+    await connectProject(w)
+    let now = Date.now()
+    let sleeps = 0
+    const io = {
+      now: () => now,
+      out() {},
+      err() {},
+      prompt: async () => '',
+      // the first sleep is a suspension: the clock jumps 11 minutes while the relay stays behind
+      sleep: async (ms: number) => {
+        now += ++sleeps === 1 ? 11 * 60_000 : ms
+      },
+    }
+    const code = await cmdRelay(loadEnv(w.env), ['update'], io, {
+      secrets: w.secrets,
+      railway: { fetch: toFake(w.railway.url) },
+      feedUrl: w.feed.url,
+    })
+    expect(code).toBe(1)
+    expect(w.railway.redeploys()).toHaveLength(1)
+    expect(sleeps).toBe(1)
+  })
 })

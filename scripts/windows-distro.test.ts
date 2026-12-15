@@ -14,6 +14,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -563,6 +564,107 @@ describe('isolation from Windows (R1-3, R2-1, R2-2, R2-4, R2-9: interop, drives,
 })
 
 describe('a Windows folder for a thread', () => {
+  it('keeps the share lock under run/ (cleared at every distro start), refuses a live holder, takes over a dead one', () => {
+    const lock = join(root, 'run', 'talos-wsl', 'folders.lock')
+    mkdirSync(lock, { recursive: true })
+    // this test process is alive: its pid in the lock means a change is running
+    writeFileSync(join(lock, 'pid'), `${process.pid}\n`)
+    const refused = run('folder-add', 'D:/Work/atlas')
+    expect({ code: refused.code, err: refused.err.includes('in progress'), shares: fstabLines() }).toEqual({
+      code: 1,
+      err: true,
+      shares: [],
+    })
+    // a holder that is gone (a pid no process has) is taken over, and the lock is gone again afterwards
+    writeFileSync(join(lock, 'pid'), '2147483646\n')
+    expect(run('folder-add', 'D:/Work/atlas').code).toBe(0)
+    expect(existsSync(lock)).toBe(false)
+    expect(existsSync(join(root, 'etc', 'talos-wsl', 'folders.lock'))).toBe(false)
+  })
+
+  it('takes over a lock with no pid once it is a few seconds old, but not a fresh one', () => {
+    const lock = join(root, 'run', 'talos-wsl', 'folders.lock')
+    mkdirSync(lock, { recursive: true })
+    const fresh = run('folder-add', 'D:/Work/atlas')
+    expect({ code: fresh.code, err: fresh.err.includes('in progress') }).toEqual({ code: 1, err: true })
+    // killed between the mkdir and the pid write, a minute ago
+    const old = new Date(Date.now() - 60_000)
+    utimesSync(lock, old, old)
+    expect(run('folder-add', 'D:/Work/atlas').code).toBe(0)
+    expect(existsSync(lock)).toBe(false)
+  })
+
+  it('does not remove a lock someone else holds when it finishes', () => {
+    const mount = join(bin, 'steal-lock-mount')
+    writeFileSync(
+      mount,
+      [
+        '#!/bin/sh',
+        // while this add runs, its lock is taken over by another holder (a live pid that is not the script's)
+        'echo 4242 > "$FAKE_ROOT/run/talos-wsl/folders.lock/pid"',
+        'exec "$FAKE_ROOT/.bin/fake-mount" "$@"',
+      ].join('\n'),
+      { mode: 0o755 },
+    )
+    expect(runWith({ TALOS_WSL_MOUNT: mount }, 'folder-add', 'D:/Work/atlas').code).toBe(0)
+    expect(readFileSync(join(root, 'run', 'talos-wsl', 'folders.lock', 'pid'), 'utf8').trim()).toBe('4242')
+  })
+
+  it('protect-add takes the same lock, since it rewrites fstab', () => {
+    const lock = join(root, 'run', 'talos-wsl', 'folders.lock')
+    mkdirSync(lock, { recursive: true })
+    writeFileSync(join(lock, 'pid'), `${process.pid}\n`)
+    const refused = run('protect-add', 'C:\\Users\\alex\\Projects\\talos-app')
+    expect({ code: refused.code, err: refused.err.includes('in progress') }).toEqual({ code: 1, err: true })
+  })
+
+  it('gives overlapping adds of same-named folders distinct mount points', () => {
+    const mount = join(bin, 'overlapping-mount')
+    // the inner add runs while the first is in its mount helper; group-run.pl bounds it (no GNU timeout: a Mac has none)
+    writeFileSync(
+      mount,
+      [
+        '#!/bin/sh',
+        'TALOS_WSL_MOUNT="$FAKE_ROOT/.bin/fake-mount" perl "$GROUP_RUN" 10 bash "$WSL_SCRIPT" folder-add "E:/Work/atlas" > "$FAKE_ROOT/inner-result" 2> "$FAKE_ROOT/inner-err"',
+        'echo "$?" > "$FAKE_ROOT/inner-status"',
+        'exec "$FAKE_ROOT/.bin/fake-mount" "$@"',
+      ].join('\n'),
+      { mode: 0o755 },
+    )
+    const first = runWith(
+      { TALOS_WSL_MOUNT: mount, WSL_SCRIPT: SCRIPT, GROUP_RUN: join(ROOT, 'scripts', 'gate', 'group-run.pl') },
+      'folder-add',
+      'D:/Work/atlas',
+    )
+    expect(first.code).toBe(0)
+    // the overlapping add was refused for the lock, not for some other reason
+    expect(readFileSync(join(root, 'inner-status'), 'utf8').trim()).toBe('1')
+    expect(readFileSync(join(root, 'inner-err'), 'utf8')).toContain('in progress')
+    expect(run('folder-add', 'E:/Work/atlas').code).toBe(0)
+    const targets = run('folder-list')
+      .out.trim()
+      .split('\n')
+      .map((line) => line.split('\t')[0])
+    expect(new Set(targets).size).toBe(2)
+  })
+
+  it('adding a folder with a separate drvfs mount returns a manageable Talos share', () => {
+    const path = 'D:\\Work\\atlas'
+    const external = 'D:/Work/atlas /mnt/archive drvfs rw,metadata 0 0\n'
+    writeFileSync(join(root, 'etc', 'fstab'), external)
+    const added = run('folder-add', path)
+    expect(added.code).toBe(0)
+    expect({
+      returned: lastLine(added.out),
+      listed: run('folder-list').out.trim(),
+      preserved: etc('fstab').includes(external),
+    }).toEqual({
+      returned: '/mnt/win/atlas',
+      listed: '/mnt/win/atlas\t' + path,
+      preserved: true,
+    })
+  })
+
   it('keeps the last unterminated fstab record intact through a failed write and retry', () => {
     writeFileSync(join(root, 'etc', 'fstab'), '# local mounts')
     writeFileSync(join(bin, 'mv'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
@@ -573,6 +675,87 @@ describe('a Windows folder for a thread', () => {
     expect(run('folder-add', path).code).toBe(0)
     expect(etc('fstab')).toContain('# local mounts\nD:/Work/atlas ')
     expect(run('folder-list').out.trim()).toBe('/mnt/win/atlas\t' + path)
+  })
+
+  it('adding a share after an unterminated fstab comment survives a reload', () => {
+    writeFileSync(join(root, 'etc', 'fstab'), '# local mounts')
+    expect(run('folder-add', 'D:\\Work\\atlas').code).toBe(0)
+    expect(etc('fstab')).toContain('# local mounts\nD:/Work/atlas ')
+    expect(run('folder-list').out.trim()).toBe('/mnt/win/atlas\tD:\\Work\\atlas')
+  })
+
+  it('the new share goes on its own line whatever the fstab ended in, and no existing line is rewritten', () => {
+    const body = 'LABEL=root / ext4 defaults 0 1\n# kept as written  \t\n/dev/sdb1 /data ext4 noauto 0 2'
+    const cases: [string, string][] = [
+      ['a record with no final newline', body],
+      ['a comment with no final newline', `${body}\n# local mounts`],
+      ['a final newline', `${body}\n`],
+      ['a blank last line', `${body}\n\n`],
+      ['an empty file', ''],
+    ]
+    for (const [name, before] of cases) {
+      writeFileSync(join(root, 'etc', 'fstab'), before)
+      rmSync(join(root, '.calls'), { force: true })
+      expect(run('folder-add', 'D:\\Work\\atlas').code, name).toBe(0)
+      const after = etc('fstab')
+      // everything that was there is still there, byte for byte, and the share is the one new line after it
+      expect(after.startsWith(before), name).toBe(true)
+      const added = after.slice(before.length)
+      const line = before === '' || before.endsWith('\n') ? added : added.slice(1)
+      expect(before === '' || before.endsWith('\n') ? true : added.startsWith('\n'), name).toBe(true)
+      expect(line, name).toMatch(/^D:\/Work\/atlas \/mnt\/win\/atlas drvfs .* 0 0\n$/)
+      expect(line.split('\n'), name).toHaveLength(2)
+      expect(run('folder-list').out.trim(), name).toBe('/mnt/win/atlas\tD:\\Work\\atlas')
+      rmSync(join(root, 'mnt'), { recursive: true, force: true })
+    }
+  })
+
+  it('a share preserves a trailing apostrophe in its source', () => {
+    const path = "C:\\Work\\Projects'"
+    expect(run('folder-add', path).code).toBe(0)
+    expect(calls()[0]).toContain(`${path} `)
+    expect(run('folder-list').out.trim()).toBe(`/mnt/win/projects\t${path}`)
+  })
+
+  it('what the mount is asked for and what folder-list gives back is the folder, for every shell-special character a Windows folder name can hold', () => {
+    const names = [
+      "Projects'",
+      "it's here'",
+      "'quoted'",
+      'cost$',
+      '$HOME',
+      '${PATH}',
+      '$(whoami)',
+      '`tick`',
+      'a;b',
+      'a&b',
+      '[brackets] {braces}',
+      '(paren)',
+      '100%',
+      'hash#tag',
+      '~tilde',
+      '!bang',
+      'two  spaces',
+      'trailing space inside',
+      'caf\u00e9',
+    ]
+    for (const [i, n] of names.entries()) {
+      const path = `C:\\Work ${i}\\${n}`
+      const added = run('folder-add', path)
+      expect(added.code, n).toBe(0)
+      expect(calls().at(-1), n).toContain(` ${path} ${root}`)
+      expect(run('folder-list').out.split('\n'), n).toContain(`${lastLine(added.out)}\t${path}`)
+      // sharing it again finds the same line, so the source in fstab compares equal to what was asked for
+      expect(lastLine(run('folder-add', path).out), n).toBe(lastLine(added.out))
+    }
+    expect(fstabLines()).toHaveLength(names.length)
+  })
+
+  it('a folder name that holds a literal \\040 or $ is not decoded or expanded, and fstab spaces are written as \\040', () => {
+    const path = 'C:\\My Work\\a$b 040'
+    expect(run('folder-add', path).code).toBe(0)
+    expect(fstabLines()[0]?.split(' ')[0]).toBe('C:/My\\040Work/a$b\\040040')
+    expect(run('folder-list').out.trim()).toBe(`/mnt/win/a-b-040\t${path}`)
   })
 
   it('preserves a final apostrophe through a failed mount, retry and reload', () => {
@@ -684,6 +867,35 @@ describe('a Windows folder for a thread', () => {
     expect(fstabLines()).toHaveLength(1) // Windows paths fold case, and a trailing backslash is the same folder
     expect(lastLine(run('folder-add', 'D:\\Work\\atlas').out)).toBe('/mnt/win/atlas-2')
     expect(fstabLines()).toHaveLength(2)
+  })
+
+  it('two long folder names get usable distinct mount points', () => {
+    const name = 'a'.repeat(254)
+    expect(run('folder-add', `D:\\${name}`).code).toBe(0)
+    const second = run('folder-add', `E:\\${name}`)
+    expect(second.code, second.err).toBe(0)
+    expect(fstabLines()).toHaveLength(2)
+  })
+
+  it('a long name keeps room for its number: every mount point is 255 bytes or less, distinct and the same on a second look', () => {
+    // 300 characters is over the limit on its own; a colliding name is cut to leave room for -2, -3 ... -10
+    const name = 'b'.repeat(300)
+    const drives = 'DEFGHIJKLM'.split('')
+    const at = drives.map((d) => lastLine(run('folder-add', `${d}:\\${name}`).out) as string)
+    const comps = at.map((a) => a.slice('/mnt/win/'.length))
+    expect(new Set(at).size).toBe(drives.length)
+    for (const c of comps) expect(Buffer.byteLength(c)).toBeLessThanOrEqual(255)
+    expect(comps[1]).toBe(`${'b'.repeat(253)}-2`)
+    expect(comps[9]).toBe(`${'b'.repeat(252)}-10`)
+    // asking again for a folder already shared gives its own mount point back, not a new one
+    expect(lastLine(run('folder-add', `E:\\${name}`).out)).toBe(at[1])
+    expect(fstabLines()).toHaveLength(drives.length)
+    expect(
+      run('folder-list')
+        .out.trim()
+        .split('\n')
+        .map((l) => l.split('\t')[0]),
+    ).toEqual(at)
   })
 
   it('a folder with spaces shared twice is still one line (found live on Titan: the escaped spaces did not compare)', () => {
@@ -1223,6 +1435,89 @@ describe('setup-user.sh: the checkout becomes the release, keeping what it had o
     expect(r.stdout).toContain('would make')
     expect(g(w.repo, 'rev-parse', 'HEAD').stdout.trim()).toBe(before)
   })
+  it('preserves a local ignored file when the incoming release starts tracking its path', () => {
+    const w = world()
+    const src = join(w.t, 'src')
+    writeFileSync(join(src, 'notes.txt'), 'release copy\n')
+    expect(g(src, 'add', 'notes.txt').status).toBe(0)
+    expect(g(src, 'commit', '-qm', 'track notes').status).toBe(0)
+    const next = join(w.t, 'next.bundle')
+    expect(g(src, 'bundle', 'create', next, 'HEAD', 'main').status).toBe(0)
+    writeFileSync(join(w.repo, '.git', 'info', 'exclude'), 'notes.txt\n')
+    writeFileSync(join(w.repo, 'notes.txt'), 'local copy\n')
+    const r = update(w.repo, next)
+    expect(r.status, r.stderr).toBe(0)
+    const local = readFileSync(join(w.repo, 'notes.txt'), 'utf8')
+    const stashed = g(w.repo, 'show', 'stash@{0}^3:notes.txt').stdout
+    expect([local, stashed], r.stdout + r.stderr).toContain('local copy\n')
+  })
+  /** a bundle whose release adds a file under a directory path, `cfg/x` */
+  function nextAddingUnderCfg(w: ReturnType<typeof world>) {
+    const src = join(w.t, 'src')
+    mkdirSync(join(src, 'cfg'))
+    writeFileSync(join(src, 'cfg', 'x'), 'release x\n')
+    expect(g(src, 'add', 'cfg/x').status).toBe(0)
+    expect(g(src, 'commit', '-qm', 'track cfg/x').status).toBe(0)
+    const next = join(w.t, 'next.bundle')
+    expect(g(src, 'bundle', 'create', next, 'HEAD', 'main').status).toBe(0)
+    return next
+  }
+  it('keeps an ignored local file that sits where the release adds a directory', () => {
+    const w = world()
+    const next = nextAddingUnderCfg(w)
+    writeFileSync(join(w.repo, '.git', 'info', 'exclude'), 'cfg\n')
+    writeFileSync(join(w.repo, 'cfg'), 'local cfg file\n')
+    const r = update(w.repo, next)
+    expect(r.status, r.stderr).toBe(0)
+    expect(r.stdout).toMatch(/had changes of its own/)
+    expect(readFileSync(join(w.repo, 'cfg', 'x'), 'utf8')).toBe('release x\n')
+    expect(g(w.repo, 'show', 'stash@{0}^3:cfg').stdout).toBe('local cfg file\n')
+  })
+  it('keeps an ignored local symlink that sits where the release adds a directory', () => {
+    const w = world()
+    const next = nextAddingUnderCfg(w)
+    writeFileSync(join(w.repo, '.git', 'info', 'exclude'), 'cfg\n')
+    symlinkSync(join(w.t, 'elsewhere'), join(w.repo, 'cfg'))
+    const r = update(w.repo, next)
+    expect(r.status, r.stderr).toBe(0)
+    expect(r.stdout).toMatch(/had changes of its own/)
+    expect(g(w.repo, 'show', 'stash@{0}^3:cfg').stdout).toBe(join(w.t, 'elsewhere'))
+  })
+  /** a bundle whose release tracks each of the named files (new here), each holding `release copy` */
+  function nextTracking(w: ReturnType<typeof world>, names: string[]) {
+    const src = join(w.t, 'src')
+    for (const n of names) {
+      writeFileSync(join(src, n), 'release copy\n')
+      expect(g(src, 'add', '--', n).status).toBe(0)
+    }
+    expect(g(src, 'commit', '-qm', 'track more').status).toBe(0)
+    const next = join(w.t, 'next.bundle')
+    expect(g(src, 'bundle', 'create', next, 'HEAD', 'main').status).toBe(0)
+    return next
+  }
+  it('keeps both of two ignored local files when one name ends with the other ("my notes.txt" and "notes.txt")', () => {
+    const w = world()
+    const next = nextTracking(w, ['my notes.txt', 'notes.txt'])
+    writeFileSync(join(w.repo, '.git', 'info', 'exclude'), '*.txt\n')
+    writeFileSync(join(w.repo, 'my notes.txt'), 'MINE1\n')
+    writeFileSync(join(w.repo, 'notes.txt'), 'MINE2\n')
+    const r = update(w.repo, next)
+    expect(r.status, r.stderr).toBe(0)
+    expect(g(w.repo, 'show', 'stash@{0}^3:my notes.txt').stdout).toBe('MINE1\n')
+    expect(g(w.repo, 'show', 'stash@{0}^3:notes.txt').stdout).toBe('MINE2\n')
+  })
+  it('treats the names it stashes literally: a release file "a*.txt" does not pull in the ignored "abc.txt"', () => {
+    const w = world()
+    const next = nextTracking(w, ['a*.txt'])
+    writeFileSync(join(w.repo, '.git', 'info', 'exclude'), 'a*.txt\n')
+    writeFileSync(join(w.repo, 'a*.txt'), 'MINE star\n')
+    writeFileSync(join(w.repo, 'abc.txt'), 'MINE abc\n')
+    const r = update(w.repo, next)
+    expect(r.status, r.stderr).toBe(0)
+    expect(g(w.repo, 'ls-tree', '-r', '--name-only', 'stash@{0}^3').stdout).toBe('a*.txt\n')
+    expect(g(w.repo, 'show', 'stash@{0}^3:a*.txt').stdout).toBe('MINE star\n')
+    expect(readFileSync(join(w.repo, 'abc.txt'), 'utf8')).toBe('MINE abc\n')
+  })
   it('with no checkout yet, clones the release', () => {
     const w = world()
     const fresh = join(w.t, 'fresh')
@@ -1628,6 +1923,76 @@ describe('setup-user.sh: a Chronos that moved over, and the plain jobs, with the
     expect(existsSync(join(w.cd, '.talos-migrate'))).toBe(false)
   })
 
+  it('retries a scheduler migration after its home becomes writable again', () => {
+    const w = world({ pin: true, jobs: [job('owner-brief')] })
+    const home = join(w.home, '.chronos')
+    writeFileSync(home, 'occupied')
+    expect(pass(w, ['chronos_before']).status).not.toBe(0)
+    rmSync(home)
+    const retry = pass(w)
+    expect(retry.status, retry.stderr).toBe(0)
+    expect(snap(w)['owner-brief']?.paused).toBe(true)
+  })
+
+  const agentRecord = (w: W, agent: string) => {
+    mkdirSync(join(w.home, '.config', 'talos'), { recursive: true })
+    writeFileSync(join(w.home, '.config', 'talos', 'agent-dir'), `${agent}\n`)
+  }
+
+  it('with the recorded agent folder missing, keeps the move pending: jobs paused, hold lifted, workspace unchanged, and no claim it moved', () => {
+    const w = world({ pin: true, jobs: [job('owner-brief')] })
+    const old = cfgOf(w).workspace
+    agentRecord(w, join(w.home, 'moved-agent'))
+    const r = pass(w)
+    expect(r.status, r.stderr).toBe(0)
+    expect(r.stdout).toContain('not there yet')
+    expect(r.stdout).not.toContain('It now runs in your agent folder.')
+    expect(snap(w)['owner-brief']?.paused).toBe(true)
+    expect(existsSync(join(w.home, '.chronos', 'PAUSED'))).toBe(false)
+    expect(existsSync(join(w.cd, '.talos-migrate'))).toBe(true)
+    expect(cfgOf(w).workspace).toBe(old)
+  })
+
+  it('a pending move does not pause again: a job the owner turned back on stays on, and the workspace switches once the folder exists', () => {
+    const w = world({ pin: true, jobs: [job('owner-brief')] })
+    const agent = join(w.home, 'moved-agent')
+    agentRecord(w, agent)
+    expect(pass(w).status).toBe(0)
+    expect(unpause(w, 'owner-brief').status).toBe(0)
+    const second = pass(w)
+    expect(second.status, second.stderr).toBe(0)
+    expect(snap(w)['owner-brief']?.paused).toBe(false)
+    expect(existsSync(join(w.cd, '.talos-migrate'))).toBe(true)
+    mkdirSync(agent)
+    const third = pass(w)
+    expect(third.status, third.stderr).toBe(0)
+    expect(cfgOf(w).workspace).toBe(agent)
+    expect(snap(w)['owner-brief']?.paused).toBe(false)
+    expect(existsSync(join(w.cd, '.talos-migrate'))).toBe(false)
+  })
+
+  it('a pending move with nothing paused does not say jobs are paused', () => {
+    const w = world({ pin: true, jobs: [] })
+    agentRecord(w, join(w.home, 'moved-agent'))
+    const r = pass(w)
+    expect(r.status, r.stderr).toBe(0)
+    expect(r.stdout).toContain('not there yet')
+    expect(r.stdout).not.toMatch(/paused/)
+  })
+
+  it('a retry after Setup failed past the hold but before the record still lifts the hold', () => {
+    const w = world({ pin: true, jobs: [job('owner-brief')] })
+    const cfgTalos = join(w.home, '.config', 'talos')
+    writeFileSync(cfgTalos, 'occupied')
+    expect(pass(w, ['chronos_before']).status).not.toBe(0)
+    expect(readFileSync(join(w.home, '.chronos', 'PAUSED'), 'utf8')).toBe('talos-setup-move\n')
+    rmSync(cfgTalos)
+    const retry = pass(w)
+    expect(retry.status, retry.stderr).toBe(0)
+    expect(existsSync(join(w.home, '.chronos', 'PAUSED'))).toBe(false)
+    expect(snap(w)['owner-brief']?.paused).toBe(true)
+  })
+
   it('a second run does not pause a job the owner turned back on', () => {
     const w = world({ pin: true, jobs: [job('owner-brief')] })
     expect(pass(w).stdout).toBe(MOVED)
@@ -1840,6 +2205,8 @@ describe("launch.py: the owner's approval of how Talos starts Claude (Hestia's c
       spawnSync('python3', ['-I', LAUNCH, ...args], { env: env(), encoding: 'utf8' })
     const check = () => JSON.parse(launch('check').stdout) as Record<string, unknown>
     const approved = () => join(t, 'etc-talos', 'launch-approved')
+    // the one size limit launch.py's writer and readers share (APPROVED_MAX), read from its source
+    const approvedMax = () => Number(/^APPROVED_MAX = (\d+)$/m.exec(readFileSync(LAUNCH, 'utf8'))?.[1])
     let claude = ''
     const supervisor = (o: Record<string, unknown> = {}) =>
       writeFileSync(
@@ -2093,6 +2460,86 @@ describe("launch.py: the owner's approval of how Talos starts Claude (Hestia's c
       },
     )
 
+    // #830: what approve writes, state and the supervisor's reader must all be able to read back
+    // skip: needs python3, which launch.py is run with
+    it.skipIf(!py)('accepted launch approval survives a fresh state read', () => {
+      supervisor({ env: Object.fromEntries(Array.from({ length: 11 }, (_, i) => [`OPTION_${i}`, 'a'.repeat(360)])) })
+      const current = check()
+      expect(current.display_ok).toBe(true)
+      expect(launch('approve', String(current.fingerprint)).status).toBe(0)
+      expect(statSync(approved()).size).toBeGreaterThan(4096)
+      expect(launch('state').stdout.trim()).toBe('approved')
+      expect(check().approved).toBe(true)
+    })
+
+    // skip: needs python3, which launch.py is run with
+    it.skipIf(!py)('the largest launch the window can show is an approval its readers take', () => {
+      // 13 values of 390 characters: close to the 6000-character display limit, and the file is well past 4 KB
+      supervisor({
+        env: Object.fromEntries(
+          Array.from({ length: 13 }, (_, i) => [`K${String(i).padStart(2, '0')}`, 'e'.repeat(390)]),
+        ),
+      })
+      const current = check()
+      expect(current.display_ok).toBe(true)
+      expect(launch('approve', String(current.fingerprint)).status).toBe(0)
+      expect(statSync(approved()).size).toBeLessThanOrEqual(approvedMax())
+      expect(launch('state').stdout.trim()).toBe('approved')
+    })
+
+    // skip: needs python3, which launch.py is run with
+    it.skipIf(!py)(
+      'the limit leaves room for everything the display limit lets through, and the writer checks it',
+      () => {
+        const probe = [
+          'import importlib.util, json, os, sys',
+          "spec = importlib.util.spec_from_file_location('launch', sys.argv[1])",
+          'm = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)',
+          "print(json.dumps({'max': m.APPROVED_MAX, 'show': m.SHOW_MAX}))",
+          "try:\n    m.write_approved('a' * 64, {}, {'folder': 'x' * (m.APPROVED_MAX + 1)})\nexcept SystemExit:\n    print('refused')",
+        ].join('\n')
+        const r = spawnSync('python3', ['-I', '-c', probe, LAUNCH], { env: env(), encoding: 'utf8' })
+        const [limits, verdict] = r.stdout.trim().split('\n')
+        expect(r.status, r.stderr).toBe(0)
+        expect(JSON.parse(limits as string).max).toBeGreaterThanOrEqual(JSON.parse(limits as string).show + 1024)
+        expect(verdict).toBe('refused')
+        // too big to read back: never written, so never reported as approved
+        expect(existsSync(approved())).toBe(false)
+      },
+    )
+
+    // #832: the tray's status and the approve verb share one rule for what the owner can be asked to approve
+    // skip: needs python3, which launch.py is run with
+    it.skipIf(!py)('launch state distinguishes an undisplayable change from a pending approval', () => {
+      supervisor({ args: ['x'.repeat(401)] })
+      const current = check()
+      expect(current.display_ok).toBe(false)
+      expect(launch('approve', String(current.fingerprint)).status).toBe(1)
+      expect(launch('state').stdout.trim()).toBe('unapprovable')
+    })
+
+    // skip: needs python3, which launch.py is run with
+    it.skipIf(!py)('state says pending exactly when check offers the change and approve takes it', () => {
+      const cases: [string, Record<string, unknown>][] = [
+        ['a plain change', { args: ['--other'] }],
+        ['a hidden character', { args: ['a‮b'] }],
+        ['one value over the limit', { env: { LONG: 'y'.repeat(401) } }],
+        [
+          'a whole too long to show',
+          { env: Object.fromEntries(Array.from({ length: 20 }, (_, i) => ['K' + i, 'v'.repeat(390)])) },
+        ],
+      ]
+      for (const [name, o] of cases) {
+        rmSync(approved(), { force: true })
+        supervisor(o)
+        const current = check()
+        const state = launch('state').stdout.trim()
+        const approve = launch('approve', String(current.fingerprint))
+        expect(state, name).toBe(current.display_ok ? 'pending' : 'unapprovable')
+        expect(approve.status, name).toBe(current.display_ok ? 0 : 1)
+      }
+    })
+
     it.skipIf(!py)(
       'an approval that is a link, empty, not JSON, not an object, too large or group-writable counts as none',
       () => {
@@ -2103,7 +2550,7 @@ describe("launch.py: the owner's approval of how Talos starts Claude (Hestia's c
           ['empty', () => writeFileSync(approved(), '', { mode: 0o644 })],
           ['not JSON', () => writeFileSync(approved(), 'nope', { mode: 0o644 })],
           ['not an object', () => writeFileSync(approved(), '[1]', { mode: 0o644 })],
-          ['over 4 KB', () => writeFileSync(approved(), `{"v":1,"x":"${'a'.repeat(5000)}"}`, { mode: 0o644 })],
+          ['over the limit', () => writeFileSync(approved(), `{"v":1,"x":"${'a'.repeat(9000)}"}`, { mode: 0o644 })],
           [
             'group-writable',
             () => {
@@ -2239,6 +2686,25 @@ describe("signin.py's failure ids, the only part of a sign-in failure the tray l
 })
 
 describe('signin.py, run for real against a stand-in claude (Fable R1-2, R1-8 on f3575ba1)', () => {
+  it('accepts a valid sign-in code containing the letters expired', () => {
+    const attempt = (code: string) => {
+      const home = mkdtempSync(join(root, 'signin-'))
+      const cli = fake(home, 'split')
+      const r = spawnSync('python3', ['-I', SIGNIN], {
+        input: code + '\n',
+        encoding: 'utf8',
+        env: { ...process.env, TALOS_SIGNIN_HOME: home, TALOS_SIGNIN_USER: me, TALOS_SIGNIN_CLAUDE: cli },
+      })
+      return r.stdout
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line))
+        .at(-1)
+    }
+    expect(attempt('goodcode#state123')).toEqual({ event: 'signed_in' })
+    expect(attempt('goodcode#expired123')).toEqual({ event: 'signed_in' })
+  })
+
   const SIGNIN = join(ROOT, 'apps', 'windows', 'distro', 'signin.py')
   const py = spawnSync('python3', ['-c', 'import pty'], { encoding: 'utf8' }).status === 0
   const me = spawnSync('id', ['-un'], { encoding: 'utf8' }).stdout.trim()
@@ -2467,6 +2933,25 @@ describe('signin.py, run for real against a stand-in claude (Fable R1-2, R1-8 on
   )
 })
 describe.skipIf(linuxOnly)('restart and restore, root verbs for the tray: fixed words only (Linux)', () => {
+  it('reports a restore error when the saved folder name contains already matches', () => {
+    proc()
+    const folder = '/home/talos/already matches'
+    const env = stubs()
+    const r = runWith(
+      env(
+        [
+          'restore-last-good: saved versions, newest first:',
+          '  1. 2026-12-01  CLAUDE.md',
+          '     from ' + folder,
+          'talos-app: version 1 was saved from ' + folder + ', not /home/talos/talos-agent. Nothing was written.',
+        ].join('\n'),
+        1,
+      ),
+      'restore',
+    )
+    expect({ status: r.code, word: r.out.trim() }).toEqual({ status: 1, word: 'failed' })
+  })
+
   // stand-ins: id (talos is 1000), getent (talos's home), runuser (prints $FAKE_OUT, exits $FAKE_RC, and writes down what it
   // ran), and systemctl/loginctl for the user manager (written down too)
   const stubs = () => {
@@ -2671,10 +3156,12 @@ describe.skipIf(linuxOnly)('restart and restore, root verbs for the tray: fixed 
       'restore',
     )
     expect(r.out).toBe('nothing-to-do\n')
-    r = runWith(
-      env('restore-last-good: nothing saved yet in /x. A copy is saved after the bridge starts cleanly.', 1),
-      'restore',
-    )
+    // talos-app's own words: last-good.ts throws the message and the CLI prints it as "talos-app: <message>"
+    const src = readFileSync(join(ROOT, 'apps', 'bridge', 'src', 'last-good.ts'), 'utf8')
+    const msg = /new Error\(`(nothing saved yet in )\$\{dir\}(\.[^`]*)`\)/.exec(src)
+    expect(msg, 'last-good.ts still throws "nothing saved yet in"').not.toBeNull()
+    expect(src).toMatch(/io\.err\(`talos-app: \$\{\(e as Error\)\.message\}`\)/)
+    r = runWith(env(`talos-app: ${msg?.[1]}/x${msg?.[2]}`, 1), 'restore')
     expect(r.out).toBe('nothing-saved\n')
     r = runWith(env('anything else\n{"event":"pinned"}', 1), 'restore')
     expect(r.out).toBe('failed\n')
@@ -2728,6 +3215,7 @@ describe("install.ps1's distro steps, in order (Fable R6-1 on fb7a8206)", () => 
     'launch-check': 'launch.py',
     signin: 'signin.py',
     pair: 'pair.py',
+    'protect-add': 'talos-wsl-folders.sh',
   }
   it('every root verb install uses comes after the file that implements it is put in place', () => {
     for (const [verb, file] of Object.entries(runs)) {
@@ -2737,6 +3225,11 @@ describe("install.ps1's distro steps, in order (Fable R6-1 on fb7a8206)", () => 
       expect(put, `${verb} needs ${file}`).toBeGreaterThan(0)
       expect(put, `${file} is put in place before ${verb}`).toBeLessThan(use)
     }
+    // the helper talos-wsl.sh sources goes in BEFORE it: a Setup stopped between the two leaves the old, whole pair
+    expect(ps.indexOf("PutRoot (Join-Path $here 'distro\\talos-wsl-folders.sh')")).toBeGreaterThan(0)
+    expect(ps.indexOf("PutRoot (Join-Path $here 'distro\\talos-wsl-folders.sh')")).toBeLessThan(
+      ps.indexOf("PutRoot (Join-Path $here 'distro\\talos-wsl.sh')"),
+    )
     // talos-wsl.sh itself first of all
     expect(ps.indexOf("PutRoot (Join-Path $here 'distro\\talos-wsl.sh')")).toBeLessThan(
       ps.indexOf("'/opt/talos-wsl/talos-wsl.sh', '"),

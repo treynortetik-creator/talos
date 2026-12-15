@@ -386,3 +386,30 @@ test('a retry that wakes after the delivery window gives up before sending', asy
   await waitFor(() => outboxRows(sender)[0]?.state !== 'pending', t(4000), 'settled')
   expect({ tries: sender.calls.length, state: outboxRows(sender)[0]?.state }).toEqual({ tries: 1, state: 'gave_up' })
 })
+
+test('a receiver one minute behind midnight can retry after its cap resets', async () => {
+  const { a, b } = await pair()
+  const start = Date.parse('2026-12-08T00:00:05Z')
+  a.clock.set(start)
+  b.clock.set(start - 60_000)
+  b.relay.peers.rows.find((p) => p.name === 'home')!.cap = 1
+  const svc = a.bridge.ctx.peers!
+  const queue = async () => /msg_[0-9A-Z]{26}/.exec(text(await send(a)))![0]
+  const first = await queue()
+  await waitFor(() => svc.ledger.outbox(first)?.state === 'sent', t(4000), 'first delivery')
+  const next = await queue()
+  await waitFor(() => (svc.ledger.outbox(next)?.attempts ?? 0) > 0, t(4000), 'cap response settled')
+  expect(a.calls.map((c) => c.status)).toEqual([200, 429])
+  expect(svc.ledger.outbox(next)?.state).toBe('pending')
+})
+
+test('a relay that says retry after 0 seconds cannot make a message retry every few seconds', async () => {
+  const { a } = await pair()
+  a.override = { status: 429, body: JSON.stringify({ error: 'daily_cap', retry_after_s: 0 }) }
+  const svc = a.bridge.ctx.peers!
+  const id = /msg_[0-9A-Z]{26}/.exec(text(await send(a)))![0]
+  await waitFor(() => (svc.ledger.outbox(id)?.attempts ?? 0) > 0, t(4000), 'cap response settled')
+  const row = svc.ledger.outbox(id)!
+  expect(row.state).toBe('pending')
+  expect(row.next_at - a.clock.now()).toBeGreaterThanOrEqual(60_000)
+})

@@ -82,12 +82,15 @@ export function writeFileAtomic(
   path: string,
   data: string | Uint8Array,
   mode = 0o600,
-  o: { durable?: boolean } = {},
+  o: { durable?: boolean; stem?: boolean } = {},
 ): void {
   // Only create a missing parent. Never chmod it: callers also write into folders that are not ours (the agent folder's
   // .mcp.json), and tightening those to 0700 would break shared or served folders. Our own dirs go through ensureDir.
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
-  const tmp = join(dirname(path), `.${Math.random().toString(36).slice(2)}.tmp`)
+  // `stem`: the half-written file is named `<path>.<id>.tmp`, so a deny rule on `<path>.*` covers it too (the sign-in files, which carry
+  // a login or page address, are denied that way; a hidden `.<id>.tmp` next to them would not be)
+  const id = Math.random().toString(36).slice(2)
+  const tmp = o.stem ? `${path}.${id}.tmp` : join(dirname(path), `.${id}.tmp`)
   try {
     if (o.durable) {
       const fd = openSync(tmp, 'w', mode)
@@ -128,7 +131,12 @@ export function readJsonFile<T = unknown>(path: string): T | undefined {
   }
 }
 
-export function writeJsonAtomic(path: string, value: unknown, mode = 0o600, o: { durable?: boolean } = {}): void {
+export function writeJsonAtomic(
+  path: string,
+  value: unknown,
+  mode = 0o600,
+  o: { durable?: boolean; stem?: boolean } = {},
+): void {
   writeFileAtomic(path, `${JSON.stringify(value, null, 2)}\n`, mode, o)
 }
 

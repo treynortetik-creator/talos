@@ -1016,3 +1016,171 @@ describe('the arguments an app card shows', () => {
     expect(prettyArgs({ a: 1 })).toBe('{\n  "a": 1\n}')
   })
 })
+
+describe('a request that timed out stays timed out (#987)', () => {
+  it('late agent declines preserve a timed out request', async () => {
+    const a = await boot({ clock: fakeClock(T0) })
+    const view = await a.showView()
+    const req = await a.call(view.viewId, 'read_note', {})
+    await a.waitFor(() => a.notesOf('app_tool_call').length === 1, 3000, 'request delivered')
+    await a.advance(121_000)
+    await a.svc.tick()
+    expect((await a.response(req.request_id)).error?.code).toBe('timeout')
+    const reply = await a.h.bridge.callTool('app_result', { request_id: req.request_id, ok: false })
+    expect([
+      reply.isError ?? false,
+      a.svc.store.getRequest(req.request_id)?.state,
+      readPending(a.fx.P, req.request_id)?.state,
+    ]).toEqual([true, 'expired', 'expired'])
+    expect(a.responses(req.request_id).length).toBe(1) // no second answer for the app
+  })
+})
+
+describe('replacing a view settles its pending reads (#986)', () => {
+  it('replacing a view settles its pending reads', async () => {
+    const a = await boot({ clock: fakeClock(T0) })
+    const first = await a.showView()
+    const req = await a.call(first.viewId, 'read_note', { id: 'n1' })
+    await a.waitFor(() => a.notesOf('app_tool_call').length === 1, 3000, 'request delivered')
+    expect(readPending(a.fx.P, req.request_id)?.state).toBe('authorised')
+    const next = await a.showView()
+    expect(a.svc.store.getView(next.viewId)?.state).toBe('active')
+    expect(a.svc.store.getView(first.viewId)?.state).toBe('superseded')
+    await a.advance(121_000)
+    await a.svc.tick()
+    expect((await a.response(req.request_id)).error?.code).toBe('view_closed')
+  })
+
+  it('the closed answer comes at once, is the only answer, and a late decline cannot add another', async () => {
+    const a = await boot({ clock: fakeClock(T0) })
+    const first = await a.showView()
+    const req = await a.call(first.viewId, 'read_note', { id: 'n1' })
+    await a.waitFor(() => a.notesOf('app_tool_call').length === 1, 3000, 'request delivered')
+    await a.showView()
+    // no clock advance: the answer is already there
+    expect((await a.response(req.request_id)).error?.code).toBe('view_closed')
+    expect(a.svc.store.getRequest(req.request_id)?.state).toBe('expired')
+    const late = await a.h.bridge.callTool('app_result', { request_id: req.request_id, ok: false })
+    expect(late.isError).toBe(true)
+    await a.advance(121_000)
+    await a.svc.tick()
+    expect(a.responses(req.request_id).map((r) => r.error?.code)).toEqual(['view_closed'])
+    expect(a.svc.store.getRequest(req.request_id)?.state).toBe('expired')
+  })
+})
+
+describe('replacing a view leaves requests that have a card alone (#986)', () => {
+  const ARGS = { id: 'n1', body: 'b1' }
+  const gateRun = (a: AppsHarness, toolUseId: string) => {
+    const pre = a.hook('pre-tool-use', {
+      tool_name: 'mcp__probe__set_note',
+      tool_input: ARGS,
+      tool_use_id: toolUseId,
+    })
+    expect(pre?.hookSpecificOutput).toMatchObject({ permissionDecision: 'allow', updatedInput: ARGS })
+    a.hook('post-tool-use', {
+      tool_name: 'mcp__probe__set_note',
+      tool_input: ARGS,
+      tool_use_id: toolUseId,
+      tool_response: 'wrote note n1',
+    })
+  }
+  it('an approved write on a replaced view still runs and gets its result', async () => {
+    const a = await boot()
+    const first = await a.showView()
+    const f = await a.call(first.viewId, 'set_note', ARGS)
+    const card = await a.cardFor(f.request_id)
+    await a.resolve(card, 'primary')
+    await a.waitFor(() => a.notesOf('card_action').length === 1, 3000, 'card_action')
+    expect(readPending(a.fx.P, f.request_id)?.state).toBe('authorised')
+    await a.showView() // a newer capture of the same resource replaces the first view
+    expect(a.svc.store.getView(first.viewId)?.state).toBe('superseded')
+    expect(a.svc.store.getRequest(f.request_id)?.state).toBe('authorised')
+    expect(readPending(a.fx.P, f.request_id)?.state).toBe('authorised')
+    expect(a.responses(f.request_id).map((r) => r.error?.code)).not.toContain('view_closed')
+    gateRun(a, 'toolu_sup1')
+    await a.svc.tick()
+    expect(a.svc.store.getRequest(f.request_id)?.state).not.toBe('expired')
+  })
+  it('a card still waiting for a tap on a replaced view works when it is tapped', async () => {
+    const a = await boot()
+    const first = await a.showView()
+    const f = await a.call(first.viewId, 'set_note', ARGS)
+    const card = await a.cardFor(f.request_id)
+    await a.showView()
+    expect(a.svc.store.getView(first.viewId)?.state).toBe('superseded')
+    expect(readPending(a.fx.P, f.request_id)?.state).toBe('awaiting_card')
+    expect(a.responses(f.request_id).map((r) => r.error?.code)).not.toContain('view_closed')
+    await a.resolve(card, 'primary')
+    await a.waitFor(() => a.notesOf('card_action').length === 1, 3000, 'card_action')
+    expect(readPending(a.fx.P, f.request_id)?.state).toBe('authorised')
+    gateRun(a, 'toolu_sup2')
+    await a.svc.tick()
+    expect(a.svc.store.getRequest(f.request_id)?.state).not.toBe('expired')
+  })
+  it('a view replaced while the card is being sent leaves an agent-run request waiting on it (the same rule)', async () => {
+    const a = await boot()
+    const first = await a.showView()
+    const transport = a.h.bridge.ctx.transport as unknown as { sendDurable: (f: { type: string }) => Promise<unknown> }
+    const real = transport.sendDurable.bind(transport)
+    let replaced = false
+    transport.sendDurable = async (frame) => {
+      if (!replaced && frame.type === 'card.create') {
+        replaced = true
+        await a.showView() // the newer view lands while this card is still going out
+      }
+      return real(frame)
+    }
+    const f = await a.call(first.viewId, 'set_note', ARGS)
+    const card = await a.cardFor(f.request_id)
+    await a.waitFor(() => readPending(a.fx.P, f.request_id) !== undefined, 3000, 'pending file')
+    expect(a.svc.store.getView(first.viewId)?.state).toBe('superseded')
+    expect(a.svc.store.getRequest(f.request_id)?.state).toBe('awaiting_card')
+    expect(readPending(a.fx.P, f.request_id)?.state).toBe('awaiting_card')
+    expect((await a.response(f.request_id)).state).toBe('pending_card')
+    expect(a.responses(f.request_id).map((r) => r.error?.code)).not.toContain('view_closed')
+    await a.resolve(card, 'primary')
+    await a.waitFor(() => a.notesOf('card_action').length === 1, 3000, 'card_action')
+    expect(readPending(a.fx.P, f.request_id)?.state).toBe('authorised')
+  })
+})
+
+describe('a request answered by a view revoke gets no second answer (#986)', () => {
+  const failedCodes = async (a: AppsHarness, id: string) => {
+    await a.idle()
+    return a
+      .responses(id)
+      .filter((r) => r.state === 'failed')
+      .map((r) => r.error?.code)
+  }
+  const start = async (a: AppsHarness) => {
+    const v = await a.showView()
+    const f = await a.call(v.viewId, 'set_note', { id: 'n1', body: 'b' })
+    const card = await a.cardFor(f.request_id)
+    await a.waitFor(() => readPending(a.fx.P, f.request_id) !== undefined, 3000, 'pending file')
+    const row = a.svc.store.getView(v.viewId)
+    if (!row) throw new Error('view row missing')
+    await a.svc.revokeView(row, 'closed for the test')
+    return { f, card }
+  }
+  it('a later card expiry does not answer again', async () => {
+    const a = await boot({ clock: fakeClock(T0) })
+    const { f } = await start(a)
+    expect(await failedCodes(a, f.request_id)).toEqual(['view_closed'])
+    await a.advance(10 * 60_000 + 1)
+    await a.svc.tick()
+    await a.idle()
+    expect(await failedCodes(a, f.request_id)).toEqual(['view_closed'])
+    expect(a.svc.store.getRequest(f.request_id)?.state).toBe('expired')
+  })
+  it("the owner's later kill does not answer again and does not remove the tombstone", async () => {
+    const a = await boot()
+    const { f, card } = await start(a)
+    await a.resolve(card, 'kill')
+    await a.waitFor(() => a.notesOf('card_action').length === 1, 3000, 'kill note')
+    await a.idle()
+    expect(await failedCodes(a, f.request_id)).toEqual(['view_closed'])
+    expect(readPending(a.fx.P, f.request_id)?.state).toBe('expired')
+    expect(a.svc.store.getRequest(f.request_id)?.state).toBe('expired')
+  })
+})

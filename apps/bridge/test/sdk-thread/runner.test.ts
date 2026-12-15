@@ -1634,6 +1634,103 @@ describe('a turn that ends with its message unclaimed', () => {
     expect(r.posts[0]?.[1]).toContain('(the reply tool was refused)')
   })
 
+  it('recognizes a successful inbox read after a denied first attempt', async () => {
+    const read = 'mcp__talos-app__read_inbound'
+    const r = mk({
+      script: [
+        [
+          sdkToolUse(read, {}, 'first'),
+          sdkToolResult('first', 'refused', { isError: true }),
+          sdkToolUse(read, {}, 'second'),
+          sdkToolResult('second', 'owner message received'),
+          sdkResult({ denials: [sdkDenial(read, 'first', {})] }),
+        ],
+      ],
+    })
+    await r.runner.notify('trip')
+    await flush()
+    expect(r.runner.stateOf('trip')).toBe('idle')
+    expect(unclaimed(r)).toEqual([])
+    expect(r.posts.map(([, text]) => text)).not.toContainEqual(expect.stringContaining('without picking up'))
+  })
+
+  it('still tells the owner when every inbox read of the turn was refused', async () => {
+    const read = 'mcp__talos-app__read_inbound'
+    const r = mk({
+      script: [
+        [
+          sdkToolUse(read, {}, 'first'),
+          sdkToolResult('first', 'refused', { isError: true }),
+          sdkToolUse(read, {}, 'second'),
+          sdkToolResult('second', 'refused again', { isError: true }),
+          sdkResult({ denials: [sdkDenial(read, 'first', {}), sdkDenial(read, 'second', {})] }),
+        ],
+      ],
+    })
+    await r.runner.notify('trip')
+    await flush()
+    expect(unclaimed(r).map(([, f]) => f?.reason)).toEqual(['denied'])
+  })
+
+  it('still tells the owner when a read that went through is followed by a refused one', async () => {
+    const tool = 'mcp__talos-app__read_inbound'
+    const r = mk({
+      script: [
+        [
+          sdkToolUse(tool, {}, 'a'),
+          sdkToolResult('a', 'went through'),
+          sdkToolUse(tool, {}, 'b'),
+          sdkToolResult('b', 'refused', { isError: true }),
+          sdkResult({ denials: [sdkDenial(tool, 'b', {})] }),
+        ],
+      ],
+    })
+    await r.runner.notify('trip')
+    await flush()
+    expect(unclaimed(r).map(([, f]) => f?.reason)).toEqual(['denied'])
+    expect(r.posts).toHaveLength(1)
+  })
+
+  it('still tells the owner when a reply that went through is followed by a refused one', async () => {
+    const tool = 'mcp__talos-app__reply'
+    const r = mk({
+      script: [
+        [
+          sdkToolUse(tool, {}, 'a'),
+          sdkToolResult('a', 'went through'),
+          sdkToolUse(tool, {}, 'b'),
+          sdkToolResult('b', 'refused', { isError: true }),
+          sdkResult({ denials: [sdkDenial(tool, 'b', {})] }),
+        ],
+      ],
+    })
+    await r.runner.notify('trip')
+    await flush()
+    expect(unclaimed(r).map(([, f]) => f?.reason)).toEqual(['denied'])
+    expect(r.posts).toHaveLength(1)
+  })
+
+  it('still tells the owner of a refused read when a refused-then-retried other tool is listed before it', async () => {
+    const read = 'mcp__talos-app__read_inbound'
+    const r = mk({
+      script: [
+        [
+          sdkToolUse('Bash', {}, 'b1'),
+          sdkToolResult('b1', 'refused', { isError: true }),
+          sdkToolUse('Bash', {}, 'b2'),
+          sdkToolResult('b2', 'ran'),
+          sdkToolUse(read, {}, 'r1'),
+          sdkToolResult('r1', 'refused', { isError: true }),
+          sdkResult({ denials: [sdkDenial('Bash', 'b1', {}), sdkDenial(read, 'r1', {})] }),
+        ],
+      ],
+    })
+    await r.runner.notify('trip')
+    await flush()
+    expect(unclaimed(r).map(([, f]) => f?.reason)).toEqual(['denied'])
+    expect(r.posts).toHaveLength(1)
+  })
+
   it('a pointer turn of text only, with no inbox read, is unclaimed too', async () => {
     const r = mk()
     await r.runner.notify('trip')
@@ -2502,5 +2599,100 @@ describe('no stale busy: what the update check reads of an SDK session (issue 14
     await flush()
     expect(stored(next)?.entry).toMatchObject({ state: 'parked', turn_started_at: null })
     expect(verdict(next)).toBeUndefined()
+  })
+})
+
+describe('a stream that ends without a result or an exception', () => {
+  it('retains streamed text when the SDK iterator ends without a result or exception', async () => {
+    const { TraceStore } = await import('../../src/sdk-thread/trace.ts')
+    const home = mkdtempSync(join(tmpdir(), 'thread-eof-'))
+    const store = new TraceStore({ home, now: () => 0 })
+    try {
+      const r = mk({
+        trace: {
+          append: (id, m) => store.append(id, m),
+          error: (id, msg) => store.error(id, msg),
+          begin: (id) => store.clearLive(id),
+        },
+      })
+      await r.runner.notify('trip')
+      const c = r.sdk.last()
+      c.say({ type: 'stream_event', event: { type: 'message_start', message: { id: 'm1' } } })
+      c.say({
+        type: 'stream_event',
+        event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Partial reply' } },
+      })
+      await flush()
+      c.end()
+      await flush()
+      expect(r.events.some((e) => e.kind === 'exited')).toBe(true)
+      expect(store.page('trip', 0, 50).events).toContainEqual(
+        expect.objectContaining({ type: 'assistant_message', status: 'interrupted', text: 'Partial reply' }),
+      )
+    } finally {
+      store.close()
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
+  // a store of the real kind, a run that ends in a way the trace must say nothing about
+  async function traced(o: { idleParkMin?: number } = {}) {
+    const { TraceStore } = await import('../../src/sdk-thread/trace.ts')
+    const home = mkdtempSync(join(tmpdir(), 'thread-quiet-'))
+    const store = new TraceStore({ home, now: () => 0 })
+    const r = mk({
+      ...o,
+      trace: {
+        append: (id, m) => store.append(id, m),
+        error: (id, msg) => store.error(id, msg),
+        begin: (id) => store.clearLive(id),
+      },
+    })
+    const done = () => {
+      store.close()
+      rmSync(home, { recursive: true, force: true })
+    }
+    const noted = () =>
+      store
+        .page('trip', 0, 50)
+        .events.filter(
+          (e) => (e as { type?: string }).type === 'error' || (e as { status?: string }).status === 'interrupted',
+        )
+    return { r, noted, done }
+  }
+
+  it('adds no error and no interrupted message when the stream ends after a finished turn', async () => {
+    const { r, noted, done } = await traced()
+    try {
+      await r.runner.notify('trip')
+      const c = r.sdk.last()
+      await flush()
+      c.assistant('All done.')
+      c.finishTurn()
+      await flush()
+      c.end()
+      await flush()
+      expect(r.events.some((e) => e.kind === 'exited')).toBe(true)
+      expect(noted()).toEqual([])
+    } finally {
+      done()
+    }
+  })
+
+  it('adds no error and no interrupted message on an idle park', async () => {
+    const { r, noted, done } = await traced({ idleParkMin: 10 })
+    try {
+      await r.runner.notify('trip')
+      const c = r.sdk.last()
+      await flush()
+      c.finishTurn()
+      await flush()
+      r.clock.advance(10 * 60_000)
+      await flush()
+      expect(r.runner.stateOf('trip')).toBe('parked')
+      expect(noted()).toEqual([])
+    } finally {
+      done()
+    }
   })
 })

@@ -1,7 +1,8 @@
 // Tells the Mac app where the page's open modal sheet is (`modal_view`), so its desktop companion keeps off the sheet's buttons.
-// The page sends geometry only, when it changes, and `null` once the last sheet is closed. Nothing is sent to a Mac app that does
+// With no sheet open, the rectangle is the message composer's box instead (its Send button sits at the bottom right, where the
+// companion stands by default; issue 1416). The page sends geometry only, when it changes, and `null` once neither is on screen. Nothing is sent to a Mac app that does
 // not list `modal-view` in its user agent, and nothing from a browser.
-import { SHELL_FEATURE_MODAL_VIEW, TERMINAL_RECT_MAX } from '@talos-app/protocol'
+import { SHELL_FEATURE_MODAL_COMPOSER, SHELL_FEATURE_MODAL_VIEW, TERMINAL_RECT_MAX } from '@talos-app/protocol'
 import { onShellReady } from '../../features/native/shellReady.ts'
 import { getShell, shellFeatures } from './shell.ts'
 
@@ -19,6 +20,11 @@ const clamp = (n: number) => Math.min(TERMINAL_RECT_MAX, Math.max(0, Math.round(
 /** Open sheets and dialogs. A Radix Popover is also `role="dialog"` with `data-state="open"`, but it sits in a popper wrapper and is not modal. */
 function openModals(): Element[] {
   return [...document.querySelectorAll(MODALS)].filter((el) => !el.closest('[data-radix-popper-content-wrapper]'))
+}
+
+/** The composer's box on a thread screen (its Send and Stop buttons are inside it). Not a modal: used only while no sheet is open. */
+function composers(): Element[] {
+  return [...document.querySelectorAll('[data-testid="composer"] .composer-card')]
 }
 
 /** The box around the given modals, in page pixels, or null when there are none (or none has a size yet). */
@@ -42,7 +48,7 @@ function modalRect(els: Element[]): { x: number; y: number; width: number; heigh
 /** Starts watching; returns the stop. Does nothing outside the Mac app, or in an app without the feature. */
 export function watchModalView(): () => void {
   if (getShell()?.kind !== 'desktop' || !shellFeatures().includes(SHELL_FEATURE_MODAL_VIEW)) return () => {}
-  let sent = 'null' // a new document starts with no sheet as far as the Mac app knows
+  let sent = JSON.stringify([null, false]) // a new document starts with no sheet as far as the Mac app knows
   let frame = 0
   // a sheet that resizes without the DOM changing (a style, a class, a dragged textarea) asks again
   const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => soon())
@@ -54,13 +60,16 @@ export function watchModalView(): () => void {
     watched = els
   }
   const send = (force = false) => {
-    const els = openModals()
-    watchSizes(els)
-    const rect = modalRect(els)
-    const key = JSON.stringify(rect)
+    const sheets = openModals()
+    const boxes = shellFeatures().includes(SHELL_FEATURE_MODAL_COMPOSER) ? composers() : []
+    const sheet = modalRect(sheets)
+    const rect = sheet ?? modalRect(boxes)
+    const composer = sheet === null && rect !== null
+    watchSizes([...sheets, ...boxes])
+    const key = JSON.stringify([rect, composer])
     if (!force && key === sent) return
     sent = key
-    getShell()?.bridge.send({ type: 'modal_view', rect })
+    getShell()?.bridge.send(composer ? { type: 'modal_view', rect, composer: true } : { type: 'modal_view', rect })
   }
   const soon = () => {
     cancelAnimationFrame(frame)
@@ -75,7 +84,7 @@ export function watchModalView(): () => void {
   })
   window.addEventListener('resize', soon)
   const offReady = onShellReady(() => {
-    sent = 'null'
+    sent = JSON.stringify([null, false])
     send()
   })
   return () => {

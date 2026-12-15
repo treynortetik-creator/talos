@@ -111,6 +111,17 @@ export async function guardedBegin(
   }
 }
 
+/** A park ends the wait; true when the saved retryable marker was set too (it is cleared, and the caller saves). */
+export function cancelStartRetry(rec: Rec, clock: Clock): boolean {
+  clearTimer(rec, clock, 'retryTimer')
+  clearTimer(rec, clock, 'holdTimer') // a retry that was held waits on this one
+  clearTimer(rec, clock, 'resumeTimer')
+  rec.gen++ // a start already under way returns as cancelled, as it does for an owner's stop
+  const was = rec.retryable
+  rec.retryable = false
+  return was
+}
+
 /** Called on every state move (runner.ts, `go`): any state but `failed` ends the wait and the persisted cause, and one but `starting` starts the count over. */
 export function endStartRetryWait(rec: Rec, clock: Clock, to: string): void {
   if (to === 'failed') return

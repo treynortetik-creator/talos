@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { permissionFixture } from '@talos-app/testkit'
 import { runCli } from '../src/cli.ts'
-import { channelNames, otherChannelsFromLines } from '../src/permission/doctor.ts'
+import { channelNames, findOtherChannels, otherChannelsFromLines } from '../src/permission/doctor.ts'
 import { startHarness } from './helpers.ts'
 
 describe('channel flag parsing', () => {
@@ -16,6 +16,16 @@ describe('channel flag parsing', () => {
     expect(otherChannelsFromLines([line])).toEqual(['discord', 'imessage'])
     expect(otherChannelsFromLines(['claude --channels=plugin:imessage@x'])).toEqual(['imessage'])
     expect(otherChannelsFromLines(['claude --dangerously-skip-permissions'])).toEqual([])
+  })
+
+  test('stops reading channels before the print prompt', () => {
+    const result = findOtherChannels({
+      claudeDir: mkdtempSync(join(tmpdir(), 'talos-doc-')),
+      agentDir: mkdtempSync(join(tmpdir(), 'talos-agent-')),
+      processes: () => ['claude --channels server:talos-app -p server:notes'],
+    })
+    expect(result.names).toEqual([])
+    expect(channelNames('claude --channels plugin:a@x plugin:b@y -p hi')).toEqual(['a', 'b'])
   })
 })
 

@@ -117,7 +117,7 @@ export function steerEcho<R extends SteerSeat>(
   releaseSteer(rec, clock)
   rec.owed = after
   rec.pointerTurn = true // the turn is one a pointer would have started: it has to open the inbox
-  return { changed: true, dropped: false, started: false }
+  return { changed: true, dropped: false, started } // a first frame that also names the uuid still starts that turn (it is opened and saved)
 }
 
 /**

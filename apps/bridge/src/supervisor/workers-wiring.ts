@@ -21,6 +21,7 @@ import { ensureDir, writeFileAtomic } from '../fsutil.ts'
 import { planOsSandbox, SWITCH_UNREADABLE_NOTE } from '../guards/os-sandbox.ts'
 import { PATH_ALLOW, PATH_EDIT_OFF_LINE } from '../guards/os-sandbox-folder.ts'
 import { mcpConfigFiles } from '../guards/os-sandbox-mcp.ts'
+import { addedMcpServers } from '../mcp-added/store.ts'
 import { effectiveRuntime, readSdkDefault } from '../sdk-thread/default-runtime.ts'
 import { workerDir } from '../worker/files.ts'
 import {
@@ -317,7 +318,13 @@ export function mainCeiling(i: PlannerInputs, read: MainRead = mainRead(i)): Mai
     permissionArgs: noBypass ? withoutBypass(args) : args,
     // bypass ruled out: a bypass mode from settings is skipped as well, and Main runs in default
     defaultMode: noBypass && mode === 'bypassPermissions' ? 'default' : mode,
-    mcpServers: visibleMcpNames(i.agentDir, mainConfigHome, mainDir),
+    // the tools the owner added from the app are Main's too, so a thread's list may name them
+    mcpServers: [
+      ...new Set([
+        ...visibleMcpNames(i.agentDir, mainConfigHome, mainDir),
+        ...addedMcpServers(i.talosHome).map((s) => s.name),
+      ]),
+    ],
     // the managed ones too: they bind Main (and its workers read them as well; here they are a ceiling Main cannot drop)
     denyRules: [...new Set([...mainDenyRules(i.agentDir, i.talosHome), ...ownDeny, ...managed.deny])],
   }

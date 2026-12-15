@@ -12,6 +12,7 @@ import {
   type WorkerEntryT,
   type WorkerThread,
 } from '@talos-app/protocol'
+import { setMcpOff } from '../mcp-off.ts'
 import { crashLooping, type Handoff, type WorkerAsked, type WorkerEvent } from '../worker-lifecycle/index.ts'
 import { askCallbacks, type ToolAsks, withoutCanUseToolShadowedWarning } from './ask-wire.ts'
 import { accountProblem, accountSentence, olderVersion, pinnedClaudeVersion } from './checks.ts'
@@ -60,15 +61,13 @@ import * as retry from './start-retry.ts'
 import { FILE_STATE, moveTo, SDK_SLOT_STATES, type SdkState, stateFromFile } from './states.ts'
 import { noSteer, releaseSteer, steerEcho, steerInto, steerResult } from './steer.ts'
 import { emptyTaskNotification, sdkStopLine, steerSilenceLine } from './stop-reason.ts'
-import { judgeTurn, startsTurn, toolsCalled } from './unclaimed.ts'
+import { judgeTurn, noteRoot, startsTurn } from './unclaimed.ts'
 
 export type { NotifyResult } from './runner-util.ts'
 
 const HOLD_RETRY_MS = 30_000
 const SWITCH_RETRY_MS = 2_000 // a start that waits for the pane engine to end its session asks again this soon
-/** A planned stop of the supervisor waits this long for the turns that are running to end. */
-export const DRAIN_MS = 15_000
-
+export const DRAIN_MS = 15_000 // a planned stop of the supervisor waits this long for the turns that are running to end
 export class SdkThreadRunner {
   private readonly recs = new Map<string, Rec>()
   private restoreDone: Promise<void> | null = null
@@ -311,7 +310,7 @@ export class SdkThreadRunner {
     if (this.restoring.has(threadId)) await this.restoring.get(threadId)
     const rec = this.recs.get(threadId)
     if (!rec) return
-    if (rec.state === 'failed') clearTimer(rec, this.p.clock, 'retryTimer') // a park ends the wait
+    if (rec.state === 'failed' && retry.cancelStartRetry(rec, this.p.clock)) this.save(rec) // a park ends the wait, saved too: a restart must not wake it
     if (rec.state === 'running') {
       if (why !== 'idle') this.waitToPark(rec, why)
       return
@@ -699,7 +698,7 @@ export class SdkThreadRunner {
       }
       return
     }
-    if (m.type === 'assistant') rec.seen.tools.push(...toolsCalled(m))
+    noteRoot(rec, m)
     if (recordToolUse(rec, m)) this.save(rec)
     if (m.type !== 'result') {
       // a turn Claude starts by itself while idle (a background task ended): it is a turn, so no idle park or switch cuts it
@@ -793,8 +792,8 @@ export class SdkThreadRunner {
   }
 
   /** A slash command typed on the phone for this thread: run, or answered in words (never dropped). */
-  slash(threadId: string, text: string): Promise<SlashAnswer> {
-    return answerSlash(this.seat(this.recs.get(threadId)), text)
+  slash(threadId: string, text: string, from: { owner?: boolean } = {}): Promise<SlashAnswer> {
+    return answerSlash(this.seat(this.recs.get(threadId)), text, from)
   }
 
   private seat(rec: Rec | undefined) {
@@ -803,9 +802,10 @@ export class SdkThreadRunner {
       (q, ms) => bounded(this.p.clock, q, ms ?? this.bounds.initMs),
       (text) => (rec ? this.typeLine(rec, text) : false),
       rec?.reply,
+      undefined,
+      { keepToggle: (n, on) => setMcpOff(this.p.homePaths.home, n, !on), home: this.p.homePaths.home }, // no signIn
     )
   }
-
   /** One user line that is not the pointer goes into an idle session as its own turn (no pointer, no re-run if cut). */
   private typeLine(rec: Rec, text: string): boolean {
     if (rec.state !== 'idle' || !rec.input || rec.input.ended) return false
@@ -885,7 +885,7 @@ export class SdkThreadRunner {
     if (!rec.exitedTold) {
       rec.exitedTold = true
       const text = err instanceof Error ? err.message : ''
-      if (text && !rec.ending) this.p.trace?.error(rec.id, text)
+      if (!rec.ending) this.p.trace?.error(rec.id, text) // no text (a clean end): only the streamed text is kept
       this.event(exitedEvent(rec, at, pid, err, asked))
     }
     if (!gone) {

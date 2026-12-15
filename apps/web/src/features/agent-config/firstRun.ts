@@ -59,10 +59,14 @@ export function markFirstRun(): void {
 }
 onFirstPin(markFirstRun)
 
-/** Ready to decide: pinned, online, and the agent's config (with its threads) is in. */
+/**
+ * Ready to decide: pinned, online, the agent's config (with its threads) is in, and the relay has answered this
+ * connection (`readySeq`). The config and threads can be the cached ones from the last visit, and "is there a Setup
+ * thread already" is only true of the live list: judged on the cache, a set-up Mac opened on Welcome. Unknown waits.
+ */
 export function firstRunReady(client: TalosClient): boolean {
   const s = client.store.getState()
-  return s.devicePinned && s.connection === 'online' && s.config !== null
+  return s.devicePinned && s.connection === 'online' && s.config !== null && s.readySeq !== undefined
 }
 
 const running = new WeakMap<TalosClient, Promise<boolean>>()

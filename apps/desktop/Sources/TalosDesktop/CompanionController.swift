@@ -112,8 +112,10 @@ final class CompanionController: NSObject, ObservableObject {
   /// Re-checks `returnHomeIfOff` while a trip home is owed: a pointer that leaves sends no event, so nothing else would look.
   /// Alive only while `homeAfterCutWalk` is set.
   private var homePollTimer: Timer?
-  /// The page's open modal sheet on the screen (`modal_view`), or nil: he stands clear of it, and no walk starts, while it is open.
+  /// The page's open modal sheet on the screen (`modal_view`), or nil: he stands clear of it, and no walk starts, while a sheet is open.
   private(set) var keepOut: CGRect?
+  /// The keep-out is the composer's box, not a sheet: he may still walk, clear of it (`CompanionPlacement.walkClear`).
+  private(set) var keepOutIsComposer = false
   /// His right-click menu is open: he does not move under it.
   private var contextMenuOpen = false
   private var roundsSeq = 1_000_000
@@ -758,9 +760,10 @@ final class CompanionController: NSObject, ObservableObject {
 
   /// A modal sheet opened or closed in the page. Open: he steps clear of it (display only; the saved spot stays). Closed: he goes
   /// back to the saved spot, unless the pointer is over him or over it (`restOrigin`: a window moved under a still pointer breaks hover).
-  func setKeepOut(_ r: CGRect?) {
-    guard r != keepOut else { return }
+  func setKeepOut(_ r: CGRect?, composer: Bool = false) {
+    guard r != keepOut || (r != nil && composer != keepOutIsComposer) else { return }
     keepOut = r
+    keepOutIsComposer = r != nil && composer
     guard let p = spritePanel, !dragging else { return }
     stopWalk()
     if r != nil { return avoidKeepOut(p) }
@@ -1283,14 +1286,17 @@ final class CompanionController: NSObject, ObservableObject {
     // The window moving under a still pointer would eat his next click and fire no enter event: only start with nothing open
     // and the pointer well away from the whole path. A walk also waits until he can be seen: the next recompute would cut it.
     guard !host.composeIsVisible(), controlsPanel?.isVisible != true, !bubbleVisible, !trayIsShowing, !cardIsShowing, !replies.isBusy,
-      keepOut == nil, kind.mayStart(visible: animationsAllowed), let home = savedOrigin()
+      kind.mayStart(visible: animationsAllowed), let saved = savedOrigin()
     else { return decline(kind) }
+    // With a sheet or the composer under his saved spot he stands (display only) where `avoidKeepOut` put him: the walk starts and
+    // ends there, and is declined if it would cross the keep-out. Otherwise from the saved spot, as ever.
+    let home = keepOut == nil ? saved : p.frame.origin
     let screens = host.screens()
     let size = CompanionPlacement.size(mini: builtMini)
     guard let s = screenContaining(CGPoint(x: p.frame.midX, y: p.frame.midY), screens) else { return decline(kind) }
     let (xs, right) = CompanionPlacement.roundsPath(
       start: home, size: size, in: s.visibleFrame, reach: kind.reach)
-    guard !xs.isEmpty else { return decline(kind) }
+    guard !xs.isEmpty, CompanionPlacement.walkClear(start: home, size: size, path: xs, keepOut: keepOut, kind: keepOutIsComposer ? .composer : .sheet) else { return decline(kind) }
     let zone = CompanionPlacement.roundsKeepClear(start: home, size: size, path: xs)
     guard !zone.contains(pointerProvider()) else { return decline(kind) }
     p.setFrameOrigin(home)

@@ -960,3 +960,141 @@ describe('an unsized WebM played from a streaming muxer', () => {
     expect(getAudioState().playing).toBe(false)
   })
 })
+
+describe('saved positions shared by two tabs', () => {
+  // A tab is one loaded copy of the positions module; both copies share this page's localStorage.
+  const loadPositions = () => import('../../src/features/threads/audioPositions.ts')
+  const tab = async () => {
+    vi.resetModules()
+    return loadPositions()
+  }
+  const stored = () =>
+    new Map((JSON.parse(localStorage.getItem(POSITIONS_KEY) ?? '[]') as [string, number][]).map((e) => [e[0], e[1]]))
+
+  it('retains both tabs’ clip positions after reopening', async () => {
+    const first = await loadPositions()
+    vi.resetModules()
+    const second = await loadPositions()
+    expect(first.savedPosition('clip-a')).toBe(0)
+    expect(second.savedPosition('clip-b')).toBe(0)
+    first.storePosition('clip-a', 31)
+    second.storePosition('clip-b', 47)
+    vi.resetModules()
+    const reopened = await loadPositions()
+    expect([reopened.savedPosition('clip-a'), reopened.savedPosition('clip-b')]).toEqual([31, 47])
+  })
+
+  it('a clip one tab finished stays forgotten when the other tab saves a different clip', async () => {
+    localStorage.setItem(
+      POSITIONS_KEY,
+      JSON.stringify([
+        ['clip-x', 10, 1],
+        ['clip-y', 20, 2],
+      ]),
+    )
+    const one = await tab()
+    const two = await tab()
+    expect(one.savedPosition('clip-x')).toBe(10)
+    expect(two.savedPosition('clip-y')).toBe(20)
+    one.storePosition('clip-x', null)
+    two.storePosition('clip-z', 5)
+    expect(stored()).toEqual(
+      new Map([
+        ['clip-y', 20],
+        ['clip-z', 5],
+      ]),
+    )
+    // the stale tab reads the shared value too, not its own old copy
+    expect(two.savedPosition('clip-x')).toBe(0)
+    expect(one.savedPosition('clip-z')).toBe(5)
+  })
+
+  it('the 50 newest survive a merge of two tabs, whichever tab wrote them', async () => {
+    let now = 1000
+    vi.spyOn(Date, 'now').mockImplementation(() => now++)
+    const one = await tab()
+    const two = await tab()
+    for (let i = 0; i < 30; i++) {
+      one.storePosition(`a${i}`, i + 1)
+      two.storePosition(`b${i}`, i + 1)
+    }
+    const kept = stored()
+    expect(kept.size).toBe(MAX_SAVED)
+    // 60 writes alternated a0,b0,a1,...: the 10 oldest (a0-a4, b0-b4) are gone
+    for (let i = 0; i < 5; i++) {
+      expect(kept.has(`a${i}`)).toBe(false)
+      expect(kept.has(`b${i}`)).toBe(false)
+    }
+    expect(kept.has('a5')).toBe(true)
+    expect(kept.has('b29')).toBe(true)
+  })
+
+  describe('after a write failed (quota) and the space came back', () => {
+    const failNextWrite = () =>
+      vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
+        throw new DOMException('full', 'QuotaExceededError')
+      })
+
+    it('keeps the other tab’s new clip and does not bring back a clip it finished', async () => {
+      localStorage.setItem(
+        POSITIONS_KEY,
+        JSON.stringify([
+          ['clip-x', 10, 1],
+          ['clip-y', 20, 2],
+        ]),
+      )
+      const a = await tab()
+      const b = await tab()
+      expect(a.savedPosition('clip-x')).toBe(10)
+      failNextWrite()
+      a.storePosition('clip-w', 7) // does not reach storage
+      b.storePosition('clip-b', 40)
+      b.storePosition('clip-x', null)
+      a.storePosition('clip-a', 15) // storage works again
+      const kept = stored()
+      expect(kept.get('clip-b')).toBe(40)
+      expect(kept.get('clip-a')).toBe(15)
+      expect(kept.get('clip-y')).toBe(20)
+      expect(kept.has('clip-x')).toBe(false)
+      expect(a.savedPosition('clip-x')).toBe(0)
+      expect(a.savedPosition('clip-b')).toBe(40)
+    })
+
+    it('reads the other tab’s saves while the fallback is on, and a newer entry here wins per clip', async () => {
+      let now = 100
+      vi.spyOn(Date, 'now').mockImplementation(() => now++)
+      const a = await tab()
+      const b = await tab()
+      failNextWrite()
+      a.storePosition('clip-a', 9) // at 100, kept in memory only
+      b.storePosition('clip-b', 3)
+      expect(a.savedPosition('clip-b')).toBe(3)
+      a.storePosition('clip-b', 50) // newer than the other tab’s save of clip-b
+      expect(stored().get('clip-b')).toBe(50)
+    })
+
+    it('with no other tab involved, the positions kept in memory reach storage', async () => {
+      const a = await tab()
+      failNextWrite()
+      a.storePosition('clip-w', 7)
+      expect(stored().size).toBe(0)
+      a.storePosition('clip-a', 15)
+      expect(stored()).toEqual(
+        new Map([
+          ['clip-w', 7],
+          ['clip-a', 15],
+        ]),
+      )
+    })
+
+    it('a finish in this tab while the fallback is on removes the clip from storage too', async () => {
+      localStorage.setItem(POSITIONS_KEY, JSON.stringify([['clip-x', 10, 1]]))
+      const a = await tab()
+      expect(a.savedPosition('clip-x')).toBe(10)
+      failNextWrite()
+      a.storePosition('clip-x', null)
+      a.storePosition('clip-a', 15)
+      expect(stored()).toEqual(new Map([['clip-a', 15]]))
+    })
+  })
+})

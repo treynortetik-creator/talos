@@ -198,14 +198,16 @@ struct SocketDir {
   func cleanup() { try? FileManager.default.removeItem(atPath: root) }
 }
 
-/// Connects, sends `data`, and reads one line back (or what came before the close).
-func roundTrip(_ path: String, _ data: Data, timeout: Int = 10) -> String? {
+/// Connects, sends `data`, and reads one line back (or what came before the close). The read waits up to `timeout` seconds times
+/// `waitScale`, like every wait in these tests: a fixed limit read a slow answer on a loaded machine as none (#1564).
+func roundTrip(_ path: String, _ data: Data, timeout: Double = 10) -> String? {
   let fd = socket(AF_UNIX, SOCK_STREAM, 0)
   guard fd >= 0 else { return nil }
   defer { close(fd) }
   var on: Int32 = 1
   setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
-  var tv = timeval(tv_sec: timeout, tv_usec: 0)
+  let limit = timeout * waitScale
+  var tv = timeval(tv_sec: Int(limit), tv_usec: Int32((limit - limit.rounded(.down)) * 1_000_000))
   setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
   var addr = ScreenSocket.address(path)
   let c = withUnsafePointer(to: &addr) {
@@ -551,5 +553,37 @@ struct ScreenSocketQueueTests {
     // timing-ok: a negative window; nothing may run after the first finished, and no event marks "never"
     try await Task.sleep(nanoseconds: 300_000_000)
     #expect(!f.calls.contains(.input(.type("gone"), [])), "a line whose client left must not run: \(f.calls)")
+  }
+}
+
+/// The test reader's limit is stretched like every wait in these tests (#1564): on a loaded machine the socket's answer came after
+/// the fixed 10 s, the read gave up, and answersThisUserOnAPrivateSocket failed though the server answered. Here a plain socket that
+/// answers after 1.5 s is read with a 1 s limit: unscaled that reads nothing, scaled (waitScale is 3 or more) it reads the line.
+@Suite("Screen socket test reader")
+struct ScreenRoundTripTests {
+  // TALOS_TEST_WAIT_SCALE=1 (waits as written) leaves nothing to show
+  @Test(.enabled(if: waitScale >= 2)) func theReadLimitIsScaledSoASlowAnswerOnALoadedMachineStillArrives() throws {
+    let d = try SocketDir()
+    defer { d.cleanup() }
+    let path = d.root + "/slow.sock"
+    let lfd = socket(AF_UNIX, SOCK_STREAM, 0)
+    try #require(lfd >= 0)
+    defer { close(lfd) }
+    var addr = ScreenSocket.address(path)
+    let b = withUnsafePointer(to: &addr) {
+      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(lfd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+    }
+    try #require(b == 0 && listen(lfd, 1) == 0)
+    Thread.detachNewThread {
+      let c = accept(lfd, nil, nil)
+      guard c >= 0 else { return }
+      Thread.sleep(forTimeInterval: 1.5)  // timing-ok: the slow answer is the case under test
+      let line = Array(#"{"ok":true,"id":"slow"}"#.utf8) + [0x0A]
+      _ = line.withUnsafeBytes { write(c, $0.baseAddress, $0.count) }
+      close(c)
+    }
+    // timing-ok: the 1 s limit is the case under test; roundTrip scales it by waitScale itself
+    let o = lineJSON(roundTrip(path, Data("x\n".utf8), timeout: 1))
+    #expect(o?["id"] as? String == "slow", "a 1 s limit scaled by waitScale (\(waitScale)) outlasts a 1.5 s answer")
   }
 }

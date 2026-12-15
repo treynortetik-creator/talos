@@ -82,13 +82,13 @@ export const keepPlace = (before: { height: number; top: number }, height: numbe
   before.top + Math.max(0, height - before.height)
 
 /**
- * The row the "New messages" line goes above: the oldest of the `unread` newest rows that did not come from the owner.
+ * The row the "New messages" line goes above: the oldest of the `unread` newest rows that did not come from the owner (a share counts).
  * Stored rows only (a queued local row is not news). Null when nothing is unread or fewer unread rows are loaded than
  * the count says: the line must not point at a message that is not the first unread one.
  */
 export function firstUnreadKey(rows: readonly R[], unread: number): string | null {
   if (unread <= 0) return null
-  const incoming = rows.filter((r) => r.seq !== undefined && r.author !== 'owner')
+  const incoming = rows.filter((r) => r.seq !== undefined && (r.author !== 'owner' || r.via === 'share'))
   if (incoming.length < unread) return null
   return (incoming[incoming.length - unread] as R).key
 }

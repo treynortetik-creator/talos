@@ -241,7 +241,7 @@ export class HandoffLedger {
             const list = (
               this.db
                 .query(
-                  'SELECT text, at, num FROM handoffs WHERE lead = ? AND dir = ? AND open = 1 AND at > ? ORDER BY at, id',
+                  'SELECT text, at, num FROM handoffs WHERE lead = ? AND dir = ? AND open = 1 AND at > ? ORDER BY at, rowid',
                 )
                 .all(r.lead, 'to_lead', fresh) as Array<{ text: string; at: number; num: number | null }>
             )
@@ -266,11 +266,13 @@ export class HandoffLedger {
                 // when none is that young, the oldest of all
                 (this.db
                   .query(
-                    'SELECT id, num FROM handoffs WHERE lead = ? AND dir = ? AND open = 1 AND at > ? ORDER BY at, id LIMIT 1',
+                    'SELECT id, num FROM handoffs WHERE lead = ? AND dir = ? AND open = 1 AND at > ? ORDER BY at, rowid LIMIT 1',
                   )
                   .get(r.lead, 'to_lead', r.at - HANDOFF_TASK_TTL_MS) ??
                 this.db
-                  .query('SELECT id, num FROM handoffs WHERE lead = ? AND dir = ? AND open = 1 ORDER BY at, id LIMIT 1')
+                  .query(
+                    'SELECT id, num FROM handoffs WHERE lead = ? AND dir = ? AND open = 1 ORDER BY at, rowid LIMIT 1',
+                  )
                   .get(r.lead, 'to_lead'))
           ) as { id: string; num: number | null } | null
           if (!target)
@@ -324,7 +326,7 @@ export class HandoffLedger {
   undelivered(): StoredHandoff[] {
     const rows = this.db
       .query(
-        'SELECT id, lead, dir, type, text, at, posted_at, num, source, source_message_id FROM handoffs WHERE delivered_at IS NULL ORDER BY at, id',
+        'SELECT id, lead, dir, type, text, at, posted_at, num, source, source_message_id FROM handoffs WHERE delivered_at IS NULL ORDER BY at, rowid',
       )
       .all() as Array<
       Omit<StoredHandoff, 'num' | 'source' | 'source_message_id'> & {

@@ -457,3 +457,12 @@ test('recent runs compare start instants and keep the session annotations once p
   expect(runs.map((r) => r.run_id)).toEqual([background.run_id, session.run_id])
   expect(runs[1]).toMatchObject({ summary: 'Finished', late_note: 'Confirmed', has_report: true })
 })
+
+test('opening an existing job while the scheduler is off reports unavailability', async () => {
+  h = await startSched({ jobs: [draft()], env: { TALOS_APP_SCHEDULER: 'off' } })
+  const stored = h.box.api<{ schedule: { id: string } }>(['detail', 'daily-digest'])
+  expect(stored.schedule.id).toBe('daily-digest')
+  const f = await h.app.getSchedule('daily-digest')
+  const error = await h.app.expectFrame('error', (e) => e.ref === f.id)
+  expect(error.code).toBe('scheduler_unavailable')
+})

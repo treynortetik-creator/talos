@@ -27,8 +27,14 @@ Railway side.
   **project token** (Project, Settings, Tokens, for the relay's environment; Railway lets you mint one only in the dashboard), reads it
   hidden (a token on the command line is refused), finds your relay's service by matching this install's relay address against the
   environment's service domains (else you paste the service ID), shows "relay service: <name>, environment <name>" and asks you to
-  confirm. The token goes in this computer's key store (item `com.talos.app.railway.<h>`, account `relay`, one per Talos home), never in a
-  file. `relay-connect.json` in the Talos home holds the ids, the names and the switch. A project token "can read your relay's
+  confirm. The token goes in this computer's key store (item `com.talos.app.railway.<h>`, one per Talos home), never in a
+  file, under the account `relay:<credential_ref>`: each connect has a random ref of its own, and `relay-connect.json` in the Talos home
+  names it (`credential_ref`) next to the ids, the names and the switch, so the file always points at its own token and two connects
+  that overlap cannot pair one's token with the other's kind. The token is stored before the file is written; the fixed account
+  `relay` is kept as a copy of the newest token so an older bridge (a rolled-back one) still finds it, and a file with no
+  `credential_ref` (made before this) is read through `relay` as it always was. Before it stores a token a connect leaves a small mark
+  in `relay-connect-refs/` (one 0600 file per ref); connect and disconnect remove every marked item the file does not name, so a
+  connect that was killed or lost an overlap leaves nothing behind for good. A project token "can read your relay's
   settings" and nothing outside that project; an **account or workspace token** is accepted too, but "can change every project in
   your Railway account; a project key is safer", so it is kept only if you type `yes`. The bridge sends Railway one redeploy
   request (`serviceInstanceRedeploy`) and a few read-only questions that find the service; nothing else (`apps/bridge/src/relay/railway.ts`

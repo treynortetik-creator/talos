@@ -4,12 +4,43 @@
 // the message text.
 import { CHANNEL_TOOLS } from '../supervisor/worker-allow.ts'
 import type { SdkMessage } from './port.ts'
-import { deniedToolNames } from './trace.ts'
+import { initCommandNames } from './slash.ts'
 
 const [READ_INBOUND, REPLY] = CHANNEL_TOOLS as readonly [string, string]
 
-/** What one turn showed so far: the tools it called. */
-export type TurnSeen = { tools: string[] }
+/** What one turn showed so far: the tools it called, each call's id and tool in call order, and the ids of the calls that came back without an error. */
+export type TurnSeen = { tools: string[]; calls?: Record<string, string>; order?: string[]; okIds?: string[] }
+
+/** Notes, for one root message, which tool each call id belongs to and which tool had a call answered without an error (names and ids only). */
+export function noteToolOutcomes(seen: TurnSeen, m: SdkMessage): void {
+  const content = (m.message as { content?: unknown } | undefined)?.content
+  if (!Array.isArray(content)) return
+  for (const b of content) {
+    const x = b as { type?: unknown; id?: unknown; name?: unknown; tool_use_id?: unknown; is_error?: unknown } | null
+    if (m.type === 'assistant' && x?.type === 'tool_use' && typeof x.id === 'string' && typeof x.name === 'string') {
+      seen.calls = { ...seen.calls, [x.id]: x.name }
+      seen.order = [...(seen.order ?? []), x.id]
+    } else if (
+      m.type === 'user' &&
+      x?.type === 'tool_result' &&
+      x.is_error !== true &&
+      typeof x.tool_use_id === 'string'
+    ) {
+      seen.okIds = [...(seen.okIds ?? []), x.tool_use_id]
+    }
+  }
+}
+
+/**
+ * What a root message adds to the record: the tools an assistant message calls, and the command names of a `commands_changed` push
+ * (it replaces the list, so a lookup that fails later still knows the newest names, slash.ts).
+ */
+export function noteRoot(rec: { seen: TurnSeen; initCommands: string[] }, m: SdkMessage): void {
+  rec.seen.tools.push(...toolsCalled(m))
+  noteToolOutcomes(rec.seen, m)
+  if (m.type === 'system' && m.subtype === 'commands_changed' && Array.isArray(m.commands))
+    rec.initCommands = initCommandNames(m.commands.map((c: { name?: unknown } | null) => c?.name))
+}
 
 /** The names of the tools an assistant message calls (none for any other message). */
 export function toolsCalled(m: SdkMessage): string[] {
@@ -22,6 +53,24 @@ export function toolsCalled(m: SdkMessage): string[] {
   })
 }
 
+/** Did a call of the same tool, made after this refused call, come back without an error? (by id only; an id the turn never saw: not forgiven) */
+function retriedAfter(seen: TurnSeen, one: { tool_name: string; tool_use_id?: unknown }): boolean {
+  const at = typeof one.tool_use_id === 'string' ? (seen.order?.indexOf(one.tool_use_id) ?? -1) : -1
+  if (at < 0) return false
+  return (seen.order ?? []).some((id, k) => k > at && seen.calls?.[id] === one.tool_name && seen.okIds?.includes(id))
+}
+
+/** The result's refusals that are not retried: the names of the talos-app channel tools among them, each judged by its own entry. */
+function standingDenials(seen: TurnSeen, result: SdkMessage): string[] {
+  const d = (result as { permission_denials?: unknown }).permission_denials
+  const entries = Array.isArray(d) ? (d as Array<{ tool_name?: unknown; tool_use_id?: unknown } | null>) : []
+  return entries.flatMap((x) => {
+    const name = x?.tool_name
+    if (typeof name !== 'string' || (name !== READ_INBOUND && name !== REPLY)) return []
+    return retriedAfter(seen, { tool_name: name, tool_use_id: x?.tool_use_id }) ? [] : [name]
+  })
+}
+
 export type Unclaimed = { reason: 'denied' | 'no_read'; denied: string[]; tools: string[]; line: string }
 
 /**
@@ -29,7 +78,7 @@ export type Unclaimed = { reason: 'denied' | 'no_read'; denied: string[]; tools:
  * and the inbox read was never called. Null when it went as it should.
  */
 export function judgeTurn(seen: TurnSeen, result: SdkMessage, pointerTurn: boolean): Unclaimed | null {
-  const denied = deniedToolNames(result as Record<string, unknown>).filter((n) => n === READ_INBOUND || n === REPLY)
+  const denied = standingDenials(seen, result) // a later call of the same tool that went through: the refusal was not the end
   const tools = [...new Set(seen.tools)]
   const base = 'The thread’s session finished without picking up the message'
   if (denied.length > 0) {

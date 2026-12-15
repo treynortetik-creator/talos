@@ -26,6 +26,9 @@ import {
   LINKED_THREADS_FEATURE,
   MAIN_CONTROL_FEATURE,
   MAIN_TRACE_FEATURE,
+  MCP_ADDED_FEATURE,
+  MCP_SERVERS_FEATURE,
+  MCP_SIGN_IN_FEATURE,
   MEMORY_FEATURE,
   MEMORY_GRAPH_FEATURE,
   MEMORY_ROOTS_FEATURE,
@@ -49,6 +52,7 @@ import {
   SCHEDULES_FEATURE_V2,
   SEARCH_FEATURE,
   SESSION_FEATURE,
+  SESSION_THREAD_COMMANDS_FEATURE,
   SESSION_TURN_THREAD_FEATURE,
   SESSION_TYPE_COMMAND_FEATURE,
   SETTINGS_LOCK_FEATURE,
@@ -109,6 +113,7 @@ export function bridgeFeatures(svc: {
   filesSent?: { available: boolean } | undefined
   /** Which folders Notes shows (src/memory/roots.ts): a live main bridge. */
   memoryRoots?: { available: boolean } | undefined
+  mcpAdded?: { available: boolean } | undefined
   /** Signing in to Nyx for the Memory view (src/nyx-signin.ts): listed only once this Mac can take the sign-in's result. */
   nyxRead?: { available: boolean } | undefined
   /** Adding Nyx to agents (src/nyx-agents): listed beside nyx-read/1 on a Mac that can do it. */
@@ -160,6 +165,7 @@ export function bridgeFeatures(svc: {
     ...(svc.filesPut?.available ? [FILES_PUT_FEATURE] : []),
     ...(svc.filesSent?.available ? [FILES_SENT_FEATURE] : []),
     ...(svc.memoryRoots?.available ? [MEMORY_ROOTS_FEATURE] : []),
+    ...(svc.mcpAdded?.available ? [MCP_ADDED_FEATURE] : []),
     SETTINGS_LOCK_FEATURE,
     ALWAYS_ALLOW_FEATURE,
     ...(svc.problems ? [PROBLEMS_INSTALL_FEATURE] : []),
@@ -183,6 +189,8 @@ export function bridgeFeatures(svc: {
     // the one above; before attest/1, which a test pins last
     ASK_TABS_FEATURE,
     READINESS_FEATURE,
+    // signs in to an MCP server that asks for it (mcp-signin-reads.ts); the app sends the frames only when listed
+    MCP_SIGN_IN_FEATURE,
     // the same for the generic menu card (dialog-card.ts); before attest/1, which a test pins last
     GENERIC_SELECT_FEATURE,
     // the same for the account-switch card (dialog-card.ts); before attest/1, which a test pins last
@@ -193,12 +201,17 @@ export function bridgeFeatures(svc: {
     // asks the relay whether it reads `session.state.turn_thread_id` (the thread SDK Main's turn answers) and reads its answer past 20; only the
     // relay answers it; before attest/1, which a test pins last
     SESSION_TURN_THREAD_FEATURE,
+    // sends an SDK thread's own `/` list (`session.thread_inventory`) to a relay that names it back in `ready`, and reads only that answer; only the
+    // relay and the apps that list it read the frame; before attest/1, which a test pins last
+    SESSION_THREAD_COMMANDS_FEATURE,
     // checks a native.act signed by a phone's certified act-device key; only the relay reads it. Before attest/1, which a test pins last
     NATIVE_ACT_DEVICE_FEATURE,
     // a `peer link` card's pairing code goes to the approving app through the relay (card-code.ts); before attest/1, which a test pins last
     CARD_CODE_FEATURE,
     // shows the linked-thread hand-off controls (#1334): always on; before attest/1, which a test pins last
     LINKED_THREADS_FEATURE,
+    // sends SDK Main's tool servers (`session.mcp_servers`); asks the relay whether it passes the frame, and reads its answer past 20. Before attest/1, which a test pins last
+    MCP_SERVERS_FEATURE,
     // answers a phone's attest.request (BYOR phase 4): last, where an older page goes without it
     ATTEST_FEATURE,
     // last: an older page goes without it. Only while the Mac app's run channel is connected

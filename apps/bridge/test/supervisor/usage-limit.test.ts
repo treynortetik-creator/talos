@@ -267,6 +267,17 @@ describe('needs_you.resets_at: the reset as the next such moment after now', () 
       resetsAt(resetParts('resets Mar 28, 2:30am (Europe/Paris)'), Date.parse('2027-03-20T12:00:00Z'), 'UTC'),
     ).toBeNull()
   })
+  it('a wall time the clocks repeat (New York falls back on 2026-11-01): the just-passed second 1:30am is that moment', () => {
+    // 1:30am happens at 05:30Z (EDT) and again at 06:30Z (EST)
+    const menu = resetParts('resets 1:30am (America/New_York)')
+    expect(resetsAt(menu, Date.parse('2026-11-01T06:30:01Z'), 'UTC')).toBe('2026-11-01T06:30:00.000Z')
+    // before the first one: that one; within the grace past it: still that one
+    expect(resetsAt(menu, Date.parse('2026-11-01T05:00:00Z'), 'UTC')).toBe('2026-11-01T05:30:00.000Z')
+    expect(resetsAt(menu, Date.parse('2026-11-01T06:00:00Z'), 'UTC')).toBe('2026-11-01T05:30:00.000Z')
+    expect(resetsAt(menu, Date.parse('2026-11-01T06:29:00Z'), 'UTC')).toBe('2026-11-01T05:30:00.000Z')
+    // well after both: tomorrow's
+    expect(resetsAt(menu, Date.parse('2026-11-01T09:00:00Z'), 'UTC')).toBe('2026-11-02T06:30:00.000Z')
+  })
   it('nothing to read, a day the month does not have, a zone nobody knows: absent', () => {
     expect(resetsAt(resetParts('resets in 3 hours'), now, 'UTC')).toBeNull()
     expect(resetsAt(null, now, 'UTC')).toBeNull()

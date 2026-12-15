@@ -294,3 +294,27 @@ it('keeps a published page visible when Show more finds its first file', async (
     pages.mockRestore()
   }
 })
+
+it('does not offer a restore retry after the Mac confirms permanent removal', async () => {
+  const old = { ...file(1), created_at: new Date(Date.now() - 10 * 86400000).toISOString() }
+  const { client, wrapper } = withSent([page([old], null)])
+  const request = vi.fn()
+  Object.assign(client, { fetchMedia: request })
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 410 })))
+  try {
+    render(<SentFiles layout="list" />, { wrapper })
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(1))
+    await act(async () =>
+      client.emit('error', {
+        code: 'media_removed',
+        media_id: old.file.media_id,
+        message: 'Removed after 7 days.',
+      } as never),
+    )
+    const retry = screen.queryByRole('button', { name: /f1\.txt/ })
+    if (retry) fireEvent.click(retry)
+    expect(request).toHaveBeenCalledTimes(1)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})

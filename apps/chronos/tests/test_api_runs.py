@@ -206,6 +206,35 @@ class Claims(Base):
 
 
 class Finish(Base):
+    def test_latest_report_after_switching_to_a_single_time(self):
+        api(self.e, ["config", "set", "session_runner", "talos"])
+        def reschedule(when):
+            change = {"op": "update", "id": "morning", "base_etag": sched(self.e, "morning")["etag"],
+                      "set": {"when": when}}
+            self.assertTrue(apply_ok(self.e, change, now=NOW)["ok"])
+        reschedule({"type": "times", "days": "daily", "times": ["07:30", "12:00"]})
+        self.assertTrue(self.claim(claim_req(ds=DS + "T0730"))["ok"])
+        self.assertTrue(self.finish(report="Slot report")["ok"])
+        reschedule({"type": "daily", "time": "08:00"})
+        later = DS + "T08:10"
+        self.assertTrue(self.claim(claim_req(RID2, manual=True, again=True), now=later)["ok"])
+        self.assertTrue(self.finish(RID2, report="Later report", now=later)["ok"])
+        explicit, _ = api(self.e, ["report", "morning", "--run", RID2], now=later)
+        latest, _ = api(self.e, ["report", "morning"], now=later)
+        self.assertEqual(explicit["report"], "Later report")
+        self.assertEqual(latest["report"], explicit["report"])
+
+    def test_old_run_finishing_preserves_a_new_one_shot_date(self):
+        api(self.e, ["config", "set", "session_runner", "talos"])
+        self.assertTrue(self.claim()["ok"])
+        change = {"op": "update", "id": "morning",
+                  "base_etag": sched(self.e, "morning", now=NOW)["etag"],
+                  "set": {"when": {"type": "once", "at": "2026-10-06T10:00"}}}
+        self.assertTrue(apply_ok(self.e, change, now=NOW)["ok"])
+        self.assertTrue(sched(self.e, "morning", now=NOW)["enabled"])
+        self.assertTrue(self.finish()["ok"])
+        self.assertTrue(sched(self.e, "morning", now=NOW)["enabled"])
+
     def test_retry_with_no_report_does_not_return_previous_run_text(self):
         self.assertTrue(self.claim()["ok"])
         self.assertTrue(self.finish(report="First attempt only")["ok"])
@@ -553,6 +582,24 @@ class Probe(unittest.TestCase):
         self.assertEqual(out["stalled_in_window"], [{"id": "bg", "ds": DS}])
         out, _ = api(self.e, ["probe"], {}, now="2026-10-05T12:00", **self.kw)             # window (07:30 + 180) is over
         self.assertEqual(out["stalled_in_window"], [])
+
+
+class LastRunAfterPruneTests(unittest.TestCase):
+    def test_last_run_survives_marker_pruning_for_a_multi_time_job(self):
+        e = Env([job("daily", time="09:00", times=["09:00", "12:00"], in_session=True)])
+        try:
+            now = "2026-10-05T09:05"
+            req = {"ds": "2026-10-05T0900", "run_id": RID1}
+            self.assertTrue(api(e, ["claim", "daily"], req, now=now)[0]["ok"])
+            self.assertTrue(api(e, ["finish", "daily"], {"run_id": RID1, "status": "ok", "report": "Done"}, now=now)[0]["ok"])
+            later = "2026-10-22T09:05"
+            C.prune_markers(e.cfg, datetime.datetime.fromisoformat(later))
+            detail, _ = api(e, ["detail", "daily"], now=later)
+            self.assertEqual(detail["runs"][0]["run_id"], RID1)
+            last = detail["schedule"]["last_run"]
+            self.assertTrue(last and last["run_id"] == RID1, last)
+        finally:
+            e.cleanup()
 
 
 if __name__ == "__main__":

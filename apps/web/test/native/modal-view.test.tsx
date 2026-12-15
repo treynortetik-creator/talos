@@ -31,6 +31,17 @@ const sheet = (attrs: Record<string, string>, r = { left: 380.4, top: 120, width
   return el
 }
 
+const composer = (r = { left: 272, top: 548, width: 736, height: 118 }) => {
+  const root = document.createElement('div')
+  root.setAttribute('data-testid', 'composer')
+  const card = document.createElement('div')
+  card.className = 'composer-card'
+  rects.set(card, r)
+  root.appendChild(card)
+  document.body.appendChild(root)
+  return root
+}
+
 describe('watchModalView', () => {
   let stop = () => {}
   beforeEach(() => {
@@ -144,5 +155,45 @@ describe('watchModalView', () => {
     stop()
     expect(disconnected).toBe(true)
     vi.unstubAllGlobals()
+  })
+
+  // issue 1416: the companion stands bottom right by default, over the composer's Send button
+  it('sends the composer box (marked composer) when no sheet is open, the unmarked sheet while one is, and the composer after it closes', async () => {
+    features = ['modal-view', 'modal-composer']
+    stop = watchModalView()
+    composer()
+    await frame()
+    expect(sent.at(-1)).toEqual({
+      type: 'modal_view',
+      rect: { x: 272, y: 548, width: 736, height: 118 },
+      composer: true,
+    })
+    const el = sheet({ role: 'dialog', 'data-state': 'open' })
+    await frame()
+    expect(sent.at(-1)).toEqual({ type: 'modal_view', rect: { x: 380, y: 120, width: 520, height: 420 } })
+    el.remove()
+    await frame()
+    expect(sent.at(-1)).toEqual({
+      type: 'modal_view',
+      rect: { x: 272, y: 548, width: 736, height: 118 },
+      composer: true,
+    })
+  })
+
+  it('never sends the composer to a Mac app that cannot tell it from a sheet', async () => {
+    stop = watchModalView()
+    composer()
+    await frame()
+    expect(sent).toEqual([])
+  })
+
+  it('sends null when the composer goes away', async () => {
+    features = ['modal-view', 'modal-composer']
+    stop = watchModalView()
+    const root = composer()
+    await frame()
+    root.remove()
+    await frame()
+    expect(sent.at(-1)?.rect).toBeNull()
   })
 })

@@ -143,7 +143,7 @@ export function ThreadSearchResults({ query, onPick }: { query: string; onPick: 
             ? agent
             : 'Talos'
   const note = (text: string, role: 'status' | 'alert' = 'status') => (
-    <p role={role} className="m-0 px-2 py-2 text-xs text-on-chrome-2">
+    <p role={role} className="m-0 px-2 py-2 text-xs text-on-chrome-2 [overflow-wrap:anywhere]">
       {text}
     </p>
   )

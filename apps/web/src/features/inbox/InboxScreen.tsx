@@ -213,7 +213,7 @@ function InboxScreenInner({ navigate }: { navigate: NavigateFunction }) {
                 if (Date.now() - openedAt.current < DOUBLE_TAP_MS) e.preventDefault()
               }}
             >
-              <SheetTitle className="text-lg font-medium text-text">{open.title}</SheetTitle>
+              <SheetTitle className="text-lg font-medium text-text [overflow-wrap:anywhere]">{open.title}</SheetTitle>
               <SheetDescription className="mt-1 text-sm text-text-2">
                 {sourceLabel(open)} · {open.actor.name ?? open.actor.email ?? 'unknown sender'}
               </SheetDescription>

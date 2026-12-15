@@ -110,7 +110,7 @@ const running = new WeakMap<object, Promise<unknown>>()
  */
 export function notePeerChanges(
   ctx: BridgeContext,
-  post: (text: string) => Promise<unknown> = (t) => postSystemNotice(ctx, t, { silent: true }),
+  post: (text: string) => Promise<unknown> = (t) => postSystemNotice(ctx, t, { silent: true, throwIfUnsent: true }),
 ): Promise<number> {
   const prev = running.get(ctx.store) ?? Promise.resolve()
   const next = prev.then(() => look(ctx, post))

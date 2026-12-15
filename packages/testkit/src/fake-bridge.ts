@@ -115,6 +115,7 @@ const EMPTY_READ: Record<FakeReadType, (f: Record<string, unknown>) => Record<st
   'files.sent': () => ({ files: [], next_cursor: null, days: 90 }),
   'memory.folders': () => ({ folders: [], chosen: [], enabled: false }),
   'memory.roots_set': () => ({ folders: [], chosen: [], enabled: false, saved: true }),
+  'mcp_added.request': () => ({ ok: true, servers: [] }),
   'nyx.read': () => ({ state: 'signed_out' }),
   'memory.graph': () => ({ roots: [], nodes: [], edges: [], total_nodes: 0, truncated: false }),
   'readiness.request': () => ({
@@ -123,6 +124,8 @@ const EMPTY_READ: Record<FakeReadType, (f: Record<string, unknown>) => Record<st
       account: { signedIn: true, planLabel: 'Claude Pro Subscription', problem: null },
     },
   }),
+  mcp_sign_in_start: (f) => ({ server: f.server, ok: false, why: 'not in the server list' }),
+  mcp_sign_in_complete: (f) => ({ server: f.server, status: '', ok: false, why: 'not in the server list' }),
   'thread.trace.request': (f) => ({ thread_id: f.thread_id, events: [], next_seq: f.after_seq ?? 0, has_more: false }),
   'memory.tree': (f) => ({
     ...(f.root_id === null ? { roots: [] } : { root_id: f.root_id, path: f.path }),

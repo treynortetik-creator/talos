@@ -19,6 +19,7 @@ import { ConfigFile } from '../config-file.ts'
 import { openHistory } from '../history-store.ts'
 import { type RelayHttp, RelayHttpError } from '../relay-http.ts'
 import { openSecretStore } from '../secrets/store.ts'
+import { isStatusBody } from './fleet-follower.ts'
 import { PeerLedger } from './ledger.ts'
 import { type LinkCliDeps, type LinkEnv, runLink } from './link-cli.ts'
 import {
@@ -45,7 +46,7 @@ export const PEER_USAGE = `usage: talos-app peer link <name> [--cap N]          
        talos-app peer accept <code> --name <name> [--cap N]   (on the other Talos: paste the code; <name> is what you call the first one)
        talos-app peer create <name> [--cap N]
        talos-app peer add <name> --url <https inbox url> [--cap N] [--secret-file <file>]   (the secret is asked for, or read from the file; never typed on the command line)
-       talos-app peer list | peer remove <name> | peer rotate <name> | peer secret-forget <name>
+       talos-app peer list | peer remove <name> [--inbox-only] | peer rotate <name> | peer secret-forget <name>
 The one-paste link: on the first Talos run "peer link work" (work is what it calls the second one) and give the code it prints to the
 second Talos, which runs "peer accept <code> --name home" (home is what the second one calls the first). The code works once, for 15 minutes.
 The manual two-step link, if that cannot be used, takes both directions. On each install: "peer create <name>" makes an inbox: in a terminal it prints an inbox
@@ -59,6 +60,7 @@ const OPTIONS = {
   url: { type: 'string' },
   'secret-file': { type: 'string' },
   name: { type: 'string' },
+  'inbox-only': { type: 'boolean' },
 } as const
 
 export type PeerCliDeps = {
@@ -66,6 +68,8 @@ export type PeerCliDeps = {
   link?: LinkCliDeps
   secrets?: SecretStore /** Run with no terminal (an agent): no secret is printed or read from stdin. */
   agent?: boolean
+  /** Tests: removes an agent run's secret file (default: deletePeerSecretFile). */
+  deleteSecretFile?: (home: string, name: string) => boolean
 }
 
 const fail = (io: Pick<CliIO, 'err'>, text: string): number => {
@@ -93,6 +97,109 @@ export async function cmdPeer(
   return runPeer(env, args, io, http, deps)
 }
 
+/**
+ * Saves the local record of an inbox just made on the relay. The record is what `peer remove` and a retry go by, so when it cannot be
+ * saved the new inbox is taken off the relay again and the same `peer create` can be run once more. Each clean-up step runs whatever
+ * the others did, and the owner is told which ones failed. The command named for a failed relay clean-up is `--inbox-only`: it removes
+ * only the inbox, never an outbound link of the same name (its config entry, key or queued messages). Returns an exit code when
+ * saving failed, undefined when the record was saved.
+ */
+async function keepInboundRecord(
+  env: BridgeEnv,
+  io: CliIO,
+  http: () => Promise<RelayCalls>,
+  deps: PeerCliDeps,
+  name: string,
+  connId: string,
+  secretFile?: { kind: 'create'; at: number },
+): Promise<number | undefined> {
+  try {
+    addInboundPeer(env.home, { name, conn_id: connId, ...(secretFile ? { secret_file: secretFile } : {}) })
+    return undefined
+  } catch (e) {
+    const why = (e as Error).message
+    const left: string[] = []
+    if (secretFile) {
+      try {
+        ;(deps.deleteSecretFile ?? deletePeerSecretFile)(env.home, name) // an agent run had written the secret file first
+      } catch (err) {
+        left.push(`its secret file could not be deleted (${(err as Error).message}); delete it yourself`)
+      }
+    }
+    try {
+      await (await http()).deletePeer(name)
+    } catch {
+      left.push(
+        `the inbox is still on your relay: run "talos-app peer remove ${name} --inbox-only" (it removes only that inbox)`,
+      )
+    }
+    return fail(
+      io,
+      `the inbox "${name}" was not kept: its record could not be saved here (${why}).${left.length ? ` Left over: ${left.join('; ')}.` : ' Nothing was left behind; run the command again.'}`,
+    )
+  }
+}
+
+/** `peer remove <name> --inbox-only`: takes the inbox off the relay, with its local record and secret file, and nothing else. */
+async function removeInboxOnly(
+  env: BridgeEnv,
+  io: CliIO,
+  http: () => Promise<RelayCalls>,
+  name: string,
+): Promise<number> {
+  try {
+    await (await http()).deletePeer(name)
+  } catch (e) {
+    if (!(e instanceof RelayHttpError && e.status === 404))
+      return fail(
+        io,
+        `could not remove the inbox "${name}" from your relay (${(e as Error).message}). Run this again when it is reachable.`,
+      )
+  }
+  let local = false
+  try {
+    local = removeInboundPeer(env.home, name)
+    if (deletePeerSecretFile(env.home, name)) local = true
+  } catch (e) {
+    return fail(
+      io,
+      `the inbox "${name}" is gone from your relay, but a local file could not be removed (${(e as Error).message}).`,
+    )
+  }
+  // The relay answers a delete of an absent name as done, so only the local record and secret file say whether there was anything.
+  if (!local)
+    io.out(
+      `There was no local record of an inbox "${name}", so nothing was removed here (the relay has none of that name now). An outbound link of that name was not touched.`,
+    )
+  else io.out(`Removed only the inbox "${name}". An outbound link of that name was not touched.`)
+  return 0
+}
+
+/** An agent run's new secret goes to its file before the record is saved. The path, or an exit code when it could not be written. */
+function writeCreatedSecret(env: BridgeEnv, io: CliIO, name: string, secret: string): string | number {
+  try {
+    return writePeerSecretFile(env.home, name, secret)
+  } catch (e) {
+    return fail(
+      io,
+      `the inbox "${name}" was made on your relay but its secret could not be written (${(e as Error).message}). Run "talos-app peer remove ${name} --inbox-only" and then "talos-app peer create ${name}" again.`,
+    )
+  }
+}
+
+/**
+ * `peer remove`: clears the revoked mark and cancels what was queued for the peer, so linking the same name again never sends it.
+ * Returns how many cancelled messages the owner would have seen (job-status frames are not counted).
+ */
+function retireQueued(env: BridgeEnv, name: string): number {
+  const rows =
+    withLedger(env, (l) => {
+      l.clearRevoked(name)
+      return l.retirePending(name)
+    }) ?? []
+  return rows.filter((r) => !isStatusBody(r.body)).length
+}
+
 async function runPeer(
   env: BridgeEnv,
   args: string[],
@@ -116,6 +223,7 @@ async function runPeer(
     return 2
   }
   const { positionals, values } = parsed
+  if (values['inbox-only'] && sub !== 'remove') return fail(io, '--inbox-only belongs to "peer remove".')
   const given = positionals[0]
   const name = sub === 'link' || sub === 'accept' ? given : given?.toLowerCase()
   const needName = (): string | number => {
@@ -172,21 +280,16 @@ async function runPeer(
         const made = await (await http()).createPeer({ name: n, ...(cap ? { daily_cap: cap } : {}) })
         if (deps.agent) {
           // the file first, then the local record: a write that fails leaves no record, and the inbox on the relay is removed by `peer remove`
-          let path: string
-          try {
-            path = writePeerSecretFile(env.home, n, made.secret)
-          } catch (e) {
-            return fail(
-              io,
-              `the inbox "${n}" was made on your relay but its secret could not be written (${(e as Error).message}). Run "talos-app peer remove ${n}" and then "talos-app peer create ${n}" again.`,
-            )
-          }
-          addInboundPeer(env.home, { name: n, conn_id: made.conn_id, secret_file: { kind: 'create', at: Date.now() } })
+          const path = writeCreatedSecret(env, io, n, made.secret)
+          if (typeof path === 'number') return path
+          const kept = await keepInboundRecord(env, io, http, deps, n, made.conn_id, { kind: 'create', at: Date.now() })
+          if (kept !== undefined) return kept
           io.out(`Made the inbox "${n}" on your relay. Its secret is in ${path} (it is not shown).`)
           io.out(`  url:    ${made.inbox_url}`)
           io.out(secretCarryLine(n, made.inbox_url))
         } else {
-          addInboundPeer(env.home, { name: n, conn_id: made.conn_id })
+          const kept = await keepInboundRecord(env, io, http, deps, n, made.conn_id)
+          if (kept !== undefined) return kept
           io.out(`Made the inbox "${n}" on your relay. It is shown once:`)
           io.out(`  url:    ${made.inbox_url}`)
           io.out(`  secret: ${made.secret}`)
@@ -203,7 +306,7 @@ async function runPeer(
         if (e instanceof RelayHttpError && e.status === 409)
           return fail(
             io,
-            `there is already an inbox named "${n}" (or ${PEER_MAX} inboxes). Run "talos-app peer remove ${n}" first, or pick another name.`,
+            `there is already an inbox named "${n}" (or ${PEER_MAX} inboxes). Run "talos-app peer remove ${n} --inbox-only" first, or pick another name.`,
           )
         throw e
       }
@@ -222,6 +325,7 @@ async function runPeer(
         name: n,
         url: values.url,
         daily_cap: cap ?? existing?.daily_cap ?? PEER_DAILY_CAP_DEFAULT,
+        ...(existing?.fleet !== undefined && existing.url === values.url ? { fleet: existing.fleet } : {}),
       })
       if (!entry.success) return fail(io, 'the url must be an https address (the inbox url the other install printed).')
       if (!existing && file.load().peers.length >= PEER_MAX)
@@ -290,6 +394,7 @@ async function runPeer(
     case 'remove': {
       const n = needName()
       if (typeof n === 'number') return n
+      if (values['inbox-only']) return removeInboxOnly(env, io, http, n)
       const found: string[] = []
       let code = 0
       try {
@@ -326,12 +431,14 @@ async function runPeer(
         io.err(`talos-app: could not delete the secret file of "${n}" (${(e as Error).message}).`)
       }
       if (removeInboundPeer(env.home, n)) found.push('the local record')
-      withLedger(env, (l) => l.clearRevoked(n))
+      const lost = retireQueued(env, n)
       io.out(
         code === 0
           ? `Removed "${n}": nothing more is sent to it and nothing more is taken from it.`
           : `Removed what could be reached for "${n}".`,
       )
+      if (lost > 0)
+        io.out(`${lost} queued message${lost === 1 ? '' : 's'} to it ${lost === 1 ? 'was' : 'were'} cancelled.`)
       return code
     }
     case 'rotate': {
@@ -340,7 +447,7 @@ async function runPeer(
       try {
         if (deps.agent) checkPeerSecretPath(env.home, n)
         const r = await (await http()).rotatePeer(n)
-        const old = `The old secret keeps working for 24 hours. If the old one leaked, run "talos-app peer remove ${n}" and then "talos-app peer create ${n}" instead.`
+        const old = `The old secret keeps working for 24 hours. If the old one leaked, run "talos-app peer remove ${n} --inbox-only" and then "talos-app peer create ${n}" instead.`
         if (deps.agent) {
           let path: string
           try {
@@ -348,7 +455,7 @@ async function runPeer(
           } catch (e) {
             return fail(
               io,
-              `the inbox "${n}" was rotated on your relay but the new secret could not be written (${(e as Error).message}). Run "talos-app peer remove ${n}" and then "talos-app peer create ${n}" again.`,
+              `the inbox "${n}" was rotated on your relay but the new secret could not be written (${(e as Error).message}). Run "talos-app peer remove ${n} --inbox-only" and then "talos-app peer create ${n}" again.`,
             )
           }
           const rec = readInboundPeers(env.home).find((x) => x.name === n)

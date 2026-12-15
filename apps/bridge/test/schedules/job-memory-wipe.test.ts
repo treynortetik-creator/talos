@@ -2,11 +2,13 @@
 // Job memory (docs/SCHEDULES.md "Job memory"): a job can opt in to remembering. The real bridge, real Chronos, an injected clock.
 // With memory on, each run's prompt carries the job's last 3 results and a small notepad the run may rewrite when it reports
 // done. Nothing of one job reaches another, and what comes back from earlier runs is data, never the owner's words.
+
 import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type CardT, ScheduleCardPayload, ScheduleSnapshot } from '@talos-app/protocol'
 import type { Notification } from '../../src/notify.ts'
+import { exposedEtag } from '../../src/schedules/chronos-adapter.ts'
 import {
   draft,
   longTimeouts,
@@ -30,8 +32,11 @@ afterEach(async () => {
 // ---- helpers --------------------------------------------------------------------------------------------------------
 
 const etagOf = (id: string) =>
-  h.box.api<{ schedules: Array<{ id: string; etag: string }> }>(['snapshot']).schedules.find((j) => j.id === id)
-    ?.etag as string
+  exposedEtag(
+    h.box.api<{ schedules: Array<{ id: string; etag: string }> }>(['snapshot']).schedules.find((j) => j.id === id)
+      ?.etag as string,
+    h.bridge.ctx.schedules!.sidecar.threadOf(id),
+  )
 
 async function patchAndApprove(change: Record<string, unknown>) {
   const f = await h.app.patchSchedule(change, 'general')

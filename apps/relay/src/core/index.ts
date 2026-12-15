@@ -25,6 +25,7 @@ import {
   injectFrameLinkScript,
   LOCKED_PAGE_CSP,
   MAX_FRAME_BYTES,
+  MCP_SIGN_IN_FEATURE,
   MediaId,
   NATIVE_ACT_DEVICE_FEATURE,
   NativeActWire,
@@ -107,11 +108,13 @@ export function register(services: RelayServices): void {
   // registration that throws must find them still there (the database goes back to its pre-migration snapshot).
   const hub = findRuntime(services)?.hub
   hub?.onBridgeGone(() => hub.browser.bridgeGone()) // the browser views end with the Mac too
+  hub?.onBridgeGone(() => hub.ephemeral.threadLists.clear()) // the SDK threads' lists are the Mac's: gone with it, sent again by its next hello
   hub?.onBridgeGone(() => hub.term.bridgeGone()) // the terminal views end with the Mac; nothing waits for its next hello
   registerProblems(services)
   registerBugReports(services) // the Mac's `consumed` for a report marks it filed
   registerShare(services) // docs/V2-FEATURES.md V4: share/1 is a relay feature (works with the Mac offline)
   registerRelayFeature(READINESS_FEATURE)
+  registerRelayFeature(MCP_SIGN_IN_FEATURE)
   registerRelayFeature(TERM_VIEW_FEATURE) // the terminal view's stream (core/term.ts); the Mac lists the same name when it can show a pane
   registerRelayFeature(TERM_TYPE_FEATURE) // typing into a pane (piece 2): the Mac lists it too, or a type open is `unsupported`
   registerRelayFeature(TERM_SHELL_FEATURE) // a shell on the Mac app (piece 3): the Mac lists it too, or a shell open is `unsupported`

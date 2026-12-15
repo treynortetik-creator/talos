@@ -105,6 +105,17 @@ describe('the Notification hook through the hub', () => {
     await eventually(() => expect(noticesIn(x, general(x))).toHaveLength(2))
   })
 
+  test('a corrected system clock lets a new waiting notice through', async () => {
+    const { realClock } = await import('../src/clock.ts')
+    let now = Date.now()
+    h = await startHarness({ clock: { ...realClock, now: () => now } })
+    const notices = h.bridge.ctx.needsYou!
+    expect(await notices.tell('ask')).toBe('told')
+    now -= 24 * 60 * 60_000
+    now += 11 * 60_000
+    expect(await notices.tell('ask')).toBe('told')
+  })
+
   test('an idle prompt (Claude Code sends it after every answered turn), a permission prompt, a sign-in notice or any other type: nothing', async () => {
     const x = await start()
     for (const type of ['idle_prompt', 'permission_prompt', 'auth_success', 'elicitation_complete', 'something_new'])

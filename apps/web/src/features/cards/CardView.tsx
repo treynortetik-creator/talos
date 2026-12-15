@@ -130,6 +130,9 @@ export const ALWAYS_ALLOW_LABEL: Record<AlwaysKind, string> = {
   config: 'Always allow settings changes',
 }
 
+/** The longest revision note the signed card.resolve frame takes. */
+const REVISE_NOTE_MAX = 2000
+
 /** Shown when a high-risk card was answered from a notification (error `open_in_app`). */
 export const OPEN_IN_APP_COPY = 'This card is approved in the app, not from a notification.'
 /** An older relay or Mac that still asks for the confirmation step this app no longer has (two old error codes). */
@@ -172,6 +175,9 @@ export function errorCopy(e: unknown, agent: string, host: Host | null): string 
   if (e instanceof TypeError) return "Couldn't reach the server. Check your connection and try again."
   return 'Something went wrong.'
 }
+
+/** The longest edited body the protocol accepts (card-edits.ts). */
+const EDIT_BODY_MAX = 20_000
 
 /** How long the card is on screen before an Approve tap starts its flow. */
 const ARM_DELAY_MS = 350
@@ -343,6 +349,12 @@ function CardView({
           setError('This card expired, so this tap was not sent.')
           return false
         }
+        if (edits?.body !== undefined && edits.body.length > EDIT_BODY_MAX) {
+          setError(
+            `The message body is too long: ${edits.body.length.toLocaleString('en-US')} characters, and the limit is 20,000. Shorten it by ${(edits.body.length - EDIT_BODY_MAX).toLocaleString('en-US')} characters, then send again.`,
+          )
+          return false
+        }
         await client.resolveCard(card.id, {
           action: 'primary',
           payloadHash: hash,
@@ -445,13 +457,18 @@ function CardView({
       await client.resolveCard(card.id, { action: 'primary', payloadHash: hash, answers })
       setDecided(true)
     })
-  const revise = () =>
-    run(ANNOUNCE.revisionSent, async () => {
+  const revise = () => {
+    if (note.trim().length > REVISE_NOTE_MAX) {
+      setError(`That note is too long. Keep it to ${REVISE_NOTE_MAX.toLocaleString('en-US')} characters or fewer.`)
+      return
+    }
+    return run(ANNOUNCE.revisionSent, async () => {
       await client.resolveCard(card.id, { action: 'revise', payloadHash: hash, note: note.trim() })
       setReviseOpen(false)
       setNote('')
       setDecided(true)
     })
+  }
 
   const kindInfo = Object.hasOwn(KIND_LABEL, card.kind) ? KIND_LABEL[card.kind] : KIND_LABEL.generic
   const header = (
@@ -541,7 +558,9 @@ function CardView({
           <div className="mt-2 space-y-2 border-t border-line pt-2 text-sm text-text-2">
             {header}
             {card.result ? <p>{revealHidden(card.result.text)}</p> : null}
-            {card.resolution?.note ? <p>Note: {revealHidden(card.resolution.note)}</p> : null}
+            {card.resolution?.note ? (
+              <p className="[overflow-wrap:anywhere]">Note: {revealHidden(card.resolution.note)}</p>
+            ) : null}
             <DestinationRows card={card} />
           </div>
         ) : null}

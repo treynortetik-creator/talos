@@ -9,6 +9,9 @@ import {
   type BugReportDestinationT,
   type FilesSentFiltersT,
   HEALTH_FEATURE,
+  type McpAddedCandidateT,
+  type McpAddedRowT,
+  type McpAddedServerT,
   type MemoryEntryT,
   type MemoryHitT,
   type MemoryLinkT,
@@ -243,6 +246,25 @@ export type MemoryFolders = {
   saved: boolean
   /** The Mac's plain line when it could not list or save. */
   error?: string
+}
+/** The tools the owner added from the app (`mcp_added.request` -> `mcp_added.result`). Every call rejects with `TalosClientError` when the Mac did not answer. */
+export type McpAddedAnswer = {
+  servers: McpAddedRowT[]
+  /** With `candidates()`: what Claude's own setup has. */
+  candidates?: McpAddedCandidateT[]
+  /** How many of those Talos cannot add. */
+  leftOut?: number
+  /** The Mac's plain line when it refused or could not read; then nothing changed. */
+  error?: string
+}
+export interface McpAddedClient {
+  list(): Promise<McpAddedAnswer>
+  add(server: McpAddedServerT): Promise<McpAddedAnswer>
+  remove(name: string): Promise<McpAddedAnswer>
+  /** A read-only look at Claude's own setup: each tool's name, kind and shown address, and the names of the values to type again. */
+  candidates(): Promise<McpAddedAnswer>
+  /** Adds the tool of that name from Claude's own setup: only the name and the values typed again are sent; the Mac copies the rest itself. */
+  importTool(name: string, values?: Record<string, string>): Promise<McpAddedAnswer>
 }
 export interface MemoryFoldersClient {
   list(): Promise<MemoryFolders>

@@ -21,9 +21,10 @@ import type {
   ThreadT,
   ThreadTraceResponseT,
 } from '@talos-app/protocol'
-import { createContext, createElement, type ReactNode, useContext } from 'react'
+import { createContext, createElement, type ReactNode, useContext, useEffect } from 'react'
 import { type StoreApi, useStore } from 'zustand'
 import type { BrowserClient } from './browserClient.ts'
+import { bindMcpSignInClient } from './mcpSignInBinding.ts'
 import { initialSchedulesSlice, type SchedulesClient, type SchedulesSlice } from './schedulesClient.ts'
 import type { TermClient } from './termClient.ts'
 import type { TraceClient } from './traceClient.ts'
@@ -32,6 +33,7 @@ import type {
   BugReportClient,
   FilesClient,
   FolderClient,
+  McpAddedClient,
   MemoryClient,
   MemoryFoldersClient,
   NyxReadClient,
@@ -112,6 +114,8 @@ export type ClientState = {
   statuses: Record<string, ThreadStatusT>
   cards: CardT[]
   inbox: InboxItemT[]
+  /** The newest state an `inbox.update` frame gave each item, kept even when the store holds no row for it (the Done view lists items the store dropped). */
+  inboxStates?: Record<string, InboxItemT['state']>
   /** Relay totals minus the open rows cached at the last list load. A stale tab can have a negative offset. */
   inboxCountOffsets?: RouteRes<'inboxList'>['counts']
   catchup: CatchupSummary | null
@@ -189,6 +193,11 @@ export type FrameMeta = { catchup?: boolean }
 
 export interface TalosClient {
   readReadiness?(): Promise<ReadinessReport>
+  /** Signs in to an MCP server (protocol mcp-signin.ts): the two signed frames; the app calls them through features/mcp-signin only. */
+  mcpSignIn?: {
+    start(server: string): Promise<{ ok: boolean; why?: string; url?: string }>
+    complete(server: string, pasted?: string): Promise<{ ok: boolean; status: string; why?: string }>
+  }
   readMainTrace?(after: number): Promise<Pick<ThreadTraceResponseT, 'events' | 'next_seq' | 'has_more'>>
   /** zustand vanilla store; `useTalos` subscribes through it. */
   readonly store: StoreApi<ClientState>
@@ -257,6 +266,8 @@ export interface TalosClient {
   readonly files?: FilesClient
   /** The thread's AGENTS.md in its settings, on the Mac. Absent on a client that cannot ask the Mac. */
   readonly agentsMd?: AgentsMdClient
+  /** Tools the owner adds from the app (the Mac must list `mcp-added/1`). Absent on a client that cannot ask the Mac. */
+  readonly mcpAdded?: McpAddedClient
   /** Which folders Memory's Notes show, picked in Settings. Absent on a client that cannot ask the Mac. */
   readonly memoryFolders?: MemoryFoldersClient
   /** Memory > Nyx: sign-in, search and open through the Mac (the Mac must list `nyx-read/1`). Absent on a client that cannot ask the Mac. */
@@ -292,6 +303,7 @@ export interface TalosClient {
 const ClientContext = createContext<TalosClient | null>(null)
 
 export function ClientProvider({ client, children }: { client: TalosClient; children?: ReactNode }) {
+  useEffect(() => bindMcpSignInClient(client), [client])
   return createElement(ClientContext.Provider, { value: client }, children)
 }
 

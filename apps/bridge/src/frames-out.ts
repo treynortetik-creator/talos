@@ -7,6 +7,7 @@ import {
   clipUnits,
   type ErrorCodeT,
   type Frame,
+  type McpServerEntryT,
   type MessageT,
   newUlid,
   SESSION_TURN_THREAD_FEATURE,
@@ -225,6 +226,8 @@ type ReadAnswer =
   | 'memory.results'
   | 'memory.graph_result'
   | 'readiness.response'
+  | 'mcp_sign_in_started'
+  | 'mcp_sign_in_completed'
   | 'thread.trace.response'
   | 'speak.result'
   | 'fs.listing'
@@ -235,6 +238,7 @@ type ReadAnswer =
   | 'files.put_result'
   | 'files.sent_list'
   | 'memory.folders_result'
+  | 'mcp_added.result'
   | 'nyx.read_result'
   | 'voice.local_result'
 export const readAnswerFrame = <T extends ReadAnswer>(
@@ -269,9 +273,28 @@ export const sessionAgentsFrame = (now: number, agents: AgentsSnapshotT): Of<'se
   type: 'session.agents',
   agents,
 })
+/** SDK Main's tool servers (the SDK's own list; ephemeral). */
+export const sessionMcpServersFrame = (now: number, servers: McpServerEntryT[]): Of<'session.mcp_servers'> => ({
+  ...env(now),
+  type: 'session.mcp_servers',
+  servers,
+  at: new Date(now).toISOString(),
+})
 export const sessionInventoryFrame = (now: number, inventory: SessionInventoryT): Of<'session.inventory'> => ({
   ...env(now),
   type: 'session.inventory',
+  inventory,
+})
+
+/** One SDK thread's own `/` list (SESSION_THREAD_COMMANDS_FEATURE): the caller sends it only to a relay that lists the feature. */
+export const sessionThreadInventoryFrame = (
+  now: number,
+  threadId: string,
+  inventory: SessionInventoryT,
+): Of<'session.thread_inventory'> => ({
+  ...env(now),
+  type: 'session.thread_inventory',
+  thread_id: threadId,
   inventory,
 })
 

@@ -44,6 +44,11 @@ UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
 # what the window may show at most, and a value's longest (Fable R3-3 on a44344c2)
 SHOW_MAX = 6000
 VALUE_MAX = 400
+# The most an approval file (and any other root JSON file here) may hold, for the writer and for every reader: this file's
+# read_root_json and the supervisor's readApproved (launch-approval.ts LAUNCH_APPROVED_MAX, held equal by a test). The file keeps
+# the whole launch as shown (up to SHOW_MAX characters, already escaped) plus the fingerprint and parts, so it must be well
+# above SHOW_MAX: a launch the window could show must never be one that cannot be read back (#830).
+APPROVED_MAX = 8192
 
 
 def run_group(cmd, secs, **kw):
@@ -197,7 +202,7 @@ def read_supervisor():
 
 def read_root_json(name):
     """A JSON file of root's in /etc/talos, read as the supervisor reads the approval: a root-owned folder and file,
-    neither group- nor world-writable, the file regular and not a link, 4 KB or less. Anything else is None."""
+    neither group- nor world-writable, the file regular and not a link, APPROVED_MAX bytes or less. Anything else is None."""
     try:
         ds = os.lstat(APPROVED_DIR)
         if not stat.S_ISDIR(ds.st_mode) or ds.st_uid != ROOT_UID or ds.st_mode & 0o022:
@@ -205,9 +210,9 @@ def read_root_json(name):
         fd = os.open(os.path.join(APPROVED_DIR, name), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         try:
             fs = os.fstat(fd)
-            if not stat.S_ISREG(fs.st_mode) or fs.st_uid != ROOT_UID or fs.st_mode & 0o022 or fs.st_size > 4096:
+            if not stat.S_ISREG(fs.st_mode) or fs.st_uid != ROOT_UID or fs.st_mode & 0o022 or fs.st_size > APPROVED_MAX:
                 return None
-            return json.loads(os.read(fd, 4097).decode("utf-8"))
+            return json.loads(os.read(fd, APPROVED_MAX + 1).decode("utf-8"))
         finally:
             os.close(fd)
     except (OSError, ValueError, UnicodeDecodeError):
@@ -233,13 +238,17 @@ def write_root_json(name, obj):
     ds = os.lstat(APPROVED_DIR)
     if not stat.S_ISDIR(ds.st_mode) or ds.st_uid != ROOT_UID or ds.st_mode & 0o022:
         die("%s is not a root-owned folder only root can write" % APPROVED_DIR)
+    body = (json.dumps(obj, separators=(",", ":")) + "\n").encode()
+    if len(body) > APPROVED_MAX:
+        # never write what the readers would refuse: "approved" must mean it reads back as approved
+        die("not approvable here: the approval would be %d bytes, over the %d the readers take" % (len(body), APPROVED_MAX))
     d = os.open(APPROVED_DIR, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         tmp = ".%s.%d" % (name, os.getpid())
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=d)
         try:
             os.fchmod(fd, 0o644)
-            os.write(fd, (json.dumps(obj, separators=(",", ":")) + "\n").encode())
+            os.write(fd, body)
             os.fsync(fd)
         finally:
             os.close(fd)
@@ -334,6 +343,13 @@ def display(before, shown):
         lines = ["NOT APPROVABLE HERE: what changed is too long to show in full (%d characters)." % sum(len(l) + 1 for l in lines)] + lines
         lines = lines[:80]
     return lines, ok
+
+
+def approvable(old, shown):
+    """The one rule for whether the owner can be asked to approve this launch, as the tray's window would show it: root's own
+    display of it is complete. `check` offers Approve on it (display_ok), `approve` refuses without it, and `state` says
+    unapprovable (not pending) without it, so the status never directs the owner to a button that is not there (#832)."""
+    return display((old or {}).get("shown"), shown)[1]
 
 
 def install_defaults():
@@ -435,7 +451,11 @@ def main():
             print("unapprovable")
             return
         old = read_approved()
-        print("approved" if old and old["fingerprint"] == fingerprint(a, c, f, e)[0] else "pending")
+        full = fingerprint(a, c, f, e)[0]
+        if old and old["fingerprint"] == full:
+            print("approved")
+        else:
+            print("pending" if approvable(old, {"folder": a, "program": c, "flags": f, "env": e}) else "unapprovable")
         return
     agent_dir, claude, args, env = parse(read_supervisor())
     check_real(claude)
@@ -445,7 +465,8 @@ def main():
     if cmd == "check":
         old = read_approved()
         changed = sorted(k for k in parts if not old or (old.get("parts") or {}).get(k) != parts[k])
-        lines, ok = display((old or {}).get("shown"), shown)
+        lines = display((old or {}).get("shown"), shown)[0]
+        ok = approvable(old, shown)
         print(json.dumps({
             "fingerprint": full, "parts": parts, "approved": bool(old and old["fingerprint"] == full),
             "first": not os.path.lexists(os.path.join(APPROVED_DIR, APPROVED)), "changed": changed,
@@ -460,7 +481,7 @@ def main():
             die("it changed again since you looked: look again, then approve what it shows now")
         # root's own display of the launch it just worked out again (Fable R4-1): a launch that cannot be shown in full is never
         # approved, whatever the window that asked was shown
-        if not display((read_approved() or {}).get("shown"), shown)[1]:
+        if not approvable(read_approved(), shown):
             die("not approvable here: part of this launch cannot be shown in full")
         write_approved(full, parts, shown)
         print("approved %s" % full)

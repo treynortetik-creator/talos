@@ -9,6 +9,9 @@
 // client methods (socket-client-*).
 import {
   type InboxItemT,
+  MCP_SIGN_IN_ANSWER_MS,
+  McpSignInCompletedFrame,
+  McpSignInStartedFrame,
   newUlid,
   READINESS_ANSWER_MS,
   ReadinessResponseFrame,
@@ -38,6 +41,7 @@ import { createSocketBrowser } from './socketBrowser.ts'
 import { createSocketBugs } from './socketBugs.ts'
 import { createSocketFiles } from './socketFiles.ts'
 import { createSocketFolders } from './socketFolders.ts'
+import { createSocketMcpAdded } from './socketMcpAdded.ts'
 import { createSocketMemory } from './socketMemory.ts'
 import { createSocketMemoryFolders } from './socketMemoryFolders.ts'
 import { createSocketNyxRead } from './socketNyxRead.ts'
@@ -92,8 +96,19 @@ export function createSocketClient(opts: SocketClientOptions): SocketClient {
         routes.connectionDeliveries.res.parse(await http.get(sub(routes.connectionDeliveries.path, id))),
     },
     inbox: async (tab) => {
+      // What each row held when this load was asked for: a row that changed since (another tab finished it) is newer than
+      // the relay's answer, which was read before that change (#868).
+      const asked = new Map(store.getState().inbox.map((i) => [i.id, i]))
       const res = routes.inboxList.res.parse(await http.get(`${routes.inboxList.path}?tab=${tab}`))
       set((s) => {
+        const now = new Map(s.inbox.map((i) => [i.id, i]))
+        res.items = res.items.map((i): InboxItemT => {
+          const was = asked.get(i.id)
+          const cur = now.get(i.id)
+          if (!was || !cur || (was.state === cur.state && was.snooze_until === cur.snooze_until)) return i
+          const { snooze_until: _s, ...rest } = i
+          return { ...rest, state: cur.state, ...(cur.snooze_until ? { snooze_until: cur.snooze_until } : {}) }
+        })
         // an item that moved tabs arrives in this list: drop its old copy from the other tab (#796)
         const incoming = new Set(res.items.map((i) => i.id))
         const other = s.inbox.filter((i) => isPriority(i) !== (tab === 'priority') && !incoming.has(i.id))
@@ -169,6 +184,7 @@ export function createSocketClient(opts: SocketClientOptions): SocketClient {
   const agentsMd = createSocketAgentsMd({ ask: (frame) => c.askRead(frame, 'agents_md.file') })
   const voiceLocal = createSocketVoiceLocal({ ask: (frame) => c.askRead(frame, 'voice.local_result', 28_000) })
   const memoryFolders = createSocketMemoryFolders({ ask: (frame) => c.askRead(frame, 'memory.folders_result') })
+  const mcpAdded = createSocketMcpAdded({ ask: (frame) => c.askRead(frame, 'mcp_added.result') })
   const nyxRead = createSocketNyxRead({ ask: (frame) => c.askRead(frame, 'nyx.read_result', 28_000) })
   const bugs = createSocketBugs({
     ask: (frame) => c.askRead(frame, 'bug.context_result'),
@@ -190,6 +206,33 @@ export function createSocketClient(opts: SocketClientOptions): SocketClient {
     schedules,
     search,
     memory,
+    mcpSignIn: {
+      async start(server) {
+        const f = McpSignInStartedFrame.parse(
+          await c.askRead(
+            { type: 'mcp_sign_in_start', request_id: newUlid(), server },
+            'mcp_sign_in_started',
+            MCP_SIGN_IN_ANSWER_MS,
+          ),
+        )
+        return { ok: f.ok, ...(f.why ? { why: f.why } : {}), ...(f.url ? { url: f.url } : {}) }
+      },
+      async complete(server, pasted) {
+        const f = McpSignInCompletedFrame.parse(
+          await c.askRead(
+            {
+              type: 'mcp_sign_in_complete',
+              request_id: newUlid(),
+              server,
+              ...(pasted === undefined ? {} : { pasted }),
+            },
+            'mcp_sign_in_completed',
+            MCP_SIGN_IN_ANSWER_MS,
+          ),
+        )
+        return { ok: f.ok, status: f.status, ...(f.why ? { why: f.why } : {}) }
+      },
+    },
     async readReadiness() {
       const frame = await c.askRead(
         { type: 'readiness.request', request_id: newUlid() },
@@ -213,6 +256,7 @@ export function createSocketClient(opts: SocketClientOptions): SocketClient {
     files,
     agentsMd,
     memoryFolders,
+    mcpAdded,
     nyxRead,
     voiceLocal,
     bugs,

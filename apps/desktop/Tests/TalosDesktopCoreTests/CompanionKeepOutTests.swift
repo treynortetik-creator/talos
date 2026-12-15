@@ -51,6 +51,75 @@ struct CompanionKeepOutTests {
     #expect(moved.x + size.width <= sheet.minX)
   }
 
+  // MARK: the smallest supported screen (issue 1416)
+
+  /// A 1024x768-point screen, menu bar on top (24) and Dock under (70): the default 1120x780 window is cut to what is left, so the
+  /// web view is the whole visible frame. The page's rectangles are in pixels from its top left.
+  static let small = CGRect(x: 0, y: 70, width: 1024, height: 674)
+  static let composerCard = TerminalViewRect(x: 272, y: 548, width: 736, height: 118)  // bottom 8 above the window's foot
+  static let sendButton = TerminalViewRect(x: 956, y: 560, width: 44, height: 44)
+  static let sheet = TerminalViewRect(x: 252, y: 127, width: 520, height: 420)
+  static let createButton = TerminalViewRect(x: 656, y: 495, width: 100, height: 36)
+
+  /// He starts where he likes to stand (default), or anywhere else he may be saved.
+  static let starts: [CGPoint] = {
+    let d = CompanionPlacement.defaultOrigin(size: CompanionPlacement.standardSize, in: small)
+    return [d, CGPoint(x: 700, y: 78), CGPoint(x: 880, y: 300), CGPoint(x: 300, y: 560), CGPoint(x: 920, y: 600)]
+  }()
+
+  @Test(arguments: starts)
+  func theComposerSendButtonIsClearOfHimAtTheSmallestScreen(_ start: CGPoint) throws {
+    let keep = try #require(CompanionPlacement.screenRect(of: Self.composerCard, in: Self.small))
+    let send = try #require(CompanionPlacement.screenRect(of: Self.sendButton, in: Self.small))
+    let r = CGRect(origin: CompanionPlacement.avoiding(start, size: size, keepOut: keep, in: Self.small), size: size)
+    #expect(!r.intersects(send), "from \(start)")
+    #expect(Self.small.contains(r))
+  }
+
+  @Test(arguments: starts)
+  func theCreateButtonOfTheNewThreadSheetIsClearOfHimAtTheSmallestScreen(_ start: CGPoint) throws {
+    let keep = try #require(CompanionPlacement.screenRect(of: Self.sheet, in: Self.small))
+    let create = try #require(CompanionPlacement.screenRect(of: Self.createButton, in: Self.small))
+    let r = CGRect(origin: CompanionPlacement.avoiding(start, size: size, keepOut: keep, in: Self.small), size: size)
+    #expect(!r.intersects(create), "from \(start)")
+    #expect(Self.small.contains(r))
+  }
+
+  @Test func aWalkStartingBesideTheComposerDoesNotCrossIt() throws {
+    let keep = try #require(CompanionPlacement.screenRect(of: Self.composerCard, in: Self.small))
+    // raised above the composer, at his own height, the walk is clear of it
+    let up = CompanionPlacement.avoiding(CompanionPlacement.defaultOrigin(size: size, in: Self.small), size: size, keepOut: keep, in: Self.small)
+    let path = CompanionPlacement.roundsPath(start: up, size: size, in: Self.small)
+    #expect(!path.xs.isEmpty)
+    #expect(CompanionPlacement.walkClear(start: up, size: size, path: path.xs, keepOut: keep, kind: .composer))
+    // from the default spot, the way out runs along the composer: declined
+    let home = CompanionPlacement.defaultOrigin(size: size, in: Self.small)
+    let low = CompanionPlacement.roundsPath(start: home, size: size, in: Self.small)
+    #expect(!CompanionPlacement.walkClear(start: home, size: size, path: low.xs, keepOut: keep, kind: .composer))
+    #expect(CompanionPlacement.walkClear(start: home, size: size, path: low.xs, keepOut: nil, kind: .composer))
+  }
+
+  /// An open sheet means no walk at all, even one that would stay clear of it (the GUI test of issue 1535): he is raised off the
+  /// sheet the same way he is raised off the composer, so only the page's own word for which one it is tells them apart.
+  @Test func anOpenSheetAllowsNoWalkEvenOneThatStaysClearOfIt() throws {
+    // as the page says it: `modal_view` with no `composer` is a sheet
+    let o = CompanionPlacement.defaultOrigin(size: size, in: Self.small)
+    let sheet = CGRect(origin: o, size: size).insetBy(dx: -150, dy: -80)
+    let moved = CompanionPlacement.avoiding(o, size: size, keepOut: sheet, in: Self.small)
+    let path = CompanionPlacement.roundsPath(start: moved, size: size, in: Self.small)
+    #expect(!path.xs.isEmpty)
+    #expect(!CompanionPlacement.walkClear(start: moved, size: size, path: path.xs, keepOut: sheet, kind: .sheet))
+    #expect(CompanionPlacement.walkClear(start: moved, size: size, path: path.xs, keepOut: sheet, kind: .composer), "the same rectangle as the composer is clear")
+  }
+
+  @Test func theComposerFlagIsOnlyEverTrue() {
+    let rect: [String: Any] = ["x": 1, "y": 2, "width": 3, "height": 4]
+    let r = TerminalViewRect(x: 1, y: 2, width: 3, height: 4)
+    #expect(WebToNative.decode(["type": "modal_view", "rect": rect, "composer": true]) == .modalView(r, composer: true))
+    #expect(WebToNative.decode(["type": "modal_view", "rect": rect, "composer": false]) == nil)
+    #expect(WebToNative.decode(["type": "modal_view", "rect": rect, "composer": "yes"]) == nil)
+  }
+
   // MARK: the page's rectangle on the screen
 
   @Test func aPageRectangleIsPlacedFromTheTopLeftOfTheWebView() {
@@ -89,8 +158,8 @@ struct CompanionKeepOutTests {
 
   @Test func theModalViewMessageDecodesStrictly() {
     let rect: [String: Any] = ["x": 10, "y": 20, "width": 300, "height": 200]
-    #expect(WebToNative.decode(["type": "modal_view", "rect": rect]) == .modalView(TerminalViewRect(x: 10, y: 20, width: 300, height: 200)))
-    #expect(WebToNative.decode(["type": "modal_view", "rect": NSNull()]) == .modalView(nil))
+    #expect(WebToNative.decode(["type": "modal_view", "rect": rect]) == .modalView(TerminalViewRect(x: 10, y: 20, width: 300, height: 200), composer: false))
+    #expect(WebToNative.decode(["type": "modal_view", "rect": NSNull()]) == .modalView(nil, composer: false))
     #expect(WebToNative.decode(["type": "modal_view"]) == nil)
     #expect(WebToNative.decode(["type": "modal_view", "rect": rect, "title": "x"]) == nil)
     #expect(WebToNative.decode(["type": "modal_view", "rect": ["x": -1, "y": 0, "width": 1, "height": 1]]) == nil)

@@ -495,6 +495,36 @@ export class PeerLedger {
     return this.db.query("SELECT * FROM peer_outbox WHERE state = 'pending' AND peer = ?").all(peer) as OutboxRow[]
   }
 
+  /** The peer was removed here: what was still waiting for it is cancelled, so linking the same name again never sends it. */
+  retirePending(peer: string): OutboxRow[] {
+    return this.db.transaction(() => {
+      const rows = this.pendingFor(peer)
+      this.db
+        .query("UPDATE peer_outbox SET state = 'revoked', detail = 'peer_removed' WHERE state = 'pending' AND peer = ?")
+        .run(peer)
+      return rows
+    })()
+  }
+
+  /** Messages cancelled by a removal that the owner has not been told about yet (the bridge tells, then marks them). */
+  removedUntold(): OutboxRow[] {
+    return this.db
+      .query("SELECT * FROM peer_outbox WHERE state = 'revoked' AND detail = 'peer_removed' ORDER BY created_at, id")
+      .all() as OutboxRow[]
+  }
+
+  markRemovedTold(ids: string[]): void {
+    for (const id of ids) this.db.query("UPDATE peer_outbox SET detail = 'peer_removed_told' WHERE id = ?").run(id)
+  }
+
+  /** Puts the mark back (the notice could not be posted): those rows are owed again. */
+  markRemovedUntold(ids: string[]): void {
+    for (const id of ids)
+      this.db
+        .query("UPDATE peer_outbox SET detail = 'peer_removed' WHERE id = ? AND detail = 'peer_removed_told'")
+        .run(id)
+  }
+
   outbox(id: string): OutboxRow | undefined {
     return (this.db.query('SELECT * FROM peer_outbox WHERE id = ?').get(id) as OutboxRow | null) ?? undefined
   }

@@ -16,6 +16,8 @@ export type RedeployDeps = {
   now: () => number
   secrets: () => Promise<SecretStore>
   railway?: RailwayOptions
+  /** The key store account of the connection's token (files.ts tokenAccountOf); default the old fixed one. */
+  account?: string
 }
 
 /** The plain fix for each code the app's result carries (the owner reads it in the thread and in the terminal). */
@@ -55,7 +57,7 @@ export async function requestRedeploy(c: RelayConnectFileT, release: string, d: 
   }
   let token: string | undefined
   try {
-    token = await railwayStore(await d.secrets(), d.home).get(RAILWAY_SERVICE, RAILWAY_ACCOUNT)
+    token = await railwayStore(await d.secrets(), d.home).get(RAILWAY_SERVICE, d.account ?? RAILWAY_ACCOUNT)
   } catch (e) {
     const text = `the key store could not be read (${(e as Error).message})`
     return { ok: false, code: 'other', text, short: cut(text) }

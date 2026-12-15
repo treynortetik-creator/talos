@@ -131,6 +131,7 @@ const MUST_REJECT: Array<[string, unknown]> = [
   ['terminal_select hostile session', { type: 'terminal_select', session: '=agent' }],
   ['new_pair_code carries a code', { type: 'new_pair_code', code: '0123456789ABCDEFGHJKMNPQRS' }],
   ['terminal_leave carries a rect', { type: 'terminal_leave', rect: null }],
+  ['modal_view composer is only ever true', { type: 'modal_view', rect: null, composer: false }],
   ['modal_view carries a title', { type: 'modal_view', rect: null, title: 'x' }],
   ['pick_folder relative start', { type: 'pick_folder', req: 'r12', start: 'Projects' }],
   ['pick_folder tells the panel what to allow', { type: 'pick_folder', req: 'r12', canChooseFiles: true }],

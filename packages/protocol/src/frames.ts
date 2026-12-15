@@ -64,6 +64,14 @@ import {
   Ulid,
   ViewId,
 } from './ids.ts'
+import { McpAddedRequestFrame, McpAddedResultFrame } from './mcp-added.ts'
+import { SessionMcpServersFrame } from './mcp-servers.ts'
+import {
+  McpSignInCompletedFrame,
+  McpSignInCompleteFrame,
+  McpSignInStartedFrame,
+  McpSignInStartFrame,
+} from './mcp-signin.ts'
 import { MemoryEntry, MemoryHit, MemoryLink, MemoryRootInfo, MemoryTreePath, MessageRef } from './memory.ts'
 import {
   AttachmentRef,
@@ -641,6 +649,11 @@ export const HeartbeatTestResultFrame = frame('heartbeat.test_result', {
 
 export const SessionStateFrame = frame('session.state', { state: SessionState })
 export const SessionInventoryFrame = frame('session.inventory', { inventory: SessionInventory })
+/** One SDK thread's own `/` list (SESSION_THREAD_COMMANDS_FEATURE): `thread_id` is the thread whose session has it (its lead). Ephemeral, like session.inventory. */
+export const SessionThreadInventoryFrame = frame('session.thread_inventory', {
+  thread_id: ThreadId,
+  inventory: SessionInventory,
+})
 export const SessionControlFrame = ownerFrame('session.control', {
   control_id: Ulid,
   thread_id: ThreadId,
@@ -1089,6 +1102,8 @@ export const V2_READ_RESPONSE_FOR = {
   'memory.search': 'memory.results',
   'memory.graph': 'memory.graph_result',
   'readiness.request': 'readiness.response',
+  mcp_sign_in_start: 'mcp_sign_in_started',
+  mcp_sign_in_complete: 'mcp_sign_in_completed',
   'thread.trace.request': 'thread.trace.response',
   'speak.request': 'speak.result',
   'fs.list': 'fs.listing',
@@ -1103,6 +1118,7 @@ export const V2_READ_RESPONSE_FOR = {
   'memory.folders': 'memory.folders_result',
   'memory.roots_set': 'memory.folders_result',
   'nyx.read': 'nyx.read_result',
+  'mcp_added.request': 'mcp_added.result',
 } as const satisfies Record<(typeof V2_READ_OWNER_FRAME_TYPES)[number], (typeof V2_READ_RESPONSE_FRAME_TYPES)[number]>
 
 // ---- registry ---------------------------------------------------------------------------------------------------
@@ -1164,6 +1180,7 @@ export const frameSchemas = {
   'heartbeat.test_result': HeartbeatTestResultFrame,
   'session.state': SessionStateFrame,
   'session.inventory': SessionInventoryFrame,
+  'session.thread_inventory': SessionThreadInventoryFrame,
   'session.control': SessionControlFrame,
   'session.control.result': SessionControlResultFrame,
   'session.list': SessionListFrame,
@@ -1179,6 +1196,7 @@ export const frameSchemas = {
   'turn.push': TurnPushFrame,
   'workers.status': WorkersStatusFrame,
   'session.agents': SessionAgentsFrame,
+  'session.mcp_servers': SessionMcpServersFrame,
   'health.beat': HealthBeatFrame,
   'search.query': SearchQueryFrame,
   'search.results': SearchResultsFrame,
@@ -1192,6 +1210,10 @@ export const frameSchemas = {
   'memory.graph_result': MemoryGraphResultFrame,
   'readiness.request': ReadinessRequestFrame,
   'readiness.response': ReadinessResponseFrame,
+  mcp_sign_in_start: McpSignInStartFrame,
+  mcp_sign_in_started: McpSignInStartedFrame,
+  mcp_sign_in_complete: McpSignInCompleteFrame,
+  mcp_sign_in_completed: McpSignInCompletedFrame,
   'thread.trace.request': ThreadTraceRequestFrame,
   'thread.trace.response': ThreadTraceResponseFrame,
   'speak.request': SpeakRequestFrame,
@@ -1217,6 +1239,8 @@ export const frameSchemas = {
   'memory.folders': MemoryFoldersFrame,
   'memory.roots_set': MemoryRootsSetFrame,
   'memory.folders_result': MemoryFoldersResultFrame,
+  'mcp_added.request': McpAddedRequestFrame,
+  'mcp_added.result': McpAddedResultFrame,
   'files.sent_list': FilesSentListFrame,
   'voice.local': VoiceLocalFrame,
   'voice.local_result': VoiceLocalResultFrame,

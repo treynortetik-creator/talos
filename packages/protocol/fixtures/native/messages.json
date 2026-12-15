@@ -686,6 +686,10 @@
                 "type": "null"
               }
             ]
+          },
+          "composer": {
+            "type": "boolean",
+            "const": true
           }
         },
         "required": [

@@ -144,15 +144,16 @@ export class MemoryRoots {
     const before = cfg?.roots ?? []
     // roots the picker does not manage stay exactly as they are
     const untouched = before.filter((r) => !(plain(r.path) && shown.has(r.path)))
-    const kept = new Map(before.filter((r) => plain(r.path)).map((r) => [r.path, r]))
+    const kept = new Map<string, MemoryRootCfg[]>()
+    for (const r of before) if (plain(r.path)) kept.set(r.path, [...(kept.get(r.path) ?? []), r])
     const taken = new Set(untouched.map((r) => r.id))
-    const picked: MemoryRootCfg[] = wanted.map((name) => {
+    const picked: MemoryRootCfg[] = wanted.flatMap((name) => {
       const was = kept.get(name)
-      if (was) {
-        taken.add(was.id)
+      if (was?.length) {
+        for (const w of was) taken.add(w.id)
         return was
       }
-      return { id: '', label: name.slice(0, 40), path: name, include: DEFAULT_INCLUDE, exclude: [] }
+      return [{ id: '', label: name.slice(0, 40), path: name, include: DEFAULT_INCLUDE, exclude: [] }]
     })
     for (const r of picked) if (!r.id) r.id = slug(r.path, taken)
     const roots = [...untouched, ...picked]

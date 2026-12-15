@@ -403,6 +403,9 @@ export async function applyCardInner(
   } catch (e) {
     sideErr = (e as Error).message
   }
+  // Nothing but the sidecar was to change and it was not written: the owner's change did not happen, so say so.
+  if (change.op === 'update' && isTalosOnly(split) && (sideErr || memErr))
+    return finish(false, `Nothing was saved (${sideErr || memErr}). Try again.`)
   let text: string
   if (change.op === 'delete') text = 'Deleted.'
   else {

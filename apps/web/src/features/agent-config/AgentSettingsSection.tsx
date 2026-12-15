@@ -1,5 +1,6 @@
 // Settings → Agent (spec 8.5 #3). Edits are a draft; Save sends one signed `config.patch` that touches only the
 // allowlisted fields that changed. Read-only while the Mac is offline.
+import type { AgentConfigT } from '@talos-app/protocol'
 import { type ReactNode, useEffect, useId, useMemo, useState } from 'react'
 import { Link } from 'react-router'
 import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
@@ -8,9 +9,11 @@ import { Button, Input } from '../../ui/index.ts'
 import type { SettingsSectionProps } from '../contracts.ts'
 import { connectionRefusal, friendlyPatchError } from '../threads/manage/useThreadPatch.ts'
 import { AgentRecover } from './AgentRecover.tsx'
-import { setAgentDraft, useEffectiveAgentDraft } from './draftStore.ts'
-import { type AgentDraft, draftFromConfig, validateDraft } from './patch.ts'
+import { getAgentDraftState, setAgentDraft, useEffectiveAgentDraft } from './draftStore.ts'
+import { type AgentDraft, draftFromConfig, previewConfig, validateDraft } from './patch.ts'
 import { SetupAgent } from './SetupAgent.tsx'
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 function zones(): string[] {
   try {
@@ -66,7 +69,14 @@ export function AgentSettingsSection({
     try {
       await client.patchConfig(patch)
       setMessage({ tone: 'ok', text: 'Saved.' })
-      setAgentDraft(null, null) // re-seeded from the new config by the effect above
+      // Edits typed while the save was pending stay as a draft on top of what was just saved; only an untouched
+      // draft is dropped (and re-seeded from the new config by the effect above).
+      const now = getAgentDraftState()
+      const latest = client.store.getState().config
+      if (now.draft && now.base && !same(now.draft, draft)) {
+        const saved = { ...(previewConfig(now.base, patch) as AgentConfigT), rev: latest?.rev ?? now.base.rev }
+        setAgentDraft(now.draft, saved, now.conflicts)
+      } else setAgentDraft(null, null)
     } catch (e) {
       const conn = connectionRefusal(e) // the connection first: its sentence is the whole message
       if (conn) {

@@ -71,6 +71,8 @@ export type AppConn = {
   quietLines: boolean
   /** The hello listed CARD_CODE_FEATURE: this page draws a pairing code, so it may be sent `card.code` (an older page never is). */
   cardCode: boolean
+  /** The hello listed SESSION_THREAD_COMMANDS_FEATURE: this app is sent `session.thread_inventory` (ephemeral; an older app never sees one). */
+  threadCommands: boolean
 }
 export type BridgeConn = {
   id: string

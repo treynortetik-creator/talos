@@ -18,6 +18,8 @@ private final class World: @unchecked Sendable {
   /// Runs while the download flag is being cleared, between the modes being loosened and being put back.
   var duringStrip: ((String) -> Void)?
   var trashCount = 0
+  /// Bundles another user owns (the real owner check reads st_uid; nothing here changes an owner).
+  var foreignOwned: Set<String> = []
   /// What the stubbed quit did: the paths it was asked to quit, and whether the app goes away. Nothing real is quit.
   var quitAsked: [String] = []
   var quitWorks = true
@@ -78,6 +80,7 @@ private final class World: @unchecked Sendable {
       return self.quitWorks
     }
     s.confirmReplace = { self.replaceAsked += 1; return self.replaceAnswer }
+    s.ownedByMe = { !self.foreignOwned.contains($0) }
     let copy = s.copy
     s.copy = { a, b in
       if self.failCopy { throw CocoaError(.fileWriteOutOfSpace) }
@@ -173,6 +176,68 @@ struct AppMoverTests {
       if ["DownloadTidy", "MoveMarker"].contains(where: text.contains) { offenders.append(u.lastPathComponent) }
     }
     #expect(offenders.isEmpty, "still mentions the tidy: \(offenders)")
+  }
+
+  /// A source that is "in /Applications" without touching the real folder: the copy is stood in for, the Trash only records.
+  private func fromApplications(writable: Bool, _ w: World, seen: Seen) -> AppMover.Seam {
+    var s = w.seam()
+    let writableHere = s.isWritableDir
+    s.copy = { _, to in try w.app(to, marker: "new") }
+    s.isWritableDir = { $0 == "/Applications" ? writable : writableHere($0) }
+    s.trash = { seen.trashed.append($0); return w.trashDir + "/x" }
+    return s
+  }
+
+  @Test func aWritableApplicationsCopyGoesToTheTrashAfterTheMove() throws {
+    let w = try World()
+    defer { w.cleanUp() }
+    let seen = Seen()
+    let r = AppMover.move(from: "/Applications/Talos.app", home: w.home, seam: fromApplications(writable: true, w, seen: seen), tag: "s1")
+    #expect(r == .moved(to: w.home + "/Applications/Talos.app", originalTrashed: true))
+    #expect(seen.trashed == ["/Applications/Talos.app"])
+  }
+
+  @Test func aReadOnlyApplicationsCopyIsLeftWhereItIsAndTheMoveStillSucceeds() throws {
+    let w = try World()
+    defer { w.cleanUp() }
+    let seen = Seen()
+    let r = AppMover.move(from: "/Applications/Talos.app", home: w.home, seam: fromApplications(writable: false, w, seen: seen), tag: "s2")
+    #expect(r == .moved(to: w.home + "/Applications/Talos.app", originalTrashed: false), "#1422: the copy stays")
+    #expect(seen.trashed.isEmpty, "no Trash attempt on a folder the owner can't write")
+    #expect(w.marker(w.home + "/Applications/Talos.app") == "new")
+  }
+
+  @Test func aWritableApplicationsFolderWithABundleAnotherUserOwnsLeavesTheCopyAndTrashesNothing() throws {
+    let w = try World()
+    defer { w.cleanUp() }
+    w.foreignOwned = ["/Applications/Talos.app"]
+    let seen = Seen()
+    let r = AppMover.move(from: "/Applications/Talos.app", home: w.home, seam: fromApplications(writable: true, w, seen: seen), tag: "s3")
+    #expect(r == .moved(to: w.home + "/Applications/Talos.app", originalTrashed: false), "R1-1: a shared copy is not this user's to trash")
+    #expect(seen.trashed.isEmpty)
+  }
+
+  @Test func theRealOwnerCheckSaysYesForMyOwnBundleAndNoForAMissingOne() throws {
+    let w = try World()
+    defer { w.cleanUp() }
+    let mine = try w.app(w.root + "/mine/Talos.app")
+    let live = AppMover.liveSeam(runTool: { _ in true }, team: { _ in nil }, isRunning: { _ in false })
+    #expect(live.ownedByMe(mine))
+    #expect(!live.ownedByMe(w.root + "/nothing/Talos.app"))
+  }
+
+  @Test func aHomeApplicationsFolderThatIsALinkToApplicationsIsAlreadyInstalledAndNothingIsCopiedOrRelaunched() throws {
+    let w = try World()
+    defer { w.cleanUp() }
+    let shared = w.root + "/SharedApplications"
+    let src = try w.app(shared + "/Talos.app", marker: "only")
+    try FileManager.default.createDirectory(atPath: w.home, withIntermediateDirectories: true)
+    try FileManager.default.createSymbolicLink(atPath: w.home + "/Applications", withDestinationPath: shared)
+    let seen = Seen()
+    let r = AppMover.move(from: src, home: w.home, seam: recording(w, into: seen), tag: "l1")
+    #expect(r == .alreadyInstalled, "R1-4")
+    #expect(w.marker(src) == "only" && w.trashed().isEmpty && seen.trashed.isEmpty)
+    #expect(!(try FileManager.default.contentsOfDirectory(atPath: shared)).contains { $0.hasPrefix(".Talos-moving") })
   }
 
   @Test func theDestinationIsOnlyTheOwnersApplicationsFolderAndItIsMadeWhenMissing() throws {
@@ -503,6 +568,9 @@ struct AppMoveOfferTests {
   final class Calls {
     var asked: [AppLocation.Reason] = []; var moves: [String] = []; var relaunched: [String] = []; var declines = 0
     var reports: [(String, String)] = []; var activated = 0
+    /// report and relaunch in the order they happened (the real relaunch ends the process)
+    var events: [String] = []
+    var alerted: Set<AppMoveOffer.AlertKind> = []
   }
 
   func run(
@@ -512,9 +580,10 @@ struct AppMoveOfferTests {
   ) -> AppMoveOffer.Result {
     AppMoveOffer.run(
       bundlePath: path, home: "/home/alex", isRelease: release, declinedBefore: declined, otherInstanceRunning: other,
-      ask: { c.asked.append($0); return answer }, move: { c.moves.append($0); return outcome }, relaunch: { c.relaunched.append($0) },
-      activateOther: { c.activated += 1 }, rememberDecline: { c.declines += 1 }, report: { c.reports.append(($0, $1)) },
-      otherPath: otherPath, facts: facts)
+      ask: { c.asked.append($0); return answer }, move: { c.moves.append($0); return outcome }, relaunch: { c.relaunched.append($0); c.events.append("relaunch") },
+      activateOther: { c.activated += 1 }, rememberDecline: { c.declines += 1 },
+      report: { c.reports.append(($0, $1)); c.events.append("report") }, otherPath: otherPath, facts: facts,
+      alertedBefore: { c.alerted.contains($0) }, rememberAlerted: { c.alerted.insert($0) }, forgetAlerted: { c.alerted = [] })
   }
 
   private func facts(_ short: String, build: String = "1") -> BundleFacts {
@@ -599,12 +668,111 @@ struct AppMoveOfferTests {
     #expect(run("/home/alex/Downloads/Talos.app", release: false, c) == .notNeeded)
   }
 
-  @Test func theSystemApplicationsFolderNeedsAMoveWithWordsThatExplainWhy() {
+  @Test func aCopyOpenedFromApplicationsMovesWithoutAskingAndSaysSoInOneLine() {
     let c = Calls()
-    #expect(run("/Applications/Talos.app", c) == .moved("/home/alex/Applications/Talos.app"))
-    #expect(c.asked == [.systemApplications])
-    #expect(AppMoveCopy.body(.systemApplications).contains("update itself"))
-    #expect(AppMoveCopy.body(.systemApplications) != AppMoveCopy.body(.elsewhere))
+    #expect(run("/Applications/Talos.app", c) == .moved("/home/alex/Applications/Talos.app"), "#1422")
+    #expect(c.asked.isEmpty && c.declines == 0, "no question: the owner just dragged it there")
+    #expect(c.moves == ["/Applications/Talos.app"] && c.relaunched == ["/home/alex/Applications/Talos.app"])
+    #expect(c.reports.count == 1 && c.reports[0].1 == AppMoveCopy.movedFromSystemFolder)
+    #expect(c.events == ["report", "relaunch"], "the one line is said before the relaunch (which exits)")
+    #expect(!AppMoveCopy.movedFromSystemFolder.contains("\n") && AppMoveCopy.all.contains(AppMoveCopy.movedFromSystemFolder))
+  }
+
+  @Test func anEarlierDoNotMoveDoesNotStopTheSilentMoveFromApplications() {
+    let c = Calls()
+    #expect(run("/Applications/Talos.app", declined: true, c) == .moved("/home/alex/Applications/Talos.app"), "R1-5")
+    #expect(c.moves == ["/Applications/Talos.app"] && c.asked.isEmpty)
+    // an ordinary copy with the old decline is still left alone
+    #expect(run("/home/alex/Downloads/Talos.app", declined: true, Calls()) == .declined)
+  }
+
+  @Test func aSilentMoveThatIsKeptOrFailedSaysSoOnceNotOnEveryLaunch() {
+    let at = "/home/alex/Applications/Talos.app"
+    let cases: [AppMover.Outcome] = [.kept(at: at, isTalos: false), .keptOlder(at: at), .failed("Talos may not write to /home/alex/Applications.")]
+    for outcome in cases {
+      let c = Calls()
+      _ = run("/Applications/Talos.app", outcome: outcome, c)
+      _ = run("/Applications/Talos.app", outcome: outcome, c)
+      #expect(c.reports.count == 1, "R1-2: \(outcome) is said once")
+    }
+  }
+
+  @Test func eachKindOfSilentAlertHasItsOwnMemory() {
+    let c = Calls()
+    _ = run("/Applications/Talos.app", outcome: .kept(at: "/home/alex/Applications/Talos.app", isTalos: false), c)
+    _ = run("/Applications/Talos.app", outcome: .failed("x"), c)
+    #expect(c.reports.count == 2 && c.alerted == [.keptOther, .failed])
+  }
+
+  @Test func aKeptOlderAnswerIsNotAskedAgainOnTheNextLaunchFromApplications() {
+    let c = Calls()
+    c.alerted = [.keptOlder]
+    #expect(run("/Applications/Talos.app", facts: { $0 == self.dest ? self.facts("0.1.5") : nil }, c) == .declined)
+    #expect(c.moves.isEmpty && c.reports.isEmpty)
+  }
+
+  @Test func aKeptOlderAnswerStopsMatteringOnceTheOlderCopyIsGone() {
+    let c = Calls()
+    c.alerted = [.keptOlder]
+    #expect(run("/Applications/Talos.app", c) == .moved(dest), "nothing at the destination any more: the move goes ahead")
+    #expect(c.moves == ["/Applications/Talos.app"])
+  }
+
+  @Test func aMoveThatWorkedSaysALaterFailureAgain() {
+    let c = Calls()
+    _ = run("/Applications/Talos.app", outcome: .failed("x"), c)
+    _ = run("/Applications/Talos.app", c)
+    #expect(c.alerted.isEmpty, "the move worked: the once-alerts start afresh")
+    _ = run("/Applications/Talos.app", outcome: .failed("y"), c)
+    #expect(c.reports.filter { $0.0 == AppMoveCopy.failedTitle }.count == 2)
+  }
+
+  @Test func theFailureWordsForACopyInApplicationsDoNotSendTheOwnerToDragItIn() {
+    let c = Calls()
+    _ = run("/Applications/Talos.app", outcome: .failed("Talos may not write to /home/alex/Applications."), c)
+    #expect(c.reports.count == 1 && !c.reports[0].1.contains("drag") && c.reports[0].1.contains("may not write"))
+    let c2 = Calls()
+    _ = run("/home/alex/Downloads/Talos.app", outcome: .failed("x"), c2)
+    #expect(c2.reports[0].1.contains("drag"), "other copies keep the advice and are not remembered")
+    _ = run("/home/alex/Downloads/Talos.app", outcome: .failed("x"), c2)
+    #expect(c2.reports.count == 2)
+  }
+
+  @Test func aLinkedHomeFolderIsNeverRelaunchedIntoItself() throws {
+    let w = try World()
+    defer { w.cleanUp() }
+    let shared = w.root + "/SharedApplications"
+    try FileManager.default.createDirectory(atPath: shared + "/Talos.app", withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(atPath: w.home, withIntermediateDirectories: true)
+    try FileManager.default.createSymbolicLink(atPath: w.home + "/Applications", withDestinationPath: shared)
+    let c = Calls()
+    let linked = w.home + "/Applications/Talos.app"
+    // kept at a path that is this very app, reached through the link
+    _ = run(shared + "/Talos.app", outcome: .kept(at: linked, isTalos: true), c)
+    #expect(c.relaunched.isEmpty && c.reports.isEmpty, "R1-4")
+    let c2 = Calls()
+    #expect(run(shared + "/Talos.app", outcome: .alreadyInstalled, c2) == .notNeeded)
+    #expect(c2.relaunched.isEmpty && c2.reports.isEmpty)
+  }
+
+  @Test func aCopyLeftInApplicationsAndOpenedAgainIsNeverOfferedAndNeverAnAlert() {
+    let c = Calls()
+    // ~/Applications already holds this Talos (the /Applications copy was left because it could not be trashed)
+    let r = run("/Applications/Talos.app", outcome: .kept(at: "/home/alex/Applications/Talos.app", isTalos: true), c)
+    #expect(r == .kept("/home/alex/Applications/Talos.app"))
+    #expect(c.asked.isEmpty && c.reports.isEmpty, "no card and no alert about the copy left behind")
+    #expect(c.relaunched == ["/home/alex/Applications/Talos.app"], "the home copy opens")
+    // another kind of "kept" is still said: something at the destination that is not Talos
+    let c2 = Calls()
+    _ = run("/Applications/Talos.app", outcome: .kept(at: "/home/alex/Applications/Talos.app", isTalos: false), c2)
+    #expect(c2.reports.map { $0.1 } == [AppMoveCopy.keptOther])
+  }
+
+  @Test func aCopyRunFromDownloadsIsStillAskedAndNothingTidiesTheDownloadAfterTheMove() {
+    let c = Calls()
+    let r = run("/home/alex/Downloads/Talos.app", outcome: .moved(to: "/home/alex/Applications/Talos.app", originalTrashed: false), c)
+    #expect(r == .moved("/home/alex/Applications/Talos.app") && c.asked == [.elsewhere])
+    #expect(c.reports.isEmpty, "#1286: no 'move the old copy to the Trash?' card, no word about the download")
   }
 
   @Test func yesMovesThenOpensTheNewCopy() {

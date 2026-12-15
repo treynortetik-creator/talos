@@ -9,6 +9,7 @@ calls launchctl or the real `claude`.
 """
 import datetime
 import http.client
+import glob
 import json
 import os
 import shutil
@@ -280,7 +281,7 @@ class Runner(unittest.TestCase):
         self.settle()
         self.assertTrue(os.path.exists(os.path.join(self.st, "ran-alpha-" + self.D)))
         self.assertTrue(os.path.exists(os.path.join(self.st, "reports", "alpha-%s.md" % self.D)))
-        self.assertTrue(os.path.exists(os.path.join(self.st, "notices", "alpha-%s.json" % self.D)))
+        self.assertTrue(glob.glob(os.path.join(self.st, "notices", "alpha-%s-*.json" % self.D)))
         log = open(self.e.fake_log).read()
         self.assertIn("-p", log)
         self.assertIn("--dangerously-skip-permissions", log)
@@ -360,6 +361,15 @@ class Hook(unittest.TestCase):
         r = self.e.run([sys.executable, HOOK], **extra)
         self.assertEqual(r.returncode, 0, r.stderr)
         return json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"]
+
+    def test_session_start_delivers_both_notices_after_a_retry(self):
+        for status in ("failed", "ok"):
+            r = self.e.run([sys.executable, CLI, "notice", "quiet", "2026-10-05",
+                            "quiet.log", "quiet.md", status])
+            self.assertEqual(r.returncode, 0, r.stderr)
+        context = self.ctx()
+        self.assertIn("quiet on 2026-10-05: finished", context)
+        self.assertIn("quiet on 2026-10-05: FAILED", context)
 
     def test_done_after_midnight_finishes_the_claimed_date(self):
         self.e.set_jobs([job("night", time="23:50", days="daily", in_session=True)])
@@ -1846,7 +1856,7 @@ class CommandJobs(unittest.TestCase):
         self.assertIn("ERR-LINE", log)
         self.assertTrue(os.path.exists(os.path.join(st, "reports", "cmd-%s.md" % self.D)))
         self.assertIn("OUT-LINE", open(os.path.join(st, "reports", "cmd-%s.md" % self.D)).read())
-        self.assertTrue(os.path.exists(os.path.join(st, "notices", "cmd-%s.json" % self.D)))
+        self.assertTrue(glob.glob(os.path.join(st, "notices", "cmd-%s-*.json" % self.D)))
         self.assertTrue(e.wait_for(lambda: os.path.exists(e.notify_file)))
         self.assertIn("cmd finished", open(e.notify_file).read())
         row = [json.loads(l) for l in open(e.cfg["runs_file"])][0]
@@ -2309,7 +2319,7 @@ class RestrictedClockRuns(unittest.TestCase):
         rep = os.path.join(self.st, "reports", "rj-%s.md" % self.D)
         self.assertTrue(os.path.exists(rep))
         self.assertIn("done", open(rep).read())
-        self.assertTrue(os.path.exists(os.path.join(self.st, "notices", "rj-%s.json" % self.D)))
+        self.assertTrue(glob.glob(os.path.join(self.st, "notices", "rj-%s-*.json" % self.D)))
 
     def test_restricted_run_ignores_require_marker(self):
         self.start(require_marker=True)

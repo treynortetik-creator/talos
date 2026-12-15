@@ -27,8 +27,13 @@ export function useSlashPicker(text: string, threadId: string) {
   const modOnline = useStore(ctl.store, (s) => s.modOnline) && !ctl.ownSession(threadId)
   // with no inventory yet the fixed list of Claude Code's built-ins stands in for it
   const own = ctl.ownSession(threadId)
-  const sdkMain = useStore(ctl.store, (s) => sdkMainControls(s.state)) && !own // its list is the session's own: skills are typed in
-  const commands = useMemo(() => (own ? undefined : inventory?.commands) ?? fixedBuiltinCommands(), [inventory, own])
+  // an SDK thread's own session sends its own list (skills and custom commands in it); the rest of the own sessions keep the fixed one
+  const threadInv = useStore(ctl.store, () => ctl.threadInventory(threadId))
+  const sdkMain = (useStore(ctl.store, (s) => sdkMainControls(s.state)) && !own) || threadInv !== undefined // its list is the session's own: skills are typed in
+  const commands = useMemo(
+    () => (own ? threadInv?.commands : inventory?.commands) ?? fixedBuiltinCommands(),
+    [inventory, own, threadInv],
+  )
   const [dismissedFor, setDismissedFor] = useState<string | null>(null)
   const [active, setActive] = useState(0)
   // Leaving the dismissed text ends the dismissal: a later, freshly typed query may open the list again.

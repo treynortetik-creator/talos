@@ -39,6 +39,7 @@ import { UsagePool } from '../../src/router/usage-pool.ts'
 import { sdkDesktopPath } from '../../src/sdk-thread/default-runtime.ts'
 import { TerminalFlip } from '../../src/sdk-thread/terminal-flip.ts'
 import { threadTraceService } from '../../src/sdk-thread/trace-service.ts'
+import { readMainMcpServers } from '../../src/session/main-mcp-servers.ts'
 import { askMainCommand } from '../../src/session/sdk-main-command.ts'
 import { readMainInventory } from '../../src/session/sdk-main-inventory.ts'
 import {
@@ -2642,6 +2643,28 @@ it('answers a typed /mcp for Main: the list in words, and enable and disable thr
   await w.host.stop({ quiet: true })
 })
 
+it('writes the SDK tool-server list for the app at start and after a /mcp command', async () => {
+  const w = world(true, {
+    mcp: [
+      { name: 'notes', status: 'connected', scope: 'user', tools: [{ name: 'a' }, { name: 'b' }] },
+      { name: 'claude.ai Docs', status: 'needs-auth', scope: 'claudeai' },
+    ],
+    commands: [{ name: 'compact' }],
+  })
+  await w.host.attachOrStart(true)
+  w.sdk.last().init()
+  await flush()
+  await flush()
+  expect(readMainMcpServers(w.home, w.id)).toEqual([
+    { name: 'notes', status: 'connected', scope: 'user', tools: 2 },
+    { name: 'claude.ai Docs', status: 'needs-auth', scope: 'claudeai' },
+  ])
+  expect((await mainCommand(w, '/mcp disable notes')).ok).toBe(true)
+  await flush()
+  expect(readMainMcpServers(w.home, w.id)?.[0]).toMatchObject({ name: 'notes', status: 'disabled' })
+  await w.host.stop({ quiet: true })
+})
+
 it('types an SDK command into idle Main as a turn, and tells a busy Main to wait', async () => {
   const w = world(true, { commands: [{ name: 'compact' }] })
   await w.host.attachOrStart(true)
@@ -3185,4 +3208,137 @@ it('withFlagValue replaces every use of a flag, keeps the rest, and stays before
   expect(out).toEqual(['--rc', '--append-system-prompt', '--model', '--model', 'sonnet', '--', 'prompt'])
   expect(withFlagValue(['--effort=high', '--rc'], '--effort', null)).toEqual(['--rc'])
   expect(withFlagValue(['--rc'], '--effort', 'max')).toEqual(['--rc', '--effort', 'max'])
+})
+
+// MCP sign-in through the real host path (review R1-5, R1-7, R1-1): the request goes through the real channel (a file under run/ that no
+// session can read), the host's tick() takes it, and the answer carries the page address and the status. The host lists the servers that
+// need a sign-in, by name and configured host, with no address.
+const SIGNIN_PAGE = `https://auth.example.com/authorize?client_id=x&redirect_uri=${encodeURIComponent('http://localhost:3118/callback')}&state=st4te`
+const SIGNIN_BACK = 'http://localhost:3118/callback?code=c0de&state=st4te'
+
+it('signs in to a server through the host: start answers the page address, complete hands it over and reconnects (R1-5)', async () => {
+  const w = world(true, {
+    mcp: [{ name: 'docs', status: 'needs-auth', config: { type: 'http', url: 'https://mcp.example.com/v1/sse?k=1' } }],
+    signIn: { authUrl: SIGNIN_PAGE },
+  })
+  await w.host.attachOrStart(true)
+  const child = w.sdk.last()
+  const started = await mainCommand(w, '/mcp signin docs')
+  expect(started).toMatchObject({ ok: true, url: SIGNIN_PAGE })
+  const done = await mainCommand(w, `/mcp signin-done docs ${SIGNIN_BACK}`)
+  expect(done).toMatchObject({ ok: true, status: 'connected' })
+  expect(child.signInCalls).toEqual(['authenticate:docs', 'submit:docs', 'reconnect:docs'])
+  expect(child.inputs).toHaveLength(0)
+  // the request and the answer sat in files no session can read
+  expect(existsSync(join(w.home, 'sdk-host-requests', '.main-command'))).toBe(false)
+  await w.host.stop({ quiet: true })
+})
+
+it('a paste that is not the redirect of the started sign-in never reaches the SDK (R1-6 at the host)', async () => {
+  const w = world(true, {
+    mcp: [{ name: 'docs', status: 'needs-auth' }],
+    signIn: { authUrl: SIGNIN_PAGE },
+  })
+  await w.host.attachOrStart(true)
+  const child = w.sdk.last()
+  await mainCommand(w, '/mcp signin docs')
+  const wrong = await mainCommand(w, '/mcp signin-done docs http://localhost:9999/callback?code=c0de&state=st4te')
+  expect(wrong.ok).toBe(false)
+  expect(child.signInCalls).toEqual(['authenticate:docs'])
+  await w.host.stop({ quiet: true })
+})
+
+it('at init the host lists the servers that need a sign-in, with their configured host and no address (R1-7)', async () => {
+  const w = world(true, {
+    mcp: [
+      { name: 'docs', status: 'needs-auth', config: { type: 'http', url: 'https://mcp.example.com/v1/sse?k=secret' } },
+      { name: 'files', status: 'connected' },
+    ],
+    signIn: { authUrl: SIGNIN_PAGE },
+  })
+  await w.host.attachOrStart(true)
+  w.sdk.last().init()
+  await flush()
+  await flush()
+  const raw = readFileSync(join(w.home, 'run', 'mcp-signin-needs'), 'utf8')
+  expect(JSON.parse(raw).servers).toEqual([{ name: 'docs', host: 'mcp.example.com' }])
+  expect(raw).not.toContain('secret')
+  expect(raw).not.toContain('authorize')
+  expect(w.sdk.last().signInCalls).toEqual([]) // no sign-in was asked for: only the owner's signed start does that
+  await w.host.stop({ quiet: true })
+  expect(existsSync(join(w.home, 'run', 'mcp-signin-needs'))).toBe(false) // gone with the run
+})
+
+// Tools the owner added from the app (src/mcp-added/): Main's SDK options carry them beside talos-app, and a change reaches the live query.
+const addedTools = (home: string, names: string[]) =>
+  writeJsonAtomic(join(home, 'mcp-added.json'), {
+    v: 1,
+    servers: names.map((name) => ({ name, type: 'http', url: `https://tools.example.test/${name}`, headers: {} })),
+  })
+
+it('Main starts without the added tools (their keys would show in the command line) and gets them from setMcpServers once it is up', async () => {
+  const w = mcpScopeWorld({ approved: ['approved'] })
+  const SECRET = 'sk-example-start-not-real-4242'
+  writeJsonAtomic(join(w.home, 'mcp-added.json'), {
+    v: 1,
+    servers: [
+      {
+        name: 'example-notes',
+        type: 'http',
+        url: 'https://tools.example.test/example-notes',
+        headers: { Authorization: `Bearer ${SECRET}` },
+      },
+    ],
+  })
+  await w.host.attachOrStart(true)
+  const child = w.sdk.last()
+  const o = child.options as Options
+  expect(Object.keys(o.mcpServers ?? {})).toEqual(['talos-app'])
+  expect(JSON.stringify({ ...o, mcpServers: undefined })).not.toContain(SECRET)
+  expect(JSON.stringify(Object.keys(o.mcpServers ?? {}))).not.toContain('example-notes')
+  expect(o.strictMcpConfig).toBe(false)
+  await w.advance(1)
+  await flush()
+  await w.advance(1)
+  expect(child.mcpSets).toHaveLength(1)
+  expect(Object.keys(child.mcpSets[0] ?? {}).sort()).toEqual(['example-notes', 'talos-app'])
+  expect(child.mcpSets[0]?.['example-notes']).toMatchObject({ headers: { Authorization: `Bearer ${SECRET}` } })
+  await w.host.stop({ quiet: true })
+})
+
+it('a change to the added tools reaches the running Main once, with talos-app kept, and a failure is told by name', async () => {
+  const w = world(true, { setMcpServers: { errors: { 'example-files': 'it did not start' } } })
+  const said: string[] = []
+  w.deps.tell = (e) => {
+    if (e.kind === 'sdk_line') said.push(e.text)
+  }
+  await w.host.attachOrStart(true)
+  const child = w.sdk.last()
+  await w.advance(1)
+  expect(child.mcpSets).toHaveLength(0)
+  addedTools(w.home, ['example-notes', 'example-files'])
+  await w.advance(1)
+  await flush()
+  await w.advance(1)
+  expect(child.mcpSets).toHaveLength(1)
+  expect(Object.keys(child.mcpSets[0] ?? {}).sort()).toEqual(['example-files', 'example-notes', 'talos-app'])
+  expect(said).toEqual(['Main could not start these tools: example-files. Check them under Add a tool.'])
+  expect(w.auditFields.find((f) => f.event === 'main_added_mcp')).toMatchObject({ failed: 'example-files' })
+  await w.host.stop({ quiet: true })
+})
+
+it('Main with an explicit MCP file is never set live (its talos-app comes from the file)', async () => {
+  const w = world()
+  const file = join(w.home, 'mcp.json')
+  writeJsonAtomic(file, { mcpServers: { 'talos-app': { command: 'owner-bridge' } } })
+  w.cfg.args.push('--mcp-config', file)
+  w.save()
+  await w.host.attachOrStart(true)
+  const child = w.sdk.last()
+  addedTools(w.home, ['example-notes'])
+  await w.advance(1)
+  await flush()
+  await w.advance(1)
+  expect(child.mcpSets).toHaveLength(0)
+  await w.host.stop({ quiet: true })
 })

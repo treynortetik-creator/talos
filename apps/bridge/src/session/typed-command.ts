@@ -35,6 +35,7 @@ export const TYPED_WORDS = {
   busy: 'A turn is running in the session. Send this again when the turn ends.',
   typeFailed: "Couldn't type into the session.",
   tooLong: 'That command is too long to send.',
+  signInElsewhere: 'Sign in to a server from its Sign in card or the Tools tab.',
   enterFailed: "Couldn't press Enter in the session, so the command was not run. The line was cleared.",
   inputNotClear: "The session's input isn't clear: open the terminal to check.",
   interactive: "Opened in the session's terminal: finish it there.",
@@ -58,6 +59,14 @@ const BOX_ONLY = /^[\s─-╿]*$/
 const CHROME = /for shortcuts|esc to interrupt|bypass permissions|accept edits|shift\+tab/i
 const PROMPT = /^\s*[│|]\s*>/
 
+/** Clip to at most `max` UTF-16 units without cutting a surrogate pair in half. */
+function clip(text: string, max: number): string {
+  if (text.length <= max) return text
+  const hi = text.charCodeAt(max - 1)
+  const cut = hi >= 0xd800 && hi <= 0xdbff ? max - 1 : max
+  return text.slice(0, cut)
+}
+
 /** The rows a command printed: after the last prompt echoing the full input, minus the input box and status lines. */
 export function printedRows(rows: readonly string[], line: string): string[] {
   const clean = rows.map((r) => r.replace(ANSI, '').replace(CTRL, '').trimEnd())
@@ -67,11 +76,11 @@ export function printedRows(rows: readonly string[], line: string): string[] {
   return clean
     .slice(from + 1)
     .filter((r) => r.trim() !== '' && !BOX_ONLY.test(r) && !CHROME.test(r) && !PROMPT.test(r))
-    .map((r) => r.trim().slice(0, MAX_LINE))
+    .map((r) => clip(r.trim(), MAX_LINE))
 }
 
 export function printedText(rows: readonly string[], line: string): string {
-  return redact(printedRows(rows, line).slice(-LAST_LINES).join('\n')).slice(0, MAX_OUT)
+  return clip(redact(printedRows(rows, line).slice(-LAST_LINES).join('\n')), MAX_OUT)
 }
 
 /**
@@ -132,6 +141,9 @@ export async function typeCommand(
 ): Promise<TypedOutcome> {
   const io = ctx.panes
   if (threadGone(ctx, f.thread_id)) return { result: { ok: false, text: TYPED_WORDS.threadGone } }
+  // a sign-in carries a login code and needs its card: only the signed sign-in frames start one (mcp-signin-reads.ts), never a typed line
+  if (f.command === 'mcp' && /^\s*(signin|signin-done)(\s|$)/.test(f.args ?? ''))
+    return { result: { ok: false, code: 'args_invalid', text: TYPED_WORDS.signInElsewhere } }
   // an SDK thread has no pane: the command goes to its runner as a wake, and the runner answers in the thread (sdk-thread/wiring.ts)
   const lead = sdkLeadFor(ctx, f.thread_id)
   if (lead) return sendToSdkThread(ctx, { ...f, thread_id: lead })

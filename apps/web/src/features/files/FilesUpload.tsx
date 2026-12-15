@@ -9,6 +9,9 @@ import { useFeature } from '../../lib/v2Client.ts'
 import { cn } from '../../ui/cn.ts'
 import type { FilesBrowser } from './useFilesBrowser.ts'
 
+/** The longest file name the Mac takes (files.put's own limit). */
+const NAME_MAX = 200
+
 export const UPLOAD_TEXT = {
   button: (where: string) => (where === 'this folder' ? 'Upload' : `Upload to ${where}`),
   label: (where: string) => `Upload a file to ${where}`,
@@ -20,6 +23,7 @@ export const UPLOAD_TEXT = {
   sending: (name: string) => `Uploading ${name}…`,
   done: (name: string, where: string) => `Put ${name} in ${where}.`,
   renamed: (asked: string, got: string, where: string) => `${asked} was taken, so it is ${got} in ${where}.`,
+  nameTooLong: (name: string) => `${name} has a name over ${NAME_MAX} characters. Shorten the name and try again.`,
   tooLarge: (name: string) => `${name} is larger than 50 MB.`,
   failed: "Your Mac didn't take that file. Try again.",
   offline: "Your Mac is offline, so files can't be put in its folders.",
@@ -81,6 +85,10 @@ export function useFilesUpload(b: FilesBrowser): FilesUploader {
       for (const file of [...list]) {
         if (file.size === 0) {
           failed.push(`${file.name} is empty. Choose a file with content.`)
+          continue
+        }
+        if (file.name.length > NAME_MAX) {
+          failed.push(UPLOAD_TEXT.nameTooLong(`${file.name.slice(0, 40)}…`))
           continue
         }
         if (file.size > FILES_PUT_MAX_BYTES) {
@@ -180,7 +188,10 @@ export function UploadBar({ u, layout }: { u: FilesUploader; layout: 'pane' | 's
         <p
           role={u.line.tone === 'error' ? 'alert' : 'status'}
           data-testid="files-upload-line"
-          className={cn('m-0 text-xs', u.line.tone === 'error' ? 'text-danger' : 'text-text-2')}
+          className={cn(
+            'm-0 text-xs [overflow-wrap:anywhere]',
+            u.line.tone === 'error' ? 'text-danger' : 'text-text-2',
+          )}
         >
           {u.line.text}
         </p>

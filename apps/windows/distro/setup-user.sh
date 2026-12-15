@@ -162,14 +162,46 @@ update_repo() {
   rm -f "$REPO/.git/index.lock"
   local op
   for op in merge rebase cherry-pick revert; do "${G[@]}" "$op" --abort >/dev/null 2>&1 || true; done
+  # a file git ignores here (listed in .git/info/exclude, say) that the release starts to track would be overwritten, by the
+  # fast-forward (git replaces an ignored file without a word) or by the reset: it is kept in a stash of the same name, like
+  # the other uncommitted files
+  local added=() ign=() keep
+  keep="talos-before-$(date -u +%Y%m%d-%H%M%S)-$$"
+  while IFS= read -r -d '' op; do added+=("$op"); done < <("${G[@]}" diff --name-only -z --diff-filter=A HEAD refs/remotes/bundle/HEAD)
+  # (--no-index: a name with a * in it must not be taken as a pattern that finds a tracked file)
+  # the added path itself, and each directory part of it that is here a file or a link (the release makes it a directory)
+  local pre rest e dup lit
+  for op in ${added[@]+"${added[@]}"}; do
+    pre=''
+    rest="$op"
+    while :; do
+      case "$rest" in
+      */*) pre="$pre${rest%%/*}" && rest="${rest#*/}" ;;
+      *) pre="$op" && rest='' ;;
+      esac
+      if { [ -L "$REPO/$pre" ] || { [ -e "$REPO/$pre" ] && { [ ! -d "$REPO/$pre" ] || [ "$pre" = "$op" ]; }; }; } &&
+        "${G[@]}" check-ignore --no-index -q -- "$pre"; then
+        dup=0
+        for e in ${ign[@]+"${ign[@]}"}; do [ "$e" != "$pre" ] || dup=1; done # each entry exactly: a name is not a part of another
+        [ "$dup" = 1 ] || ign+=("$pre")
+        break
+      fi
+      [ "$pre" != "$op" ] || break
+      pre="$pre/"
+    done
+  done
+  if [ ${#ign[@]} -gt 0 ]; then
+    # each name literally (a release can name a file "a*.txt"): :(literal), not a pattern
+    lit=()
+    for e in "${ign[@]}"; do lit+=(":(literal)$e"); done
+    "${G[@]}" stash push -q -a -m "$keep" -- "${lit[@]}"
+  fi
   "${G[@]}" merge -q --ff-only refs/remotes/bundle/HEAD >/dev/null 2>&1 || true
   # done only when it IS the release, and clean: a checkout ahead of it, or edits a fast-forward leaves in place, are not
-  if [ "$("${G[@]}" rev-parse HEAD 2>/dev/null)" = "$("${G[@]}" rev-parse refs/remotes/bundle/HEAD)" ] &&
+  if [ ${#ign[@]} -eq 0 ] && [ "$("${G[@]}" rev-parse HEAD 2>/dev/null)" = "$("${G[@]}" rev-parse refs/remotes/bundle/HEAD)" ] &&
     [ -z "$("${G[@]}" status --porcelain)" ]; then
     return
   fi
-  local keep
-  keep="talos-before-$(date -u +%Y%m%d-%H%M%S)-$$"
   "${G[@]}" branch -f "$keep" HEAD
   if [ -n "$("${G[@]}" status --porcelain)" ]; then "${G[@]}" stash push -q -u -m "$keep"; fi
   "${G[@]}" reset -q --hard refs/remotes/bundle/HEAD
@@ -227,17 +259,23 @@ chronos_before() {
     if [ "$DRY" = 1 ]; then
       echo "would move the Chronos an earlier Setup downloaded onto the copy in this repo (config and jobs kept)"
     else
-      mkdir -p "$(dirname "$rec")"
-      printf '%s\n' "$HOME/.local/share/talos/chronos" >"$rec"
       # hold every start until the Claude jobs are paused: the install turns the timer on. Only a marker made here is lifted later.
       # the move mark first, then the hold: a kill between the two leaves a mark that lifts nothing, never a hold nothing lifts
       hd="$(chronos_home_dir)"
       mkdir -p "$hd"
+      mkdir -p "$cfgdir"
       echo made >"$cfgdir/.talos-migrate"
       if (
         set -o noclobber
         printf '%s\n' "talos-setup-move" >"$hd/PAUSED"
-      ) 2>/dev/null; then trap chronos_held_note EXIT; else echo owner >"$cfgdir/.talos-migrate"; fi
+      ) 2>/dev/null || [ "$(cat "$hd/PAUSED" 2>/dev/null)" = talos-setup-move ]; then
+        # the hold is ours: made here, or by an earlier try of this Setup that stopped before it finished
+        trap chronos_held_note EXIT
+      else echo owner >"$cfgdir/.talos-migrate"; fi
+      # the record last: it is what says "already prepared", so a first try that failed above (a file where Chronos's home
+      # should be, say) is made again on the next run, not skipped
+      mkdir -p "$(dirname "$rec")"
+      printf '%s\n' "$HOME/.local/share/talos/chronos" >"$rec"
       rm -f "$pin"
     fi
   fi
@@ -266,7 +304,9 @@ agent = sys.argv[2]
 p = cfg["config_path"]
 with open(p, encoding="utf-8") as fh:
     c = json.load(fh)
-if c.get("workspace") != agent and os.path.isdir(agent):
+moved = c.get("workspace") == agent
+if not moved and os.path.isdir(agent):
+    moved = True
     c["workspace"] = agent
     tmp = p + ".tmp"
     with W.jobs_lock(cfg):  # the lock every Chronos write takes (a UI or bridge write at the same moment is not lost)
@@ -276,14 +316,14 @@ if c.get("workspace") != agent and os.path.isdir(agent):
         os.chmod(tmp, os.stat(p).st_mode & 0o777)
         os.replace(tmp, p)
 n = 0
-for j in W.read_jobs(cfg):
+for j in ([] if sys.argv[3] == "pending" else W.read_jobs(cfg)):  # a pending move paused its jobs already: once only
     if not isinstance(j, dict) or C.is_command(j) or j.get("enabled") is not True or C.is_paused(cfg, j["id"]):
         continue
     if C.job_runner(j) not in ("headless", "both"):
         continue
     A._pause(cfg, {"scope": {"id": j["id"]}, "paused": True})
     n += 1
-if sys.argv[3] == "made":
+if sys.argv[3] == "made":  # not "pending": the hold was lifted by the run that paused
     try:
         with C._pause_marker_lock(cfg):
             with open(cfg["pause_all"], encoding="utf-8") as fh:
@@ -293,6 +333,7 @@ if sys.argv[3] == "made":
     except OSError:
         pass
 print(n)
+print("moved" if moved else "pending")
 PY
 }
 # chronos_approve_plain: Talos's own enabled plain-command jobs (talos-*) get an approval record when they have none
@@ -335,11 +376,23 @@ chronos_after() {
       echo "Chronos: set up for Talos"
     fi
     if [ -e "$mig" ]; then
-      n="$(chronos_migrated)" || {
+      out="$(chronos_migrated)" || {
         echo "setup-user: the Chronos jobs that moved over could not be paused; run Setup again" >&2
         return 1
       }
-      rm -f "$mig"
+      n="${out%%$'\n'*}"
+      if [ "${out##*$'\n'}" != moved ]; then
+        # the agent folder is not there: the workspace is unchanged, so the move stays pending (the mark stays) and nothing claims it is done
+        if [ "$n" -gt 0 ]; then
+          echo "Chronos: your scheduled Claude jobs moved over and are paused, but your agent folder is not there yet, so they still use their old workspace. Run Setup again once it exists."
+        else
+          echo "Chronos: your agent folder is not there yet, so your scheduled jobs still use their old workspace. Run Setup again once it exists."
+        fi
+        echo pending >"$mig"
+        n=0
+      else
+        rm -f "$mig"
+      fi
       if [ "$n" = 1 ]; then
         echo "Your scheduled Claude job moved over and is paused: resume it in the Schedules tab when you want it to run. It now runs in your agent folder."
       elif [ "$n" -gt 1 ]; then

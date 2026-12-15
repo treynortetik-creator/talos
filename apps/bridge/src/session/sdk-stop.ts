@@ -51,6 +51,9 @@ export function sdkStop(
   // `busy` in the runner's file is a turn in progress; its `turn_started_at` is the turn id the app was told
   const file = workers.read()
   const entry = file?.threads[f.thread_id]
+  // a snapshot that cannot be read for this thread is not "idle": say so rather than claim nothing was running
+  if (file?.unavailable.includes(f.thread_id))
+    return { result: { ok: false, code: 'worker_unavailable', text: SDK_STOP_WORDS.down }, asked: false }
   if (entry?.state !== 'busy') return { result: { ok: true, text: SDK_STOP_WORDS.idle }, asked: false }
   if (!supervisorFresh(file, ctx.clock.now()) || !file?.supervisor.workers_supported)
     return { result: { ok: false, code: 'worker_unavailable', text: SDK_STOP_WORDS.down }, asked: false }

@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import { MCP_ALWAYS_DENIED } from '@talos-app/protocol'
 import { alwaysAllowRules } from '../always-rules.ts'
 import { writeFileAtomic } from '../fsutil.ts'
+import { readMcpOff, withMcpOff } from '../mcp-off.ts'
 import { NYX_DENY, NYX_MAIN_FILE, NYX_SERVER, nyxEntry } from '../nyx-agents/entry.ts'
 import { isApproved } from '../nyx-agents/files.ts'
 import { claudeJsonHome } from '../supervisor/worker-mcp.ts'
@@ -84,12 +85,12 @@ export const flagSafeRule = (rule: string): boolean => {
   return rule.endsWith(')') && !/[()]/.test(content)
 }
 
-/** `settings` with every always-denied server in `deniedMcpServers` (a union: what was there stays). */
-export function denyingComputerUse(settings: Json): Json {
+/** `settings` with every always-denied server in `deniedMcpServers`, and the servers the owner switched off (`off`, mcp-off.ts): a union, what was there stays. */
+export function denyingComputerUse(settings: Json, off: readonly string[] = []): Json {
   const denied = Array.isArray(settings.deniedMcpServers) ? [...(settings.deniedMcpServers as unknown[])] : []
   for (const n of MCP_ALWAYS_DENIED)
     if (!denied.some((d) => (d as { serverName?: unknown } | null)?.serverName === n)) denied.push({ serverName: n })
-  return { ...settings, deniedMcpServers: denied }
+  return { ...settings, deniedMcpServers: withMcpOff(denied, off) }
 }
 
 /**
@@ -214,6 +215,8 @@ export function mainLaunchArgs(args: string[], talosHome: string, given: LaunchI
   const file = guardsFile(talosHome)
   const launch = mainLaunchPath(talosHome)
   const guards = read(file)
+  // the servers the owner switched off with /mcp disable stay off after a restart (a bad file denies nothing extra)
+  const mcpOff = readMcpOff(talosHome)
   // Main's stored Always allow rules (scope `main`), read now; Claude Code's own engine decides what each one covers
   const alwaysAll = alwaysAllowRules(talosHome, 'main', io.read)
   // on the command line a single-`/` file rule means the project, as Claude Code reads a session's rule: those go in there too
@@ -368,7 +371,7 @@ export function mainLaunchArgs(args: string[], talosHome: string, given: LaunchI
     return {
       args: [
         '--settings',
-        JSON.stringify(sandboxed(allowingStored(quietingNotices(denyingComputerUse({}), owned), always))),
+        JSON.stringify(sandboxed(allowingStored(quietingNotices(denyingComputerUse({}, mcpOff), owned), always))),
         ...(mcp?.flags ?? []),
         ...nyxFlags,
         ...(mcp?.args ?? args),
@@ -392,7 +395,9 @@ export function mainLaunchArgs(args: string[], talosHome: string, given: LaunchI
   try {
     write(
       launch,
-      JSON.stringify(sorted(sandboxed(allowingStored(quietingNotices(denyingComputerUse(current), owned), always)))),
+      JSON.stringify(
+        sorted(sandboxed(allowingStored(quietingNotices(denyingComputerUse(current, mcpOff), owned), always))),
+      ),
     )
   } catch (e) {
     const why = `${launch} could not be written (${(e as Error).message}): ${MAIN_LAUNCH_NOT_DENIED}`

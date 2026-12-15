@@ -248,6 +248,16 @@ describe('Done view (real mode: GET /api/inbox?state=done)', () => {
     expect(urls).toContain('/api/inbox?state=done')
   })
 
+  it('drops a listed item another tab restored (an inbox.update the store has no row for)', async () => {
+    vi.stubGlobal('fetch', async () => Response.json(feed([doneItem])))
+    const client = setup()
+    renderWith(<InboxScreen />, client)
+    await userEvent.click(screen.getByRole('tab', { name: 'Done' }))
+    expect(await screen.findByText('Relay says done')).toBeTruthy()
+    act(() => client.store.setState({ inboxStates: { [doneItem.id]: 'read' } }))
+    await waitFor(() => expect(screen.queryByText('Relay says done')).toBeNull())
+  })
+
   it('says so when the relay cut the Done list at its cap', async () => {
     vi.stubGlobal('fetch', async () => Response.json({ ...feed([doneItem]), truncated: true }))
     renderWith(<InboxScreen />, setup())

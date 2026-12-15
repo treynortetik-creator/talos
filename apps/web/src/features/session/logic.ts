@@ -1,12 +1,15 @@
 // Pure helpers for the session sheet, the header chip and the `/` picker (docs/CLAUDE-CODE.md C4.5). No policy lives here:
 // routes, grammars and model rules come from @talos-app/protocol.
 import {
+  type AgentConfigT,
   fixedBuiltinCommands,
   type InventoryCommandT,
   isShadowedBuiltin,
+  leadThreadFor,
   type PalettePlan,
   type SessionInventoryT,
   type SessionStateT,
+  type ThreadT,
 } from '@talos-app/protocol'
 import { dayForm } from '../../lib/format.ts'
 import { type Spend, spendOf, spendSpoken } from './spend.ts'
@@ -155,6 +158,20 @@ export function typedCommandList(inv: SessionInventoryT | undefined): SessionInv
       commands: inv.commands.map((c) => ({ ...c, source: 'builtin' as const, route: 'local_only' as const })),
     }
   )
+}
+
+/**
+ * The `/` list of the SDK session that answers `threadId` (the thread's own, or its parent's), or undefined: none was sent for it, or the
+ * lead is no longer an SDK thread (`isSdk` says so), whatever list an earlier connection left behind.
+ */
+export function threadListOf(
+  config: AgentConfigT | null | undefined,
+  lists: Readonly<Record<string, SessionInventoryT>>,
+  threadId: string,
+  isSdk: (lead: ThreadT | undefined) => boolean,
+): SessionInventoryT | undefined {
+  const lead = config ? leadThreadFor(config, threadId) : undefined
+  return lead && isSdk(config?.threads.find((t) => t.id === lead)) ? lists[lead] : undefined
 }
 
 /** A skill or custom command on SDK Main: typed into the session's stream as its own slash command, never sent as inbox text. */

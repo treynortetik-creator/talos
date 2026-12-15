@@ -5,6 +5,7 @@ import type { MessageT } from '@talos-app/protocol'
 import { useRef } from 'react'
 import { create } from 'zustand'
 import { useTalosClient } from '../../lib/client.ts'
+import { replyExcerpt } from '../../lib/replyExcerpt.ts'
 import { Button } from '../../ui/button.tsx'
 import { useComposerStore } from '../composer/composerStore.ts'
 
@@ -55,10 +56,7 @@ export const resetFailedTaps = () => useFailedTaps.setState({ failed: {} })
 export const shownChoicesId = (messages: readonly MessageT[], caughtUp: boolean): string | undefined =>
   caughtUp ? answerableChoicesId(messages) : undefined
 
-const excerptOf = (t: string) => {
-  const one = t.replace(/\s+/g, ' ').trim()
-  return one.length > 80 ? `${one.slice(0, 79)}…` : one
-}
+const excerptOf = replyExcerpt
 
 export function ChoiceButtons({ m }: { m: MessageT }) {
   const client = useTalosClient()

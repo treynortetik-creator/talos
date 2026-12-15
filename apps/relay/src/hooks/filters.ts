@@ -36,7 +36,7 @@ function fieldValue(e: NormalizedEventT, field: string): string {
 }
 
 function matches(f: AdvancedFilter, e: NormalizedEventT): boolean {
-  const v = fieldValue(e, f.field).slice(0, 500)
+  const v = fieldValue(e, f.field)
   const lower = v.toLowerCase()
   switch (f.op) {
     case 'equals':
@@ -47,7 +47,7 @@ function matches(f: AdvancedFilter, e: NormalizedEventT): boolean {
       return Array.isArray(f.value) && f.value.some((x) => x.toLowerCase() === lower)
     case 'matches':
       try {
-        return typeof f.value === 'string' && new RegExp(f.value.slice(0, 200), 'i').test(v)
+        return typeof f.value === 'string' && new RegExp(f.value.slice(0, 200), 'i').test(v.slice(0, 500))
       } catch {
         return false
       }

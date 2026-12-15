@@ -82,6 +82,7 @@ import { createFakeAlwaysTools } from './fakeAlwaysTools.ts'
 import { createFakeBrowser, type FakeBrowser } from './fakeBrowser.ts'
 import { checkFields, missingRequired } from './fakeConnectionFields.ts'
 import { createFakeFilesSent } from './fakeFilesSent.ts'
+import { createFakeMcpAdded } from './fakeMcpAdded.ts'
 import { createFakeMemoryFolders } from './fakeMemoryFolders.ts'
 import { createFakeNyxRead } from './fakeNyxRead.ts'
 import { createFakeSchedules, type FakeSchedulesClient } from './fakeSchedules.ts'
@@ -569,6 +570,14 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
   })
 
   const client: FakeClient = {
+    mcpSignIn: {
+      async start() {
+        return { ok: false, why: 'Sign-in is not part of the demo.' }
+      },
+      async complete() {
+        return { ok: false, status: '', why: 'Sign-in is not part of the demo.' }
+      },
+    },
     async readReadiness() {
       return {
         claude: { found: true, tooOld: false },
@@ -636,6 +645,7 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
     fakeFiles,
     agentsMd: fakeAgentsMd,
     fakeAgentsMd,
+    mcpAdded: createFakeMcpAdded({ macOnline: () => store.getState().presence.bridge_online }),
     memoryFolders: createFakeMemoryFolders({ macOnline: () => store.getState().presence.bridge_online }),
     nyxRead: createFakeNyxRead({
       macOnline: () => store.getState().presence.bridge_online,

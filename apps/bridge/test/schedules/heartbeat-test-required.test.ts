@@ -4,6 +4,7 @@
 // an adopt. The check sits in prepareCard (and is asked again when the card is approved). Only a change that cannot be judged (the
 // current job or the new settings cannot be read) is refused. The bridge, relay frames and app frames are the real ones; Chronos
 // is a replay of its recorded output. Passes are written with `recordPass`, the one function the bridge itself writes them with.
+
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -11,6 +12,7 @@ import { join } from 'node:path'
 import { type CardT, HEARTBEAT_META_KEY, HEARTBEAT_TEST_VALID_MS, heartbeatConfigHashOf } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { HOW_TO_TEST, recordPass, testRequiredProblem, UNTESTED_WARNING } from '../../src/heartbeat/tested.ts'
+import { exposedEtag } from '../../src/schedules/chronos-adapter.ts'
 import { longTimeouts, type Req, type SchedHarness, startSched, waitFor } from './harness.ts'
 import { fixture, ReplayBox } from './replay-box.ts'
 
@@ -163,7 +165,11 @@ const doors: Door[] = [
     go: () => viaFrame({ op: 'adopt', id: 'check-in', content_hash: ONDISK_HASH }),
   },
 ]
-const ONDISK_ETAG = fixture<{ schedule: { etag: string } }>('chronos-0.4', 'detail-times-meta').schedule.etag
+/** What the bridge shows for `check-in`: Chronos's revision folded with its result thread (the sidecar's `inbox`). */
+const ONDISK_ETAG = exposedEtag(
+  fixture<{ schedule: { etag: string } }>('chronos-0.4', 'detail-times-meta').schedule.etag,
+  'inbox',
+)
 const ONDISK_HASH = fixture<{ schedule: { content_hash: string } }>('chronos-0.4', 'detail-times-meta').schedule
   .content_hash
 

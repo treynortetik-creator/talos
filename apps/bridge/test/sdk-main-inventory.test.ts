@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { newUlid } from '@talos-app/protocol'
+import { MAIN_COMMAND_FILE } from '../src/mcp-signin-files.ts'
 import { inventoryFromSdkCommands } from '../src/sdk-thread/command-inventory.ts'
 import { SessionControls } from '../src/session/controls.ts'
 import {
@@ -55,7 +56,7 @@ function world(o: { mode?: 'live' | 'headless'; mainSdk?: boolean } = {}) {
       setTimeout: (fn: () => void) => {
         // the bridge is waiting on Main's host: note the request it wrote, then let the time pass
         try {
-          requests.push(JSON.parse(readFileSync(join(home, 'sdk-host-requests/.main-command'), 'utf8')).text)
+          requests.push(JSON.parse(readFileSync(join(home, MAIN_COMMAND_FILE), 'utf8')).text)
         } catch {}
         now += 5_000
         setImmediate(fn)

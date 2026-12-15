@@ -185,6 +185,31 @@ describe('Main with the lock on', () => {
     expect(p.sandbox.filesystem.denyWrite).toContain(join(realpathSync(w.talosHome), 'guards'))
   })
 
+  test('the tools the owner added from the app are in the locked file, checked like his own, and one that sets a loader is left out', () => {
+    const w = world({ user: { mcpServers: { github: npx() } } })
+    put(join(w.talosHome, 'mcp-added.json'), {
+      v: 1,
+      servers: [
+        {
+          name: 'example-notes',
+          type: 'http',
+          url: 'https://tools.example.test/mcp',
+          headers: { Authorization: `Bearer ${SECRET}` },
+        },
+        { name: 'example-files', type: 'stdio', command: 'npx', args: ['-y', 'example-files-server'], env: {} },
+        { name: 'example-loader', type: 'stdio', command: 'node', args: ['a'], env: { NODE_OPTIONS: '--require x' } },
+      ],
+    })
+    const r = main(w)
+    expect(r.refusal).toBeUndefined()
+    expect(r.args).toContain('--strict-mcp-config')
+    const f = fileOf(mainFile(w))
+    expect(Object.keys(f.mcpServers)).toEqual(['example-files', 'example-notes', 'github', 'talos-app'])
+    expect(f.mcpServers['example-notes']?.headers.Authorization).toBe(`Bearer ${SECRET}`)
+    expect(r.mcp?.leftOut).toEqual(['example-loader'])
+    expect(lstatSync(mainFile(w)).mode & 0o777).toBe(0o600)
+  })
+
   test('a worktree: local scope is read from the main checkout’s key, through the .git file and commondir', () => {
     const w = world()
     const repo = join(w.root, 'repo')

@@ -14,12 +14,20 @@ import { compareSemver, feedDeps, loadReleases, relayReleaseState } from '../rel
 import { openSecretStore } from '../secrets/store.ts'
 import {
   connectionFileBroken,
+  listRefs,
+  markRef,
+  newTokenRef,
+  PENDING_STALE_MS,
   RAILWAY_ACCOUNT,
   RAILWAY_SERVICE,
   railwayStore,
   readConnection,
+  readRawRef,
   readState,
+  refAccount,
   removeConnectionFiles,
+  tokenAccountOf,
+  unmarkRef,
   writeConnection,
   writeState,
 } from './files.ts'
@@ -29,7 +37,14 @@ import { appDetail, appFailureText, appResult, requestRedeploy } from './redeplo
 /** `railway`: tests hand in their stand-in Railway here, so a run never depends on a process-wide setting another test can move. */
 /** `feedUrl`: TESTS ONLY, this run's releases list (release-feed.ts feedDeps). */
 /** `fetch`: TESTS ONLY, the HTTP call `relay invite` makes to the relay's public descriptor. */
-export type RelayCliDeps = { secrets?: SecretStore; railway?: RailwayOptions; feedUrl?: string; fetch?: typeof fetch }
+/** `afterRead`: TESTS ONLY, called by `relay auto` between its first read of the file and the one it writes from. */
+export type RelayCliDeps = {
+  secrets?: SecretStore
+  railway?: RailwayOptions
+  feedUrl?: string
+  fetch?: typeof fetch
+  afterRead?: () => void
+}
 
 export const RELAY_USAGE = `usage: talos-app relay connect | status | update | auto on|off | disconnect | invite --host <host> [--json]
   connect      let this computer update your online relay (you paste a Railway token; terminal only)
@@ -66,7 +81,7 @@ export async function cmdRelay(env: BridgeEnv, args: string[], io: CliIO, deps: 
       case 'update':
         return await update(env, io, secrets, deps.railway, deps.feedUrl)
       case 'auto':
-        return autoSwitch(env, rest, io)
+        return autoSwitch(env, rest, io, deps.afterRead)
       case 'disconnect':
         if (rest[0] === '--help' || rest[0] === '-h' || rest[0] === 'help') {
           io.out(RELAY_USAGE)
@@ -172,12 +187,97 @@ async function connect(
     connected_at: io.now(),
   })
   const store = railwayStore(await secrets(), env.home)
-  await store.set(RAILWAY_SERVICE, RAILWAY_ACCOUNT, token)
+  // This connect keeps its token under an account of its own, `relay:<ref>`, and the file it writes names that ref. The ref is marked
+  // first (files.ts: so an item no file names can still be found and removed), then the token goes, then the file (one atomic
+  // rename): whichever connect writes the file last leaves a file that names its own token, so overlapping connects can never pair
+  // one's token with the other's kind, and no lock is needed.
+  const ref = newTokenRef()
+  const mine = refAccount(ref)
+  const drop = async (): Promise<void> => {
+    try {
+      await store.delete(RAILWAY_SERVICE, mine)
+      unmarkRef(env.home, ref)
+    } catch {
+      // the item may be there: its mark stays, and the next connect or disconnect removes it
+    }
+  }
   try {
-    writeConnection(env.home, record)
+    markRef(env.home, ref, 'pending')
   } catch (e) {
-    await store.delete(RAILWAY_SERVICE, RAILWAY_ACCOUNT).catch(() => {})
     return fail(io, `${(e as Error).message} Nothing was kept.`)
+  }
+  try {
+    await store.set(RAILWAY_SERVICE, mine, token)
+  } catch (e) {
+    await drop()
+    throw e
+  }
+  // the connection this one replaces, from the raw file alone (a file this version cannot fully read still names its item)
+  const replaced = readRawRef(env.home)
+  try {
+    writeConnection(env.home, { ...record, credential_ref: ref })
+  } catch (e) {
+    await drop()
+    return fail(io, `${(e as Error).message} Nothing was kept.`)
+  }
+  // one read-back of its own item: a key store that took the write but does not hold it is said, not hidden. (Another connect's
+  // cleanup may have removed an item that was still pending; the token is in hand, so it is written once more.)
+  let seen: string | undefined
+  try {
+    seen = await store.get(RAILWAY_SERVICE, mine)
+    if (seen === undefined) {
+      await store.set(RAILWAY_SERVICE, mine, token)
+      seen = await store.get(RAILWAY_SERVICE, mine)
+    }
+  } catch (e) {
+    return fail(
+      io,
+      `the token and the connection file were written, but could not be checked: the key store could not be read (${(e as Error).message}). Run talos-app doctor to see whether the connection works.`,
+    )
+  }
+  if (seen !== token)
+    return fail(
+      io,
+      'the key store did not keep the token (it reads back differently). Run talos-app relay connect again.',
+    )
+  try {
+    markRef(env.home, ref, 'done')
+  } catch {
+    // stays "pending": it is cleaned as a dead connect's mark after ten minutes
+  }
+  // Every marked item the file does not name goes (the replaced connection's, this one's own if it lost an overlap, strays of
+  // connects that died); a connect still running is left alone. The file is re-read before each delete, so an item it names by then
+  // is kept. A refused delete keeps the mark, and is said.
+  const doomed = new Set<string>()
+  if (replaced && replaced !== ref) doomed.add(replaced)
+  for (const m of listRefs(env.home))
+    if (m.state === 'done' || io.now() - m.at > PENDING_STALE_MS || io.now() < m.at - PENDING_STALE_MS)
+      doomed.add(m.ref)
+  for (const r of doomed) {
+    if (readRawRef(env.home) === r) continue
+    try {
+      await store.delete(RAILWAY_SERVICE, refAccount(r))
+      unmarkRef(env.home, r)
+    } catch {
+      try {
+        markRef(env.home, r, 'done')
+      } catch {
+        // the note below still says it
+      }
+      io.out(
+        `Note: an older saved Railway token (key store item "${refAccount(r)}") could not be removed. It is not used.`,
+      )
+    }
+  }
+  // Older bridges (a rolled-back one, an older app) read the fixed item `relay` only: it mirrors the token the file now names.
+  try {
+    const named = readRawRef(env.home)
+    const t = named ? await store.get(RAILWAY_SERVICE, refAccount(named)) : undefined
+    if (t !== undefined) await store.set(RAILWAY_SERVICE, RAILWAY_ACCOUNT, t)
+  } catch {
+    io.out(
+      'Note: the copy of the token that older Talos versions read could not be written. This version is not affected.',
+    )
   }
   io.out(
     'Connected: auto-update is on, so your online relay moves to each new release by itself (talos-app relay auto off turns it off).',
@@ -294,16 +394,44 @@ function status(env: BridgeEnv, io: CliIO): number {
 }
 
 async function disconnect(env: BridgeEnv, io: CliIO, secrets: () => Promise<SecretStore>): Promise<number> {
-  const c = readConnection(env.home)?.file
+  const conn = readConnection(env.home)
+  const c = conn?.file
   const hadFile = c !== undefined || connectionFileBroken(env.home)
+  // Every item that may hold a token of this home: the one the file names (read from the raw file, so a damaged file still gives it
+  // up), every marked ref (connects that did not finish, lost an overlap or had a delete refused) and the fixed item `relay`, which is
+  // the old format's token and the copy older versions read.
+  const named = readRawRef(env.home)
+  const marked = listRefs(env.home).map((m) => m.ref)
+  const refs = [...new Set([...(named ? [named] : []), ...marked])]
   let code = 0
   let hadToken = false
+  let removed = 0
   if (c?.via !== 'app') {
-    // the token is looked for even with no file (a connect that stopped half way); it is deleted only if it is there
+    // looked for even with no file (a connect that stopped half way); an item is deleted only if it is there
     try {
       const store = railwayStore(await secrets(), env.home)
-      hadToken = (await store.get(RAILWAY_SERVICE, RAILWAY_ACCOUNT)) !== undefined
-      if (hadToken) await store.delete(RAILWAY_SERVICE, RAILWAY_ACCOUNT)
+      for (const account of [...refs.map(refAccount), RAILWAY_ACCOUNT]) {
+        try {
+          if ((await store.get(RAILWAY_SERVICE, account)) !== undefined) {
+            hadToken = true
+            await store.delete(RAILWAY_SERVICE, account)
+            removed++
+          }
+          if (account !== RAILWAY_ACCOUNT) unmarkRef(env.home, account.slice('relay:'.length))
+        } catch (e) {
+          code = 1
+          // the file goes below, so the item is marked: the next connect or disconnect finds it again
+          if (account !== RAILWAY_ACCOUNT)
+            try {
+              markRef(env.home, account.slice('relay:'.length), 'done')
+            } catch {
+              // the line below names it
+            }
+          io.err(
+            `talos-app: the Railway token could not be checked or removed in the key store (${(e as Error).message}). Remove the item "${account}" of "${RAILWAY_SERVICE}" by hand; running this again or connecting again will also try.`,
+          )
+        }
+      }
     } catch (e) {
       code = 1
       io.err(
@@ -311,6 +439,7 @@ async function disconnect(env: BridgeEnv, io: CliIO, secrets: () => Promise<Secr
       )
     }
   }
+  const forgot = removed > 0 && code === 0
   if (!hadFile && !hadToken && code === 0) {
     io.out('relay updates: not connected, nothing to remove.')
     return 0
@@ -320,21 +449,24 @@ async function disconnect(env: BridgeEnv, io: CliIO, secrets: () => Promise<Secr
     io.out("Forgot this relay's connection here. The Talos app's Railway login is removed in the Talos app.")
   else
     io.out(
-      `Disconnected: ${hadToken ? 'the token is forgotten' : 'there was no token to forget'}${hadFile ? ' and the connection file is removed' : ''}; your relay is no longer updated from here.`,
+      `Disconnected: ${forgot ? 'the token is forgotten' : code !== 0 ? 'the token could NOT be removed from the key store (see above)' : 'there was no token to forget'}${hadFile ? ' and the connection file is removed' : ''}; your relay is no longer updated from here.`,
     )
   return code
 }
 
-function autoSwitch(env: BridgeEnv, args: string[], io: CliIO): number {
+function autoSwitch(env: BridgeEnv, args: string[], io: CliIO, afterRead?: () => void): number {
   const want = args[0]
   if ((want !== 'on' && want !== 'off') || args.length !== 1) {
     io.err('usage: talos-app relay auto on|off')
     return 2
   }
+  if (!readConnection(env.home)) return fail(io, 'not connected. Run talos-app relay connect first.')
+  afterRead?.()
+  // The file is read again right before the write, so a connect that finished in between (a new ref, its own kind) is not undone:
+  // the file as it is NOW, with only this one field changed (a field a newer version, or the Talos app, put there is kept).
   const c = readConnection(env.home)
   if (!c) return fail(io, 'not connected. Run talos-app relay connect first.')
   const on = want === 'on'
-  // the file as it is, with only this one field changed: a field a newer version (or the Talos app) put there is kept
   writeConnection(env.home, { ...c.raw, auto_update: on })
   io.out(
     `auto-update is ${want}${on ? ': your relay moves to each new release by itself.' : ': your relay is only updated by talos-app relay update.'}`,
@@ -351,7 +483,8 @@ async function update(
   railway?: RailwayOptions,
   feedUrl?: string,
 ): Promise<number> {
-  const c = readConnection(env.home)?.file
+  const first = readConnection(env.home)
+  const c = first?.file
   if (!c) return fail(io, NOT_CONNECTED_HINT)
   if (!env.relayUrl) return fail(io, 'this install has no relay URL, so there is no relay to update.')
   const http = new RelayHttp(env.relayUrl, () => {
@@ -378,43 +511,43 @@ async function update(
     return 0
   }
   const target = state.latest
-  const out = await requestRedeploy(c, target, {
-    home: env.home,
-    now: io.now,
-    secrets,
-    ...(railway ? { railway } : {}),
-  })
+  // the token is the one the file names NOW: a connect may have replaced the file (and its token) while the checks above ran
+  const live = readConnection(env.home)
+  if (!live) return fail(io, NOT_CONNECTED_HINT)
+  // The attempt goes on disk as "sent" BEFORE the request, as the automatic look does: a look that reads the health while the request is
+  // out then finds it and follows it, instead of sending a second redeploy for the same release.
+  const claim = { release: target, at: io.now(), state: 'sent', by: 'cli', via: c.via } as const
+  record(env.home, claim)
+  let out: Awaited<ReturnType<typeof requestRedeploy>>
+  try {
+    out = await requestRedeploy(live.file, target, {
+      home: env.home,
+      now: io.now,
+      secrets,
+      account: tokenAccountOf(live),
+      ...(railway ? { railway } : {}),
+    })
+  } catch (e) {
+    // requestRedeploy answers a failure as a value; this is for one it did not expect. The claim never stays "sent" with nothing behind it.
+    out = {
+      ok: false,
+      code: 'other',
+      text: `the request could not be sent (${(e as Error).message})`,
+      short: 'the request could not be sent',
+    }
+  }
   if (!out.ok) {
-    record(env.home, { release: target, at: io.now(), state: 'failed', by: 'cli', via: c.via, reason: out.text })
+    record(env.home, { ...claim, at: io.now(), state: 'failed', reason: out.text })
     return fail(io, `your relay didn't update to ${target}: ${out.text}`)
   }
-  record(env.home, {
-    release: target,
-    at: io.now(),
-    state: 'sent',
-    by: 'cli',
-    via: c.via,
-    ...(out.id ? { id: out.id } : {}),
-  })
+  record(env.home, { ...claim, at: io.now(), ...(out.id ? { id: out.id } : {}) })
   io.out(`redeploying your relay (on ${state.relay}, moving to ${target})…`)
   let shown = `on ${state.relay}`
+  // the ten minutes are measured on the clock too: a Mac that slept past them stops at its first look after waking
+  const deadline = io.now() + POLL_LIMIT * POLL_MS
   for (let i = 0; i < POLL_LIMIT; i++) {
-    await io.sleep(POLL_MS)
+    await io.sleep(Math.max(1, Math.min(POLL_MS, deadline - io.now())))
     const result = appResult(c, env.home, out.id, target)
-    if (result.state === 'failed') {
-      const text = appFailureText(result.code)
-      const detail = appDetail(result.detail)
-      record(env.home, {
-        release: target,
-        at: io.now(),
-        state: 'failed',
-        by: 'cli',
-        via: c.via,
-        reason: text,
-        ...(detail ? { detail } : {}),
-      })
-      return fail(io, `your relay didn't update to ${target}: ${text}`)
-    }
     let now: string
     try {
       const h = await http.healthz()
@@ -430,10 +563,26 @@ async function update(
     } catch {
       now = 'restarting'
     }
+    // the relay on the target is the proof: an app answer that said no does not undo it
+    if (result.state === 'failed') {
+      const text = appFailureText(result.code)
+      const detail = appDetail(result.detail)
+      record(env.home, {
+        release: target,
+        at: io.now(),
+        state: 'failed',
+        by: 'cli',
+        via: c.via,
+        reason: text,
+        ...(detail ? { detail } : {}),
+      })
+      return fail(io, `your relay didn't update to ${target}: ${text}`)
+    }
     if (now !== shown) {
       io.out(`relay is ${now === 'restarting' ? 'restarting…' : now}`)
       shown = now
     }
+    if (io.now() >= deadline) break
   }
   const text = `it was still ${shown} after 10 minutes. Railway may still be deploying: run talos-app doctor in a little while.`
   record(env.home, {

@@ -329,4 +329,42 @@ describe("nothing but the owner's signed frame can produce it", () => {
     const propose = readFileSync(new URL('../../src/schedules/service-propose.ts', import.meta.url), 'utf8')
     expect(propose).not.toContain('form_save')
   })
+
+  test('a form save reports failure when it cannot persist the result thread', async () => {
+    h = await startSched({ jobs: [draft()] })
+    const { mkdirSync, existsSync, renameSync } = await import('node:fs')
+    const { join } = await import('node:path')
+    const path = join(h.home, 'schedules-meta.json')
+    if (existsSync(path)) renameSync(path, path + '.previous')
+    mkdirSync(path)
+    const f = await formSave(h, {
+      op: 'update',
+      id: 'daily-digest',
+      base_etag: jobs(h)[0]!.etag,
+      set: { thread_id: 'inbox' },
+    })
+    const result = await Promise.race([
+      h.app.expectFrame('ack', (a) => a.ref === f.id),
+      h.app.expectFrame('error', (e) => e.ref === f.id),
+    ])
+    expect(h.bridge.ctx.schedules!.sidecar.threadOf('daily-digest')).toBeNull()
+    expect(result.type === 'ack' && result.applied === true).toBe(false)
+  })
+
+  test('an older result-thread edit cannot overwrite a newer save', async () => {
+    h = await startSched({ jobs: [draft()] })
+    const id = 'daily-digest'
+    const etag = jobs(h)[0]!.etag
+    const save = (thread_id: string) => formSave(h, { op: 'update', id, base_etag: etag, set: { thread_id } })
+    const newer = await save('inbox')
+    expect((await h.app.expectFrame('ack', (a) => a.ref === newer.id)).applied).toBe(true)
+    const sidecar = h.bridge.ctx.schedules!.sidecar
+    expect(sidecar.threadOf(id)).toBe('inbox')
+    const stale = await save('general')
+    await Promise.race([
+      h.app.expectFrame('ack', (a) => a.ref === stale.id),
+      h.app.expectFrame('error', (e) => e.ref === stale.id),
+    ])
+    expect(sidecar.threadOf(id)).toBe('inbox')
+  })
 })

@@ -54,11 +54,17 @@ def _last_run(cfg, jid, rows=None):
                 ds = n[len(prefix) + len(jid) + 1:]
                 if C.SLOT_RE.match(ds) and (best is None or ds >= best[0]):
                     best = (ds, status)
+    # Markers are pruned after the retention period, runs.jsonl is not: a day with a run row counts even once its marker is gone.
+    all_rows = [r for r in (rows if rows is not None else RL.run_rows(cfg, jid)) if r.get("job") == jid]
+    for r in all_rows:
+        rds = r.get("ds")
+        if isinstance(rds, str) and C.SLOT_RE.match(rds) and (best is None or rds > best[0]):
+            best = (rds, r.get("status") or ("ok" if r.get("ok") else "failed"))
     if best is None:
         return None
     ds, status = best
     out = {"ds": ds, "status": status, "has_report": os.path.isfile(C.report_path(cfg, jid, ds))}
-    mine = [r for r in (rows if rows is not None else RL.run_rows(cfg, jid)) if r.get("job") == jid and r.get("ds") == ds]
+    mine = [r for r in all_rows if r.get("ds") == ds]
     if mine:
         out = RL.schedule_run(cfg, mine[-1])
     return out
@@ -91,7 +97,7 @@ def _recent_runs(cfg, jid, rows=None):
                     seen.add(ds)
                     out.append((ds, 0.0, {"run_id": None, "ds": ds, "started_at": None, "runner": None, "trigger": "clock", "status": status,
                                           "has_report": os.path.isfile(C.report_path(cfg, jid, ds))}))
-    out.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    out.sort(key=lambda x: (x[0][:10], x[1], x[0]), reverse=True)     # day, then start time across date_key formats (day vs day+slot), then key
     return [x[2] for x in out[:DETAIL_RUNS_MAX]]
 
 
@@ -162,16 +168,7 @@ def describe(cfg, job, at, beat_age, rows=None):
 
 
 def _beat_age(path, at):
-    try:
-        import datetime
-        txt = C._read_bytes(path).decode("utf-8").strip()
-        t = datetime.datetime.fromisoformat(txt)
-        return max(0, int((at - t).total_seconds()))
-    except (ValueError, OSError):
-        try:
-            return max(0, int(C.time.time() - os.path.getmtime(path)))
-        except OSError:
-            return None
+    return C.beat_age_s(path, at)
 
 
 def _under(path, rels):
@@ -308,7 +305,7 @@ def report(cfg, args, stdin=None):
         raise W.WriteError("not_found", "no such job")
     # ids that come from the run log are validated exactly like --run before any path is built from them
     rows = [r for r in RL.run_rows(cfg, jid) if _valid_date(r.get("ds")) and _valid_run_id(r.get("run_id"))]
-    rows.sort(key=lambda r: (str(r.get("ds")), float(r.get("start_ts") or 0)))
+    rows.sort(key=lambda r: (str(r.get("ds"))[:10], float(r.get("start_ts") or 0), str(r.get("ds"))))
     row = None
     if rid is not None:
         row = next((r for r in reversed(rows) if r.get("run_id") == rid), None)

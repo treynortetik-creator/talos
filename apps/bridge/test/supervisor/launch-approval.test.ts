@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   approvableLaunch,
+  LAUNCH_APPROVED_MAX,
   type LaunchInputs,
   launchApproved,
   launchFingerprint,
@@ -137,9 +138,9 @@ describe('the approval file: root’s, and nobody else’s', () => {
       refused: expect.stringContaining('someone other than root'),
     })
     const big = folder()
-    writeFileSync(join(big, 'launch-approved'), 'x'.repeat(5000))
+    writeFileSync(join(big, 'launch-approved'), 'x'.repeat(LAUNCH_APPROVED_MAX + 1))
     expect(readApproved(join(big, 'launch-approved'), ME)).toMatchObject({
-      refused: expect.stringContaining('larger than 4 KB'),
+      refused: expect.stringContaining(`larger than ${LAUNCH_APPROVED_MAX} bytes`),
     })
     const empty = folder()
     writeFileSync(join(empty, 'launch-approved'), '')
@@ -155,6 +156,30 @@ describe('the approval file: root’s, and nobody else’s', () => {
     // the test's own files are owned by this (non-root) user: with root = 0 they can never pass
     expect(readApproved(approve(folder(), WSL))).toMatchObject({
       refused: expect.stringContaining('someone other than root'),
+    })
+  })
+})
+
+describe('the approval file size limit (#830)', () => {
+  it('is the one the Windows root side writes under (launch.py APPROVED_MAX), so what it approves reads back', () => {
+    const py = readFileSync(join(import.meta.dir, '..', '..', '..', 'windows', 'distro', 'launch.py'), 'utf8')
+    expect(Number(/^APPROVED_MAX = (\d+)$/m.exec(py)?.[1])).toBe(LAUNCH_APPROVED_MAX)
+  })
+
+  it('reads an approval past 4 KB that holds a displayable launch, and refuses one a byte over the limit', () => {
+    const d = tmp()
+    chmodSync(d, 0o755)
+    const f = join(d, 'launch-approved')
+    const body = (pad: number) =>
+      `${JSON.stringify({ v: 1, fingerprint: 'a'.repeat(64), parts: { folder: 'b'.repeat(16) }, shown: { x: 'y'.repeat(pad) } })}\n`
+    const fit = LAUNCH_APPROVED_MAX - body(0).length
+    writeFileSync(f, body(6000), { mode: 0o644 })
+    expect(readApproved(f, ME)).toMatchObject({ fingerprint: 'a'.repeat(64) })
+    writeFileSync(f, body(fit), { mode: 0o644 })
+    expect(readApproved(f, ME)).toMatchObject({ fingerprint: 'a'.repeat(64) })
+    writeFileSync(f, body(fit + 1), { mode: 0o644 })
+    expect(readApproved(f, ME)).toMatchObject({
+      refused: expect.stringContaining(`larger than ${LAUNCH_APPROVED_MAX} bytes`),
     })
   })
 })

@@ -592,25 +592,34 @@ def claim_run(cfg, jid, req, at=None):
         return {"ok": False, "reason": "failed_today"}
     os.makedirs(cfg["state_dir"], exist_ok=True)
     cp = C.claim_path(cfg, jid, ds)
-    C.sweep_stale_claim(cfg, cp, at)
-    C.sweep_dead_claims(cfg, jid)
-    if C.other_run_live(cfg, job, ds, at):
-        return {"ok": False, "reason": "running_elsewhere"}
-    try:
-        os.mkdir(cp)
-    except FileExistsError:
-        return {"ok": False, "reason": "running_elsewhere"}
-    if manual:                                   # under the claim: Run now clears the day's failure, stall and (with `again`) done marker
-        for pth in (C.failed_path(cfg, jid, ds), C.stalled_path(cfg, jid, ds)) + ((C.ran_path(cfg, jid, ds),) if again else ()):
-            try:
-                os.remove(pth)
-            except FileNotFoundError:
-                pass
-    try:
-        write_owner(cfg, jid, ds, rid, runner, at, manual=manual, fire_at=fire_at, bridge_instance=inst, trigger="run_now" if manual else "clock")
-    except Exception:
-        C.remove_claim(cp)
-        raise
+    with C.claim_lock(cfg, jid):
+        C.sweep_stale_claim(cfg, cp, at)
+        C.sweep_dead_claims(cfg, jid)
+        if C.other_run_live(cfg, job, ds, at):
+            return {"ok": False, "reason": "running_elsewhere"}
+        try:
+            os.mkdir(cp)
+        except FileExistsError:
+            return {"ok": False, "reason": "running_elsewhere"}
+        # Recheck the terminal markers now that the claim is ours: a run that finished after the first check released its claim and left a marker.
+        if not (manual and again) and (os.path.exists(C.ran_path(cfg, jid, ds)) or (not manual and C.prior_form_done(cfg, job, ds))):
+            C.remove_claim(cp)
+            return {"ok": False, "reason": "already_done"}
+        if not manual and (os.path.exists(C.failed_path(cfg, jid, ds)) or os.path.exists(C.stalled_path(cfg, jid, ds))):
+            C.remove_claim(cp)
+            return {"ok": False, "reason": "failed_today"}
+        if manual:                                   # under the claim: Run now clears the day's failure, stall and (with `again`) done marker
+            for pth in (C.failed_path(cfg, jid, ds), C.stalled_path(cfg, jid, ds)) + ((C.ran_path(cfg, jid, ds),) if again else ()):
+                try:
+                    os.remove(pth)
+                except FileNotFoundError:
+                    pass
+        try:
+            write_owner(cfg, jid, ds, rid, runner, at, manual=manual, fire_at=fire_at, bridge_instance=inst, trigger="run_now" if manual else "clock",
+                        extra={"once": job.get("once")})      # the schedule this claim ran under (finish disables only that one-shot)
+        except Exception:
+            C.remove_claim(cp)
+            raise
     return {"ok": True, "run_id": rid, "ds": ds}
 
 
@@ -738,7 +747,7 @@ def _finish_run(cfg, jid, req, at=None):
                      "trigger_kind": own.get("trigger") or "clock"})
     C.remove_claim(C.claim_path(cfg, jid, ds))
     if ok:
-        C.disable_once(cfg, jid)                              # a finished one-shot switches itself off
+        C.disable_once(cfg, jid, **({"once": own["once"]} if "once" in own else {}))   # a finished one-shot switches itself off
         job = next((j for j in C.load_jobs(cfg) if isinstance(j, dict) and j.get("id") == jid), None)
         if job is not None:
             C.settle_run_now(cfg, job, ds, at, own)                # a Run now that worked settles the job's stalled slots
@@ -845,14 +854,15 @@ def start_headless(cfg, jid, again=False, at=None):
     os.makedirs(cfg["state_dir"], exist_ok=True)
     os.makedirs(cfg["logs_dir"], exist_ok=True)
     cp = C.claim_path(cfg, jid, ds)
-    C.sweep_stale_claim(cfg, cp, at)
-    C.sweep_dead_claims(cfg, jid)
-    if C.other_run_live(cfg, job, ds, at):
-        return _refuse("already_running", "this job is already running")
-    try:
-        os.mkdir(cp)
-    except FileExistsError:
-        return _refuse("already_running", "this job is already running")
+    with C.claim_lock(cfg, jid):
+        C.sweep_stale_claim(cfg, cp, at)
+        C.sweep_dead_claims(cfg, jid)
+        if C.other_run_live(cfg, job, ds, at):
+            return _refuse("already_running", "this job is already running")
+        try:
+            os.mkdir(cp)
+        except FileExistsError:
+            return _refuse("already_running", "this job is already running")
     for pth in (C.failed_path(cfg, jid, ds), C.stalled_path(cfg, jid, ds)) + ((C.ran_path(cfg, jid, ds),) if again else ()):
         try:
             os.remove(pth)
@@ -970,16 +980,7 @@ def tcc_suspected(cfg, block):
 
 
 def _beat_age(path, at):
-    try:
-        t = datetime.datetime.fromisoformat(C._read_bytes(path).decode("utf-8").strip())
-        if t.tzinfo is not None:
-            t = _aware_to_local(t.isoformat())
-        return max(0, int((at - t).total_seconds()))
-    except (ValueError, OSError):
-        try:
-            return max(0, int(time.time() - os.path.getmtime(path)))
-        except OSError:
-            return None
+    return C.beat_age_s(path, at)
 
 
 def health(cfg, at=None):
@@ -1020,7 +1021,7 @@ def health(cfg, at=None):
     for jid, ds, own in owners(cfg):
         if os.path.isdir(C.claim_path(cfg, jid, ds)) and own.get("claimed_at"):
             try:
-                if (at - _aware_to_local(own["claimed_at"])).total_seconds() > limit * 60:
+                if C.elapsed_s(at, own["claimed_at"]) > limit * 60:
                     add("run_hung", jid)
             except ValueError:
                 pass
@@ -1183,7 +1184,8 @@ def wait_notices(cfg, at=None, prev_beat=""):
         return out
     if prev_beat:                         # the first tick after a sleep runs before the bridge's first poll: its stale beat proves nothing
         try:
-            if (at - datetime.datetime.fromisoformat(prev_beat.strip())).total_seconds() > 2 * TICK_INTERVAL_S:
+            pb = C.parse_beat(prev_beat)
+            if (C.localize(at).astimezone(datetime.timezone.utc) - C.localize(pb).astimezone(datetime.timezone.utc)).total_seconds() > 2 * TICK_INTERVAL_S:
                 return out
         except ValueError:
             pass

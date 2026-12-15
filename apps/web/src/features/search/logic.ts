@@ -110,13 +110,20 @@ export function searchCached(
         ],
         [cardish ? (m.text ?? '') : appText, 'card'],
       ]
-      for (const [text, where] of candidates) {
-        const f = foldForSearch(text)
-        if (text && terms.every((t) => f.includes(t)) && !excluded.some((t) => f.includes(t))) {
-          rows.push({ m, text, where })
-          break
-        }
-      }
+      const folded = candidates.map(([text]) => foldForSearch(text))
+      let hit = candidates.findIndex(
+        ([text], i) =>
+          text && terms.every((t) => folded[i]?.includes(t)) && !excluded.some((t) => folded[i]?.includes(t)),
+      )
+      // words may be split across fields (a caption and a filename): all must match collectively, then show a field with one
+      if (
+        hit < 0 &&
+        terms.every((t) => folded.some((f) => f.includes(t))) &&
+        !excluded.some((t) => folded.some((f) => f.includes(t)))
+      )
+        hit = folded.findIndex((f) => terms.some((t) => f.includes(t)))
+      const picked = candidates[hit]
+      if (picked) rows.push({ m, text: picked[0], where: picked[1] })
     }
   }
   rows.sort((a, b) => b.m.created_at.localeCompare(a.m.created_at))

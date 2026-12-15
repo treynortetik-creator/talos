@@ -29,19 +29,31 @@ class MemStore implements SdkStore {
 type Refusal = 'kit' | 'tamper' | 'policy' | 'throws' | null
 
 function rig(
-  o: { runtime?: () => 'cli' | 'sdk'; queryThrows?: () => boolean; store?: SdkStore; refusal?: Refusal } = {},
+  o: {
+    runtime?: () => 'cli' | 'sdk'
+    queryThrows?: () => boolean
+    store?: SdkStore
+    refusal?: Refusal
+    interruptNever?: boolean
+  } = {},
 ) {
   const clock = fakeClock()
-  const sdk = fakeSdkQuery({})
+  const sdk = fakeSdkQuery(o.interruptNever ? { interruptNever: true } : {})
   const audits: Array<[string, Record<string, string> | undefined]> = []
-  const state = { refusal: (o.refusal === undefined ? 'kit' : o.refusal) as Refusal, plans: 0 }
+  const state = {
+    refusal: (o.refusal === undefined ? 'kit' : o.refusal) as Refusal,
+    plans: 0,
+    noLogin: false,
+    max: null as number | null,
+  }
   const port: SdkThreadPort = {
     clock,
     queryFn: ((p) => {
       if (o.queryThrows?.()) throw new Error('could not launch')
       return (sdk.queryFn as unknown as SdkQueryFn)(p)
     }) as SdkQueryFn,
-    threads: () => [FAKE_THREAD],
+    threads: () => [FAKE_THREAD, WORK],
+    maxLive: () => state.max,
     runtime: o.runtime ?? (() => 'sdk'),
     plan: (r: WorkerPlanRequest) => {
       state.plans++
@@ -78,7 +90,7 @@ function rig(
       }
     },
     ...hostPart(),
-    loginEnv: () => ({ PATH: '/usr/bin', HOME: '/home/alex' }),
+    loginEnv: () => (state.noLogin ? null : { PATH: '/usr/bin', HOME: '/home/alex' }),
     sessionSaved: () => true,
     newSessionId: () => 'aaaaaaaa-0000-4000-8000-000000000001',
     nonce: () => 'ab'.repeat(16),
@@ -100,6 +112,7 @@ const mk = (o?: Parameters<typeof rig>[0]) => {
   return r
 }
 const ID = FAKE_THREAD.id
+const WORK = { ...FAKE_THREAD, id: 'work', cwd: '/home/alex/work' }
 const tick = async (r: ReturnType<typeof rig>, ms: number) => {
   r.clock.advance(ms)
   await flush()
@@ -310,4 +323,51 @@ it('never starts a retry while a start is under way, from a message or any calle
   clock.advance(120_000)
   await flush()
   expect(begun).toEqual(['begin'])
+})
+
+it('keeps a failed thread parked across supervisor restore', async () => {
+  const store = new MemStore()
+  const first = mk({ store })
+  expect(await first.runner.notify(ID)).toBe('failed')
+  await first.runner.park(ID, 'owner')
+  await tick(first, 30_000)
+  expect(first.state.plans).toBe(1)
+  first.runner.detach()
+  const next = mk({ store, refusal: null })
+  await next.runner.restore()
+  await tick(next, 30_000)
+  expect(next.sdk.children).toHaveLength(0)
+})
+
+it('does not start a parked failed thread when its held retry comes due', async () => {
+  const r = mk()
+  expect(await r.runner.notify(ID)).toBe('failed')
+  r.state.noLogin = true // the retry begins, and is held for want of a login environment
+  await tick(r, 30_000)
+  expect(r.runner.stateOf(ID)).toBe('failed')
+  expect(r.clock.pending).toBe(1) // the held start's own timer
+  await r.runner.park(ID, 'owner')
+  r.state.noLogin = false
+  r.state.refusal = null
+  await tick(r, 10 * 60_000)
+  expect(r.sdk.children).toHaveLength(0)
+})
+
+it('does not start a parked failed thread whose retry was waiting for a session to make room', async () => {
+  const r = mk({ interruptNever: true })
+  expect(await r.runner.notify(ID)).toBe('failed')
+  r.state.refusal = null
+  expect(await r.runner.notify('work')).toBe('started')
+  r.sdk.last().finishTurn()
+  await flush()
+  r.state.max = 1 // the retry has to end the idle session of the other thread first
+  await tick(r, 30_000)
+  expect(r.runner.stateOf('work')).toBe('stopping')
+  await r.runner.park(ID, 'owner') // while the retry waits for that session to end
+  await tick(r, 5_000) // the wait runs out
+  expect(r.runner.stateOf('work')).toBe('parked')
+  expect(r.sdk.children).toHaveLength(1)
+  expect(r.runner.stateOf(ID)).toBe('failed')
+  await tick(r, 10 * 60_000)
+  expect(r.sdk.children).toHaveLength(1)
 })

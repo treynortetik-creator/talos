@@ -165,6 +165,8 @@ describe('search screen on the captured frames', () => {
     expect(screen.getByTestId('search-empty-hint').textContent).toBe(
       'Try fewer words, or set the filters back to All threads and Any time',
     )
+    // a long unmatched word wraps inside the phone screen, as the thread menu's line does (#876)
+    expect(screen.getByText(/Nothing found for/).className).toContain('[overflow-wrap:anywhere]')
   })
 
   it('Show more pages with the cursor in newest order', async () => {
@@ -625,4 +627,37 @@ it('reports the exact count for one thousand cached matches', async () => {
     .map((s) => s.textContent)
     .find((text) => /1,?000/.test(text ?? ''))
   expect(count).toMatch(/^1,?000 matches$/)
+})
+
+it('identifies an app-authored result as an app in search', async () => {
+  const { Message } = await import('@talos-app/protocol')
+  const { default: frame } = await import('../../../../packages/protocol/fixtures/frames/reply.app_view.json')
+  const m = Message.parse(frame.message)
+  expect(m.author).toBe('app')
+  const { client } = mountSearch({ offline: true })
+  act(() => client.store.setState({ messages: { [m.thread_id]: [m] } }))
+  await type('your note')
+  const row = await screen.findByTestId('hit-row')
+  expect(row.textContent).toContain(m.text)
+  expect(row.textContent).not.toContain(' · System · ')
+})
+
+it('thread search explains a timeout with the Mac online', async () => {
+  const { ThreadSearchPanel } = await import('../../src/features/search/ThreadSearchPanel.tsx')
+  const { SearchFallbackError } = await import('../../src/lib/client.ts')
+  const client = createFakeClient()
+  const request = vi
+    .spyOn(client.search, 'search')
+    .mockRejectedValueOnce(new SearchFallbackError('timeout', 'Timed out'))
+  render(
+    <ClientProvider client={client}>
+      <MemoryRouter>
+        <ThreadSearchPanel threadId="general" threadName="General" onClose={() => {}} />
+      </MemoryRouter>
+    </ClientProvider>,
+  )
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'orchard' } })
+  await waitFor(() => expect(screen.getByTestId('thread-search-status').textContent).toContain('on this device'))
+  expect(request).toHaveBeenCalledOnce()
+  expect(screen.getByTestId('thread-search-status').textContent).toMatch(/timed out|didn.t answer|timeout/i)
 })

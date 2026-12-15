@@ -207,7 +207,7 @@ export function ScheduleForm(p: Props) {
           >
             <IconBack />
           </button>
-          <h1 className="m-0 flex-1 font-display text-xl font-semibold">
+          <h1 className="m-0 min-w-0 flex-1 font-display text-xl font-semibold [overflow-wrap:anywhere]">
             {p.mode === 'create' ? 'New scheduled job' : `Edit ${opened?.name}`}
           </h1>
         </header>

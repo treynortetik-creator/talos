@@ -186,6 +186,8 @@ export type WatchDeps = {
   /** The uuid memory (kept across restarts). */
   seen: (key: string) => boolean
   mark: (key: string) => void
+  /** Forgets a mark: an offer that failed (history could not be written) is tried again on the next look. */
+  unmark?: (key: string) => void
   /** Did the owner end this thread's turn by hand at or after `at`? */
   ownerEndedSince: (thread: string, at: number) => boolean
   /** Offers the owner the card (or the plain line). Never throws. */
@@ -264,7 +266,14 @@ export class SessionErrorWatch {
     const started = e.started_at ? Date.parse(e.started_at) : Number.NaN
     void this.d
       .raise({ thread, session, found, ...(Number.isFinite(started) ? { startedAt: started } : {}) })
-      .catch((err) => this.d.warn?.('session error not offered', { thread, error: (err as Error).message }))
+      .catch((err) => {
+        // nothing reached the owner: the next look tries again (the mark above still stops a concurrent second send). A store
+        // closed by a stop while the offer was in flight throws here: this runs detached, so it must not throw out of the catch.
+        try {
+          this.d.unmark?.(key)
+        } catch {}
+        this.d.warn?.('session error not offered', { thread, error: (err as Error).message })
+      })
   }
 
   /** The turn-ending error at the end of this transcript, read once per change of the file. */

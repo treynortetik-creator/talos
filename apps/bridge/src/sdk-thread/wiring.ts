@@ -34,6 +34,7 @@ import {
 } from '../worker-lifecycle/index.ts'
 import { type ExpiryLine, watchAuthExpiry } from './auth-expiry.ts'
 import { childConfigDir } from './checks.ts'
+import { shareCommandsOf } from './command-share.ts'
 import { SdkContextRecorder } from './context-meter.ts'
 import { workerRuntime } from './default-runtime.ts'
 import { createOwnerCardSink, type OwnerCardDeps } from './owner-card.ts'
@@ -163,6 +164,7 @@ export function createSdkRunner(p: SdkWiringPieces) {
       expired?.(t, m)
       noteInit(p.home, t, m) // what a start shows of Nyx, for an agent the owner added it to
       usage.onMessage(t, s, m, q)
+      shareCommandsOf(p.home, p.clock, t, m, q, s) // the thread's own `/` list, for the app's picker (command-share.ts)
       context.onMessage(t, s, m) // the thread's context meter (context-meter.ts)
       context.syncWindow(t, s, m, q) // its window is the session's own, as /context says it (#1533)
     },
@@ -210,7 +212,7 @@ export function createSdkRunner(p: SdkWiringPieces) {
     }
     // a command can wait for the CLI's answer (up to 12 s): it runs apart from the wake loop, so a Stop for this thread is not held behind it
     void runner
-      .slash(id, wake.text ?? '')
+      .slash(id, wake.text ?? '', { owner: wake.by === 'owner' })
       .then((a) => p.post?.(id, a.text)?.catch(() => undefined))
       .catch(() => p.audit('sdk_slash_failed', { thread: id }))
   }

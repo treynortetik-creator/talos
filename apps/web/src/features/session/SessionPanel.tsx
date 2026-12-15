@@ -23,6 +23,7 @@ import { Badge, Button, Tabs, TabsContent, TabsList, TabsTrigger } from '../../u
 import { StatusDot } from '../../ui/StatusDot.tsx'
 import { AgentsList, OfflineBadge, useAgentsView } from '../agents/AgentsList.tsx'
 import { chipLabel, EMPTY_TEXT } from '../agents/logic.ts'
+import { AddToolButton } from '../mcp-add/AddToolButton.tsx'
 import { useWriteBlock } from '../settings/offline.ts'
 import { PendingWakes } from '../thread-sessions/PendingWakes.tsx'
 import { useWorkersStatus, WORKER_STATE_TEXT } from '../thread-sessions/store.ts'
@@ -42,6 +43,7 @@ import {
   usedPct,
   WARN_USED_PCT,
 } from './logic.ts'
+import { McpTab } from './McpTab.tsx'
 import { PLUGIN_WEB_WORDS } from './pluginWords.ts'
 import { spendAsOf, spendOf, spendWords } from './spend.ts'
 import { type Outcome, useSession, useSessionController } from './store.ts'
@@ -536,26 +538,6 @@ function CommandsTab({ inventory }: { inventory: SessionInventoryT | undefined }
   )
 }
 
-function McpTab({ inventory }: { inventory: SessionInventoryT | undefined }) {
-  if (!inventory || inventory.mcp_servers.length === 0)
-    return <p className="m-0 py-3 text-sm text-text-2">No tools listed.</p>
-  return (
-    <ul className="m-0 list-none divide-y divide-line p-0 py-1">
-      {inventory.mcp_servers.map((s) => (
-        <li key={s.name} className="flex min-h-11 items-center justify-between gap-3 py-2">
-          <span className="min-w-0 truncate text-sm font-medium">{s.name}</span>
-          <span className="flex items-center gap-2 text-xs text-text-2">
-            {s.tools} {s.tools === 1 ? 'action' : 'actions'}
-            <Badge tone={s.status === 'connected' ? 'ok' : 'neutral'}>
-              {s.status === 'connected' ? 'Connected' : 'Unknown'}
-            </Badge>
-          </span>
-        </li>
-      ))}
-    </ul>
-  )
-}
-
 export function PluginsTab({ inventory }: { inventory: SessionInventoryT | undefined }) {
   return (
     <>
@@ -678,7 +660,8 @@ export function SessionPanel({ threadId, inline }: { threadId: string; inline?: 
             <CommandsTab inventory={inventory} />
           </TabsContent>
           <TabsContent value="mcp">
-            <McpTab inventory={inventory} />
+            <McpTab inventory={inventory} threadId={threadId} />
+            <AddToolButton />
           </TabsContent>
           <TabsContent value="plugins">
             <PluginsTab inventory={inventory} />

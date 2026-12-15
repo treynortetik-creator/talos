@@ -309,7 +309,26 @@ export async function appsDoctor(a: {
   else a.add('ok', 'apps Claude Code version', live ? `${live}, matches the scan` : 'no live session recorded yet')
   if (c.catalog.servers.some((s) => s.resources.some((r) => r.state === 'needs_reapproval')))
     a.add('warn', 'apps re-approval', 'an app changed how it labels its tools; run: talos-app apps scan')
-  if (eligible.length === 0) return
+  // The scan check also reports a newly available app, so it runs even when no server has an approved app yet (the hook checks below need one).
+  const deepCheck = async (): Promise<void> => {
+    const lines: string[] = []
+    const quiet: CliIO = { ...a.io, out: (l) => void lines.push(l), err: (l) => void lines.push(l) }
+    const code = await cmdApps(a.env, ['scan', '--check', '--agent-dir', a.agentDir], quiet, a.deps)
+    a.add(
+      code === 0 ? 'ok' : 'warn',
+      'apps scan --check',
+      code === 0
+        ? 'no drift'
+        : lines
+            .filter((l) => l.startsWith('drift:') || l.startsWith('talos-app:'))
+            .join(' | ')
+            .slice(0, 400) || 'drift',
+    )
+  }
+  if (eligible.length === 0) {
+    if (a.deep) await deepCheck()
+    return
+  }
   const file = join(a.agentDir, '.claude', 'settings.local.json')
   let cfg: {
     hooks?: Record<
@@ -377,21 +396,7 @@ export async function appsDoctor(a: {
       a.add('FAIL', 'apps gate runs', (e as Error).message)
     }
   }
-  if (a.deep) {
-    const lines: string[] = []
-    const quiet: CliIO = { ...a.io, out: (l) => void lines.push(l), err: (l) => void lines.push(l) }
-    const code = await cmdApps(a.env, ['scan', '--check', '--agent-dir', a.agentDir], quiet, a.deps)
-    a.add(
-      code === 0 ? 'ok' : 'warn',
-      'apps scan --check',
-      code === 0
-        ? 'no drift'
-        : lines
-            .filter((l) => l.startsWith('drift:') || l.startsWith('talos-app:'))
-            .join(' | ')
-            .slice(0, 400) || 'drift',
-    )
-  }
+  if (a.deep) await deepCheck()
 }
 
 /**

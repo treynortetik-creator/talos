@@ -669,9 +669,10 @@ function QuietWindow({
         />
       </Row>
       {quiet !== null && (
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Input
             type="time"
+            className="min-w-0 flex-1 basis-36"
             aria-label="Quiet hours start"
             disabled={readOnly}
             value={start}
@@ -682,6 +683,7 @@ function QuietWindow({
           <span className="text-text-2">to</span>
           <Input
             type="time"
+            className="min-w-0 flex-1 basis-36"
             aria-label="Quiet hours end"
             disabled={readOnly}
             value={end}

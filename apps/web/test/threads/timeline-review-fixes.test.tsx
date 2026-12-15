@@ -271,4 +271,12 @@ describe('unreadMarker (pure)', () => {
     expect(unreadMarker([r(1)], 2, undefined, true)).toEqual({ key: null, needMore: true })
     expect(unreadMarker([r(1)], 2, undefined, false)).toEqual({ key: null, needMore: false })
   })
+  it('places the count-only unread marker on the incoming share', () => {
+    const rows = [
+      { key: 'previous', author: 'agent', seq: 8, via: 'app' },
+      { key: 'shared', author: 'owner', seq: 9, via: 'share' },
+    ]
+    expect(unreadMarker(rows, 1, 8, false).key).toBe('shared')
+    expect(unreadMarker(rows, 1, undefined, false).key).toBe('shared')
+  })
 })

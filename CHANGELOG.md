@@ -3,7 +3,16 @@
 ## Compaction
 
 - When a conversation is compacted, your agent now also keeps recent one-line dated lessons, this project's recent feedback memories and a root learnings file, and says how many older lessons did not fit.
+## MCP servers
 
+- `/mcp reconnect <name>` redials one MCP server and `/mcp sign-out <name>` forgets its sign-in, from the phone. A server you switch off with `/mcp disable <name>` now stays off after the session restarts, until you switch it on again with `/mcp enable <name>`.
+## Sign in to a tool from your phone
+
+- A tool (MCP server) that needs you to sign in now gets a "Sign in to <name>" card in your main chat on its own, once for each time Main starts, and it shows the address of the tool so you can see where you are signing in. Tap its button: your signed device asks for the sign-in page, and only that reply carries the page address, which opens in a new tab. If the page ends on an error (your phone cannot reach the address on your computer), copy the address and paste it under the button, then tap Done. The pasted address must be the very address the sign-in sends the browser back to, with one code and one state, or it is refused. A thread whose tool needs a sign-in shows a short "Sign in from Main" note instead: sign in from Main, then run `/mcp reconnect <name>` in the thread. `/mcp` now says "sign in needed" next to a tool that needs it. Only your signed device can start or finish a sign-in, the sign-in files are ones the agent cannot read, and nothing you paste is written to a log.
+
+## Add a tool
+
+- The Tools tab of the session panel has an "Add a tool" button. Paste a web address, or the command that starts a tool, give it a name, and your main agent can use it. Talos keeps the list in its own folder and never writes Claude's own settings. You can also pick tools you already set up in Claude (Talos only reads them, and you type any key or token again), remove a tool, and allow an added tool in a thread's tool list.
 ## Put back the last good setup
 
 - On a standard install, “Put back the last good setup” now finds the `talos-app` command the installer put in `~/.local/bin`, even when that folder is not on your shell’s PATH. Before, the restore was skipped with “talos-app not found”. The phone notices about it use the same command.
@@ -191,6 +200,10 @@
 - When the Talos Mac app is closed, a held agent start now says "waiting for the Talos app to open" instead of "the host seal is not intact", which read like a broken install. Nothing is wrong: the agent starts by itself a few seconds after the app opens. A real seal problem still shows the app's own reason.
 - Settings on the web and iPhone now groups everyday choices by task. Open Notifications & voice for quiet hours, or Account & devices to pair a phone. Manual setup and service controls are under Advanced.
 - In the new Settings, Set up my agent is on the Agent page, Quiet hours show their time zone with a link to change it, and the thread-name and message-text choices stay visible in the Mac window and iPhone app and say they apply to all your devices. An old Settings bookmark opens the group and panel its section moved to.
+
+## The Mac app says version 0.1.32
+
+- This release is 0.1.32. Switching the background Main off and on again in Settings now starts it again, and a plain quit no longer stops it; only "Quit and stop" does (#1555). The Tools tab of the session panel lists Main's tools and your claude.ai connectors, and its "Add a tool" button adds one from a web address or a start command; a tool that needs you to sign in gets a "Sign in" card in your main chat, and `/mcp` reconnect, sign-out, enable and disable work from the phone. Slash commands work in thread sessions too: the / picker lists the built-in commands and your skills, and /model and /effort stick for that thread. The Mac companion stays off the composer's Send and a dialog's Create button. A set-up Mac no longer opens on the Welcome screen, a copy opened from /Applications moves itself to your own Applications folder without asking, the agent always signs in as your own Mac account, even when the app was started by another tool (#1567), and long words and the largest text size stay inside a phone screen. Copy undo keeps hard-linked files linked on a Mac too (#1072). Plus well over a hundred smaller fixes across search, Memory, Library, Chronos, the relay and Windows set-up.
 
 ## The Mac app says version 0.1.31
 

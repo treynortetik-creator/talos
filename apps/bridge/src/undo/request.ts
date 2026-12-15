@@ -96,8 +96,23 @@ async function answer(ctx: BridgeContext, f: Of<'undo.request'>, early: (r: Resu
   }
 }
 
+/** Whether this request would be refused as a second undo; a failing lookup says no. */
+function refusedAsSecond(ctx: BridgeContext, f: Of<'undo.request'>): boolean {
+  try {
+    return ctx.undoCards?.undoRunningFor(f.message_id) === true
+  } catch {
+    return false
+  }
+}
+
 /** `finish` consumes the frame once the result is recorded. */
-export async function onUndoRequest(ctx: BridgeContext, f: Of<'undo.request'>, finish: () => void): Promise<void> {
+export async function onUndoRequest(
+  ctx: BridgeContext,
+  f: Of<'undo.request'>,
+  finish: () => void,
+  /** Set when Inbound took this frame off the thread's lane only to refuse it: if nothing would be refused now, it is handed back (`requeue`) untouched. */
+  fast?: { requeue: () => void },
+): Promise<void> {
   if (stored(ctx, f.control_id)) {
     resendUndoRequest(ctx, f.control_id)
     finish()
@@ -109,6 +124,8 @@ export async function onUndoRequest(ctx: BridgeContext, f: Of<'undo.request'>, f
     finish()
     return
   }
+  // no await between this check and propose()'s own, so what is refused here is refused there
+  if (fast && !refusedAsSecond(ctx, f)) return fast.requeue()
   let told = false
   const result = await answer(ctx, f, (r) => {
     told = true

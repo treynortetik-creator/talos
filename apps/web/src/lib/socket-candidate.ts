@@ -1,6 +1,12 @@
 // The resume race: the page comes back after a long absence, the old socket may have died without a close event, and a new
 // socket is dialled beside the probe of the old one. The first to prove the link alive stays; the other is let go.
-import { CARD_CODE_FEATURE, newUlid, QUIET_LINES_FEATURE, WIDE_FEATURES_FEATURE } from '@talos-app/protocol'
+import {
+  CARD_CODE_FEATURE,
+  newUlid,
+  QUIET_LINES_FEATURE,
+  SESSION_THREAD_COMMANDS_FEATURE,
+  WIDE_FEATURES_FEATURE,
+} from '@talos-app/protocol'
 import { releaseAllAcks } from './reloadHold.ts'
 import { RESUME_RACE_GRACE_MS } from './socket-constants.ts'
 import type { SocketCtx } from './socket-ctx.ts'
@@ -71,7 +77,10 @@ export function sendHello(c: SocketCtx, sock: WebSocket) {
       visible: c.isVisible(),
       // this build reads a features list of up to FEATURES_MAX: the relay then sends the bridge's whole list; and it draws a pairing code
       // (CardCodeSheet), so the relay may send this socket a `card.code` after its own tap
-      client: { ...c.info, features: [WIDE_FEATURES_FEATURE, QUIET_LINES_FEATURE, CARD_CODE_FEATURE] },
+      client: {
+        ...c.info,
+        features: [WIDE_FEATURES_FEATURE, QUIET_LINES_FEATURE, CARD_CODE_FEATURE, SESSION_THREAD_COMMANDS_FEATURE],
+      },
     }),
   )
 }

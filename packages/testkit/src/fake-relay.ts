@@ -1,10 +1,8 @@
 // FakeRelay: an in-process stand-in for the relay. A real ws server that speaks the protocol well enough for the
 // bridge and the web app to be built against it, and strict enough that a client which passes against it also passes
 // against a relay that follows the spec:
-//   /bridge  challenge -> hello -> ready. The Ed25519 signature AND key_id are ALWAYS checked (the relay generates a
-//            key pair; read `relay.bridgeKey`). Turn it off only with `bridgeAuth: 'off'`.
-//   /ws      hello (app) -> ready; routes message -> bridge, reply/card.* -> apps, assigns seq, acks. Optional session
-//            header and Origin checks (`appAuth`, `origin`) like the real upgrade guard.
+//   /bridge  challenge -> hello -> ready. Ed25519 signature AND key_id ALWAYS checked (`relay.bridgeKey`; `bridgeAuth: 'off'`).
+//   /ws      hello (app) -> ready; message -> bridge, reply/card.* -> apps, assigns seq, acks; optional `appAuth`/`origin` checks.
 //   HTTP     the bridge-signed routes (/bridge/post, /bridge/media/:id) under the real signature scheme, and /api/media.
 // Step-up: none since 2026-11-14. `mintStepup(purpose)` still hands out a token for tests that model an older app; it is never checked.
 // Two-stage ack: a bridge-bound consumable frame stays in the replay buffer until the bridge acks it with stage
@@ -155,7 +153,6 @@ export class FakeRelay {
       acceptBridgePost: (frame, raw, ack) => this.forwardBridgeFrame(null, frame, raw, ack),
     })
   }
-
   // ---- lifecycle -----------------------------------------------------------------------------------------------
 
   async start(port = 0): Promise<this> {
@@ -525,7 +522,10 @@ export class FakeRelay {
       case 'voice.local_result':
       case 'files.sent_list':
       case 'nyx.read_result':
+      case 'mcp_added.result':
       case 'readiness.response':
+      case 'mcp_sign_in_started':
+      case 'mcp_sign_in_completed':
       case 'thread.trace.response': {
         const p = this.readReqs.get(frame.request_id)
         if (!p || p.want !== frame.type) return // unknown, expired or the wrong answer type: dropped

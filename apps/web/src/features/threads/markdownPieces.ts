@@ -13,10 +13,10 @@ export function markdownPieces(text: string, threshold = CHUNK_THRESHOLD_CHARS):
   if (text.length <= threshold) return null
   // Line ends are normalised the way the Run button reads them, so a piece and the parsed blocks agree.
   const { chunks, definitions } = splitMarkdown(text.replace(/\r\n?/g, '\n'))
-  return chunks.map((c) =>
+  return chunks.map((c, i) =>
     c.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS
       ? { text: c.text, source: true }
-      : { text: withMarkdownDefinitions(c.text, definitions), source: false },
+      : { text: withMarkdownDefinitions(c.text, definitions, i), source: false },
   )
 }
 

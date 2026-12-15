@@ -1,0 +1,11 @@
+{
+  "v": 1,
+  "type": "mcp_sign_in_complete",
+  "id": "01JBF3V7Q8K2M4N6P8R0S2T4DV",
+  "ts": "2026-10-28T15:32:10.120Z",
+  "request_id": "01JBF3V7Q8K2M4N6P8R0S2T4DW",
+  "server": "docs",
+  "pasted": "http://localhost:3118/callback?code=c0de&state=s7ate",
+  "device_id": "d_rjxnk4xufxem5xago5zd",
+  "osig": "UHXlIhgXEe4z5ZKaxiMCgwFjdtFR7TBezVU02Ns4XKGT5As_8u0WIB_oyVBkKVTOtYeLaSIZlcHyYTNhEKhg4Q"
+}

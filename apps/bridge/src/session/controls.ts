@@ -26,6 +26,7 @@ import { OWNER_STOP_LINE } from '../sdk-thread/owner-stop.ts'
 import { dispatchMainControl, mainControlResult } from './sdk-main-control.ts'
 import { MainInventoryFeed, typedCheckInventory } from './sdk-main-inventory.ts'
 import { sdkStop } from './sdk-stop.ts'
+import { ThreadInventoryFeed, typedThreadInventory } from './sdk-thread-inventory.ts'
 import { sdkLeadFor, threadGone, typeCommand } from './typed-command.ts'
 
 type Of<T extends Frame['type']> = Extract<Frame, { type: T }>
@@ -47,9 +48,16 @@ export class SessionControls {
   private mainPending: string | undefined
   private readonly pending = new Map<string, Pending>()
   private readonly mainInventory: MainInventoryFeed
+  private readonly threadInventory: ThreadInventoryFeed
 
   constructor(private readonly ctx: BridgeContext) {
     this.mainInventory = new MainInventoryFeed(ctx)
+    this.threadInventory = new ThreadInventoryFeed(ctx)
+  }
+
+  /** The relay's `ready.features`: whether SDK threads' own `/` lists are sent (and judged) depends on it. */
+  setRelayFeatures(features: readonly string[]): void {
+    this.threadInventory.setRelayFeatures(features)
   }
 
   /** Stops every backstop timer (Bridge.stop). A pending control stays unconsumed, so the relay replays it. */
@@ -161,10 +169,14 @@ export class SessionControls {
     const ownSession = f.action === 'type_command' && leadThreadFor(ctx.config.config, f.thread_id) !== undefined
     // SDK Main has no mod: its own session's list (sdk-main-inventory.ts) stands in, so a skill it lists is typed too
     const mainList = () => (ctx.env?.mainSdk ? typedCheckInventory(ctx) : undefined)
+    const threadList = () => {
+      const lead = sdkLeadFor(ctx, f.thread_id)
+      return lead ? this.threadInventory.listOf(lead) : undefined
+    }
     const inventory =
       f.action === 'type_command'
         ? ownSession
-          ? undefined
+          ? typedThreadInventory(threadList()) // an SDK thread's own list (skills too); any other own session keeps the fixed one
           : (ctx.mod.snapshot().inventory ?? mainList())
         : ctx.mod.liveInventory()
     const modelValues = inventory?.models.map((m) => m.value)
@@ -290,6 +302,7 @@ export class SessionControls {
 
   pollMain() {
     this.mainInventory.tick() // SDK Main's `/` list goes to the app on the same poll
+    this.threadInventory.tick() // and so do the SDK threads' own
     if (!this.mainPending) return
     const r = mainControlResult(this.ctx.store.kvGet(`ctd:${this.mainPending}`))
     if (r && r.control_id === this.mainPending) this.finishMain(r)

@@ -3,7 +3,12 @@
 import { describe, expect, it } from 'vitest'
 import { markdownPieces, renderPieces } from '../../src/features/threads/markdownPieces.ts'
 import { renderMarkdown } from '../../src/lib/markdown.ts'
-import { LARGE_MARKDOWN_CHUNK_MAX_CHARS, splitMarkdown, withMarkdownDefinitions } from '../../src/lib/markdownChunks.ts'
+import {
+  LARGE_MARKDOWN_CHUNK_MAX_CHARS,
+  markdownDefinitions,
+  splitMarkdown,
+  withMarkdownDefinitions,
+} from '../../src/lib/markdownChunks.ts'
 
 const TARGET = 4 * 1024
 const para = (n: number) => `Paragraph ${n}: ${'word '.repeat(60).trim()}.`
@@ -188,6 +193,41 @@ describe('splitMarkdown: huge input', () => {
   })
 })
 
+describe('definitions around a piece', () => {
+  it('a piece after the first gets them before its own text, so the first definition of a label wins', () => {
+    const defs = '[g]: https://example.com/A\n[g]: https://example.com/B'
+    expect(withMarkdownDefinitions('text', defs, 5)).toBe(`${defs}\n\ntext`)
+    expect(withMarkdownDefinitions('text', defs, 0)).toBe(`text\n\n${defs}`)
+  })
+  it('a later piece that redefines a label still links to the document’s first definition', () => {
+    const text = `[g]: https://example.com/A\n\n${paras(30)}\n\n[g]: https://example.com/B\n\nSee [x][g].`
+    const pieces = markdownPieces(text, 1024) ?? []
+    expect(pieces.length).toBeGreaterThan(2)
+    const html = pieces.map((p) => renderMarkdown(p.text)).join('')
+    expect(html).toContain('<a href="https://example.com/A"')
+    expect(html).not.toContain('https://example.com/B"')
+  })
+  it('the prepended definitions never join the piece’s first line (heading, underline, list)', () => {
+    const defs = '[a]: https://example.com/a'
+    for (const first of ['Setext\n=====', '---', '> quote', '- item', '    code']) {
+      const html = renderMarkdown(withMarkdownDefinitions(`${first}\n\nmore`, defs, 2))
+      expect(html).toBe(renderMarkdown(`${first}\n\nmore`))
+    }
+  })
+  for (const open of ['<pre>', '<!--', '<?', '<script>', '<style>']) {
+    for (const index of [0, 3]) {
+      it(`an unclosed ${open} line stays inside its paragraph (piece ${index})`, () => {
+        const text = `Use this\n${open}\nfor layout`
+        const plain = renderMarkdown(text)
+        expect(plain.match(/<p>/g)).toHaveLength(1)
+        for (const defs of ['', '[a]: https://example.com/a']) {
+          expect(renderMarkdown(withMarkdownDefinitions(text, defs, index))).toBe(plain)
+        }
+      })
+    }
+  }
+})
+
 describe('the pieces draw the same page as the whole text', () => {
   const doc = (n: number) =>
     [
@@ -257,5 +297,41 @@ describe('the pieces draw the same page as the whole text', () => {
   it('withMarkdownDefinitions adds the shared definitions after a piece', () => {
     expect(withMarkdownDefinitions('text', '[a]: https://example.com')).toBe('text\n\n[a]: https://example.com')
     expect(withMarkdownDefinitions('text', '')).toBe('text')
+  })
+})
+
+describe('markdownDefinitions: the definitions of a whole text', () => {
+  it('is what splitMarkdown collects (fenced lines left out, order kept), whatever the piece size', () => {
+    const text = ['[a]: https://a.test', '```\n[fenced]: https://f.test\n```', para(1), '[B]: https://b.test "t"'].join(
+      '\n\n',
+    )
+    expect(markdownDefinitions(text)).toBe('[a]: https://a.test\n[B]: https://b.test "t"')
+    expect(markdownDefinitions(text)).toBe(splitMarkdown(text, 50).definitions)
+  })
+  it('is empty for a text with no line that can be a definition', () => {
+    expect(markdownDefinitions('')).toBe('')
+    expect(markdownDefinitions(`${paras(40)}\n\n[^note]: a footnote\n\nSee [a] and [b]: not at line start`)).toBe('')
+  })
+  it('agrees with the full split on a mixed sample, including forms a cheap check must not miss', () => {
+    const text = [
+      '---\ntitle: x\n---',
+      '[plain]: https://p.test',
+      "   [three]: <https://t.test/a b> 'single'",
+      '[esc\\]ape]: https://e.test',
+      '    [indented]: https://no.test',
+      '[^fn]: footnote',
+      '~~~\n[in-fence]: https://f.test\n~~~',
+      '<div>\n[in-html]: https://h.test\n</div>',
+      '# Heading\n[after-heading]: https://ah.test',
+      para(1),
+      'Prose line\n[not-a-def]: https://x.test',
+      '[last]: https://l.test (paren title)',
+    ].join('\n\n')
+    const full = splitMarkdown(text, Number.POSITIVE_INFINITY).definitions
+    expect(full).toContain('[esc\\]ape]: https://e.test')
+    expect(full).not.toContain('in-fence')
+    expect(markdownDefinitions(text)).toBe(full)
+    const crlf = text.replace(/\n/g, '\r\n')
+    expect(markdownDefinitions(crlf)).toBe(splitMarkdown(crlf, Number.POSITIVE_INFINITY).definitions)
   })
 })

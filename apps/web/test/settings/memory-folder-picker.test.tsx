@@ -39,3 +39,50 @@ it('clears the saved confirmation when a box is checked after saving', async () 
   fireEvent.click(screen.getByRole('checkbox', { name: /^journal/ }))
   expect(screen.queryByText(/^Saved\./)).toBeNull()
 })
+
+it('keeps still-listed checked folders when a save is refused because one was renamed', async () => {
+  const client = setup()
+  vi.spyOn(client.memoryFolders!, 'list').mockResolvedValue({
+    chosen: [],
+    folders: [
+      { name: 'notes', notes: 1 },
+      { name: 'journal', notes: 2 },
+    ],
+  } as never)
+  vi.spyOn(client.memoryFolders!, 'set').mockResolvedValue({
+    chosen: [],
+    folders: [
+      { name: 'archive', notes: 1 },
+      { name: 'journal', notes: 2 },
+    ],
+    error: "One of those folders isn't in your agent folder any more. Pick again.",
+  } as never)
+  renderWith(<MemoryFoldersSection readOnly={false} />, client)
+  fireEvent.click(await screen.findByRole('checkbox', { name: /^journal/ }))
+  fireEvent.click(screen.getByRole('checkbox', { name: /^notes/ }))
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  expect((await screen.findByRole('alert')).textContent).toContain('Pick again')
+  expect((screen.getByRole('checkbox', { name: /^journal/ }) as HTMLInputElement).checked).toBe(true)
+  expect((screen.getByRole('checkbox', { name: /^archive/ }) as HTMLInputElement).checked).toBe(false)
+  expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(false)
+})
+
+it('does not save over a folder another tab saved: it shows the newer choice and asks to review', async () => {
+  const client = setup()
+  const folders = [
+    { name: 'notes', notes: 1 },
+    { name: 'journal', notes: 2 },
+  ]
+  const list = vi.spyOn(client.memoryFolders!, 'list')
+  list.mockResolvedValueOnce({ chosen: [], folders } as never)
+  const set = vi.spyOn(client.memoryFolders!, 'set').mockResolvedValue({ chosen: ['journal'], folders } as never)
+  renderWith(<MemoryFoldersSection readOnly={false} />, client)
+  fireEvent.click(await screen.findByRole('checkbox', { name: /^journal/ }))
+  // another tab saved notes meanwhile
+  list.mockResolvedValue({ chosen: ['notes'], folders } as never)
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  expect((await screen.findByRole('alert')).textContent).toContain('another')
+  expect(set).not.toHaveBeenCalled()
+  expect((screen.getByRole('checkbox', { name: /^notes/ }) as HTMLInputElement).checked).toBe(true)
+  expect((screen.getByRole('checkbox', { name: /^journal/ }) as HTMLInputElement).checked).toBe(true)
+})

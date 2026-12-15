@@ -8,8 +8,6 @@ import type { BridgeContext } from '../context.ts'
 import * as frames from '../frames-out.ts'
 import { writeJsonAtomic } from '../fsutil.ts'
 import { sdkMainState } from '../main-wake.ts'
-import type { SdkSlashCommand } from '../sdk-thread/command-inventory.ts'
-import { initCommandNames } from '../sdk-thread/slash.ts'
 import { readSmallFile } from '../small-file.ts'
 
 export const MAIN_INVENTORY_FILE = 'run/main-sdk-inventory'
@@ -18,21 +16,7 @@ const MAIN_INVENTORY_MAX_BYTES = 256 * 1024
 /** An unchanged list is sent again this often, so a relay that restarted learns it (the mod's list does the same). */
 export const MAIN_INVENTORY_BEAT_MS = 60_000
 
-/**
- * Host side: the commands an SDK system message gives. A `commands_changed` push (and the start's initialization result) carries the
- * whole list (the SDK says to replace the cached one with a push); an `init` message is answered by asking the session
- * (`supportedCommands()`), else by the names it lists (`slash_commands` and `skills`).
- */
-export async function commandsOfMessage(
-  q: { supportedCommands?: () => Promise<unknown> },
-  msg: { subtype?: unknown; commands?: unknown; slash_commands?: unknown; skills?: unknown },
-  within: <T>(p: Promise<T>) => Promise<T>,
-): Promise<SdkSlashCommand[]> {
-  if (Array.isArray(msg.commands)) return msg.commands
-  const live = q.supportedCommands ? await within(q.supportedCommands()).catch(() => null) : null
-  if (Array.isArray(live)) return live
-  return [...initCommandNames(msg.slash_commands), ...initCommandNames(msg.skills)].map((name) => ({ name }))
-}
+export { commandsOfMessage } from '../sdk-thread/command-inventory.ts' // shared with the thread runner (sdk-thread/command-share.ts)
 
 /** Host side: the list Main's session has now, for the run `epoch`. */
 export function writeMainInventory(home: string, epoch: string, inventory: SessionInventoryT): void {

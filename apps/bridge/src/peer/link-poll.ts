@@ -5,5 +5,7 @@ import { collectPeerLinks } from './link-collect.ts'
 
 export async function notePeers(ctx: BridgeContext): Promise<number> {
   await collectPeerLinks(ctx)
-  return notePeerChanges(ctx)
+  const posted = await notePeerChanges(ctx)
+  if (ctx.mode === 'live' && !ctx.worker) await ctx.peers?.announceRemoved()
+  return posted
 }

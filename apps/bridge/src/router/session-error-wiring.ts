@@ -66,22 +66,30 @@ export function wireSessionErrors(
       return dir ? lastRecordUuid(dir, cwd, session) : undefined
     },
   })
+  const failed = new Set<string>() // threads whose last offer failed
   return new SessionErrorWatch({
     claudeDir,
     now: () => ctx.clock.now(),
     sinceMs: ctx.clock.now() - SINCE_SLACK_MS,
     seen: (key) => ctx.store.kvGet(key) !== undefined,
     mark: (key) => ctx.store.kvSet(key, String(ctx.clock.now())),
+    unmark: (key) => ctx.store.kvDelete(key),
     ownerEndedSince: (thread, at) => turnEndedSince(ctx, thread, at),
     raise: async (e) => {
-      ctx.store.kvSet(stopToldKey(e.thread), String(ctx.clock.now())) // the quiet notice then does not repeat it (stop-watch.ts)
       noteStopRecord(ctx, e.thread, e.session, e.found.uuid)
+      // told ahead, so the quiet notice does not speak while the card is still being sent; but not on a retry after a failure: that would
+      // re-mute the quiet notice on every look for as long as the offer keeps failing
+      const retry = failed.has(e.thread)
+      if (!retry) ctx.store.kvSet(stopToldKey(e.thread), String(ctx.clock.now())) // the quiet notice then does not repeat it (stop-watch.ts)
       try {
         await ctx.sessionErrors?.raise(e)
       } catch (err) {
+        failed.add(e.thread)
         ctx.store.kvDelete(stopToldKey(e.thread)) // nothing was told: the quiet notice may speak
         throw err
       }
+      failed.delete(e.thread)
+      if (retry) ctx.store.kvSet(stopToldKey(e.thread), String(ctx.clock.now()))
     },
     warn: (msg, f) => ctx.log.warn(msg, f),
   })

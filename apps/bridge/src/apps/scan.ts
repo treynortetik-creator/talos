@@ -471,8 +471,9 @@ async function evaluateServer(
     const prevRes = old?.resources.find((r) => r.uri === uri)
     const boundTools = tools.filter((t) => t.resource_uri === uri)
     const decided = iso(d.now())
-    const refuse = (reason: string): CatalogResourceT => {
-      result.refused++
+    // `placeholder`: only the entry a read-only scan keeps for an app nobody has decided on; it is no refusal, so it is not counted or announced
+    const refuse = (reason: string, placeholder = false): CatalogResourceT => {
+      if (!placeholder) result.refused++
       if (d.check) {
         if (prevRes?.state === 'approved' || prevRes?.state === 'needs_reapproval')
           result.drift.push({ server: s.server, uri, what: `could not verify approved app: ${reason}` })
@@ -482,7 +483,7 @@ async function evaluateServer(
           JSON.stringify({ at: decided, server: s.server, source: s.source, uri, decision: 'refused', reason }),
         )
       }
-      io.print(`Refused ${uri} (${s.server}): ${reason}`)
+      if (!placeholder) io.print(`Refused ${uri} (${s.server}): ${reason}`)
       return {
         uri,
         html_sha256: prevRes?.html_sha256 ?? '0'.repeat(64),
@@ -606,7 +607,7 @@ async function evaluateServer(
       result.drift.push({ server: s.server, uri, what: prevRes.reapproval_diff ?? 'needs re-approval' })
     else if (!prevRes) result.drift.push({ server: s.server, uri, what: 'new app' })
     if (d.check) {
-      resources.push(prevRes ?? refuse('not approved yet'))
+      resources.push(prevRes ?? refuse('not approved yet', true))
       continue
     }
     const dl: string[] = [...lines]

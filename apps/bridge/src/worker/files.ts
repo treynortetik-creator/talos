@@ -94,7 +94,8 @@ export class WorkersReader {
     this.cached = {
       ...base,
       threads: { ...base.threads, ...sdk.threads },
-      unavailable: [...new Set([...base.unavailable, ...sdk.unavailable])],
+      // a valid runner entry is the authority for its thread: it clears what the superseded pane entry left unreadable
+      unavailable: [...new Set([...base.unavailable.filter((t) => !(t in sdk.threads)), ...sdk.unavailable])],
     }
     return this.cached
   }
@@ -111,6 +112,21 @@ export function readSupervisorWorkers(home: string): WorkersReadT | null {
 export const SDK_WORKERS_FILE = 'sdk-workers.json'
 /** The SDK runner's own file: the entries of the threads whose runtime is `sdk` (apps/bridge/src/sdk-thread/store.ts writes it). */
 export const sdkWorkersPath = (home: string) => join(home, SDK_WORKERS_FILE)
+
+/** The session id the runner holds for an SDK thread now (sdk-workers.json), or undefined: no entry, or none readable. */
+export function sdkLiveSessionId(home: string, thread: string): string | undefined {
+  try {
+    const all = (
+      JSON.parse(readFileSync(sdkWorkersPath(home), 'utf8')) as {
+        threads?: Record<string, { session_id?: unknown } | undefined>
+      }
+    ).threads
+    const id = all?.[thread]?.session_id
+    return typeof id === 'string' && id !== '' ? id : undefined
+  } catch {
+    return undefined
+  }
+}
 
 /**
  * The end of the runner's switch hold on a thread (sdk-workers.json `sdk_switching_until`, ms), or null. Not filtered by config: the

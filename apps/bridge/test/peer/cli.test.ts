@@ -1,7 +1,8 @@
 // `talos-app peer create|add|list|remove|rotate` against a fake relay (the FakeRelay's peer routes) and a key store in memory.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { peerInboxUrl } from '@talos-app/protocol'
 import { runCli } from '../../src/cli.ts'
 import { ConfigFile } from '../../src/config-file.ts'
 import { PEER_SECRET_SERVICE, PEERS_INBOUND_FILE, peerSecretAccount, readInboundPeers } from '../../src/peer/records.ts'
@@ -14,7 +15,7 @@ afterEach(async () => {
   h = undefined
 })
 
-async function cli(argv: string[], o: { secret?: string; terminal?: boolean } = {}) {
+async function cli(argv: string[], o: { secret?: string; terminal?: boolean; peer?: Record<string, unknown> } = {}) {
   const out: string[] = []
   const err: string[] = []
   const secrets = (h as Harness & { secrets?: ReturnType<typeof memorySecrets> }).secrets as ReturnType<
@@ -39,7 +40,7 @@ async function cli(argv: string[], o: { secret?: string; terminal?: boolean } = 
       now: () => Date.now(),
     },
     { TALOS_APP_HOME: (h as Harness).home, TALOS_APP_RELAY_URL: (h as Harness).relay.httpUrl },
-    { peer: { secrets } },
+    { peer: { secrets, ...o.peer } },
   )
   return { code, out: out.join('\n'), err: err.join('\n'), asked }
 }
@@ -190,5 +191,132 @@ describe('talos-app peer', () => {
       secret: FAKE_SECRET,
     })
     expect(addPlay.out).not.toContain('both sides must use the same name')
+  })
+
+  test('refreshing a key at the same address preserves fleet membership', async () => {
+    const h = await start()
+    const url = 'https://relay.example.com/hook/peer/cn_abc'
+    const file = new ConfigFile(join(h.home, 'config.json'))
+    file.update((c) => ({ ...c, peers: [{ name: 'work', url, daily_cap: 9, fleet: true }] }))
+    const result = await cli(['peer', 'add', 'work', '--url', url], { secret: FAKE_SECRET })
+    expect(result.code, result.err).toBe(0)
+    expect(config().peers[0]?.fleet).toBe(true)
+  })
+
+  test('peer create can be retried after its local record write fails', async () => {
+    const hh = await start()
+    const path = join(hh.home, PEERS_INBOUND_FILE)
+    mkdirSync(path)
+    try {
+      const failed = await cli(['peer', 'create', 'work'])
+      expect(failed.code).not.toBe(0)
+    } finally {
+      rmdirSync(path)
+    }
+    expect(readInboundPeers(hh.home)).toHaveLength(0)
+    const retry = await cli(['peer', 'create', 'work'])
+    expect(retry.code, retry.err).toBe(0)
+  })
+
+  test('when the record write and the secret file clean-up both fail, the relay inbox is still taken off', async () => {
+    const hh = await start()
+    mkdirSync(join(hh.home, PEERS_INBOUND_FILE))
+    try {
+      const r = await cli(['peer', 'create', 'work'], {
+        terminal: false,
+        peer: {
+          agent: true,
+          deleteSecretFile: () => {
+            throw new Error('read-only file system')
+          },
+        },
+      })
+      expect(r.code).not.toBe(0)
+      expect(hh.relay.peers.rows.some((p) => p.name === 'work')).toBe(false)
+      expect(r.err).toContain('secret file could not be deleted')
+    } finally {
+      rmdirSync(join(hh.home, PEERS_INBOUND_FILE))
+    }
+  })
+
+  test('with an outbound link of the same name, the leftover hint never says to run a plain peer remove', async () => {
+    const hh = await start()
+    const url = peerInboxUrl('https://work.example.com', 'cn_' + 'a'.repeat(22))
+    new ConfigFile(join(hh.home, 'config.json')).update((c) => ({
+      ...c,
+      peers: [{ name: 'work', url, daily_cap: 9 }],
+    }))
+    mkdirSync(join(hh.home, PEERS_INBOUND_FILE))
+    const real = hh.relay.peers.remove.bind(hh.relay.peers)
+    hh.relay.peers.remove = () => ({ status: 500, body: { error: 'down' } })
+    try {
+      const r = await cli(['peer', 'create', 'work'])
+      expect(r.code).not.toBe(0)
+      expect(r.err).toContain('peer remove work --inbox-only')
+      expect(r.err.replaceAll('peer remove work --inbox-only', '')).not.toContain('peer remove work')
+    } finally {
+      hh.relay.peers.remove = real
+      rmdirSync(join(hh.home, PEERS_INBOUND_FILE))
+    }
+  })
+
+  test('peer remove --inbox-only takes the inbox away and leaves an outbound link of that name alone', async () => {
+    const hh = await start()
+    const made = await cli(['peer', 'create', 'work'])
+    expect(made.code, made.err).toBe(0)
+    const url = peerInboxUrl('https://work.example.com', 'cn_' + 'a'.repeat(22))
+    new ConfigFile(join(hh.home, 'config.json')).update((c) => ({
+      ...c,
+      peers: [{ name: 'work', url, daily_cap: 9 }],
+    }))
+    const r = await cli(['peer', 'remove', 'work', '--inbox-only'])
+    expect(r.code, r.err).toBe(0)
+    expect(hh.relay.peers.rows.some((p) => p.name === 'work')).toBe(false)
+    expect(readInboundPeers(hh.home)).toHaveLength(0)
+    expect(config().peers.map((p) => p.name)).toEqual(['work'])
+  })
+})
+
+describe('hints that clear only the inbound side name --inbox-only', () => {
+  const plainRemove = (s: string) => s.replaceAll('peer remove work --inbox-only', '').includes('peer remove work')
+
+  test('the create 409 hint', async () => {
+    await start()
+    expect((await cli(['peer', 'create', 'work'])).code).toBe(0)
+    const again = await cli(['peer', 'create', 'work'])
+    expect(again.code).toBe(1)
+    expect(again.err).toContain('peer remove work --inbox-only')
+    expect(plainRemove(again.err)).toBe(false)
+  })
+
+  test('the rotate success line, for a secret that leaked', async () => {
+    await start()
+    expect((await cli(['peer', 'create', 'work'])).code).toBe(0)
+    const r = await cli(['peer', 'rotate', 'work'])
+    expect(r.code, r.err).toBe(0)
+    expect(r.out).toContain('peer remove work --inbox-only')
+    expect(plainRemove(r.out)).toBe(false)
+  })
+
+  test('--inbox-only with no inbox of that name says there was nothing to remove, and leaves an outbound link alone', async () => {
+    const hh = await start()
+    const url = peerInboxUrl('https://work.example.com', 'cn_' + 'a'.repeat(22))
+    new ConfigFile(join(hh.home, 'config.json')).update((c) => ({
+      ...c,
+      peers: [{ name: 'work', url, daily_cap: 9 }],
+    }))
+    const r = await cli(['peer', 'remove', 'work', '--inbox-only'])
+    expect(r.code, r.err).toBe(0)
+    expect(r.out).toContain('There was no local record of an inbox "work"')
+    expect(r.out).not.toContain('Removed only')
+    expect(config().peers.map((p) => p.name)).toEqual(['work'])
+  })
+
+  test('--inbox-only with an inbox still says it removed it', async () => {
+    await start()
+    expect((await cli(['peer', 'create', 'work'])).code).toBe(0)
+    const r = await cli(['peer', 'remove', 'work', '--inbox-only'])
+    expect(r.code, r.err).toBe(0)
+    expect(r.out).toContain('Removed only the inbox "work"')
   })
 })

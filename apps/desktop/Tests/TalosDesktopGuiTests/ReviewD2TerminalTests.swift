@@ -139,9 +139,9 @@ final class TmuxWorld {
   }
 
   @discardableResult
-  nonisolated static func direct(_ sock: String, _ a: [String]) -> String {
+  nonisolated static func direct(_ sock: String, _ a: [String], tmux: String = realTmux) -> String {
     let p = Process()
-    p.executableURL = URL(fileURLWithPath: realTmux)
+    p.executableURL = URL(fileURLWithPath: tmux)
     p.arguments = ["-L", sock] + a
     let out = Pipe()
     p.standardOutput = out

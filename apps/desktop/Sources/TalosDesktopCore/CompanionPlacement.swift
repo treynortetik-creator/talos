@@ -168,6 +168,20 @@ public enum CompanionPlacement {
     return nearest ?? o
   }
 
+  /// What the page's keep-out rectangle is: an open sheet (no walk starts while it is open, issue 1535) or the message composer's
+  /// box (he may walk clear of it, issue 1416). The page says which; the shape of the rectangle cannot.
+  public enum KeepOutKind: Sendable { case sheet, composer }
+
+  /// Whether a walk from `start` along `path` (the far end, then back) may start with `keepOut` up. A sheet: never. The composer:
+  /// the whole stretch he covers, at his own height, must be clear of it (issue 1416). No keep-out: always clear.
+  public static func walkClear(start: CGPoint, size: CGSize, path: [CGFloat], keepOut: CGRect?, kind: KeepOutKind) -> Bool {
+    guard let keepOut else { return true }
+    if kind == .sheet { return false }
+    let lo = min(start.x, path.min() ?? start.x)
+    let hi = max(start.x, path.max() ?? start.x) + size.width
+    return !CGRect(x: lo, y: start.y, width: hi - lo, height: size.height).intersects(keepOut)
+  }
+
   /// The sheet's rectangle on the screen, from the page's own (pixels from the page's top left) and the web view's frame on the
   /// screen (y up). Cut to the web view, since the page is the less trusted side; nil when nothing is left inside it.
   public static func screenRect(of page: TerminalViewRect, in web: CGRect) -> CGRect? {

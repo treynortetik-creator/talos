@@ -355,6 +355,9 @@ export class ThreadRouter {
     if (supersedes !== undefined && this.store.claimedBy(supersedes) === 'main') throw new SupersededByMain() // main answered the original while this waited
     // an owner message's undo point is taken of the folder its turn runs in, right before each hand-over
     if (d.to === 'main') {
+      // a replay of a routed message (dedicated sessions were turned off since): the route's claim decides, as for any late hand-over
+      if (messageId && this.store.route(messageId) !== undefined)
+        return this.mainLate(n, messageId, n.meta.thread_id ?? '')
       await pointBefore(this.ctx, n, 'main')
       return this.mainEmit(n)
     }
@@ -388,18 +391,8 @@ export class ThreadRouter {
     const startsWorker = d.cold && this.store.unclaimed(d.thread).length === 0
     // the same id routed before: never hold it twice. Main runs it now: its point is taken only when the one recorded
     // is of another folder (main may already have run it, and a point of its folder now could hold that turn's edits)
-    if (!this.store.addRoute(row, supersedes)) {
-      if (n.meta.kind === 'wake') return // a wake already held for its own session stays there
-      // the earlier route row may still wait for the thread's worker: main takes the claim first (with its intent row, in the
-      // same step), so only one of them runs it and a stop or crash mid-emit leaves the hand-over for `resume`
-      if (!this.claimLate(messageId)) return this.notHandedOver(messageId, d.thread)
-      await this.pointBeforeLate(n, messageId, { replace: 'elsewhere' })
-      // a failure of the emit that is not a stop leaves the claim and its row, and the caller's replay is refused: the message
-      // reaches main at the next start through `resume` (bounded at REDELIVER_ATTEMPTS): a delay, not a loss
-      await this.mainEmit(held)
-      this.endMainHandover(messageId)
-      return
-    }
+    if (!this.store.addRoute(row, supersedes))
+      return n.meta.kind === 'wake' ? undefined : this.mainLate(held, messageId, d.thread) // a wake already held for its own session stays there
     this.wake(d.thread, n.meta.kind === 'card_action' ? 'card_action' : 'message')
     if (d.cold) {
       // shown where the owner is waiting: the message's own thread (a sub-thread answered by its parent's lead included)
@@ -414,6 +407,17 @@ export class ThreadRouter {
     }
     this.arm(row)
     this.syncLines()
+  }
+
+  /**
+   * Hands a routed message to main: main takes the claim first (with its intent row), so only one of main and the worker runs it;
+   * a stop, crash or failed emit leaves the claim and row, and `resume` hands it over at the next start (REDELIVER_ATTEMPTS).
+   */
+  private async mainLate(n: Notification, messageId: string, thread: string): Promise<void> {
+    if (!this.claimLate(messageId)) return this.notHandedOver(messageId, thread)
+    await this.pointBeforeLate(n, messageId, { replace: 'elsewhere' })
+    await this.mainEmit(n)
+    this.endMainHandover(messageId)
   }
 
   /**
@@ -925,11 +929,8 @@ export class ThreadRouter {
       this.sessionsSeen.set(thread, key)
       if (!ctx.config.thread(thread) || threadSessionMode(ctx.config.config, thread) !== 'dedicated') continue
       void am
-        .changedOutside(thread)
-        .then((changed) =>
-          changed
-            ? postSystemNotice(ctx, AGENTS_MD_WORDING.changedOutside, { thread: threadRef(ctx, thread) })
-            : undefined,
+        .tellChange(thread, () =>
+          postSystemNotice(ctx, AGENTS_MD_WORDING.changedOutside, { thread: threadRef(ctx, thread) }),
         )
         .catch((err) => ctx.log.warn('AGENTS.md start line not posted', { thread, error: (err as Error).message }))
     }

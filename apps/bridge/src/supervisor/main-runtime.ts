@@ -148,6 +148,7 @@ export class MainRuntime {
   start(opts: { anyway?: boolean } = {}) {
     return this.serial(async () => {
       this.ownerStopped = false
+      if (this.appPane) this.appPane.ownerStopped = false // never a stale stopped line on a later switch back (Opus R1-2)
       if (
         this.active.status().panePid === null &&
         ['idle', 'stopped', 'blocked'].includes(this.active.status().phase)
@@ -179,7 +180,10 @@ export class MainRuntime {
   private async waitForAppPane(wanted: boolean) {
     await this.sdk.bridge.close()
     this.active = this.cli
-    if (this.appPane) this.appPane.waiting = wanted
+    if (this.appPane) {
+      this.appPane.waiting = wanted
+      this.appPane.ownerStopped = !wanted && this.ownerStopped
+    }
     await this.cli.tick()
   }
   tick() {
@@ -194,7 +198,11 @@ export class MainRuntime {
           this.releaseHold()
           if (this.appPane) this.appPane.waiting = false
           await this.sdk.start()
-        } else if (this.appPane) this.appPane.waiting = wants
+        } else if (this.appPane) {
+          this.appPane.waiting = wants
+          // the SDK is wanted but the owner's Stop holds it: say stopped, so the app's Start reaches it (#1555)
+          this.appPane.ownerStopped = desired === this.sdk && this.ownerStopped
+        }
       }
       if (!this.switching && desired === this.active) this.releaseHold()
       if (

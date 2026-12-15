@@ -302,14 +302,19 @@ export function resetsAt(p: ResetParts | null, nowMs: number, localZone: string)
   for (const [y, mo, d] of candidates) {
     // a day the month does not have (Feb 30) is no day: Date.UTC would roll it into the next month
     if (p.day !== undefined && new Date(Date.UTC(y, mo, d)).getUTCMonth() !== mo) continue
-    const at = utcOf(zone, y, mo, d, hour, minute)
-    // Yesterday is relevant only within the grace period. A gap yesterday must not hide a valid time today.
-    if (p.day === undefined && d === now.day - 1 && nowMs - at >= JUST_PASSED_MS) continue
-    // a wall time the zone skips (a clock change's gap) is no moment: none, never a guess an hour off (Fable R1-6)
-    const back = wallIn(zone, at)
-    if (back.hour !== hour || back.minute !== minute) return null
-    // a reset that has only just passed (the menu is still up a little after it) is that moment, never the next day's
-    if (at > nowMs || nowMs - at < JUST_PASSED_MS) return new Date(at).toISOString()
+    const first = utcOf(zone, y, mo, d, hour, minute)
+    // a wall time the zone skips (a clock change’s gap) is no moment: none, never a guess an hour off (Fable R1-6)
+    const back = wallIn(zone, first)
+    const gap = back.hour !== hour || back.minute !== minute
+    // a wall time the clocks repeat (fall back) is two moments, earliest first: each gets the same tests below
+    const moments = gap ? [first] : repeatsOf(zone, first, y, mo, d, hour, minute)
+    for (const at of moments) {
+      // Yesterday is relevant only within the grace period. A gap yesterday must not hide a valid time today.
+      if (p.day === undefined && d === now.day - 1 && nowMs - at >= JUST_PASSED_MS) continue
+      if (gap) return null
+      // a reset that has only just passed (the menu is still up a little after it) is that moment, never the next day’s
+      if (at > nowMs || nowMs - at < JUST_PASSED_MS) return new Date(at).toISOString()
+    }
     // a day that is today, read after its time (or a day with no time, read on that day): not next year's; unknown (Fable R2-6)
     if (p.day !== undefined && y === now.year && mo === now.month && d === now.day) return null
   }
@@ -359,6 +364,18 @@ function utcOf(zone: string, y: number, mo: number, d: number, h: number, mi: nu
   let at = guess - wallIn(zone, guess).offsetMs
   at = guess - wallIn(zone, at).offsetMs
   return at
+}
+
+/** Every moment whose wall clock in `zone` reads y-mo-d h:mi, earliest first: `first`, and the other one when the clocks go back. */
+function repeatsOf(zone: string, first: number, y: number, mo: number, d: number, h: number, mi: number): number[] {
+  const guess = Date.UTC(y, mo, d, h, mi)
+  const out = new Set<number>([first])
+  for (const near of [first - 86_400_000, first + 86_400_000]) {
+    const at = guess - wallIn(zone, near).offsetMs
+    const back = wallIn(zone, at)
+    if (back.hour === h && back.minute === mi && back.day === d && back.month === mo) out.add(at)
+  }
+  return [...out].sort((x, y2) => x - y2)
 }
 
 // ---- the lines: the Mac's words, with Linux's way to the pane ------------------------------------------------------------------

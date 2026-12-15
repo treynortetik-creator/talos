@@ -103,7 +103,7 @@ final class StatusCoordinator: ObservableObject {
     // The feed is not @Published (it would rebuild the menu bar scene on every frame): its change callback recomputes the pet's
     // inputs here, so a store change reaches him within the frame's own 250 ms coalescing.
     WebController.shared.onCompanionFeed = { [weak self] _ in self?.recompute() }
-    WebController.shared.onModalKeepOut = { CompanionController.shared.setKeepOut($0) }  // a sheet in the page: he steps off it
+    WebController.shared.onModalKeepOut = { CompanionController.shared.setKeepOut($0, composer: $1) }  // a sheet in the page: he steps off it
     WebController.shared.objectWillChange.sink { [weak self] _ in DispatchQueue.main.async { self?.recompute() } }.store(in: &bag)
     schedule(2) { $0.recompute() }
     schedule(5) { $0.readBridge() }

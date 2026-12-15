@@ -1,11 +1,13 @@
 // The small files `talos-app relay ...` and the bridge's auto-update keep in the Talos home (shapes: packages/protocol/src/relay-redeploy.ts):
 //   relay-connect.json            how this install may redeploy its relay (no token in it, ever)
+//                                 `credential_ref` names the key store item of its token (`relay:<ref>`), written before the file; a file
+//                                 without one is from before refs, and its token is the fixed item `relay`. Only the bridge reads it.
 //   relay-auto.json               when the bridge last looked, and the one redeploy attempt it is following
 //   relay-redeploy-request.json   (via "app") what the bridge asks the Mac app to do
 //   relay-redeploy-result.json    (via "app") what the Mac app answers
 // Every write is atomic and 0600, and refused when the file is a symlink; every read refuses to follow one.
 import { randomBytes } from 'node:crypto'
-import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from 'node:fs'
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   RELAY_CONNECT_FILE,
@@ -24,7 +26,13 @@ import { homeScopedStore } from '../secrets/home-scope.ts'
 /** The key store item of the Railway token. A keychain is shared by every Talos home, so the store is always wrapped by
  *  railwayStore: the item lives under `com.talos.app.railway.<h>` (secrets/home-scope.ts), one per home, like the peer secrets. */
 export const RAILWAY_SERVICE = 'com.talos.app.railway'
+/** The key store account of a token saved before connections named their own: one fixed item per home. Read only when the connection
+ *  file has no `credential_ref`, and removed by the next successful connect. */
 export const RAILWAY_ACCOUNT = 'relay'
+/** A connection's own token ref: random, in `relay-connect.json` as `credential_ref`; its token is the item `relay:<ref>`. */
+const TOKEN_REF_SHAPE = /^[A-Za-z0-9_-]{16,40}$/
+export const newTokenRef = (): string => randomBytes(15).toString('base64url')
+export const refAccount = (ref: string): string => `relay:${ref}`
 export const railwayStore = (store: SecretStore, home: string): SecretStore =>
   homeScopedStore(store, home, { kind: 'railway' })
 
@@ -61,11 +69,71 @@ export function writeOwnFile(path: string, value: unknown): void {
 
 export type Connection = { file: RelayConnectFileT; raw: Record<string, unknown> }
 
-/** The connection, or undefined when there is none (or the file is unreadable: then nothing is redeployed). */
+/** The connection, or undefined when there is none (or the file is unreadable: then nothing is redeployed). A `credential_ref` that is
+ *  there but not of the shape connect writes makes the file unreadable too, so a reader never guesses another item for it. */
 export function readConnection(home: string): Connection | undefined {
   const raw = readNoFollow(connectPath(home))
   const parsed = RelayConnectFile.safeParse(raw)
-  return parsed.success ? { file: parsed.data, raw: raw as Record<string, unknown> } : undefined
+  if (!parsed.success) return undefined
+  const ref = (raw as Record<string, unknown>).credential_ref
+  if (ref !== undefined && !(typeof ref === 'string' && TOKEN_REF_SHAPE.test(ref))) return undefined
+  return { file: parsed.data, raw: raw as Record<string, unknown> }
+}
+
+/** The key store account that holds THIS connection's token: its own `relay:<ref>`, or (a file written before refs) the old fixed one. */
+export function tokenAccountOf(c: Connection | undefined): string {
+  const ref = c?.raw.credential_ref
+  return typeof ref === 'string' ? refAccount(ref) : RAILWAY_ACCOUNT
+}
+
+/** The ref the connection file names, read from the raw file alone (no schema): a file that is damaged but still names its item
+ *  is how that item is found to be removed. Undefined when there is no file, no ref, or one not of the shape connect writes. */
+export function readRawRef(home: string): string | undefined {
+  const ref = (readNoFollow(connectPath(home)) as Record<string, unknown> | undefined)?.credential_ref
+  return typeof ref === 'string' && TOKEN_REF_SHAPE.test(ref) ? ref : undefined
+}
+
+// ---- refs not yet (or no longer) named by the file -------------------------------------------------------------------------------
+// The key store cannot be listed, so a `relay:<ref>` item that no file names (a connect killed between its token and its file, the
+// loser of two overlapping connects, a delete the key store refused) could never be found again. Every connect marks its ref here
+// BEFORE it stores the token: one small 0600 file per ref in `relay-connect-refs/`, named by the ref. (One file per ref, not one list,
+// so two connects never overwrite each other's entry.) State "pending": the connect is still running; "done": it has finished.
+// Connect and disconnect delete every marked item the connection file does not name, then remove its mark; a refused delete keeps it.
+const refsDir = (home: string): string => join(home, 'relay-connect-refs')
+/** A "pending" mark older than this belongs to a connect that died: it is cleaned like a finished one. */
+export const PENDING_STALE_MS = 10 * 60_000
+export type RefMark = { ref: string; state: 'pending' | 'done'; at: number }
+
+export function markRef(home: string, ref: string, state: RefMark['state']): void {
+  const dir = refsDir(home)
+  try {
+    mkdirSync(dir, { mode: 0o700 })
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
+  }
+  if (!lstatSync(dir).isDirectory()) throw new Error(`${dir} is not a plain folder, so nothing is written there.`)
+  writeOwnFile(join(dir, ref), { v: 1, state })
+}
+
+export const unmarkRef = (home: string, ref: string): void => removeFile(join(refsDir(home), ref))
+
+/** Every marked ref (names that are not of the ref shape, and anything that is not a plain file, are ignored). */
+export function listRefs(home: string): RefMark[] {
+  const dir = refsDir(home)
+  const out: RefMark[] = []
+  try {
+    if (!lstatSync(dir).isDirectory()) return out
+    for (const name of readdirSync(dir)) {
+      if (!TOKEN_REF_SHAPE.test(name)) continue
+      const st = lstatSync(join(dir, name))
+      if (!st.isFile()) continue
+      const j = readNoFollow(join(dir, name)) as { state?: unknown } | undefined
+      out.push({ ref: name, state: j?.state === 'done' ? 'done' : 'pending', at: st.mtimeMs })
+    }
+  } catch {
+    // no folder, or one that cannot be read: nothing is marked
+  }
+  return out
 }
 
 /** True when a file is there that is not a readable connection (so "not connected" is not said about it). */
@@ -96,6 +164,8 @@ export type Attempt = {
   via: 'token' | 'app'
   /** via "app": the request this attempt wrote. */
   id?: string
+  /** A failed attempt: when the bridge saw it fail (the 24-hour wait counts from here; `at` stays the request time for the ten minutes). */
+  failed_at?: number
   /** A failed attempt: the plain reason. */
   reason?: string
   /** via "app": the app's own short text for a failure, shown by `relay status` only. */
@@ -128,6 +198,7 @@ export function readState(home: string): AutoState {
       by: a.by,
       via: a.via,
       ...(typeof a.id === 'string' ? { id: a.id } : {}),
+      ...(typeof a.failed_at === 'number' ? { failed_at: a.failed_at } : {}),
       ...(typeof a.reason === 'string' ? { reason: a.reason.slice(0, 200) } : {}),
       ...(typeof a.detail === 'string' ? { detail: a.detail.slice(0, 120) } : {}),
       ...(typeof a.polled_at === 'number' ? { polled_at: a.polled_at } : {}),

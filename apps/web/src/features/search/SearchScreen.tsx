@@ -318,7 +318,7 @@ function SearchEntry() {
         )}
         {status.kind === 'done' && hits.length === 0 && (
           <div role="status" className="m-0 px-4 py-6 text-text-2" data-testid="search-empty">
-            <p className="m-0">Nothing found for “{q}”.</p>
+            <p className="m-0 [overflow-wrap:anywhere]">Nothing found for “{q}”.</p>
             <p className="m-0 mt-1 text-sm" data-testid="search-empty-hint">
               Try fewer words, or set the filters back to All threads and Any time
             </p>
@@ -367,6 +367,7 @@ function hitAuthor(hit: SearchHitT, agent: string): string {
   if (hit.author === 'owner') return 'You'
   if (hit.author === 'agent') return agent
   if (hit.author === 'hook') return 'Integration'
+  if (hit.author === 'app') return 'App'
   return 'System'
 }
 

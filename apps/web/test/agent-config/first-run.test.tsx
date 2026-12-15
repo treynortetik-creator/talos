@@ -14,11 +14,14 @@ afterEach(cleanup)
 
 const texts = (c: ReturnType<typeof setup>, text: string) =>
   c.sent.filter((f) => f.type === 'message' && (f as { text?: string }).text === text)
+// A client the relay has answered: the catch-up `ready` frame counted (readySeq), so its threads and config are live.
+const caughtUp = (c: ReturnType<typeof setup>) => c.store.setState({ readySeq: 1 })
 const setupThread = (c: ReturnType<typeof setup>) => c.store.getState().threads.find((t) => t.id === SETUP_THREAD_ID)
 
 describe('first run', () => {
   it('opens welcome before sending a kickoff when the computer can check readiness', async () => {
     const c = setup()
+    caughtUp(c)
     c.store.setState((s) => ({ presence: { ...s.presence, features: ['readiness/1'] } }))
     markFirstRun()
     renderWith(<FirstRunGate />, c)
@@ -26,8 +29,24 @@ describe('first run', () => {
     expect(texts(c, SETUP_KICKOFF)).toHaveLength(0)
   })
 
+  it('a configured Mac whose catch-up has not answered yet (cached config and threads only): the gate waits, never Welcome', async () => {
+    const c = setup()
+    c.store.setState((s) => ({ presence: { ...s.presence, features: ['readiness/1'] }, readySeq: undefined }))
+    markFirstRun() // a stale pending from an earlier pairing
+    renderWith(<FirstRunGate />, c)
+    await act(async () => new Promise((r) => setTimeout(r, 50)))
+    expect(screen.getByTestId('location').textContent).toBe('/')
+    expect(useFirstRun.getState().stage).toBe('pending')
+    // the answer arrives with the Setup thread this agent already has: pending is spent, still no Welcome
+    await startSetup(c)
+    act(() => c.store.setState({ readySeq: 1 }))
+    await waitFor(() => expect(useFirstRun.getState().stage).toBeNull())
+    expect(screen.getByTestId('location').textContent).toBe('/')
+  })
+
   it('pending and ready: the gate opens the Setup thread and sends the kickoff once', async () => {
     const c = setup()
+    caughtUp(c)
     c.store.setState({ relayFeatures: [] }) // older relay: use the original setup flow
     markFirstRun()
     renderWith(<FirstRunGate />, c)
@@ -38,6 +57,7 @@ describe('first run', () => {
 
   it('not pending (no `first` from the bridge): nothing happens', async () => {
     const c = setup()
+    caughtUp(c)
     renderWith(<FirstRunGate />, c)
     await act(async () => new Promise((r) => setTimeout(r, 50)))
     expect(screen.getByTestId('location').textContent).toBe('/')
@@ -47,6 +67,7 @@ describe('first run', () => {
 
   it('waits until the app is ready (pinned, online, config in), then runs', async () => {
     const c = setup()
+    caughtUp(c)
     c.store.setState({ relayFeatures: [] }) // older relay: use the original setup flow
     c.store.setState({ devicePinned: false })
     markFirstRun()
@@ -59,6 +80,7 @@ describe('first run', () => {
 
   it('a Setup thread already there (another phone, or an earlier Skip): no kickoff, and pending is spent', async () => {
     const c = setup()
+    caughtUp(c)
     await startSetup(c)
     c.sent.length = 0
     markFirstRun()
@@ -69,6 +91,7 @@ describe('first run', () => {
 
   it('double start: first run racing a Settings tap, and two first runs at once, send one kickoff', async () => {
     const c = setup()
+    caughtUp(c)
     markFirstRun()
     await Promise.all([runFirstRun(c), runFirstRun(c), startSetup(c)])
     expect(c.store.getState().threads.filter((t) => t.id === SETUP_THREAD_ID)).toHaveLength(1)
@@ -77,6 +100,7 @@ describe('first run', () => {
 
   it('a reload after first run does not start it again; the card comes back with the reload', async () => {
     const c = setup()
+    caughtUp(c)
     markFirstRun()
     await runFirstRun(c)
     expect(localStorage.getItem('talos.firstRun')).toBeNull()
@@ -99,6 +123,7 @@ describe('first run', () => {
 
   it('a kickoff that failed is sent again at the next try, though the thread it made is there', async () => {
     const c = setup()
+    caughtUp(c)
     const send = c.sendMessage.bind(c)
     let fail = true
     c.sendMessage = (async (...a: Parameters<typeof send>) => {
@@ -116,6 +141,7 @@ describe('first run', () => {
 
   it('the client heard `first` (lib/firstPin.ts): first run is due, and the gate runs it', async () => {
     const c = setup()
+    caughtUp(c)
     c.store.setState({ relayFeatures: [] }) // older relay: use the original setup flow
     firstPinned()
     expect(localStorage.getItem('talos.firstRun')).toBe('pending')
@@ -125,6 +151,7 @@ describe('first run', () => {
 
   it('the card: one tap on Skip archives the thread, tells the agent, says where setup lives; nothing starts again', async () => {
     const c = setup()
+    caughtUp(c)
     markFirstRun()
     await runFirstRun(c)
     renderWith(<FirstRunCard />, c)
@@ -147,6 +174,7 @@ describe('first run', () => {
 describe('first-run card', () => {
   it('goes once the owner answers in the thread, and a retried Skip tells the agent only once', async () => {
     const c = setup()
+    caughtUp(c)
     markFirstRun()
     await runFirstRun(c)
     renderWith(<FirstRunCard />, c)
@@ -174,6 +202,7 @@ describe('first-run card', () => {
 
   it('stays while a Skip whose archive failed is on screen, says so, and a retry after an agent reply does not resend', async () => {
     const c = setup()
+    caughtUp(c)
     markFirstRun()
     await runFirstRun(c)
     const patch = c.patchConfig.bind(c)

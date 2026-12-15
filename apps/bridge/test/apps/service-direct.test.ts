@@ -14,7 +14,7 @@ import {
   DirectUnavailableError,
 } from '../../src/apps/direct.ts'
 import { serverIdOf } from '../../src/apps/keychain.ts'
-import { listPending } from '../../src/apps/pending.ts'
+import { listPending, readPending } from '../../src/apps/pending.ts'
 import { ScheduleService } from '../../src/schedules/service.ts'
 import { type AppsHarness, mkApps, THREAD } from './harness.ts'
 
@@ -512,5 +512,133 @@ describe('the call-time label check on a no-card agent-path call (D3)', () => {
     const card = await s.a.cardFor(f.request_id)
     expect(card.warning).toContain("couldn't check")
     expect(s.a.notesOf('app_tool_call')).toEqual([])
+  })
+})
+
+describe('strict mode with a label-check connection (list_apps and a real read agree)', () => {
+  it('strict does not add a card when the labels can be re-checked: the listing says no tap and the read runs', async () => {
+    const { a, v } = await boot({ strict: true })
+    const listing = (await a.h.bridge.callTool('list_apps', {})).content[0]?.text ?? ''
+    expect(listing).toContain('read_note: no tap')
+    const f = await a.call(v.viewId, 'read_note', { id: 'n1' })
+    await a.waitFor(() => a.notesOf('app_tool_call').length === 1, 3000, 'runs without a card')
+    expect(readPending(a.fx.P, f.request_id)?.state).toBe('authorised')
+  })
+})
+
+describe('list_apps says "card" or a conditional for a label-check server (#988)', () => {
+  const CONDITIONAL = "no tap (a card if Talos can't re-check its labels, e.g. signed out)"
+  const listingOf = async (a: AppsHarness) => (await a.h.bridge.callTool('list_apps', {})).content[0]?.text ?? ''
+  it('a read that runs says the conditional, not a bare "no tap"', async () => {
+    const { a, v } = await boot()
+    expect(await listingOf(a)).toContain(`read_note: ${CONDITIONAL}`)
+    await a.call(v.viewId, 'read_note', { id: 'n1' })
+    await a.waitFor(() => a.notesOf('app_tool_call').length === 1, 3000, 'runs without a card')
+  })
+  it('signed out (no stored sign-in): the listing allows a card, and the real read draws one', async () => {
+    const { a, v } = await boot({ keychain: false })
+    const listing = await listingOf(a)
+    expect(listing).toContain(`read_note: ${CONDITIONAL}`)
+    expect(listing).toContain(`peek: direct (ready), ${CONDITIONAL}`)
+    const f = await a.call(v.viewId, 'read_note', { id: 'n1' })
+    expect((await a.cardFor(f.request_id)).warning).toContain("couldn't check")
+  })
+  it('paused after repeated drops: the listing already says "card", and the real read draws one', async () => {
+    const connector = new Fake()
+    connector.callError = new DirectUnavailableError('down')
+    const { a, v } = await boot({ connector })
+    for (let i = 0; i < 3; i++) {
+      const f = await a.call(v.viewId, 'peek', {})
+      expect((await a.response(f.request_id)).error?.code).toBe('direct_unavailable')
+    }
+    connector.callError = undefined
+    const listing = await listingOf(a)
+    expect(listing).toContain('read_note: card')
+    expect(listing).toContain('peek: direct (ready), card')
+    const f = await a.call(v.viewId, 'read_note', { id: 'n1' })
+    expect((await a.cardFor(f.request_id)).warning).toContain("couldn't check")
+  })
+})
+
+describe('a bridge card on a view that a newer one replaced (#1566)', () => {
+  it('a tap on it ends the request row as well as the card, and nothing runs', async () => {
+    const { a, connector, v } = await boot()
+    const f = await a.call(v.viewId, 'poll', {})
+    const card = await a.cardFor(f.request_id)
+    await a.showView() // a newer capture of the same resource replaces the view
+    expect(a.svc.store.getView(v.viewId)?.state).toBe('superseded')
+    // a superseded view leaves a request that has a card alone, so the row still waits for the tap
+    expect(a.svc.store.getRequest(f.request_id)?.state).toBe('awaiting_card')
+    await a.resolve(card, 'primary')
+    await a.h.relay.expectFrame('card.update', (u) => u.card_id === card.id && u.state === 'failed', {
+      direction: 'from_bridge',
+    })
+    expect(connector.calls).toEqual([])
+    expect(a.svc.store.getRequest(f.request_id)?.state).toBe('expired')
+    expect((await a.response(f.request_id, { final: true })).error?.code).toBe('approval_changed')
+  })
+  it('a view replaced while its card is being sent ends the request now: a bridge card could not run on it', async () => {
+    const { a, connector, v } = await boot()
+    const transport = a.h.bridge.ctx.transport as unknown as { sendDurable: (f: { type: string }) => Promise<unknown> }
+    const real = transport.sendDurable.bind(transport)
+    let replaced = false
+    transport.sendDurable = async (frame) => {
+      if (!replaced && frame.type === 'card.create') {
+        replaced = true
+        await a.showView() // the newer view lands while this card is still going out
+      }
+      return real(frame)
+    }
+    const f = await a.call(v.viewId, 'poll', {})
+    expect((await a.response(f.request_id, { final: true })).error?.code).toBe('view_closed')
+    expect(a.svc.store.getView(v.viewId)?.state).toBe('superseded')
+    expect(a.svc.store.getRequest(f.request_id)?.state).toBe('expired')
+    expect(connector.calls).toEqual([])
+  })
+  const failedCodes = async (a: Awaited<ReturnType<typeof boot>>['a'], id: string) => {
+    await a.idle()
+    return a
+      .responses(id)
+      .filter((r) => r.state === 'failed')
+      .map((r) => r.error?.code)
+  }
+  it('a view replaced while its card is being sent also ends the card, so a tap adds no second answer', async () => {
+    const { a, connector, v } = await boot()
+    const transport = a.h.bridge.ctx.transport as unknown as { sendDurable: (f: { type: string }) => Promise<unknown> }
+    const real = transport.sendDurable.bind(transport)
+    let replaced = false
+    transport.sendDurable = async (frame) => {
+      if (!replaced && frame.type === 'card.create') {
+        replaced = true
+        await a.showView()
+      }
+      return real(frame)
+    }
+    const f = await a.call(v.viewId, 'poll', {})
+    const card = await a.cardFor(f.request_id)
+    expect(await failedCodes(a, f.request_id)).toEqual(['view_closed'])
+    // the card ended at the supersede, with words for the owner, not left live with its Run button
+    expect(a.h.bridge.ctx.ledger.get(card.id)?.state).toBe('expired')
+    await a.h.relay.expectFrame('card.update', (u) => u.card_id === card.id && u.state === 'expired', {
+      direction: 'from_bridge',
+    })
+    await a.resolve(card, 'primary').catch(() => {}) // the bridge refuses a tap on an ended card
+    expect(await failedCodes(a, f.request_id)).toEqual(['view_closed'])
+    expect(connector.calls).toEqual([])
+  })
+  it('a tap on a card whose request a revoke already answered gives the app no second final answer', async () => {
+    const { a, connector, v } = await boot()
+    const f = await a.call(v.viewId, 'poll', {})
+    const card = await a.cardFor(f.request_id)
+    const row = a.svc.store.getView(v.viewId)
+    if (!row) throw new Error('view row missing')
+    await a.svc.revokeView(row, 'closed for the test')
+    expect(await failedCodes(a, f.request_id)).toEqual(['view_closed'])
+    await a.resolve(card, 'primary')
+    await a.h.relay.expectFrame('card.update', (u) => u.card_id === card.id && u.state === 'failed', {
+      direction: 'from_bridge',
+    })
+    expect(await failedCodes(a, f.request_id)).toEqual(['view_closed'])
+    expect(connector.calls).toEqual([])
   })
 })

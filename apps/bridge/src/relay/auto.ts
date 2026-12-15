@@ -15,7 +15,7 @@ import { type BridgeContext, postSystemNotice } from '../context.ts'
 import { RelayHttp } from '../relay-http.ts'
 import { compareSemver, feedDeps, loadReleases, relayReleaseState } from '../release-feed.ts'
 import { openSecretStore } from '../secrets/store.ts'
-import { type Attempt, type AutoState, readConnection, readState, writeState } from './files.ts'
+import { type Attempt, readConnection, readState, tokenAccountOf, writeState } from './files.ts'
 import type { RailwayOptions } from './railway.ts'
 import { appDetail, appFailureText, appResult, requestRedeploy } from './redeploy.ts'
 
@@ -53,12 +53,13 @@ const noTrailingDot = (s: string): string => s.replace(/[.\s]+$/, '')
 async function look(ctx: BridgeContext, post: Post, deps: AutoDeps): Promise<number> {
   if (ctx.mode !== 'live' || ctx.worker) return 0
   const home = ctx.env.home
-  const conn = readConnection(home)?.file
+  const first = readConnection(home)
+  const conn = first?.file
   if (!conn || !ctx.env.relayUrl) return 0
   const state = readState(home)
   const now = ctx.clock.now()
   // an attempt already sent is followed to its end even if auto-update was turned off since (it only stops new ones)
-  if (state.attempt?.state === 'sent') return follow(ctx, conn, state, state.attempt, now, post)
+  if (state.attempt?.state === 'sent') return follow(ctx, conn, state.attempt, now, post)
   if (!conn.auto_update) return 0
   // looked within the hour (a clock that went back is not "within")
   if (state.checked_at !== undefined && now >= state.checked_at && now - state.checked_at < HOUR_MS) return 0
@@ -78,21 +79,35 @@ async function look(ctx: BridgeContext, post: Post, deps: AutoDeps): Promise<num
   const verdict = relayReleaseState({ release: health.release, version: health.version }, got.versions, got.failure)
   if (verdict.state !== 'behind') return 0
   const target = verdict.latest
-  const last = state.attempt
-  if (last?.release === target && (last.state !== 'failed' || now < last.at || now - last.at < AUTO_RETRY_MS)) return 0
+  // the owner may have turned auto-update off or disconnected while the checks above were out: no new attempt then
+  const freshConn = readConnection(home)
+  const fresh = freshConn?.file
+  if (!fresh?.auto_update) return 0
+  // a manual update may have run while the checks above were out: its attempt is on disk now, so read it again before claiming
+  const last = readState(home).attempt
+  if (last?.state === 'sent') return 0
+  const failedAt = last?.failed_at ?? last?.at ?? 0
+  if (last?.release === target && (last.state !== 'failed' || now < failedAt || now - failedAt < AUTO_RETRY_MS))
+    return 0
 
   // the attempt is on disk BEFORE the request goes out: a crash in between never sends a second one
   const attempt: Attempt = { release: target, at: now, state: 'sent', by: 'auto', via: conn.via }
   writeState(home, { v: 1, checked_at: now, attempt })
   const secrets = async () => deps.secrets ?? (await openSecretStore({ home }))
-  const out = await requestRedeploy(conn, target, {
+  // the request names the token of the file as it is NOW (a connect may have replaced the file, and its token, during the checks)
+  const out = await requestRedeploy(fresh, target, {
     home,
     now: ctx.clock.now,
     secrets,
+    account: tokenAccountOf(freshConn),
     ...(deps.railway ? { railway: deps.railway } : {}),
   })
   if (!out.ok) {
-    writeState(home, { v: 1, checked_at: now, attempt: { ...attempt, state: 'failed', reason: out.short } })
+    writeState(home, {
+      v: 1,
+      checked_at: now,
+      attempt: { ...attempt, state: 'failed', failed_at: now, reason: out.short },
+    })
     return tell(ctx, post, failedRow(target, out.short))
   }
   writeState(home, {
@@ -107,23 +122,23 @@ async function look(ctx: BridgeContext, post: Post, deps: AutoDeps): Promise<num
 async function follow(
   ctx: BridgeContext,
   conn: RelayConnectFileT,
-  state: AutoState,
   a: Attempt,
   now: number,
   post: Post,
 ): Promise<number> {
   const home = ctx.env.home
   if (a.polled_at !== undefined && now >= a.polled_at && now - a.polled_at < FOLLOW_EVERY_MS) return 0
+  const read = a
   // a clock that went back since the attempt began: count the ten minutes from now, not from a time that has not come yet
   if (now < a.at) a = { ...a, at: now }
   const quiet = a.by !== 'auto' // an update the owner ran himself is not announced again
-  const save = (next: Attempt) => writeState(home, { ...state, attempt: next })
-  const result = appResult(conn, home, a.id, a.release)
-  if (result.state === 'failed') {
-    const why = noTrailingDot(appFailureText(result.code))
-    const detail = appDetail(result.detail)
-    save({ ...a, state: 'failed', reason: why, ...(detail ? { detail } : {}) })
-    return quiet ? 0 : tell(ctx, post, failedRow(a.release, why))
+  // The state is read again right before each write: the health read above can take 15 s, and `relay update` may have replaced the claim
+  // since. Only the attempt this look read (same release, `at` and `by`) is written to; false: someone else's, left as it is.
+  const save = (next: Attempt | undefined): boolean => {
+    const { attempt: onDisk, ...rest } = readState(home)
+    if (!onDisk || onDisk.release !== read.release || onDisk.at !== read.at || onDisk.by !== read.by) return false
+    writeState(home, next ? { ...rest, attempt: next } : rest)
+    return true
   }
   let on: string | undefined
   try {
@@ -135,12 +150,29 @@ async function follow(
     // restarting: still waiting
   }
   if (on !== undefined && compareSemver(on, a.release) >= 0) {
-    save({ ...a, state: 'on', polled_at: now })
+    if (!save({ ...a, state: 'on', polled_at: now })) return 0
     return quiet ? 0 : tell(ctx, post, `Your online relay is on ${on}.`)
   }
+  // the relay on the target is the proof (as in `relay update`): an app answer that said no does not undo it, so health is read first
+  const result = appResult(conn, home, a.id, a.release)
+  if (result.state === 'failed') {
+    const why = noTrailingDot(appFailureText(result.code))
+    const detail = appDetail(result.detail)
+    if (!save({ ...a, state: 'failed', failed_at: now, reason: why, ...(detail ? { detail } : {}) })) return 0
+    return quiet ? 0 : tell(ctx, post, failedRow(a.release, why))
+  }
   if (Math.max(0, now - a.at) > AUTO_WINDOW_MS) {
+    // A claim from `relay update` that has no id, on a relay that answers and never moved, may never have been sent (the command was
+    // killed after writing it): it is dropped, not failed, so the next hourly look can try again instead of waiting 24 hours.
+    // `relay update` never refreshes checked_at, so it is set to now here: the next look is a full hour away, not the next tick.
+    if (a.by === 'cli' && a.id === undefined && on !== undefined) {
+      const { attempt: onDisk, ...rest } = readState(home)
+      if (onDisk && onDisk.release === read.release && onDisk.at === read.at && onDisk.by === read.by)
+        writeState(home, { ...rest, checked_at: now })
+      return 0
+    }
     const why = on !== undefined ? `it was still on ${on} ten minutes later` : 'it did not come back within ten minutes'
-    save({ ...a, state: 'failed', reason: why })
+    if (!save({ ...a, state: 'failed', failed_at: now, reason: why })) return 0
     return quiet ? 0 : tell(ctx, post, failedRow(a.release, why))
   }
   save({ ...a, polled_at: now })

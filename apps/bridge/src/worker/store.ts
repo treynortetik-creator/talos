@@ -363,9 +363,17 @@ export class WorkerStore {
            AND message_id NOT IN (SELECT message_id FROM inbound_claims))`,
       )
       .run(cut)
-    this.db.query('DELETE FROM inbound_claims WHERE at < ?').run(cut)
-    this.db.query('DELETE FROM claim_settled WHERE at < ?').run(cut)
-    this.db.query('DELETE FROM main_handover WHERE at < ?').run(cut)
+    // a claim, its settled mark and its hand-over live as long as the retained route: a clock that stepped back can stamp them
+    // older than the route, and pruning them alone would make a delivered route unclaimed again.
+    this.db
+      .query('DELETE FROM inbound_claims WHERE at < ? AND message_id NOT IN (SELECT message_id FROM worker_routes)')
+      .run(cut)
+    this.db
+      .query('DELETE FROM claim_settled WHERE at < ? AND message_id NOT IN (SELECT message_id FROM worker_routes)')
+      .run(cut)
+    this.db
+      .query('DELETE FROM main_handover WHERE at < ? AND message_id NOT IN (SELECT message_id FROM worker_routes)')
+      .run(cut)
     this.db.query('DELETE FROM card_raisers WHERE at < ?').run(cut)
     this.db.query('DELETE FROM wake_told WHERE message_id NOT IN (SELECT message_id FROM worker_routes)').run()
     this.db.query('DELETE FROM route_rewake WHERE message_id NOT IN (SELECT message_id FROM worker_routes)').run()

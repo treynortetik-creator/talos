@@ -10,6 +10,7 @@ import {
   routeFor,
   type SessionInventoryT,
 } from '@talos-app/protocol'
+import { initCommandNames } from './slash.ts'
 
 /** One command as the SDK lists it. `builtin` is the SDK's own mark: Claude Code's own command, absent for a skill, a plugin or an MCP prompt. */
 export type SdkSlashCommand = {
@@ -127,4 +128,20 @@ export function inventoryFromSdkCommands(
     if (rows.length >= MAX_ROWS) break
   }
   return { commands: rows, models: [], efforts: [], mcp_servers: [], plugins: [], at }
+}
+
+/**
+ * Host side: the commands an SDK system message gives. A `commands_changed` push (and the start's initialization result) carries the
+ * whole list (the SDK says to replace the cached one with a push); an `init` message is answered by asking the session
+ * (`supportedCommands()`), else by the names it lists (`slash_commands` and `skills`).
+ */
+export async function commandsOfMessage(
+  q: { supportedCommands?: () => Promise<unknown> },
+  msg: { subtype?: unknown; commands?: unknown; slash_commands?: unknown; skills?: unknown },
+  within: <T>(p: Promise<T>) => Promise<T>,
+): Promise<SdkSlashCommand[]> {
+  if (Array.isArray(msg.commands)) return msg.commands
+  const live = q.supportedCommands ? await within(q.supportedCommands()).catch(() => null) : null
+  if (Array.isArray(live)) return live
+  return [...initCommandNames(msg.slash_commands), ...initCommandNames(msg.skills)].map((name) => ({ name }))
 }

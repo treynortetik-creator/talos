@@ -178,3 +178,14 @@ test('saving another choice preserves a selected folder beyond the listing cap',
   expect((await roots.set([...listed.chosen, 'a0'])).saved).toBe(true)
   expect(written().roots.map((r: { path: string }) => r.path)).toContain('notes')
 })
+
+test('adding a folder preserves both configured views of an already selected folder', async () => {
+  await roots.set(['notes'])
+  const cfg = written()
+  cfg.roots[0].include = ['one.md']
+  cfg.roots.push({ ...cfg.roots[0], id: 'second', label: 'Second', include: ['two.md'] })
+  writeFileSync(memoryJsonPath(home), JSON.stringify(cfg))
+  expect(roots.list().error).toBeUndefined()
+  expect((await roots.set([...roots.list().chosen, 'journal'])).saved).toBe(true)
+  expect(written().roots).toEqual(expect.arrayContaining(cfg.roots))
+})

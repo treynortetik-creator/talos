@@ -69,8 +69,10 @@ export class ResultWatch {
       if (!st.isFile()) return false // a pipe or anything else is not read
       if (this.offset < 0 || st.size < this.offset) {
         // the first look, or the file was cut shorter: start near the end, and the first line there is a piece of one
+        // (the byte before the window is read too: when it is a newline, the first line is whole and the skip drops only that newline)
         this.offset = Math.max(0, st.size - LOOKBACK)
         this.skipPartial = this.offset > 0
+        if (this.skipPartial) this.offset -= 1
         this.carry = Buffer.alloc(0)
       }
       if (st.size <= this.offset) return false

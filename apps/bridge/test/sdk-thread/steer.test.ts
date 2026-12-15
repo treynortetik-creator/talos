@@ -633,6 +633,28 @@ describe('a steer the turn did not fold in', () => {
     expect(r.sent(1).length).toBe(1)
   })
 
+  it('retries a text-only queued turn whose first frame names its prompt', async () => {
+    const r = await running()
+    await r.runner.notify('trip')
+    await flush()
+    const child = r.sdk.last()
+    child.finishTurn()
+    await flush()
+    child.say({
+      type: 'assistant',
+      user_message_uuid: r.sent()[1]!.uuid,
+      message: { role: 'assistant', content: [{ type: 'text', text: 'Starting now' }] },
+    })
+    await flush()
+    child.exit(1)
+    await flush()
+    r.clock.advance(10 * 60_000)
+    await flush()
+    expect(r.sdk.children.slice(1).flatMap((c) => c.inputs)).toMatchObject([
+      { message: { content: WORKER_POINTER_TEXT } },
+    ])
+  })
+
   it('closes the turn at the hold: a crash during it says nothing about a cut turn, and the turn is ended (R2-4)', async () => {
     const r = await running()
     r.sdk.last().say({

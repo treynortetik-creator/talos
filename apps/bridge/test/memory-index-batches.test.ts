@@ -335,3 +335,117 @@ test('a listing with an unaddressable sibling can still be decoded', async () =>
     svc.stop()
   }
 })
+
+test('two concurrent CLI rebuilds finish with a searchable index', async () => {
+  const { cmdMemory } = await import('../src/memory/cli.ts')
+  const home = homeWithNotes(MEMORY_INDEX_BATCH + 1)
+  const run = async () => {
+    const errors: string[] = []
+    const code = await cmdMemory({ home } as never, ['reindex'], { out() {}, err: (line) => errors.push(line) })
+    return { code, errors }
+  }
+  const results = await Promise.all([run(), run()])
+  expect(results).toEqual([
+    { code: 0, errors: [] },
+    { code: 0, errors: [] },
+  ])
+  expect(committed(home).fts).toBe(MEMORY_INDEX_BATCH + 1)
+})
+
+test('repointing a root indexes the replacement folder with matching file metadata', async () => {
+  const { utimesSync } = await import('node:fs')
+  const { cmdMemory } = await import('../src/memory/cli.ts')
+  const home = homeWithNotes(1)
+  const agent = join(home, 'agent')
+  mkdirSync(join(agent, 'replacement/d0'), { recursive: true })
+  for (const [folder, word] of [
+    ['notes', 'firstword'],
+    ['replacement', 'otherword'],
+  ]) {
+    const file = join(agent, folder, 'd0/n0.md')
+    writeFileSync(file, word)
+    utimesSync(file, 1700000000, 1700000000)
+  }
+  const open = () =>
+    new MemoryBrowser({ home, clock: fakeClock(), log: nullLogger, watch: false, switchOn: () => true })
+  const first = open()
+  try {
+    await first.idle()
+  } finally {
+    first.stop()
+  }
+  expect(await cmdMemory({ home } as never, ['set-root', 'Notes', 'replacement'], { out() {}, err() {} })).toBe(0)
+  const current = open()
+  try {
+    await current.idle()
+    const note = await current.read({ root_id: 'notes', path: 'd0/n0.md', offset: 0 } as never)
+    expect(note.text).toBe('otherword')
+    const hits = async (q: string) =>
+      (await current.search({ q, root_ids: [], limit: 10, cursor: null } as never)).hits.length
+    expect([await hits('firstword'), await hits('otherword')]).toEqual([0, 1])
+  } finally {
+    current.stop()
+  }
+})
+
+test('a wiki link with an explicit txt extension opens the txt note', async () => {
+  const home = homeWithNotes(1)
+  const dir = join(home, 'agent/notes/d0')
+  writeFileSync(join(dir, 'n0.md'), '[[plan.txt]]')
+  writeFileSync(join(dir, 'plan.md'), 'Markdown plan')
+  writeFileSync(join(dir, 'plan.txt'), 'Text plan')
+  const svc = new MemoryBrowser({ home, clock: fakeClock(), log: nullLogger, watch: false, switchOn: () => true })
+  try {
+    await svc.idle()
+    const note = await svc.read({ root_id: 'notes', path: 'd0/n0.md', offset: 0 } as never)
+    expect(note.links?.[0]?.path).toBe('d0/plan.txt')
+  } finally {
+    svc.stop()
+  }
+})
+
+test('the graph includes a resolved wiki link with a question mark in its name', async () => {
+  const home = homeWithNotes(1)
+  writeFileSync(join(home, 'agent/notes/d0/n0.md'), '[[why?]]')
+  writeFileSync(join(home, 'agent/notes/d0/why?.md'), '# Why')
+  const svc = new MemoryBrowser({ home, clock: fakeClock(), log: nullLogger, watch: false, switchOn: () => true })
+  try {
+    await svc.idle()
+    const source = await svc.read({ root_id: 'notes', path: 'd0/n0.md', offset: 0 } as never)
+    expect(source.links?.[0]?.path).toBe('d0/why?.md')
+    expect(svc.graph().edges).toHaveLength(1)
+  } finally {
+    svc.stop()
+  }
+})
+
+test('a graph opened during indexing shows note titles once indexing finishes', async () => {
+  const home = homeWithNotes(MEMORY_INDEX_BATCH + 1)
+  const svc = new MemoryBrowser({ home, clock: fakeClock(), log: nullLogger, watch: false, switchOn: () => true })
+  try {
+    svc.graph()
+    await svc.idle()
+    expect(
+      svc
+        .graph()
+        .nodes.filter((n) => !n.t.startsWith('Note '))
+        .map((n) => n.t),
+    ).toEqual([])
+  } finally {
+    svc.stop()
+  }
+})
+
+test('search uses the note heading when a code sample contains a heading', async () => {
+  const home = homeWithNotes(1)
+  const content = ['```markdown', '# Example heading', '```', '# Actual heading', 'findthisnote'].join('\n')
+  writeFileSync(join(home, 'agent/notes/d0/n0.md'), content)
+  const svc = new MemoryBrowser({ home, clock: fakeClock(), log: nullLogger, watch: false, switchOn: () => true })
+  try {
+    await svc.idle()
+    const result = await svc.search({ q: 'findthisnote', root_ids: [], limit: 10, cursor: null } as never)
+    expect(result.hits.map((hit) => hit.title)).toEqual(['Actual heading'])
+  } finally {
+    svc.stop()
+  }
+})

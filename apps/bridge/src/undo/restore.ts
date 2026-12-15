@@ -19,12 +19,14 @@ import { existsSync, constants as fsConstants } from 'node:fs'
 import {
   chmod,
   copyFile,
+  link,
   lstat,
   mkdir,
   mkdtemp,
   readdir,
   readFile,
   readlink,
+  realpath,
   rename,
   rm,
   rmdir,
@@ -44,7 +46,8 @@ import {
   cleanEnv,
   copyIndex,
   isRestoreTmpName,
-  PROBE_PREFIX,
+  leftOutOfPoint,
+  newProbeName,
   QUIET,
   RESTORE_TMP_BYTES,
   RESTORE_TMP_PREFIX,
@@ -81,6 +84,11 @@ export type RestorePlan =
       /** New since the point: the only files ever offered for deletion. */
       extra: string[]
       blocked: string[]
+      /**
+       * Folders (a copy point only) that cannot be read now, so nothing under them can be compared, written or deleted: each
+       * is left as it is, and the card and the result name them. Never offered for deletion.
+       */
+      unreadable: string[]
       /** Not tracked and not ignored now, but there before (git ignored them then) or not provably new: never deleted. */
       leftInPlace: string[]
       /**
@@ -110,6 +118,8 @@ export type RestoreDone =
       deleted: string[]
       kept: string[]
       blocked: string[]
+      /** Folders that could not be read (see the plan): left as they are. */
+      unreadable: string[]
       /** Files a copy could not put back: each is untouched, as it was. */
       failed: string[]
       /** Approved new files that could not be deleted: they stay. */
@@ -175,6 +185,7 @@ export async function applyRestore(row: Point, o: RestoreOpts & { deletes: reado
           rewritten: plan.rewrite,
           recreated: plan.recreate,
           blocked: plan.blocked,
+          unreadable: plan.unreadable,
           ...removed,
           failed: [], // a git checkout writes all its files or fails as a whole
         }
@@ -184,14 +195,27 @@ export async function applyRestore(row: Point, o: RestoreOpts & { deletes: reado
     const copy = await realpathOrAncestor(row.path as string)
     const failed: string[] = []
     const put: string[] = []
+    // folders the point had that are gone now: copyBack makes them again (with the umask's mode), so each gets its saved
+    // mode once the files are in. A folder that is still there is never touched.
+    const missingDirs = await goneDirs(copy, plan.root)
+    // names that were one file in the point (hard links, which the copy keeps): the first of a group is copied back, the
+    // others of it that this plan restores are linked to that one, so they are one file again
+    const ids = await linkIds(copy)
+    const first = new Map<string, string>()
     for (const p of [...plan.rewrite, ...plan.recreate]) {
       try {
-        await copyBack(join(copy, p), plan.root, p)
+        const id = ids.get(p)
+        const anchor = id === undefined ? undefined : first.get(id)
+        if (anchor === undefined || !(await linkBack(plan.root, anchor, p))) {
+          await copyBack(join(copy, p), plan.root, p)
+          if (id !== undefined) first.set(id, p)
+        }
         put.push(p)
       } catch {
         failed.push(p) // the others still come back: a half-done restore says exactly what it did
       }
     }
+    await restoreDirModes(plan.root, missingDirs)
     // the files are already copied back: anything that throws from here on is a partial restore
     const removed = await removeApproved(plan, o.deletes, put).catch(() => undefined)
     if (!removed)
@@ -201,6 +225,7 @@ export async function applyRestore(row: Point, o: RestoreOpts & { deletes: reado
       rewritten: plan.rewrite.filter((p) => put.includes(p)),
       recreated: plan.recreate.filter((p) => put.includes(p)),
       blocked: plan.blocked,
+      unreadable: plan.unreadable,
       ...removed,
       failed,
     }
@@ -343,9 +368,7 @@ async function gitPlan(g: Git, then: Then | null, takenAt: number, o: RestoreOpt
       // a folder ending in / is a repo of its own inside this one: never offered for deletion
       extra.stdout
         .split('\0')
-        .filter(
-          (p) => p && !p.endsWith('/') && !basename(p).startsWith(PROBE_PREFIX) && !isRestoreTmpName(basename(p)),
-        ),
+        .filter((p) => p && !p.endsWith('/') && !leftOutOfPoint(basename(p)) && !isRestoreTmpName(basename(p))),
       // a repo inside the repo was kept as its commit only: its own untracked and ignored files are in no record
       (await holdsNestedRepo(g)) ? null : then,
       takenAt,
@@ -353,6 +376,7 @@ async function gitPlan(g: Git, then: Then | null, takenAt: number, o: RestoreOpt
       await gitDirOf(g),
     )),
     blocked: [...rw.blocked, ...rc.blocked],
+    unreadable: [],
   }
 }
 
@@ -485,7 +509,7 @@ type ProbeStat = { birthtimeMs: number; ctimeMs: number }
  * offered for deletion. On a coarse clock (1 s on HFS+ and FAT) birth and the moved change time can share a tick: then
  * it is tried once more, a second apart. Not caught: a server that makes up a birth time from the file's other times
  * (the earliest of them); it is wrong only for a file there before that the turn both moved and rewrote. The file is
- * always removed; one a kill leaves behind is empty and named .talos-undo-probe-*.
+ * always removed; one a kill leaves behind is empty and named like newProbeName()'s (snapshot.ts).
  */
 export async function probeBirthTimes(
   dir: string,
@@ -493,7 +517,7 @@ export async function probeBirthTimes(
 ): Promise<boolean> {
   const stat = t.stat ?? lstat
   for (const wait of t.waitMs ?? [50, 1100]) {
-    const a = join(dir, `${PROBE_PREFIX}${process.pid}-${randomBytes(6).toString('hex')}`)
+    const a = join(dir, newProbeName())
     const b = `${a}-moved`
     try {
       await writeFile(a, '', { flag: 'wx' })
@@ -535,24 +559,50 @@ async function inProgress(g: Git): Promise<string | undefined> {
 
 // ---- copy ----------------------------------------------------------------------------------------------------
 
-type Entry = { kind: 'file' | 'link'; size: number; mode: number }
+type Entry = { kind: 'file' | 'link'; size: number; mode: number; id?: string }
 
-/** Every file and link under `dir`, by path relative to it. Links are never followed. */
-async function listTree(dir: string): Promise<Map<string, Entry>> {
-  const out = new Map<string, Entry>()
+type Tree = { entries: Map<string, Entry>; unreadable: string[]; dirs: Map<string, number> }
+
+/**
+ * Every file and link under `dir`, by path relative to it. Links are never followed. With `tolerate`, a folder that
+ * cannot be read (below the top) is listed in `unreadable` and contributes no entries, so one such folder never stops the
+ * rest from being compared; what is under it is simply not known. The top folder always has to be readable.
+ */
+async function listTree(dir: string, tolerate = false): Promise<Tree> {
+  const entries = new Map<string, Entry>()
+  const unreadable: string[] = []
+  const dirs = new Map<string, number>() // each readable folder (not the top) and its mode
   const walk = async (rel: string) => {
-    for (const e of await readdir(join(dir, rel), { withFileTypes: true })) {
-      const p = rel ? `${rel}/${e.name}` : e.name
-      if (e.isDirectory()) await walk(p)
-      else if (e.isSymbolicLink()) out.set(p, { kind: 'link', size: 0, mode: 0 })
-      else if (e.isFile()) {
-        const st = await lstat(join(dir, p))
-        out.set(p, { kind: 'file', size: st.size, mode: st.mode & 0o777 })
+    const found = new Map<string, Entry>()
+    const subs: string[] = []
+    try {
+      for (const e of await readdir(join(dir, rel), { withFileTypes: true })) {
+        const p = rel ? `${rel}/${e.name}` : e.name
+        if (e.isDirectory()) subs.push(p)
+        else if (e.isSymbolicLink()) found.set(p, { kind: 'link', size: 0, mode: 0 })
+        else if (e.isFile()) {
+          const st = await lstat(join(dir, p))
+          found.set(p, {
+            kind: 'file',
+            size: st.size,
+            mode: st.mode & 0o777,
+            ...(st.nlink > 1 ? { id: `${st.dev}:${st.ino}` } : {}),
+          })
+        }
       }
+    } catch (e) {
+      if (!tolerate || !rel) throw e
+      unreadable.push(rel) // its files are not known: not even the ones read before the failure are kept
+      return
+    }
+    for (const [p, e] of found) entries.set(p, e)
+    for (const p of subs) {
+      dirs.set(p, (await lstat(join(dir, p)).catch(() => undefined))?.mode ?? 0)
+      await walk(p)
     }
   }
   await walk('')
-  return out
+  return { entries, unreadable, dirs }
 }
 
 async function same(a: string, b: string, ea: Entry, eb: Entry): Promise<boolean> {
@@ -571,15 +621,24 @@ async function copyPlan(row: Point, o: RestoreOpts): Promise<RestorePlan> {
   if (dirname(dirname(real)) !== store || basename(real) !== row.turn)
     return { ok: false, why: 'The saved copy is not where Talos keeps them.' }
   const root = await realpathOrAncestor(row.root)
-  const [saved, now] = await Promise.all([listTree(real), listTree(root)])
+  const [savedTree, nowTree] = await Promise.all([listTree(real), listTree(root, true)])
+  const saved = savedTree.entries
+  const now = nowTree.entries
   const rewrite: string[] = []
   const recreate: string[] = []
+  // a saved file under a folder that cannot be read now: its state is not known and nothing can be written there, so it is
+  // never rewritten or recreated, and nothing under that folder is offered for deletion. The folder itself is in the plan's
+  // `unreadable`, so a plan whose only news is such a folder is never "nothing to undo".
+  const unreadableNow = (p: string) => nowTree.unreadable.some((u) => p.startsWith(`${u}/`))
   for (const [p, e] of saved) {
     const cur = now.get(p)
-    if (!cur) recreate.push(p)
-    else if (!(await same(join(real, p), join(root, p), e, cur))) rewrite.push(p)
+    if (!cur) {
+      if (!unreadableNow(p)) recreate.push(p)
+    } else if (!(await same(join(real, p), join(root, p), e, cur))) rewrite.push(p)
   }
-  const added = [...now.keys()].filter((p) => !saved.has(p) && !isRestoreTmpName(basename(p)))
+  const added = [...now.keys()].filter(
+    (p) => !saved.has(p) && !isRestoreTmpName(basename(p)) && !leftOutOfPoint(basename(p)),
+  )
   const rw = await splitBlocked(root, rewrite)
   const rc = await splitBlocked(root, recreate)
   // a copy holds every file the folder had, so what it lacks is new; still, nothing is deleted on a file system not
@@ -593,6 +652,7 @@ async function copyPlan(row: Point, o: RestoreOpts): Promise<RestorePlan> {
     recreate: rc.ok,
     extra: noDeletes ? [] : added,
     blocked: [...rw.blocked, ...rc.blocked],
+    unreadable: nowTree.unreadable,
     leftInPlace: noDeletes ? added : [],
     ...(noDeletes ? { noDeletes } : {}),
   }
@@ -614,6 +674,63 @@ async function copyNoDeletes(
   if (dev === undefined) return { why: 'unprovable' }
   for (const p of added) if ((await devOf(join(root, p)).catch(() => undefined)) !== dev) return { why: 'unprovable' }
   return undefined
+}
+
+/** The saved copy's folders (path, mode) that do not exist under `root` right now. */
+async function goneDirs(copy: string, root: string): Promise<Array<[string, number]>> {
+  const out: Array<[string, number]> = []
+  for (const [d, mode] of (await listTree(copy)).dirs)
+    if (!(await lstat(join(root, d)).catch(() => undefined))) out.push([d, mode & 0o7777])
+  return out
+}
+
+/**
+ * Gives the folders this restore made again their saved modes, the deepest first (a parent's mode may stop a walk to its
+ * children). Only a folder that did not exist before the restore and is a real folder now: nothing else is changed. A mode
+ * that cannot be set leaves the folder as it was made.
+ */
+export async function restoreDirModes(root: string, dirs: Array<[string, number]>): Promise<void> {
+  // the root is a folder; one that has gone since the files were written leaves every mode as it was made, never a throw
+  const realRoot = await realpath(root).catch(() => undefined)
+  if (realRoot === undefined) return
+  for (const [d, mode] of dirs.sort((a, b) => b[0].split('/').length - a[0].split('/').length)) {
+    // a real folder, with no link anywhere on the way: its real path is exactly where it should be under the real root
+    const at = join(root, d)
+    const st = await lstat(at).catch(() => undefined)
+    if (!st?.isDirectory() || (await realpath(at).catch(() => undefined)) !== join(realRoot, d)) continue
+    await chmod(at, mode).catch(() => undefined)
+  }
+}
+
+/** The saved copy's regular files that had other names in the folder (hard links), each with the id of its group. */
+async function linkIds(copy: string): Promise<Map<string, string>> {
+  const out = new Map<string, string>()
+  for (const [p, e] of (await listTree(copy)).entries) if (e.id !== undefined) out.set(p, e.id)
+  return out
+}
+
+/**
+ * Makes `rel` another name of `anchor`, a file this restore just put back, in place of what is there now. Only for a
+ * path the plan already means to overwrite; the same checks as copyBack, and any failure (another device, a file system
+ * without links) is false, so the caller copies the file instead.
+ */
+export async function linkBack(root: string, anchor: string, rel: string): Promise<boolean> {
+  // the parents of the anchor too: a folder swapped for a link since the restore began must not let link() reach a file outside
+  if (!(await writable(root, rel)) || !(await writable(root, anchor))) return false
+  const from = join(root, anchor)
+  const to = join(root, rel)
+  const tmp = join(dirname(to), `${RESTORE_TMP_PREFIX}${randomBytes(RESTORE_TMP_BYTES).toString('hex')}`)
+  try {
+    if (!(await lstat(from)).isFile()) return false
+    await mkdir(dirname(to), { recursive: true })
+    await link(from, tmp)
+    await rename(tmp, to)
+    return true
+  } catch {
+    return false
+  } finally {
+    await rm(tmp, { force: true }).catch(() => undefined) // gone after a rename; left if both names were already one file
+  }
 }
 
 /** Puts one saved file back. The plan checked nothing is in the way; it is checked again right before the write. */

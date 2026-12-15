@@ -149,6 +149,11 @@ class JobsLock(W.jobs_lock):
     def __init__(self):
         W.jobs_lock.__init__(self, CFG)
 
+    def __enter__(self):
+        r = W.jobs_lock.__enter__(self)
+        CFG.update(C.load_config())                # config set may have changed session_runner since this server started; read it under the lock
+        return r
+
 
 def load_jobs():
     return C.load_jobs(CFG)

@@ -730,4 +730,42 @@ describe('a link code that names a tailnet relay', () => {
     expect(r.err).not.toContain('will not contact')
     leftNothing()
   })
+
+  test('an expired poll result cannot close a replacement link code', async () => {
+    const { collectPeerLinks } = await import('../../src/peer/link-collect.ts')
+    const { tempHome } = await import('../helpers.ts')
+    const { rmSync } = await import('node:fs')
+    const home = tempHome('talos-link-')
+    const now = Date.now()
+    const link = { by: 'link' as const, state: 'open' as const, until: now + 60_000 }
+    const replacement = { name: 'work', conn_id: 'cn_new', link }
+    try {
+      addInboundPeer(home, { name: 'work', conn_id: 'cn_old', link })
+      const ctx = {
+        mode: 'live',
+        env: { home },
+        log: { warn() {} },
+        http: {
+          async getPeerLink() {
+            addInboundPeer(home, replacement)
+            return { state: 'expired' }
+          },
+        },
+      }
+      await collectPeerLinks(ctx as never, now)
+      expect(readInboundPeers(home)).toEqual([replacement])
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
+  test('renewing an unused code honors the requested inbox cap', async () => {
+    await pair()
+    expect((await cli(a, ['peer', 'link', 'work', '--cap', '40'])).code).toBe(0)
+    a.clock.set(a.clock.now() + 16 * 60_000)
+    await pollUntil(a, () => readInboundPeers(a.home)[0]?.link?.expired === true, 'unused code expired')
+    const renewed = await cli(a, ['peer', 'link', 'work', '--cap', '3'])
+    expect(renewed.code, renewed.err).toBe(0)
+    expect(a.relay.peers.rows.find((p) => p.name === 'work')?.cap).toBe(3)
+  })
 })

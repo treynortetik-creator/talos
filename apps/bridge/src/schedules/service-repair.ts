@@ -204,6 +204,12 @@ export function toolRerun(this: ScheduleService, jobId: string): Promise<ToolOut
     if (!job) return fail(`No scheduled job "${jobId}". Use schedules_list to see the ids.`)
     // Only a repair that is waiting can be rerun, and only once: `again: true` would otherwise let Main rerun any job every two minutes.
     const open = this.sidecar.waitingRepairOf(jobId)
+    // a good run since the repair opened (the owner's own rerun) already repaired it: settle it here, in this queue step, rather than
+    // wait for the next runner tick, so Main cannot spend a rerun on a job that is fixed
+    if (open && this.repairedSince(open[1])) {
+      this.sidecar.setRepair(open[0], { ...open[1], state: 'repaired' })
+      return fail(`${job.name} already had a good run since it failed, so there is nothing left to rerun.`)
+    }
     if (!open)
       return fail(
         `${job.name} is not waiting for a repair, so it can't be rerun. A rerun is only for a job you were woken about (kind=job_failed) and have fixed, once per repair.`,

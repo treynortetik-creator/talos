@@ -405,6 +405,21 @@ describe('an HTML report the Mac sends', () => {
     expect(ref.mime).toBe('text/plain')
     expect((await get(relay, `/media/${ref.media_id}/page`)).status).toBe(404)
   })
+
+  it('opens a bridge HTML report saved with a UTF-16LE byte-order mark', async () => {
+    relay = await startTestRelay()
+    const id = newId('md')
+    const bytes = Buffer.from('\uFEFF<title>Report</title>', 'utf16le')
+    const res = await bridgeFetch(relay, 'PUT', `/bridge/media/${id}`, bytes, {
+      'content-type': 'text/html',
+      'x-talos-name': 'report.html',
+      'x-talos-sha256': sha256Hex(bytes),
+    })
+    expect(res.status).toBe(200)
+    const raw = await get(relay, `/media/${id}`)
+    const page = await get(relay, `/media/${id}/page`)
+    expect([raw.headers.get('content-type'), page.status]).toEqual(['text/html', 200])
+  })
 })
 
 describe('sniffMime', () => {

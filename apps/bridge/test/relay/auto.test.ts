@@ -307,6 +307,32 @@ describe('auto-redeploy through the app', () => {
     await t.tick()
     expect(t.rows[1]).toMatch(/^Your online relay didn't update to 0\.1\.8: /)
   })
+  test('a failed app result while the relay is already on the target is a success, with no failure row', async () => {
+    const w = world({ relayRelease: '0.1.6' })
+    writeFileSync(join(w.home, 'relay-connect.json'), JSON.stringify(appFile), { mode: 0o600 })
+    const t = setup(w)
+    await t.tick()
+    const req = RelayRedeployRequest.parse(
+      JSON.parse(readFileSync(join(w.home, 'relay-redeploy-request.json'), 'utf8')),
+    )
+    writeFileSync(
+      join(w.home, 'relay-redeploy-result.json'),
+      JSON.stringify({
+        v: 1,
+        id: req.id,
+        release: req.release,
+        ok: false,
+        code: 'no_card',
+        error: 'x',
+        done_at: t.clock.now(),
+      }),
+    )
+    w.relay.release = '0.1.9' // newer than the target counts too
+    t.later(30_000)
+    await t.tick()
+    expect(t.rows).toEqual(['Your online relay is updating to 0.1.8.', 'Your online relay is on 0.1.9.'])
+    expect(attemptOf(w)).toMatchObject({ release: '0.1.8', state: 'on' })
+  })
   test('the relay moving is the proof, whatever the result file says', async () => {
     const w = world({ relayRelease: '0.1.6' })
     writeFileSync(join(w.home, 'relay-connect.json'), JSON.stringify(appFile), { mode: 0o600 })
@@ -351,5 +377,246 @@ describe('a clock that goes back during an update', () => {
     await t.tick()
     const status = await cli(w, ['relay', 'status'])
     expect(status.out).toContain("it didn't work")
+  })
+
+  test('auto off during the health check stops a new request', async () => {
+    const w = world()
+    await connectProject(w)
+    let disabled = false
+    const server = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      async fetch() {
+        const off = await cli(w, ['relay', 'auto', 'off'])
+        disabled = off.code === 0
+        return Response.json({ ok: true, release: '0.1.6' })
+      },
+    })
+    try {
+      w.env.TALOS_APP_RELAY_URL = server.url.origin
+      await setup(w).tick()
+      expect(disabled).toBe(true)
+      expect(w.railway.redeploys()).toHaveLength(0)
+    } finally {
+      await server.stop(true)
+    }
+  })
+  test('an automatic check respects a manual update completed during its health read', async () => {
+    const w = world()
+    await connectProject(w)
+    movesOnRedeploy(w)
+    let first = true
+    let exitCode: number | undefined
+    const server = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      async fetch() {
+        const health = await (await fetch(`${w.relay.url}/healthz`)).json()
+        if (first) {
+          first = false
+          exitCode = (await cli(w, ['relay', 'update'])).code
+        }
+        return Response.json(health)
+      },
+    })
+    try {
+      w.env.TALOS_APP_RELAY_URL = server.url.origin
+      await setup(w).tick()
+      expect(exitCode).toBe(0)
+      expect(w.relay.release).toBe('0.1.8')
+      expect(w.railway.redeploys()).toHaveLength(1)
+    } finally {
+      await server.stop(true)
+    }
+  })
+  test('retry cooldown starts when the bridge discovers the deployment failed', async () => {
+    const w = world()
+    await connectProject(w)
+    const t = setup(w)
+    await t.tick()
+    expect(w.railway.redeploys()).toHaveLength(1)
+    t.later(48 * HOUR)
+    await t.tick()
+    expect(t.rows.at(-1)).toContain("didn't update")
+    await t.tick()
+    expect(w.railway.redeploys()).toHaveLength(1)
+  })
+})
+
+/** The attempt as the state file holds it now. */
+const attemptOf = (w: World) => JSON.parse(readFileSync(join(w.home, 'relay-auto.json'), 'utf8')).attempt
+
+describe('a manual update claims its attempt before it sends', () => {
+  /** Holds the next redeploy request open; `reached` settles once Railway has it. */
+  const holdRequest = (w: World) => {
+    let release!: () => void
+    w.railway.hold = new Promise<void>((r) => {
+      release = r
+    })
+    const reached = new Promise<void>((r) => {
+      w.railway.onRedeployStart = r
+    })
+    return { release, reached }
+  }
+  test('an automatic look while the manual request is out sends no second redeploy', async () => {
+    const w = world()
+    await connectProject(w)
+    movesOnRedeploy(w)
+    const gate = holdRequest(w)
+    const manual = cli(w, ['relay', 'update'])
+    await gate.reached
+    const t = setup(w)
+    await t.tick()
+    expect(w.railway.redeploys()).toHaveLength(1) // the manual one only, still out
+    expect(attemptOf(w)).toMatchObject({ release: '0.1.8', state: 'sent', by: 'cli' })
+    gate.release()
+    expect((await manual).code).toBe(0)
+    expect(w.railway.redeploys()).toHaveLength(1)
+  })
+  test('a manual request that Railway refuses ends recorded as failed, not left as sent', async () => {
+    const w = world({ railway: { redeployError: 'Not Authorized' } })
+    await connectProject(w)
+    const gate = holdRequest(w)
+    const manual = cli(w, ['relay', 'update'])
+    await gate.reached
+    expect(attemptOf(w)).toMatchObject({ release: '0.1.8', state: 'sent' })
+    gate.release()
+    expect((await manual).code).toBe(1)
+    expect(attemptOf(w)).toMatchObject({ release: '0.1.8', state: 'failed', by: 'cli' })
+    // an automatic look now finds a finished failure: it neither follows a stuck attempt nor posts a row
+    const t = setup(w)
+    await t.tick()
+    expect(t.rows).toHaveLength(0)
+    expect(w.railway.redeploys()).toHaveLength(1)
+  })
+  test('an attempt for another release that is still sent when the look re-reads the state: no new request', async () => {
+    const w = world()
+    await connectProject(w)
+    const server = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      async fetch() {
+        // a manual update for an older release claims its attempt while this look's health read is out
+        writeFileSync(
+          join(w.home, 'relay-auto.json'),
+          JSON.stringify({
+            v: 1,
+            attempt: { release: '0.1.7', at: Date.now(), state: 'sent', by: 'cli', via: 'token' },
+          }),
+        )
+        return Response.json({ ok: true, release: '0.1.6' })
+      },
+    })
+    try {
+      w.env.TALOS_APP_RELAY_URL = server.url.origin
+      await setup(w).tick()
+      expect(w.railway.redeploys()).toHaveLength(0)
+    } finally {
+      await server.stop(true)
+    }
+  })
+})
+
+describe('following a claim that someone else is also writing', () => {
+  const claim = (at: number, extra: Record<string, unknown> = {}) => ({
+    release: '0.1.8',
+    at,
+    state: 'sent',
+    by: 'cli',
+    via: 'token',
+    ...extra,
+  })
+  const writeAttempt = (w: World, attempt: unknown, checked_at?: number) =>
+    writeFileSync(
+      join(w.home, 'relay-auto.json'),
+      JSON.stringify({ v: 1, ...(checked_at ? { checked_at } : {}), attempt }),
+    )
+
+  test('a follow does not write back an attempt the CLI replaced while the health read was out', async () => {
+    const w = world({ relayRelease: '0.1.6' })
+    await connectProject(w)
+    const at = Date.parse('2026-11-20T10:00:00.000Z') // the fake clock's start
+    writeAttempt(w, claim(at))
+    const server = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      async fetch() {
+        // the CLI's request was refused: it rewrites its claim (a new `at`) as failed while this look waits on the relay
+        writeAttempt(w, claim(at + 5, { state: 'failed', reason: 'refused' }))
+        return Response.json({ ok: true, release: '0.1.6' })
+      },
+    })
+    try {
+      w.env.TALOS_APP_RELAY_URL = server.url.origin
+      const t = setup(w)
+      t.later(30_000)
+      await t.tick()
+      expect(attemptOf(w)).toMatchObject({
+        release: '0.1.8',
+        at: at + 5,
+        state: 'failed',
+        by: 'cli',
+        reason: 'refused',
+      })
+      expect(t.rows).toEqual([])
+    } finally {
+      await server.stop(true)
+    }
+  })
+  test('a follow still saves its own result when the attempt on disk is the one it read', async () => {
+    const w = world({ relayRelease: '0.1.6' })
+    await connectProject(w)
+    const t = setup(w)
+    const at = t.clock.now()
+    writeAttempt(w, claim(at))
+    t.later(30_000)
+    await t.tick()
+    expect(attemptOf(w)).toMatchObject({ release: '0.1.8', at, state: 'sent', polled_at: at + 30_000 })
+  })
+  test('a killed CLI claim with no id, on a relay that never moved, ends without the 24 hour wait', async () => {
+    const w = world({ relayRelease: '0.1.6' })
+    await connectProject(w)
+    movesOnRedeploy(w)
+    const t = setup(w)
+    const at = t.clock.now()
+    writeAttempt(w, claim(at), at) // `relay update` wrote this and was killed before its request came back
+    t.later(11 * 60_000)
+    await t.tick() // the follow times it out
+    expect(t.rows).toEqual([]) // an owner-run update is never announced
+    expect(attemptOf(w)?.failed_at).toBeUndefined()
+    expect(w.railway.redeploys()).toHaveLength(0)
+    t.later(HOUR) // the next hourly look
+    await t.tick()
+    expect(w.railway.redeploys()).toHaveLength(1)
+  })
+  test('a dropped claim waits a full hour for its next look, even when the last look was long ago', async () => {
+    const w = world({ relayRelease: '0.1.6' })
+    await connectProject(w)
+    movesOnRedeploy(w)
+    const t = setup(w)
+    const at = t.clock.now()
+    writeAttempt(w, claim(at), at - 2 * HOUR) // `relay update` never refreshes checked_at
+    t.later(11 * 60_000)
+    await t.tick() // the follow drops the claim
+    expect(attemptOf(w)).toBeUndefined()
+    t.later(20_000)
+    await t.tick()
+    t.later(20_000)
+    await t.tick()
+    expect(w.railway.redeploys()).toHaveLength(0) // a Railway build may still be running: no second redeploy yet
+    t.later(HOUR)
+    await t.tick()
+    expect(w.railway.redeploys()).toHaveLength(1)
+  })
+  test('a CLI claim that has an id still fails when its relay does not move', async () => {
+    const w = world({ relayRelease: '0.1.6' })
+    await connectProject(w)
+    const t = setup(w)
+    const at = t.clock.now()
+    writeAttempt(w, claim(at, { via: 'app', id: 'rq_x' }), at)
+    t.later(11 * 60_000)
+    await t.tick()
+    expect(attemptOf(w)).toMatchObject({ state: 'failed', by: 'cli' })
+    expect(attemptOf(w).failed_at).toBeDefined()
   })
 })

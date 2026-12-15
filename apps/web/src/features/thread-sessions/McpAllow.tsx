@@ -4,6 +4,36 @@
 import { MCP_ALLOW_MAX, McpAllowList } from '@talos-app/protocol'
 import { useId, useState } from 'react'
 import { Button, Input, Switch } from '../../ui/index.ts'
+import { useAddedToolNames } from '../mcp-add/useAddedTools.ts'
+
+/** The tools added from the app that this list does not name yet: one tap puts one on the list. */
+function AddedChoices({
+  list,
+  locked,
+  onPick,
+}: {
+  list: readonly string[]
+  locked: boolean
+  onPick: (name: string) => void
+}) {
+  const names = useAddedToolNames().filter((n) => n !== 'talos-app' && !list.includes(n))
+  if (names.length === 0 || list.length >= MCP_ALLOW_MAX) return null
+  return (
+    <div className="flex flex-col gap-1" data-testid="mcp-allow-added">
+      <span>Tools you added</span>
+      <ul className="m-0 flex list-none flex-col gap-1 p-0" aria-label="Tools you added">
+        {names.map((name) => (
+          <li key={name} className="flex min-h-11 items-center justify-between gap-2 text-sm text-text">
+            <span className="break-all">{name}</span>
+            <Button variant="outline" disabled={locked} aria-label={`Allow ${name}`} onClick={() => onPick(name)}>
+              Allow
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
 
 export function McpAllow({
   value,
@@ -79,6 +109,7 @@ export function McpAllow({
             ))}
             {list.length === 0 && <li>No other tools.</li>}
           </ul>
+          <AddedChoices list={list} locked={locked} onPick={(name) => void onChange([...list, name])} />
           <label htmlFor={ids.add}>Add a tool</label>
           <div className="flex gap-2">
             <Input

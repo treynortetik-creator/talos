@@ -168,13 +168,17 @@ export const NativeTerminalLeave = msg('terminal_leave', {})
 // ---- a modal sheet open in the page ----
 /** The feature the Mac app lists in its user agent (`TalosFeatures/…,modal-view`) when it answers `modal_view`. An older app drops the message. */
 export const SHELL_FEATURE_MODAL_VIEW = 'modal-view'
+/** Listed as `modal-composer` when the Mac app also understands `composer: true` on `modal_view` (issue 1416). An older app is never sent it. */
+export const SHELL_FEATURE_MODAL_COMPOSER = 'modal-composer'
 /**
  * Where the page's open modal sheet or dialog is, in page pixels from the top-left of the page, or null when none is open. The
  * Mac app keeps its desktop companion off that rectangle so it never covers the sheet's buttons. Geometry only: nothing about what
- * the sheet says or holds crosses this message.
+ * the sheet says or holds crosses this message. `composer: true` says the rectangle is the message composer's box (no sheet is open):
+ * he stays off it but may still walk clear of it, where he never walks while a sheet is open.
  */
 export const NativeModalView = msg('modal_view', {
   rect: z.strictObject({ x: TerminalCoord, y: TerminalCoord, width: TerminalCoord, height: TerminalCoord }).nullable(),
+  composer: z.literal(true).optional(),
 })
 
 // ---- a new pairing code for this Mac's own window ----

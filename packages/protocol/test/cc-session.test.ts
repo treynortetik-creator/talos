@@ -329,6 +329,19 @@ describe('planPaletteRun: what the phone sends for a picked command', () => {
     expect(typedCommandLine('compact', '  keep   the plan ')).toBe('/compact keep the plan')
     expect(typedCommandLine('compact', 'a\nb\rc\u001bd')).toBe('/compact a b c d')
   })
+  it('typedCommandLine keeps runs of spaces inside a quoted argument (#1045); the old test pinned the collapse', () => {
+    expect(typedCommandLine('compact', 'keep "a   b"  and   \'c    d\' ')).toBe('/compact keep "a   b" and \'c    d\'')
+    expect(typedCommandLine('compact', '"  padded  "')).toBe('/compact "  padded  "')
+  })
+  it('typedCommandLine: unquoted runs, an unclosed quote, and control characters inside quotes behave as before', () => {
+    expect(typedCommandLine('compact', 'a     b')).toBe('/compact a b')
+    expect(typedCommandLine('compact', 'say "a    b')).toBe('/compact say "a b')
+    expect(typedCommandLine('compact', '"a\nb"')).toBe('/compact "a b"')
+    expect(typedCommandLine('compact', '"a  \n  b\u001b[2J\tc"')).toBe('/compact "a b [2J c"')
+    expect(typedCommandLine('compact', '"x\r\n"')).toBe('/compact "x "')
+    expect(typedCommandLine('compact', '"a\u0085\u2028b"')).toBe('/compact "a b"')
+    expect(typedCommandLine('compact', '"a\u00a0\u00a0b"')).toBe('/compact "a b"')
+  })
   it('interactive built-ins are the ones that open a menu; /model is one only without an argument', () => {
     expect(isInteractiveBuiltin('config', '')).toBe(true)
     expect(isInteractiveBuiltin('model', '')).toBe(true)

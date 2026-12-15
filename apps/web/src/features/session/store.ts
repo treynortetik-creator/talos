@@ -2,6 +2,7 @@
 // is live, controls in flight and their outcomes. One controller per client (WeakMap), started from the app root so no
 // frame is missed. Policy is never reimplemented here: planPaletteRun and checkSessionControl decide.
 import {
+  type AgentConfigT,
   type AgentsSnapshotT,
   agentsForSession,
   canStopAgent,
@@ -13,6 +14,7 @@ import {
   type FrameOf,
   isStoppedAtMacReason,
   leadThreadFor,
+  type McpServerEntryT,
   newUlid,
   planPaletteRun,
   SESSION_TYPE_COMMAND_FEATURE,
@@ -20,6 +22,7 @@ import {
   SessionState,
   type SessionStateT,
   STOPPED_AT_MAC_TEXT,
+  type ThreadT,
 } from '@talos-app/protocol'
 import { useEffect, useMemo } from 'react'
 import { type StoreApi, useStore } from 'zustand'
@@ -31,6 +34,7 @@ import {
   TalosClientError,
   useTalosClient,
 } from '../../lib/client.ts'
+import { getThreadSessionsController, hasSdkSession } from '../thread-sessions/store.ts'
 import {
   CONTROL_TIMEOUT_MS,
   isModOnline,
@@ -40,6 +44,7 @@ import {
   phaseOf,
   SLOW_CONTROL_TIMEOUT_MS,
   sdkMainControls,
+  threadListOf,
   typedCommandList,
   typedPick,
   typedPlan,
@@ -61,6 +66,10 @@ export type SessionStoreState = {
   /** Option C: each thread session's own state (`session.state` with a scope, `ready.thread_session_states`), by thread. Main's `state` is never one of these. */
   threadStates: Record<string, SessionStateT>
   inventory: SessionInventoryT | undefined
+  /** An SDK thread's own `/` list (`session.thread_inventory`, sent only by a bridge and relay that list SESSION_THREAD_COMMANDS_FEATURE), by the thread whose session has it. A thread with none keeps the fixed list. */
+  threadInventories: Record<string, SessionInventoryT>
+  /** SDK Main's tool servers (`session.mcp_servers`), replaced wholesale. Undefined until one arrives: a tmux Main never sends it. */
+  mcpServers: McpServerEntryT[] | undefined
   /** docs/SUBAGENTS.md 6.3: the last agents snapshot (`ready.session_agents` / `session.agents`), replaced wholesale. */
   agents: AgentsSnapshotT | undefined
   now: number
@@ -143,6 +152,8 @@ export type SessionController = {
   command(threadId: string, name: string, args: string): Promise<Outcome>
   /** Whether the thread has a session of its own (itself or its parent): the mod is Main's, so its commands are typed there. */
   ownSession(threadId: string): boolean
+  /** The `/` list of the thread's own SDK session, or undefined (not an SDK thread, or no list sent): the fixed list stands in. */
+  threadInventory(threadId: string): SessionInventoryT | undefined
   /** A picked or typed `/` command: planPaletteRun decides message vs control. */
   runPalette(threadId: string, pick: { source: string; name: string; args: string }): Promise<Outcome>
   /** docs/SUBAGENTS.md 6.2: a signed `session.control {action:'agent_stop', agent_id}` for one row. */
@@ -152,6 +163,26 @@ export type SessionController = {
   /** `/compact`, `/clear`, `/model x` typed in the composer: null unless the list knows a built-in of that name. */
   typed(threadId: string, text: string): (() => Promise<Outcome>) | null
   dismiss(): void
+}
+
+/** Whether a thread is an SDK thread now: the same rule the rest of the app uses (its setting, else the runtime the Mac's worker status gives). */
+const isSdkThread = (client: TalosClient) => (thread: ThreadT | undefined) =>
+  hasSdkSession(thread, getThreadSessionsController(client).store.getState().status)
+
+/** A thread with its own session is stopped against THAT worker's scoped state, never Main's. */
+function checkWorkerStop(
+  config: AgentConfigT | null | undefined,
+  threadId: string,
+  turnId: string,
+  states: Record<string, SessionStateT>,
+) {
+  const lead = config ? leadThreadFor(config, threadId) : undefined
+  const w = lead ? states[lead] : undefined
+  if (!w?.capabilities.includes('stop'))
+    return { ok: false, code: 'capability_missing', message: 'This Claude Code cannot do that.' } as const
+  if (!w.busy || !w.turn_id || turnId !== w.turn_id)
+    return { ok: false, code: 'turn_mismatch', message: 'That turn already ended. Nothing was stopped.' } as const
+  return { ok: true } as const
 }
 
 export function createSessionController(client: TalosClient, opts: ControllerOptions = {}): SessionController {
@@ -167,6 +198,8 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
     state: undefined,
     threadStates: {},
     inventory: undefined,
+    threadInventories: {},
+    mcpServers: undefined,
     agents: undefined,
     now: now(),
     modOnline: false,
@@ -249,7 +282,7 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
       f.action === 'agent_stop'
         ? ({ ok: true } as const)
         : f.action === 'stop' && ownSession(threadId)
-          ? checkWorkerStop(threadId, f.turn_id, s.threadStates)
+          ? checkWorkerStop(client.store.getState().config, threadId, f.turn_id, s.threadStates)
           : (f.action === 'stop' || f.action === 'compact') && sdkMainControls(s.state) && !ownSession(threadId)
             ? checkSdkMainTurnControl(
                 { ...f, ts: new Date(now()).toISOString() },
@@ -306,18 +339,6 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
     return answered
   }
 
-  // A thread with its own session is stopped against THAT worker's scoped state, never Main's.
-  const checkWorkerStop = (threadId: string, turnId: string, states: Record<string, SessionStateT>) => {
-    const config = client.store.getState().config
-    const lead = config ? leadThreadFor(config, threadId) : undefined
-    const w = lead ? states[lead] : undefined
-    if (!w?.capabilities.includes('stop'))
-      return { ok: false, code: 'capability_missing', message: 'This Claude Code cannot do that.' } as const
-    if (!w.busy || !w.turn_id || turnId !== w.turn_id)
-      return { ok: false, code: 'turn_mismatch', message: 'That turn already ended. Nothing was stopped.' } as const
-    return { ok: true } as const
-  }
-
   const ownSession = (threadId: string): boolean => {
     const config = client.store.getState().config
     return !!config && leadThreadFor(config, threadId) !== undefined
@@ -326,10 +347,14 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
   // SDK Main (or a thread it answers): its `session.state` is the hooks-sourced one with the stop or compact control
   const onSdkMain = (threadId: string): boolean => sdkMainControls(store.getState().state) && !ownSession(threadId)
 
-  // The inventory is Main's: a thread with its own session has none, and the fixed list of built-ins stands in.
-  const inventoryFor = (threadId: string) => (ownSession(threadId) ? undefined : store.getState().inventory)
+  // The mod's inventory is Main's; a thread with its own session has its own SDK list when its bridge sent one, else the fixed built-ins
+  const threadInventory = (t: string) =>
+    threadListOf(client.store.getState().config, store.getState().threadInventories, t, isSdkThread(client))
+  const inventoryFor = (t: string) => (ownSession(t) ? threadInventory(t) : store.getState().inventory)
+  // a skill is typed into the session's own stream: SDK Main's, or the thread's own SDK session's
+  const typesIntoSession = (t: string) => onSdkMain(t) || threadInventory(t) !== undefined
   const listFor = (t: string, action: string) =>
-    action === 'type_command' && onSdkMain(t) ? typedCommandList(inventoryFor(t)) : inventoryFor(t)
+    action === 'type_command' && typesIntoSession(t) ? typedCommandList(inventoryFor(t)) : inventoryFor(t)
 
   async function runPalette(threadId: string, pick: { source: string; name: string; args: string }): Promise<Outcome> {
     const s = store.getState()
@@ -340,7 +365,7 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
       modOnline: (s.modOnline || (pick.name === 'compact' && sdkMainControls(s.state))) && !ownSession(threadId),
     })
     if (!plan.ok) return local(plan.message, plan.code)
-    if (plan.kind === 'message' && onSdkMain(threadId)) plan = typedPlan(pick) // a skill on SDK Main is typed in, not inbox text
+    if (plan.kind === 'message' && typesIntoSession(threadId)) plan = typedPlan(pick) // a skill on an SDK session is typed in, not inbox text
     // an older bridge reads type_command as a forged frame: sent only when the Mac lists it
     if (plan.kind === 'control' && plan.action === 'type_command') {
       const listed = client.store.getState().presence.features?.includes(SESSION_TYPE_COMMAND_FEATURE) === true
@@ -386,6 +411,10 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
             patch({ state: f.state, now: now() })
           }),
           client.onFrame('session.inventory', (f: FrameOf<'session.inventory'>) => patch({ inventory: f.inventory })),
+          client.onFrame('session.thread_inventory', (f: FrameOf<'session.thread_inventory'>) =>
+            patch({ threadInventories: { ...store.getState().threadInventories, [f.thread_id]: f.inventory } }),
+          ),
+          client.onFrame('session.mcp_servers', (f) => patch({ mcpServers: f.servers })),
           client.onFrame('session.agents', (f: FrameOf<'session.agents'>) => patch({ agents: f.agents })),
           client.onFrame('session.control.result', (f: FrameOf<'session.control.result'>) =>
             settle(f.control_id, outcomeFromResult(f)),
@@ -393,6 +422,7 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
           client.onFrame('ready', (f: FrameOf<'ready'>) =>
             patch({
               now: now(),
+              threadInventories: {}, // a list is the last connection's: the relay hands over the current ones after this ready (or none)
               // main's slot: a scoped state is a thread session's, wherever it arrives
               ...(f.session_state && (f.session_state.scope ?? 'main') === 'main' ? { state: f.session_state } : {}),
               // replaced when present (an item that fails to parse is skipped); a ready without it keeps what we have
@@ -442,8 +472,9 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
     command: (threadId, name, args) => runPalette(threadId, { source: 'builtin', name, args }),
     runPalette,
     ownSession,
+    threadInventory,
     typed(threadId, text) {
-      const pick = typedPick(text, inventoryFor(threadId), onSdkMain(threadId))
+      const pick = typedPick(text, inventoryFor(threadId), typesIntoSession(threadId))
       return pick ? () => runPalette(threadId, pick) : null
     },
     dismiss() {

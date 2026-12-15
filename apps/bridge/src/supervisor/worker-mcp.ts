@@ -43,6 +43,8 @@ import {
 import { claudeConfigFile } from '../claude-dir.ts'
 import { inWritable } from '../guards/os-sandbox-folder.ts'
 import { canonicalJson, type HardenCtx, hardenMcpEntry } from '../guards/os-sandbox-mcp-harden.ts'
+import { toSdkMcpServers } from '../mcp-added/sdk-shape.ts'
+import { addedMcpServers } from '../mcp-added/store.ts'
 import { NYX_DENY, NYX_SERVER, nyxEntry } from '../nyx-agents/entry.ts'
 import { gitRoots } from '../worker/project-settings.ts'
 import { pluginDeclaresServers, pluginServerDefs, pluginSource } from './plugin-hooks.ts'
@@ -563,6 +565,17 @@ function sortKeys(v: unknown): unknown {
   return v
 }
 
+/**
+ * The tools the owner added from the app (src/mcp-added/) sit next to his own definitions: a list can name them, and they are copied the
+ * same way (and hardened the same way under the lock). A name the owner's own definitions already have keeps its own definition.
+ */
+export function withAddedServers(cat: Map<string, McpEntry>, talosHome: string): Map<string, McpEntry> {
+  const out = new Map(cat)
+  for (const [name, def] of Object.entries(toSdkMcpServers(addedMcpServers(talosHome))))
+    if (!out.has(name)) out.set(name, { def: def as Json, scope: 'user', unfillable: false })
+  return out
+}
+
 /** The plan for a list. null when the agent folder has no talos-app definition to copy: a session without it cannot read its messages. */
 export function planWorkerMcp(o: {
   allow: readonly string[] | 'all'
@@ -582,7 +595,10 @@ export function planWorkerMcp(o: {
   const lock = o.lock
   if (!talos && !lock?.optionalTalos) return null
   const fatal = (talos && lock?.talosEntryProblem(talos)) || undefined
-  const cat = lock ? lock.catalog.entries : mcpEntries(o.cwd, o.home, o.claudeDir, o.ownPlugins)
+  const cat = withAddedServers(
+    lock ? lock.catalog.entries : mcpEntries(o.cwd, o.home, o.claudeDir, o.ownPlugins),
+    o.talosHome,
+  )
   const names = o.allow === 'all' ? [...cat.keys()].sort() : o.allow
   const leftOut: Array<{ name: string; why: string }> = []
   const servers = new Map<string, Json>(talos ? [[WORKER_MCP_APP, cleanMcpEntry(talos)]] : [])

@@ -38,7 +38,8 @@ const PAID = 'turn_paid:'
 /** The words of the one push sent the old way when the relay stops listing turn-push/1 while a turn owes one (a plain notice in its thread). */
 export const OLD_WAY_TEXT = 'New replies in this thread.'
 /** `at`: the last marked reply reached the hub; `first`: when a card starts counting toward this turn's notification. */
-type Owed = { thread: string; text: string; at: number; first: number; heardAt: number }
+/** `seen`: the worker's last_turn_at when the reply was taken (ms): the same value in workers.json later is not a new turn end. */
+type Owed = { thread: string; text: string; at: number; first: number; heardAt: number; seen?: number }
 /** The record in kv: the latest reply, plus the earlier replies still owed (oldest first), so two turns that end between polls each push. */
 type Stored = Owed & { earlier: Owed[] }
 /** At most this many earlier replies are kept per session; the oldest are dropped first. */
@@ -91,9 +92,14 @@ export function cardWaiting(c: CardSources, thread: string, since: number, now: 
 
 export class TurnPush {
   // Only unsettled hub sends can roll back. Splice a rejected predecessor out of any later rollback.
-  private readonly pending = new Set<{ before: string | undefined }>()
+  private readonly pending = new Set<{ session: string; before: string | undefined }>()
+  // A turn end that arrived while one of the session's replies was still being sent: decided once that send settles.
+  private readonly deferred = new Map<string, StoppedEvent[]>()
   // If both durable writes fail, keep the turn's outcome and protect its owed record from the next reply.
-  private readonly unfinished = new Map<string, { outcome: ReplyOutcome | undefined; payee: Owed; rest: Owed[] }>()
+  private readonly unfinished = new Map<
+    string,
+    { outcome: ReplyOutcome | undefined; payee: Owed; rest: Owed[]; endedAt: number | undefined }
+  >()
   private on = false
   private goneSince = new Map<string, number>()
 
@@ -148,32 +154,62 @@ export class TurnPush {
       before = this.d.kvGet(KEY + session)
       const prior = before === undefined ? undefined : this.read(session)
       const first = prior === undefined ? this.cardWindowStart(session, now) : prior.first
+      const seen = this.lastTurnSeen(session)
       const earlier = prior ? [...prior.earlier, stripped(prior)].slice(-MAX_EARLIER) : []
-      written = this.write(session, { thread: m.thread_id, text, at: now, first, heardAt: now, earlier })
+      written = this.write(session, {
+        thread: m.thread_id,
+        text,
+        at: now,
+        first,
+        heardAt: now,
+        earlier,
+        ...(seen !== undefined ? { seen } : {}),
+      })
     } catch (err) {
       this.d.warn('turn push not owed: the reply pushes itself', { thread: session, error: (err as Error).message })
       return none
     }
     this.goneSince.delete(session)
-    const attempt = { before }
+    const attempt = { session, before }
     this.pending.add(attempt)
     return {
       mark: true,
-      accepted: () => this.pending.delete(attempt),
+      accepted: () => {
+        this.pending.delete(attempt)
+        this.replayDeferred(session)
+      },
       undo: () => {
         if (!this.pending.delete(attempt)) return
-        for (const later of this.pending) {
-          if (later.before === written) later.before = attempt.before
-        }
-        try {
-          if (this.d.kvGet(KEY + session) !== written) return
-          if (attempt.before === undefined) this.d.kvDelete(KEY + session)
-          else this.d.kvSet(KEY + session, attempt.before)
-        } catch {
-          // left owed: at worst one push about a reply that did not land
-        }
+        this.rollback(session, attempt, written)
+        this.replayDeferred(session)
       },
     }
+  }
+
+  private rollback(session: string, attempt: { before: string | undefined }, written: string): void {
+    for (const later of this.pending) {
+      if (later.before === written) later.before = attempt.before
+    }
+    try {
+      if (this.d.kvGet(KEY + session) !== written) return
+      if (attempt.before === undefined) this.d.kvDelete(KEY + session)
+      else this.d.kvSet(KEY + session, attempt.before)
+    } catch {
+      // left owed: at worst one push about a reply that did not land
+    }
+  }
+
+  private sending(session: string): boolean {
+    for (const a of this.pending) if (a.session === session) return true
+    return false
+  }
+
+  private replayDeferred(session: string): void {
+    if (this.sending(session)) return
+    const events = this.deferred.get(session)
+    if (!events) return
+    this.deferred.delete(session)
+    for (const evt of events) this.onEvent(evt)
   }
 
   /**
@@ -189,6 +225,11 @@ export class TurnPush {
   /** A supervisor event (worker-events-feed.ts): a turn end pays the owed push with its outcome; an exit pays it with none. */
   onEvent(evt: StoppedEvent): void {
     if (this.unfinished.has(evt.thread)) return
+    if (this.sending(evt.thread)) {
+      // a reply of this turn is still being sent: whether the turn owes a push depends on how that send settles
+      this.deferred.set(evt.thread, [...(this.deferred.get(evt.thread) ?? []), evt])
+      return
+    }
     const stored = this.read(evt.thread)
     if (!stored) return
     if (evt.kind === 'exited') {
@@ -199,7 +240,7 @@ export class TurnPush {
       return
     }
     const split = splitAt(stored, Date.parse(evt.at))
-    if (split) this.endTurn(evt.thread, split.payee, split.rest, evt)
+    if (split) this.endTurn(evt.thread, split.payee, split.rest, evt, Date.parse(evt.at))
   }
 
   /** The router's tick: a turn end the event did not bring, a session gone without one, or nothing heard with workers.json unknown. */
@@ -211,7 +252,7 @@ export class TurnPush {
     const file = this.d.file()
     for (const key of keys) {
       const session = key.slice(KEY.length)
-      if (this.unfinished.has(session)) continue
+      if (this.unfinished.has(session) || this.sending(session)) continue
       const owed = this.read(session)
       if (!owed) continue
       if (!file) {
@@ -222,8 +263,8 @@ export class TurnPush {
       if (e && !supervisorFresh(file, now)) {
         // A dead supervisor's last snapshot may still say busy: believe it only for a turn end it recorded, else treat it as unreadable.
         const endedAt = e.last_turn_at ? Date.parse(e.last_turn_at) : Number.NaN
-        const split = Number.isFinite(endedAt) ? splitAt(owed, endedAt) : undefined
-        if (split) this.endTurn(session, split.payee, split.rest)
+        const split = Number.isFinite(endedAt) ? splitAt(owed, endedAt, true) : undefined
+        if (split) this.endTurn(session, split.payee, split.rest, undefined, endedAt)
         else if (now - owed.heardAt >= UNKNOWN_MS) this.pay(session, owed, undefined, [])
         continue
       }
@@ -236,17 +277,17 @@ export class TurnPush {
       this.goneSince.delete(session)
       const ended = e.last_turn_at ? Date.parse(e.last_turn_at) : Number.NaN
       if (!Number.isFinite(ended)) continue
-      const split = splitAt(owed, ended)
-      if (split) this.endTurn(session, split.payee, split.rest)
+      const split = splitAt(owed, ended, true)
+      if (split) this.endTurn(session, split.payee, split.rest, undefined, ended)
     }
   }
 
-  private endTurn(session: string, owed: Owed, rest: Owed[], evt?: StoppedEvent): void {
+  private endTurn(session: string, owed: Owed, rest: Owed[], evt?: StoppedEvent, endedAt?: number): void {
     if (
       this.d.cardPending(owed.thread, owed.first) ||
       (owed.thread !== session && this.d.cardPending(session, owed.first))
     ) {
-      this.settle(session, rest) // the card's own push was the turn's push
+      this.settle(session, rest, endedAt) // the card's own push was the turn's push
       return
     }
     let reason: StopReason | undefined
@@ -255,24 +296,26 @@ export class TurnPush {
     } catch (err) {
       this.d.warn('turn end not read', { thread: session, error: (err as Error).message })
     }
-    this.pay(session, owed, outcomeOf(reason), rest)
+    this.pay(session, owed, outcomeOf(reason), rest, endedAt)
   }
 
-  private pay(session: string, owed: Owed, outcome: ReplyOutcome | undefined, rest: Owed[]): void {
-    if (this.d.send(owed.thread, owed.text, outcome, () => this.settle(session, rest))) this.unfinished.delete(session)
-    else this.unfinished.set(session, { outcome, payee: owed, rest })
+  /** `endedAt`: when the paid turn ended (ms), if known; the paid mark is that time, not the moment the end was processed. */
+  private pay(session: string, owed: Owed, outcome: ReplyOutcome | undefined, rest: Owed[], endedAt?: number): void {
+    if (this.d.send(owed.thread, owed.text, outcome, () => this.settle(session, rest, endedAt)))
+      this.unfinished.delete(session)
+    else this.unfinished.set(session, { outcome, payee: owed, rest, endedAt })
   }
 
   /** The paid turn is done: what is left (replies of turns not yet ended) stays owed, else nothing is. */
-  private settle(session: string, rest: Owed[]): void {
+  private settle(session: string, rest: Owed[], endedAt?: number): void {
     const last = rest[rest.length - 1]
     if (!last) {
-      this.clear(session)
+      this.clear(session, endedAt)
       return
     }
     this.write(session, { ...last, earlier: rest.slice(0, -1) })
     try {
-      this.d.kvSet(PAID + session, String(this.d.now()))
+      this.d.kvSet(PAID + session, String(this.paidAt(endedAt)))
     } catch {
       // only the stop line's silence reads it
     }
@@ -282,18 +325,34 @@ export class TurnPush {
     const completion = this.unfinished.get(session)
     if (!completion) return
     const owed = this.read(session)
-    if (owed) this.pay(session, completion.payee, completion.outcome, completion.rest)
+    if (owed) this.pay(session, completion.payee, completion.outcome, completion.rest, completion.endedAt)
     else this.unfinished.delete(session)
   }
 
   /** Nothing owed any more, and the turn's push counted as paid now (a card's, a turn push, or the old way). */
-  private clear(session: string): void {
+  private clear(session: string, endedAt?: number): void {
     this.d.kvDelete(KEY + session)
     this.goneSince.delete(session)
     try {
-      this.d.kvSet(PAID + session, String(this.d.now()))
+      this.d.kvSet(PAID + session, String(this.paidAt(endedAt)))
     } catch {
       // only the stop line's silence reads it
+    }
+  }
+
+  /** The paid mark: the paid turn's end when known (never later than now), else now. */
+  private paidAt(endedAt: number | undefined): number {
+    const now = this.d.now()
+    return endedAt !== undefined && Number.isFinite(endedAt) ? Math.min(endedAt, now) : now
+  }
+
+  /** The worker's last_turn_at now, if workers.json has one (what a reply taken now already sits after). */
+  private lastTurnSeen(session: string): number | undefined {
+    try {
+      const t = Date.parse(this.d.file()?.threads[session]?.last_turn_at ?? '')
+      return Number.isFinite(t) ? t : undefined
+    } catch {
+      return undefined
     }
   }
 
@@ -319,6 +378,7 @@ export class TurnPush {
           at: o.at,
           first: typeof o.first === 'number' ? o.first : o.at,
           heardAt: typeof o.heardAt === 'number' ? o.heardAt : o.at,
+          ...(typeof o.seen === 'number' ? { seen: o.seen } : {}),
         }
     } catch {
       // unreadable: still owed, with no words
@@ -346,6 +406,7 @@ function stripped(o: Owed): Owed {
     at: o.at,
     first: typeof o.first === 'number' ? o.first : o.at,
     heardAt: typeof o.heardAt === 'number' ? o.heardAt : o.at,
+    ...(typeof o.seen === 'number' ? { seen: o.seen } : {}),
   }
 }
 
@@ -353,9 +414,21 @@ function stripped(o: Owed): Owed {
  * A turn ended at `endedAt` (NaN: unknown, so everything owed is that turn's): the latest reply made at or before it is paid, and the
  * replies after it belong to later turns and stay owed. Undefined when the end is from before every owed reply (an earlier turn's).
  */
-function splitAt(owed: Stored, endedAt: number): { payee: Owed; rest: Owed[] } | undefined {
+function splitAt(owed: Stored, endedAt: number, polled = false): { payee: Owed; rest: Owed[] } | undefined {
   const all = [...owed.earlier, stripped(owed)]
-  const cut = Number.isFinite(endedAt) ? all.filter((r) => r.at <= endedAt).length : all.length
+  let cut = all.length
+  if (Number.isFinite(endedAt)) {
+    if (polled) {
+      // From a workers.json snapshot, a last_turn_at a reply already sat after when it was taken is no evidence that its turn ended:
+      // only the leading run of replies it can be the end of counts.
+      cut = 0
+      while (cut < all.length && (all[cut] as Owed).at <= endedAt && (all[cut] as Owed).seen !== endedAt) cut++
+    } else {
+      // A supervisor event is the turn's own end: the cut falls after the LAST reply stamped at or before it, so a reply a clock step
+      // stamped later but that came earlier is carried with the turn, and the turn's own last reply is the one paid.
+      cut = all.reduce((last, r, i) => (r.at <= endedAt ? i + 1 : last), 0)
+    }
+  }
   if (cut === 0) return undefined
   // the payee is the last reply of the ended turn; any older replies of it go with it
   return { payee: all[cut - 1] as Owed, rest: all.slice(cut) }

@@ -66,3 +66,16 @@ describe('share shortcut recipe', () => {
     },
   )
 })
+
+test('the printed signing command preserves an apostrophe in the export directory', async () => {
+  const { signCommand } = await import('../src/share/shortcut.ts')
+  const input = "/tmp/Owner's Files/recipe.unsigned.shortcut"
+  const output = "/tmp/Owner's Files/recipe.shortcut"
+  const command = signCommand(input, output)
+  const script = 'shortcuts() { printf "%s\\n" "$@"; }\n' + command
+  const result = Bun.spawnSync(['sh', '-c', script])
+  expect({ code: result.exitCode, args: result.stdout.toString().trimEnd().split('\n') }).toEqual({
+    code: 0,
+    args: ['sign', '--mode', 'anyone', '--input', input, '--output', output],
+  })
+})

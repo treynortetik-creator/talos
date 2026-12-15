@@ -475,15 +475,36 @@ export class Inbound {
     // the lane plan reads the card ledger: a row it cannot read is this frame's failure, not the rest of the replay's
     let plan: ReturnType<typeof lanePlan> | undefined
     let planned = false
+    // a second undo while one restores is answered ahead of the lane (below). The lookup can fail (a busy database): then it
+    // is no refusal, and the request goes the ordinary way
+    let refuse = false
     await this.guard(it, async () => {
       plan = lanePlan(this.ctx, it)
       planned = true
+      if (plan && plan !== 'barrier' && it.frame.type === 'undo.request') {
+        try {
+          refuse = this.ctx.undoCards?.undoRunningFor(it.frame.message_id) === true
+        } catch (e) {
+          this.ctx.log.warn('undo running check failed', { error: (e as Error).message })
+        }
+      }
     }, [it])
     if (!planned) return
     const job = () => this.guard(it, () => this.processOne(it), [it])
     if (plan === 'barrier') {
       await this.lanes.idle()
       await job()
+    } else if (plan && refuse) {
+      // a second tap while a restore runs: it would sit on the thread's lane until that restore ended, and then ask for another.
+      // Answered now instead, but only a refusal is answered here: if the restore ended while the owner check ran, the handler
+      // hands the frame back and it takes its place on the lane, behind what is queued there
+      it.refuseOnly = true
+      await job()
+      if (it.requeued) {
+        it.refuseOnly = false
+        it.requeued = false
+        void this.lanes.run(plan.keys, job)
+      }
     } else if (plan) {
       const keys = plan.anyBusy ? [...new Set([...plan.keys, ...this.lanes.busyKeys()])] : plan.keys
       if (plan.always || keys.some((k) => this.lanes.busy(k))) void this.lanes.run(keys, job)
@@ -717,7 +738,19 @@ export class Inbound {
         if (f.type === 'message') it.owner = owner
         if (f.type === 'thread.session.control') return onThreadSessionControl(this.ctx, f, () => this.done(it))
         if (f.type === 'agent.recover') return onAgentRecover(this.ctx, f, it.raw, it.receivedAt, () => this.done(it))
-        if (f.type === 'undo.request') return onUndoRequest(this.ctx, f, () => this.done(it))
+        if (f.type === 'undo.request')
+          return onUndoRequest(
+            this.ctx,
+            f,
+            () => this.done(it),
+            it.refuseOnly
+              ? {
+                  requeue: () => {
+                    it.requeued = true
+                  },
+                }
+              : undefined,
+          )
         if (f.type === 'plugin.add.request') return onPluginAddRequest(this.ctx, f, () => this.done(it))
         if (f.type === 'message') return this.onMessage(it, f)
         if (f.type === 'card.resolve') return this.onCardResolve(it, f)

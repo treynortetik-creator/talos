@@ -734,3 +734,82 @@ test('fleet status only announces a refresh when it can queue a request', async 
   expect(asks(r)).toHaveLength(0)
   expect(message).not.toContain('Asking beta for news now')
 })
+
+test('a delayed held report preserves a newer answered report', () => {
+  const { r, job } = sentRig()
+  try {
+    r.follower.tick(r.now.t)
+    const older = report('beta', job, 'held')
+    const newer = { ...report('beta', job, 'answered'), sent_at: new Date(T0 + MIN).toISOString() }
+    r.follower.onReport('beta', newer, r.now.t)
+    expect(fleetStatusText(r.follower)).toContain('it has sent its answer')
+    r.follower.onReport('beta', older, r.now.t + MIN)
+    expect(fleetStatusText(r.follower)).toContain('it has sent its answer')
+  } finally {
+    r.db.close()
+  }
+})
+
+/** The table as it was before `far_sent_at` was kept. */
+const OLD_TABLE = `CREATE TABLE fleet_follow_job (
+  job TEXT PRIMARY KEY, peer TEXT NOT NULL, thread TEXT NOT NULL, far TEXT, far_at INTEGER, why TEXT, ended_at INTEGER,
+  unknown_n INTEGER NOT NULL DEFAULT 0)`
+const hasCol = (db: Database) =>
+  (db.query('PRAGMA table_info(fleet_follow_job)').all() as Array<{ name: string }>).some(
+    (c) => c.name === 'far_sent_at',
+  )
+const oldDb = () => {
+  const d = mkdtempSync(join(tmpdir(), 'follower-'))
+  dirs.push(d)
+  const db = new Database(join(d, 'h.sqlite'))
+  db.exec(OLD_TABLE)
+  db.query("INSERT INTO fleet_follow_job (job, peer, thread, far) VALUES ('fj_old', 'beta', 'trip', 'held')").run()
+  return db
+}
+const followerOn = (db: Database) =>
+  new FleetFollower({
+    db,
+    ledger: new PeerLedger(db),
+    now: () => T0,
+    peer: () => undefined as never,
+    lead: () => 'trip',
+    log: logs,
+  })
+
+test('the far_sent_at migration of an older database keeps its rows and can run twice', () => {
+  const db = oldDb()
+  try {
+    followerOn(db)
+    followerOn(db)
+    expect(hasCol(db)).toBe(true)
+    expect(db.query('SELECT job, far, far_sent_at FROM fleet_follow_job').all()).toEqual([
+      { job: 'fj_old', far: 'held', far_sent_at: null },
+    ])
+  } finally {
+    db.close()
+  }
+})
+
+test('a second starter that adds far_sent_at between the check and the ALTER does not fail', () => {
+  const db = oldDb()
+  try {
+    // this starter's check sees no column, as if another starter had not yet added it; the other one then adds it
+    const racing = new Proxy(db, {
+      get(target, key) {
+        if (key === 'query')
+          return (sql: string) => {
+            if (!sql.includes('table_info(fleet_follow_job)')) return target.query(sql)
+            const seen = target.query(sql).all()
+            target.exec('ALTER TABLE fleet_follow_job ADD COLUMN far_sent_at INTEGER')
+            return { all: () => seen }
+          }
+        const v = Reflect.get(target, key)
+        return typeof v === 'function' ? v.bind(target) : v
+      },
+    })
+    expect(() => followerOn(racing)).not.toThrow()
+    expect(hasCol(db)).toBe(true)
+  } finally {
+    db.close()
+  }
+})

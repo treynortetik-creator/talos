@@ -9,3 +9,6 @@ export const KEY_FILES = [
 ]
 /** Folders of private keys, whose files a name list cannot spell: `talos-app join`'s keys for servers that have not accepted them yet, one file per server. */
 export const KEY_DIRS = ['join-keys']
+
+/** The tools the owner added from the app: a header or env value in the list can be a key, so no session reads or writes it (the bridge and the supervisor read it from outside). */
+export { MCP_ADDED_FILE } from '@talos-app/protocol'

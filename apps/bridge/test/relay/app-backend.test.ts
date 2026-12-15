@@ -129,4 +129,18 @@ describe('relay update through the app', () => {
     await cli(w, ['relay', 'auto', 'on'])
     expect(JSON.parse(readFileSync(join(w.home, 'relay-connect.json'), 'utf8')).auto_update).toBe(true)
   })
+  test('reports the installed release when the app rejects a redundant request', async () => {
+    const w = world()
+    setUp(w)
+    const answer = app(w, () => ({ ok: false, code: 'railway_down' }))
+    const result = await cli(w, ['relay', 'update'], {
+      onSleep: () => {
+        w.relay.release = '0.1.8'
+        answer()
+      },
+    })
+    const health = await (await fetch(`${w.relay.url}/healthz`)).json()
+    expect(health.release).toBe('0.1.8')
+    expect(result.code, result.err).toBe(0)
+  })
 })

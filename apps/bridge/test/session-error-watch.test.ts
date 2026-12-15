@@ -59,7 +59,16 @@ const fileOf = (e: Entry = {}): WorkersFileT =>
   }) as unknown as WorkersFileT
 
 /** A watch over a temp Claude folder; `put` writes the session's transcript with an old mtime (the quiet window has passed). */
-function setup(opts: { sinceMs?: number; quietMs?: number; ended?: boolean; dedicated?: boolean } = {}) {
+function setup(
+  opts: {
+    sinceMs?: number
+    quietMs?: number
+    ended?: boolean
+    dedicated?: boolean
+    raiseFails?: boolean
+    unmarkThrows?: boolean
+  } = {},
+) {
   const claude = tmp()
   const path = transcriptPath(claude, CWD, SESSION)
   const raised: Episode[] = []
@@ -73,7 +82,14 @@ function setup(opts: { sinceMs?: number; quietMs?: number; ended?: boolean; dedi
     seen: (k) => seen.has(k),
     mark: (k) => void seen.add(k),
     ownerEndedSince: () => opts.ended === true,
-    raise: async (e) => void raised.push(e),
+    raise: async (e) => {
+      if (opts.raiseFails) throw new Error('SQLITE_FULL: database or disk is full')
+      raised.push(e)
+    },
+    unmark: (k) => {
+      if (opts.unmarkThrows) throw new RangeError('Cannot use a closed database')
+      seen.delete(k)
+    },
     warn: (m) => void warns.push(m),
   })
   const put = (lines: string[], ageMs = 60_000) => {
@@ -105,6 +121,16 @@ const user = (text = 'hello') =>
     uuid: '00000000-0000-4000-8000-0000000000bb',
     message: { role: 'user', content: text },
   })
+
+describe('an offer that failed after the store closed', () => {
+  test('the failed offer is still logged and nothing throws out of the detached catch', async () => {
+    const s = setup({ raiseFails: true, unmarkThrows: true })
+    s.put(fixture('auth-failed'))
+    s.watch.tick(fileOf(), s.dedicated)
+    for (let i = 0; i < 5; i++) await Promise.resolve()
+    expect(s.warns).toEqual(['session error not offered'])
+  })
+})
 
 describe('what counts as a turn that ended on an error', () => {
   test('a real signed-out record: one episode of kind auth', () => {

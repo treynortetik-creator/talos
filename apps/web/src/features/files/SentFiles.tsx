@@ -357,7 +357,9 @@ const stateWords = (st: OpenState | undefined) =>
       ? SENT_TEXT.fetching
       : st === 'failed'
         ? SENT_TEXT.openFailed
-        : null
+        : st === 'removed'
+          ? SENT_TEXT.removedForever
+          : null
 
 /**
  * What a tap on a row does: a link that opens the file (on the tap itself, as the timeline's file links do), the message player for
@@ -377,7 +379,7 @@ function Opener({
   const st = o.states[rowKey(f)]
   // The row is the only control for audio started here (there is no floating player), so it is a Play / Pause toggle.
   const playing = useAudio((d) => d.item?.key === `${f.message_id}:${f.file.media_id}` && d.playing)
-  if (f.removed) return <div className={className}>{children}</div>
+  if (f.removed || st === 'removed') return <div className={className}>{children}</div>
   if (st === 'fetching')
     return (
       <button type="button" className={className} disabled aria-busy="true">

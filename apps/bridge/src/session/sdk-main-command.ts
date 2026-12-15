@@ -1,22 +1,36 @@
 // A typed slash command for SDK Main (and the threads Main answers). Main has no pane and is not an SDK thread runner: its host
 // (supervisor/main-sdk.ts) owns the session. The bridge hands the line over as one request file, the host answers it the way a
 // thread runner does (sdk-thread/slash.ts) and writes one answer file, and the bridge waits for that answer here.
-// One request at a time: a second one while the first is unanswered is refused in words.
+// One request at a time: a second one while the first is unanswered is refused in words. The request and the answer sit in files a session
+// cannot read (mcp-signin-files.ts): a sign-in's request holds a pasted login address and its answer a sign-in page address.
 import { randomUUID } from 'node:crypto'
 import { linkSync } from 'node:fs'
 import { join } from 'node:path'
 import type { BridgeContext } from '../context.ts'
 import { removeFile, writeJsonAtomic } from '../fsutil.ts'
 import { sdkMainState } from '../main-wake.ts'
+import { MAIN_COMMAND_ANSWER_FILE, MAIN_COMMAND_FILE } from '../mcp-signin-files.ts'
 import { readSmallFile } from '../small-file.ts'
 
-export type MainCommandAnswer = { ok: boolean; text: string; code?: 'worker_unavailable' | 'internal' }
+export type MainCommandAnswer = {
+  ok: boolean
+  text: string
+  code?: 'worker_unavailable' | 'internal'
+  /** A sign-in's page address and a server's status after it (slash.ts SlashAnswer): only the sign-in reads (mcp-signin-reads.ts) look at them. */
+  url?: string
+  status?: string
+}
 
-const requestFile = (home: string) => join(home, 'sdk-host-requests', '.main-command')
-const answerFile = (home: string) => join(home, 'sdk-host-requests', '.main-command-answer')
+const requestFile = (home: string) => join(home, MAIN_COMMAND_FILE)
+const answerFile = (home: string) => join(home, MAIN_COMMAND_ANSWER_FILE)
 
 /** How long the bridge waits for Main's host to answer, and how often it looks. */
 export const MAIN_COMMAND_WAIT_MS = 20_000
+/**
+ * A sign-in's wait: the host's answer takes up to MCP_SIGN_IN_CALLS SDK calls of MCP_SIGN_IN_CALL_MS each (sdk-thread/mcp-signin.ts), so
+ * the wait is longer than their sum and shorter than the app's own wait (protocol MCP_SIGN_IN_ANSWER_MS).
+ */
+export const MAIN_SIGNIN_WAIT_MS = 40_000
 export const MAIN_COMMAND_POLL_MS = 250
 /** A request older than this is never run (an old tap does not run later). */
 export const MAIN_COMMAND_MAX_AGE_MS = 60_000
@@ -31,7 +45,12 @@ export const MAIN_COMMAND_WORDS = {
 const unavailable = (text: string): MainCommandAnswer => ({ ok: false, code: 'worker_unavailable', text })
 
 /** Bridge side: writes the request for Main's current run and waits for its answer. Never rejects. */
-export async function askMainCommand(ctx: BridgeContext, line: string): Promise<MainCommandAnswer> {
+export async function askMainCommand(
+  ctx: BridgeContext,
+  line: string,
+  opts: { waitMs?: number } = {},
+): Promise<MainCommandAnswer> {
+  const waitMs = opts.waitMs ?? MAIN_COMMAND_WAIT_MS
   const home = ctx.paths.home
   const live = sdkMainState(home, ctx.clock.now())
   if (!live?.epoch) return unavailable(MAIN_COMMAND_WORDS.notRunning)
@@ -40,22 +59,35 @@ export async function askMainCommand(ctx: BridgeContext, line: string): Promise<
   const stage = `${path}.${id}`
   try {
     removeFile(answerFile(home))
-    writeJsonAtomic(stage, { id, epoch: live.epoch, at: ctx.clock.now(), text: line })
+    writeJsonAtomic(stage, { id, epoch: live.epoch, at: ctx.clock.now(), wait: waitMs, text: line }, 0o600, {
+      stem: true,
+    })
     linkSync(stage, path) // fails while another request waits
   } catch {
     return unavailable(MAIN_COMMAND_WORDS.another)
   } finally {
     removeFile(stage)
   }
-  const deadline = ctx.clock.now() + MAIN_COMMAND_WAIT_MS
+  const deadline = ctx.clock.now() + waitMs
   for (;;) {
     const got = readSmallFile(answerFile(home), 16 * 1024)
     if (got.kind === 'data') {
       try {
-        const a = JSON.parse(got.text) as { id?: unknown; ok?: unknown; text?: unknown }
+        const a = JSON.parse(got.text) as {
+          id?: unknown
+          ok?: unknown
+          text?: unknown
+          url?: unknown
+          status?: unknown
+        }
         if (a.id === id && typeof a.ok === 'boolean' && typeof a.text === 'string') {
           removeFile(answerFile(home))
-          return { ok: a.ok, text: a.text }
+          return {
+            ok: a.ok,
+            text: a.text,
+            ...(typeof a.url === 'string' ? { url: a.url } : {}),
+            ...(typeof a.status === 'string' ? { status: a.status } : {}),
+          }
         }
       } catch {
         // an unreadable answer is not ours: wait on
@@ -65,6 +97,7 @@ export async function askMainCommand(ctx: BridgeContext, line: string): Promise<
     await new Promise<void>((r) => ctx.clock.setTimeout(r, MAIN_COMMAND_POLL_MS))
   }
   removeFile(path) // still unread: it must not run after the owner was told no
+  removeFile(answerFile(home)) // an answer that came in at the last moment holds a page address: nobody is waiting for it
   return unavailable(MAIN_COMMAND_WORDS.noAnswer)
 }
 
@@ -73,14 +106,14 @@ export async function takeMainCommand(
   home: string,
   now: () => number,
   epoch: () => string | undefined,
-  run: (text: string) => Promise<{ ok: boolean; text: string }>,
+  run: (text: string) => Promise<{ ok: boolean; text: string; url?: string; status?: string }>,
 ): Promise<void> {
   const path = requestFile(home)
   const data = readSmallFile(path, 16 * 1024)
   if (data.kind === 'absent') return
   removeFile(path)
   if (data.kind !== 'data') return
-  let req: { id?: unknown; epoch?: unknown; at?: unknown; text?: unknown }
+  let req: { id?: unknown; epoch?: unknown; at?: unknown; text?: unknown; wait?: unknown }
   try {
     req = JSON.parse(data.text)
   } catch {
@@ -89,7 +122,10 @@ export async function takeMainCommand(
   if (typeof req.id !== 'string' || typeof req.text !== 'string' || typeof req.at !== 'number') return
   if (req.epoch !== epoch()) return
   const age = now() - req.at
-  let answer: { ok: boolean; text: string }
+  // the bridge gave up after its wait and removed what it could: an answer written after that would sit unread, holding a page address
+  const wait = typeof req.wait === 'number' && req.wait > 0 && req.wait <= 120_000 ? req.wait : MAIN_COMMAND_WAIT_MS
+  if (age > wait) return // nobody waits for it any more: never run a sign-in step the owner was already told failed
+  let answer: { ok: boolean; text: string; url?: string; status?: string }
   if (age > MAIN_COMMAND_MAX_AGE_MS || age < -MAIN_COMMAND_MAX_AGE_MS)
     answer = { ok: false, text: MAIN_COMMAND_WORDS.stale }
   else
@@ -98,5 +134,6 @@ export async function takeMainCommand(
     } catch {
       answer = { ok: false, text: MAIN_COMMAND_WORDS.notRunning }
     }
-  writeJsonAtomic(answerFile(home), { id: req.id, ...answer })
+  if (now() - req.at > wait) return
+  writeJsonAtomic(answerFile(home), { id: req.id, ...answer }, 0o600, { stem: true })
 }

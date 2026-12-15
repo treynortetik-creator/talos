@@ -4,13 +4,16 @@ import TalosDesktopCore
 import TalosSupervisor
 
 /// The first-launch question "Move Talos to your Applications folder?" (the one most Mac apps ask), asked BEFORE the supervisor starts
-/// (from `TalosApp.init`), only for a release build that runs from a temporary copy or from outside ~/Applications. A yes copies the
+/// (from `TalosApp.init`), only for a release build that runs from a temporary copy or from outside /Applications and ~/Applications.
+/// A copy opened from /Applications is not asked: it moves at once and says so in one line (#1422). A yes copies the
 /// app into ~/Applications, clears the download flag on the copy, opens it and quits this one; nothing of Talos is running yet, so the
 /// quit stops nothing. A Talos that is already running is brought forward instead and this one quits without asking. Every failure and
-/// every "left alone" is said in an alert, never skipped.
+/// every "left alone" is said in an alert, never skipped (a silent move from /Applications says each kind once).
 @MainActor
 enum AppMovePrompt {
   static let declinedKey = "app.moveToApplications.declined"
+  /// One key per kind of alert a silent move from /Applications can end in, so each is said once.
+  static func alertedKey(_ kind: AppMoveOffer.AlertKind) -> String { "app.moveToApplications.alerted." + kind.rawValue }
   /// Written by an earlier version for a tidy that no longer exists; removed at launch.
   private static let retiredMarkerKey = "app.moveToApplications.moved"
 
@@ -70,7 +73,9 @@ enum AppMovePrompt {
       activateOther: { _ = other?.activate(options: [.activateAllWindows]); if otherRunning == nil { quitNow() } },
       rememberDecline: { defaults.set(true, forKey: declinedKey) },
       report: report ?? { showAlert(title: $0, message: $1) },
-      otherPath: other?.bundleURL?.path, facts: { BundleFacts.read(path: $0, team: nil, running: false) })
+      otherPath: other?.bundleURL?.path, facts: { BundleFacts.read(path: $0, team: nil, running: false) },
+      alertedBefore: { defaults.bool(forKey: alertedKey($0)) }, rememberAlerted: { defaults.set(true, forKey: alertedKey($0)) },
+      forgetAlerted: { for kind in AppMoveOffer.AlertKind.allCases { defaults.removeObject(forKey: alertedKey(kind)) } })
   }
 
   private static func askUser(_ reason: AppLocation.Reason) -> Bool {

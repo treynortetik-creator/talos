@@ -159,6 +159,9 @@ export function useMediaGate(
   const [state, setState] = useState<GateState>('checking')
   const [attempt, setAttempt] = useState(0)
   const asked = useRef(false)
+  /** Waiting for a tap: another chip for the same file may ask, and its `media.ready` is ours to re-probe on too. */
+  const idleGone = useRef(false)
+  idleGone.current = state === 'gone'
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const url = bust(path)
   const clear = useCallback(() => {
@@ -174,7 +177,7 @@ export function useMediaGate(
   }, [client, att.media_id, timeoutMs, clear])
   useEffect(() => {
     const off = client.onFrame('media.ready', (f) => {
-      if (f.media_id !== att.media_id || !asked.current) return
+      if (f.media_id !== att.media_id || !(asked.current || idleGone.current)) return
       clear()
       setState('checking')
       setAttempt((a) => a + 1)

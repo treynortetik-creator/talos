@@ -53,6 +53,7 @@ function setup(
     seen?: Set<string>
     dedicated?: boolean
     postFails?: boolean
+    unmarkThrows?: boolean
     warns?: string[]
     awakeClock?: boolean
   } = {},
@@ -96,7 +97,10 @@ function setup(
     },
     permissionPending: () => opts.permission?.() === true,
     errors,
-    unmark: (k) => void seen.delete(k),
+    unmark: (k) => {
+      if (opts.unmarkThrows) throw new RangeError('Cannot use a closed database')
+      seen.delete(k)
+    },
     warn: (m) => void opts.warns?.push(m),
     post: async (_thread, line) => {
       if (opts.postFails) throw new Error('SQLITE_FULL: database or disk is full')
@@ -289,6 +293,17 @@ describe('a stop line that was not posted', () => {
     await Promise.resolve()
     expect(s.seen.has(stopToldKey('trip'))).toBe(false)
     expect([...s.seen].some((k) => k.startsWith(`stop_reason:${SESSION}:`))).toBe(true)
+  })
+})
+
+describe('a stop line that failed after the store closed', () => {
+  test('the failed post is still logged and nothing throws out of the detached catch', async () => {
+    const warns: string[] = []
+    const s = setup({ postFails: true, unmarkThrows: true, warns })
+    s.put(fixture('turn-cut'), s.clock.now() - CUT_QUIET_MS - 1_000)
+    s.poll()
+    for (let i = 0; i < 5; i++) await Promise.resolve()
+    expect(warns).toEqual(['stop line not posted'])
   })
 })
 

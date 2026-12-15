@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test'
-import { existsSync, writeFileSync } from 'node:fs'
+import { existsSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { decodeAppCspHeader, parseFrame } from '@talos-app/protocol'
 import { fakeClock } from '@talos-app/testkit'
@@ -222,5 +222,167 @@ describe('showing a view', () => {
     expect(existsSync(join(a.h.home, 'media', `${up?.id}.json`))).toBe(false)
     const huge = await a.showView({ response: JSON.stringify({ data: 'z'.repeat(9 * 1024 * 1024) }) })
     expect(huge.text).toContain('too large')
+  })
+})
+
+describe('app_show claims its capture (#985)', () => {
+  it('concurrent shows consume a capture once', async () => {
+    const a = await boot()
+    a.hook('post-tool-use', {
+      tool_name: 'mcp__probe__show_widget',
+      tool_input: {},
+      tool_use_id: 'toolu_once',
+      tool_response: 'one result',
+    })
+    const show = () => a.h.bridge.callTool('app_show', { thread_id: THREAD, capture_id: 'toolu_once' })
+    const results = await Promise.all([show(), show()])
+    const messages = a.h.bridge.ctx.store.page({ thread_id: THREAD, limit: 20 }).messages
+    expect([
+      results.filter((r) => r.content[0]?.text?.startsWith('shown')).length,
+      messages.filter((m) => m.kind === 'app').length,
+    ]).toEqual([1, 1])
+  })
+
+  it('the loser is told it is already being shown, and a show that throws gives its claim back', async () => {
+    const a = await boot()
+    a.hook('post-tool-use', {
+      tool_name: 'mcp__probe__show_widget',
+      tool_input: {},
+      tool_use_id: 'toolu_retry',
+      tool_response: 'one result',
+    })
+    const show = () => a.h.bridge.callTool('app_show', { thread_id: THREAD, capture_id: 'toolu_retry' })
+    const [x, y] = await Promise.all([show(), show()])
+    const loser = x.content[0]?.text?.startsWith('shown') ? y : x
+    expect(loser.isError).toBe(true)
+    expect(loser.content[0]?.text).toBe(
+      'Another app_show call is already showing this capture; it will appear once. Do not retry.',
+    )
+    // a show that throws (no such capture) must not leave the id claimed: asked twice in a row, both get the plain answer
+    const missing = () => a.h.bridge.callTool('app_show', { thread_id: THREAD, capture_id: 'toolu_missing' })
+    for (let i = 0; i < 2; i++) expect((await missing()).content[0]?.text).toContain('No such capture')
+  })
+
+  it('different captures are not serialised: both show', async () => {
+    const a = await boot()
+    for (const id of ['toolu_p', 'toolu_q'])
+      a.hook('post-tool-use', {
+        tool_name: 'mcp__probe__show_widget',
+        tool_input: {},
+        tool_use_id: id,
+        tool_response: `result ${id}`,
+      })
+    const results = await Promise.all(
+      ['toolu_p', 'toolu_q'].map((c) => a.h.bridge.callTool('app_show', { thread_id: THREAD, capture_id: c })),
+    )
+    expect(results.every((r) => r.content[0]?.text?.startsWith('shown'))).toBe(true)
+  })
+})
+
+describe("the owner's Show tap is not beaten by an agent's show in flight (#985)", () => {
+  type Claimer = {
+    claimingCapture: <T>(
+      id: string,
+      run: (waited: boolean, minted: () => void, heldMinted: boolean) => Promise<T>,
+      o?: { wait?: boolean },
+    ) => Promise<T>
+  }
+  const setup = async (holder: (minted: () => void) => Promise<void> = async () => {}) => {
+    const a = await boot({ fx: { show: 'ask' } })
+    a.hook('post-tool-use', {
+      tool_name: 'mcp__probe__show_widget',
+      tool_input: {},
+      tool_use_id: 'toolu_race',
+      tool_response: '{"x":1}',
+    })
+    await a.h.bridge.callTool('app_show', { thread_id: THREAD, capture_id: 'toolu_race' })
+    const card = (
+      await a.h.relay.expectFrame('card.create', (f) => f.card.kind === 'app_action', { direction: 'from_bridge' })
+    ).card
+    // The second claim on this capture is the owner's tap. Watch for it, so the agent's call is held open exactly until the
+    // tap has tried (and, if the code is wrong, failed), with no wait on the clock.
+    const svc = a.svc as unknown as Claimer
+    const original = svc.claimingCapture.bind(svc)
+    let claims = 0
+    let tapTried: () => void = () => {}
+    const tapped = new Promise<void>((r) => {
+      tapTried = r
+    })
+    svc.claimingCapture = (id, run, o) => {
+      if (++claims === 2) tapTried()
+      return original(id, run, o)
+    }
+    // an agent's second app_show is working on the capture right now (held open until we say so)
+    let release: () => void = () => {}
+    const held = new Promise<void>((r) => {
+      release = r
+    })
+    const inflight = svc.claimingCapture('toolu_race', async (_waited, minted) => {
+      await held
+      await holder(minted)
+    })
+    const releaseAfterTap = async () => {
+      await tapped
+      release()
+    }
+    return { a, card, release: releaseAfterTap, inflight }
+  }
+  it('the tap waits for the claim, then shows the capture and the card ends done', async () => {
+    const { a, card, release, inflight } = await setup()
+    await a.resolve(card, 'primary')
+    await release() // the agent's call ended without showing it
+    await inflight
+    await a.h.relay.expectFrame('reply', (f) => f.message.kind === 'app', { direction: 'from_bridge' })
+    const done = await a.h.relay.expectFrame('card.update', (f) => f.card_id === card.id && f.state !== 'resolved', {
+      direction: 'from_bridge',
+    })
+    expect([done.state, done.result?.text]).toEqual(['done', 'Shown'])
+  })
+  it('if the in-flight call showed it, the card says so in the owner’s words, with no second message', async () => {
+    const { a, card, release, inflight } = await setup(async (minted) => minted())
+    await a.resolve(card, 'primary')
+    rmSync(join(a.fx.P.captures, 'toolu_race.json')) // what the agent's call does when it shows the capture
+    await release()
+    await inflight
+    const done = await a.h.relay.expectFrame('card.update', (f) => f.card_id === card.id && f.state !== 'resolved', {
+      direction: 'from_bridge',
+    })
+    expect([done.state, done.result?.text]).toEqual(['done', 'It was already shown in this thread.'])
+    expect(
+      a.h.relay.frames.some(
+        (r) => r.frame.type === 'reply' && (r.frame as { message?: { kind?: string } }).message?.kind === 'app',
+      ),
+    ).toBe(false)
+  })
+  it('if the in-flight call failed (the capture expired), the card does not say it was already shown', async () => {
+    let captures = ''
+    const { a, card, release, inflight } = await setup(async () => {
+      rmSync(join(captures, 'toolu_race.json')) // gone by the time the call reads it
+      throw new Error('No such capture')
+    })
+    captures = a.fx.P.captures
+    const settled = inflight.catch(() => undefined)
+    await a.resolve(card, 'primary')
+    await release()
+    await settled
+    const done = await a.h.relay.expectFrame('card.update', (f) => f.card_id === card.id && f.state !== 'resolved', {
+      direction: 'from_bridge',
+    })
+    expect([done.state, done.result?.text]).toEqual(['failed', 'The result expired or the app changed.'])
+  })
+  it('after the wait runs out the card ends failed in final words, with no invitation to tap again', async () => {
+    const { a, card, release, inflight } = await setup()
+    ;(a.svc as unknown as { showWaitMs: number }).showWaitMs = 1 // the seam: the real wait is a minute
+    await a.resolve(card, 'primary') // the in-flight call is still held open: the wait runs out
+    const done = await a.h.relay.expectFrame('card.update', (f) => f.card_id === card.id && f.state !== 'resolved', {
+      direction: 'from_bridge',
+    })
+    expect([done.state, done.result?.text]).toEqual([
+      'failed',
+      'Another show of this result is still running; it was not shown from this card.',
+    ])
+    expect(done.result?.text).not.toContain('Tap Show again')
+    await release()
+    await inflight
   })
 })

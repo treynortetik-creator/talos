@@ -30,6 +30,8 @@ export type PaneMain = {
 }
 
 export const APP_PANE_WAIT_LINE = 'Main: waiting for the app to say its pane has ended, then it moves to the SDK'
+/** The SDK is wanted and a stop holds Main off it (#1555): stopped, so the app offers Restart (helperStopped), not a pane line. */
+export const SDK_HELD_STOPPED_LINE = 'Main is stopped. Choose Restart your agent in the Talos menu to start it.'
 
 type Deps = Pick<MainDeps, 'config' | 'publish' | 'audit'>
 
@@ -38,6 +40,8 @@ export class AppPaneMain implements PaneMain {
   private said = ''
   /** The SDK is wanted and waits for the app's pane to end: the status says so (MainRuntime sets it before each tick). */
   waiting = false
+  /** The SDK is wanted and a stop stands: the status says stopped, still the app's pane side (MainRuntime sets it before each tick, #1555). */
+  ownerStopped = false
   constructor(private readonly d: Deps) {}
   status() {
     return { ...this.state, restarts: [] }
@@ -69,7 +73,14 @@ export class AppPaneMain implements PaneMain {
     const next: MainStatus =
       'error' in cfg
         ? { ...bare, phase: 'stopped', stopReason: 'start_failed', note: cfg.error }
-        : { ...bare, phase: 'idle', paneRunBy: 'app', note: this.waiting ? APP_PANE_WAIT_LINE : MAIN_PANE_BY_APP_LINE }
+        : this.ownerStopped
+          ? { ...bare, phase: 'stopped', stopReason: 'user', paneRunBy: 'app', note: SDK_HELD_STOPPED_LINE }
+          : {
+              ...bare,
+              phase: 'idle',
+              paneRunBy: 'app',
+              note: this.waiting ? APP_PANE_WAIT_LINE : MAIN_PANE_BY_APP_LINE,
+            }
     const key = JSON.stringify(next)
     this.state = next
     if (key !== this.said) {

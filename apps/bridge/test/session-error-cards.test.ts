@@ -214,6 +214,32 @@ describe('the card', () => {
     expect(cardsOf(x)).toHaveLength(0)
   })
 
+  test('a signed-out thread posts its notice after history becomes writable again', async () => {
+    const { x, claude } = await start()
+    writeWorkers(x)
+    putTranscript(claude, fresh(fixture('auth-failed')))
+    const store = x.bridge.ctx.store
+    const insert = store.addMessage.bind(store)
+    let refused = 0
+    store.addMessage = (...args) => {
+      if (args[0].text === W.AUTH_LINE()) {
+        refused++
+        throw new Error('temporary history write failure')
+      }
+      return insert(...args)
+    }
+    try {
+      tick(x)
+      await eventually(() => expect(refused).toBe(1))
+    } finally {
+      store.addMessage = insert
+    }
+    tick(x)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    tick(x)
+    expect(systemRows(x)).toContain(W.AUTH_LINE())
+  })
+
   test('the card cannot be shown: the plain words are posted, never silence', async () => {
     const { x, claude } = await start()
     writeWorkers(x)

@@ -12,53 +12,126 @@ export function onPositionsChanged(fn: () => void): void {
 }
 
 type Saved = { t: number; at: number }
-let positions: Map<string, Saved> | null = null
+// The copy used while storage cannot be read, or holds changes it could not write (a private window, a full quota). Otherwise the
+// stored value is the one truth: another tab saves into the same key, so every read and every change goes through storage again
+// (read, merge one change, write).
+let memory = new Map<string, Saved>()
+let memoryOnly = false
+// What this tab changed since its last good write: a clip and its new spot, or t null for a finish. Only these may be put back into
+// storage after a failed write; whatever else the copy holds was read from storage, so a clip missing there now was finished (or
+// pushed out by the newest 50) in another tab and stays gone.
+let unsaved = new Map<string, { t: number | null; at: number }>()
+// The stored text as this tab last saw or wrote it; a different text later means another tab wrote in between.
+let seenRaw: string | null = null
 
-function loadPositions(): Map<string, Saved> {
-  if (positions) return positions
+/** The stored map, read fresh; null when storage cannot be read. A damaged value reads as empty. */
+function readStored(): { map: Map<string, Saved>; raw: string | null } | null {
+  let text: string | null
+  try {
+    text = localStorage.getItem(POSITIONS_KEY)
+  } catch {
+    return null
+  }
   const m = new Map<string, Saved>()
   try {
-    const raw = JSON.parse(localStorage.getItem(POSITIONS_KEY) ?? '[]') as unknown
+    const raw = JSON.parse(text ?? '[]') as unknown
     if (Array.isArray(raw))
       for (const e of raw) {
         if (Array.isArray(e) && typeof e[0] === 'string' && Number.isFinite(e[1]) && Number.isFinite(e[2]))
           m.set(e[0], { t: e[1], at: e[2] })
       }
   } catch {
-    /* blocked storage or a damaged value: start empty */
+    /* a damaged value: start empty */
   }
-  positions = m
-  return m
+  return { map: m, raw: text }
 }
 
-function persistPositions(m: Map<string, Saved>): void {
-  if (m.size > MAX_SAVED) {
-    const oldest = [...m.entries()].sort((a, b) => a[1].at - b[1].at).slice(0, m.size - MAX_SAVED)
-    for (const [id] of oldest) m.delete(id)
+/**
+ * The stored map with this tab's unsaved changes put on top, per clip and by save time. A clip this tab finished is removed unless
+ * storage has a newer save of it. An unsaved clip storage lacks is added back only when no other tab has written since this tab last
+ * saw the key: if one has, it may have finished that clip, and storage cannot say (no tombstone is kept), so it is dropped. Losing an
+ * old resume point is the cheaper mistake; bringing a finished clip back is the one the tabs must not make.
+ */
+function mergeUnsaved(read: { map: Map<string, Saved>; raw: string | null }): {
+  map: Map<string, Saved>
+  rest: Map<string, { t: number | null; at: number }>
+} {
+  const map = read.map
+  const rest = new Map<string, { t: number | null; at: number }>()
+  const quiet = read.raw === seenRaw
+  for (const [id, u] of unsaved) {
+    const there = map.get(id)
+    if (u.t === null) {
+      if (there && there.at <= u.at) map.delete(id)
+      if (there && there.at > u.at) continue
+      rest.set(id, u)
+    } else if (there ? u.at > there.at : quiet) {
+      map.set(id, { t: u.t, at: u.at })
+      rest.set(id, u)
+    }
   }
+  return { map, rest }
+}
+
+function currentPositions(): { map: Map<string, Saved>; rest: Map<string, { t: number | null; at: number }> } {
+  const read = readStored()
+  if (!read) return { map: memory, rest: unsaved }
+  if (!memoryOnly) {
+    seenRaw = read.raw
+    return { map: read.map, rest: unsaved }
+  }
+  return mergeUnsaved(read)
+}
+
+/** Keeps the newest MAX_SAVED by save time; on a tie the one inserted later stays. */
+function evictOldest(m: Map<string, Saved>): void {
+  if (m.size <= MAX_SAVED) return
+  const oldest = [...m.entries()].sort((a, b) => a[1].at - b[1].at).slice(0, m.size - MAX_SAVED)
+  for (const [id] of oldest) m.delete(id)
+}
+
+function writeStored(m: Map<string, Saved>, rest: Map<string, { t: number | null; at: number }>): void {
+  memory = m
+  unsaved = rest
   try {
-    localStorage.setItem(POSITIONS_KEY, JSON.stringify([...m.entries()].map(([id, v]) => [id, v.t, v.at])))
+    const text = JSON.stringify([...m.entries()].map(([id, v]) => [id, v.t, v.at]))
+    localStorage.setItem(POSITIONS_KEY, text)
+    seenRaw = text
+    unsaved = new Map()
+    memoryOnly = false
   } catch {
-    /* private window or blocked storage */
+    // private window, quota or blocked storage: the in-memory copy answers until a write gets through
+    memoryOnly = true
   }
 }
 
 export function savedPosition(mediaId: string): number {
-  return loadPositions().get(mediaId)?.t ?? 0
+  return currentPositions().map.get(mediaId)?.t ?? 0
 }
 
 export function storePosition(mediaId: string, t: number | null): void {
-  const m = loadPositions()
+  const { map: m, rest } = currentPositions()
+  const at = Date.now()
   if (t === null) {
     if (!m.delete(mediaId)) return
-  } else m.set(mediaId, { t, at: Date.now() })
-  persistPositions(m)
+    rest.set(mediaId, { t: null, at })
+  } else {
+    // Re-insert so a tie in save time evicts the older insertion first.
+    m.delete(mediaId)
+    m.set(mediaId, { t, at })
+    rest.set(mediaId, { t, at })
+    evictOldest(m)
+  }
+  writeStored(m, rest)
   changed()
 }
 
 /** Sign-out (audit D21): the positions say what he listened to, so they go with the chats. */
 export function clearSavedPositions(): void {
-  positions = new Map()
+  memory = new Map()
+  unsaved = new Map()
+  seenRaw = null
+  memoryOnly = false
   try {
     localStorage.removeItem(POSITIONS_KEY)
   } catch {
@@ -77,5 +150,8 @@ export function resumeAt(mediaId: string, durationS: number): number {
 
 /** Test only: forget the in-memory copy, so the next read comes from storage. */
 export function __resetPositionsForTests(): void {
-  positions = null
+  memory = new Map()
+  unsaved = new Map()
+  seenRaw = null
+  memoryOnly = false
 }

@@ -139,6 +139,13 @@ export const bridgeFrames = {
         for (const a of this.apps.values()) if (a.authed && !a.limited && a.quietLines) a.conn.send(text)
         return
       }
+      case 'session.thread_inventory': {
+        // sent now to the apps that listed the feature and kept in memory for one that connects later (thread-lists.ts); never durable or counted
+        const text = JSON.stringify(raw)
+        this.ephemeral.threadLists.keep(frame.thread_id, text)
+        for (const a of this.apps.values()) if (a.authed && !a.limited && a.threadCommands) a.conn.send(text)
+        return
+      }
       case 'status': {
         store.setStatus(frame)
         this.clearThreadQueued(frame.thread_id)
@@ -152,6 +159,8 @@ export const bridgeFrames = {
       case 'memory.results':
       case 'memory.graph_result':
       case 'readiness.response':
+      case 'mcp_sign_in_started':
+      case 'mcp_sign_in_completed':
       case 'thread.trace.response':
       case 'speak.result':
       case 'fs.listing':
@@ -162,6 +171,7 @@ export const bridgeFrames = {
       case 'files.put_result':
       case 'files.sent_list':
       case 'memory.folders_result':
+      case 'mcp_added.result':
       case 'nyx.read_result':
       case 'voice.local_result':
         return this.ephemeral.onResponse(frame, raw)

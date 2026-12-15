@@ -136,8 +136,30 @@ export type AppViewT = z.infer<typeof AppView>
  * authority and nothing is sent anywhere when it is used, the app only moves to a screen. The list is closed (one kind today), the
  * object keeps only its own keys, and a message whose `actions` the reader cannot understand shows its text with no button.
  */
-export const MessageAction = z.object({ kind: z.literal('open_terminal'), thread: ThreadId })
+export const MessageAction = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('open_terminal'), thread: ThreadId }),
+  // Sign in to an MCP server that asked for it (mcp-signin.ts). The row carries no page address: the button sends the signed
+  // `mcp_sign_in_start`, and the address comes back only in the reply to that. `host` is the server's own configured host (never a login
+  // address), shown so the owner sees where they are signing in. Only the bridge mints this row (MESSAGE_ACTION_MINTERS).
+  z.object({
+    kind: z.literal('mcp_signin'),
+    server: z.string().min(1).max(120),
+    host: z.string().min(1).max(120).optional(),
+    // set on the short note a thread shows ("Sign in from Main"): the thread whose session reported the server. The sign-in itself is
+    // always Main's (the signed start has no thread); the thread's server follows once Main is signed in and `/mcp reconnect` is run.
+    thread: ThreadId.optional(),
+  }),
+])
 export type MessageActionT = z.infer<typeof MessageAction>
+/**
+ * Who may put each action on a row. Both are the live bridge's own: a row's `actions` are set only by the bridge's system notices
+ * (context.ts postSystemNotice), and no agent tool, headless post or card kind (CARD_KIND_TABLE) carries them. The sign-in row is not a
+ * Card, so it is not in that table: adding a kind there would widen the wire enum of every card for a row that is not one.
+ */
+export const MESSAGE_ACTION_MINTERS = { open_terminal: 'bridge', mcp_signin: 'bridge' } as const satisfies Record<
+  MessageActionT['kind'],
+  'bridge'
+>
 
 export const Message = z
   .object({

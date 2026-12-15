@@ -100,7 +100,13 @@ export async function cmdPeerLink(e: LinkEnv, name: string, cap: number | undefi
   await e.secrets() // the key store must be usable now (the bridge stores the secret later)
   let made = false
   let connId = existing?.conn_id
-  if (!existing) {
+  // the relay has no route to change an inbox's cap: an unused expired inbox asked for under a new cap is made again
+  const remake = existing !== undefined && cap !== undefined && existing.link?.cap !== cap
+  if (remake) {
+    await http.deletePeer(name)
+    connId = undefined
+  }
+  if (!existing || remake) {
     try {
       // the secret in the answer is dropped here: the relay holds it for the redeem, and nothing on this computer ever has it
       connId = (await http.createPeer({ name, ...(cap ? { daily_cap: cap } : {}) })).conn_id

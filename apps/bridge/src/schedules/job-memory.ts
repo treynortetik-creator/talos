@@ -39,7 +39,7 @@ const OUT_MAX = 64 * 1024
 
 export type MemoryResult = { ds: string; ok: boolean; summary: string }
 export type JobMemoryData = { notepad: string; truncated: boolean; results: MemoryResult[] }
-type Stored = JobMemoryData & { v: 1; binding: string; lastReceipt?: string }
+type Stored = JobMemoryData & { v: 1; binding: string; lastReceipt?: string; notepadRun?: string }
 
 /** What a file is written with: the job text's hash and the memory's epoch. Only the epoch decides (`sameMemory`). */
 export const bindingOf = (prompt: string, epoch: string): string =>
@@ -166,6 +166,7 @@ export class JobMemory {
     return {
       binding: raw.binding,
       lastReceipt: typeof raw.lastReceipt === 'string' && RUN_ID.test(raw.lastReceipt) ? raw.lastReceipt : undefined,
+      notepadRun: typeof raw.notepadRun === 'string' && RUN_ID.test(raw.notepadRun) ? raw.notepadRun : undefined,
       notepad: notepad.text,
       truncated: raw.truncated === true || notepad.cut,
       results: results.map((r) => ({
@@ -202,7 +203,7 @@ export class JobMemory {
   save(
     id: string,
     binding: string,
-    patch: { notepad?: string; result?: MemoryResult; receipt?: string },
+    patch: { notepad?: string; result?: MemoryResult; receipt?: string; notepadRun?: string },
   ): { ok: true; truncated: boolean } | { ok: false; stale?: true } {
     if (!this.canWrite() || !ID.test(id)) return { ok: false }
     try {
@@ -211,7 +212,11 @@ export class JobMemory {
       if (found && !sameMemory(found.binding, binding)) return { ok: false, stale: true }
       const cur = found ?? { notepad: '', truncated: false, results: [] }
       let { notepad, truncated } = cur
-      if (patch.notepad !== undefined) {
+      let notepadRun = found?.notepadRun
+      // run ids are ULIDs (time ordered): a delayed older run's notepad never replaces a newer run's
+      const older = patch.notepadRun !== undefined && notepadRun !== undefined && patch.notepadRun < notepadRun
+      if (patch.notepad !== undefined && !older) {
+        if (patch.notepadRun !== undefined) notepadRun = patch.notepadRun
         const cut = cutBytes(showLines(patch.notepad), NOTEPAD_MAX_BYTES)
         notepad = cut.text
         truncated = cut.cut
@@ -233,6 +238,7 @@ export class JobMemory {
         truncated,
         results,
         lastReceipt: patch.receipt ?? found?.lastReceipt,
+        ...(notepadRun !== undefined ? { notepadRun } : {}),
       }
       writeJsonAtomic(this.path(id), data, 0o600)
       return { ok: true, truncated }

@@ -795,3 +795,32 @@ it('reports a pin replacement failure and closes discovery before changing the c
   expect(readFileSync(first.P.catalog)).toEqual(catalog)
   expect(readdirSync(first.P.resources)).toEqual([`${res.html_sha256}.html`])
 })
+
+it('checking a new app leaves the decision log untouched', async () => {
+  const empty = await mk({ server: { tools: [] } })
+  await empty.run()
+  const readLog = () => (existsSync(empty.P.scanLog) ? readFileSync(empty.P.scanLog, 'utf8') : '')
+  const before = readLog()
+  const check = await mk({ home: empty.home, secrets: empty.sec, check: true })
+  const result = await check.run()
+  expect(result.drift.some((d) => d.what === 'new app')).toBe(true)
+  expect([result.refused, readLog().slice(before.length)]).toEqual([0, ''])
+})
+
+it('a read-only scan of a new app writes nothing under the home folder and still counts a real refusal', async () => {
+  const empty = await mk({ server: { tools: [] } })
+  await empty.run()
+  const snapshot = () =>
+    allFiles(empty.home)
+      .sort()
+      .map((p) => [p, readFileSync(p, 'utf8')])
+  const before = snapshot()
+  const check = await mk({ home: empty.home, secrets: empty.sec, check: true })
+  const result = await check.run()
+  expect(result.refused).toBe(0)
+  expect(snapshot()).toEqual(before)
+  const bad = await mk({ home: empty.home, secrets: empty.sec, check: true, contents: [] })
+  const refusedResult = await bad.run()
+  expect(refusedResult.refused).toBe(1)
+  expect(snapshot()).toEqual(before)
+})

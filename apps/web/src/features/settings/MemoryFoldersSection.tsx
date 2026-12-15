@@ -2,7 +2,12 @@
 // this only `talos-app memory init` in a terminal could set them, and a new user saw nothing). Ticked folders are what is
 // shared; Save sends the owner's signed choice and the Mac checks every name against its own listing. No confirm: it is the
 // owner's own choice. A Mac that is offline means nothing was saved, and this says so.
-import { MEMORY_ROOTS_FEATURE, MEMORY_ROOTS_WORDING } from '@talos-app/protocol'
+import {
+  MEMORY_FOLDER_NOTES_MAX,
+  MEMORY_ROOTS_FEATURE,
+  MEMORY_ROOTS_MAX,
+  MEMORY_ROOTS_WORDING,
+} from '@talos-app/protocol'
 import { useEffect, useState } from 'react'
 import { TalosClientError, useTalosClient } from '../../lib/client.ts'
 import type { MemoryFolders } from '../../lib/v2Client.ts'
@@ -18,10 +23,13 @@ export const MEMORY_FOLDERS_TEXT = {
   offline: "Your Mac is offline, so the folders can't be listed or saved now.",
   notSaved: "Your Mac didn't get this, so nothing was saved. Try again when it's online.",
   updateMac: 'Update Talos on your Mac to pick Memory folders here.',
+  changedElsewhere: 'Your folder choice was changed on another device or tab. Review the ticks, then Save again.',
   save: 'Save',
+  limit: `You can share up to ${MEMORY_ROOTS_MAX} folders. Untick one to pick another.`,
   saving: 'Saving…',
   none: 'Your agent folder has no folders to show.',
-  notes: (n: number) => `${n} ${n === 1 ? 'note' : 'notes'}`,
+  // the Mac counts only up to MEMORY_FOLDER_NOTES_MAX, so a count at the cap is a floor, not a total
+  notes: (n: number) => (n >= MEMORY_FOLDER_NOTES_MAX ? `${n}+ notes` : `${n} ${n === 1 ? 'note' : 'notes'}`),
 } as const
 
 export function MemoryFoldersSection({ readOnly }: SectionProps) {
@@ -68,13 +76,32 @@ export function MemoryFoldersSection({ readOnly }: SectionProps) {
     setBusy(true)
     setNote(null)
     try {
+      // a tab that was open before another one saved must not silently undo that save: re-read, and if the Mac's choice moved
+      // since this tab loaded it, keep the owner's own changes on top of the newer choice and ask for a second Save
+      const fresh = await mf.list()
+      const listed = (x: MemoryFolders) => x.chosen.filter((n) => x.folders.some((f) => f.name === n))
+      const was = new Set(shown)
+      const now = new Set(listed(fresh))
+      if (!fresh.error && (was.size !== now.size || [...was].some((n) => !now.has(n)))) {
+        const next = new Set(now)
+        for (const n of picked) if (!was.has(n)) next.add(n)
+        for (const n of was) if (!picked.has(n)) next.delete(n)
+        setData(fresh)
+        setPicked(new Set([...next].filter((n) => fresh.folders.some((f) => f.name === n))))
+        setNote({ text: MEMORY_FOLDERS_TEXT.changedElsewhere, bad: true })
+        return
+      }
       const d = await mf.set([...picked])
+      if (d.error) {
+        // a refused save keeps the ticks that are still listed, so the owner reviews and retries instead of rebuilding them
+        const gone = [...picked].filter((n) => !d.folders.some((f) => f.name === n))
+        setData(d)
+        setPicked(new Set([...picked].filter((n) => !gone.includes(n))))
+        setNote({ text: gone.length ? `${d.error} Not found now: ${gone.join(', ')}.` : d.error, bad: true })
+        return
+      }
       take(d)
-      setNote(
-        d.error
-          ? { text: d.error, bad: true }
-          : { text: d.chosen.length ? MEMORY_ROOTS_WORDING.saved : MEMORY_ROOTS_WORDING.off, bad: false },
-      )
+      setNote({ text: d.chosen.length ? MEMORY_ROOTS_WORDING.saved : MEMORY_ROOTS_WORDING.off, bad: false })
     } catch (e) {
       setNote({
         text:
@@ -111,7 +138,7 @@ export function MemoryFoldersSection({ readOnly }: SectionProps) {
         <p className="m-0 text-sm text-text-2">{data.error ?? MEMORY_FOLDERS_TEXT.none}</p>
       ) : (
         <>
-          <fieldset className="m-0 flex flex-col gap-1 border-0 p-0" disabled={readOnly || busy}>
+          <fieldset className="m-0 flex min-w-0 flex-col gap-1 border-0 p-0" disabled={readOnly || busy}>
             <legend className="sr-only">{MEMORY_FOLDERS_TEXT.title}</legend>
             {data.folders.map((f) => (
               <label key={f.name} className="flex min-h-11 items-center gap-3 rounded-button px-2 hover:bg-surface-2">
@@ -119,6 +146,7 @@ export function MemoryFoldersSection({ readOnly }: SectionProps) {
                   type="checkbox"
                   className="size-5 accent-accent"
                   checked={picked.has(f.name)}
+                  disabled={!picked.has(f.name) && picked.size >= MEMORY_ROOTS_MAX}
                   onChange={(e) => {
                     setNote(null)
                     setPicked((p) => {
@@ -134,6 +162,11 @@ export function MemoryFoldersSection({ readOnly }: SectionProps) {
               </label>
             ))}
           </fieldset>
+          {picked.size >= MEMORY_ROOTS_MAX && (
+            <p role="status" className="m-0 text-sm text-text-2">
+              {MEMORY_FOLDERS_TEXT.limit}
+            </p>
+          )}
           <div>
             <Button onClick={() => void save()} disabled={readOnly || busy || !changed} className="min-h-11">
               {busy ? MEMORY_FOLDERS_TEXT.saving : MEMORY_FOLDERS_TEXT.save}

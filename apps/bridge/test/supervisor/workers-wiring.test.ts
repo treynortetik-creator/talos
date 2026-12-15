@@ -1678,6 +1678,28 @@ describe('Main’s mode for the ceiling, with Main’s own --settings (never wid
     writeFileSync(join(h.root, 'cfg', 'bad.json'), JSON.stringify({ permissions: { deny: 'Read(**)' } }))
     expect(h.ceiling(['--settings', join(h.root, 'cfg', 'bad.json')])).toBe('plan')
   })
+  it('Main’s ceiling names the tools added from the app, so a thread’s list may use them', () => {
+    const h = home()
+    writeFileSync(
+      join(h.talosHome, 'mcp-added.json'),
+      JSON.stringify({
+        v: 1,
+        servers: [{ name: 'example-notes', type: 'http', url: 'https://tools.example.test/mcp', headers: {} }],
+      }),
+    )
+    const c = mainCeiling({
+      talosHome: h.talosHome,
+      userHome: join(h.root, 'home'),
+      agentDir: h.agentDir,
+      claudeDir: h.claudeDir,
+      resolveClaude: () => '/usr/bin/claude',
+      mainArgs: () => [],
+      managedDir: NO_MANAGED,
+      threadFolders: () => [],
+    })
+    expect(c.mcpServers).toContain('example-notes')
+    expect(c.mcpServers).toContain('talos-app')
+  })
   it('a --settings reached through a link roots its /-rules at the folder the file really is in (as Claude Code does)', () => {
     const h = home()
     mkdirSync(join(h.root, 'dotfiles'))

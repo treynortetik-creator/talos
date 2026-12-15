@@ -459,8 +459,15 @@ const FOLDER_ONLY: Record<string, string[]> = {
     'return realpathSync(p)',
   ],
   'undo/busy.ts': ["import { realpathSync } from 'node:fs'", 'return realpathSync(p)'],
+  // restoreDirModes: the restore's root FOLDER, and a path lstat has just found to be a folder (its real path must sit exactly
+  // under the real root, so a link on the way is refused, never followed)
+  'undo/restore.ts': [
+    'realpath,',
+    'const realRoot = await realpath(root).catch(() => undefined)',
+    'if (!st?.isDirectory() || (await realpath(at).catch(() => undefined)) !== join(realRoot, d)) continue',
+  ],
   'undo/snapshot.ts': [
-    "import { chmod, copyFile, lstat, mkdtemp, readdir, realpath, rename, rm, stat, utimes } from 'node:fs/promises'",
+    'realpath,',
     'const real = await realpath(folder)',
     'return await realpath(abs)',
     'root = await realpath(folder)',

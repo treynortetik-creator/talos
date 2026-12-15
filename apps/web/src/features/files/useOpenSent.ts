@@ -17,8 +17,8 @@ export const RELAY_KEEPS_MS = 6 * 86_400_000
 /** How many old rows are checked at once. */
 const PROBES_AT_ONCE = 4
 
-/** Per row: not on the relay (ask the Mac), being asked back, or failed. No state: a link. */
-export type OpenState = 'gone' | 'fetching' | 'failed'
+/** Per row: not on the relay (ask the Mac), being asked back, failed, or removed for good (the Mac said media_removed: no retry). No state: a link. */
+export type OpenState = 'gone' | 'fetching' | 'failed' | 'removed'
 
 export const urlFor = (f: SentFileT): string =>
   mediaHref(sentFileType(f.file) === 'pages' ? mediaPageUrl(f.file.media_id) : mediaUrl(f.file.media_id))
@@ -34,12 +34,14 @@ async function there(url: string, signal?: AbortSignal): Promise<boolean | null>
   }
 }
 
+type Restore = 'ok' | 'removed' | 'failed'
+
 export function useOpenSent(files: SentFileT[]) {
   const client = useTalosClient()
   const [states, setStates] = useState<Record<string, OpenState>>({})
   const probed = useRef(new Set<string>())
   const live = useRef(true)
-  const inflight = useRef(new Map<string, Promise<boolean>>()) // one restore per media ID; every row naming it shares the result
+  const inflight = useRef(new Map<string, Promise<Restore>>()) // one restore per media ID; every row naming it shares the result
   useEffect(() => {
     live.current = true // set here too: StrictMode runs the cleanup once and mounts again
     return () => {
@@ -54,16 +56,16 @@ export function useOpenSent(files: SentFileT[]) {
     })
   }, [])
 
-  /** Ask the Mac to put the file back on the relay; true once it says it is there. */
+  /** Ask the Mac to put the file back on the relay: 'ok' once it says it is there, 'removed' if it says it is gone for good. */
   const fromMac = useCallback(
     (f: SentFileT) => {
       const shared = inflight.current.get(f.file.media_id)
       if (shared) return shared
-      const p = new Promise<boolean>((resolve) => {
+      const p = new Promise<Restore>((resolve) => {
         const c = client as Partial<SocketClient>
-        if (typeof c.fetchMedia !== 'function') return resolve(false)
+        if (typeof c.fetchMedia !== 'function') return resolve('failed')
         let done = false
-        const end = (ok: boolean) => {
+        const end = (ok: Restore) => {
           if (done) return
           done = true
           clearTimeout(t)
@@ -71,12 +73,14 @@ export function useOpenSent(files: SentFileT[]) {
           offErr()
           resolve(ok)
         }
-        const off = client.onFrame('media.ready', (m) => m.media_id === f.file.media_id && end(true))
+        const off = client.onFrame('media.ready', (m) => m.media_id === f.file.media_id && end('ok'))
         const offErr = client.onFrame(
           'error',
-          (e) => (e as { media_id?: unknown }).media_id === f.file.media_id && end(false),
+          (e) =>
+            (e as { media_id?: unknown }).media_id === f.file.media_id &&
+            end((e as { code?: unknown }).code === 'media_removed' ? 'removed' : 'failed'),
         )
-        const t = setTimeout(() => end(false), fetchTimeoutFor(f.file.size))
+        const t = setTimeout(() => end('failed'), fetchTimeoutFor(f.file.size))
         c.fetchMedia(f.file.media_id)
       }).finally(() => inflight.current.delete(f.file.media_id))
       inflight.current.set(f.file.media_id, p)
@@ -90,7 +94,12 @@ export function useOpenSent(files: SentFileT[]) {
     async (f: SentFileT): Promise<boolean> => {
       const key = rowKey(f)
       setState(key, 'fetching')
-      const ok = (await fromMac(f)) && (await there(urlFor(f))) === true
+      const r = await fromMac(f)
+      if (r === 'removed') {
+        setState(key, 'removed')
+        return false
+      }
+      const ok = r === 'ok' && (await there(urlFor(f))) === true
       setState(key, ok ? null : 'failed')
       return ok
     },
@@ -127,6 +136,7 @@ export function useOpenSent(files: SentFileT[]) {
     async (f: SentFileT) => {
       if (f.removed) return
       const st = states[rowKey(f)]
+      if (st === 'removed') return
       if ((st === 'gone' || st === 'failed') && !(await getBack(f))) return
       openInPlayer(
         {

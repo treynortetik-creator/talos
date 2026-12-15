@@ -22,6 +22,7 @@ import {
   withLegacyMirror,
 } from '../src/index.ts'
 import { browserFixtures } from './fixtures-browser.ts'
+import { mcpFixtures, mcpServersFixture } from './fixtures-mcp.ts'
 import { nyxReadFixtures } from './fixtures-nyx.ts'
 import { readFixtures } from './fixtures-reads.ts'
 
@@ -474,6 +475,8 @@ const sessionList = [
 ;(unsigned.ready as Record<string, unknown>).session_list = sessionList
 unsigned['session.state'] = { ...env('session.state', 90), state: sessionState }
 unsigned['session.inventory'] = { ...env('session.inventory', 91), inventory: sessionInventory }
+const threadInv = env('session.thread_inventory', 245)
+unsigned['session.thread_inventory'] = { ...threadInv, thread_id: 'trip', inventory: sessionInventory }
 unsigned['session.control.result'] = {
   ...env('session.control.result', 92),
   control_id: ulid(93),
@@ -553,6 +556,7 @@ const sessionAgents = {
 }
 ;(unsigned.ready as Record<string, unknown>).session_agents = sessionAgents
 unsigned['session.agents'] = { ...env('session.agents', 98), agents: sessionAgents }
+unsigned['session.mcp_servers'] = mcpServersFixture(env('session.mcp_servers', 99), TS)
 signedSrc['session.control'] = {
   ...env('session.control', 95),
   control_id: ulid(93),
@@ -950,16 +954,14 @@ unsigned['term.opened'] = {
 unsigned['term.key'] = { ...env('term.key', 146), term_id: termId, at: 4096, bytes_b64: 'G1syShtbSGhlbGxvDQo' }
 unsigned['term.out'] = { ...env('term.out', 147), term_id: termId, at: 4096, bytes_b64: 'd29ybGQNCg' }
 unsigned['term.closed'] = { ...env('term.closed', 148), term_id: termId, why: 'closed' }
-{
-  const reads = readFixtures({ env, ulid, msgId, mdId, owner, SHA })
-  Object.assign(unsigned, reads.unsigned)
-  Object.assign(signedSrc, reads.signed)
-  const nyx = nyxReadFixtures({ env, ulid, owner })
-  Object.assign(unsigned, nyx.unsigned)
-  Object.assign(signedSrc, nyx.signed)
-  const browser = browserFixtures({ env, ulid, owner })
-  Object.assign(unsigned, browser.unsigned)
-  Object.assign(signedSrc, browser.signed)
+for (const part of [
+  readFixtures({ env, ulid, msgId, mdId, owner, SHA }),
+  nyxReadFixtures({ env, ulid, owner }),
+  mcpFixtures({ env, ulid, owner }),
+  browserFixtures({ env, ulid, owner }),
+]) {
+  Object.assign(unsigned, part.unsigned)
+  Object.assign(signedSrc, part.signed)
 }
 
 // A phone's Reply, signed by the phone's action key (not a device-key owner frame), as the relay hands it to the Mac. The bytes

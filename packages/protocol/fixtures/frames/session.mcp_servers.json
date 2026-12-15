@@ -1,0 +1,25 @@
+{
+  "v": 1,
+  "type": "session.mcp_servers",
+  "id": "01JBF3V7Q8K2M4N6P8R0S2T433",
+  "ts": "2026-10-28T15:32:10.120Z",
+  "servers": [
+    {
+      "name": "notes",
+      "status": "connected",
+      "scope": "user",
+      "tools": 3
+    },
+    {
+      "name": "calendar",
+      "status": "needs-auth",
+      "scope": "user"
+    },
+    {
+      "name": "claude.ai Docs",
+      "status": "pending",
+      "scope": "claudeai"
+    }
+  ],
+  "at": "2026-10-28T15:32:10.120Z"
+}

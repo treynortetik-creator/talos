@@ -49,6 +49,7 @@ import {
   type AppPaneSignals,
   appPaneGone,
   appPaneSignals,
+  SDK_HELD_STOPPED_LINE,
 } from '../../src/supervisor/app-pane-main.ts'
 import { readSupervisorConfig } from '../../src/supervisor/cli.ts'
 import { firstStartWiring } from '../../src/supervisor/first-start-wiring.ts'
@@ -300,6 +301,44 @@ it('an owner stop keeps Main off, whatever the runtime says, until a start', asy
   for (let i = 0; i < 3; i++) await w.advance(main, 5)
   expect(w.sdk.children).toHaveLength(1)
   expect(w.sdk.last().closed).toBe(true)
+})
+
+it('#1555: an owner stop that holds an SDK Main off reads as stopped by the owner, never as the app’s pane, so the app can start it', async () => {
+  const w = world('sdk')
+  const main = w.runtime()
+  // the supervisor starts with the owner's stop marker standing (allow false): Main is held off the SDK
+  await main.attachOrStart(false)
+  for (let i = 0; i < 3; i++) await w.advance(main, 5)
+  expect(w.sdk.children).toHaveLength(0)
+  // the app reads `phase: stopped` as the helper's stop (SdkMainStop.helperStopped) and offers Start; `idle` + paneRunBy hid it
+  // paneRunBy stays: the cli side is still the app's, so Main's restart requests stay the app's supervisor's (restart-wiring)
+  expect({
+    phase: main.status().phase,
+    stopReason: main.status().stopReason,
+    paneRunBy: main.status().paneRunBy,
+  }).toEqual({
+    phase: 'stopped',
+    stopReason: 'user',
+    paneRunBy: 'app',
+  })
+  expect(main.status().note).toBe(SDK_HELD_STOPPED_LINE)
+  expect(last(w.published).phase).toBe('stopped')
+  // the owner's runtime choice of the pane is the app's again: then the line says so
+  w.writeDesktop({ main: { runtime: 'cli' } })
+  await w.advance(main, 5)
+  expect(main.status().phase).toBe('idle')
+  w.writeDesktop({ main: { runtime: 'sdk' } })
+  await w.advance(main, 5)
+  expect(main.status().phase).toBe('stopped')
+  // the app's Start (supervise start) starts SDK Main
+  await main.start()
+  expect(w.sdk.children).toHaveLength(1)
+  expect(main.status().phase).toBe('running')
+  // back to the pane after a start: the app's line again, never the stopped one left from before (Opus R1-2)
+  w.writeDesktop({ main: { runtime: 'cli' } })
+  for (let i = 0; i < 4; i++) await w.advance(main, 6)
+  if (main.status().paneRunBy === 'app') expect(main.status().note).not.toBe(SDK_HELD_STOPPED_LINE)
+  await main.stop()
 })
 
 it('sdk to cli waits for the turn to end, stops quietly, and the app’s pane gets the same session id back', async () => {

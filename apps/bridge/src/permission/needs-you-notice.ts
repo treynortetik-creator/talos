@@ -22,7 +22,8 @@ export class NeedsYouNotices {
     const key = `needs_notice:${kind}:${where}`
     const now = ctx.clock.now()
     const last = Number(ctx.store.kvGet(key) ?? Number.NaN)
-    if (Number.isFinite(last) && now - last < NEEDS_YOU_REPEAT_MS) return 'dup'
+    // a stored time in the future is a clock that was corrected backward: not a recent notice, so the new send time replaces it
+    if (Number.isFinite(last) && now - last >= 0 && now - last < NEEDS_YOU_REPEAT_MS) return 'dup'
     // the stop line already told the owner this session waits (router/stop-watch.ts, main-stop.ts), about the stop it is at now
     if (thread === undefined ? mainStopLineStillCurrent(ctx) : stopLineStillCurrent(ctx, thread)) return 'dup'
     ctx.store.kvSet(key, String(now)) // BEFORE the post

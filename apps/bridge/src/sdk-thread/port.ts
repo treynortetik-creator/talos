@@ -16,8 +16,10 @@ export type SdkMessage = {
   subtype?: string
   parent_tool_use_id?: string | null
   session_id?: string
-  /** The init message's command names (slash.ts). */
+  /** The init message's command names (slash.ts), its skills, and a `commands_changed` push's whole list (command-share.ts). */
   slash_commands?: unknown
+  skills?: unknown
+  commands?: unknown
   /** An assistant message's content (its tool calls are read, unclaimed.ts) and a result's refused tools (names only). */
   message?: unknown
   /** A streamed event's body (a tool call that has begun to stream is seen in it, rerun.ts). */
@@ -51,6 +53,16 @@ export interface SdkQuery {
   /** The SDK's MCP calls (the real query has them; a fake may not): `/mcp` lists and flips servers through them. */
   mcpServerStatus?(): Promise<SdkMcpInfo[]>
   toggleMcpServer?(serverName: string, enabled: boolean): Promise<void>
+  reconnectMcpServer?(serverName: string): Promise<void>
+  /** In the SDK's code but not in its types (0.3.299): signs out of one server. */
+  mcpClearAuth?(serverName: string): Promise<unknown>
+  /** The SDK's sign-in calls (at run time only: its type files do not list them), used for Main's `/mcp signin` (mcp-signin.ts). */
+  mcpAuthenticate?(serverName: string): Promise<unknown>
+  mcpSubmitOAuthCallbackUrl?(serverName: string, callbackUrl: string): Promise<unknown>
+  /** The SDK's live replace of the dynamic MCP servers (the real query has it; a fake may not): Main's added tools are set through it (supervisor/main-added-mcp.ts). */
+  setMcpServers?(
+    servers: NonNullable<Options['mcpServers']>,
+  ): Promise<{ added?: string[]; removed?: string[]; errors?: Record<string, string> }>
   /** The SDK's own `/context` numbers (the real query has it; a fake may not): `/context` is answered from it, and so is the meter's window. */
   getContextUsage?(opts?: { detail?: 'summary' | 'full' }): Promise<SdkContextUsage>
 }

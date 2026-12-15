@@ -348,6 +348,8 @@ export type BridgeContext = {
   filesSent?: import('./files/sent.ts').FilesSentService
   /** Which folders Memory's Notes show, picked in Settings (src/memory/roots.ts): a live main bridge. */
   memoryRoots?: import('./memory/roots.ts').MemoryRoots
+  /** The tools the owner added from the app (src/mcp-added/service.ts): a live main bridge. */
+  mcpAdded?: import('./mcp-added/service.ts').McpAdded
   /** The Memory view's Nyx sign-in and reads (src/nyx-signin.ts): a live main bridge; `available` only with `memory.nyx_url` saved. */
   nyxRead?: import('./nyx-signin.ts').NyxClient
   /** Nyx added to agents (src/nyx-agents): a live main bridge, with its own `agents` grant. */

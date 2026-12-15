@@ -6,7 +6,15 @@ import { say } from './owner-words.ts'
 
 export type Of<T extends Frame['type']> = Extract<Frame, { type: T }>
 
-export type Item = { raw: Record<string, unknown>; frame: Frame; receivedAt: number; owner?: OwnerCheck }
+export type Item = {
+  raw: Record<string, unknown>
+  frame: Frame
+  receivedAt: number
+  owner?: OwnerCheck
+  /** An undo.request taken off its lane to be refused; `requeued`: the handler found nothing to refuse and gave it back. */
+  refuseOnly?: boolean
+  requeued?: boolean
+}
 
 export type OwnerCheck = { ok: true; deviceId: string } | { ok: false; reason: string; deviceId?: string }
 

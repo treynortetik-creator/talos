@@ -84,6 +84,7 @@ async function look(ctx: BridgeContext, now: number): Promise<void> {
 
 function setLink(ctx: BridgeContext, rec: InboundPeer, patch: Partial<NonNullable<InboundPeer['link']>>): InboundPeer {
   const cur = readInboundPeers(ctx.env.home).find((p) => p.name === rec.name) ?? rec
+  if (cur.conn_id !== rec.conn_id) return cur // a replacement inbox took the name while the poll was out: its record is not ours
   const next = { ...cur, link: { ...(cur.link as NonNullable<InboundPeer['link']>), ...patch } }
   addInboundPeer(ctx.env.home, next)
   return next

@@ -79,14 +79,16 @@ public enum AppLocation {
     (bundlePath as NSString).standardizingPath.hasPrefix(destinationFolder(home: home) + "/")
   }
 
+  /// In /Applications (or below it).
+  public static func isSystemApplications(_ bundlePath: String) -> Bool { (bundlePath as NSString).standardizingPath.hasPrefix("/Applications/") }
+
   /// Why the "move" question is asked, nil when it is not: a real app bundle of a stamped release that is translocated, in
   /// /Applications, or outside ~/Applications. A development run is never asked.
   public static func moveReason(bundlePath: String, home: String, isRelease: Bool) -> Reason? {
     guard isRelease, bundlePath.hasSuffix(".app") else { return nil }
     if AutoUpdate.isTranslocated(bundlePath) { return .temporary }
     if isInstalledPlace(bundlePath, home: home) { return nil }
-    let p = (bundlePath as NSString).standardizingPath
-    return p.hasPrefix("/Applications/") ? .systemApplications : .elsewhere
+    return isSystemApplications(bundlePath) ? .systemApplications : .elsewhere
   }
 
   public static func shouldOfferMove(bundlePath: String, home: String, isRelease: Bool) -> Bool {

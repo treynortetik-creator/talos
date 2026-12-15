@@ -362,6 +362,41 @@ test('a turn push survives a temporary outbox insert failure', async () => {
   await eventually(() => expect(tripPushes()).toEqual(['turn trip done: Result ready.', 'turn trip done: Next turn.']))
 })
 
+test('a turn push is retried on the next poll once the outbox recovers, and goes out once (#487)', async () => {
+  const { x } = await start()
+  expect(await sessionReply(x, 'Result ready.')).toMatchObject({ ok: true })
+  const store = x.bridge.ctx.store
+  const insert = store.outboxAdd.bind(store)
+  let failures = 0
+  store.outboxAdd = (...args) => {
+    if (args[1] === 'turn.push') {
+      failures++
+      throw new Error('temporary outbox failure')
+    }
+    return insert(...args)
+  }
+  try {
+    turnEnded(x)
+    x.bridge.optionCTick()
+    expect(failures).toBe(1)
+    expect(store.kvKeys('turn_push_retry:')).toHaveLength(1) // kept under its frame id until the insert lands
+    expect(pushes(x)).toEqual([])
+  } finally {
+    store.outboxAdd = insert
+  }
+  x.bridge.optionCTick()
+  await eventually(() => expect(pushes(x)).toEqual(['turn trip done: Result ready.']))
+  expect(failures).toBe(1)
+  expect(store.kvKeys('turn_push_retry:')).toEqual([])
+  x.bridge.optionCTick()
+  x.bridge.optionCTick()
+  await quiet()
+  expect(pushes(x)).toEqual(['turn trip done: Result ready.'])
+  expect(
+    x.relay.frames.filter((f) => (f.raw as { type?: string }).type === 'turn.push' && f.direction === 'from_bridge'),
+  ).toHaveLength(1)
+})
+
 test('a reply pushes itself while both writes for the previous completion fail', async () => {
   const { x } = await start()
   expect(await sessionReply(x, 'First turn.')).toMatchObject({ ok: true })
@@ -434,4 +469,35 @@ test('a stale busy snapshot cannot hold a reply notification after supervisor lo
   }
   await quiet()
   expect(pushes(x)).toEqual(['turn trip -: Result ready.'])
+})
+
+test('a turn ending before its only reply is rejected does not request a push for it', async () => {
+  const { x } = await start()
+  const tr = x.bridge.ctx.transport
+  const send = tr.sendDurable
+  let entered!: () => void
+  const sending = new Promise<void>((resolve) => {
+    entered = resolve
+  })
+  let reject!: (e: Error) => void
+  tr.sendDurable = (frame) => {
+    if (frame.type !== 'reply' || frame.message.text !== 'Finished.') return send.call(tr, frame)
+    entered()
+    return new Promise((_, fail) => {
+      reject = fail
+    })
+  }
+  try {
+    const result = sessionReply(x, 'Finished.')
+    await sending
+    turnEnded(x)
+    x.bridge.optionCTick()
+    reject(new Error('relay refused the reply'))
+    expect(await result).toMatchObject({ ok: false })
+    await quiet()
+    expect(replies(x, 'trip').filter((r) => r.message.text === 'Finished.')).toHaveLength(0)
+    expect(pushes(x)).toEqual([])
+  } finally {
+    tr.sendDurable = send
+  }
 })

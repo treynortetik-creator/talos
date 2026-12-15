@@ -126,6 +126,14 @@ export class FileIndexer {
         const buf = Buffer.alloc(Math.min(st.size, READ_BYTES))
         const n = readSync(fd, buf, 0, buf.length, 0)
         const head = buf.subarray(0, n)
+        // A UTF-16 byte-order mark says the zero bytes are text: decode by it before the binary check.
+        if (head.length >= 2 && head[0] === 0xff && head[1] === 0xfe) {
+          return clean(head.subarray(2, 2 + ((head.length - 2) & ~1)).toString('utf16le'))
+        }
+        if (head.length >= 2 && head[0] === 0xfe && head[1] === 0xff) {
+          const body = Buffer.from(head.subarray(2, 2 + ((head.length - 2) & ~1)))
+          return clean(body.swap16().toString('utf16le'))
+        }
         if (head.subarray(0, 4096).includes(0)) return null // binary
         return clean(head.toString('utf8'))
       } finally {

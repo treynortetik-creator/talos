@@ -52,6 +52,8 @@ export type BridgeOptions = {
   files?: Partial<import('./files/service.ts').FilesDeps>
   /** The AGENTS.md editor's deps over the live ones (tests: a thread's own folder without a config and agent folder). */
   agentsMd?: Partial<import('./files/agents-md.ts').AgentsMdDeps>
+  /** A test's own Claude home and environment for the added-tools service (src/mcp-added/service.ts); the live bridge uses the real ones. */
+  mcpAdded?: Partial<import('./mcp-added/service.ts').McpAddedDeps>
   /** The upload service's deps over the live ones (tests: a fake fetch of the media). */
   filesPut?: Partial<import('./files/put.ts').FilesPutDeps>
   /** Test seam (O6): the relay-silence watch's tick, threshold, fetch and clock. Production passes nothing. */

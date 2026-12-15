@@ -386,3 +386,28 @@ describe('through the real bridge', () => {
     expect(sent[0]?.raw.silent).toBe(true)
   })
 })
+
+test('a peer change gets queued after a temporary reply outbox failure', async () => {
+  const h = await startHarness()
+  try {
+    const ctx = h.bridge.ctx
+    await notePeerChanges(ctx)
+    ctx.config.update((c) => ({ ...c, peers: [{ name: 'work', url: 'https://work.example.com/h', daily_cap: 50 }] }))
+    const add = ctx.store.outboxAdd.bind(ctx.store)
+    let failures = 0
+    try {
+      ctx.store.outboxAdd = (...args) => {
+        if (args[1] !== 'reply') return add(...args)
+        failures++
+        throw new Error('disk full')
+      }
+      await notePeerChanges(ctx)
+    } finally {
+      ctx.store.outboxAdd = add
+    }
+    expect(failures).toBe(1)
+    expect(await notePeerChanges(ctx)).toBe(1)
+  } finally {
+    await h.stop()
+  }
+})

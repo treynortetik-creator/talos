@@ -5,6 +5,7 @@
 import type { AttachmentRefT } from '@talos-app/protocol'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { MdImages } from '../../lib/markdown.ts'
+import { markdownDefinitions, withMarkdownDefinitions } from '../../lib/markdownChunks.ts'
 import { cn } from '../../ui/cn.ts'
 import { IconClose, IconExpand } from '../../ui/icons.tsx'
 import { OVERLAY_BOX_CLASS, useFrameOverlay } from '../../ui/SandboxedFrame.tsx'
@@ -69,6 +70,7 @@ function ChunkView({
   images,
   prefix,
   entries,
+  definitions,
 }: {
   chunk: Chunk
   n: number
@@ -76,9 +78,12 @@ function ChunkView({
   images: MdImages
   prefix: string
   entries: Heading[]
+  /** The link definitions of the whole file, added to what is drawn (never to the Source view). */
+  definitions: string
 }) {
   const box = useRef<HTMLDivElement>(null)
   useHeadingIds(box, prefix, entries, mode === 'rendered')
+  const drawn = useMemo(() => withMarkdownDefinitions(chunk.text, definitions, n), [chunk.text, definitions, n])
   return (
     <div ref={box} data-chunk={n}>
       {mode === 'source' ? (
@@ -86,7 +91,7 @@ function ChunkView({
           {chunk.text}
         </pre>
       ) : (
-        <Markdown text={chunk.text} images={images} />
+        <Markdown text={drawn} images={images} />
       )}
     </div>
   )
@@ -108,6 +113,8 @@ export function MarkdownDoc({
   tall?: boolean
 }) {
   const { chunks, headings } = useMemo(() => splitDoc(text), [text])
+  // A chunk is drawn alone, so the file's link definitions (one pass over the text, kept until the text changes) go with each.
+  const definitions = useMemo(() => (chunks.length > 1 ? markdownDefinitions(text) : ''), [chunks.length, text])
   const prefix = useId().replace(/:/g, '')
   const [mode, setMode] = useState<Mode>('rendered')
   const [shown, setShown] = useState(1)
@@ -342,6 +349,7 @@ export function MarkdownDoc({
             images={images}
             prefix={prefix}
             entries={byChunk[i] ?? []}
+            definitions={definitions}
           />
         ))}
         {more && (

@@ -110,7 +110,9 @@ export function HelpScreen() {
 
           {searching && count === 0 && (
             <div className="flex flex-col gap-3" data-testid="help-empty">
-              <p className="m-0">Nothing in Help matches &ldquo;{query.trim()}&rdquo;. Try fewer or simpler words.</p>
+              <p className="m-0 [overflow-wrap:anywhere]">
+                Nothing in Help matches &ldquo;{query.trim()}&rdquo;. Try fewer or simpler words.
+              </p>
             </div>
           )}
 

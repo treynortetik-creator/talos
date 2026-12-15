@@ -94,7 +94,8 @@ export async function dispatch(this: ScheduleService, f: Frame) {
 }
 
 export async function onGet(this: ScheduleService, f: Of<'schedule.get'>, d: Discovered) {
-  const x = d.state === 'ready' ? await d.adapter.detail(f.schedule_id, f.report_run_id) : null
+  if (d.state !== 'ready') return this.err('scheduler_unavailable', (d.adapter as ClosedAdapter).agentText(), f.id)
+  const x = await d.adapter.detail(f.schedule_id, f.report_run_id)
   if (!x) return this.err('schedule_not_found', `No scheduled job "${f.schedule_id}".`, f.id)
   if (needsSchedulesV2(x.detail.schedule) && !this.appCanRead(f.app_features))
     return this.err('scheduler_unavailable', `${NEEDS_V2} (the relay and the app both need schedules/2)`, f.id)

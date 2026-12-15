@@ -100,7 +100,13 @@ export function ThreadSearchPanel({
           ? 'Over 1,000 matches'
           : `${state.total} ${state.total === 1 ? 'match' : 'matches'}`
     statusText = state.offline
-      ? `${count} ${macOnline ? 'Your Mac is catching up.' : 'Your Mac is offline.'} Showing matches from messages on this device.`
+      ? `${count} ${
+          state.reason === 'timeout'
+            ? "Your Mac didn't answer in time."
+            : macOnline && state.reason !== 'socket_offline'
+              ? 'Your Mac is catching up.'
+              : 'Your Mac is offline.'
+        } Showing matches from messages on this device.`
       : count
   }
 

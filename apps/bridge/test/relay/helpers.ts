@@ -54,6 +54,10 @@ export function fakeRailway(o: { relayDomain?: string; redeployError?: string; r
     calls,
     redeploys: () => calls.filter((c) => c.op === 'serviceInstanceRedeploy'),
     onRedeploy: () => {},
+    /** Called when a redeploy request arrives, before it is answered. */
+    onRedeployStart: () => {},
+    /** Holds the NEXT redeploy request open until it settles (taken once, so a second request is not held). */
+    hold: undefined as Promise<void> | undefined,
     redeployError: o.redeployError,
     redeployStatus: o.redeployStatus,
     domains: {
@@ -120,11 +124,16 @@ export function fakeRailway(o: { relayDomain?: string; redeployError?: string; r
               customDomains: [],
             },
           })
-        case 'serviceInstanceRedeploy':
+        case 'serviceInstanceRedeploy': {
+          world.onRedeployStart()
+          const held = world.hold
+          world.hold = undefined
+          if (held) await held
           if (world.redeployStatus) return new Response('nope', { status: world.redeployStatus })
           if (world.redeployError) return Response.json({ errors: [{ message: world.redeployError }] })
           world.onRedeploy()
           return gql({ serviceInstanceRedeploy: true })
+        }
         default:
           return Response.json({ errors: [{ message: `unknown operation ${op}` }] })
       }
@@ -136,12 +145,22 @@ export function fakeRailway(o: { relayDomain?: string; redeployError?: string; r
 
 /** A relay whose /healthz reports `release` (undefined: a build from main). `moveTo` makes the next redeploy take effect after `after` answers. */
 export function fakeRelay(release: string | undefined) {
-  const w = { release, hits: 0, moveTo: undefined as string | undefined, after: 0, down: 0, url: '' }
+  const w = {
+    release,
+    hits: 0,
+    moveTo: undefined as string | undefined,
+    after: 0,
+    down: 0,
+    url: '',
+    /** Called on every /healthz, before it answers (a test changes the world between a command's first looks and its request). */
+    onHealth: undefined as (() => void) | undefined,
+  }
   const srv = serve({
     port: 0,
     fetch(req) {
       if (new URL(req.url).pathname !== '/healthz') return new Response('no', { status: 404 })
       w.hits++
+      w.onHealth?.()
       if (w.moveTo !== undefined) {
         if (w.after > 0) {
           w.after--
@@ -234,6 +253,8 @@ export async function cli(
     onSleep?: () => void
     /** The releases list address for this run (default: the world's fake). */
     feedUrl?: string
+    /** `relay auto`: called between its first read of the connection file and the one it writes from. */
+    afterRead?: () => void
   } = {},
 ) {
   if (w.railway) railwayTestSeam.url = w.railway.url
@@ -269,6 +290,7 @@ export async function cli(
       relay: {
         secrets: w.secrets,
         ...(feedUrl ? { feedUrl } : {}),
+        ...(o.afterRead ? { afterRead: o.afterRead } : {}),
         // this world's own fake Railway, handed in: the run never reads the process-wide seam, which a test before this one moves
         ...(w.railway ? { railway: { fetch: toFake(w.railway.url) } } : {}),
       },

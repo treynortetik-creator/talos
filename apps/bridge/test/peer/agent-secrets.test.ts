@@ -283,12 +283,34 @@ describe('the order of a create, and what a failed write leaves', () => {
     try {
       const r = await cli(['peer', 'create', 'work'])
       expect(r.code).toBe(1)
-      expect(r.err).toMatch(/peer remove work/)
+      expect(r.err).toContain('peer remove work --inbox-only') // only the inbox was made: a plain remove would take an outbound link too
+      expect(r.err.replaceAll('peer remove work --inbox-only', '')).not.toContain('peer remove work')
       expect(r.err).toMatch(/peer create work/)
       expect(r.out + r.err).not.toMatch(/whsec_/)
       expect(readInboundPeers((h as Harness).home)).toEqual([])
       expect(existsSync(join((h as Harness).home, PEERS_INBOUND_FILE))).toBe(false)
     } finally {
+      rmSync(dir(), { force: true })
+    }
+  })
+  test('a rotate whose new secret cannot be written names peer remove --inbox-only, never a plain remove', async () => {
+    await start()
+    expect((await cli(['peer', 'create', 'work'])).code).toBe(0)
+    const peers = (h as Harness).relay.peers
+    const real = peers.rotate.bind(peers)
+    peers.rotate = (name) => {
+      const out = real(name)
+      rmSync(dir(), { recursive: true, force: true })
+      writeFileSync(dir(), 'a file where the folder goes') // the relay rotated, then nothing can be written
+      return out
+    }
+    try {
+      const r = await cli(['peer', 'rotate', 'work'])
+      expect(r.code).toBe(1)
+      expect(r.err).toContain('peer remove work --inbox-only')
+      expect(r.err.replaceAll('peer remove work --inbox-only', '')).not.toContain('peer remove work')
+    } finally {
+      peers.rotate = real
       rmSync(dir(), { force: true })
     }
   })

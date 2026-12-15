@@ -700,3 +700,49 @@ test('Failed image previews clean up their staged bytes', async () => {
   expect(attempts).toBe(2)
   expect(readdirSync(p.media)).toEqual([])
 })
+
+// A folder whose own path a read accepts, holding a file whose path is longer than any read may ask for (#1010). The folder's
+// absolute path stays under macOS's 1,024-byte limit (Linux allows 4,096), and the long file is made from inside the folder: its
+// absolute path is too long for a Mac to open in one call, but the listing reads only its name. So the case runs on both.
+// On a Mac the first test below cannot tell the rule apart (the file's lstat fails there too); the second, counting what was left
+// out, proves it on both.
+const LONG_NAME = `meeting-notes-final-${'w'.repeat(120)}.txt`
+const deepParent = () => {
+  const want = 1000 - root.length
+  const s = Array(6).fill('d'.repeat(200)).join('/').slice(0, want)
+  return s.endsWith('/') ? `${s.slice(0, -1)}d` : s
+}
+const putInside = (parent: string, name: string, body: string) => {
+  mkdirSync(join(root, parent), { recursive: true })
+  const back = process.cwd()
+  process.chdir(join(root, parent))
+  try {
+    writeFileSync(name, body)
+  } finally {
+    process.chdir(back)
+  }
+}
+
+test('each listed file has a path the read request accepts', async () => {
+  const { FilesPath, FILES_PATH_MAX } = await import('@talos-app/protocol')
+  const parent = deepParent()
+  putInside(parent, LONG_NAME, 'minutes')
+  expect(`${parent}/${LONG_NAME}`.length).toBeGreaterThan(FILES_PATH_MAX)
+  expect(FilesPath.safeParse(parent).success).toBe(true)
+  const listing = await svc.list({ thread_id: T, path: parent })
+  const unreadable = listing.entries.filter((e) => !FilesPath.safeParse(`${parent}/${e.name}`).success)
+  expect(unreadable.map((e) => e.name)).toEqual([])
+  // the entry left out is not counted as "more": nothing the app could ask for is missing
+  expect(listing.more).toBe(0)
+})
+
+test('a listing reports how many entries it left out for a path a read would refuse', async () => {
+  const parent = deepParent()
+  putInside(parent, LONG_NAME, 'minutes')
+  put(`${parent}/a.txt`, 'fits')
+  const told: number[] = []
+  svc = make({ onOmitted: (n) => told.push(n) })
+  const listing = await svc.list({ thread_id: T, path: parent })
+  expect(listing.entries.map((e) => e.name)).toEqual(['a.txt'])
+  expect(told).toEqual([1])
+})

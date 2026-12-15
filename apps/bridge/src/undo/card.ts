@@ -24,12 +24,14 @@ import { cardCreateFrame, cardUpdateFrame } from '../frames-out.ts'
 import { say } from '../owner-words.ts'
 import { assertFrameFits } from '../transport.ts'
 import { firstWords } from '../worker/handoff.ts'
-import { refreshSchedules, sessionActivity } from './busy.ts'
+import { overlaps, refreshSchedules, sessionActivity } from './busy.ts'
 import { type UndoPointRow, UndoPoints } from './points.ts'
 import { planRestore, type RestoreSeams } from './restore.ts'
 import { NAMES_DIFFER } from './snapshot.ts'
 import { undoTo } from './undo-to.ts'
 
+/** What a second undo is told while one runs. The web shows it as it is; it never matches on the words. */
+export const UNDO_RUNNING = 'An undo is already running here. It will finish first.'
 export const UNDO_CARD_EXPIRY_MS = 60 * 60_000
 /** Paths shown per list in the body; the delete box holds every new file that fits in a field. */
 const LIST_SHOWN = 40
@@ -49,8 +51,12 @@ const NOT_READY: Record<string, string> = {
 
 export class UndoCards {
   private relayFeatures: readonly string[] = []
-  /** Cards whose restore runs in this process right now: recovery leaves them alone. */
-  private readonly running = new Set<string>()
+  /**
+   * Undos under way in this process right now, by card id (or a one-off key while a request is being turned into one): the
+   * folder and thread each one works on. Recovery leaves the cards in it alone, and a second undo for the same thread or an
+   * overlapping folder is refused while any is here. Every way out of an undo removes its entry, in a finally.
+   */
+  private readonly running = new Map<string, { root: string; thread: string }>()
   /** Test seam: how a restore judges birth times (restore.ts). */
   seams: RestoreSeams = {}
 
@@ -60,13 +66,17 @@ export class UndoCards {
     this.relayFeatures = features
   }
 
+  private pointsOf?: { db: unknown; points: UndoPoints }
+
+  /** One handle per database: building one runs the schema and its checks, too much to repeat for every frame. */
   private points(): UndoPoints {
-    return new UndoPoints(this.ctx.store.db)
+    const db = this.ctx.store.db
+    if (this.pointsOf?.db !== db) this.pointsOf = { db, points: new UndoPoints(db) }
+    return this.pointsOf.points
   }
 
   /** Shows the undo card for one owner message's point. */
   async propose(messageId: string, onPassed?: () => void | Promise<void>): Promise<ProposeResult> {
-    const { ctx } = this
     if (!this.relayFeatures.includes(UNDO_FEATURE))
       return { ok: false, why: 'The relay and the app need updating before they can show an undo card.' }
     const row = this.points().get(messageId)
@@ -79,12 +89,49 @@ export class UndoCards {
             ? "No undo point was saved for this message: its copy could not keep the folder's file names apart (for example names that differ only in case, like A.txt and a.txt), so it could not be trusted."
             : (NOT_READY[row.state] ?? 'This message has no undo point.'),
       }
+    // a second tap (a new request, a new control id) while a restore runs must not queue another behind it. This check and
+    // the mark below have no await between them, so two requests can never both pass; the mark covers the whole request,
+    // a passed undo's restore included, and goes in the finally
+    if (this.undoRunning(row.root, row.thread_id)) return { ok: false, why: UNDO_RUNNING }
+    const hold = `propose:${newId('c')}`
+    this.running.set(hold, { root: row.root, thread: row.thread_id })
+    try {
+      return await this.proposeHeld(messageId, row, onPassed)
+    } finally {
+      this.running.delete(hold)
+    }
+  }
+
+  /** Whether an undo for this message would be refused as a second one: the inbound queue answers it ahead of the lane. */
+  undoRunningFor(messageId: string): boolean {
+    const row = this.points().get(messageId)
+    return !!row && this.undoRunning(row.root, row.thread_id)
+  }
+
+  /** Is an undo under way for this thread, or in a folder that overlaps `root`? */
+  private undoRunning(root: string, thread: string): boolean {
+    for (const r of this.running.values()) if (r.thread === thread || overlaps(r.root, root)) return true
+    return !!this.ctx.undo?.restoring.isActive(root)
+  }
+
+  private async proposeHeld(
+    messageId: string,
+    row: UndoPointRow,
+    onPassed?: () => void | Promise<void>,
+  ): Promise<ProposeResult> {
+    const { ctx } = this
     await refreshSchedules(ctx)
     const activity = sessionActivity(ctx, row.root, row.thread_id)
     if (activity.state === 'busy') return { ok: false, why: activity.why }
     const plan = await planRestore(this.points().withLaterIgnored(row), { ...this.seams, undoDir: ctx.paths.undo })
     if (!plan.ok) return { ok: false, why: plan.why }
-    if (!plan.rewrite.length && !plan.recreate.length && !plan.extra.length && !plan.blocked.length) {
+    if (
+      !plan.rewrite.length &&
+      !plan.recreate.length &&
+      !plan.extra.length &&
+      !plan.blocked.length &&
+      !plan.unreadable.length
+    ) {
       // new files that Talos may not remove here are not "nothing happened": say what the turn did, and why they stay
       if (plan.noDeletes && plan.leftInPlace.length) {
         const n = plan.leftInPlace.length
@@ -132,6 +179,7 @@ export class UndoCards {
       list('Comes back as it was', plan.rewrite),
       list('Comes back (deleted since)', plan.recreate),
       list("Can't come back: something new is in the way", plan.blocked),
+      list("Left as they are: a folder Talos can't read is in the way, so nothing in it is touched", plan.unreadable),
       // read-only: a file not proved new never gets a Delete box; the owner deletes it by hand if it should go
       plan.noDeletes
         ? list('Left in place: new since this turn', plan.leftInPlace, LEFT_SHOWN)
@@ -209,6 +257,7 @@ export class UndoCards {
     // the card, which says so.
     if (
       deletable.length === 0 &&
+      plan.unreadable.length === 0 &&
       activity.state === 'idle' &&
       (await passBridgeCard(ctx, card, async (r, approved) => {
         // the app is told BEFORE the restore runs (a long one would outlast its wait), and the request's result is recorded then,
@@ -246,10 +295,10 @@ export class UndoCards {
       .split('\n')
       .map((l) => l.replace(/\r$/, ''))
       .filter(Boolean)
-    this.running.add(cardId)
-    await refreshSchedules(this.ctx) // a background job that started since the card was shown
+    this.running.set(cardId, { root: payload.data.root, thread: row.thread_id })
     let done: Awaited<ReturnType<typeof undoTo>>
     try {
+      await refreshSchedules(this.ctx) // a background job that started since the card was shown
       done = await undoTo(this.ctx, {
         messageId: payload.data.message_id,
         deletes,
@@ -283,12 +332,12 @@ export class UndoCards {
       return this.end(cardId, false, `${done.why}${listed}`)
     }
     const moved = done.rewritten.length + done.recreated.length
-    const left = done.blocked.length + done.failed.length + done.notDeleted.length
+    const left = done.blocked.length + done.unreadable.length + done.failed.length + done.notDeleted.length
     // a file that could not be copied back is untouched, and a new file that could not be deleted stays: say which of
     // the two, so the card never reads as if either had been done
     const names = (paths: string[]) =>
       `${clipUnits(paths.slice(0, 5).join(', '), 200)}${paths.length > 5 ? ` and ${paths.length - 5} more` : ''}`
-    const notBack = `${done.failed.length ? ` Not put back: ${names(done.failed)}.` : ''}${done.notDeleted.length ? ` Not deleted: ${names(done.notDeleted)}.` : ''}`
+    const notBack = `${done.unreadable.length ? ` Folder Talos can't read, left as it is: ${names(done.unreadable)}.` : ''}${done.failed.length ? ` Not put back: ${names(done.failed)}.` : ''}${done.notDeleted.length ? ` Not deleted: ${names(done.notDeleted)}.` : ''}`
     return this.end(
       cardId,
       true,

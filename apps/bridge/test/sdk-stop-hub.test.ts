@@ -230,3 +230,11 @@ describe('the owner’s stop on a pane thread', () => {
     expect(t.enqueued).toEqual([])
   })
 })
+
+test('Stop reports unavailable when the runner snapshot becomes unreadable', () => {
+  const t = setup('busy')
+  writeFileSync(join(t.home, 'sdk-workers.json'), '{')
+  const id = t.run({})
+  expect(wakeOf(t.home, 'work')).toBeNull()
+  expect(t.result(id)).toMatchObject({ ok: false, code: 'worker_unavailable' })
+})

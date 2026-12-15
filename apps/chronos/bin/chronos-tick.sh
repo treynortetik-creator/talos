@@ -33,7 +33,7 @@ mkdir -p "$CH_STATE" "$CH_LOGS" "$CH_HOME"
 [ -z "${INVOCATION_ID:-}" ] || rm -f "$HOME/.chronos/timer-deferred" 2>/dev/null
 DRY="${CHRONOS_DRYRUN:-}"
 PREV_BEAT=""; [ -f "$CH_HOME/chronos.beat" ] && PREV_BEAT="$(head -c 40 "$CH_HOME/chronos.beat" | tr -d '\n')"
-[ -z "$DRY" ] && { if [ -n "${CHRONOS_NOW:-}" ]; then echo "$CHRONOS_NOW" > "$CH_HOME/chronos.beat"; else date "+%Y-%m-%dT%H:%M:%S" > "$CH_HOME/chronos.beat"; fi; }
+[ -z "$DRY" ] && { if [ -n "${CHRONOS_NOW:-}" ]; then echo "$CHRONOS_NOW" > "$CH_HOME/chronos.beat"; else date "+%Y-%m-%dT%H:%M:%S%z" > "$CH_HOME/chronos.beat"; fi; }   # with the offset (-0400): elapsed time is measured on the absolute timeline
 
 DUE=$(ch_step "$CH_STEP_DEADLINE_S" due "$PYBIN" "$DIR/chronos" due 2>>"$CH_LOGS/chronos.log")
 RC=$?

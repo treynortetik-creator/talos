@@ -128,15 +128,19 @@ export function createQuery(d: QueryDeps) {
   const { db } = d
   const budget = d.budgetMs ?? SEARCH_LIMITS.budgetMs
 
+  // Local file contents still queued also mean the index is catching up.
+  const filesPending = (): boolean =>
+    db.query("SELECT 1 FROM fts_files_v2 WHERE state = 'pending' LIMIT 1").get() !== null
+
   const indexState = (): 'ready' | 'indexing' | 'dirty' =>
-    d.indexer.dirty() ? 'dirty' : d.indexer.behind() > 0 ? 'indexing' : 'ready'
+    d.indexer.dirty() ? 'dirty' : d.indexer.behind() > 0 || filesPending() ? 'indexing' : 'ready'
 
   function candidates(match: string, f: Filters, order: 'bm' | 'ord', after: number | null, limit: number): Cand[] {
     const fs = filterSql(f)
     const sql = `SELECT msg_fts_v2.rowid AS ord, bm25(msg_fts_v2, ${BM25_WEIGHTS}) AS bm, m.created_at AS created_at
       FROM msg_fts_v2 JOIN messages m ON m.ord = msg_fts_v2.rowid
       WHERE msg_fts_v2 MATCH ?${fs.sql}${after !== null ? ' AND m.ord < ?' : ''}
-      ORDER BY ${order === 'bm' ? 'bm ASC' : 'm.ord DESC'} LIMIT ?`
+      ORDER BY ${order === 'bm' ? 'bm ASC, julianday(m.created_at) DESC, m.ord DESC' : 'm.ord DESC'} LIMIT ?`
     const args: Array<string | number> = [match, ...fs.args, ...(after !== null ? [after] : []), limit]
     return db.query(sql).all(...args) as Cand[]
   }
@@ -153,7 +157,12 @@ export function createQuery(d: QueryDeps) {
       seq: number | null
     } | null
     if (!row || !mrow) return null
-    const msg = JSON.parse(mrow.json) as MessageT
+    let msg: MessageT
+    try {
+      msg = JSON.parse(mrow.json) as MessageT
+    } catch {
+      return null // one unreadable stored row must not hide the healthy hits
+    }
     let col = FTS_COLUMNS.findIndex((_, i) => (row[`c${i}`] ?? '').includes(SENTINEL_OPEN))
     if (col < 0) col = 0 // matched only through a NOT-free structure we cannot highlight: show the start of the text
     const colName = FTS_COLUMNS[col] as (typeof FTS_COLUMNS)[number]
@@ -277,10 +286,14 @@ export function createQuery(d: QueryDeps) {
       } | null
       if (!a || a.thread_id !== f.thread_id) return { messages: [], hasMore: false, hasNewer: false }
       const rowsOf = (sql: string, ...args: Array<number | string>) =>
-        (db.query(sql).all(...args) as Array<{ json: string; seq: number | null }>).map((r) => {
-          const m = JSON.parse(r.json) as MessageT
-          if (r.seq !== null) m.seq = r.seq
-          return m
+        (db.query(sql).all(...args) as Array<{ json: string; seq: number | null }>).flatMap((r) => {
+          try {
+            const m = JSON.parse(r.json) as MessageT
+            if (r.seq !== null) m.seq = r.seq
+            return [m]
+          } catch {
+            return [] // skip an unreadable stored row, keep its healthy neighbours
+          }
         })
       const older = (limit: number) =>
         rowsOf(

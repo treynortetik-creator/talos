@@ -41,6 +41,8 @@ const DAY_MS = 24 * 3600_000
 const TRY_TIMEOUT_MS = 10_000
 const BACKOFF_FIRST_MS = 15_000
 const BACKOFF_MAX_MS = 30 * 60_000
+/** The shortest wait after a daily-cap answer, whatever the relay says (a relay that says 0 must not make a retry every few seconds). */
+const CAP_RETRY_MIN_S = 60
 /** A receiver's UTC day rolls over at midnight; the retry waits this much past it. */
 const MIDNIGHT_SLACK_MS = 30_000
 /** A message held because its agent's address changed is looked at again this often (the ask is already on the owner's screen). */
@@ -308,6 +310,34 @@ export class PeerService {
     }
   }
 
+  /**
+   * Tells the owner, once per removed peer, how many queued messages `peer remove` cancelled (the CLI cannot post: it is another
+   * process). Job-status frames say nothing to the owner. Called from the bridge's poll and at the start of a drain.
+   */
+  async announceRemoved(): Promise<void> {
+    const rows = this.ledger.removedUntold()
+    const byPeer = new Map<string, { n: number; ids: string[] }>()
+    for (const r of rows) {
+      const g = byPeer.get(r.peer) ?? { n: 0, ids: [] }
+      if (!isStatusBody(r.body)) g.n++
+      g.ids.push(r.id)
+      byPeer.set(r.peer, g)
+    }
+    // Read and marked with no await between, so two overlapping calls (poll and drain) never both tell it; a post that did not go out
+    // puts its peer's mark back, so the next call tells it.
+    this.ledger.markRemovedTold(rows.map((r) => r.id))
+    for (const [peer, g] of byPeer) {
+      if (g.n === 0) continue
+      const text = `${g.n} message${g.n === 1 ? '' : 's'} to ${peer} ${g.n === 1 ? 'was' : 'were'} not sent: ${peer} was removed.`
+      try {
+        await postSystemNotice(this.ctx, text, { silent: true, throwIfUnsent: true })
+      } catch (e) {
+        this.ledger.markRemovedUntold(g.ids)
+        this.ctx.log.warn('peer removal notice not posted, will retry', { error: (e as Error).message })
+      }
+    }
+  }
+
   private notice(text: string): Promise<void> {
     return postSystemNotice(this.ctx, text, { silent: true }).catch((e) =>
       this.ctx.log.warn('peer notice not posted', { error: (e as Error).message }),
@@ -336,6 +366,7 @@ export class PeerService {
     }
     this.running = true
     try {
+      await this.announceRemoved()
       do {
         this.again = false
         this.expireUnreadTasks()
@@ -506,7 +537,7 @@ export class PeerService {
       }
       return this.retry(row, now, 'network')
     }
-    const code = await errorCode(res)
+    const { code, retryAfterS } = await errorAnswer(res)
     const status = res.status
     if (status >= 200 && status < 300) {
       // the secret works, so a copy mark (and a refusal recorded under it) no longer says anything
@@ -533,7 +564,12 @@ export class PeerService {
       ))
     }
     if (status === 429 && code === 'daily_cap') {
-      const at = utcDayStart(now) + DAY_MS + MIDNIGHT_SLACK_MS
+      // The receiver's own clock decides when its day ends: its answer says how long to wait. Only an answer without it falls back to
+      // this machine's midnight, which for a receiver a minute behind can be a whole day too late.
+      const at =
+        retryAfterS !== undefined
+          ? now + Math.max(retryAfterS, CAP_RETRY_MIN_S) * 1000 + MIDNIGHT_SLACK_MS
+          : utcDayStart(now) + DAY_MS + MIDNIGHT_SLACK_MS
       if (at - (row.address_approved_at ?? row.created_at) > PEER_RETRY_HOURS * 3600_000)
         return void (await this.giveUp(row))
       return this.ledger.retryAt(row.id, at)
@@ -626,13 +662,16 @@ export function guardedWith(
   }
 }
 
-/** The relay's error code (`daily_cap`, `bad_body`...), or `http_<status>`: only short lower-case words are shown. */
-async function errorCode(res: Response): Promise<string> {
+/** The relay's error code (`daily_cap`, `bad_body`...), or `http_<status>`: only short lower-case words are shown. With it, the seconds the relay says to wait (`retry_after_s`, a whole number of a day or less) when it said so. */
+async function errorAnswer(res: Response): Promise<{ code: string; retryAfterS?: number }> {
   try {
-    const b = (await res.json()) as { error?: unknown }
-    if (typeof b.error === 'string' && /^[a-z_]{1,40}$/.test(b.error)) return b.error
+    const b = (await res.json()) as { error?: unknown; retry_after_s?: unknown }
+    const wait = b.retry_after_s
+    const retryAfterS =
+      typeof wait === 'number' && Number.isInteger(wait) && wait >= 0 && wait <= 86_400 ? { retryAfterS: wait } : {}
+    if (typeof b.error === 'string' && /^[a-z_]{1,40}$/.test(b.error)) return { code: b.error, ...retryAfterS }
   } catch {
     // not JSON
   }
-  return `http_${res.status}`
+  return { code: `http_${res.status}` }
 }

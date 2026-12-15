@@ -336,3 +336,40 @@ describe('a recorded fixture, replayed into the store', () => {
     expect(it2[1]).toMatchObject({ text: 'The sea st' })
   })
 })
+
+describe('a tool input that was cut says so', () => {
+  it('marks a shortened list of tool inputs as truncated', () => {
+    const { store } = setup()
+    const files = Array.from({ length: 201 }, (_, i) => `note-${i}.txt`)
+    store.append('main', asst('m1', { type: 'tool_use', id: 't1', name: 'read_files', input: { files } }))
+    const [tool] = store.page('main', 0, 1).events
+    expect(tool).toBeDefined()
+    const kept = (tool as unknown as { input: { files: string[] } }).input.files
+    expect(
+      kept.length === files.length || (tool as unknown as { inputTruncated?: boolean }).inputTruncated === true,
+    ).toBe(true)
+  })
+
+  it('leaves a list at the limit whole and unmarked', () => {
+    const { store } = setup()
+    const files = Array.from({ length: 200 }, (_, i) => `note-${i}.txt`)
+    store.append('main', asst('m1', { type: 'tool_use', id: 't1', name: 'read_files', input: { files } }))
+    const [tool] = store.page('main', 0, 1).events as unknown as Array<{
+      input: { files: string[] }
+      inputTruncated?: boolean
+    }>
+    expect(tool!.input.files).toHaveLength(200)
+    expect(tool!.inputTruncated).toBeUndefined()
+  })
+})
+
+describe('a deeply nested tool input', () => {
+  it('marks input nested ten levels deep as truncated', () => {
+    const { store } = setup()
+    let input: unknown = 'bottom'
+    for (let i = 0; i < 10; i++) input = { next: input }
+    store.append('main', asst('m1', { type: 'tool_use', id: 't1', name: 'deep', input }))
+    const [tool] = store.page('main', 0, 1).events as unknown as Array<{ inputTruncated?: boolean }>
+    expect(tool!.inputTruncated).toBe(true)
+  })
+})

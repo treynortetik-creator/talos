@@ -226,6 +226,9 @@ if ($have -contains $Distro) {
 
 # ---- 3. as root ----------------------------------------------------------------------------------------------------------
 Say 'the distro''s own settings (as root)'
+# the Windows-folder verbs (protect-add, folder-add, ...) live in a file talos-wsl.sh sources from its own folder: it goes in
+# FIRST, so a Setup stopped between the two never leaves a talos-wsl.sh whose helper is missing
+PutRoot (Join-Path $here 'distro\talos-wsl-folders.sh') '/opt/talos-wsl/talos-wsl-folders.sh'
 PutRoot (Join-Path $here 'distro\talos-wsl.sh') '/opt/talos-wsl/talos-wsl.sh'
 PutRoot (Join-Path $here 'distro\setup-user.sh') '/opt/talos-wsl/setup-user.sh'
 # the tray's "Sign in to Claude" (the token is written inside the distro, never on Windows)

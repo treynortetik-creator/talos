@@ -94,6 +94,8 @@ const FRONTMATTER_MAX_LINES = 1000
 // a footnote section.
 const LINK_DEFINITION =
   /^ {0,3}\[(?!\^)(?:[^\]\\]|\\.)+\]:[ \t]*(?:<[^<>\n]*>|[^\s<]\S*)(?:[ \t]+(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\((?:[^()\\]|\\.)*\)))?[ \t]*\r?$/
+// Every line LINK_DEFINITION accepts starts like this; a text with no such line has no definitions.
+const MAY_DEFINE = /^ {0,3}\[(?!\^)[^\n]*\]:/m
 // Definitions past this are not repeated into every piece; their parse cost would outweigh links.
 const SHARED_DEFINITIONS_MAX_CHARS = 16 * 1024
 
@@ -109,6 +111,13 @@ interface SplitMarkdown {
  * own piece, and duplicate heading slugs restart per piece.
  */
 export function splitMarkdown(text: string, targetChars = CHUNK_TARGET_CHARS): SplitMarkdown {
+  return scanMarkdown(text, targetChars, false)
+}
+
+// One scan serves both callers. With `definitionsOnly` it keeps the same fence, frontmatter and HTML-block tracking (so the same lines
+// count as definitions) but builds no pieces: the cut rules are never met, so the line buffer, character count and wrapper tracking
+// that only the cuts read are skipped.
+function scanMarkdown(text: string, targetChars: number, definitionsOnly: boolean): SplitMarkdown {
   const chunks: MarkdownChunk[] = []
   const definitions: string[] = []
   let lines: string[] = []
@@ -129,6 +138,18 @@ export function splitMarkdown(text: string, targetChars = CHUNK_TARGET_CHARS): S
     heldCut = 0
   }
   for (const line of text.split('\n')) {
+    // Collecting only: a blank line, or one starting with a letter or digit, opens no block, is no heading and no definition, and
+    // closes nothing (outside a block). Most lines of a big text are these, so they only set the three flags the next line reads.
+    if (definitionsOnly && closes === null && !first) {
+      const c = line.length === 0 ? 0 : line.charCodeAt(0)
+      if (c === 0 || (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)) {
+        afterBlankLine = c === 0
+        afterDefinition = false
+        afterHeading = false
+        openedFence = false
+        continue
+      }
+    }
     if (closes !== null) {
       if (closes(line)) closes = null
     } else if (first && FRONTMATTER_OPEN.test(line)) {
@@ -137,6 +158,7 @@ export function splitMarkdown(text: string, targetChars = CHUNK_TARGET_CHARS): S
     } else {
       if (chars >= WRAPPED_MAX_CHARS) openWrappers = 0
       const cutPoint =
+        !definitionsOnly &&
         chars >= targetChars &&
         (ATX_HEADING.test(line) || (afterBlankLine && BLOCK_START.test(line) && !ORDERED_ITEM.test(line)))
       if (cutPoint && openWrappers === 0) flush()
@@ -154,12 +176,14 @@ export function splitMarkdown(text: string, targetChars = CHUNK_TARGET_CHARS): S
         definitionChars += line.length + 1
       }
     }
-    if (closes === closesAtBlankLine) openWrappers = Math.max(0, openWrappers + openedWrappers(line))
     first = false
-    lines.push(line)
-    chars += line.length + 1
+    if (!definitionsOnly) {
+      if (closes === closesAtBlankLine) openWrappers = Math.max(0, openWrappers + openedWrappers(line))
+      lines.push(line)
+      chars += line.length + 1
+    }
     // A piece too large to render goes back to the last cut a wrapper held.
-    if (heldCut > 0 && chars - 1 > LARGE_MARKDOWN_CHUNK_MAX_CHARS) {
+    if (!definitionsOnly && heldCut > 0 && chars - 1 > LARGE_MARKDOWN_CHUNK_MAX_CHARS) {
       const rest = lines.splice(heldCut)
       flush()
       lines = rest
@@ -169,26 +193,46 @@ export function splitMarkdown(text: string, targetChars = CHUNK_TARGET_CHARS): S
     afterBlankLine = line.trim() === ''
     afterHeading = closes === null && (openedFence || ATX_HEADING.test(line) || THEMATIC_BREAK.test(line))
   }
-  flush()
+  if (!definitionsOnly) flush()
   return { chunks, definitions: definitions.join('\n') }
 }
 
-/** Appends shared link definitions after a piece, leaving its own offsets unchanged. */
-export function withMarkdownDefinitions(text: string, definitions: string): string {
+/**
+ * The link definitions of a whole text, as splitMarkdown collects them (so a definition inside a fence or an HTML block is not one,
+ * and the first of two with one label comes first). For a caller that cuts the text its own way and still wants every piece to
+ * resolve them; call it once per text, not once per piece.
+ */
+export function markdownDefinitions(text: string): string {
+  // Most big texts have none: one pass of a regex looser than LINK_DEFINITION (any "[label]:" at the start of a line, an escaped "]"
+  // included) says so without splitting the text into lines.
+  if (!MAY_DEFINE.test(text)) return ''
+  return scanMarkdown(text, Number.POSITIVE_INFINITY, true).definitions
+}
+
+/**
+ * Adds the shared link definitions to a piece, leaving its own offsets unchanged. CommonMark keeps the first definition of a label, so
+ * a piece after the first (`index` > 0) gets them before its own text: its own redefinition of a label cannot beat the document's
+ * earlier one. The first piece only appends; its own definitions already come first in the document, and frontmatter must stay on top.
+ */
+export function withMarkdownDefinitions(text: string, definitions: string, index = 0): string {
   if (!definitions) return text
-  // A piece that ends inside a block it opened and has not closed (a fence a growing reply is still writing) would take the
-  // definitions as that block's own text: they go just before the block instead, so links above it in the piece keep theirs.
-  const open = openBlockStart(text)
+  // The piece's first line cannot join the definitions: a blank line sits between, and a definition is one line.
+  if (index > 0) return `${definitions}\n\n${text}`
+  // A piece that ends inside a fence or display math a growing reply is still writing would take the definitions as that block's own
+  // text: they go just before the block instead, so links above it in the piece keep theirs. Other blocks that stay open (a <pre>, a
+  // comment) are plain text here (no raw HTML), so a cut before them would split their paragraph: the definitions go last.
+  const open = openCodeBlockStart(text)
   if (open === null) return `${text}\n\n${definitions}`
   const lines = text.split('\n')
   const before = lines.slice(0, open).join('\n').replace(/\n+$/, '')
   return `${before ? `${before}\n\n` : ''}${definitions}\n\n${lines.slice(open).join('\n')}`
 }
 
-/** The line where `text` opens a fence or other spanning block it does not close, or null when it ends outside any. */
-function openBlockStart(text: string): number | null {
+/** The line where `text` opens a fence or display math it does not close, or null when it ends outside any (or inside another kind). */
+function openCodeBlockStart(text: string): number | null {
   let close: ((line: string) => boolean) | null = null
   let start = 0
+  let code = false
   const lines = text.split('\n')
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] as string
@@ -197,8 +241,11 @@ function openBlockStart(text: string): number | null {
       continue
     }
     close = blockCloser(line)
-    if (close) start = i
+    if (close) {
+      start = i
+      code = FENCE_OPEN.test(line) || /^ {0,3}\$\$/.test(line)
+    }
   }
   // An HTML block that ends at a blank line is closed by the blank line the definitions come after.
-  return close !== null && close !== closesAtBlankLine ? start : null
+  return close !== null && close !== closesAtBlankLine && code ? start : null
 }

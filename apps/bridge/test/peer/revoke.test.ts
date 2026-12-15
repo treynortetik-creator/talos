@@ -1,10 +1,13 @@
 // A revoke is the relay's own 404 `not_found`; anything else with that status is a platform page and is retried. A revoke is
 // remembered: peer_send refuses until `peer add` links it again.
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { newPeerMessageId } from '@talos-app/protocol'
-import { waitFor } from '@talos-app/testkit'
+import { t, waitFor } from '@talos-app/testkit'
 import { runCli } from '../../src/cli.ts'
 import { FAKE_SECRET, type Install, install, linkBoth, rowsOf, text } from './helpers.ts'
+
+// two installs start (the harness's own waits) before a test's own waits begin
+setDefaultTimeout(t(30_000))
 
 let a: Install | undefined
 let b: Install | undefined
@@ -149,4 +152,67 @@ test('the owner learns that a queued message did not reach the old address', asy
   expect(rowsOf(sender).filter((line) => line.includes('was not delivered'))).toEqual([
     expect.stringContaining('Send it again'),
   ])
+})
+
+test('removing and readding a peer leaves the old message cancelled', async () => {
+  const { a, b } = await pair()
+  a.override = { status: 503 }
+  const sent = text(await send(a))
+  const id = /msg_[0-9A-Z]{26}/.exec(sent)![0]
+  const svc = a.bridge.ctx.peers!
+  await waitFor(() => svc.ledger.outbox(id)?.attempts === 1, t(4000), 'retry scheduled')
+  const url = a.bridge.ctx.config.config.peers.find((p) => p.name === 'work')!.url
+  const key = b.relay.peers.rows.find((p) => p.name === 'home')!.secrets[0]!
+  const cli = (args: string[]) =>
+    runCli(
+      ['peer', ...args],
+      {
+        isTerminal: true,
+        out() {},
+        err() {},
+        prompt: async () => '',
+        readSecret: async () => key,
+        sleep: async () => {},
+        now: Date.now,
+      },
+      { TALOS_APP_HOME: a.home, TALOS_APP_RELAY_URL: a.relay.httpUrl },
+      { peer: { secrets: a.secrets } },
+    )
+  expect(await cli(['remove', 'work'])).toBe(0)
+  expect(await cli(['add', 'work', '--url', url])).toBe(0)
+  a.override = null
+  a.clock.set(a.clock.now() + 20_000)
+  await svc.drain()
+  expect(svc.ledger.outbox(id)?.state).not.toBe('sent')
+})
+
+test('peer remove says how many queued messages it cancelled, and the owner is told once', async () => {
+  const { a, b } = await pair()
+  a.override = { status: 503 }
+  await send(a)
+  await send(a, { text: 'second' })
+  const svc = a.bridge.ctx.peers!
+  await waitFor(() => svc.ledger.pendingFor('work').length === 2, t(4000), 'both queued')
+  const key = b.relay.peers.rows.find((p) => p.name === 'home')!.secrets[0]!
+  const out: string[] = []
+  const code = await runCli(
+    ['peer', 'remove', 'work'],
+    {
+      isTerminal: true,
+      out: (l) => out.push(l),
+      err() {},
+      prompt: async () => '',
+      readSecret: async () => key,
+      sleep: async () => {},
+      now: Date.now,
+    },
+    { TALOS_APP_HOME: a.home, TALOS_APP_RELAY_URL: a.relay.httpUrl },
+    { peer: { secrets: a.secrets } },
+  )
+  expect(code).toBe(0)
+  expect(out.join('\n')).toContain('2 queued messages to it were cancelled')
+  await a.bridge.poll()
+  await a.bridge.poll()
+  const told = rowsOf(a).filter((l) => l.includes('were not sent: work was removed'))
+  expect(told).toEqual(['2 messages to work were not sent: work was removed.'])
 })

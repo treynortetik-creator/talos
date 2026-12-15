@@ -63,7 +63,14 @@ public enum LoginShellEnv {
   public static let workerSwitchNoChannel: Set<String> = ["TELEGRAM_STATE_DIR", "IMESSAGE_STATE_DIR"]
   public static let noChannelSuffix = "/workers/_nochannel"
 
-  /// shell env − denylist − inherited Claude Code markers (`ClaudeEnvScrub`), then `overrides` (desktop.json `env`) on
+  /// The account this process runs as (its real uid), whatever USER or LOGNAME it inherited. nil only when the system has no entry for it.
+  public static var processAccount: String? {
+    guard let pw = getpwuid(getuid()) else { return nil }
+    let name = String(cString: pw.pointee.pw_name)
+    return name.isEmpty ? nil : name
+  }
+
+  /// shell env − denylist − inherited Claude Code markers (`ClaudeEnvScrub`), USER and LOGNAME set to `processAccount`, then `overrides` (desktop.json `env`) on
   /// top, then TERM and COLORTERM. THE one place every launch path builds the agent's environment.
   /// `bundledTools`: the app's own bun and tmux folder, added to the end of the PATH (a Mac's own copies come first); the owner's `PATH` in
   /// `overrides` still replaces the whole thing. `appBundle`: this app's folder, set as `TALOS_APP_BUNDLE` (nil: the key is removed).
@@ -72,6 +79,8 @@ public enum LoginShellEnv {
   ) -> [String: String] {
     var env = ClaudeEnvScrub.scrub(shellEnv.filter { !denylist.contains($0.key) && !isWorkerChannelSwitch($0.key, $0.value) })
     if let p = BundledTools.appending(toPath: env["PATH"], dir: bundledTools) { env["PATH"] = p }
+    // #1567: a sudo or su shell hands down another account's name, and Claude Code finds its sign-in by `$USER`; desktop.json still wins
+    if let account = processAccount { env["USER"] = account; env["LOGNAME"] = account }
     for (k, v) in overrides where !ClaudeEnvScrub.isSessionMarker(k) { env[k] = v }
     // the app's own folder (`AppBundle`), never a value from the shell or desktop.json: with none (Linux, a dev build) the key is gone
     env[AppBundle.envKey] = appBundle

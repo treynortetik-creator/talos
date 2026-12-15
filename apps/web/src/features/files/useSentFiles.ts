@@ -7,7 +7,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { fetchAllPages } from '../pages/pagesData.ts'
-import { mergeLibrary } from './libraryLogic.ts'
+import { fileNameMatches, mergeLibrary } from './libraryLogic.ts'
 import { DEFAULT_DAYS, filtersFor, NO_FILTERS, rowKey, SENT_TEXT, type SentFilterState } from './sentLogic.ts'
 
 const PAGE = 50
@@ -94,10 +94,12 @@ export function useSentFiles() {
           // the Mac cut a page short at its scan cap with nothing for this filter: read on by itself a few times, so a
           // filter over a long history still finds what is further back; after that, Show more goes on
           // under Files (all kinds) the HTML ones are pages, left out of the view: they do not count as found
+          // rows the full name filter drops (the Mac matched only its first 100 characters) do not count either
+          const named = fresh.filter((f) => fileNameMatches(f, filters))
           const found =
             filters.kind === 'files' && filters.type === 'all'
-              ? fresh.filter((f) => sentFileType(f.file) !== 'pages')
-              : fresh
+              ? named.filter((f) => sentFileType(f.file) !== 'pages')
+              : named
           if (found.length === 0 && nc !== null && hops < AUTO_PAGES) {
             cur = nc
             continue

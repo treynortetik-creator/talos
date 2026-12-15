@@ -202,6 +202,8 @@ export const LIST_CACHE_MS = 60_000
 export const CALL_TIMEOUT_MS = 60_000
 export const LABEL_CHECK_TIMEOUT_MS = 10_000
 export const MAX_DIRECT_CONNECTIONS = 3
+/** How long `closeAll` waits for connections still opening; one that never finishes is left to close itself if it ever does. */
+export const CLOSE_WAIT_MS = 5000
 const DROP_WINDOW_MS = 5 * 60_000
 const QUARANTINE_MS = 3600_000
 /** The one live tool with this name. Two entries with one name is a server we cannot trust to label either: no match (S7). */
@@ -236,6 +238,10 @@ export class DirectPool {
   private quarantine = new Map<string, number>()
   private fails = new Map<string, number[]>()
   private opening = new Map<string, Promise<Entry>>()
+  /** Bumped by `closeAll`: a connection that began under an earlier number closes its session when it arrives. */
+  private generation = 0
+  /** One token per connection being opened. Together with the open sessions these fill the three slots. */
+  private connecting = new Set<object>()
 
   constructor(private readonly d: PoolDeps) {}
 
@@ -261,6 +267,17 @@ export class DirectPool {
     l.push(this.d.clock.now())
     this.fails.set(k, l)
     return this.failuresInWindow(s)
+  }
+
+  /**
+   * True when a connection attempt would be refused at once because the server is paused after repeated drops: the
+   * first test `open` makes, readable without any network or Keychain access. A live connection is never paused.
+   */
+  isPaused(s: CatalogServerT): boolean {
+    const key = this.keyOf(s)
+    if (this.entries.has(key)) return false
+    const q = this.quarantine.get(key)
+    return q !== undefined && this.d.clock.now() < q
   }
 
   /** Three drops in five minutes close the server for an hour (M5.6 failure table). */
@@ -293,7 +310,26 @@ export class DirectPool {
   }
 
   async closeAll(): Promise<void> {
+    this.generation++
+    // connections begun before this will close themselves on arrival; they no longer hold a slot
+    this.connecting.clear()
+    const inflight = [...this.opening.values()]
+    this.opening.clear() // a call after this connects afresh instead of joining one that will be closed on arrival
     for (const e of [...this.entries.values()]) await this.drop(e)
+    if (!inflight.length) return
+    // An opening connection sees the new generation when it connects, closes its session and fails. Wait for that, but
+    // only so long: a connect that never finishes must not hold shutdown (it closes itself if it ever does).
+    let timer: unknown
+    try {
+      await Promise.race([
+        Promise.allSettled(inflight),
+        new Promise<void>((resolve) => {
+          timer = this.d.clock.setTimeout(resolve, CLOSE_WAIT_MS)
+        }),
+      ])
+    } finally {
+      this.d.clock.clearTimeout(timer)
+    }
   }
 
   /** Closes this server's session (revocation, logout). */
@@ -304,6 +340,7 @@ export class DirectPool {
 
   private async open(s: CatalogServerT): Promise<Entry> {
     const key = this.keyOf(s)
+    const generation = this.generation
     const now = this.d.clock.now()
     const q = this.quarantine.get(key)
     if (q !== undefined && now < q) throw new DirectUnavailableError('connection paused after repeated drops')
@@ -326,23 +363,36 @@ export class DirectPool {
       if (!tokens) throw new DirectAuthError('sign-in needed')
     }
     // room: oldest idle first
-    while (this.entries.size >= MAX_DIRECT_CONNECTIONS) {
+    while (this.entries.size + this.connecting.size >= MAX_DIRECT_CONNECTIONS) {
       const idle = [...this.entries.values()].filter((x) => x.busy === 0).sort((a, b) => a.lastUsed - b.lastUsed)[0]
       if (!idle) throw new DirectUnavailableError('too many direct connections')
       await this.drop(idle)
     }
-    const session = await this.d.connector.connect(cfg.data, { kind, provider })
-    const entry: Entry = { key, session, busy: 0, lastUsed: now, timer: null }
-    session.onClose(() => {
-      if (this.entries.get(key) === entry) {
-        this.entries.delete(key)
-        this.d.clock.clearTimeout(entry.timer)
-        this.recordDrop(key)
+    // The slot is taken in the same step as the room check above (no await between), and given back on every way out.
+    if (generation !== this.generation) throw new DirectUnavailableError('pool closed')
+    const slot = {}
+    this.connecting.add(slot)
+    try {
+      const session = await this.d.connector.connect(cfg.data, { kind, provider })
+      if (generation !== this.generation) {
+        // the pool was closed while this connection was opening
+        await session.close().catch(() => {})
+        throw new DirectUnavailableError('pool closed')
       }
-    })
-    this.entries.set(key, entry)
-    this.arm(entry)
-    return entry
+      const entry: Entry = { key, session, busy: 0, lastUsed: now, timer: null }
+      session.onClose(() => {
+        if (this.entries.get(key) === entry) {
+          this.entries.delete(key)
+          this.d.clock.clearTimeout(entry.timer)
+          this.recordDrop(key)
+        }
+      })
+      this.entries.set(key, entry)
+      this.arm(entry)
+      return entry
+    } finally {
+      this.connecting.delete(slot)
+    }
   }
 
   private async ensure(s: CatalogServerT): Promise<Entry> {
@@ -351,7 +401,9 @@ export class DirectPool {
     if (have) return have
     const inflight = this.opening.get(key)
     if (inflight) return inflight
-    const p = this.open(s).finally(() => this.opening.delete(key))
+    const p: Promise<Entry> = this.open(s).finally(() => {
+      if (this.opening.get(key) === p) this.opening.delete(key)
+    })
     this.opening.set(key, p)
     return p
   }

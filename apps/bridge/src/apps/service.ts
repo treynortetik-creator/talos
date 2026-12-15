@@ -65,7 +65,15 @@ import {
   TOMBSTONE_MS,
   writePending,
 } from './pending.ts'
-import { type DecideCtx, type Decision, decideCall, Limits, takeMessage } from './policy.ts'
+import {
+  type DecideCtx,
+  type Decision,
+  decideCall,
+  hasLabelConnection,
+  Limits,
+  takeMessage,
+  tapRule,
+} from './policy.ts'
 import { readPinnedHtml } from './scan.ts'
 import { appsSwitch } from './switch.ts'
 import {
@@ -94,11 +102,9 @@ export type AppServiceDeps = {
 }
 
 const AGENT_FALLBACK = 'your agent'
-
-/** What the app-state line says about a tool's rule: a read-only tool runs, every write draws a card (trust mode or not). */
-function tapWords(s: Parameters<typeof toolRunsWithoutTap>[0], t: Parameters<typeof toolRunsWithoutTap>[1]) {
-  return toolRunsWithoutTap(s, t) ? 'no tap' : 'card'
-}
+/** The longest the owner's Show tap waits for an agent's app_show on the same capture to end. */
+const SHOW_WAIT_MS = 60_000
+const WAITING_FOR_TAP = "waiting for the owner's tap"
 
 export class AppService {
   readonly paths: AppPaths
@@ -309,12 +315,22 @@ export class AppService {
       .catch((e) => this.ctx.log.warn('app.update not sent', { error: (e as Error).message }))
   }
 
+  /** True when the app already has its one answer for this request (the row is no longer open, or the file is a tombstone). */
+  private answeredAlready(requestId: string): boolean {
+    const row = this.store.getRequest(requestId)
+    if (row && !['authorised', 'awaiting_card', 'running'].includes(row.state)) return true
+    return readPending(this.paths, requestId)?.state === 'expired'
+  }
+
   /** Revokes one view: state, the frame, and every request still open on it. */
-  async revokeView(v: ViewRow, reason: string, state: 'revoked' | 'closed' = 'revoked'): Promise<void> {
+  async revokeView(v: ViewRow, reason: string, state: 'revoked' | 'closed' | 'superseded' = 'revoked'): Promise<void> {
     if (!this.store.setViewState(v.view_id, state)) return
     this.limits.forgetView(v.view_id)
     this.sendUpdate(v, state, reason)
     for (const r of this.store.openRequests(v.view_id)) {
+      // A newer view only ends reads nobody is waiting on. A request with a card (waiting for a tap, or approved and
+      // handed to the agent) stays exactly as it was: the owner's decision is not the view's to cancel.
+      if (state === 'superseded' && (r.card_id || r.state === 'awaiting_card')) continue
       this.store.updateRequest(r.request_id, { state: 'expired', resolved_at: iso(this.ctx.clock.now()) })
       const p = readPending(this.paths, r.request_id)
       if (p && p.state !== 'expired') await this.tombstone(p, 'view_closed', 'That view is closed.')
@@ -379,7 +395,7 @@ export class AppService {
       limits: this.limits,
       pendingCount: (v) => this.store.openRequests(v).length,
       labelCheck: (s, t) => this.pool.labelCheck(s, t),
-      hasLabelConnection: (s, r) => (s.direct?.type === 'http' || s.direct?.type === 'sse') && r.owner.direct,
+      hasLabelConnection,
       trust: trustOn(this.ctx.config.config),
     }
   }
@@ -545,8 +561,25 @@ export class AppService {
     }
     this.store.updateRequest(f.request_id, { card_id: card.id })
     // the view may have been revoked or closed while the card was being sent: then nothing is left waiting on it
-    if (this.store.getView(view.view_id)?.state !== 'active') {
+    // A newer view of the same resource (superseded) leaves a request with an agent-run card alone, as revokeView does for one
+    // whose card was already sent; any other end of the view, or a card that cannot run on a replaced view, answers it now.
+    const viewState = this.store.getView(view.view_id)?.state
+    if (viewState !== 'active' && !(viewState === 'superseded' && executor === 'agent')) {
+      if (this.answeredAlready(f.request_id)) return // a revoke while the card was being sent already answered it
       this.store.updateRequest(f.request_id, { state: 'expired', resolved_at: iso(ctx.clock.now()) })
+      // the card cannot run on this view any more: it ends here too, not left live with its Run button
+      if (executor === 'bridge' && ctx.ledger.expire(card.id)) {
+        ctx.expiry?.cancel(card.id)
+        ctx.transport
+          .sendDurable(
+            cardUpdateFrame(ctx.clock.now(), {
+              card_id: card.id,
+              state: 'expired',
+              reason: 'This app view was replaced; nothing ran.',
+            }),
+          )
+          .catch((e) => ctx.log.warn('card.update not sent', { error: (e as Error).message }))
+      }
       return this.failed(view.view_id, f.request_id, 'view_closed', 'That view is closed.')
     }
     if (executor === 'agent') {
@@ -799,6 +832,8 @@ export class AppService {
     const requestId = p.request_id
     const view = this.store.getView(p.view_id)
     if (action !== 'primary') {
+      // a request the app was already answered for (a revoke, a timeout) keeps its tombstone and gets no second answer
+      if (this.answeredAlready(requestId)) return { notifyAgent: p.executor === 'agent' }
       this.store.updateRequest(requestId, { state: 'killed', resolved_at: iso(this.ctx.clock.now()) })
       removePending(this.paths, requestId)
       if (view) this.failed(view.view_id, requestId, 'owner_killed', 'You stopped this request.')
@@ -889,6 +924,9 @@ export class AppService {
       res.approval_key !== view.approval_key
     ) {
       const off = !this.enabled()
+      // the request's row ends with the card: a superseded view leaves an awaiting_card row alone, so nothing else would
+      const answered = this.answeredAlready(p.request_id)
+      if (!answered) this.store.updateRequest(p.request_id, { state: 'expired', resolved_at: iso(ctx.clock.now()) })
       outcome = {
         ok: false,
         text: off
@@ -896,7 +934,8 @@ export class AppService {
           : 'This app changed before the request could run.',
         ran: false, // the checks refused it before any call was made
       }
-      if (view)
+      // a request already answered (a revoke, a timeout) gets no second final answer from this tap
+      if (view && !answered)
         off
           ? this.failed(
               view.view_id,
@@ -941,6 +980,7 @@ export class AppService {
       deleteCapture(this.paths, p.capture_id)
       return 'quiet'
     }
+    if (this.answeredAlready(p.request_id)) return p.executor === 'bridge' ? 'quiet' : 'tell_agent'
     const pend = readPending(this.paths, p.request_id)
     if (pend && pend.state !== 'expired') await this.tombstone(pend, 'card_expired', 'The approval expired.')
     else {
@@ -1046,8 +1086,87 @@ export class AppService {
       )
   }
 
+  /** Captures a show is working on right now: the claim is taken before the first await and given back when it ends. */
+  private readonly showing = new Map<string, Promise<boolean>>()
+  /** How long the owner's tap waits for another show of its capture (a field so a test can shorten it). */
+  private showWaitMs = SHOW_WAIT_MS
+
+  /**
+   * Runs `run` as the one show of this capture. An agent's call that finds the capture claimed is refused (the other call
+   * posts it once). The owner's tap (`wait`) must not lose to an agent's call: it waits, bounded, for the claim to end and
+   * then runs; `run` is told it waited, and whether a call it waited for minted a view (the claim ends with that answer),
+   * because the capture may be gone by then. `run` calls `minted()` once it has posted a view.
+   */
+  private async claimingCapture<T>(
+    captureId: string,
+    run: (waited: boolean, minted: () => void, heldMinted: boolean) => Promise<T>,
+    o: { wait?: boolean } = {},
+  ): Promise<T> {
+    let waited = false
+    let heldMinted = false
+    if (this.showing.has(captureId)) {
+      if (!o.wait)
+        throw new AppToolError(
+          'Another app_show call is already showing this capture; it will appear once. Do not retry.',
+        )
+      waited = true
+      const until = this.ctx.clock.now() + this.showWaitMs
+      for (let inflight = this.showing.get(captureId); inflight; inflight = this.showing.get(captureId)) {
+        const left = until - this.ctx.clock.now()
+        // the card is finished as failed after this: the words are the final outcome, not an invitation to tap again
+        if (left <= 0)
+          throw new AppToolError('Another show of this result is still running; it was not shown from this card.')
+        if (await this.untilOrTimeout(inflight, left)) heldMinted = true
+      }
+    }
+    // taken in the same step as the last check above: no await between them
+    let end: (minted: boolean) => void = () => {}
+    let minted = false
+    this.showing.set(
+      captureId,
+      new Promise<boolean>((r) => {
+        end = r
+      }),
+    )
+    try {
+      return await run(
+        waited,
+        () => {
+          minted = true
+        },
+        heldMinted,
+      )
+    } finally {
+      this.showing.delete(captureId)
+      end(minted)
+    }
+  }
+
+  /** Waits for `p` (whether its holder minted a view) or `ms`; a timeout answers false. */
+  private async untilOrTimeout(p: Promise<boolean>, ms: number): Promise<boolean> {
+    let timer: unknown
+    try {
+      return await Promise.race([
+        p,
+        new Promise<boolean>((resolve) => {
+          timer = this.ctx.clock.setTimeout(() => resolve(false), ms)
+        }),
+      ])
+    } finally {
+      this.ctx.clock.clearTimeout(timer)
+    }
+  }
+
   async show(a: { threadId: string; captureId: string; caption?: string | undefined }): Promise<string> {
     this.requireOn()
+    return this.claimingCapture(a.captureId, async (_waited, minted) => {
+      const out = await this.showCapture(a)
+      if (out !== WAITING_FOR_TAP) minted() // a card asked the owner instead of posting a view
+      return out
+    })
+  }
+
+  private async showCapture(a: { threadId: string; captureId: string; caption?: string | undefined }): Promise<string> {
     const { ctx } = this
     const now = ctx.clock.now()
     const cap = readCapture(this.paths, a.captureId, now)
@@ -1092,7 +1211,7 @@ export class AppService {
           ...(a.caption ? { caption: a.caption } : {}),
         },
       })
-      return "waiting for the owner's tap"
+      return WAITING_FOR_TAP
     }
     return this.mintView(a.threadId, cap, server, tool.name, resource, a.caption)
   }
@@ -1115,17 +1234,32 @@ export class AppService {
       ran = false
     } else if (action === 'primary') {
       try {
-        const cap = readCapture(this.paths, p.capture_id, ctx.clock.now())
-        const cat = this.catalog()
-        const server = cat && cap ? findServer(cat, cap.server, cap.source) : undefined
-        const tool = server?.tools.find((t) => t.name === cap?.tool)
-        const resource = server && tool ? approvedResourceOf(server, tool) : undefined
-        if (!cap?.ok || !cap.result || !server || !tool || !resource) text = 'The result expired or the app changed.'
-        else {
-          await this.mintView(p.thread_id, cap, server, tool.name, resource, p.caption)
-          ok = true
-          text = 'Shown'
-        }
+        // The capture is read inside the claim: if an agent's call held it first, it may be gone when the tap gets its turn.
+        await this.claimingCapture(
+          p.capture_id,
+          async (waited, minted, heldMinted) => {
+            const cap = readCapture(this.paths, p.capture_id, ctx.clock.now())
+            if (!cap && waited) {
+              // gone after the wait: only a call that really posted a view makes that "already shown"
+              ok = heldMinted
+              text = heldMinted ? 'It was already shown in this thread.' : 'The result expired or the app changed.'
+              return
+            }
+            const cat = this.catalog()
+            const server = cat && cap ? findServer(cat, cap.server, cap.source) : undefined
+            const tool = server?.tools.find((t) => t.name === cap?.tool)
+            const resource = server && tool ? approvedResourceOf(server, tool) : undefined
+            if (!cap?.ok || !cap.result || !server || !tool || !resource) {
+              text = 'The result expired or the app changed.'
+              return
+            }
+            await this.mintView(p.thread_id, cap, server, tool.name, resource, p.caption)
+            minted()
+            ok = true
+            text = 'Shown'
+          },
+          { wait: true },
+        )
       } catch (e) {
         text = e instanceof AppToolError ? e.message.slice(0, 200) : 'Could not show it.'
       }
@@ -1205,8 +1339,8 @@ export class AppService {
       source: server.source,
       resource_uri: resource.uri,
     })) {
-      if (this.store.setViewState(old.view_id, 'superseded'))
-        this.sendUpdate(old, 'superseded', 'Replaced by a newer result.')
+      // the view's open reads end now with view_closed (revokeView's cleanup), and the stored state stays `superseded`
+      await this.revokeView(old, 'Replaced by a newer result.', 'superseded')
     }
     this.store.addView({
       view_id: viewId,
@@ -1243,6 +1377,10 @@ export class AppService {
     this.requireOn()
     const p = readPending(this.paths, requestId)
     if (!p) throw new AppToolError('No such app request is waiting.')
+    // A tombstone, or a request past its deadline that the sweep has not reached yet, already has (or is about to get)
+    // its one answer for the app: a late decline must not replace it, remove its tombstone or answer a second time.
+    if (p.state === 'expired' || this.ctx.clock.now() > Date.parse(p.expires_at))
+      throw new AppToolError('That app request already ended, so there is nothing to decline.')
     removePending(this.paths, requestId)
     this.store.updateRequest(requestId, { state: 'declined', resolved_at: iso(this.ctx.clock.now()) })
     this.failed(p.view_id, requestId, 'agent_declined', (text ?? 'The agent could not run this.').slice(0, 200))
@@ -1271,16 +1409,16 @@ export class AppService {
           lines.push(`${r.owner.label} (${s.server}): ${r.state}${r.reason ? ` - ${r.reason}` : ''}`)
           continue
         }
-        const hasConn = (s.direct?.type === 'http' || s.direct?.type === 'sse') && r.owner.direct
+        const hasConn = hasLabelConnection(s, r)
         const parts = s.tools.map((t) => {
           const appOnly = t.visibility.length === 1 && t.visibility[0] === 'app'
           if (!t.visibility.includes('app')) return `${t.name}: not for apps`
           if (appOnly) {
             if (!hasConn)
               return `${t.name}: not supported (${s.direct?.type === 'stdio' ? 'local server' : 'this server type'})`
-            return `${t.name}: direct (${s.direct?.auth === 'oauth' ? 'needs sign-in' : 'ready'}), ${tapWords(s, t)}`
+            return `${t.name}: direct (${s.direct?.auth === 'oauth' ? 'needs sign-in' : 'ready'}), ${tapRule(cat, s, t, hasConn, hasConn && this.pool.isPaused(s))}`
           }
-          const rule = tapWords(s, t)
+          const rule = tapRule(cat, s, t, hasConn, hasConn && this.pool.isPaused(s))
           const note =
             !toolRunsWithoutTap(s, t) &&
             t.read_only === false &&

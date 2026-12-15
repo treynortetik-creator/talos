@@ -56,6 +56,7 @@ CREATE TABLE IF NOT EXISTS fleet_follow_job (
   thread TEXT NOT NULL,
   far TEXT,
   far_at INTEGER,
+  far_sent_at INTEGER,
   why TEXT,
   ended_at INTEGER,
   unknown_n INTEGER NOT NULL DEFAULT 0
@@ -80,6 +81,8 @@ type FollowRow = {
   thread: string
   far: FleetJobStateT | null
   far_at: number | null
+  /** When the far machine wrote the report that the `far` state came from (its own clock); an older report never replaces it. */
+  far_sent_at: number | null
   why: string | null
   ended_at: number | null
   unknown_n: number
@@ -120,6 +123,16 @@ export type FollowerDeps = {
 export class FleetFollower {
   constructor(private readonly d: FollowerDeps) {
     d.db.exec(SCHEMA)
+    // a database from before the report time was kept (fresh ones have the column from SCHEMA): added once; old rows have none, so
+    // their next report counts. Two starters (the bridge and a worker) can race here: the loser's "duplicate column" is a success.
+    const cols = d.db.query('PRAGMA table_info(fleet_follow_job)').all() as Array<{ name: string }>
+    if (!cols.some((c) => c.name === 'far_sent_at')) {
+      try {
+        d.db.exec('ALTER TABLE fleet_follow_job ADD COLUMN far_sent_at INTEGER')
+      } catch (e) {
+        if (!/duplicate column name: far_sent_at/.test((e as Error).message)) throw e
+      }
+    }
   }
 
   now(): number {
@@ -360,6 +373,7 @@ export class FleetFollower {
   onReport(peer: string, msg: PeerMessageT, now: number): void {
     if (msg.job_states === undefined) return
     this.heard(peer)
+    const sentAt = Number.isFinite(Date.parse(msg.sent_at)) ? Date.parse(msg.sent_at) : null
     for (const e of msg.job_states) {
       const state = FleetJobState.safeParse(e.state)
       if (!state.success) continue
@@ -367,10 +381,12 @@ export class FleetFollower {
       if (!mine || mine.peer !== peer) continue
       const f = this.d.db.query('SELECT * FROM fleet_follow_job WHERE job = ?').get(e.job) as FollowRow | null
       if (!f || f.ended_at !== null) continue
+      // a report that was delayed on the way can arrive after a newer one: it says nothing new about the job
+      if (f.far_sent_at !== null && sentAt !== null && sentAt < f.far_sent_at) continue
       const unknown = state.data === 'unknown' ? f.unknown_n + 1 : 0
       this.d.db
-        .query('UPDATE fleet_follow_job SET far = ?, far_at = ?, unknown_n = ? WHERE job = ?')
-        .run(state.data, now, unknown, e.job)
+        .query('UPDATE fleet_follow_job SET far = ?, far_at = ?, far_sent_at = ?, unknown_n = ? WHERE job = ?')
+        .run(state.data, now, sentAt ?? f.far_sent_at, unknown, e.job)
       if (unknown >= UNKNOWN_STRIKES) this.end(e.job, `${peer} has no job with this id`, now)
     }
   }

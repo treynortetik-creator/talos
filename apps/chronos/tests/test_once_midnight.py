@@ -1,0 +1,30 @@
+#!/usr/bin/env python3
+"""#454: a one-shot whose catch-up window is still open after midnight is `waiting` on its scheduled date in the snapshot,
+with the same run key and window end the live session is offered."""
+import os
+import sys
+import unittest
+import warnings
+
+warnings.simplefilter("ignore", ResourceWarning)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from api_helpers import *  # noqa: E402,F401,F403
+
+
+class OnceAcrossMidnight(unittest.TestCase):
+    def test_snapshot_matches_the_session_offer_at_00_05(self):
+        e = Env([job("night", once="2026-10-05T23:50", time="23:50", days="daily", catchup_min=60, in_session=True)], session_runner="talos")
+        try:
+            now = "2026-10-06T00:05"
+            due, _ = api(e, ["due", "--for", "session"], now=now)
+            snapshot, _ = api(e, ["snapshot"], now=now)
+            row = snapshot["schedules"][0]
+            self.assertEqual(due["due"][0]["ds"], "2026-10-05", due)
+            self.assertEqual((row["today"], row["ds"]), ("waiting", due["due"][0]["ds"]))
+            self.assertEqual(row["window_ends"], due["due"][0]["window_ends"])
+        finally:
+            e.cleanup()
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

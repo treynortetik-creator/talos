@@ -55,10 +55,12 @@ describe('relay connect with a project token', () => {
     expect(typeof f.connected_at).toBe('number')
     expect(statSync(file(w.home)).mode & 0o777).toBe(0o600)
     // the key store holds the token, under this home's own name
-    expect(stored(w)).toHaveLength(1)
-    const [[key, value]] = stored(w) as [[string, string]]
-    expect(value).toBe(FAKE_PROJECT_TOKEN)
-    expect(key).toBe(`com.talos.app.railway.${homeScopeSuffix(w.home)}\u0000relay`)
+    // its own item, and the copy of the token that older versions read (account "relay")
+    expect(stored(w)).toHaveLength(2)
+    const own = stored(w).find(([k]) => k.endsWith(`relay:${f.credential_ref}`))
+    expect(own?.[1]).toBe(FAKE_PROJECT_TOKEN)
+    // under this connection's own account, the ref its file names
+    expect(own?.[0]).toBe(`com.talos.app.railway.${homeScopeSuffix(w.home)}\u0000relay:${f.credential_ref}`)
     // identified with the project header only, never the bearer one
     const first = w.railway.calls[0]
     expect(first?.op).toBe('projectToken')
@@ -200,7 +202,7 @@ describe('where the token goes', () => {
     for (const f of allFiles(w.home)) expect(f.text, f.path).not.toContain(FAKE_PROJECT_TOKEN)
     const f = JSON.parse(readFileSync(file(w.home), 'utf8'))
     for (const key of Object.keys(f)) expect(key).not.toMatch(/token|secret|key|bearer/i)
-    expect(stored(w)).toHaveLength(1)
+    expect(stored(w)).toHaveLength(2)
   })
   test('relay-connect.json is never written through a symlink; the token is not left behind', async () => {
     const w = world()
@@ -253,10 +255,15 @@ describe('where the token goes', () => {
     const shared = a.secrets
     await cli({ env: a.env, secrets: shared }, ['relay', 'connect'], { secret: FAKE_PROJECT_TOKEN, answers: ['y'] })
     await cli({ env: b.env, secrets: shared }, ['relay', 'connect'], { secret: FAKE_PROJECT_TOKEN, answers: ['y'] })
-    expect(shared.data.size).toBe(2)
-    expect([...shared.data.keys()].sort()).toEqual(
-      [a.home, b.home].map((h) => `com.talos.app.railway.${homeScopeSuffix(h)}\u0000relay`).sort(),
-    )
+    expect(shared.data.size).toBe(4) // per home: its own item and the copy older versions read
+    const names = [a.home, b.home].map((h) => `com.talos.app.railway.${homeScopeSuffix(h)}\u0000relay:`)
+    const keys = [...shared.data.keys()].filter((k) => k.includes('relay:')).sort()
+    expect(keys.map((k) => k.replace(/relay:.*/, 'relay:'))).toEqual(names.sort())
+    // each key is the ref its own home's file names
+    for (const w of [a, b]) {
+      const ref = JSON.parse(readFileSync(file(w.home), 'utf8')).credential_ref
+      expect(shared.data.has(`com.talos.app.railway.${homeScopeSuffix(w.home)}\u0000relay:${ref}`)).toBe(true)
+    }
   })
 })
 
@@ -289,9 +296,8 @@ describe('relay status and disconnect', () => {
     const none = await cli(w, ['relay', 'disconnect'])
     expect(none.out).toContain('nothing to remove')
     expect(none.out).not.toContain('Disconnected')
-    // a connect that stopped after the token was kept
-    await cli(w, ['relay', 'connect'], { secret: FAKE_PROJECT_TOKEN, answers: ['y'] })
-    unlinkSync(file(w.home))
+    // a token of the old fixed account and no file (an older connect that stopped after the token was kept)
+    w.secrets.data.set(`com.talos.app.railway.${homeScopeSuffix(w.home)}\u0000relay`, FAKE_PROJECT_TOKEN)
     const tokenOnly = await cli(w, ['relay', 'disconnect'])
     expect(tokenOnly.out).toContain('the token is forgotten')
     expect(tokenOnly.out).not.toContain('connection file is removed')
@@ -334,5 +340,48 @@ describe('relay status and disconnect', () => {
       connected: true,
       tokens: before,
     })
+  })
+})
+
+describe('relay connect and disconnect: what is reported and kept stays true', () => {
+  test('disconnect output reflects a failed token deletion', async () => {
+    const w = world()
+    const args = { secret: FAKE_PROJECT_TOKEN, answers: ['y'] }
+    expect((await cli(w, ['relay', 'connect'], args)).code).toBe(0)
+    const before = stored(w)
+    w.secrets.delete = async () => {
+      throw new Error('key store unavailable')
+    }
+    const r = await cli(w, ['relay', 'disconnect'])
+    expect(r.code).toBe(1)
+    expect(stored(w)).toEqual(before)
+    expect(r.out).not.toContain('the token is forgotten')
+    expect(r.out).toContain('could NOT be removed')
+  })
+  test('overlapping successful connects keep the saved token and connection kind together', async () => {
+    const w = world()
+    const saved = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    const set = w.secrets.set.bind(w.secrets)
+    w.secrets.set = async (service, account, token) => {
+      await set(service, account, token)
+      if (token === FAKE_PROJECT_TOKEN) {
+        saved.resolve()
+        await resume.promise
+      }
+    }
+    const project = cli(w, ['relay', 'connect'], { secret: FAKE_PROJECT_TOKEN, answers: ['y'] })
+    await saved.promise
+    const account = await cli(w, ['relay', 'connect'], {
+      secret: FAKE_ACCOUNT_TOKEN,
+      answers: ['yes', RELAY_SERVICE_ID, 'y'],
+    })
+    resume.resolve()
+    expect([account.code, (await project).code]).toEqual([0, 0])
+    w.railway.onRedeploy = () => {
+      w.relay.moveTo = '0.1.8'
+    }
+    const update = await cli(w, ['relay', 'update'])
+    expect(update.code, update.err).toBe(0)
   })
 })

@@ -374,3 +374,14 @@ test('racing uploads of a long multibyte name each get their own file', async ()
   expect(readFileSync(join(root, name))).toEqual(body)
   expect(readFileSync(join(root, 'é'.repeat(123) + ' (2).txt'))).toEqual(body)
 })
+
+test('a folder change during upload does not put the file in the replacement project', async () => {
+  const replacement = join(top, 'new-project')
+  mkdirSync(replacement)
+  svc = make(async () => {
+    root = replacement
+    return body
+  })
+  await put('draft.txt').catch(() => undefined)
+  expect(readdirSync(replacement)).not.toContain('draft.txt')
+})
