@@ -1,8 +1,27 @@
 # Changelog
 
+## Compaction
+
+- When a conversation is compacted, your agent now also keeps recent one-line dated lessons, this project's recent feedback memories and a root learnings file, and says how many older lessons did not fit.
+
+## Put back the last good setup
+
+- On a standard install, “Put back the last good setup” now finds the `talos-app` command the installer put in `~/.local/bin`, even when that folder is not on your shell’s PATH. Before, the restore was skipped with “talos-app not found”. The phone notices about it use the same command.
+## Chat on this Mac
+
+- When you use Talos without a server, the chat window now says it is your agent's chat on this Mac, and a "Get the full app" button opens the Join a server box, where you paste an invite link. The note goes away once a server is set up.
+## Desktop companion
+
+- The Mac companion no longer sits on top of a dialog's buttons (such as Create thread in New Thread): while a dialog is open he steps to the nearest clear spot and goes back when it closes (#1535).
+
 ## Memory notes
 
+- The nightly memory review can now check proposed wording fixes without a model (the old sentence must stay inside the new one, nothing dated or numbered may be lost, the evidence must say it) and, only if you switch it on, apply up to five a night, each backed up and undoable with the usual revert. It is off by default: until you switch it on, every such fix goes to your to-do list and no note is edited. The night job does not propose such fixes yet, so switching it on changes nothing until a later update adds that step. A newer statement that overtakes one line now queues as a line-level stale fact instead of marking the whole note replaced, unless the whole note is replaced.
+- The nightly memory review now lists notes past their own review date before it thinks, says honestly whether a weak search was already answered by a note (and drops the claim when it cannot quote the note), and rechecks its own to-do list before adding to it: items already fixed or about a note that is now archived are cleared with a record, repeats are dropped, and an item whose note is gone, archived or no longer says the quoted text is held back, and the digest says why. If you edit the to-do list while the review runs, your edit is kept and the tidy-up waits for the next night. None of this edits a note.
+- Memory search: asking about a named person or project ("Orrery Atlas budget") now brings that note without burying the answer under every note that links to it, links from index, README and daily-log files no longer count, and the night review no longer fills its related-note slots with notes that already link to the one it is reading.
 - Your agent's memory search now updates faster after you edit a note: only the passages you changed are processed again, not the whole note, and lists that are only links to other notes are no longer searched. The first search-index update after this release re-checks every note once by itself and processes only the passages that differ, so the new rules apply to old notes without you doing anything.
+- Memory search dates each note by what it is about (daily-log name, dated name, frontmatter) instead of when the file was last touched, fades the recent-note boost over a 90-day half-life, prints `today:` and each hit's date and origin, and says "likely not recorded" when the best note holds little of what you asked.
+- Memory search: a question that names a person or project your wiki has a note for now brings that note first and the notes that link to it, and searches started together take turns instead of fighting over the search index.
 - Your agent's wiki notes can now carry a one-line `description:` (the lint asks for one), a `source:`, a `verified:` date, `aliases:` and `superseded_by:` / `supersedes:`, and `wiki/README.md` says how to write each. The note check warns, and does not fail the run, on a missing or YAML-breaking description, a `verified:` that is not a date, a superseded note with nothing pointing at its replacement, and a bare `superseded_by:` or `supersedes:` name that matches no note. A `[[link]]` to a missing note is a broken link and fails the run, as it always did. New notes from the installer start with a description.
 
 - Your agent's wiki can now have an `index.md` in every folder, plus a root map, made from the notes by `scripts/wiki-index.py` (one line per note, from its description). The weekly wiki check tells you when they are out of date, and the lint warns instead of failing. A folder's own hand-written `index.md` is never overwritten, and your `_index.md` is left alone.
@@ -172,6 +191,10 @@
 - When the Talos Mac app is closed, a held agent start now says "waiting for the Talos app to open" instead of "the host seal is not intact", which read like a broken install. Nothing is wrong: the agent starts by itself a few seconds after the app opens. A real seal problem still shows the app's own reason.
 - Settings on the web and iPhone now groups everyday choices by task. Open Notifications & voice for quiet hours, or Account & devices to pair a phone. Manual setup and service controls are under Advanced.
 - In the new Settings, Set up my agent is on the Agent page, Quiet hours show their time zone with a link to change it, and the thread-name and message-text choices stay visible in the Mac window and iPhone app and say they apply to all your devices. An old Settings bookmark opens the group and panel its section moved to.
+
+## The Mac app says version 0.1.31
+
+- This release is 0.1.31. While an agent is answering, the Send button turns into Stop (Esc works too): it ends the turn, keeps what was already written, and shows only in the thread that agent is answering (#1544). Quitting Talos on purpose now stays quit instead of reopening, and switching Main from the terminal to the background runtime stops the old terminal Main first, so the switch no longer stalls (#1436, #1441). If the background Main fails to start, Talos now records why. The Mac's local-only chat window says what it is and how to get the full app (#1367), and the menu-bar status no longer claims Main is running when its bridge is down (#1082). A Mac on a release candidate now updates to the next release by itself. When Main runs in the background, typed slash commands show their answer in the thread, /model and /effort stay set after a restart, and the / list shows your skills and custom commands. Attachments are stored so a failed replacement can't lose the old file. Dozens more fixes cover search, the inbox, schedules, cards, pairing and memory notes. Everything in 0.1.30 is here too.
 
 ## The Mac app says version 0.1.30
 

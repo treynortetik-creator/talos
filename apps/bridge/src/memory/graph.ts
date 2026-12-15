@@ -61,7 +61,9 @@ export function buildGraph(g: GraphInput): GraphBody {
 
   // candidate files by the last part of their name, per root: the only ones a link can resolve to
   const byLast = new Map<string, Map<string, string[]>>()
-  for (const n of newest) {
+  // every visible note, not only the newest: a link resolves as it does in the note's own view, and an edge is kept only if both ends are shown
+  const everyone = new Set(all.map((n) => `${n.r}\0${n.p}`))
+  for (const n of all) {
     let m = byLast.get(n.r)
     if (!m) {
       m = new Map()
@@ -88,7 +90,7 @@ export function buildGraph(g: GraphInput): GraphBody {
       tried.add(key)
       const want = lastOf(link.target.replace(/\\/g, '/').replace(/[#?].*$/, ''))
       const narrow: FileIndex = {
-        has: (r, p) => index.has(`${r}\0${p}`),
+        has: (r, p) => everyone.has(`${r}\0${p}`),
         paths: (r) => byLast.get(r)?.get(want) ?? [],
         rootIds: () => rootIds,
       }

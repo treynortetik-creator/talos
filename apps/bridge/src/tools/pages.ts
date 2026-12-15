@@ -31,6 +31,22 @@ type PendingRow = {
 }
 const pendingRows = new Map<string, PendingRow>()
 
+// Survives a restart: a page version whose thread row is not yet durably queued, by thread, page and version, with the
+// message id to reuse so a retry never posts a second row.
+const PENDING_KV = 'page_pending:'
+const pendingKey = (threadId: string, pageId: string, version: unknown) =>
+  `${PENDING_KV}${threadId}:${pageId}:${version}`
+function storedMessageId(ctx: BridgeContext, kvKey: string): string | undefined {
+  const raw = ctx.store.kvGet(kvKey)
+  if (raw === undefined) return undefined
+  try {
+    const id = (JSON.parse(raw) as { id?: unknown }).id
+    return typeof id === 'string' ? id : undefined
+  } catch {
+    return undefined
+  }
+}
+
 async function announcePage(
   ctx: BridgeContext,
   row: PendingRow,
@@ -42,12 +58,16 @@ async function announcePage(
     // we store it before sending. A relay sequence number or a queued frame means the hub took it.
     if (ctx.store.outboxGet(row.frame.id) || ctx.store.getMessage(row.frame.message.id)?.seq !== undefined) {
       ctx.seen.answered(threadId, row.settles)
+      ctx.store.kvDelete(pendingKey(threadId, page.page_id, page.version))
       return
     }
   } else {
     const now = ctx.clock.now()
+    const kvKey = pendingKey(threadId, page.page_id, page.version)
+    const id = storedMessageId(ctx, kvKey) ?? newId('m')
+    ctx.store.kvSet(kvKey, JSON.stringify({ id }))
     row.frame = replyFrame(now, {
-      id: newId('m'),
+      id,
       thread_id: threadId,
       author: 'agent',
       kind: 'text',
@@ -60,6 +80,7 @@ async function announcePage(
     })
   }
   await deliverAgentFrame(ctx, row.frame, row.settles)
+  ctx.store.kvDelete(pendingKey(threadId, page.page_id, page.version))
 }
 
 /** The page's bytes: the inline `html`, or the file at `file_path` under the path rules of `reply`'s `files`. */
@@ -146,7 +167,9 @@ export const publishPage: ToolRecord = {
       const out = PagePublished.safeParse(res.body)
       if (!out.success) throw new ToolError('The relay answered with something that is not a published page.')
       const key = `${threadId}:${out.data.page_id}:${out.data.version}`
-      const pending = pendingRows.get(key)
+      const pending =
+        pendingRows.get(key) ??
+        (storedMessageId(ctx, pendingKey(threadId, out.data.page_id, out.data.version)) ? { settles } : undefined)
       if (!out.data.unchanged || pending) {
         const row: PendingRow = pending ?? { settles }
         pendingRows.set(key, row)

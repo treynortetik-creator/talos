@@ -170,4 +170,27 @@ describe('bridge routes', () => {
     expect(s.events()[0]?.state).toBe('done')
     expect(framesOf(s.f.bus.toAppsLog, 'inbox.item').at(-1)?.item).toMatchObject({ id, state: 'done' })
   })
+
+  it('preserves Done when another due snooze is waking', async () => {
+    const s = setup()
+    await seed(s, [
+      { title: 'First', priority: 'high' },
+      { title: 'Second', priority: 'high' },
+    ])
+    const ids = s.events().map((row) => row.event_id as string)
+    const snooze_until = new Date(s.f.clock.now() + 60_000).toISOString()
+    for (const event_id of ids) await s.f.bus.injectAppFrame(upd({ event_id, state: 'snoozed', snooze_until }))
+    s.f.clock.advance(61_000)
+    const send = s.f.bus.toApps.bind(s.f.bus)
+    let finished: string | undefined
+    s.f.bus.toApps = async (frame, opts) => {
+      await send(frame, opts)
+      if (frame.state !== 'new' || finished) return
+      finished = ids.find((id) => id !== frame.event_id)!
+      await s.f.bus.injectAppFrame(upd({ event_id: finished, state: 'done' }))
+    }
+    await s.tick()
+    expect(finished).toBeDefined()
+    expect(s.events().find((row) => row.event_id === finished)?.state).toBe('done')
+  })
 })

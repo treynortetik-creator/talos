@@ -253,6 +253,10 @@ export class LocalVoice {
             'There is not enough free space on this Mac to finish the download. Free some up and try again.',
           )
         }
+        if (err.code === 'EACCES' || err.code === 'EPERM' || err.code === 'EROFS')
+          throw new InstallError(
+            'Talos cannot write to its voice folder (it is read-only or not allowed). Fix the folder permissions and try again.',
+          )
         if (/^http \d+/.test(err.message))
           throw new InstallError(`The download server refused the request (${err.message}). Try again later.`)
         throw new InstallError('The download needs the internet once. Check your connection and try again.')

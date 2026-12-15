@@ -16,7 +16,7 @@ import {
   resolveConfigChanges,
   signOwnerFrame,
 } from '@talos-app/protocol'
-import { buildCard, FakeRelay, fakeSdkQuery, loadExampleConfig, t } from '@talos-app/testkit'
+import { buildCard, FakeRelay, fakeSdkQuery, loadExampleConfig, sdkResult, t } from '@talos-app/testkit'
 import { appPaths } from '../../src/apps/paths.ts'
 import { CardLedger } from '../../src/cards-ledger.ts'
 import { runCli } from '../../src/cli.ts'
@@ -40,8 +40,16 @@ import { sdkDesktopPath } from '../../src/sdk-thread/default-runtime.ts'
 import { TerminalFlip } from '../../src/sdk-thread/terminal-flip.ts'
 import { threadTraceService } from '../../src/sdk-thread/trace-service.ts'
 import { askMainCommand } from '../../src/session/sdk-main-command.ts'
-import { applyControl, claimControl, readSupervisorConfig, stopMarkerKind } from '../../src/supervisor/cli.ts'
+import { readMainInventory } from '../../src/session/sdk-main-inventory.ts'
+import {
+  applyControl,
+  claimControl,
+  readSupervisorConfig,
+  saveMainFlag,
+  stopMarkerKind,
+} from '../../src/supervisor/cli.ts'
 import { firstStartWiring } from '../../src/supervisor/first-start-wiring.ts'
+import { withFlagValue } from '../../src/supervisor/flag-value.ts'
 import { superviseHost } from '../../src/supervisor/host-platform.ts'
 import { releaseLock, takeLock } from '../../src/supervisor/lock.ts'
 import type { MainDeps } from '../../src/supervisor/main-deps.ts'
@@ -50,6 +58,7 @@ import { MAIN_INIT_MS, MainSdkHost } from '../../src/supervisor/main-sdk.ts'
 import { systemIdentity } from '../../src/supervisor/proc.ts'
 import { restartActorWiring } from '../../src/supervisor/restart-wiring.ts'
 import { checkTakeover, procOf, readBridgePid } from '../../src/supervisor/takeover.ts'
+import { lastFlagValue } from '../../src/supervisor/worker-policy.ts'
 import { TokenLedger } from '../../src/usage/token-ledger.ts'
 import { WorkerStore } from '../../src/worker/store.ts'
 import { startHarness } from '../helpers.ts'
@@ -106,6 +115,7 @@ function world(signedIn: boolean | Record<string, unknown> = true, sdkOptions: R
     identity: systemIdentity,
     session: 'agent',
     saveSessionId: () => {},
+    saveFlag: (flag, value) => saveMainFlag(home, flag, value),
     newSessionId: () => id,
     readBridgeStatus: () => undefined,
     mcpLogReason: () => null,
@@ -2587,7 +2597,7 @@ it('keeps the foreground query through an empty background task result', async (
 })
 
 // #1469: a typed slash command for SDK Main is answered by its host, through the one request and answer file
-async function mainCommand(w: ReturnType<typeof world>, line: string) {
+async function startMainCommand(w: ReturnType<typeof world>, line: string) {
   // the run's live file (a real child's pid is not needed here): the epoch is the host's own
   mkdirSync(join(w.home, 'run'), { recursive: true })
   writeJsonAtomic(join(w.home, 'run/main-sdk-live'), {
@@ -2603,7 +2613,10 @@ async function mainCommand(w: ReturnType<typeof world>, line: string) {
   const asked = askMainCommand(ctx, line)
   await flush()
   await w.host.tick()
-  return asked
+  return { asked }
+}
+async function mainCommand(w: ReturnType<typeof world>, line: string) {
+  return (await startMainCommand(w, line)).asked
 }
 
 it('answers a typed /mcp for Main: the list in words, and enable and disable through the SDK toggle', async () => {
@@ -2645,6 +2658,153 @@ it('types an SDK command into idle Main as a turn, and tells a busy Main to wait
   await w.host.stop({ quiet: true })
 })
 
+// The CLI answers most built-ins with a result that ran no turn; that text is the answer posted in the thread, not "Sent /x to the session."
+it('answers a typed command with the CLI’s own words when its result ran no turn', async () => {
+  const w = world(true, {
+    commands: [{ name: 'usage' }, { name: 'compact' }],
+    script: [[sdkResult({ numTurns: 0, result: 'Plan usage: 12% of the week used.' })]],
+  })
+  const told: unknown[] = []
+  ;(w.deps as { tell?: (x: unknown) => void }).tell = (x) => void told.push(x)
+  await w.host.attachOrStart(true)
+  const child = w.sdk.last()
+  expect(await mainCommand(w, '/usage')).toEqual({ ok: true, text: 'Plan usage: 12% of the week used.' })
+  expect(JSON.stringify(child.inputs)).toContain('/usage')
+  await flush()
+  expect(w.host.turnIdle()).toBe(true) // the answered line leaves Main idle
+  expect(JSON.stringify(told)).not.toContain('Plan usage') // the result is the answer, never also a second line in the thread
+  await w.host.stop({ quiet: true })
+})
+
+it('a typed command whose answer does not come in time reads "Sent"', async () => {
+  const w = world(true, { commands: [{ name: 'usage' }], script: [[]] })
+  await w.host.attachOrStart(true)
+  w.host['reply'].ms = 30
+  expect(await mainCommand(w, '/usage')).toEqual({ ok: true, text: 'Sent /usage to the session.' })
+  await w.host.stop({ quiet: true })
+})
+
+it('a typed command that runs a real turn reads "Sent": its result is not an answer', async () => {
+  const w = world(true, {
+    commands: [{ name: 'review' }],
+    script: [[sdkResult({ numTurns: 2, result: 'Reviewed.' })]],
+  })
+  await w.host.attachOrStart(true)
+  expect(await mainCommand(w, '/review')).toEqual({ ok: true, text: 'Sent /review to the session.' })
+  await w.host.stop({ quiet: true })
+})
+
+it('Main’s /mcp keeps its own answer while the catch exists', async () => {
+  const w = world(true, {
+    mcp: [{ name: 'files', status: 'connected' }],
+    commands: [{ name: 'usage' }],
+    script: [[sdkResult({ numTurns: 0, result: 'typed instead' })]],
+  })
+  await w.host.attachOrStart(true)
+  expect(await mainCommand(w, '/mcp')).toEqual({ ok: true, text: 'files: connected' })
+  expect(w.sdk.last().inputs).toHaveLength(0)
+  await w.host.stop({ quiet: true })
+})
+
+// The SDK's own list is the gate; a built-in the terminal opens a menu for is typed and the CLI answers it in words. Only a sign-out is refused.
+it('Main types bare /model, /config, /agents and /output-style, and the CLI’s words are the answer', async () => {
+  for (const [line, words] of [
+    ['/model', 'Current model: sonnet'],
+    ['/config', 'Config: theme dark'],
+    ['/agents', 'Agents: general-purpose'],
+    ['/output-style', 'Output style: default'],
+  ] as const) {
+    const w = world(true, {
+      commands: [{ name: line.slice(1) }],
+      script: [[sdkResult({ numTurns: 0, result: words })]],
+    })
+    await w.host.attachOrStart(true)
+    expect(await mainCommand(w, line), line).toEqual({ ok: true, text: words })
+    expect(JSON.stringify(w.sdk.last().inputs)).toContain(line)
+    await w.host.stop({ quiet: true })
+  }
+})
+
+it('Main types /hooks even when the session does not list it, and shows the CLI’s own line', async () => {
+  const w = world(true, {
+    commands: [{ name: 'compact' }],
+    script: [[sdkResult({ numTurns: 0, result: '/hooks isn’t available in this environment.' })]],
+  })
+  await w.host.attachOrStart(true)
+  expect(await mainCommand(w, '/hooks')).toEqual({ ok: true, text: '/hooks isn’t available in this environment.' })
+  expect(JSON.stringify(w.sdk.last().inputs)).toContain('/hooks')
+  await w.host.stop({ quiet: true })
+})
+
+it('Main still refuses /logout, listed or not, and types nothing', async () => {
+  const w = world(true, { commands: [{ name: 'logout' }] })
+  await w.host.attachOrStart(true)
+  expect(await mainCommand(w, '/logout')).toMatchObject({
+    ok: false,
+    text: expect.stringContaining('/logout needs the terminal'),
+  })
+  expect(w.sdk.last().inputs).toHaveLength(0)
+  await w.host.stop({ quiet: true })
+})
+
+// R1-1: a sign-out or sign-in, in any spelling and with any arguments, is never typed into Main
+it('Main refuses /logout and /login in every spelling and types nothing', async () => {
+  const w = world(true, { commands: [{ name: 'logout' }, { name: 'login' }] })
+  await w.host.attachOrStart(true)
+  for (const line of ['/logout now', '/Logout', '/LOGOUT', '/logout\tx', '/login', '/Login now']) {
+    const a = await mainCommand(w, line)
+    expect(a.ok, line).toBe(false)
+    expect(a.text, line).toContain('needs the terminal')
+  }
+  expect(w.sdk.last().inputs).toHaveLength(0)
+  await w.host.stop({ quiet: true })
+})
+
+// R1-2: the first command's late result must not be taken as the second command's answer
+it('a late result of an earlier command is never the next command’s answer on Main', async () => {
+  const w = world(true, {
+    commands: [{ name: 'usage' }],
+    script: [[], [{ hold: 'go' }, sdkResult({ numTurns: 0, result: 'SECOND' })]],
+  })
+  await w.host.attachOrStart(true)
+  const child = w.sdk.last()
+  w.host['reply'].ms = 30
+  expect(await mainCommand(w, '/usage')).toEqual({ ok: true, text: 'Sent /usage to the session.' }) // gave up
+  w.host['busy'] = false // Main reads idle again before the first result came
+  w.host['reply'].ms = 5_000
+  const second = await startMainCommand(w, '/usage')
+  for (let i = 0; i < 50 && child.inputs.length < 2; i++) await new Promise((r) => setTimeout(r, 5)) // the second line is typed
+  child.say(sdkResult({ numTurns: 0, result: 'FIRST' })) // the first line's late result comes while the second waits
+  await flush()
+  child.release('go')
+  expect(await second.asked).toEqual({ ok: true, text: 'SECOND' })
+  await w.host.stop({ quiet: true })
+})
+
+it('Main offers a repeated result to the catch once: the uuid dedupe comes first', async () => {
+  const w = world(true, {
+    commands: [{ name: 'usage' }],
+    script: [
+      [
+        { ...sdkResult({ numTurns: 0, result: 'ONE' }), uuid: 'u-1' },
+        { ...sdkResult({ numTurns: 0, result: 'ONE' }), uuid: 'u-1' },
+      ],
+    ],
+  })
+  await w.host.attachOrStart(true)
+  const offered: string[] = []
+  const reply = w.host['reply']
+  const offer = reply.offer.bind(reply)
+  reply.offer = (m) => {
+    if (m.type === 'result') offered.push(String((m as { result?: unknown }).result))
+    return offer(m)
+  }
+  expect(await mainCommand(w, '/usage')).toEqual({ ok: true, text: 'ONE' })
+  await flush()
+  expect(offered).toEqual(['ONE']) // the repeat never reached the catch
+  await w.host.stop({ quiet: true })
+})
+
 it('starts with an appended prompt file relative to the agent folder', async () => {
   for (const relative of [false, true]) {
     const w = world()
@@ -2679,4 +2839,350 @@ it('passes both configured plugin directories to the SDK child', async () => {
   } finally {
     await w.host.stop()
   }
+})
+
+// A failed start says why: the error's message and the end of the child's stderr go into the audit line, cleaned.
+function childWritingToStderr(w: ReturnType<typeof world>, script: string, initFails: string) {
+  const fake = fakeSdkQuery({ initFails })
+  return (p: Parameters<typeof fake.queryFn>[0]) => {
+    const spawn = (p.options as Options).spawnClaudeCodeProcess as NonNullable<Options['spawnClaudeCodeProcess']>
+    spawn({
+      command: 'sh',
+      args: ['-c', script],
+      cwd: w.home,
+      env: { PATH: process.env.PATH ?? '' },
+      signal: new AbortController().signal,
+    })
+    const child = fake.queryFn(p)
+    const reject = child.initializationResult.bind(child)
+    // the real child has run for seconds when initialization fails: let this one write first
+    child.initializationResult = async () => {
+      await new Promise((r) => setTimeout(r, t(400)))
+      return reject()
+    }
+    return child
+  }
+}
+const stderrScript = (lines: string) => `printf '%s\\n' ${lines} >&2; sleep 60`
+
+it('a failed initialization audits the error and a stderr file name, never the stderr; the file is cleaned', async () => {
+  const home = process.env.HOME
+  process.env.HOME = '/home/alex'
+  try {
+    const w = world()
+    const script = stderrScript(
+      "'starting' 'opened /home/alex/.claude/projects/x.jsonl' 'CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789' 'MCP server talos-app connected'",
+    )
+    const host = new MainSdkHost(w.deps, w.home, childWritingToStderr(w, script, 'resume failed in /home/alex/notes'))
+    host.initWait = { clock: manualClock(), ms: MAIN_INIT_MS }
+    await host.start()
+    const row = w.auditFields.find((f) => f.event === 'main_sdk_init_failed')
+    expect(row).toBeDefined()
+    expect(row?.error).toBe('resume failed in ~/notes')
+    expect(row?.stderr).toBeUndefined()
+    expect(JSON.stringify(row)).not.toContain('MCP server')
+    const file = join(w.home, 'problems', 'sdk-start', row?.stderr_file as string)
+    const text = readFileSync(file, 'utf8')
+    expect(text).toContain('MCP server talos-app connected')
+    expect(text).toContain('opened ~/.claude/projects/x.jsonl')
+    expect(text).not.toContain('ABCDEFGHIJKLMNOPQRSTUVWXYZ')
+    expect(text).not.toContain('/home/alex')
+    await host.stop()
+  } finally {
+    if (home === undefined) delete process.env.HOME
+    else process.env.HOME = home
+  }
+})
+
+it('a child that exits by itself is audited with its own exit code, not the signal of the close that follows', async () => {
+  const w = world()
+  const script = "echo 'the real reason' >&2; exit 3"
+  const host = new MainSdkHost(w.deps, w.home, childWritingToStderr(w, script, 'the process exited'))
+  host.initWait = { clock: manualClock(), ms: MAIN_INIT_MS }
+  await host.start()
+  const row = w.auditFields.find((f) => f.event === 'main_sdk_init_failed')
+  expect(row?.exit_code).toBe('3')
+  expect(row?.exit_signal).toBeUndefined()
+  await host.stop()
+})
+
+it('the child’s stderr reaches the start-error classifier: a root refusal in it ends the start for good, with no restart', async () => {
+  const w = world()
+  const script = stderrScript(
+    "'--dangerously-skip-permissions cannot be used with root/sudo privileges for security reasons'",
+  )
+  const host = new MainSdkHost(w.deps, w.home, childWritingToStderr(w, script, 'the process exited with code 1'))
+  host.initWait = { clock: manualClock(), ms: MAIN_INIT_MS }
+  await host.start()
+  expect(w.audit).not.toContain('main_sdk_init_failed')
+  expect(w.audit).toContain('main_sdk_start_refused')
+  expect(host.status().phase).not.toBe('waiting_to_restart')
+  await host.stop()
+})
+
+it('a resume dialog the CLI raises while Main starts is answered cancelled (no turn to ask in), and the start goes on', async () => {
+  const w = world()
+  let answer: unknown
+  const host = new MainSdkHost(w.deps, w.home, (options) => {
+    const child = w.sdk.queryFn(options)
+    const real = child.initializationResult.bind(child)
+    child.initializationResult = async () => {
+      // the CLI asks before it answers initialize on a long-idle, large session (SDK: request_user_dialog, kind resume_return)
+      answer = await options.options?.onUserDialog?.(
+        { dialogKind: 'resume_return', payload: { sessionAgeMinutes: 5000, estimatedTokens: 900000 } },
+        { signal: new AbortController().signal, requestId: 'req-1' },
+      )
+      return real()
+    }
+    return child
+  })
+  await host.start()
+  expect(answer).toEqual({ behavior: 'cancelled' })
+  expect(w.audit).not.toContain('main_sdk_init_failed')
+  expect(host.status().phase).toBe('running')
+  await host.stop()
+})
+
+// The `/` list of the app's picker: Main's host writes the command list its session has (session/sdk-main-inventory.ts)
+const listedNames = (w: ReturnType<typeof world>) =>
+  (readMainInventory(w.home, w.host['epoch'])?.commands ?? []).map((c) => c.name)
+const listed = async (w: ReturnType<typeof world>, name: string, want = true) => {
+  for (let i = 0; i < 50 && listedNames(w).includes(name) !== want; i++) await flush()
+  return listedNames(w).includes(name)
+}
+
+it('shares the SDK’s command list: a skill the fake SDK lists is in Main’s inventory as a skill row', async () => {
+  const w = world(true, { commands: [{ name: 'compact' }, { name: 'mine-this', description: 'My skill' }] })
+  await w.host.attachOrStart(true)
+  expect(await listed(w, 'mine-this')).toBe(true)
+  const row = readMainInventory(w.home, w.host['epoch'])?.commands.find((c) => c.name === 'mine-this')
+  expect(row).toMatchObject({ source: 'user', route: 'message', description: 'My skill' })
+  expect(listedNames(w).filter((n) => n === 'compact')).toHaveLength(1) // the SDK's compact and the fixed one are one row
+  await w.host.stop({ quiet: true })
+})
+
+it('refreshes the shared list when the SDK pushes a new one (commands_changed)', async () => {
+  const w = world(true, { commands: [{ name: 'mine-this' }] })
+  await w.host.attachOrStart(true)
+  expect(await listed(w, 'mine-this')).toBe(true)
+  w.sdk.last().say({
+    type: 'system',
+    subtype: 'commands_changed',
+    commands: [{ name: 'mine-that', description: 'Found in a subfolder', argumentHint: '' }],
+  } as never)
+  expect(await listed(w, 'mine-that')).toBe(true)
+  expect(listedNames(w)).not.toContain('mine-this') // the push replaces the list
+  await w.host.stop({ quiet: true })
+})
+
+it('shares the init message’s names when the session cannot be asked for its list', async () => {
+  const w = world(true, { commands: [{ name: 'mine-this' }] })
+  await w.host.attachOrStart(true)
+  const child = w.sdk.last()
+  expect(await listed(w, 'mine-this')).toBe(true) // the start's own write lands first
+  ;(child as unknown as { supportedCommands: () => Promise<never> }).supportedCommands = () =>
+    Promise.reject(new Error('no'))
+  rmSync(join(w.home, 'run/main-sdk-inventory')) // what the start wrote is gone: only the init message's names can bring it back
+  expect(listedNames(w)).toEqual([])
+  child.init()
+  expect(await listed(w, 'mine-this')).toBe(true)
+  await w.host.stop({ quiet: true })
+})
+
+it('a skill typed for Main goes into the SDK stream as its own slash command, not as inbox text', async () => {
+  const w = world(true, { commands: [{ name: 'mine-this' }] })
+  await w.host.attachOrStart(true)
+  const child = w.sdk.last()
+  w.host['reply'].ms = 30 // the fake CLI says nothing back
+  expect(await mainCommand(w, '/mine-this the report')).toMatchObject({ ok: true })
+  expect(JSON.stringify(child.inputs)).toContain('/mine-this the report')
+  await w.host.stop({ quiet: true })
+})
+
+// /model x and /effort x on Main: the live session and the saved value (supervisor.json `main_flags`, never `args`) change together
+const fileOf = (w: ReturnType<typeof world>) =>
+  JSON.parse(readFileSync(join(w.home, 'supervisor.json'), 'utf8')) as {
+    args?: string[]
+    main_flags?: { model?: string; effort?: string }
+  }
+const savedCfg = (w: ReturnType<typeof world>) => {
+  const cfg = readSupervisorConfig(w.home, w.home)
+  if ('error' in cfg) throw new Error(cfg.error)
+  return cfg
+}
+
+it('/model x on Main sets the live model, saves it, and a restart keeps it without a model_changed restart', async () => {
+  const w = world(true)
+  w.cfg.args = ['--model=opus', '--effort=high', '--dangerously-load-development-channels', 'server:talos-app']
+  w.save()
+  await w.host.attachOrStart(true)
+  const child = w.sdk.last()
+  expect(child.options.model).toBe('opus')
+  expect(await mainCommand(w, '/model sonnet')).toEqual({
+    ok: true,
+    text: 'Set model to sonnet. It stays set across restarts.',
+  })
+  expect(child.models).toEqual(['sonnet'])
+  expect(child.inputs).toHaveLength(0) // nothing was typed into Main
+  expect(fileOf(w).main_flags).toEqual({ model: 'sonnet' })
+  expect(fileOf(w).args).toEqual(w.cfg.args) // the owner's arguments are never rewritten
+  expect(lastFlagValue(savedCfg(w).args, '--model')).toBe('sonnet')
+  await w.advance(10)
+  expect(w.host.turnIdle()).toBe(true) // the watcher really looked: the turn is idle, and still it sees no difference
+  expect(w.audit).not.toContain('main_sdk_model_changed')
+  expect(w.sdk.children).toHaveLength(1)
+  await w.host.stop({ quiet: true })
+  const again = new MainSdkHost(w.deps, w.home, w.sdk.queryFn)
+  await again.start()
+  expect(w.sdk.children).toHaveLength(2)
+  expect(w.sdk.last().options.model).toBe('sonnet')
+  await again.stop({ quiet: true })
+})
+
+it('/model default on Main drops the saved model and does not restart Main', async () => {
+  const w = world(true)
+  await w.host.attachOrStart(true)
+  const child = w.sdk.last()
+  expect((await mainCommand(w, '/model default')).ok).toBe(true)
+  expect(child.models).toEqual([undefined])
+  expect(fileOf(w).main_flags).toEqual({ model: 'default' })
+  expect(lastFlagValue(savedCfg(w).args, '--model')).toBeUndefined() // the owner's own --model sonnet is overridden
+  await w.advance(10)
+  expect(w.host.turnIdle()).toBe(true)
+  expect(w.audit).not.toContain('main_sdk_model_changed')
+  expect(w.sdk.children).toHaveLength(1)
+  await w.host.stop({ quiet: true })
+})
+
+it('/model x on Main refuses a value that is not a model name and leaves the saved file as it was', async () => {
+  const w = world(true)
+  await w.host.attachOrStart(true)
+  const child = w.sdk.last()
+  const before = readFileSync(join(w.home, 'supervisor.json'), 'utf8')
+  for (const line of ['/model $(id)', '/model sonnet opus', '/model ../x']) {
+    expect(await mainCommand(w, line)).toEqual({ ok: false, text: 'Pick a model, such as /model sonnet.' })
+  }
+  expect(child.models).toEqual([])
+  expect(readFileSync(join(w.home, 'supervisor.json'), 'utf8')).toBe(before)
+  await w.host.stop({ quiet: true })
+})
+
+it('/model x on Main puts the live model back when the value cannot be saved', async () => {
+  const w = world(true)
+  w.deps.saveFlag = () => {
+    throw new Error('disk full')
+  }
+  await w.host.attachOrStart(true)
+  const child = w.sdk.last()
+  expect((await mainCommand(w, '/model haiku')).ok).toBe(false)
+  expect(child.models).toEqual(['haiku', 'sonnet']) // the saved model (sonnet) is set again
+  expect(fileOf(w).main_flags).toBeUndefined()
+  await w.host.stop({ quiet: true })
+})
+
+it('/model x on Main saves nothing when Main restarted while the model was being changed', async () => {
+  const w = world(true)
+  await w.host.attachOrStart(true)
+  const child = w.sdk.last()
+  const set = child.setModel.bind(child)
+  child.setModel = async (m?: string) => {
+    await set(m)
+    await w.host.stop({ quiet: true }) // another run takes over before the answer
+  }
+  // the host's own answer (the request file would never be answered once the run is gone)
+  expect((await w.host['answerCommand'](child as never, '/model haiku')).ok).toBe(false)
+  expect(fileOf(w).main_flags).toBeUndefined()
+})
+
+it('/effort x on Main sets the live effort, saves it, and a restart starts with it', async () => {
+  const w = world(true)
+  await w.host.attachOrStart(true)
+  const child = w.sdk.last()
+  expect(child.options.effort).toBe('high')
+  expect(await mainCommand(w, '/effort max')).toEqual({
+    ok: true,
+    text: 'Set effort to max. It stays set across restarts.',
+  })
+  expect(child.flagSettings).toEqual([{ effortLevel: 'max' }])
+  expect(fileOf(w).main_flags).toEqual({ effort: 'max' })
+  expect(fileOf(w).args).toEqual(w.cfg.args)
+  expect(lastFlagValue(savedCfg(w).args, '--effort')).toBe('max')
+  expect(await mainCommand(w, '/effort turbo')).toEqual({
+    ok: false,
+    text: 'Pick an effort level: low, medium, high, xhigh, max or auto.',
+  })
+  expect(child.flagSettings).toHaveLength(1)
+  await w.host.stop({ quiet: true })
+  const again = new MainSdkHost(w.deps, w.home, w.sdk.queryFn)
+  await again.start()
+  expect(w.sdk.last().options.effort).toBe('max')
+  await again.stop({ quiet: true })
+})
+
+it('/effort x on Main puts the live effort back when the value cannot be saved, and /effort auto drops the saved one', async () => {
+  const w = world(true)
+  const save = w.deps.saveFlag
+  w.deps.saveFlag = () => {
+    throw new Error('disk full')
+  }
+  await w.host.attachOrStart(true)
+  const child = w.sdk.last()
+  expect((await mainCommand(w, '/effort max')).ok).toBe(false)
+  expect(child.flagSettings).toEqual([{ effortLevel: 'max' }, { effortLevel: 'high' }]) // the saved level (high) is applied again
+  expect(fileOf(w).main_flags).toBeUndefined()
+  w.deps.saveFlag = save
+  expect((await mainCommand(w, '/effort auto')).ok).toBe(true)
+  expect(child.flagSettings.at(-1)).toEqual({ effortLevel: null })
+  expect(lastFlagValue(savedCfg(w).args, '--effort')).toBeUndefined()
+  await w.host.stop({ quiet: true })
+})
+
+it('a saved /model keeps the owner’s own arguments and rides on top of them; a bad stored value is ignored', () => {
+  const w = world(true)
+  const read = (flags: unknown) => {
+    writeFileSync(join(w.home, 'supervisor.json'), JSON.stringify({ ...w.cfg, main_flags: flags }))
+    return savedCfg(w).args
+  }
+  const args = read({ model: 'opus', effort: 'max' })
+  expect(lastFlagValue(args, '--model')).toBe('opus')
+  expect(lastFlagValue(args, '--effort')).toBe('max')
+  expect(args).toContain('--rc') // the rest of the owner's arguments are as they were
+  expect(args).toContain('server:talos-app')
+  expect(read({ model: 'a b;c', effort: 'turbo' })).toEqual(w.cfg.args) // nothing unchecked reaches the arguments
+  expect(read('x')).toEqual(w.cfg.args)
+})
+
+it('on a Mac-style home a saved /model never pins desktop.json’s permission mode into supervisor.json', async () => {
+  const w = world(true)
+  delete (w.cfg as { args?: string[] }).args
+  w.save()
+  const desktop = join(w.home, 'desktop-test.json')
+  const mode = (m: string) =>
+    writeFileSync(desktop, JSON.stringify({ agent_dir: w.home, args: [`--permission-mode=${m}`] }))
+  w.deps.config = () => readSupervisorConfig(w.home, w.home, desktop, () => {})
+  mode('plan')
+  const cfgNow = () => {
+    const c = w.deps.config()
+    if ('error' in c) throw new Error(c.error)
+    return c
+  }
+  expect(cfgNow().args).toContain('--permission-mode=plan')
+  await w.host.attachOrStart(true)
+  expect((await mainCommand(w, '/model sonnet')).ok).toBe(true)
+  expect(fileOf(w)).not.toHaveProperty('args')
+  mode('acceptEdits') // the app's setting changes later
+  const args = cfgNow().args
+  expect(args).toContain('--permission-mode=acceptEdits')
+  expect(args).not.toContain('--permission-mode=plan')
+  expect(lastFlagValue(args, '--model')).toBe('sonnet')
+  await w.host.stop({ quiet: true })
+})
+
+it('withFlagValue replaces every use of a flag, keeps the rest, and stays before a --', () => {
+  const args = ['--model', 'opus', '--rc', '--model=haiku', '--append-system-prompt', '--model', '--', 'prompt']
+  const out = withFlagValue(args, '--model', 'sonnet')
+  expect(lastFlagValue(out, '--model')).toBe('sonnet')
+  expect(out).toEqual(['--rc', '--append-system-prompt', '--model', '--model', 'sonnet', '--', 'prompt'])
+  expect(withFlagValue(['--effort=high', '--rc'], '--effort', null)).toEqual(['--rc'])
+  expect(withFlagValue(['--rc'], '--effort', 'max')).toEqual(['--rc', '--effort', 'max'])
 })

@@ -145,7 +145,7 @@ struct TmuxHealthTests {
     try FileManager.default.copyItem(atPath: s.tmux, toPath: other)
     try "#!/bin/sh\nexit 1\n".write(toFile: other, atomically: true, encoding: .utf8)
     chmod(other, 0o755)
-    #expect(!TmuxHealth.check(other, bundledDir: s.helpers, appVersion: "0.1.19", osVersion: "15.7.7", cachePath: s.cache, timeout: 5).works)
+    #expect(!TmuxHealth.check(other, bundledDir: s.helpers, appVersion: "0.1.19", osVersion: "15.7.7", cachePath: s.cache, timeout: 5 * waitScale).works)
   }
 
   @Test func aCacheThatCannotBeReadIsAskedAgain() throws {
@@ -236,7 +236,10 @@ struct TmuxHealthTests {
   @Test func aHungTmuxThatStartedAHelperLeavesNoHelperBehind() throws {
     let s = try Scratch()
     try s.stub("case \"$1\" in -V) echo 'tmux 3.8' ;; *) sleep 30 & echo $! > '\(s.root)/helper'; wait ;; esac")
-    #expect(!s.check(timeout: 0.5 * waitScale).works)  // long enough for the stub to start its helper on a loaded machine
+    // The limit has to outlast one start of the stub's bash and its fork of the helper (the probe gives each call the limit, so the version
+    // step has its own): a limit that ends the stub before the helper is written leaves no pid file (it was 0.5 * waitScale, and a loaded Mac
+    // took longer). The hang always runs the whole limit: 2 * waitScale costs 4.5 s more than before.
+    #expect(!s.check(timeout: 2 * waitScale).works)
     let pid = try #require(Int32(String(contentsOfFile: s.root + "/helper", encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
     var gone = false
     for _ in 0..<Int(40 * waitScale) where !gone { gone = kill(pid, 0) != 0; if !gone { Thread.sleep(forTimeInterval: 0.1) } }

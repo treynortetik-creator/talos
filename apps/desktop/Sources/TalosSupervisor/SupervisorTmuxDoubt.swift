@@ -132,6 +132,9 @@ extension Supervisor {
       argv: snap?.argv, env: snap?.env, sameLaunch: sameLaunch, configured: MainNarrowed.mode(args: config.args, env: launchEnv()))
     phase = waiting ? .starting : .running
     needsYou = nil
+    // an attached pane is no start, so nothing else publishes the SDK host's facts for this run: a quit took the seal away, and without it every
+    // SDK thread stays held as "waiting for the Talos app to open" (SdkHostFactsTick.swift)
+    publishSdkHostFacts(env: launchEnv(), cwd: config.expandedAgentDir(home: options.home))
     audit("attach", ["pid": "\(pid)", "warning": waiting ? "live" : "no"])
     emit(.attached(pid: pid))
     publish()

@@ -81,7 +81,7 @@ export const inboxTriage: ToolRecord = {
         throw new ToolError('priority must be high, normal or low')
       if (p === undefined && !summary && typeof args.done !== 'boolean')
         throw new ToolError('nothing to set: pass priority, summary or done')
-      await ctx.transport.sendDurable(
+      const sent = await ctx.transport.sendDurable(
         inboxUpdateFrame(ctx.clock.now(), {
           event_id: eventId,
           ...(p ? { priority: p } : {}),
@@ -90,7 +90,11 @@ export const inboxTriage: ToolRecord = {
           ...(args.done === true ? { state: 'done' as const } : args.done === false ? { state: 'new' as const } : {}),
         }),
       )
-      return ok('updated')
+      return ok(
+        sent.state === 'queued'
+          ? 'queued: the update is pending delivery and will send when the relay is reachable'
+          : 'updated',
+      )
     } catch (e) {
       return fail((e as Error).message)
     }

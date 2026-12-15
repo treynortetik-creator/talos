@@ -881,8 +881,10 @@ check_with_part() {
   local log="$1" m="$CI_CHECK_PART" deadline=0 first st why lost="did not answer" now prev poll="${CI_PART_POLL:-30}"
   local subset_rc=0
   JOB_HELD=""
-  run "$log" ci_mutex_all "$LOCKS" suites step_macos_subset || subset_rc=1
-  [ "$subset_rc" = 0 ] || [ -n "$JOB_HELD" ] || not_run "$log" "the suites lock was not had in time" step_macos_subset
+  # the heavy lane (release, --full and nightly runs) around the subset only, outside the suites lock (the lane is the outermost lock a job
+  # takes): another run's desktop never overlaps it (LANE-SUBSET). Let go of before the wait for the part below, never held while waiting on Titan.
+  run "$log" lane_wrap check "$log" ci_mutex_all "$LOCKS" suites step_macos_subset || subset_rc=1
+  [ "$subset_rc" = 0 ] || [ -n "$JOB_HELD" ] || [ -e "$RESULTS/check.lanefail" ] || not_run "$log" "the suites lock was not had in time" step_macos_subset
   : > "$RESULTS/quiet-done" # the Swift jobs go now, whatever the subset said
   if [ "$subset_rc" != 0 ]; then
     echo "the macOS-only tests failed here (or their lock was not had in time); see the log" > "$RESULTS/check.why"

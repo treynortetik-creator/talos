@@ -288,3 +288,50 @@ test('a v4 index still takes the older five-column upsert, and a reindex keeps i
     again.stop()
   }
 })
+
+test('search uses the heading after empty frontmatter', async () => {
+  const home = homeWithNotes(1)
+  writeFileSync(join(home, 'agent/notes/d0/n0.md'), '---\n---\n# Orchard\n\n---\nneedle\n')
+  const svc = new MemoryBrowser({ home, clock: fakeClock(), log: nullLogger, switchOn: () => true, watch: false })
+  try {
+    await svc.idle()
+    const page = await svc.search({ q: 'needle', root_ids: [], limit: 10, cursor: null } as never)
+    expect(page.hits.map((h) => h.title)).toEqual(['Orchard'])
+  } finally {
+    svc.stop()
+  }
+})
+
+test('a wiki link falls back when the closest namesake was deleted', async () => {
+  const { unlinkSync } = await import('node:fs')
+  const home = homeWithNotes(1)
+  const notes = join(home, 'agent/notes')
+  writeFileSync(join(notes, 'd0/n0.md'), '[[plan]]')
+  writeFileSync(join(notes, 'd0/plan.md'), '# Nearby')
+  writeFileSync(join(notes, 'plan.md'), '# Other')
+  const svc = new MemoryBrowser({ home, clock: fakeClock(), log: nullLogger, switchOn: () => true, watch: false })
+  const request = { root_id: 'notes', path: 'd0/n0.md', offset: 0 } as never
+  try {
+    await svc.idle()
+    expect((await svc.read(request)).links?.[0]?.path).toBe('d0/plan.md')
+    unlinkSync(join(notes, 'd0/plan.md'))
+    expect((await svc.read(request)).links?.[0]?.path).toBe('plan.md')
+  } finally {
+    svc.stop()
+  }
+})
+
+test('a listing with an unaddressable sibling can still be decoded', async () => {
+  const { MemoryEntry } = await import('@talos-app/protocol')
+  const home = homeWithNotes(1)
+  writeFileSync(join(home, 'agent/notes/d0/two\nlines.md'), '# Two lines')
+  const svc = new MemoryBrowser({ home, clock: fakeClock(), log: nullLogger, switchOn: () => true, watch: false })
+  try {
+    await svc.idle()
+    const listing = await svc.tree({ root_id: 'notes', path: 'd0', cursor: null } as never)
+    expect(listing.entries.some((e) => e.name === 'n0.md')).toBe(true)
+    expect(listing.entries.filter((e) => !MemoryEntry.safeParse(e).success).map((e) => e.name)).toEqual([])
+  } finally {
+    svc.stop()
+  }
+})

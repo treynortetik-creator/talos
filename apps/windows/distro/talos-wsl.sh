@@ -355,11 +355,11 @@ status() {
   active | activating | deactivating | inactive | failed | reloading) ;;
   *) sup=unknown ;;
   esac
-  # Main's own state, as the supervisor writes it (Hestia's run/main-state: running, starting, stopped, signin, or
+  # Main's own state, as the supervisor writes it (Hestia's run/main-state: running, starting, stopped, signin, no_bridge, or
   # waiting:<why>), read as talos (a link there cannot make root read anything) and only in those words; else unknown
   main="$(timeout -k 5 2 runuser -u "$USER_NAME" -- head -c 64 "$(app_home)/run/main-state" 2>/dev/null | head -1 || true)"
   case "$main" in
-  main=running | main=starting | main=stopped | main=signin) main="${main#main=}" ;;
+  main=running | main=starting | main=stopped | main=signin | main=no_bridge) main="${main#main=}" ;;
   main=waiting:trust | main=waiting:mcp_consent | main=waiting:dev_channels | main=waiting:api_key | main=waiting:bypass | main=waiting:usage_limit | main=waiting:unknown) main="${main#main=}" ;;
   *) main=unknown ;;
   esac
@@ -422,7 +422,7 @@ main_gone() {
   st="$(main_state_now)"
   case "$st" in
     main=stopped) return 0 ;; # its own word: gone
-    main=running | main=starting) return 1 ;; # up, whatever tmux says (an SDK Main has no session): only `stopped` ends the wait
+    main=running | main=starting | main=no_bridge) return 1 ;; # up, whatever tmux says (an SDK Main has no session): only `stopped` ends the wait
   esac
   ! main_session_up # signin, waiting:* or no state: gone when its tmux session is
 }

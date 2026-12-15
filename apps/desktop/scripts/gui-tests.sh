@@ -60,7 +60,8 @@ while IFS= read -r name; do
     echo "  FAIL $name: the filter matched no tests"; fail=1
   elif [ "$(grep -E '^✔ Test ' "$out" | grep -vc '^✔ Test run ')" = 0 ]; then
     if [[ "$ENV_GATED" == *" $name "* ]]; then
-      echo "  skip $name: every test was skipped (needs its own env var)"; skipped=$((skipped + 1))
+      why="$(grep -oE 'skipped: ".*"' "$out" | head -1 | sed -E 's/^skipped: "(.*)"$/\1/')"
+      echo "  skip $name: every test was skipped (${why:-needs its own env var})"; skipped=$((skipped + 1))
     else
       echo "  FAIL $name: every test was skipped, so nothing ran (is the GUI gate on?)"; fail=1
     fi

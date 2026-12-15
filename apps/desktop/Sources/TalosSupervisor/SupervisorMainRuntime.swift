@@ -278,23 +278,31 @@ extension Supervisor {
     case .idle, .blocked, .stopped:
       settleOnSdk()  // no pane is running (never started, stopped, failed): nothing to wait for
     case .starting, .cleaningUp, .waitingToRestart, .stopping:
-      break
+      // A start that has stalled (`startStalled`) never reaches `.running`, so waiting for it would leave the pane alive for as long as the app runs
+      // and the bridge would never see it gone (#1441). It has no turn to cut: it is stopped the same way, and the SDK is told only after that.
+      guard phase == .starting, needsYou == .startStalled, holdsSessionLock, !ownerStopped else { break }
+      switchPaneToSdk()
     case .running:
       holdMainInbound(now)
       guard holdsSessionLock, !ownerStopped else { return }
       if mainRuntime.since == nil { mainRuntime.since = now }
       guard mainIsQuiet() else { return }
-      mainRuntime.switching = true
-      audit("main_runtime_switch", ["to": "sdk"])
-      afterStop = { [weak self] in
-        guard let me = self else { return }
-        me.settleOnSdk()
-      }
-      beginStop(reason: .user, closeHost: true)
-      if phase == .running {  // the stop did not begin (it waits on something else): not a switch in flight
-        mainRuntime.switching = false
-        afterStop = nil
-      }
+      switchPaneToSdk()
+    }
+  }
+
+  /// The quiet stop of the app's pane, then `settleOnSdk` (which tells the bridge no pane runs): never two Mains, the SDK starts after the pane is gone.
+  private func switchPaneToSdk() {
+    mainRuntime.switching = true
+    audit("main_runtime_switch", ["to": "sdk"])
+    afterStop = { [weak self] in
+      guard let me = self else { return }
+      me.settleOnSdk()
+    }
+    beginStop(reason: .user, closeHost: true)
+    if phase == .running || phase == .starting {  // the stop did not begin (it waits on something else): not a switch in flight
+      mainRuntime.switching = false
+      afterStop = nil
     }
   }
 

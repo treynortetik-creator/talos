@@ -179,6 +179,13 @@ export function useFilesBrowser(threadId: string) {
     try {
       const next = await files.read(threadId, v.path, v.file.nextOffset)
       if (generation.current !== mine || want.current !== v.path || current.current !== threadId) return
+      if (next.mtime !== v.file.mtime || next.size !== v.file.size) {
+        // the file changed between the two reads: chunks of two versions are never joined, so it starts over from the top
+        const fresh = await files.read(threadId, v.path, 0)
+        if (generation.current !== mine || want.current !== v.path || current.current !== threadId) return
+        setViewing({ path: v.path, state: 'ok', file: fresh, text: fresh.text ?? '', loadingMore: false })
+        return
+      }
       setViewing({ ...v, file: next, text: v.text + (next.text ?? ''), loadingMore: false })
     } catch (e) {
       // what was read stays on screen; the failure is shown beside it and Show more asks for the same offset again

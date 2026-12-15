@@ -10,13 +10,15 @@ import {
   type FakeSdkOptions,
   fakeClock,
   scriptedSdkQuery,
+  sdkAssistantText,
   sdkCompactBoundary,
   sdkResult,
 } from '@talos-app/testkit'
 import { CONTEXT_ASK_MS } from '../../src/sdk-thread/context-meter.ts'
 import type { SdkQueryFn, SdkThreadPort, StoredSdk } from '../../src/sdk-thread/port.ts'
 import { SdkThreadRunner } from '../../src/sdk-thread/runner.ts'
-import { SLASH_WORDS } from '../../src/sdk-thread/slash.ts'
+import { answerSlash, SLASH_WORDS, type SlashSeat } from '../../src/sdk-thread/slash.ts'
+import { SLASH_REPLY_MS, SlashReply } from '../../src/sdk-thread/slash-reply.ts'
 import { TraceStore } from '../../src/sdk-thread/trace.ts'
 import { hostPart } from './host-part.ts'
 
@@ -93,6 +95,13 @@ async function idle(r: Rig) {
   expect(r.runner.stateOf('trip')).toBe('idle')
   return r.sdk.last()
 }
+/** A command the fake CLI never answers: the wait for its own answer runs out on the fake clock, and the line reads "Sent". */
+async function slashAnswered(r: Rig, thread: string, line: string) {
+  const asked = r.runner.slash(thread, line)
+  await flush()
+  r.clock.advance(SLASH_REPLY_MS)
+  return asked
+}
 const typed = (c: { inputs: unknown[] }) => c.inputs.map((m) => (m as { message: { content: string } }).message.content)
 
 describe('/compact', () => {
@@ -126,14 +135,15 @@ describe('the command list', () => {
     expect((await r.runner.commandList('trip'))[2]).toMatchObject({ description: 'Review a change' })
   })
 
-  it('a session that lists other commands has those: a command it does not list is unknown', async () => {
+  it('a session that lists other commands has those: a name it does not list is still typed, and a silent CLI reads "not there"', async () => {
     const r = mk({ commands: [{ name: 'deploy' }] })
     const child = await idle(r)
     expect((await r.runner.commandList('trip')).map((c) => c.name)).toEqual(['deploy'])
-    const a = await r.runner.slash('trip', '/review')
-    expect(a).toEqual({ ok: false, text: SLASH_WORDS.unknown('review') })
-    expect(typed(child)).toHaveLength(1) // only the pointer
-    expect((await r.runner.slash('trip', '/deploy now')).ok).toBe(true)
+    expect(await slashAnswered(r, 'trip', '/review')).toEqual({ ok: false, text: SLASH_WORDS.unknown('review') })
+    expect(typed(child).at(-1)).toBe('/review')
+    child.finishTurn()
+    await flush()
+    expect((await slashAnswered(r, 'trip', '/deploy now')).ok).toBe(true)
     expect(typed(child).at(-1)).toBe('/deploy now')
   })
 
@@ -150,39 +160,28 @@ describe('the command list', () => {
 })
 
 describe('commands that are not run', () => {
-  it('a terminal-bound command is answered "open the terminal for this", never typed', async () => {
-    const r = mk()
-    const child = await idle(r)
-    for (const line of ['/config', '/resume', '/logout', '/model', '/vim']) {
-      const a = await r.runner.slash('trip', line)
-      expect(a).toEqual({ ok: false, text: SLASH_WORDS.terminal(line.slice(1)) })
-      expect(a.text).toContain('Open the terminal for this')
+  it('a sign-out is the owner’s own: refused whether the SDK lists it or not, and never typed', async () => {
+    for (const commands of [COMMANDS, [{ name: 'logout' }]]) {
+      const r = mk({ commands })
+      const child = await idle(r)
+      expect(await r.runner.slash('trip', '/logout')).toEqual({ ok: false, text: SLASH_WORDS.terminal('logout') })
+      expect(typed(child)).toHaveLength(1) // only the pointer
+      expect(r.runner.stateOf('trip')).toBe('idle')
     }
-    expect(typed(child)).toHaveLength(1) // only the pointer
-    expect(r.runner.stateOf('trip')).toBe('idle')
   })
 
-  it('a terminal-bound command is never typed even when the SDK lists it (a sign-out is the owner’s own)', async () => {
-    const r = mk({ commands: [{ name: 'config' }, { name: 'logout' }, { name: 'resume' }] })
-    const child = await idle(r)
-    for (const name of ['config', 'logout', 'resume'])
-      expect(await r.runner.slash('trip', `/${name}`)).toEqual({ ok: false, text: SLASH_WORDS.terminal(name) })
-    expect(typed(child)).toHaveLength(1)
-  })
-
-  it('a built-in the session does not list is the terminal’s, even with an argument', async () => {
-    const r = mk()
-    await idle(r)
-    // not in this session's list, and a built-in the terminal owns
-    expect((await r.runner.slash('trip', '/model opus')).text).toBe(SLASH_WORDS.terminal('model'))
-  })
-
-  it('an unknown command is answered, never typed', async () => {
-    const r = mk()
-    const child = await idle(r)
-    expect(await r.runner.slash('trip', '/nonsense now')).toEqual({ ok: false, text: SLASH_WORDS.unknown('nonsense') })
-    expect(typed(child)).toHaveLength(1)
-  })
+  // R1-1: the sign-out and sign-in guard holds for every spelling, with or without arguments
+  const SIGN = ['/logout now', '/Logout', '/LOGOUT', '/logout\tx', '/login', '/Login now', '/logout', '  /logout  ']
+  for (const line of SIGN)
+    it(`${JSON.stringify(line)} is refused and never typed`, async () => {
+      for (const commands of [COMMANDS, [{ name: 'logout' }, { name: 'login' }]]) {
+        const r = mk({ commands })
+        const child = await idle(r)
+        expect((await r.runner.slash('trip', line)).ok).toBe(false)
+        expect(typed(child)).toHaveLength(1) // only the pointer
+        expect(r.runner.stateOf('trip')).toBe('idle')
+      }
+    })
 
   it('a path is not a command', async () => {
     const r = mk()
@@ -304,7 +303,7 @@ describe('/context on an SDK thread (#1531)', () => {
   it('a child that cannot answer takes the usual road: the line is typed in', async () => {
     const r = mk()
     const child = await idle(r)
-    expect(await r.runner.slash('trip', '/context')).toEqual({ ok: true, text: SLASH_WORDS.sent('context') })
+    expect(await slashAnswered(r, 'trip', '/context')).toEqual({ ok: true, text: SLASH_WORDS.sent('context') })
     expect(typed(child).at(-1)).toBe('/context')
   })
 
@@ -329,7 +328,7 @@ describe('/context on an SDK thread (#1531)', () => {
       it(name, async () => {
         const r = mk({ contextUsage: answer })
         const child = await idle(r)
-        expect(await r.runner.slash('trip', '/context')).toEqual({ ok: true, text: SLASH_WORDS.sent('context') })
+        expect(await slashAnswered(r, 'trip', '/context')).toEqual({ ok: true, text: SLASH_WORDS.sent('context') })
         expect(typed(child).at(-1)).toBe('/context')
       })
 
@@ -337,7 +336,7 @@ describe('/context on an SDK thread (#1531)', () => {
       const r = mk({ contextUsage: { totalTokens: 1, maxTokens: 2, rawMaxTokens: 2, percentage: 50 } })
       const child = await idle(r)
       ;(child as unknown as { getContextUsage?: unknown }).getContextUsage = undefined
-      expect(await r.runner.slash('trip', '/context')).toEqual({ ok: true, text: SLASH_WORDS.sent('context') })
+      expect(await slashAnswered(r, 'trip', '/context')).toEqual({ ok: true, text: SLASH_WORDS.sent('context') })
       expect(typed(child).at(-1)).toBe('/context')
     })
 
@@ -347,6 +346,8 @@ describe('/context on an SDK thread (#1531)', () => {
       const asked = r.runner.slash('trip', '/context')
       await flush()
       r.clock.advance(CONTEXT_ASK_MS)
+      await flush()
+      r.clock.advance(SLASH_REPLY_MS) // the typed line then waits for the CLI's answer, and none comes
       expect(await asked).toEqual({ ok: true, text: SLASH_WORDS.sent('context') })
       expect(typed(child).at(-1)).toBe('/context')
     })
@@ -355,7 +356,7 @@ describe('/context on an SDK thread (#1531)', () => {
   it('/context with arguments is left to the session', async () => {
     const r = mk({ contextUsage: USAGE })
     const child = await idle(r)
-    await r.runner.slash('trip', '/context now')
+    await slashAnswered(r, 'trip', '/context now')
     expect(typed(child).at(-1)).toBe('/context now')
   })
 })
@@ -371,18 +372,333 @@ it('accepts a command after a transcript-only user message', async () => {
   })
   await flush()
   expect(child.turnOpen).toBe(false)
-  expect(await r.runner.slash('trip', '/review')).toMatchObject({ ok: true })
+  expect(await slashAnswered(r, 'trip', '/review')).toMatchObject({ ok: true })
   expect(typed(child).at(-1)).toBe('/review')
 })
 
 it('returns local slash output in the trace for an accepted command', async () => {
   const r = mk({ commands: [{ name: 'cost' }] })
   const child = await idle(r)
-  expect((await r.runner.slash('trip', '/cost')).ok).toBe(true)
+  expect((await slashAnswered(r, 'trip', '/cost')).ok).toBe(true)
   expect(typed(child).at(-1)).toBe('/cost')
   child.say({ type: 'system', subtype: 'local_command_output', content: 'Total cost: $0.04' })
   child.finishTurn()
   await flush()
   expect(r.runner.stateOf('trip')).toBe('idle')
   expect(JSON.stringify(r.trace.page('trip', 0, 50).events)).toContain('Total cost: $0.04')
+})
+
+// The CLI answers most built-ins as plain text with no turn: a result with `num_turns: 0` and the words in `result`. That text is the thread's
+// answer, not "Sent /x to the session." (#1531).
+describe('the CLI’s own answer to a typed command', () => {
+  const USAGE = { commands: [{ name: 'usage' }, { name: 'review' }, { name: 'compact' }] }
+  const zero = (result: string) => sdkResult({ numTurns: 0, result })
+
+  it('a result that ran no turn is the answer, and the thread gets it instead of "Sent"', async () => {
+    const r = mk({ ...USAGE, script: [[], [zero('Plan usage: 12% of the week used.')]] })
+    const child = await idle(r)
+    expect(await r.runner.slash('trip', '/usage')).toEqual({ ok: true, text: 'Plan usage: 12% of the week used.' })
+    expect(typed(child).at(-1)).toBe('/usage')
+    await flush()
+    expect(r.runner.stateOf('trip')).toBe('idle') // the answered line leaves the session idle
+  })
+
+  it('the answer is waited for, not guessed: nothing is returned before the result arrives', async () => {
+    const r = mk({ ...USAGE, script: [[], [{ hold: 'go' }, zero('late words')]] })
+    const child = await idle(r)
+    const got: unknown[] = []
+    void r.runner.slash('trip', '/usage').then((a) => got.push(a))
+    await flush()
+    expect(got).toEqual([])
+    child.release('go')
+    await flush()
+    expect(got).toEqual([{ ok: true, text: 'late words' }])
+  })
+
+  it('the assistant’s text stands in when the result carries none', async () => {
+    const r = mk({ ...USAGE, script: [[], [sdkAssistantText('You are on the Max plan.'), zero('')]] })
+    await idle(r)
+    expect(await r.runner.slash('trip', '/usage')).toEqual({ ok: true, text: 'You are on the Max plan.' })
+  })
+
+  it('a command that runs a real turn is not an answer: the line reads "Sent" as before', async () => {
+    const r = mk({ ...USAGE, script: [[], [sdkResult({ numTurns: 3, result: 'Reviewed the change.' })]] })
+    await idle(r)
+    expect(await r.runner.slash('trip', '/review')).toEqual({ ok: true, text: SLASH_WORDS.sent('review') })
+  })
+
+  it('a turn that is streaming ends the wait at once, without running the clock out', async () => {
+    const r = mk({ ...USAGE, script: [[], [{ type: 'stream_event', parent_tool_use_id: null, event: {} }]] })
+    await idle(r)
+    expect(await r.runner.slash('trip', '/review')).toEqual({ ok: true, text: SLASH_WORDS.sent('review') })
+  })
+
+  it('no answer in time: the wait ends at the bound and the line reads "Sent"', async () => {
+    const r = mk({ ...USAGE, script: [[], []] })
+    await idle(r)
+    const asked = r.runner.slash('trip', '/usage')
+    await flush()
+    r.clock.advance(SLASH_REPLY_MS - 1)
+    await flush()
+    r.clock.advance(1)
+    expect(await asked).toEqual({ ok: true, text: SLASH_WORDS.sent('usage') })
+  })
+
+  it('an answer that comes after the wait gave up is never carried to the next command', async () => {
+    const r = mk({ ...USAGE, script: [[], [{ hold: 'go' }, zero('stale words')], [zero('fresh words')]] })
+    const child = await idle(r)
+    const first = r.runner.slash('trip', '/usage')
+    await flush()
+    r.clock.advance(SLASH_REPLY_MS)
+    expect((await first).text).toBe(SLASH_WORDS.sent('usage'))
+    child.release('go')
+    await flush()
+    expect(r.runner.stateOf('trip')).toBe('idle')
+    expect(await r.runner.slash('trip', '/usage')).toEqual({ ok: true, text: 'fresh words' })
+  })
+
+  // R1-2: each catch belongs to its own typed line; a result that comes late is its own line's, never the next line's answer
+  it('a late result of a line that gave up is dropped, and the next line gets its own result', async () => {
+    const reply = new SlashReply()
+    const within = <T>(p: Promise<T>, ms = 5) =>
+      Promise.race([p, new Promise<T>((_, no) => setTimeout(() => no(new Error('late')), ms))])
+    const zeroMsg = (result: string) => sdkResult({ numTurns: 0, result }) as never
+    const first = reply.arm(within)
+    expect(await first.text(5)).toBeUndefined() // gave up
+    const second = reply.arm(within)
+    const got = second.text(200)
+    expect(reply.offer(zeroMsg('FIRST'))).toBe(false) // the first line's own late result
+    expect(reply.offer(zeroMsg('SECOND'))).toBe(true)
+    expect(await got).toBe('SECOND')
+  })
+
+  it('a line that ran a turn keeps its place: its result is not the next line’s answer', async () => {
+    const reply = new SlashReply()
+    const within = <T>(p: Promise<T>) => p
+    const first = reply.arm(within)
+    reply.offer({ type: 'stream_event', parent_tool_use_id: null } as never) // a real turn
+    expect(await first.text()).toBeUndefined()
+    const second = reply.arm(within)
+    const got = second.text()
+    reply.offer(sdkResult({ numTurns: 3, result: 'the turn ended' }) as never)
+    reply.offer(sdkResult({ numTurns: 0, result: 'SECOND' }) as never)
+    expect(await got).toBe('SECOND')
+  })
+
+  // R2-1: a restart kills the result of a line typed into the old child; that line's catch must not take the new child's results
+  it('a catch armed under a child that has since ended is dropped, so the next line gets its own result', async () => {
+    let child: object = { n: 1 }
+    const reply = new SlashReply(undefined, () => child)
+    const within = <T>(p: Promise<T>, ms = 5) =>
+      Promise.race([p, new Promise<T>((_, no) => setTimeout(() => no(new Error('late')), ms))])
+    const zeroMsg = (result: string) => sdkResult({ numTurns: 0, result }) as never
+    const first = reply.arm(within)
+    expect(await first.text(5)).toBeUndefined() // gave up, and its child then died with its result
+    child = { n: 2 } // the session restarted
+    const second = reply.arm(within)
+    const got = second.text(200)
+    expect(reply.offer(zeroMsg('SECOND'))).toBe(true)
+    expect(await got).toBe('SECOND')
+    const third = reply.arm(within)
+    const got3 = third.text(200)
+    expect(reply.offer(zeroMsg('THIRD'))).toBe(true)
+    expect(await got3).toBe('THIRD')
+  })
+
+  it('a line still waiting when its child ends gets no answer, and a result from the new child is not credited to it', async () => {
+    let child: object = { n: 1 }
+    const reply = new SlashReply(undefined, () => child)
+    const within = <T>(p: Promise<T>) => p
+    const first = reply.arm(within)
+    const got1 = first.text()
+    child = { n: 2 }
+    expect(reply.offer(sdkResult({ numTurns: 0, result: 'NEW' }) as never)).toBe(false) // no live line waits under the new child
+    expect(await got1).toBeUndefined()
+  })
+
+  // R1-3: the wait for the CLI's words takes what is left of the budget, never a fresh 12 s after a slow command list
+  it('the reply wait is cut to what is left of the budget after a slow command list', async () => {
+    let t = 0
+    const asked: Array<number | undefined> = []
+    const seat: SlashSeat = {
+      state: 'idle',
+      commands: async () => {
+        t += 15_000 // supportedCommands() ran to its bound
+        return [{ name: 'usage' }]
+      },
+      type: () => true,
+      reply: {
+        arm: () => ({
+          text: async (ms) => {
+            asked.push(ms)
+            return undefined
+          },
+          cancel() {},
+        }),
+      },
+    }
+    const out = await answerSlash(seat, '/usage', { now: () => t, budgetMs: 18_000 })
+    expect(asked).toEqual([3_000]) // 18 s less the 15 s spent, not SLASH_REPLY_MS
+    expect(out).toEqual({ ok: true, text: SLASH_WORDS.sent('usage') })
+    t = 0
+    asked.length = 0
+    seat.commands = async () => [{ name: 'usage' }]
+    await answerSlash(seat, '/usage', { now: () => t, budgetMs: 18_000 })
+    expect(asked).toEqual([SLASH_REPLY_MS]) // a quick list keeps the full wait
+  })
+
+  it('/compact keeps its own words and does not wait for an answer', async () => {
+    const r = mk({ ...USAGE, script: [[], []] })
+    await idle(r)
+    expect(await r.runner.slash('trip', '/compact')).toEqual({ ok: true, text: SLASH_WORDS.compacting })
+  })
+
+  it('/context and /mcp keep their own local answers while the catch exists', async () => {
+    const r = mk({
+      ...USAGE,
+      contextUsage: { totalTokens: 89_000, maxTokens: 400_000, rawMaxTokens: 1_000_000, percentage: 22 },
+      mcp: [{ name: 'files', status: 'connected' }],
+      script: [[], [zero('typed instead')]],
+    })
+    const child = await idle(r)
+    expect((await r.runner.slash('trip', '/context')).text).toBe('Context: 89k of 400k tokens (22%).')
+    expect((await r.runner.slash('trip', '/mcp')).text).toBe('files: connected')
+    expect(typed(child)).toHaveLength(1)
+  })
+
+  it('a line that cannot be typed gives its catch up', async () => {
+    const r = mk({ ...USAGE, script: [[], [zero('x')]] })
+    await idle(r)
+    await r.runner.stop('trip')
+    expect(await r.runner.slash('trip', '/usage')).toEqual({ ok: false, text: SLASH_WORDS.notRunning })
+  })
+})
+
+// The SDK's own command list is the gate on an SDK seat; a built-in the terminal opens a menu for is the CLI's to answer here, as plain text
+// with no turn (T3 Code sends these through and shows what comes back).
+describe('built-ins the terminal opens a menu for', () => {
+  const zero = (result: string) => sdkResult({ numTurns: 0, result })
+  const CASES: Array<[string, string]> = [
+    ['/model', 'Current model: sonnet'],
+    ['/effort', 'Effort level: high'],
+    ['/config', 'Config: theme dark, verbose off'],
+    ['/agents', 'Agents: general-purpose, Explore'],
+    ['/output-style', 'Output style: default'],
+    ['/status', 'Status: signed in, 3 MCP servers'],
+    ['/help', 'Help: type / to see commands'],
+  ]
+  for (const [line, words] of CASES)
+    it(`${line} is typed in and the CLI's own words are the answer`, async () => {
+      const name = line.slice(1)
+      const r = mk({ commands: [{ name }], script: [[], [zero(words)]] })
+      const child = await idle(r)
+      expect(await r.runner.slash('trip', line)).toEqual({ ok: true, text: words })
+      expect(typed(child).at(-1)).toBe(line)
+    })
+
+  it('/model with a value is typed as it was written', async () => {
+    const r = mk({ commands: [{ name: 'model' }], script: [[], [zero('Set model to opus')]] })
+    const child = await idle(r)
+    expect((await r.runner.slash('trip', '/model opus')).text).toBe('Set model to opus')
+    expect(typed(child).at(-1)).toBe('/model opus')
+  })
+
+  it('/hooks, when the session does not list it, is typed anyway and the CLI’s own line is shown', async () => {
+    const r = mk({
+      commands: [{ name: 'compact' }],
+      script: [[], [zero('/hooks isn’t available in this environment.')]],
+    })
+    const child = await idle(r)
+    expect(await r.runner.slash('trip', '/hooks')).toEqual({
+      ok: true,
+      text: '/hooks isn’t available in this environment.',
+    })
+    expect(typed(child).at(-1)).toBe('/hooks')
+  })
+
+  it('a name the CLI does not know and does not answer in time reads "no such command"', async () => {
+    const r = mk({ commands: [{ name: 'compact' }], script: [[], []] })
+    await idle(r)
+    expect(await slashAnswered(r, 'trip', '/nonsense now')).toEqual({
+      ok: false,
+      text: SLASH_WORDS.unknown('nonsense'),
+    })
+  })
+
+  it('while a turn runs they wait like any command', async () => {
+    const r = mk({ commands: [{ name: 'config' }] })
+    await r.runner.notify('trip')
+    await flush()
+    expect(await r.runner.slash('trip', '/config')).toEqual({ ok: false, text: SLASH_WORDS.busy })
+  })
+})
+
+// A seat that keeps its settings (SDK Main) changes them for `/model x` and `/effort x`; bare, or without such a seat, the line is typed in.
+describe('/model and /effort with a seat that keeps its settings', () => {
+  function settingsSeat(state: SlashSeat['state'] = 'idle') {
+    const calls: string[] = []
+    const typed: string[] = []
+    const seat: SlashSeat = {
+      state,
+      commands: async () => [{ name: 'model' }, { name: 'effort' }],
+      type: (line) => {
+        typed.push(line)
+        return true
+      },
+      settings: {
+        setModel: async (m) => void calls.push(`model:${m}`),
+        setEffort: async (l) => void calls.push(`effort:${l}`),
+      },
+    }
+    return { seat, calls, typed }
+  }
+
+  it('changes the model and the effort and types nothing', async () => {
+    const { seat, calls, typed } = settingsSeat()
+    expect((await answerSlash(seat, '/model sonnet')).ok).toBe(true)
+    expect((await answerSlash(seat, '/model default')).ok).toBe(true)
+    expect((await answerSlash(seat, '/effort max')).ok).toBe(true)
+    expect((await answerSlash(seat, '/effort auto')).ok).toBe(true)
+    expect(calls).toEqual(['model:sonnet', 'model:null', 'effort:max', 'effort:null'])
+    expect(typed).toEqual([])
+  })
+
+  it('refuses a value that is not a model name or an effort level, and changes nothing', async () => {
+    const { seat, calls, typed } = settingsSeat()
+    for (const line of [
+      '/model sonnet extra',
+      '/model $(id)',
+      '/model --x',
+      '/model ../a',
+      '/effort turbo',
+      '/effort high now',
+    ]) {
+      expect((await answerSlash(seat, line)).ok).toBe(false)
+    }
+    expect(calls).toEqual([])
+    expect(typed).toEqual([])
+  })
+
+  it('leaves bare /model and bare /effort to the CLI, typed in as before', async () => {
+    const { seat, calls, typed } = settingsSeat()
+    await answerSlash(seat, '/model', { budgetMs: 1 })
+    await answerSlash(seat, '/effort', { budgetMs: 1 })
+    expect(typed).toEqual(['/model', '/effort'])
+    expect(calls).toEqual([])
+  })
+
+  it('waits for an idle session, and says so when a change fails', async () => {
+    const busy = settingsSeat('running')
+    expect(await answerSlash(busy.seat, '/model opus')).toEqual({ ok: false, text: SLASH_WORDS.busy })
+    const off = settingsSeat('off')
+    expect(await answerSlash(off.seat, '/model opus')).toEqual({ ok: false, text: SLASH_WORDS.notRunning })
+    const broken = settingsSeat()
+    broken.seat.settings = {
+      setModel: async () => {
+        throw new Error('no')
+      },
+      setEffort: async () => {},
+    }
+    expect((await answerSlash(broken.seat, '/model opus')).ok).toBe(false)
+  })
 })

@@ -476,7 +476,7 @@ race_mode() {
   n="$(git rev-list --count "$old..$new" 2>/dev/null || echo '?')"
   f="$(swift_touched "$plan" "$theirs")" && { echo "full: $(first_touch "$old" "$new" "$f") changes $f, in a Swift package this change builds"; return; }
   # a change that ran any suite: the new commits may reach it (tests read and import across the tree), so it runs again
-  suites="$(grep -Ev $'^(typecheck|lint|notices|personal|size|retries|timing|pre-land|swift build \\(.*|swift parse \\(.*|\t.*)$' <<<"$plan" | paste -sd, -)"
+  suites="$(grep -Ev $'^(typecheck|nyx-typecheck|lint|notices|personal|size|retries|timing|pre-land|swift build \\(.*|swift parse \\(.*|\t.*)$' <<<"$plan" | paste -sd, -)"
   if [ -n "$suites" ]; then
     echo "full: $n new commit(s), first $(first_touch "$old" "$new"), and this change ran ${suites}"
     return

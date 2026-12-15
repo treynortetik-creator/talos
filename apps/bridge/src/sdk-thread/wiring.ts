@@ -204,8 +204,15 @@ export function createSdkRunner(p: SdkWiringPieces) {
       else await p.post?.(id, SLASH_WORDS.stale)?.catch(() => undefined)
       return
     }
-    const text = !fresh ? SLASH_WORDS.stale : (await runner.slash(id, wake.text ?? '')).text
-    await p.post?.(id, text)?.catch(() => undefined)
+    if (!fresh) {
+      await p.post?.(id, SLASH_WORDS.stale)?.catch(() => undefined)
+      return
+    }
+    // a command can wait for the CLI's answer (up to 12 s): it runs apart from the wake loop, so a Stop for this thread is not held behind it
+    void runner
+      .slash(id, wake.text ?? '')
+      .then((a) => p.post?.(id, a.text)?.catch(() => undefined))
+      .catch(() => p.audit('sdk_slash_failed', { thread: id }))
   }
   let prunedAt = Number.NEGATIVE_INFINITY
   let backfilledAt = Number.NEGATIVE_INFINITY

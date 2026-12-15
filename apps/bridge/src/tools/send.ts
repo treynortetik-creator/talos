@@ -27,6 +27,7 @@ import {
   assertFrameFits,
   BridgeNotRunningError,
   MainNotAnsweringError,
+  OutboxEnqueueError,
   RelayRejectedError,
   SendCancelledError,
 } from '../transport.ts'
@@ -83,6 +84,7 @@ function neverDelivered(e: unknown): boolean {
     e instanceof BridgeNotRunningError ||
     e instanceof MainNotAnsweringError ||
     e instanceof SendCancelledError ||
+    e instanceof OutboxEnqueueError ||
     e instanceof BridgeRefusedError
   )
     return true
@@ -402,6 +404,8 @@ export const attach: ToolRecord = {
       ctx.media.checkUploadable(path, workerOpts(ctx))
       const title = str(args.title)
       const ref = await ctx.media.upload(path, { sender: workerOpts(ctx), ...(title ? { name: title } : {}) })
+      // the thread may have been archived while the file uploaded
+      postThreadArg(ctx, args)
       const message: MessageT = {
         id: newId('m'),
         thread_id: threadId,

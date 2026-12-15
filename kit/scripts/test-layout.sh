@@ -294,5 +294,9 @@ Y="$SB/lone"; mkagent "$Y" 1; rm -f "$Y/scripts/_talos_layout.py"
 out="$(cd "$Y" && bash scripts/wiki-search.sh zorptastic 2>&1)"
 <<<"$out" grep -q '^  wiki/concepts/zorptastic-widgets.md$' && ok "a lone scripts/ copy without _talos_layout.py still searches a layout-1 wiki" || no "lone copy of wiki-search.sh" "$out"
 
+B="$SB/bom"; mkagent "$B" 2; printf '\357\273\277layout=2\n' > "$B/.talos-version"
+out="$(cd "$B" && bash scripts/wiki-search.sh zorptastic 2>&1)"; rc=$?
+{ [ "$rc" = 0 ] && <<<"$out" grep -q '^  memory/wiki/concepts/zorptastic-widgets.md$'; } && ok "a UTF-8 BOM before the layout line still finds the layout-2 wiki" || no "wiki-search.sh with a BOM-prefixed .talos-version" "rc=$rc $out"
+
 echo "layout: PASS $PASS FAIL $FAIL"
 [ "$FAIL" = 0 ]

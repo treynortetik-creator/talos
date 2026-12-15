@@ -621,7 +621,7 @@ function dailyRetryAfterS(db: RelayServices['db'], now: number, used: number, in
   if (incoming > cap) return undefined
   const rows = db
     .prepare(
-      `select created_at at, size from core_media m where origin = 'app' and created_at >= ?
+      `select created_at at, size from core_media m where origin = 'app' and created_at > ?
          and not exists (select 1 from core_share_uploads s where s.media_id = m.media_id) order by created_at`,
     )
     .all(now - DAY_MS) as Array<{ at: number; size: number }>
@@ -711,7 +711,9 @@ routes.get('/media/:id', requireSession, (c) => {
     ETag: `"${row.sha256}"`,
     'Cache-Control': 'private, max-age=3600',
   })
-  const range = parseRange(c.req.header('range'), size)
+  // A stale `If-Range` validator (RFC 9110 13.1.5) means the saved prefix belongs to other bytes: send everything.
+  const ifRange = c.req.header('if-range')?.trim()
+  const range = ifRange && ifRange !== base.ETag ? null : parseRange(c.req.header('range'), size)
   if (range === 'unsatisfiable')
     return new Response(null, { status: 416, headers: { ...base, 'Content-Range': `bytes */${size}` } })
   if (range) {

@@ -599,6 +599,15 @@ Describe '"Pair a phone..." in the menu: only while the dot is green (Pantheon, 
     $i.Text | Should Be 'Pair a phone (once the dot is green)'
     (Get-TalosPairItem ([pscustomobject]@{ Colour = 'green'; Main = 'unknown' })).Enabled | Should Be $false
   }
+  It 'is greyed, with its own reason, while Main is up but its bridge is not live (main=no_bridge)' {
+    $v = Get-TalosTrayView "isolated=yes`nsupervisor=active main=no_bridge launch=approved"
+    $v.Colour | Should Be 'amber'
+    $v.Words | Should Match 'isn.t connected'
+    $i = Get-TalosPairItem $v
+    $i.Enabled | Should Be $false
+    $i.Text | Should Be 'Pair a phone (the phone link is not connected)'
+    (Get-TalosPairItem ([pscustomobject]@{ Colour = 'green'; Main = 'no_bridge' })).Enabled | Should Be $false
+  }
   It 'names pair.py''s silent-end error' {
     (Get-TalosPairText ([pscustomobject]@{ event = 'error'; code = 'enroll' })) | Should Match '^Pairing stopped \(enroll\)'
   }

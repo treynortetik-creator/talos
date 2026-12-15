@@ -44,6 +44,21 @@ public enum TalosAppLocator {
     return Found(command: [runner, "run", cli], env: env)
   }
 
+  /// The second line of the wrapper `apps/bridge/scripts/install.sh` writes (its `WRAPPER_MARK`).
+  public static let installerWrapperMark = "# talos-app-wrapper (written by apps/bridge/scripts/install.sh)"
+
+  /// The wrapper the installer put at `~/.local/bin/talos-app`, for a standard install whose `talos_app_command` is empty and whose
+  /// login PATH does not list that folder. It is a fixed path under the owner's home, never read from desktop.json or the agent folder,
+  /// and only taken when the file is executable and its second line is the installer's mark (a file of that name the installer did not
+  /// write is left alone, as install.sh itself does). nil otherwise.
+  public static func installerWrapper(home: String, readFile: (String) -> Data?, isExecutable: (String) -> Bool) -> String? {
+    let path = home + "/.local/bin/talos-app"
+    guard isExecutable(path), let data = readFile(path), let text = String(data: data.prefix(4096), encoding: .utf8) else { return nil }
+    let lines = text.split(separator: "\n", maxSplits: 2, omittingEmptySubsequences: false)
+    guard lines.count >= 2, lines[1] == installerWrapperMark else { return nil }
+    return path
+  }
+
   /// An absolute path for a program name: `~` expanded, a bare name looked up on the login PATH and the usual install
   /// folders. The processes we start (`Process`, SwiftTerm's execve) do no PATH search of their own, so `bun run ...` typed
   /// in Settings must be resolved here (audit review: it threw "bun doesn't exist").

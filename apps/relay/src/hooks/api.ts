@@ -360,10 +360,13 @@ export function apiRoutes(): Hono<AppEnv> {
       if (!split.extra.bot_user_id) delete latest.bot_user_id
       latest.bot_relearn_at = String(r.now()) // the owner side holds bots back again while it relearns (identity.ts)
     }
+    // Resume only when the pause this save started with is still the current one; a status change made while the
+    // vendor call was pending (a pause confirmed to the user) stays.
+    const now = getConn(r, conn.id)
+    const unchanged = !now || (now.status === conn.status && now.paused_reason === conn.paused_reason)
     updateConn(r, conn.id, {
       extra: latest,
-      status: conn.status === 'paused' ? 'active' : conn.status,
-      paused_reason: null,
+      ...(unchanged ? { status: conn.status === 'paused' ? 'active' : conn.status, paused_reason: null } : {}),
     })
     if (!mod.poll) return c.json({ ok: true })
     pollSoon(r, conn.id, conn.integration === 'rss' && latest.feed_url !== previous?.feed_url)

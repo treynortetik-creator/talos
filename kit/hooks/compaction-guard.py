@@ -9,7 +9,9 @@ reply that is still owed.
 
 ROLES (argv[1])
   save   PreCompact: write <state>/compaction-carry.md. Contents, each only if there is something to say:
-           - recent corrections: entries of .learnings/LEARNINGS.md dated in the last 3 days, newest first, capped;
+           - recent corrections, newest first, capped (a line saying how many older ones did not fit when the cap cuts): entries of
+             .learnings/LEARNINGS.md (and a root LEARNINGS.md) dated in the last 3 days, as a `## date` section or a one-line bullet
+             that starts with a date, and this project's own auto memories of `type: feedback` changed in the last 3 days;
            - an open hands-free window (minutes left);
            - a note that a chat reply was owed for THIS session.
   show   print the current carry file (debugging).
@@ -26,7 +28,9 @@ A thread session whose own state hook is registered (TALOS_SESSION_ROLE=worker a
 Never blocks, never writes outside <state>. FAILS OPEN, ALWAYS. Kill switch: compaction-guard.off
 """
 import os
+import json
 import re
+import stat
 import sys
 import time
 
@@ -37,42 +41,279 @@ KILL_NAME = "compaction-guard.off"
 CORR_DAYS = 3
 CORR_CHARS = 3500          # the whole corrections block; a runaway log must not become a context problem of its own
 ENTRY_CHARS = 700
-LEARNINGS = ("LEARNINGS.md",)
+# the learnings files, relative to the agent folder: the usual place, and (optional) a root-level file
+LEARNINGS = (os.path.join(".learnings", "LEARNINGS.md"), "LEARNINGS.md")
+# a one-line dated entry: "- 2026-06-01: text", "- **2026-06-01 06:42** text", "* [2026-06-01] text"
+DATED_BULLET = re.compile(r"^[ \t]*[-*][ \t]+(?:\*\*|\[)?[ \t]*(20\d\d-\d\d-\d\d)(?!\d)[ \t]*[^\n]*", re.M)
+MEMORY_MAX_BYTES = 6000    # read no more than this of one auto memory
+MEMORY_FILES_MAX = 200     # look at no more files than this in the memory folder (the newest ones)
+SLUG_MAX = 200             # Claude Code cuts a project folder's name here and adds a hash of the whole path
+SETTINGS_MAX_BYTES = 262144
 
 
 def carry_path():
     return os.path.join(C.state_dir(), "compaction-carry.md")
 
 
+def _flat(text):
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _bullets(text, days):
+    """(day, text) for every single-line dated bullet whose date is in `days`; the text keeps its date."""
+    out = []
+    for m in DATED_BULLET.finditer(text):
+        if m.group(1) in days:
+            line = re.sub(r"^[ \t]*[-*][ \t]+", "", m.group(0))
+            out.append((m.group(1), _flat(line.replace("**", ""))[:ENTRY_CHARS]))
+    return out
+
+
+def _sections(text, days):
+    out = []
+    for sec in re.split(r"\n(?=## )", text):
+        if not sec.startswith("## "):
+            continue
+        head = sec.split("\n", 1)[0]
+        m = re.search(r"20\d\d-\d\d-\d\d", head)
+        if not m or m.group(0) not in days:
+            continue
+        body = sec.split("\n", 1)[1] if "\n" in sec else ""
+        happened = re.search(r"\*\*What happened:\*\*\s*(.+?)(?=\n\*\*|\Z)", body, re.S)
+        rule = re.search(r"\*\*Rule[^*]*\*\*\s*(.+?)(?=\n\*\*|\Z)", body, re.S)
+        parts = [head[3:].strip()]
+        if happened:
+            parts.append("what happened: " + happened.group(1))
+        if rule:
+            parts.append("rule: " + rule.group(1))
+        out.append((m.group(0), _flat(" | ".join(parts))[:ENTRY_CHARS]))
+    return out
+
+
+def _hash36(text):
+    """Claude Code's 32-bit string hash (h = h*31 + unit, over UTF-16 code units, wrapped to a signed 32-bit int), as abs() in base 36."""
+    h = 0
+    raw = text.encode("utf-16-le", errors="surrogatepass")
+    for i in range(0, len(raw), 2):
+        h = (h * 31 + raw[i] + (raw[i + 1] << 8)) & 0xFFFFFFFF
+    if h >= 0x80000000:
+        h -= 0x100000000
+    h = abs(h)
+    digits = "0123456789abcdefghijklmnopqrstuvwxyz"
+    out = ""
+    while h:
+        h, r = divmod(h, 36)
+        out = digits[r] + out
+    return out or "0"
+
+
+def project_slug(path):
+    """How Claude Code names a project's folder under ~/.claude/projects: every character that is not a letter or a digit becomes '-';
+    a name over 200 characters is cut there and followed by '-' and the hash of the whole path."""
+    # Claude Code's regex runs over UTF-16 units: a character outside the BMP is two units, so two dashes (else two projects share a folder)
+    slug = re.sub(r"[^A-Za-z0-9]", lambda m: "--" if ord(m.group(0)) > 0xFFFF else "-", path)
+    if len(slug) <= SLUG_MAX:
+        return slug
+    return "%s-%s" % (slug[:SLUG_MAX], _hash36(path))
+
+
+def _first_line(path):
+    return _read_small(path).split("\n", 1)[0].strip()
+
+
+def canonical_root(project):
+    """The folder Claude Code files this project's memory under: the main worktree for a linked worktree, the repository root for a
+    subfolder, the folder itself when there is no git. None when unsure (an odd .git, a bare or moved repository): carry nothing then."""
+    d = os.path.normpath(project)
+    for _ in range(64):
+        g = os.path.join(d, ".git")
+        try:
+            mode = os.lstat(g).st_mode
+        except OSError:
+            mode = None
+        if mode is not None:
+            if stat.S_ISDIR(mode):
+                return d
+            if not stat.S_ISREG(mode):
+                return None
+            line = _first_line(g)
+            if not line.startswith("gitdir:"):
+                return None
+            gitdir = os.path.normpath(os.path.join(d, line[len("gitdir:"):].strip()))
+            common_line = _first_line(os.path.join(gitdir, "commondir"))
+            if not common_line:
+                return None                 # a submodule or something else: not sure whose folder that is
+            common = os.path.normpath(os.path.join(gitdir, common_line))
+            if os.path.basename(common) != ".git" or not os.path.isdir(common):
+                return None
+            # as Claude Code checks: the worktree's folder sits at <common>/worktrees/<name>, and its own gitdir file (read relative to
+            # that folder) points back at this .git file; anything else is not trusted (a crafted .git could name another project)
+            if os.path.realpath(os.path.dirname(gitdir)) != os.path.realpath(os.path.join(common, "worktrees")):
+                return None
+            back = _first_line(os.path.join(gitdir, "gitdir"))
+            if not back or os.path.realpath(os.path.join(gitdir, back)) != os.path.realpath(g):
+                return None
+            return os.path.dirname(common)
+        parent = os.path.dirname(d)
+        if parent == d:
+            return os.path.normpath(project)
+        d = parent
+    return None
+
+
+def _settings_dir_value(path):
+    """The autoMemoryDirectory string of a settings file, "" when the file has none, None when it cannot be read. A linked settings file
+    (a dotfiles setup) is followed, as Claude Code follows it; what it points at must still be a regular file."""
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+    except FileNotFoundError:
+        return ""
+    except OSError:
+        return None
+    try:
+        with os.fdopen(fd, "rb") as fh:
+            if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+                return None
+            data = json.loads(fh.read(SETTINGS_MAX_BYTES).decode("utf-8", errors="replace"))
+    except Exception:
+        return None
+    if not isinstance(data, dict) or data.get("autoMemoryDirectory") is None:
+        return ""
+    v = data.get("autoMemoryDirectory")
+    return v if isinstance(v, str) else None
+
+
+def memory_dir():
+    """THIS agent's auto-memory folder (never another project's), or None when unsure."""
+    project = os.environ.get("CLAUDE_PROJECT_DIR") or C.ROOT
+    if not project or not os.path.isabs(project):
+        return None
+    if os.environ.get("CLAUDE_COWORK_MEMORY_PATH_OVERRIDE"):
+        return None
+    root = canonical_root(project)
+    if not root:
+        return None
+    base = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
+    # an autoMemoryDirectory in the project's own settings is not read here: carry nothing rather than guess
+    for rel in (".claude/settings.json", ".claude/settings.local.json"):
+        if _settings_dir_value(os.path.join(root, rel)) != "":
+            return None
+    custom = _settings_dir_value(os.path.join(base, "settings.json"))
+    if custom is None:
+        return None
+    if custom:
+        if custom.startswith("~/"):
+            rel = os.path.normpath(custom[2:] or ".")
+            if rel in (".", "..") or rel.startswith(".." + os.sep):
+                return None
+            custom = os.path.join(os.path.expanduser("~"), custom[2:])
+        custom = os.path.normpath(custom)
+        if not os.path.isabs(custom) or len(custom) < 3 or "\x00" in custom:
+            return None
+        return custom
+    return os.path.join(base, "projects", project_slug(root), "memory")
+
+
+def _read_small(path):
+    """Text of a regular file that is not a link, or ''. Never raises."""
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+        with os.fdopen(fd, "rb") as fh:
+            if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+                return ""
+            return fh.read(MEMORY_MAX_BYTES).decode("utf-8", errors="replace")
+    except Exception:
+        return ""
+
+
+def feedback_memories(days):
+    """((day, mtime, text) list, number of in-window memories left unlooked-at by the file cap) for this project's recent `type: feedback`
+    auto memories, newest first. Any problem means nothing for that file (or at all); the text is defused like a note's text, and a memory
+    cannot be carried without the defuse helper."""
+    out, cut = [], 0
+    try:
+        import _talos_defuse as D
+        folder = memory_dir()
+        if not folder or not os.path.isdir(folder):
+            return out, 0
+        files = []
+        for name in os.listdir(folder):
+            try:
+                if not name.endswith(".md") or name == "MEMORY.md":
+                    continue
+                path = os.path.join(folder, name)
+                st = os.lstat(path)
+                if stat.S_ISREG(st.st_mode):
+                    files.append((st.st_mtime, name, path))
+            except Exception:
+                continue
+        files.sort(reverse=True)                # newest first, so the cap drops the oldest
+        for mtime, name, path in files[:MEMORY_FILES_MAX]:
+            try:
+                day = time.strftime("%Y-%m-%d", time.localtime(mtime))
+                if day not in days:
+                    continue
+                text = _read_small(path)
+                m = re.match(r"---[ \t]*\n(.*?)\n---[ \t]*(?:\n(.*))?\Z", text, re.S)
+                if not m or not re.search(r"^type:[ \t]*[\"']?feedback[\"']?[ \t]*$", m.group(1), re.M):
+                    continue
+                desc = re.search(r"^description:[ \t]*(.+)$", m.group(1), re.M)
+                parts = ["feedback memory"]
+                if desc:
+                    parts.append(desc.group(1).strip(" \t\"'"))
+                if m.group(2):
+                    parts.append(m.group(2))
+                if len(parts) > 1:
+                    out.append((day, mtime, D.defuse(_flat(" | ".join(parts)))[:ENTRY_CHARS]))
+            except Exception:
+                continue
+        for mtime, name, path in files[MEMORY_FILES_MAX:]:     # not looked at, but they would have been candidates
+            if time.strftime("%Y-%m-%d", time.localtime(mtime)) in days:
+                cut += 1
+    except Exception:
+        return [], 0
+    return out, cut
+
+
 def corrections():
     days = {time.strftime("%Y-%m-%d", time.localtime(time.time() - 86400 * i)) for i in range(CORR_DAYS)}
-    items = []
-    for name in LEARNINGS:
-        text = C.read_contained(os.path.join(C.ROOT, ".learnings", name))
-        for sec in re.split(r"\n(?=## )", text):
-            if not sec.startswith("## "):
-                continue
-            head = sec.split("\n", 1)[0]
-            m = re.search(r"20\d\d-\d\d-\d\d", head)
-            if not m or m.group(0) not in days:
-                continue
-            body = sec.split("\n", 1)[1] if "\n" in sec else ""
-            happened = re.search(r"\*\*What happened:\*\*\s*(.+?)(?=\n\*\*|\Z)", body, re.S)
-            rule = re.search(r"\*\*Rule[^*]*\*\*\s*(.+?)(?=\n\*\*|\Z)", body, re.S)
-            parts = [head[3:].strip()]
-            if happened:
-                parts.append("what happened: " + happened.group(1))
-            if rule:
-                parts.append("rule: " + rule.group(1))
-            items.append((m.group(0), re.sub(r"\s+", " ", " | ".join(parts)).strip()[:ENTRY_CHARS]))
-    items.sort(key=lambda x: x[0], reverse=True)
+    items = []                                  # (day, mtime, position, text); newest first after the sort
+    pos = 0
+    for rel in LEARNINGS:
+        path = os.path.join(C.ROOT, rel)
+        text = C.read_contained(path)
+        if text:
+            try:
+                mtime = os.stat(path).st_mtime
+            except OSError:
+                mtime = 0.0
+            secs = _sections(text, days)
+            carried = [t.replace("**", "") for _, t in secs]
+            # a dated bullet written inside a section whose text is carried already is the same correction: once
+            buls = [(d, t) for d, t in _bullets(text, days) if not any(t in c for c in carried)]
+            for d, t in secs + buls:
+                pos += 1
+                items.append((d, mtime, pos, t))
+    mem, cut = feedback_memories(days)
+    for d, mtime, t in mem:
+        pos += 1
+        items.append((d, mtime, pos, t))
+    seen, unique = set(), []
+    for item in items:                          # the same entry in two places is carried once
+        if item[3] and item[3] not in seen:
+            seen.add(item[3])
+            unique.append(item)
+    unique.sort(key=lambda x: (x[0], x[1], x[2]), reverse=True)
     out, used = [], 0
-    for day, txt in items:
+    for _, _, _, txt in unique:
         line = "- " + txt
         if used + len(line) > CORR_CHARS:
             break
         out.append(line)
         used += len(line)
+    left = len(unique) - len(out) + cut
+    if left:                                    # the budget or the file cap cut entries: say how many (the newest come first, so these are the older ones)
+        out.append("(%d older corrections not carried)" % left)
     return out
 
 

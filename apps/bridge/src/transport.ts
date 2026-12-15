@@ -58,6 +58,9 @@ function isOwnNotice(type: string, json: string): boolean {
   }
 }
 
+/** The outbox insert failed, so the frame was never queued or sent: nothing can deliver it. */
+export class OutboxEnqueueError extends Error {}
+
 /** The relay closes the socket (and HTTP answers 413) for any frame whose JSON text is over MAX_FRAME_BYTES. */
 export class FrameTooLargeError extends Error {
   constructor(
@@ -229,7 +232,11 @@ export class LiveTransport implements Transport {
 
   async sendDurable(frame: Frame): Promise<DurableResult> {
     assertFrameFits(frame)
-    this.store.outboxAdd(frame.id, frame.type, JSON.stringify(frame), this.clock.now())
+    try {
+      this.store.outboxAdd(frame.id, frame.type, JSON.stringify(frame), this.clock.now())
+    } catch (e) {
+      throw new OutboxEnqueueError((e as Error).message, { cause: e })
+    }
     if (this.client.connected) {
       const acked = new Promise<Settled>((resolve) => this.waiters.set(frame.id, resolve))
       let timer: unknown

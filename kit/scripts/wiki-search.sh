@@ -22,7 +22,7 @@ if [ -z "$WIKI" ]; then
   WIKI=wiki
   HERE="$(cd "$(dirname "$0")" && pwd)"
   AGENT_DIR="$(python3 "$HERE/_agent_root.py" "$0" 1 2>/dev/null)" || AGENT_DIR="$(cd "$HERE/.." && pwd)"
-  if grep -qi '^[[:space:]]*layout' "$AGENT_DIR/.talos-version" 2>/dev/null; then      # only then is a resolver needed
+  if grep -qiE $'^(\xef\xbb\xbf)?[[:space:]]*layout' "$AGENT_DIR/.talos-version" 2>/dev/null; then      # only then is a resolver needed
     [ -f "$HERE/_talos_layout.py" ] || { echo "! $AGENT_DIR/.talos-version has a layout line but $HERE/_talos_layout.py is missing: refusing to guess where the wiki is"; exit 2; }
     _w="$(python3 "$HERE/_talos_layout.py" "$AGENT_DIR" wiki)" || exit 2
     if [ "$_w" != "$AGENT_DIR/wiki" ]; then

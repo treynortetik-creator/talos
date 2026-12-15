@@ -18,3 +18,15 @@ fresh; sib mac-v0.1.19; prepare --repo-url "$ORIGIN"; rc=$?
 [ "$rc" = 20 ] && head_is "$S" && ok "prepare: with no --release-version a sibling is local-commits as before" || bad "no release version: exit $rc, result $(res)"
 fresh; sib mac-v0.1.18; prepare --repo-url "/nonexistent/never" --release-version 0.1.26; rc=$?
 [ "$rc" = 20 ] && head_is "$S" && ok "prepare: when the tag list cannot be asked for, a sibling is refused (fail closed)" || bad "ls-remote fails: exit $rc, result $(res)"
+# a checkout on a PRERELEASE tag (mac-v0.1.29) updating to the next release (0.1.30): the release being moved to is the --release-version
+fresh; sib mac-v0.1.29; prepare --repo-url "$ORIGIN" --version 0.1.30 --release-version 0.1.30; rc=$?
+[ "$rc" = 0 ] && head_is "$B" && ok "prepare: a checkout on mac-v0.1.29 moves to release 0.1.30" || bad "prerelease to release: exit $rc, result $(res)"
+fresh; sib; prepare --repo-url "$ORIGIN" --version 0.1.30 --release-version 0.1.30; rc=$?
+[ "$rc" = 20 ] && head_is "$S" && [ "$(res)" = '{"v":1,"ok":false,"step":"prepare","why":"local-commits"}' ] && ok "prepare: a real local commit (no release tag) is still refused for 0.1.30" || bad "local commit: exit $rc, result $(res)"
+fresh; sib mac-v0.1.35; prepare --repo-url "$ORIGIN" --version 0.1.35 --release-version 0.1.35; rc=$?
+[ "$rc" = 20 ] && head_is "$S" && ok "prepare: a commit tagged with the release's own version is not a lower release" || bad "same version tag: exit $rc, result $(res)"
+# the way back: a sibling prepared and then a failed swap must end restored on the sibling, with the arguments the app builds for the swap
+fresh; sib mac-v0.1.28; prepare --repo-url "$ORIGIN" --version 0.1.30 --release-version 0.1.30; : > "$STUBLOG"
+INSTALL_RC=9 bash "$APPLY" --swap --checkout "$T/co" --commit "$B" --to "$S" --zip "$ZIP" --sha256 "$PIN" --team ABCDE12345 --dest "$DEST" \
+  --result "$T/result.json" --version 0.1.30 --repo-url "$ORIGIN" --release-version 0.1.30 >"$T/out.log" 2>&1; rc=$?
+[ "$rc" = 21 ] && head_is "$S" && [ "$(res)" = '{"v":1,"ok":false,"step":"swap","why":"app_check","restored":true}' ] && ok "swap: a failed install after a sibling was prepared puts the checkout back on the sibling" || bad "sibling swap fails: exit $rc, head $(git -C "$T/co" rev-parse --short HEAD), result $(res)"

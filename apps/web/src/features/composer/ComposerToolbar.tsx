@@ -4,14 +4,17 @@ import {
   type KeyboardEvent,
   type MouseEventHandler,
   type RefObject,
+  useEffect,
   useRef,
+  useState,
 } from 'react'
 import { cn } from '../../ui/cn.ts'
-import { IconBug, IconCamera, IconFile, IconImage, IconPlus, IconSend } from '../../ui/icons.tsx'
+import { IconBug, IconCamera, IconFile, IconImage, IconPlus, IconSend, IconStop } from '../../ui/icons.tsx'
 import { Popover, PopoverContent, PopoverTrigger } from '../../ui/index.ts'
 import { BUG_LABEL } from '../bugreport/BugButton.tsx'
 import { openBugReport } from '../bugreport/store.ts'
 import type { useSlashPicker } from '../session/SlashPicker.tsx'
+import type { ComposerStop } from './useComposerStop.ts'
 
 type Which = 'photos' | 'camera' | 'files'
 
@@ -37,10 +40,19 @@ export function ComposerToolbar(p: {
   /** An attachment is still uploading: Send waits for it, and a tap says so. */
   waiting: boolean
   tooLong: boolean
+  /** The session answering this thread is working: with nothing to send, the button is Stop. */
+  stop: ComposerStop
   onSend: () => void
 }) {
   const { text, picker } = p
   const attach = useRef<HTMLButtonElement>(null)
+  // Sending empties the box, which would turn Send into Stop under a second tap: for a moment after a send it stays Send
+  const [justSent, setJustSent] = useState(false)
+  useEffect(() => {
+    if (!justSent) return
+    const t = setTimeout(() => setJustSent(false), 600)
+    return () => clearTimeout(t)
+  }, [justSent])
   const attachButton = (
     <button
       ref={attach}
@@ -165,52 +177,68 @@ export function ComposerToolbar(p: {
             </PopoverContent>
           </Popover>
         )}
-        <button
-          type="button"
-          aria-label="Send"
-          aria-disabled={!p.canSend || p.tooLong || undefined}
-          // A click must not pull focus off the box.
-          onMouseDown={(e) => e.preventDefault()}
-          title={p.waiting ? 'Waiting for the upload' : undefined}
-          data-waiting={p.waiting || undefined}
-          onClick={(e) => {
-            if (!p.canSend) {
-              if (p.waiting) p.onSend() // sends nothing: the box says it is waiting for the upload
-              return
-            }
-            p.onSend()
-            // From the keyboard (Enter or Space on Send: detail 0) focus goes back to the box, so a second Enter or Space lands
-            // in the box
-            if (e.detail === 0) p.taRef.current?.focus({ preventScroll: true })
-          }}
-          className={cn(
-            'composer-send grid size-[min(2.75rem,52px)] shrink-0 place-items-center rounded-pill bg-accent text-on-accent transition-opacity duration-[var(--dur-1)]',
-            (!p.canSend || p.tooLong) && 'opacity-40',
-          )}
-        >
-          {p.waiting ? (
-            <svg
-              aria-hidden="true"
-              viewBox="0 0 24 24"
-              width="20"
-              height="20"
-              className="animate-spin motion-reduce:animate-none"
-            >
-              <circle
-                cx="12"
-                cy="12"
-                r="9"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.5"
-                strokeDasharray="42 100"
-                strokeLinecap="round"
-              />
-            </svg>
-          ) : (
-            <IconSend />
-          )}
-        </button>
+        {p.stop.can && !p.canSend && !p.waiting && !justSent ? (
+          <button
+            type="button"
+            aria-label="Stop"
+            data-testid="composer-stop"
+            disabled={p.stop.busy}
+            // A click must not pull focus off the box.
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={(e) => p.stop.stop(e.detail === 0)}
+            className="composer-send grid size-[min(2.75rem,52px)] shrink-0 place-items-center rounded-pill bg-accent text-on-accent disabled:opacity-40"
+          >
+            <IconStop />
+          </button>
+        ) : (
+          <button
+            type="button"
+            aria-label="Send"
+            aria-disabled={!p.canSend || p.tooLong || undefined}
+            // A click must not pull focus off the box.
+            onMouseDown={(e) => e.preventDefault()}
+            title={p.waiting ? 'Waiting for the upload' : undefined}
+            data-waiting={p.waiting || undefined}
+            onClick={(e) => {
+              if (!p.canSend) {
+                if (p.waiting) p.onSend() // sends nothing: the box says it is waiting for the upload
+                return
+              }
+              p.onSend()
+              setJustSent(true)
+              // From the keyboard (Enter or Space on Send: detail 0) focus goes back to the box, so a second Enter or Space lands
+              // in the box
+              if (e.detail === 0) p.taRef.current?.focus({ preventScroll: true })
+            }}
+            className={cn(
+              'composer-send grid size-[min(2.75rem,52px)] shrink-0 place-items-center rounded-pill bg-accent text-on-accent transition-opacity duration-[var(--dur-1)]',
+              (!p.canSend || p.tooLong) && 'opacity-40',
+            )}
+          >
+            {p.waiting ? (
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                width="20"
+                height="20"
+                className="animate-spin motion-reduce:animate-none"
+              >
+                <circle
+                  cx="12"
+                  cy="12"
+                  r="9"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.5"
+                  strokeDasharray="42 100"
+                  strokeLinecap="round"
+                />
+              </svg>
+            ) : (
+              <IconSend />
+            )}
+          </button>
+        )}
       </div>
     </>
   )

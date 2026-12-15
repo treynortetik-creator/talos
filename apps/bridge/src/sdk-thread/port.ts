@@ -45,6 +45,9 @@ export interface SdkQuery {
   }): Promise<SDKControlGetUsageResponse>
   /** The commands the session has (the real query has it; a fake may not). */
   supportedCommands?(): Promise<SdkCommandInfo[]>
+  /** The SDK's live model and flag-settings changes (the real query has them; a fake may not): `/model x` and `/effort x` on Main use them. */
+  setModel?(model?: string): Promise<void>
+  applyFlagSettings?(settings: Record<string, unknown>): Promise<void>
   /** The SDK's MCP calls (the real query has them; a fake may not): `/mcp` lists and flips servers through them. */
   mcpServerStatus?(): Promise<SdkMcpInfo[]>
   toggleMcpServer?(serverName: string, enabled: boolean): Promise<void>

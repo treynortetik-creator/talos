@@ -10,6 +10,7 @@ import {
   PEER_DAILY_CAP_DEFAULT,
   PEER_DAILY_CAP_MAX,
   PEER_MAX,
+  PEER_TEXT_MAX_BYTES,
   type PeerMessageT,
   PeerName,
   parsePeerMessage,
@@ -51,8 +52,12 @@ export function receivedToday(rt: HooksRuntime, connId: string): number {
 
 // ---- setup (the Mac's routes) ------------------------------------------------------------------------------------------
 
-/** A peer message is 8 KB of text plus its JSON: anything over this is not one, and is refused before it is read in full. */
-export const PEER_BODY_MAX_BYTES = 16 * 1024
+/**
+ * A peer message is at most PEER_TEXT_MAX_BYTES of text plus its JSON: anything over this is not one, and is refused before it
+ * is read in full. JSON can expand a byte to 6 (a control character is `\u00XX`), so the envelope is sized for that, plus
+ * 4 KiB for the other fields.
+ */
+export const PEER_BODY_MAX_BYTES = PEER_TEXT_MAX_BYTES * 6 + 4 * 1024
 
 export const peerConns = (rt: HooksRuntime): ConnRow[] => listConns(rt).filter(isPeerInbox)
 

@@ -1,5 +1,6 @@
 // One thread's record in the SDK thread runner (runner.ts): its state, its entry, its query and input, and the timers and flags a start,
 // a turn and an end keep. Kept apart so the runner stays within its size budget.
+
 import { WORKER_TIMING, type WorkerEntryT, type WorkerThread } from '@talos-app/protocol'
 import { type LaunchDebounce, NO_CHANGE_PENDING, type WorkerAsked } from '../worker-lifecycle/index.ts'
 import { createToolAsks, type ToolAskSink, type ToolAsks } from './can-use-tool.ts'
@@ -7,6 +8,8 @@ import type { SdkInput } from './input.ts'
 import type { Clock, RewindResult, SdkMessage, SdkQuery, StoredSdk } from './port.ts'
 import type { TurnRecord } from './rerun.ts'
 import { isoOf, SDK_HOLD_S } from './runner-util.ts'
+import { SlashReply } from './slash-reply.ts'
+import type { StartDiag } from './start-diag.ts'
 import type { SdkState } from './states.ts'
 import { noSteer, releaseSteer, type SteerState } from './steer.ts'
 import type { TurnSeen } from './unclaimed.ts'
@@ -20,6 +23,8 @@ export type Rec = {
   input: SdkInput | null
   /** The child's process (its pid is its group's id) and its start time, from the spawn until its group is proved gone; null: none. */
   child: { pid: number; start: string } | null
+  /** What the child's stderr and exit say, from the spawn on (start-diag.ts): the reason a start failed is in it. */
+  diag?: StartDiag
   /** The group's end that is under way (shared by every caller that waits for it). */
   reaping: Promise<boolean> | null
   /** The child's generation: what a child that was replaced or let go says afterwards is ignored. */
@@ -59,6 +64,8 @@ export type Rec = {
   initCommands: string[]
   /** The tool asks that wait for the owner (can-use-tool.ts). */
   asks: ToolAsks
+  /** Catches the CLI's own answer to the command typed into this session (slash-reply.ts). */
+  reply: SlashReply
   /** The permission mode the child was started in. */
   reportedMode?: string
   mode: string | undefined
@@ -68,7 +75,7 @@ export type Rec = {
 
 /** A fresh record: nothing running, no timers, no turn. */
 export function makeRec(id: string, entry: WorkerEntryT, state: SdkState, start: string | null, asks: ToolAsks): Rec {
-  return {
+  const rec: Rec = {
     id,
     state,
     entry,
@@ -101,9 +108,11 @@ export function makeRec(id: string, entry: WorkerEntryT, state: SdkState, start:
     pointerTurn: false,
     initCommands: [],
     asks,
+    reply: new SlashReply(undefined, () => rec.q),
     mode: undefined,
     steer: noSteer(),
   }
+  return rec
 }
 
 /** As on the pane, repeated taps may shorten an existing wait but never extend it. */

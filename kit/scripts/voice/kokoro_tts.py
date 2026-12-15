@@ -24,6 +24,11 @@ import sys
 MODELS_OVERRIDE = None
 
 
+def lang_for(voice):
+    """Kokoro voice ids start with the accent: b* is British English (bf_emma, bm_george), the rest US."""
+    return "en-gb" if str(voice).startswith("b") else "en-us"
+
+
 def models_dir():
     if MODELS_OVERRIDE:
         return MODELS_OVERRIDE
@@ -69,7 +74,7 @@ def serve(voice):
             out, text = str(req["out"]), str(req["text"])
             if not text.strip():
                 raise ValueError("no text")
-            samples, rate = k.create(text, voice=voice, speed=1.0, lang="en-us")
+            samples, rate = k.create(text, voice=voice, speed=1.0, lang=lang_for(voice))
             ext = out.rsplit(".", 1)[-1].lower()
             if ext in ("wav", "aiff"):
                 sf.write(out, samples, rate, format=ext.upper())
@@ -112,7 +117,7 @@ def main():
     voice = flag_voice or (args[2] if len(args) > 2 else "af_heart")
     import soundfile as sf
     k = load()
-    samples, rate = k.create(text, voice=voice, speed=1.0, lang="en-us")
+    samples, rate = k.create(text, voice=voice, speed=1.0, lang=lang_for(voice))
     sf.write(out, samples, rate)
     print(out)
 

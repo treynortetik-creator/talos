@@ -567,6 +567,12 @@ describe('memory_note_read', () => {
   })
 })
 
+test('a note under the agent directory root gets a pointer', async () => {
+  writeMem({ roots: [{ id: 'all', label: 'Notes', path: '.' }] })
+  expect(await readNote('all', 'wiki/people/ada-quillen.md')).toContain('Ada Quillen')
+  expect(one('Ask Ada Quillen').notes?.map((n) => [n.root, n.path])).toEqual([['all', 'wiki/people/ada-quillen.md']])
+})
+
 describe('where the tool is offered', () => {
   test('a thread session has it; the main session does not', () => {
     expect(WORKER_TOOLS.map((t) => t.name)).toContain('memory_note_read')

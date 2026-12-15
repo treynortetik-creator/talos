@@ -9,8 +9,10 @@
     python3 scripts/recall.py "vendor contract" --expand --hubs        # the link menu, with hub notes kept in
 
 Standard library only, so it runs on the system python3 (3.9). Two search arms run side by side and are fused
-with Reciprocal-Rank Fusion (semantic weighted a little higher for fuzzy questions), then recently edited notes
-get up to a +15% nudge:
+with Reciprocal-Rank Fusion (semantic weighted a little higher for fuzzy questions; the keyword arm counts a note by the
+share of the query's weight it holds), then recent notes get up to a +15% nudge that halves every 90 days of the date a note
+is ABOUT (a daily-log name, a dated name, frontmatter, the file time last). Every hit prints that date, its basis and its
+origin, and the output has a `today:` line (rules and settings: scripts/memory/recall_rank.py):
 
   lexical   every query term is looked for in every note under wiki/, memory/ and .learnings/ (the corpus rules
             are in scripts/memory/corpus.py); a term in the file name or title weighs more. Needs nothing.
@@ -69,6 +71,9 @@ sys.path.insert(0, os.path.join(HERE, "memory"))
 import corpus  # noqa: E402  (stdlib only)
 from rerank_when import DECISION_WORDS, QUESTION_WORDS, is_question_shaped, rerank_decision, rerank_force  # noqa: E402,F401
 from recall_defuse import defuse, defuse_inline  # noqa: E402  (note text is cleaned before it is printed)
+import recall_rank  # noqa: E402  (dating, recency, keyword share, confidence: scripts/memory/recall_rank.py)
+import recall_entity  # noqa: E402  (the entity arm: scripts/memory/recall_entity.py)
+import recall_lock  # noqa: E402  (one search at a time: scripts/memory/recall_lock.py)
 
 ROOT = corpus.ROOT
 INDEX_DB = os.path.join(ROOT, ".index", "memory.db")
@@ -82,6 +87,7 @@ RERANK_NOTE_FILE = os.path.join(ROOT, ".index", "rerank-off-note-date")   # the 
 RG_NOTE_FILE = os.path.join(ROOT, ".index", "rg-off-note-date")           # the day the "ripgrep unavailable" line last printed
 RERANK_MAX_SECONDS = 8.0   # a question is reranked by default only where one measured cold rerank took less than this
 W_LEXICAL, W_SEMANTIC = 1.0, 1.2
+W_ENTITY = recall_rank._num("RECALL_ENTITY_WEIGHT", 0.8, 0.0, 10.0)   # the entity arm: never counted as corroboration
 STALE_HOURS = 48
 SEM_TIMEOUT = 60
 STOP = {"the", "a", "an", "of", "to", "in", "on", "for", "and", "or", "is", "are", "what", "did", "we", "about",
@@ -225,7 +231,7 @@ def lexical_rank(query):
         files = [f for f in files if f in cand]
     except Exception as e:  # noqa: BLE001  any rg trouble: read every note, as before
         _note_rg_fallback("%s: %s" % (type(e).__name__, e))
-    score = defaultdict(float)
+    score, held = defaultdict(float), defaultdict(set)
     for f in files:
         low = text_of(f).lower()
         if not low:
@@ -238,8 +244,10 @@ def lexical_rank(query):
         for w in ws:
             if w in low:
                 score[f] += 1.0
+                held[w].add(f)
                 if w in name or w in title:
                     score[f] += 1.5
+    recall_rank.SHARE[query] = recall_rank.keyword_shares(ws, held, len(corpus_files()))
     return sorted(score, key=lambda f: (-score[f], f))
 
 
@@ -318,11 +326,12 @@ def semantic_rank(hits):
 
 
 # ---------------------------------------------------------------------------------------------- fusion
-def rrf(lists):
+def rrf(lists, scale=None):
     score, methods = defaultdict(float), defaultdict(set)
     for lst, weight, name in lists:
+        factors = (scale or {}).get(name) or {}
         for rank, f in enumerate(lst):
-            score[f] += weight * (1.0 / (RRF_K + rank))
+            score[f] += weight * factors.get(f, 1.0) * (1.0 / (RRF_K + rank))
             methods[f].add(name)
     return score, methods
 
@@ -651,15 +660,14 @@ def search_one(query, k, expand, sem_hits, sem_err, sem_state, rerank=False, lex
     sem, chunks = ([], {})
     if sem_state in ("live", "stale") and sem_err is None:
         sem, chunks = semantic_rank(sem_hits)
-    score, methods = rrf([(lex, W_LEXICAL, "lexical"), (sem, W_SEMANTIC, "semantic")])
-    now = time.time()
-    for f in score:     # recency nudge: up to +15% for a note edited today, fading to nothing at 180 days.
-        # Absolute age, not "newest of the matches": two notes written a second apart must not get a 15% gap.
-        try:
-            age_days = max(0.0, (now - os.path.getmtime(f)) / 86400.0)
-        except OSError:
-            age_days = 180.0
-        score[f] *= 1.0 + 0.15 * max(0.0, 1.0 - age_days / 180.0)
+    arms = [(lex, W_LEXICAL, "lexical"), (sem, W_SEMANTIC, "semantic")]
+    in_corpus = lambda rel: corpus.is_indexable(rel, corpus.corpus_dirs(ROOT), ROOT)  # noqa: E731
+    ent = recall_entity.entity_rank(query, ROOT, corpus_files(), text_of, link_slug, in_corpus, corpus.WIKI, lex) if W_ENTITY > 0 else []
+    if ent:     # a named entity's own note, then the notes that link to it: a third list, tagged `entity`
+        arms.append((ent, W_ENTITY, "entity"))
+    score, methods = rrf(arms, {"lexical": recall_rank.share_scale(query)})
+    for f in score:     # recency nudge: up to +15%, halving every 90 days of the date the note is about (absolute age)
+        score[f] *= recall_rank.recency(f, text_of(f))
     factor = superseded_factor()
     for f in score:     # a note marked as replaced stays findable but sinks, before the cut to the top results
         if superseded_info(f):
@@ -679,6 +687,8 @@ def search_one(query, k, expand, sem_hits, sem_err, sem_state, rerank=False, lex
         sup = superseded_info(f)
         if sup:
             row.update(superseded=True, superseded_by=defuse_inline(sup["by"]))
+        d, basis = recall_rank.event_time(f, text_of(f))
+        row.update(event_date=d.isoformat() if d else None, date_basis=basis, origin=recall_rank.origin(real.replace(os.sep, "/")))
         if row["file"] != real:
             row["file_altered"] = True       # the printed name is cleaned: it may no longer be a real file name
         if expand:
@@ -691,38 +701,8 @@ def search_one(query, k, expand, sem_hits, sem_err, sem_state, rerank=False, lex
 
 # --------------------------------------------------------------------------- coverage and diagnosis
 def coverage(query, results):
-    """Describes what came back (never reorders it): corroboration drives confidence."""
-    qterms = set(terms(query))
-    if not results:
-        return {"confidence": "none", "unmatched_terms": sorted(qterms),
-                "gaps": ["Nothing matched. Absence here is a claim about the query and the index, NOT about the "
-                         "world: re-query before concluding it is not recorded."]}
-    covered = set()
-    for r in results:
-        blob = " ".join(str(r.get(x) or "") for x in ("file", "heading", "chunk", "snippet")).lower()
-        covered |= {t for t in qterms if t in blob}
-    missing = sorted(qterms - covered)
-    # corroborated = found by BOTH search arms; "rerank" only reorders, so it is never a second arm
-    both = sum(1 for r in results if {"lexical", "semantic"} <= set(r.get("via") or []))
-    sem_backed = sum(1 for r in results if "semantic" in (r.get("via") or []))
-    gaps, notes = [], []
-    if missing and len(missing) > len(qterms) * 0.6:
-        gaps.append("Most query terms appear nowhere in the results (%s): the match is fuzzy, so confirm it answers "
-                    "the question." % ", ".join(missing[:6]))
-    if sem_backed == 0:
-        gaps.append("Semantic search contributed nothing; this is a keyword match only.")
-    elif both == 0:
-        gaps.append("No result was found by BOTH arms; single-arm hits are weaker evidence.")
-    top = results[0]
-    if top.get("chunk_score") is not None and top["chunk_score"] < 0.5:
-        gaps.append("Weak top score (%.2f): treat as a lead, not an answer." % top["chunk_score"])
-    old = [r["file"] for r in results[:3] if os.path.exists(os.path.join(ROOT, r.get("_real", r["file"])))
-           and (time.time() - os.path.getmtime(os.path.join(ROOT, r.get("_real", r["file"])))) > 90 * 86400]
-    if old:
-        notes.append("Top hits older than 90 days: " + ", ".join(old))
-    conf = "high" if both >= 2 else ("low" if both == 0 else "medium")
-    return {"confidence": conf, "gaps": gaps, "notes": notes, "unmatched_terms": missing,
-            "corroborated_hits": both, "semantic_hits": sem_backed}
+    """What came back, described and never reordered (the rules are in recall_rank.coverage)."""
+    return recall_rank.coverage(set(terms(query)), results, text_of, ROOT)
 
 
 def _public(rows):
@@ -879,22 +859,26 @@ def main(argv):
         print('usage: recall.py "<query>" [-k N] [--expand] [--json]  |  recall.py --batch "q1" "q2" ...', file=sys.stderr)
         return 2
 
-    results, state, status_text, extra = run_queries(queries, k, expand, force)
-    decisions, per_q_degraded = extra["decisions"], extra["degraded"]
-    deg = merge_degraded(per_q_degraded)
-    rerank = any(d["on"] for d in decisions.values())
-    if rerank:
-        try:
-            import mem_rerank
-            mem_rerank.close()
-        except Exception:
-            pass
+    lock = recall_lock.take(os.path.join(ROOT, ".index"), recall_lock.wait_seconds(recall_rank._num))   # searches take turns; never hangs
+    try:
+        results, state, status_text, extra = run_queries(queries, k, expand, force)
+        decisions, per_q_degraded = extra["decisions"], extra["degraded"]
+        deg = merge_degraded(per_q_degraded)
+        rerank = any(d["on"] for d in decisions.values())
+        if rerank:
+            try:
+                import mem_rerank
+                mem_rerank.close()
+            except Exception:
+                pass
+    finally:
+        recall_lock.release(lock)
 
     if batch or as_json:
         cov = {q: coverage(q, results[q]) for q in queries}
         for q in queries:
             note_gap(q, cov[q], results[q], state == "live")
-        payload = {"semantic": state, "semantic_status": status_text, "coverage": cov}
+        payload = {"semantic": state, "semantic_status": status_text, "today": recall_rank.today().isoformat(), "coverage": cov}
         if rerank:
             payload["rerank"] = {q: RERANK_INFO.get(q, {"applied": False}) if decisions[q]["on"] else {"applied": False} for q in queries}
         if deg:
@@ -920,9 +904,10 @@ def main(argv):
         rr = RERANK_INFO.get(q, {})
         rr_txt = ("   (rerank: applied to the top %s, %s moved, %ss)" % (rr.get("n"), rr.get("moved"), rr.get("seconds"))
                   if rr.get("applied") else "   (rerank: requested but NOT applied: %s)" % rr.get("why", "unavailable"))
-    print('recall: "%s"   (semantic: %s)%s\n' % (q, status_text, rr_txt))
+    print('recall: "%s"   (semantic: %s)%s\ntoday: %s\n' % (q, status_text, rr_txt, recall_rank.today().isoformat()))
     for i, r in enumerate(res, 1):
         print("%d. [%-16s] %s%s" % (i, "+".join(r["via"]), r["file"], _mark({"by": r["superseded_by"]}) if r.get("superseded") else ""))
+        print("      " + recall_rank.meta_line(r))
         if r.get("heading") or r.get("line"):
             loc = ":%s" % r["line"] if r.get("line") else ""
             print("      @ %s%s%s" % (r["file"], loc, ("  (%s)" % r["heading"]) if r.get("heading") else ""))

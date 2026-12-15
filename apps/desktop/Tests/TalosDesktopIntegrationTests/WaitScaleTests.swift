@@ -1,4 +1,5 @@
 import Testing
+import TalosTestSupport
 
 /// How far the rig stretches its waits: 3 times the machine's time factor, unless the wait scale is set outright.
 @Suite("The rig's wait scale")

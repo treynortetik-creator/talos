@@ -5,9 +5,11 @@ import { ownValue } from '@talos-app/protocol'
 import { type Dispatch, type KeyboardEvent, type RefObject, type SetStateAction, useRef } from 'react'
 import { useTalosClient } from '../../lib/client.ts'
 import type { Storage as AppStorage } from '../../lib/storage.ts'
+import { reactEscapeIntent } from '../../ui/keys.ts'
 import type { PickerItem, useSlashPicker } from '../session/SlashPicker.tsx'
 import { loadDraft, saveDraft } from './composerStore.ts'
 import type { Note } from './useComposerSend.ts'
+import type { ComposerStop } from './useComposerStop.ts'
 
 const MAX_RECALL_PAGES = 5
 
@@ -19,8 +21,10 @@ export function useComposerKeyboard(o: {
   setText: Dispatch<SetStateAction<string>>
   setNote: Dispatch<SetStateAction<Note | null>>
   send: () => Promise<void>
+  /** Esc stops the turn the thread's session is on, when a stop would be sent. */
+  stop: ComposerStop
 }) {
-  const { picker, storage, threadId, taRef, setText, setNote, send } = o
+  const { picker, storage, threadId, taRef, setText, setNote, send, stop } = o
   // The thread the box shows now. A picked command can take minutes at the Mac; by then the box may be another thread's.
   const threadNow = useRef(threadId)
   threadNow.current = threadId
@@ -158,6 +162,13 @@ export function useComposerKeyboard(o: {
     }
     if (!newline && picker.onKey(e.key, (it) => void choose(it), complete)) {
       e.preventDefault()
+      return
+    }
+    // a modified or held Esc never acts (ui/keys.ts)
+    const esc = stop.can ? reactEscapeIntent(e, '') : 'ignore'
+    if (esc !== 'ignore') {
+      e.preventDefault()
+      if (esc === 'close') stop.stop()
       return
     }
     if (recall(e)) {

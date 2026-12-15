@@ -43,6 +43,7 @@ export function sniffMime(bytes: Uint8Array, claimed = ''): string {
   if (ascii(bytes, 4, 8) === 'ftyp') {
     const brand = ascii(bytes, 8, 12)
     if (brand === 'M4A ' || brand === 'M4B ' || c === 'audio/mp4' || c === 'audio/x-m4a') return 'audio/mp4'
+    if (brand === 'avif' || brand === 'avis') return 'image/avif'
     if (brand === 'qt  ') return 'video/quicktime'
     if (brand.startsWith('heic') || brand.startsWith('heix') || brand === 'mif1') return 'image/heic'
     return 'video/mp4'

@@ -4,9 +4,11 @@
 // or card-state checks, so read both when auditing trust.
 import { type MessageT, NATIVE_ACT_TYPE, nativeReplyMessageId, newId } from '@talos-app/protocol'
 import type { RichPushInput } from '../services.ts'
+import { needsYouRefused } from './card-reminder.ts'
 import type { DEFAULT_AGENT_CONFIG } from './default-config.ts'
 import { BridgeFeatures, problemHeld } from './features.ts'
 import type { Hub, HubDeps } from './hub.ts'
+import { errName } from './hub-helpers.ts'
 import type { StoredFrame } from './store.ts'
 import { DAY_MS, mkFrame } from './util.ts'
 
@@ -20,7 +22,7 @@ export type UndeliveredCtx = {
   clearQueuedTimer(msgId: string): void
   bridgeIsTwoStage(): boolean
   nativeApproveCard(body: unknown): string | undefined
-  putCardBackToPending(cardId: string, reason: string): void
+  putCardBackToPending(cardId: string, reason: string, deferred?: Array<() => void>): void
   decisionCard(type: string, f: Record<string, unknown>): string | undefined
   cardDecidedOnMac(type: string, f: Record<string, unknown>): boolean
 }
@@ -30,6 +32,20 @@ export const HELD_PROBLEM_LINE_DAYS = 5
 export const HELD_PROBLEMS_TEXT =
   'Bug reports are waiting for a newer Talos on your computer. Update Talos there and they will arrive.'
 const HELD_PROBLEMS_KEY = 'held_problems_told'
+
+/**
+ * Sweeps (hourly) a frame whose not_delivered report will not write is kept for, a day past the buffer window. After that
+ * the sweep deletes it and an error is logged: the report is lost, but so is a message that outlived its retention.
+ */
+export const NOT_DELIVERED_MAX_TRIES = 24
+
+const DEAD_MAC_TRIES_KEY = 'dead_mac_warn_tries'
+const DEAD_MAC_NEXT_KEY = 'dead_mac_warn_next'
+const DEAD_MAC_MAX_TRIES = 24
+/** After the nth refused warning, wait 1h, 2h, 4h, 8h, then 8h at a time: a push the provider took but that timed out here is not sent 24 times. */
+const deadMacBackoffMs = (tries: number) => Math.min(2 ** (tries - 1), 8) * 3_600_000
+/** Stores with a day-6 warning on its way: a sweep that finds one does not start a second. */
+const warnInFlight = new WeakSet<object>()
 
 export const undeliveredFrames = {
   /** The card an owner frame decides (a `card.resolve`, or an Approve tapped on a notification), if it decides one. */
@@ -57,48 +73,98 @@ export const undeliveredFrames = {
    * settings change has no row to put a receipt on, so it gets a plain system row, unless the Mac did decide that card.
    * Once per frame (`nd:` id), so a crash between the report and the sweep repeats nothing.
    */
-  reportUndelivered(this: UndeliveredCtx): void {
+  reportUndelivered(this: UndeliveredCtx): string[] {
     const store = this.d.store
+    const failed: string[] = []
     for (const row of store.undeliveredOwnerDue(this.d.env.BUFFER_DAYS * DAY_MS, this.bridgeIsTwoStage())) {
-      if (store.seen(`nd:${row.frame_id}`) !== undefined) continue
-      const f = row.body as Record<string, unknown>
-      const nativeReply = row.type === NATIVE_ACT_TYPE && this.nativeApproveCard(f.body) === undefined
-      if (row.type === 'message' || row.type === 'voice_note' || row.type === 'share.item' || nativeReply) {
-        // a share's owner row (via 'share') was stored under the same id as the message inside the share.item frame
-        const msgId =
-          row.type === 'share.item'
-            ? String((f.message as { id?: unknown } | undefined)?.id ?? '')
-            : nativeReply
-              ? nativeReplyMessageId(String(f.id ?? ''))
-              : String(f.client_msg_id ?? '')
-        if (!msgId) continue
-        store.setReceipt(msgId, 'not_delivered', row.thread_id ?? undefined)
-        this.clearQueuedTimer(msgId)
-        this.fanOut(mkFrame(this.d.clock, 'receipt', { message_id: msgId, state: 'not_delivered' }))
-      } else if (!this.cardDecidedOnMac(row.type, f)) {
-        const approveId = row.type === NATIVE_ACT_TYPE ? this.nativeApproveCard(f.body) : undefined
-        // A tap that never reached the Mac did nothing there: the card is still pending on the Mac, so it is here too.
-        if (approveId) this.putCardBackToPending(approveId, 'resolve_rejected')
-        const what =
-          row.type === 'card.resolve' || approveId
-            ? row.taken
-              ? 'Your decision on a card reached your Mac but never got to your agent, and the relay has dropped it after 7 days. The card may need deciding again.'
-              : 'Your decision on a card never reached your Mac, and the relay has dropped it after 7 days. The card may need deciding again.'
-            : 'A settings change never reached your Mac, and the relay has dropped it after 7 days. Check Settings and make the change again.'
-        const message: MessageT = {
-          id: newId('m'),
-          thread_id: row.thread_id ?? this.cfg().default_thread,
-          author: 'system',
-          kind: 'text',
-          text: what,
-          format: 'plain',
-          attachments: [],
-          via: 'app',
-          created_at: new Date(this.d.clock.now()).toISOString(),
+      // What goes out to the apps waits until the frame's writes have committed: a write that fails must leave nothing said.
+      const after: Array<() => void> = []
+      try {
+        if (store.seen(`nd:${row.frame_id}`) !== undefined) continue
+        const report = store.db.transaction((): boolean => {
+          const f = row.body as Record<string, unknown>
+          const nativeReply = row.type === NATIVE_ACT_TYPE && this.nativeApproveCard(f.body) === undefined
+          if (row.type === 'message' || row.type === 'voice_note' || row.type === 'share.item' || nativeReply) {
+            // a share's owner row (via 'share') was stored under the same id as the message inside the share.item frame
+            const msgId =
+              row.type === 'share.item'
+                ? String((f.message as { id?: unknown } | undefined)?.id ?? '')
+                : nativeReply
+                  ? nativeReplyMessageId(String(f.id ?? ''))
+                  : String(f.client_msg_id ?? '')
+            if (!msgId) return false
+            store.setReceipt(msgId, 'not_delivered', row.thread_id ?? undefined)
+            after.push(() => {
+              this.clearQueuedTimer(msgId)
+              this.fanOut(mkFrame(this.d.clock, 'receipt', { message_id: msgId, state: 'not_delivered' }))
+            })
+          } else if (!this.cardDecidedOnMac(row.type, f)) {
+            const approveId = row.type === NATIVE_ACT_TYPE ? this.nativeApproveCard(f.body) : undefined
+            // A tap that never reached the Mac did nothing there: the card is still pending on the Mac, so it is here too.
+            if (approveId) this.putCardBackToPending(approveId, 'resolve_rejected', after)
+            const days = this.d.env.BUFFER_DAYS
+            const kept = `${days} ${days === 1 ? 'day' : 'days'}`
+            const what =
+              row.type === 'card.resolve' || approveId
+                ? row.taken
+                  ? `Your decision on a card reached your Mac but never got to your agent, and the relay has dropped it after ${kept}. The card may need deciding again.`
+                  : `Your decision on a card never reached your Mac, and the relay has dropped it after ${kept}. The card may need deciding again.`
+                : `A settings change never reached your Mac, and the relay has dropped it after ${kept}. Check Settings and make the change again.`
+            const message: MessageT = {
+              id: newId('m'),
+              thread_id: row.thread_id ?? this.cfg().default_thread,
+              author: 'system',
+              kind: 'text',
+              text: what,
+              format: 'plain',
+              attachments: [],
+              via: 'app',
+              created_at: new Date(this.d.clock.now()).toISOString(),
+            }
+            const stored = this.stampForApps(
+              mkFrame(this.d.clock, 'message.stored', { client_msg_id: message.id, message }),
+            )
+            after.push(() => this.fanOut(stored))
+          }
+          store.remember(`nd:${row.frame_id}`, 0) // last: the mark and the reports stand or fall together
+          return true
+        })
+        if (!report()) continue
+      } catch (e) {
+        // The store would not take the writes (all rolled back): keep the frame through the sweep so the next one can
+        // report it, but only NOT_DELIVERED_MAX_TRIES times, so a write that can never succeed does not hold the frame
+        // (and its encrypted message) past the buffer for good.
+        const tries = undeliveredFrames.countFailedReport.call(this, row.frame_id)
+        if (tries >= NOT_DELIVERED_MAX_TRIES) {
+          this.d.log.error(
+            { err: errName(e), type: row.type, tries },
+            'dead-mac report never recorded: frame dropped by the sweep',
+          )
+        } else {
+          failed.push(row.frame_id)
+          this.d.log.warn({ err: errName(e), tries }, 'dead-mac receipt write failed')
         }
-        this.fanOut(this.stampForApps(mkFrame(this.d.clock, 'message.stored', { client_msg_id: message.id, message })))
+        continue
       }
-      store.remember(`nd:${row.frame_id}`, 0)
+      for (const run of after) {
+        try {
+          run()
+        } catch (e) {
+          this.d.log.warn({ err: errName(e) }, 'dead-mac report: telling the apps failed') // the report itself is committed
+        }
+      }
+    }
+    return failed
+  },
+
+  /** Counts one more failed report of a frame (persisted, so a restart keeps the count); 0 when the count cannot be stored. */
+  countFailedReport(this: UndeliveredCtx, frameId: string): number {
+    try {
+      const n = (this.d.store.seen(`ndtry:${frameId}`) ?? 0) + 1
+      this.d.store.remember(`ndtry:${frameId}`, n)
+      return n
+    } catch {
+      return 0
     }
   },
 
@@ -139,6 +205,14 @@ export const undeliveredFrames = {
    * Mac, until none is waiting. The "already warned" flag lives in the store, so a relay restart repeats nothing.
    */
   warnDeadMac(this: UndeliveredCtx): void {
+    try {
+      undeliveredFrames.warnDeadMacUnguarded.call(this)
+    } catch (e) {
+      this.d.log.warn({ err: errName(e) }, 'dead-mac warning failed')
+    }
+  },
+
+  warnDeadMacUnguarded(this: UndeliveredCtx): void {
     undeliveredFrames.warnHeldProblems.call(this)
     const store = this.d.store
     const oldest = store.oldestUndeliveredOwner(this.bridgeIsTwoStage(), (type, body) =>
@@ -146,11 +220,35 @@ export const undeliveredFrames = {
     )
     if (oldest === null) {
       if (store.getState('dead_mac_warned') !== null) store.setState('dead_mac_warned', '')
+      if (store.getState(DEAD_MAC_TRIES_KEY) !== null) store.setState(DEAD_MAC_TRIES_KEY, '')
+      if (store.getState(DEAD_MAC_NEXT_KEY) !== null) store.setState(DEAD_MAC_NEXT_KEY, '')
       return
     }
     if (store.getState('dead_mac_warned') === '1') return
     if (this.d.clock.now() - oldest < (this.d.env.BUFFER_DAYS - 1) * DAY_MS) return
-    store.setState('dead_mac_warned', '1')
-    this.notify({ template: 'messages_waiting' })
+    // Marked warned only once a push was accepted (or the owner's rules held it back): a refused one is tried again at a
+    // later sweep, backing off, DEAD_MAC_MAX_TRIES at most, while the Mac can still recover the message.
+    const tries = Number(store.getState(DEAD_MAC_TRIES_KEY) ?? '0') || 0
+    if (tries >= DEAD_MAC_MAX_TRIES || warnInFlight.has(store)) return
+    const now = this.d.clock.now()
+    if (now < (Number(store.getState(DEAD_MAC_NEXT_KEY) ?? '0') || 0)) return
+    store.setState(DEAD_MAC_TRIES_KEY, String(tries + 1))
+    store.setState(DEAD_MAC_NEXT_KEY, String(now + deadMacBackoffMs(tries + 1)))
+    warnInFlight.add(store)
+    const gaveUp = () => {
+      if (tries + 1 >= DEAD_MAC_MAX_TRIES)
+        this.d.log.warn({ tries: tries + 1 }, 'dead-mac warning: gave up after the last try')
+    }
+    this.d.push
+      .notify({ template: 'messages_waiting' })
+      .then((res) => {
+        if (!needsYouRefused(res)) store.setState('dead_mac_warned', '1')
+        else gaveUp()
+      })
+      .catch((e) => {
+        this.d.log.error({ err: errName(e), template: 'messages_waiting' }, 'push failed')
+        gaveUp()
+      })
+      .finally(() => warnInFlight.delete(store))
   },
 }

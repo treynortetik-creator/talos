@@ -385,7 +385,9 @@ export function excerptOf(body: string, max = EXCERPT_CHARS): string {
 function rootOf(scope: MemoryScope, p: string): { root: string; rel: string } | null {
   for (const r of scope.roots) {
     const base = r.cfg.path.replace(/^(?:\.\/)+/, '').replace(/\/+$/, '')
-    if (base && base !== '.' && p.startsWith(`${base}/`) && p.length > base.length + 1)
+    if (!base || base === '.') {
+      if (p) return { root: r.id, rel: p }
+    } else if (p.startsWith(`${base}/`) && p.length > base.length + 1)
       return { root: r.id, rel: p.slice(base.length + 1) }
   }
   return null

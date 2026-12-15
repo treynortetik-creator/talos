@@ -88,7 +88,7 @@ diff against every class below.
     appearing and the tap under test.
   - A scaled test clock must not shrink a spawned process's own limit below real seconds.
 - **Enforced by:** partly, gate check: the timing lint (`scripts/timing-lint.ts`: literal waits, and waits that outrun the
-  test's timeout). Clock jumps, DST and sleep: reviewer only.
+  test's timeout; in Swift tests (apps/desktop/Tests) a sleep over 200 ms, a deadline over 1 s or a literal `timeout:` not scaled by `waitScale`). Clock jumps, DST and sleep: reviewer only.
 
 ### 10. Races
 

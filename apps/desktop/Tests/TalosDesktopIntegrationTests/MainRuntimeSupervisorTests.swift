@@ -243,6 +243,32 @@ struct MainRuntimeSupervisorTests {
     #expect(second != first, "the tick wrote the seal again (the bridge refuses one older than 120 s): \(first) then \(second)")
   }
 
+  /// #1441 (VM repro): sdk_default turned on while the app's own pane Main sat in a start that never finished (`startStalled`). The switch waited
+  /// for `.running` and a quiet look, neither of which a stalled start ever gives, so nothing stopped the pane and the bridge never saw it gone
+  /// until the app quit. A start that has stalled has no turn to cut: the pane is stopped, and only then is the SDK told it may start.
+  @Test(.enabled(if: Rig.hasTmux)) func aStalledPaneStartIsStoppedForTheSdkWithNoQuit() throws {
+    var t = Supervisor.Timings()
+    t.tick = 0.2
+    t.agentsPoll = 0.5
+    t.dialogStall = 0
+    t.stopGrace = 3
+    let r = try Rig(.tmux, scenario: "silent-then-login.sh", timings: t)
+    r.tuneOptions = { $0.readsMainRuntime = true }
+    r.makeSupervisor()
+    defer { r.teardown() }
+    r.start()
+    #expect(r.wait(60) { r.clock.advance(60); r.sup.tickNow(); return r.sup.status.needsYou == .startStalled }, "audit: \(r.audit)")
+    let pane = try #require(r.sup.status.childPid)
+    try setRuntime(r, "sdk")
+    #expect(
+      r.wait(30) { settle(r, 1); return r.sup.status.mainRuntime == .sdk && r.phase() == .idle },
+      "\(r.phase()), audit: \(r.audit)")
+    #expect(!alive(pane), "the stalled pane's process is gone before the SDK may start: \(r.audit)")
+    let file = try String(contentsOfFile: r.talosHome + "/run/main-app-pane", encoding: .utf8)
+    #expect(file.contains(#""active":"sdk""#) && file.contains(#""pane_pid":0"#), "the bridge is told no pane runs: \(file)")
+    #expect(r.starts.count == 1, "no second pane was started: \(r.audit)")
+  }
+
   @Test func theHoldIsWrittenAgainWhileTheSwitchWaitsForIdle() throws {
     let r = try rig("cli")
     defer { r.teardown() }

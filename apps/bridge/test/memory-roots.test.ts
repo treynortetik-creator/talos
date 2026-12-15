@@ -162,3 +162,19 @@ describe('a folder with a backslash in its name (POSIX)', () => {
     },
   )
 })
+
+test('the picker counts the notes matching the selected root filters', async () => {
+  await roots.set(['notes'])
+  const cfg = written()
+  cfg.roots[0].exclude = ['two.md']
+  writeFileSync(memoryJsonPath(home), JSON.stringify(cfg))
+  expect(roots.list().folders.find((f) => f.name === 'notes')?.notes).toBe(1)
+})
+
+test('saving another choice preserves a selected folder beyond the listing cap', async () => {
+  await roots.set(['notes'])
+  for (let i = 0; i < 200; i++) mkdirSync(join(agent, `a${i}`))
+  const listed = roots.list()
+  expect((await roots.set([...listed.chosen, 'a0'])).saved).toBe(true)
+  expect(written().roots.map((r: { path: string }) => r.path)).toContain('notes')
+})

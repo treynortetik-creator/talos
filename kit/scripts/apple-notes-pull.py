@@ -62,6 +62,7 @@ not try. The count is reported so a silent gap never looks like an empty folder.
 """
 
 import argparse
+import hashlib
 import html
 import os
 import re
@@ -161,6 +162,36 @@ def slug(s: str, n: int = 60) -> str:
     return (s[:n].rstrip("-") or "untitled")
 
 
+def note_key(folder: str, note: dict, text: str) -> str:
+    """Stable identity for reconciling re-imports. The Notes ID when we have it;
+    otherwise a content hash, so an unchanged note still maps to the same file
+    while two different notes that share a title do not."""
+    if note.get("id"):
+        return "id:" + note["id"]
+    h = hashlib.sha256("\0".join([folder, note["title"], note["modified"], text]).encode("utf-8"))
+    return "sha:" + h.hexdigest()[:32]
+
+
+def index_staged(out: str) -> dict[str, str]:
+    """Map NOTE-KEY header -> path for files a previous run staged here."""
+    found: dict[str, str] = {}
+    for name in sorted(os.listdir(out)):
+        if not name.endswith(".txt"):
+            continue
+        path = os.path.join(out, name)
+        try:
+            with open(path, encoding="utf-8") as fh:
+                for ln in fh:
+                    if ln.startswith("NOTE-KEY: "):
+                        found.setdefault(ln[len("NOTE-KEY: "):].strip(), path)
+                        break
+                    if ln.startswith("-" * 10):
+                        break
+        except OSError:
+            continue
+    return found
+
+
 def pull(folder: str, days: int, limit: int) -> list[dict]:
     """One osascript call per folder. Per-note calls are ~50x slower and a
     300-note store turns a 4-second pull into three minutes."""
@@ -176,7 +207,7 @@ def pull(folder: str, days: int, limit: int) -> list[dict]:
     if (password protected of n) then
       set acc to acc & "{REC}" & "LOCKED" & "{FLD}" & (name of n as text) & "{FLD}" & "" & "{FLD}" & ""
     else
-      set acc to acc & "{REC}" & "OK" & "{FLD}" & (name of n as text) & "{FLD}" & ((modification date of n) as string) & "{FLD}" & (body of n as text)
+      set acc to acc & "{REC}" & "OK" & "{FLD}" & (name of n as text) & "{FLD}" & ((modification date of n) as string) & "{FLD}" & (body of n as text) & "{FLD}" & (id of n as text)
     end if
   end repeat
   return acc
@@ -194,6 +225,7 @@ end tell'''
             "title": f[1].strip(),
             "modified": f[2].strip(),
             "body": f[3],
+            "id": f[4].strip() if len(f) > 4 else "",
             "folder": folder,
         })
     return notes
@@ -257,6 +289,7 @@ def main() -> int:
     os.makedirs(a.out, exist_ok=True)
     written = locked = empty = excluded = 0
     manifest = []
+    staged = {} if a.dry_run else index_staged(a.out)
     excludes = [x.strip().lower() for x in a.exclude.split(",") if x.strip()]
 
     for folder in wanted:
@@ -281,16 +314,21 @@ def main() -> int:
                 text = text[:a.max_chars] + "\n\n[truncated]"
             title = note["title"] or "untitled"
             fname = f"{slug(folder, 24)}--{slug(title)}.txt"
-            path = os.path.join(a.out, fname)
-            i = 2
-            while os.path.exists(path):
-                path = os.path.join(a.out, fname[:-4] + f"-{i}.txt")
-                i += 1
+            key = note_key(folder, note, text)
+            path = staged.get(key)
+            if path is None:
+                path = os.path.join(a.out, fname)
+                i = 2
+                while os.path.exists(path):
+                    path = os.path.join(a.out, fname[:-4] + f"-{i}.txt")
+                    i += 1
+                staged[key] = path
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write(
                     f"SOURCE: Apple Notes\n"
                     f"FOLDER: {folder}\n"
                     f"TITLE: {title}\n"
+                    f"NOTE-KEY: {key}\n"
                     f"MODIFIED: {note['modified']}\n"
                     f"{'-' * 60}\n{text}\n"
                 )

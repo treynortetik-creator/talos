@@ -146,7 +146,13 @@ final class TmuxWorld {
     let out = Pipe()
     p.standardOutput = out
     p.standardError = out
-    try? p.run()
+    // A run that fails (no tmux at that path) leaves nothing to read, and must not wait: the pipe's write end is open here too.
+    guard (try? p.run()) != nil else {
+      try? out.fileHandleForWriting.close()
+      return ""
+    }
+    // The child has its own copy of the write end; close ours so reading ends when the child does.
+    try? out.fileHandleForWriting.close()
     let d = out.fileHandleForReading.readDataToEndOfFile()
     p.waitUntilExit()
     return String(decoding: d, as: UTF8.self)

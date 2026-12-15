@@ -15,6 +15,8 @@ export type MainDeps = {
   session: string
   /** Read at every start: the owner's settings (supervisor.json), or why they could not be read. */
   config: () => MainLaunchConfig | { error: string }
+  /** Saves the model or effort set from the phone (`default` and `auto` mean none); `/model x` and `/effort x` keep their value there. Absent: those are typed in as any command. */
+  saveFlag?: (flag: '--model' | '--effort', value: string) => void
   /** Writes a new session id into the settings (a cold start without one owns it). */
   saveSessionId: (id: string) => void
   /** The owner's login environment, read again at every start (`$SHELL -l -i`); buildMainEnv makes Main's from it. */
@@ -72,4 +74,6 @@ export type MainDeps = {
   notesShown?: (text: string[]) => boolean
   /** A Mac: the facts the app hands the SDK host (main-mac-host.ts). A start waits for them; absent elsewhere. */
   macSdk?: MacMainHost
+  /** A Mac: told `true` at each look of a start that waits for an app that is not there, `false` when that wait is over (app-away-notice.ts). */
+  appAway?: (held: boolean) => void
 }

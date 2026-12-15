@@ -149,6 +149,33 @@ public enum CompanionPlacement {
     return r
   }
 
+  // MARK: Modal sheets
+
+  /// Where he stands while a modal sheet is open (`modal_view`): off `keepOut` (the sheet, on the screen), on the same display,
+  /// at the nearest spot that is clear of it. The sheet's own buttons sit where he likes to stand (bottom right), and a window of his
+  /// above the page would cover them. A sheet that leaves no room anywhere (it fills the display) leaves him where he is: nothing
+  /// is off screen. Display only: the saved spot is never rewritten, so he goes back when the sheet closes.
+  public static func avoiding(_ o: CGPoint, size: CGSize, keepOut: CGRect, in v: CGRect) -> CGPoint {
+    guard CGRect(origin: o, size: size).intersects(keepOut) else { return o }
+    let candidates = [
+      CGPoint(x: keepOut.minX - gap - size.width, y: o.y), CGPoint(x: keepOut.maxX + gap, y: o.y),
+      CGPoint(x: o.x, y: keepOut.maxY + gap), CGPoint(x: o.x, y: keepOut.minY - gap - size.height),
+    ]
+    let fits = candidates.filter {
+      clamp($0, size: size, in: v) == $0 && !CGRect(origin: $0, size: size).intersects(keepOut)
+    }
+    let nearest = fits.min { hypot($0.x - o.x, $0.y - o.y) < hypot($1.x - o.x, $1.y - o.y) }
+    return nearest ?? o
+  }
+
+  /// The sheet's rectangle on the screen, from the page's own (pixels from the page's top left) and the web view's frame on the
+  /// screen (y up). Cut to the web view, since the page is the less trusted side; nil when nothing is left inside it.
+  public static func screenRect(of page: TerminalViewRect, in web: CGRect) -> CGRect? {
+    let r = CGRect(x: web.minX + CGFloat(page.x), y: web.maxY - CGFloat(page.y + page.height), width: CGFloat(page.width), height: CGFloat(page.height))
+    let cut = r.intersection(web)
+    return cut.isNull || cut.isEmpty ? nil : cut
+  }
+
   // MARK: Rounds
 
   /// How far a short wander goes out, in points.

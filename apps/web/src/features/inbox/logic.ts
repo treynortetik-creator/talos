@@ -1,5 +1,5 @@
 // Inbox logic (spec 8.2 `/t/inbox`). Pure, so the plain-text and link rules are unit-testable.
-import { HttpsUrl, type InboxItemT, localMinutes, type QuietWindow } from '@talos-app/protocol'
+import { HttpsUrl, type InboxItemT, localMinutes, nextQuietEnd, type QuietWindow } from '@talos-app/protocol'
 
 export type InboxTab = 'priority' | 'other'
 
@@ -33,6 +33,9 @@ export function safeHref(url: string | undefined): string | null {
 
 /** One snooze option in v1: until the quiet window ends, or 08:00 without one (in the agent's timezone). */
 export function snoozeUntil(now: Date, tz: string, quiet: QuietWindow): Date {
+  // Started inside quiet hours: the protocol knows when they end, including when that wall time is skipped by a DST gap.
+  const quietEnd = nextQuietEnd(now, quiet, tz)
+  if (quietEnd.getTime() !== now.getTime()) return quietEnd
   const target = quiet?.end ?? '08:00'
   const [h, m] = target.split(':').map(Number) as [number, number]
   const want = h * 60 + m

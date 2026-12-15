@@ -11,8 +11,6 @@ import {
   type ErrorCodeT,
   effectiveModelList,
   type FrameOf,
-  fixedBuiltinCommands,
-  type InventoryCommandT,
   isStoppedAtMacReason,
   leadThreadFor,
   newUlid,
@@ -42,6 +40,9 @@ import {
   phaseOf,
   SLOW_CONTROL_TIMEOUT_MS,
   sdkMainControls,
+  typedCommandList,
+  typedPick,
+  typedPlan,
 } from './logic.ts'
 
 export type Outcome = {
@@ -266,7 +267,7 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
                     : {}),
                   ...('args' in f && f.args !== undefined ? { args: f.args } : {}),
                 },
-                { now: now(), state: s.state, inventory: inventoryFor(threadId), allowedModels: allowedModels() },
+                { now: now(), state: s.state, inventory: listFor(threadId, f.action), allowedModels: allowedModels() },
               )
     if (!pre.ok) return local(pre.message, pre.code)
     const send_ = client.sendOwnerFrame
@@ -322,18 +323,24 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
     return !!config && leadThreadFor(config, threadId) !== undefined
   }
 
+  // SDK Main (or a thread it answers): its `session.state` is the hooks-sourced one with the stop or compact control
+  const onSdkMain = (threadId: string): boolean => sdkMainControls(store.getState().state) && !ownSession(threadId)
+
   // The inventory is Main's: a thread with its own session has none, and the fixed list of built-ins stands in.
   const inventoryFor = (threadId: string) => (ownSession(threadId) ? undefined : store.getState().inventory)
+  const listFor = (t: string, action: string) =>
+    action === 'type_command' && onSdkMain(t) ? typedCommandList(inventoryFor(t)) : inventoryFor(t)
 
   async function runPalette(threadId: string, pick: { source: string; name: string; args: string }): Promise<Outcome> {
     const s = store.getState()
     // the mod is Main's: a thread with its own session never goes through it
-    const plan = planPaletteRun(pick, {
+    let plan = planPaletteRun(pick, {
       inventory: inventoryFor(threadId),
       allowedModels: allowedModels(),
       modOnline: (s.modOnline || (pick.name === 'compact' && sdkMainControls(s.state))) && !ownSession(threadId),
     })
     if (!plan.ok) return local(plan.message, plan.code)
+    if (plan.kind === 'message' && onSdkMain(threadId)) plan = typedPlan(pick) // a skill on SDK Main is typed in, not inbox text
     // an older bridge reads type_command as a forged frame: sent only when the Mac lists it
     if (plan.kind === 'control' && plan.action === 'type_command') {
       const listed = client.store.getState().presence.features?.includes(SESSION_TYPE_COMMAND_FEATURE) === true
@@ -436,13 +443,8 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
     runPalette,
     ownSession,
     typed(threadId, text) {
-      const m = /^\/(\S+)(?:\s+(.*))?$/s.exec(text.trim())
-      const inv = inventoryFor(threadId)
-      if (!m) return null
-      const name = m[1] as string
-      const same: InventoryCommandT[] = (inv?.commands ?? fixedBuiltinCommands()).filter((c) => c.name === name)
-      if (!same.some((c) => c.source === 'builtin') || same.some((c) => c.source !== 'builtin')) return null
-      return () => runPalette(threadId, { source: 'builtin', name, args: (m[2] ?? '').trim() })
+      const pick = typedPick(text, inventoryFor(threadId), onSdkMain(threadId))
+      return pick ? () => runPalette(threadId, pick) : null
     },
     dismiss() {
       lastOwner = undefined

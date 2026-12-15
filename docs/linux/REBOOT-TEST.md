@@ -24,14 +24,14 @@ refuse to run without it. The report is `~/Talos-shared/reviews/reboot-test/<dat
 
 What it checks, in the report's order:
 
-| Check         | Passes when                                                                                                    |
-| ------------- | -------------------------------------------------------------------------------------------------------------- |
-| `rebooted`    | the kernel's boot id differs from the one recorded (a "restart test" that never restarted is a fail)           |
-| `linger`      | `loginctl` says lingering is on                                                                                |
-| `supervisor`  | `talos-supervisor.service` is active in the user manager                                                       |
-| `relay-local` | `talos-relay-local.service` is active in the user manager                                                      |
-| `main`        | the supervisor's Main state reads `main=running`; `main=signin` (or any `waiting:` or `stopped`) fails at once |
-| `task`        | a TASK received since the arming has a reply this machine sent that the other relay took (not merely queued)   |
+| Check         | Passes when                                                                                                                          |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `rebooted`    | the kernel's boot id differs from the one recorded (a "restart test" that never restarted is a fail)                                 |
+| `linger`      | `loginctl` says lingering is on                                                                                                      |
+| `supervisor`  | `talos-supervisor.service` is active in the user manager                                                                             |
+| `relay-local` | `talos-relay-local.service` is active in the user manager                                                                            |
+| `main`        | the supervisor's Main state reads `main=running`; `starting`/`no_bridge` are waited on; `signin`, `waiting:`, `stopped` fail at once |
+| `task`        | a TASK received since the arming has a reply this machine sent that the other relay took (not merely queued)                         |
 
 A failed `rebooted`, `linger`, or `main` at a sign-in screen is not waited on; the rest are, up to `--wait`.
 

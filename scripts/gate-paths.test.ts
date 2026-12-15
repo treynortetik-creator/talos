@@ -678,6 +678,20 @@ describe('a race over a change that builds a Swift package: the cheap checks and
     )
   })
 
+  it('a nyx-only change raced by a words-only commit stays cheap: nyx-typecheck is a check, no suite', () => {
+    const r = pushSetup(true)
+    r.change(r.clone, { 'apps/nyx/src/a.ts': 'x\n' })
+    r.ok(r.clone, 'push', '-q', '--no-verify', 'origin', 'HEAD:main')
+    r.ok(r.other, 'pull', '-q')
+    const { old, now } = r.raced({ 'apps/nyx/src/a.ts': 'mine\n' }, { 'docs/b.md': 'x\n' })
+    const race = spawnSync('bash', ['scripts/gate-push.sh'], {
+      cwd: r.clone,
+      env: { ...r.env, GATE_PUSH_PRINT_RACE: `${old},${now}`, GATE_PUSH_PRINT_RACE_WHY: '1' },
+      encoding: 'utf8',
+    })
+    expect(race.stdout.trim()).toMatch(/^cheap/)
+  })
+
   it('a new main commit in an unrelated Swift package does not force it', () => {
     const { r, old, now } = swiftRace({ 'apps/mobile/ios/BridgeGuard/Sources/C.swift': 'let c = 2\n' })
     const clean = r.print('GATE_PUSH_PRINT_CLEAN', old, now).stdout

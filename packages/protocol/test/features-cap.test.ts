@@ -18,6 +18,7 @@ import {
   READY_WIDE_FEATURE,
   RELAY_FEATURES_V1,
   readyFeaturesFor,
+  SESSION_TURN_THREAD_FEATURE,
   SIGNIN_CARD_FEATURE,
   THREAD_TRACE_PAGE_FEATURE,
   TURN_PUSH_FEATURE,
@@ -146,5 +147,19 @@ describe('readyFeaturesFor', () => {
   it('never more than FEATURES_MAX', () => {
     expect(readyFeaturesFor(names(80), [READY_WIDE_FEATURE], false).length).toBeLessThanOrEqual(FEATURES_MAX)
     expect(readyFeaturesFor([...V1_TWENTY, ...names(80)], [READY_WIDE_FEATURE], false)).toHaveLength(FEATURES_MAX)
+  })
+})
+
+describe('SESSION_TURN_THREAD_FEATURE (R3-1, #1544)', () => {
+  const relay = [...RELAY_FEATURES_V1]
+  it('is named in ready only to a bridge whose hello lists it, never to one that does not, wide or not', () => {
+    expect(readyFeaturesFor(relay, [READY_WIDE_FEATURE, SESSION_TURN_THREAD_FEATURE], false)).toContain(
+      SESSION_TURN_THREAD_FEATURE,
+    )
+    expect(readyFeaturesFor(relay, [SESSION_TURN_THREAD_FEATURE], false)).toContain(SESSION_TURN_THREAD_FEATURE)
+    expect(readyFeaturesFor(relay, [READY_WIDE_FEATURE], false)).not.toContain(SESSION_TURN_THREAD_FEATURE)
+  })
+  it('never reaches an app list, where an older page would read it', () => {
+    expect(readyFeaturesFor(relay, [WIDE_FEATURES_FEATURE], true)).not.toContain(SESSION_TURN_THREAD_FEATURE)
   })
 })

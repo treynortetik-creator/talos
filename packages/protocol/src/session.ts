@@ -89,6 +89,12 @@ export const SessionState = z.strictObject({
   permission_mode: z.string().max(24).optional(),
   busy: z.boolean().optional(),
   turn_id: z.string().max(64).optional(), // the running turn, for Stop
+  /**
+   * The thread the running turn is answering (SDK Main only), so Stop shows in that thread alone. Absent from an older bridge, and
+   * from a turn that read no owner words. Sent only to a relay that lists SESSION_TURN_THREAD_FEATURE: an older relay or app reads
+   * this object strictly and refuses the whole state.
+   */
+  turn_thread_id: z.string().max(64).optional(),
   compacting: z.boolean().optional(),
   stopped_at_mac: z.boolean().optional(), // "refused until the user's next input"
   context: z
@@ -138,6 +144,12 @@ export type RateLimitT = SessionStateT['rate_limits'][number]
  * the field out, so an older relay or app still parses the state.
  */
 export const USAGE_AS_OF_FEATURE = 'usage-as-of/1'
+
+/**
+ * Relay feature: this relay (and the app it serves) read `turn_thread_id`, the thread SDK Main's running turn answers. Without it the
+ * bridge leaves the field out, so an older relay or app still parses the state, and busy and Stop keep working there.
+ */
+export const SESSION_TURN_THREAD_FEATURE = 'session-turn-thread/1'
 
 /**
  * Relay feature: this relay and the app it serves read `rate_limits[].used_usd`, `limit_usd` and `period` (the company spend

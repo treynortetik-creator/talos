@@ -134,7 +134,13 @@ export async function wakeSnoozed(rt: HooksRuntime): Promise<number> {
   let n = 0
   for (const r of due) {
     if (r.snooze_until && Date.parse(r.snooze_until) > rt.now()) continue
-    db.prepare("update hooks_events set state = 'new', snooze_until = null where event_id = ?").run(r.event_id)
+    // Only wake a row that is still snoozed with the deadline we selected; the app may have changed it meanwhile.
+    const res = db
+      .prepare(
+        "update hooks_events set state = 'new', snooze_until = null where event_id = ? and state = 'snoozed' and snooze_until is ?",
+      )
+      .run(r.event_id, r.snooze_until)
+    if (!res.changes) continue
     await bus.toApps(frame(rt, 'inbox.update', { event_id: r.event_id, state: 'new' }), { durable: true })
     n++
   }

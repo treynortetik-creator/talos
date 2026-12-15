@@ -834,7 +834,8 @@ public final class AutoUpdater: @unchecked Sendable {
     guard writePending(p) else { return refuseApply(m, .install) }
     phase = .final(r, QuietWait(), owner: owner, ref: ref)  // owned from here: `settlePending` leaves it alone
     let out = runApply(
-      ["--prepare", "--checkout", r.checkout, "--commit", m.gitSha, "--version", m.version, "--repo-url", options.repoURL, "--result", preparePath], deps: true,
+      ["--prepare", "--checkout", r.checkout, "--commit", m.gitSha, "--version", m.version, "--release-version", m.version, "--repo-url", options.repoURL, "--result", preparePath],
+      deps: true,
       timeout: options.prepareTimeout)
     let res = readResult(preparePath)
     guard out.ok, res?.ok == true else {
@@ -860,7 +861,8 @@ public final class AutoUpdater: @unchecked Sendable {
       "/bin/bash", scriptPath, "--swap", "--checkout", r.checkout, "--commit", m.gitSha, "--to", ref, "--zip", r.zip, "--sha256",
       m.zipSha256, "--team", m.teamId, "--dest", r.dest, "--result", resultPath,
       "--health-file", healthPath(m.version), "--health-wait", String(Int(options.healthWait)), "--version", m.version,
-    ] + ["--git", resolvedGit ?? ""]  // no resolved git: the preflight below refuses first (an empty --git would be exit 64)
+      "--repo-url", options.repoURL, "--release-version", m.version, "--git", resolvedGit ?? "",  // no resolved git: the preflight below refuses first (an empty --git would be exit 64)
+    ]
     // the checkout must be on the release's commit right now (an agent could have moved it since the prepare): else nothing starts
     var headWhy: AutoUpdate.Failure? = preflight(r.checkout)
     if headWhy == nil, git(r.checkout, ["rev-parse", "HEAD"])?.lowercased() != m.gitSha.lowercased() { headWhy = .checkout }
@@ -893,7 +895,7 @@ public final class AutoUpdater: @unchecked Sendable {
   /// The checkout back where it was (`--restore`), its packages installed again.
   private func restore(_ r: Ready, ref: String) {
     let out = runApply(
-      ["--restore", "--checkout", r.checkout, "--commit", r.manifest.gitSha, "--to", ref, "--result", dir + "/restore.json"], deps: true,
+      ["--restore", "--checkout", r.checkout, "--commit", r.manifest.gitSha, "--to", ref, "--repo-url", options.repoURL, "--release-version", r.manifest.version, "--result", dir + "/restore.json"], deps: true,
       timeout: options.prepareTimeout)
     audit("restore", ["ok": out.ok ? "1" : "0", "exit": "\(out.status)"])
     // called only while this process owns the record; one that could not be put back stays, and the next look settles it

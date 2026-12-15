@@ -6,7 +6,7 @@ import { useStore } from 'zustand'
 import { useTalos } from '../../lib/client.ts'
 import { useThreadStatus } from '../../lib/threadStatus.ts'
 import { useSessionController } from '../session/store.ts'
-import { useModBusy } from '../session/useModBusy.ts'
+import { useMainTurnHere } from '../session/useMainTurnHere.ts'
 
 /** A thread with its own worker session: main's `busy` and turn say nothing about it. */
 function useDedicated(threadId: string): boolean {
@@ -20,12 +20,12 @@ function useDedicated(threadId: string): boolean {
  */
 export function useThreadState(threadId: string): ThreadStatusT['state'] | undefined {
   const status = useThreadStatus(threadId)
-  const lastIsOwner = useTalos((s) => ownValue(s.messages, threadId)?.at(-1)?.author === 'owner')
   const dedicated = useDedicated(threadId)
-  const modBusy = useModBusy()
+  // Main's turn counts here only when it is this thread's (session/useMainTurnHere.ts)
+  const mainHere = useMainTurnHere(threadId)
   if (status?.state === 'on_call' || status?.state === 'needs_you') return status.state
   if (status?.state === 'working') return 'working'
-  if (modBusy && lastIsOwner && !dedicated) return 'working'
+  if (mainHere && !dedicated) return 'working'
   return status?.state
 }
 
@@ -43,7 +43,8 @@ export function useWorkingStop(threadId: string) {
   const canStop = useStore(
     ctl.store,
     (s) =>
-      s.modOnline &&
+      // live: the mod (tmux Main) or a fresh SDK Main, whose state comes from hooks and so is never `modOnline`
+      s.phase === 'live' &&
       s.state?.capabilities.includes('stop') === true &&
       s.state.busy === true &&
       Boolean(s.state.turn_id),

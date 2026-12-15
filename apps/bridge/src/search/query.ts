@@ -67,11 +67,11 @@ function filterSql(f: Filters): { sql: string; args: Array<string | number> } {
     parts.push(f.has_file ? hasFile : `NOT ${hasFile}`)
   }
   if (f.after) {
-    parts.push('m.created_at >= ?')
+    parts.push('julianday(m.created_at) >= julianday(?)')
     args.push(f.after)
   }
   if (f.before) {
-    parts.push('m.created_at <= ?')
+    parts.push('julianday(m.created_at) <= julianday(?)')
     args.push(f.before)
   }
   return { sql: parts.length ? ` AND ${parts.join(' AND ')}` : '', args }

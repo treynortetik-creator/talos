@@ -17,6 +17,33 @@ export const MAIN_TURN_FILE = 'run/main-sdk-turn'
  */
 export const MAIN_TURN_STALE_MS = 150_000
 
+/**
+ * Beside the live file: the thread SDK Main's running turn is answering, written by read_inbound (the only place Main is handed the owner's
+ * words) with the turn's epoch from the live file. The state carries it only while that same turn runs, so a later turn never inherits it.
+ */
+export const MAIN_TURN_THREAD_FILE = 'run/main-sdk-turn-thread'
+
+/** The thread of the newest owner message (words, or files with or without words) in a batch Main was just handed: the one its reply goes to. */
+export function turnThreadOf(
+  messages: ReadonlyArray<{ meta: { trust?: unknown; kind?: unknown; thread_id?: unknown } }>,
+): string | undefined {
+  for (const m of [...messages].reverse()) {
+    const t = m.meta.thread_id
+    if (m.meta.trust === 'owner' && (m.meta.kind === 'text' || m.meta.kind === 'file') && typeof t === 'string' && t)
+      return t
+  }
+  return undefined
+}
+
+export function noteMainTurnThread(home: string, thread: string | undefined) {
+  if (!thread) return
+  const live = readJsonFile<{ epoch?: string }>(join(home, MAIN_LIVE_FILE))
+  if (typeof live?.epoch !== 'string') return
+  // the first thread a turn names stays: a second read_inbound in the same turn must not move Stop off the thread still being answered
+  if (readJsonFile<{ epoch?: string }>(join(home, MAIN_TURN_THREAD_FILE))?.epoch === live.epoch) return
+  writeFileAtomic(join(home, MAIN_TURN_THREAD_FILE), JSON.stringify({ epoch: live.epoch, thread }))
+}
+
 export function raiseMainWake(home: string) {
   writeFileAtomic(join(home, MAIN_WAKE_FILE), randomUUID())
 }
@@ -226,6 +253,14 @@ export function sdkMainState(home: string, now: number): { epoch?: string; state
     return
   const epoch = typeof live.epoch === 'string' && live.epoch.length === 36 ? live.epoch : undefined
   const context = mainContext(home, live.session, now)
+  const marked =
+    epoch && live.busy
+      ? readJsonFile<{ epoch?: string; thread?: string }>(join(home, MAIN_TURN_THREAD_FILE))
+      : undefined
+  const turnThread =
+    marked && marked.epoch === epoch && typeof marked.thread === 'string' && marked.thread.length <= 64
+      ? marked.thread
+      : undefined
   return {
     ...(epoch ? { epoch } : {}),
     state: {
@@ -235,6 +270,7 @@ export function sdkMainState(home: string, now: number): { epoch?: string; state
       capabilities: epoch ? [live.busy ? 'stop' : 'compact'] : [],
       busy: live.busy === true,
       ...(epoch && live.busy ? { turn_id: epoch } : {}),
+      ...(turnThread ? { turn_thread_id: turnThread } : {}),
       surfaces: [],
       rate_limits: [],
       ...(context ? { context } : {}),
@@ -269,10 +305,12 @@ export function mainContext(home: string, session: string, now: number): Session
 export function withSdkMainTurn(mod: SessionStateT | undefined, sdk: SessionStateT | undefined) {
   if (!sdk) return mod
   if (!mod || mod.session_id !== sdk.session_id) return sdk
-  const { turn_id: _turn, ...rest } = mod
+  const { turn_id: _turn, turn_thread_id: _thread, ...rest } = mod
   return {
     ...rest,
+    scope: 'main' as const, // its turn is the SDK host's, whatever the mod says of itself
     ...(sdk.turn_id ? { turn_id: sdk.turn_id } : {}),
+    ...(sdk.turn_thread_id ? { turn_thread_id: sdk.turn_thread_id } : {}),
     busy: sdk.busy === true,
     capabilities: [...mod.capabilities.filter((c) => c !== 'stop' && c !== 'compact'), ...sdk.capabilities],
   }

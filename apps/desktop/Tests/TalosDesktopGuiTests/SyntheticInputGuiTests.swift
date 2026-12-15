@@ -27,9 +27,18 @@ func guiMouse(
   cg.setIntegerValueField(.eventSourceUserData, value: token)
   // A CGEvent's location is global with a top-left origin; how NSEvent(cgEvent:) maps it into a window that is not on screen depends on
   // where AppKit thinks the window is. Measure that once (x keeps its direction, y flips), then aim at `p` with it.
+  // Only move it when it misses: in a VM session any write to `cg.location`, even the same point, makes AppKit read the event back at a fixed
+  // spot outside the window, while the untouched event reads back right.
   let probe = try #require(NSEvent(cgEvent: cg)).locationInWindow
-  cg.location = CGPoint(x: cg.location.x + p.x - probe.x, y: cg.location.y - (p.y - probe.y))
-  return try #require(NSEvent(cgEvent: cg))
+  if abs(probe.x - p.x) > 0.5 || abs(probe.y - p.y) > 0.5 {
+    cg.location = CGPoint(x: cg.location.x + p.x - probe.x, y: cg.location.y - (p.y - probe.y))
+  }
+  let made = try #require(NSEvent(cgEvent: cg))
+  // A mis-aimed event is the test's own error, not the product refusing a click. (A window not yet on screen has no number to match.)
+  try #require(
+    abs(made.locationInWindow.x - p.x) <= 0.5 && abs(made.locationInWindow.y - p.y) <= 0.5 && (w.windowNumber <= 0 || made.windowNumber == w.windowNumber),
+    "test error: the click event reads back at \(made.locationInWindow) in window \(made.windowNumber), not \(p) in \(w.windowNumber)")
+  return made
 }
 
 @MainActor

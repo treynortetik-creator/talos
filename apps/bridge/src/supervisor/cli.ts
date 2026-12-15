@@ -145,6 +145,20 @@ export function saveSessionId(home: string, id: string, userHome?: string): void
   writePrivate(path, `${JSON.stringify(o, null, 2)}\n`)
 }
 
+/**
+ * Records the model or effort the owner set from the phone (`main_flags` in supervisor.json), keeping every other field as written. The
+ * owner's `args` are never touched: the file's `args` key decides whether the Mac's permission mode carries over (main-config.ts).
+ * `default` (model) and `auto` (effort) are stored as such: they mean "leave the flag out".
+ */
+export function saveMainFlag(home: string, flag: '--model' | '--effort', value: string): void {
+  const path = join(home, SUPERVISOR_FILES.config)
+  const o = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>
+  const was = o.main_flags
+  const flags = was && typeof was === 'object' && !Array.isArray(was) ? (was as Record<string, unknown>) : {}
+  o.main_flags = { ...flags, [flag === '--model' ? 'model' : 'effort']: value }
+  writePrivate(path, `${JSON.stringify(o, null, 2)}\n`)
+}
+
 /** Records that the session `id` has had a conversation, only while it is still the configured one; every other field as written. */
 export function markConversationSeen(home: string, id: string, userHome?: string): void {
   if (userHome !== undefined) handOff(home, () => handOffConversationSeen(home, userHome, id))
@@ -575,7 +589,7 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
   })
   let lifecycle: WorkerLifecycle | null = null
   let mainExtras: MainStateExtras | undefined
-  const macMain = mac ? macMainWiring(home, userHome, audit, { withToken: fsw.withToken, list: listAgents }) : undefined
+  const macMain = mac ? macMainWiring(home, userHome, audit, fsw.withToken, listAgents, tellOwner) : undefined
   const main = new MainRuntime(
     home,
     {
@@ -586,12 +600,13 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
       // read at every start; settings that cannot be read start nothing (never quietly the defaults)
       config: () => readSupervisorConfig(home, userHome),
       saveSessionId: (id) => saveSessionId(home, id, userHome),
+      saveFlag: (flag, value) => saveMainFlag(home, flag, value),
       markConversationSeen: (id) => markConversationSeen(home, id, userHome),
       // built again at every start: an owner who changes a profile and restarts gets the change
       // Main's bridge uses this supervisor's Talos home (it writes the status.json read here), unless the settings name another
       // the tray's sign-in, read at every start (oauth-token.ts): never logged
       loginEnv: () => fsw.withToken({ ...(macMain?.login() ?? loginShellEnv() ?? processEnv()), TALOS_APP_HOME: home }),
-      ...(macMain ? { macSdk: macMain.macSdk } : {}),
+      ...(macMain ? { macSdk: macMain.macSdk, appAway: macMain.appAway } : {}),
       resolveClaude: (p, e) => resolveOnPath(p, e),
       isDir: (p) => {
         try {

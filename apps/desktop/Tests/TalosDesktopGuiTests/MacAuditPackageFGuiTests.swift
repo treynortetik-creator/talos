@@ -161,7 +161,7 @@ struct MacAuditPackageFGuiTests {
 
   // MARK: D45, D10, D44
 
-  @Test func importingACommandKeepsTheBridgeVariablesAndStartsTheWorkers() async throws {
+  @Test(.enabled(if: realTmuxInstalled, realTmuxMissingReason)) func importingACommandKeepsTheBridgeVariablesAndStartsTheWorkers() async throws {
     let w = try TmuxWorld()
     defer { w.close() }
     defer { try? FileManager.default.removeItem(atPath: SupervisorController.configPath) }  // the world is shared
@@ -176,13 +176,13 @@ struct MacAuditPackageFGuiTests {
     #expect(await w.until(5) { mgr.isActive }, "own-session threads wait for a relaunch")
   }
 
-  @Test func theNotSetUpLineIsWhatTheMenuShows() async throws {
+  @Test(.enabled(if: realTmuxInstalled, realTmuxMissingReason)) func theNotSetUpLineIsWhatTheMenuShows() async throws {
     let w = try TmuxWorld()
     defer { w.close() }
     #expect(w.model.statusLine == SupervisorNotice.notSetUp)
   }
 
-  @Test func aFailedStopReadsAsOneSentenceWithTheNextAction() async throws {
+  @Test(.enabled(if: realTmuxInstalled, realTmuxMissingReason)) func aFailedStopReadsAsOneSentenceWithTheNextAction() async throws {
     let w = try TmuxWorld()
     defer { w.close() }
     w.model.configured = true
@@ -260,7 +260,7 @@ struct MacAuditPackageFGuiTests {
     #expect((try FileManager.default.contentsOfDirectory(atPath: dir.path)) == ["pack.zip"])
   }
 
-  @Test func theTerminalWindowKnowsTheModelFromLaunchSoABannerTapOpensIt() async throws {
+  @Test(.enabled(if: realTmuxInstalled, realTmuxMissingReason)) func theTerminalWindowKnowsTheModelFromLaunchSoABannerTapOpensIt() async throws {
     let w = try TmuxWorld()
     defer { w.close() }
     // TmuxWorld attaches its own model by hand; a model built the way the app builds it must attach itself.
@@ -268,7 +268,7 @@ struct MacAuditPackageFGuiTests {
     #expect(TerminalWindowController.shared.isAttached(to: launched), "a tap would open a blank window: nothing attached the model")
   }
 
-  @Test func theNeedsYouPaneComesForwardWithoutTakingTheKeyboard() async throws {
+  @Test(.enabled(if: realTmuxInstalled, realTmuxMissingReason)) func theNeedsYouPaneComesForwardWithoutTakingTheKeyboard() async throws {
     let w = try TmuxWorld()
     defer { w.close() }
     StatusCoordinator.shared.setQuietForTest(nil)
@@ -282,7 +282,7 @@ struct MacAuditPackageFGuiTests {
     TerminalWindowController.shared.hideForTest()
   }
 
-  @Test func theNeedsYouPaneStaysAwayInsideTheQuietWindow() async throws {
+  @Test(.enabled(if: realTmuxInstalled, realTmuxMissingReason)) func theNeedsYouPaneStaysAwayInsideTheQuietWindow() async throws {
     let w = try TmuxWorld()
     defer { w.close() }
     let m = (Calendar.current.component(.hour, from: Date()) * 60 + Calendar.current.component(.minute, from: Date()))
@@ -295,7 +295,7 @@ struct MacAuditPackageFGuiTests {
     #expect(!TerminalWindowController.shared.isVisible, "the window popped up in the owner's quiet hours")
   }
 
-  @Test func aFailedStartIsSaidOnceAndAMissingConversationOffersOnlyANewOne() async throws {
+  @Test(.enabled(if: realTmuxInstalled, realTmuxMissingReason)) func aFailedStartIsSaidOnceAndAMissingConversationOffersOnlyANewOne() async throws {
     let w = try TmuxWorld()
     defer { w.close() }
     w.model.configured = true

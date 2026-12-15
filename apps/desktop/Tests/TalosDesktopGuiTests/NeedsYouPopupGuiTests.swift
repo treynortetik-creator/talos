@@ -113,11 +113,18 @@ struct NeedsYouPopupGuiTests {
     cg.setIntegerValueField(.eventSourceStateID, value: state)
     // A CGEvent's location is global with a top-left origin; how NSEvent(cgEvent:) maps it into a window that is never on screen depends on
     // where AppKit thinks the window is. Measure that offset once (x keeps its direction, y flips), then aim at the button with it.
+    // Only move it when it misses (as `guiMouse`): in a VM session any write to `cg.location` makes AppKit read it back outside the window.
     let probe = try #require(NSEvent(cgEvent: cg)).locationInWindow
-    cg.location = CGPoint(x: cg.location.x + p.x - probe.x, y: cg.location.y - (p.y - probe.y))
+    if abs(probe.x - p.x) > 0.5 || abs(probe.y - p.y) > 0.5 {
+      cg.location = CGPoint(x: cg.location.x + p.x - probe.x, y: cg.location.y - (p.y - probe.y))
+    }
     let stamped = try #require(NSEvent(cgEvent: cg))
     try #require(stamped.type == e.type)
-    if window == nil { try #require(stamped.windowNumber == e.windowNumber && stamped.locationInWindow == e.locationInWindow, "the stamped copy is the same click") }
+    if window == nil {
+      try #require(
+        stamped.windowNumber == e.windowNumber && abs(stamped.locationInWindow.x - p.x) <= 0.5 && abs(stamped.locationInWindow.y - p.y) <= 0.5,
+        "test error: the stamped copy reads back at \(stamped.locationInWindow) in window \(stamped.windowNumber), not \(p) in \(e.windowNumber)")
+    }
     return stamped
   }
 

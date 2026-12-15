@@ -550,3 +550,80 @@ describe('(d) a skipped test says why', () => {
     ])
   })
 })
+
+describe('(a) swift: a wait, a deadline or a timeout in a desktop test that is not scaled', () => {
+  const f = 'apps/desktop/Tests/TalosDesktopIntegrationTests/AThingTests.swift'
+  const swift = (body: string) => hits(f, body)
+
+  it('a sleep over 200 ms, a deadline over 1 s and a literal timeout are refused; a poll step is not', () => {
+    expect(swift('usleep(150_000)\n')).toEqual([])
+    expect(swift('usleep(1_500_000)\n')).toEqual(['unscaled:1'])
+    expect(swift('Thread.sleep(forTimeInterval: 0.1)\n')).toEqual([])
+    expect(swift('Thread.sleep(forTimeInterval: 2)\n')).toEqual(['unscaled:1'])
+    expect(swift('try await Task.sleep(nanoseconds: 2_000_000_000)\n')).toEqual(['unscaled:1'])
+    expect(swift('try await Task.sleep(for: .seconds(3))\n')).toEqual(['unscaled:1'])
+    expect(swift('let until = Date().addingTimeInterval(8)\n')).toEqual(['unscaled:1'])
+    expect(swift('let until = Date().addingTimeInterval(0.5)\n')).toEqual([])
+    expect(swift('let d = DispatchTime.now() + 5\n')).toEqual(['unscaled:1'])
+    expect(swift('let c = check(timeout: 10)\n')).toEqual(['unscaled:1'])
+    expect(swift('r.mgr.tune { $0.callTimeout = 1 }\n')).toEqual(['unscaled:1'])
+    expect(swift('ClaudeSignIn.run(claude: c, env: e, statusTimeout: 10)\n')).toEqual(['unscaled:1'])
+    expect(swift('let o = Options(readyTimeout: 8)\n')).toEqual(['unscaled:1'])
+    expect(swift('let c = check(timeout: 0.4)\n')).toEqual([]) // under a second: a short limit is the point of a hang test
+  })
+
+  it('wrapped literals are caught, and only the known self-scaling helpers pass', () => {
+    expect(swift('usleep(UInt32(2_000_000))\n')).toEqual(['unscaled:1'])
+    expect(swift('try await Task.sleep(nanoseconds: UInt64(2_000_000_000))\n')).toEqual(['unscaled:1'])
+    expect(swift('#expect(c.wait(5) { done })\n')).toEqual(['unscaled:1']) // a test's own helper
+    expect(swift('#expect(waitUntil(timeout: 3, exact: true) { done })\n')).toEqual(['unscaled:1'])
+    expect(swift('#expect(waitUntil(timeout: 3) { done })\n')).toEqual([])
+    // a reason on the line before covers one wait, not two
+    expect(swift('// timing-ok: both are windows\nusleep(2_000_000); usleep(3_000_000); c.wait(4) { x }\n')).toEqual([
+      'unscaled:2',
+    ])
+    expect(swift('// timing-ok: a window\nusleep(2_000_000)\n')).toEqual([])
+  })
+
+  it('date arithmetic as test data, and a Swift test outside apps/desktop, are not waits', () => {
+    expect(swift('let later = t.addingTimeInterval(3600)\n')).toEqual([])
+    expect(swift('let until = Date().addingTimeInterval(8)\n')).toEqual(['unscaled:1'])
+    expect(
+      hits('apps/mobile/ios/TalosTests/AThingTests.swift', 'usleep(2_000_000)\nlet c = check(timeout: 10)\n'),
+    ).toEqual([])
+  })
+
+  it('a wait that scales itself, or is scaled on the line, passes', () => {
+    expect(swift('let o = check(timeout: 5 * waitScale)\n')).toEqual([])
+    expect(swift('usleep(useconds_t(2_000_000 * waitScale))\n')).toEqual([])
+    expect(swift('#expect(waitUntil(timeout: 30) { done })\n')).toEqual([])
+    expect(swift('#expect(r.wait(25) { r.audit.contains("x") })\n')).toEqual([])
+    expect(swift('let x = poll(10) { read() }\n')).toEqual([])
+    expect(swift('let o = Options(statusTimeout: Self.statusLimit)\n')).toEqual([])
+    expect(swift('// usleep(2_000_000) said in a comment\nlet s = "timeout: 10"\n')).toEqual([])
+  })
+
+  it('// timing-ok: <reason> allows one, on the line or the line before; an empty reason is refused', () => {
+    expect(swift('usleep(2_000_000) // timing-ok: the window is the behaviour under test\n')).toEqual([])
+    expect(swift('// timing-ok: nothing may arrive in this window\nusleep(2_000_000)\n')).toEqual([])
+    expect(swift('usleep(2_000_000) // timing-ok:\n')).toEqual(['empty-reason:1'])
+  })
+
+  it('--changed reaches it: an unscaled wait on an added line fails, an old one does not', () => {
+    const root = mkdtempSync(join(tmpdir(), 'swift-wait-lint-'))
+    afterAll(() => rmSync(root, { recursive: true, force: true }))
+    const git = (...a: string[]) =>
+      execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], {
+        cwd: root,
+        encoding: 'utf8',
+      }).trim()
+    git('init', '-q', '-b', 'main')
+    mkdirSync(join(root, dirname(f)), { recursive: true })
+    writeFileSync(join(root, f), 'usleep(2_000_000)\n')
+    git('add', '-A')
+    git('commit', '-qm', 'base')
+    writeFileSync(join(root, f), 'usleep(2_000_000)\nlet c = check(timeout: 10)\n')
+    git('commit', '-qam', 'change')
+    expect(lintChanged(root, 'HEAD~1').map((h) => `${h.file}:${h.line}:${h.rule}`)).toEqual([`${f}:2:unscaled`])
+  })
+})

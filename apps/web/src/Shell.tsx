@@ -35,6 +35,7 @@ import { useTalos } from './lib/client.ts'
 import { useKeyboardLayout } from './lib/keyboardViewport.ts'
 import type { KeyEntry } from './lib/keymap.ts'
 import { detectShell } from './lib/native/detect.ts'
+import { watchModalView } from './lib/native/modalView.ts'
 import { watchNativeViewing } from './lib/nativePush.ts'
 import { useGlobalKeys } from './lib/useKeyboard.ts'
 import { cn } from './ui/cn.ts'
@@ -85,6 +86,8 @@ export function Shell() {
   )
   const viewing = onThread?.params.thread ?? cardThread
   useEffect(() => watchNativeViewing(viewing), [viewing])
+  // the Mac app's companion keeps off an open sheet (a no-op in a browser)
+  useEffect(() => watchModalView(), [])
   useAnnounceNeedsYou(viewing)
   useEffect(() => noteViewedThread(viewing), [viewing])
   // biome-ignore lint/correctness/useExhaustiveDependencies: the panel closes on navigation

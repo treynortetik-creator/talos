@@ -54,8 +54,8 @@ for f in START-HERE.md BOOTSTRAP.md SETUP-INTERVIEW.md HOMEWORK.md SEED-WIKI.md 
          templates/_onboarding-progress.md.tmpl \
          scripts/seed-quotecheck.py scripts/deep-dive-select.py scripts/apple-notes-pull.py \
          templates/CLAUDE.md.tmpl templates/rules-ledger.md.tmpl scripts/claude-md-lint.sh \
-         scripts/recall.py scripts/test-recall.sh scripts/gap_log.py scripts/test-gap-log.sh scripts/memory/corpus.py scripts/memory/recall_defuse.py scripts/memory/rerank_when.py scripts/memory/mem_common.py \
-         scripts/memory/mem_index.py scripts/test-mem-index.sh scripts/memory/mem_search.py scripts/memory/setup.sh \
+          scripts/recall.py scripts/test-recall.sh scripts/test-recall-rank.sh scripts/test-recall-entity.sh scripts/memory/recall_entity.py scripts/memory/recall_lock.py scripts/gap_log.py scripts/test-gap-log.sh scripts/memory/corpus.py scripts/memory/recall_defuse.py scripts/memory/recall_rank.py scripts/memory/rerank_when.py scripts/memory/mem_common.py \
+          scripts/memory/mem_index.py scripts/test-mem-index.sh scripts/memory/mem_search.py scripts/memory/setup.sh \
          scripts/memory/refresh-index.sh scripts/weekly-snapshot.sh \
          .claude/skills/talos-memory-recall/SKILL.md .claude/skills/talos-meeting-prep/SKILL.md \
          .claude/skills/talos-transcript-ingest/SKILL.md .claude/skills/talos-agora/SKILL.md .claude/agents/qa-gate.md \
@@ -64,11 +64,12 @@ for f in START-HERE.md BOOTSTRAP.md SETUP-INTERVIEW.md HOMEWORK.md SEED-WIKI.md 
          templates/dot-claude/settings.json wiki/README.md wiki/_index.md \
          .claude/agents/grunt.md .claude/agents/reviewer.md \
          hooks/action-rules.py hooks/action-rules.yaml hooks/compaction-guard.py hooks/memory-reflex.py hooks/bsd-sed-guard.py \
-         hooks/permission-relay.py hooks/notification-relay.py scripts/test-permission-relay.sh hooks/thread-state.py scripts/test-thread-state.sh \
+         hooks/permission-relay.py hooks/notification-relay.py scripts/test-permission-relay.sh hooks/thread-state.py scripts/test-thread-state.sh scripts/test-compaction-guard.sh \
          scripts/wiki-gazetteer.py scripts/settings-merge.py scripts/go-public.sh scripts/watcher.py \
          scripts/watcher-adapters/macos-calendar.sh scripts/memory/mem_rerank.py scripts/memory/fetch-reranker.sh \
          scripts/dream/common.py scripts/dream/collect.py scripts/dream/verify_quotes.py scripts/dream/apply.py \
          scripts/dream/revert.py scripts/dream/digest.py scripts/dream/budget.py scripts/dream/tests/test_dream.py \
+         scripts/dream/stale_check.py scripts/dream/recheck_queue.py scripts/dream/tests/test_dream_checks.py scripts/dream/verify_corrections.py scripts/dream/corrections_switch.py scripts/dream/tests/test_corrections.py \
          jobs/talos-dream-cycle/prompt.md jobs/talos-dream-cycle/guard.md \
          scripts/voice/qwen_tts.py scripts/stt-diarize/diarize_transcribe.sh scripts/stt-diarize/parakeet_run.py \
          scripts/stt-diarize/diar.py scripts/stt-diarize/merge_speakers.py \
@@ -402,6 +403,16 @@ suite "$KIT/scripts/test-mem-index.sh" \
   "memory indexer: re-embeds only changed chunks, --rescan, chunker-version rescan, old-index upgrade, link-only sections dropped, timeline split (no venv, no model)" \
   "the memory indexer suite fails -- run scripts/test-mem-index.sh to see which check"
 
+# Memory search ranking: event dating, 90-day recency, keyword share, today/date/origin fields, abstention, and a 15-query benchmark.
+suite "$KIT/scripts/test-recall-rank.sh" \
+  "memory search ranking: event dates, half-life, keyword share, output fields, 'likely not recorded', benchmark (no venv needed)" \
+  "the memory search ranking suite fails -- run scripts/test-recall-rank.sh to see which check"
+
+# Memory search entity arm and search lock: a named entity brings its note and its linkers, never corroboration; searches take turns.
+suite "$KIT/scripts/test-recall-entity.sh" \
+  "memory search entity arm (entity note, then linkers, never corroboration, fail soft, no private notes) and the bounded search lock" \
+  "the memory search entity suite fails -- run scripts/test-recall-entity.sh to see which check"
+
 # Every shipped prompt and guard must keep the rule that matters most for a headless run. If one is ever
 # edited out, a job will start background work, the process will exit under it, and the job will silently
 # never finish.
@@ -608,6 +619,11 @@ suite "$KIT/scripts/test-hooks.sh" \
 suite "$KIT/scripts/test-thread-state.sh" \
   "thread-state hook: a thread's own state file at every boundary, its own carry, and the worker branches of session-start and compaction-guard" \
   "the thread-state suite fails -- run scripts/test-thread-state.sh to see which check"
+
+# ---------- what the compaction guard carries (dated lessons, feedback memories, the cut marker) ----------
+suite "$KIT/scripts/test-compaction-guard.sh" \
+  "compaction guard: dated sections and one-line bullets, this project's recent feedback memories, a root learnings file, the cut marker, and it never blocks" \
+  "the compaction-guard suite fails -- run scripts/test-compaction-guard.sh to see which check"
 
 # ---------- the 1.2 features: each has its own suite ----------
 for _t in "action-rules:the never/ask action table (starter rules, your own file, approvals, fail-open live / closed unattended)" \

@@ -1,6 +1,13 @@
 // Pure helpers for the session sheet, the header chip and the `/` picker (docs/CLAUDE-CODE.md C4.5). No policy lives here:
 // routes, grammars and model rules come from @talos-app/protocol.
-import { type InventoryCommandT, isShadowedBuiltin, type SessionStateT } from '@talos-app/protocol'
+import {
+  fixedBuiltinCommands,
+  type InventoryCommandT,
+  isShadowedBuiltin,
+  type PalettePlan,
+  type SessionInventoryT,
+  type SessionStateT,
+} from '@talos-app/protocol'
 import { dayForm } from '../../lib/format.ts'
 import { type Spend, spendOf, spendSpoken } from './spend.ts'
 import type { ContextKind, ThreadContext } from './threadContext.ts'
@@ -136,6 +143,41 @@ export function usageLabel(parts: ReturnType<typeof chipParts>, phase: Phase): s
 
 // ---- commands -----------------------------------------------------------------------------------------------------
 
+/**
+ * SDK Main types every command its session lists into its own stream (a skill and a custom command too), but a control frame carries
+ * the source `builtin` only, and the check of a typed command finds its name in the list as a built-in. So for that check each row
+ * reads as one; a name the session does not list still fails.
+ */
+export function typedCommandList(inv: SessionInventoryT | undefined): SessionInventoryT | undefined {
+  return (
+    inv && {
+      ...inv,
+      commands: inv.commands.map((c) => ({ ...c, source: 'builtin' as const, route: 'local_only' as const })),
+    }
+  )
+}
+
+/** A skill or custom command on SDK Main: typed into the session's stream as its own slash command, never sent as inbox text. */
+export function typedPlan(pick: { name: string; args: string }): Extract<PalettePlan, { action: 'type_command' }> {
+  const args = pick.args.trim()
+  return { ok: true, kind: 'control', action: 'type_command', command: pick.name, ...(args ? { args } : {}) }
+}
+
+/**
+ * What a hand-typed "/name args" runs, or null when it goes out as a message. A built-in the list holds only as a built-in; and on
+ * SDK Main also a name its session lists once as a skill or custom command (runPalette types it).
+ */
+export function typedPick(text: string, inv: SessionInventoryT | undefined, sdkMain: boolean) {
+  const m = /^\/(\S+)(?:\s+(.*))?$/s.exec(text.trim())
+  if (!m) return null
+  const name = m[1] as string
+  const same: InventoryCommandT[] = (inv?.commands ?? fixedBuiltinCommands()).filter((c) => c.name === name)
+  const only = sdkMain && same.length === 1 ? same[0] : undefined
+  const builtin = same.some((c) => c.source === 'builtin') && !same.some((c) => c.source !== 'builtin')
+  if (!only && !builtin) return null
+  return { source: only?.source ?? 'builtin', name, args: (m[2] ?? '').trim() }
+}
+
 /** The words a command row shows, in one place: the picker, the palette and the Session panel all read them. */
 export const COMMAND_WORDS = {
   runsHere: 'Runs here',
@@ -155,9 +197,15 @@ export function commandRun(
   cmd: InventoryCommandT,
   modOnline: boolean,
   all: readonly InventoryCommandT[] = [],
+  /** SDK Main: a skill or plugin command is typed into the session, not sent as a message. */
+  typedIntoSession = false,
 ): { text: string; tone: 'ok' | 'neutral'; warning: string } {
   if (cmd.source !== 'builtin')
-    return { text: cmd.at_mac_only ? COMMAND_WORDS.macOnly : COMMAND_WORDS.message, tone: 'neutral', warning: '' }
+    return {
+      text: cmd.at_mac_only ? COMMAND_WORDS.macOnly : typedIntoSession ? COMMAND_WORDS.typed : COMMAND_WORDS.message,
+      tone: 'neutral',
+      warning: '',
+    }
   const shadowed = isShadowedBuiltin(all, cmd.name)
   if (cmd.route === 'control' && modOnline && !shadowed)
     return { text: COMMAND_WORDS.runsHere, tone: 'ok', warning: '' }
@@ -172,8 +220,9 @@ export function commandBlock(
   cmd: InventoryCommandT,
   modOnline: boolean,
   all: readonly InventoryCommandT[] = [],
+  typedIntoSession = false,
 ): { disabled: boolean; reason: string; badge: string; warning: string } {
-  const r = commandRun(cmd, modOnline, all)
+  const r = commandRun(cmd, modOnline, all, typedIntoSession)
   const blocked = cmd.source !== 'builtin' && cmd.at_mac_only === true
   return { disabled: blocked, reason: blocked ? 'At the Mac only' : '', badge: r.text, warning: r.warning }
 }

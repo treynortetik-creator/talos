@@ -20,6 +20,13 @@ Two tools, one decision: **do you know the exact word, or only the idea?**
 `UNAVAILABLE`. Anything but `live` means the answer is keyword-only: a note that says the same thing in other
 words will be missed. Say so if it matters. Semantic search is optional (`bash scripts/memory/setup.sh`).
 
+## Read the date and the confidence
+
+Each hit prints `date: <day> (<basis>) | origin: <where>`, and the output starts with `today:`. The date is the day the note is
+about (a daily-log name, a dated name, frontmatter, file time last): use it to tell a current answer from an old one, and say
+so when the best hit is more than 90 days old. A line that says `likely NOT recorded` means the top note holds under 70% of your
+words and scored weakly on meaning search: try other phrasings, then say it may not be recorded; do not answer from the nearest note.
+
 ## A zero is a claim about the query
 
 If nothing comes back, the output ends with a verdict. Believe it:
@@ -41,6 +48,9 @@ opens the same SQLite index; a handful at once costs memory and lock contention 
    sub-agents will need.
 2. Paste the relevant results into each sub-agent's brief.
 3. Sub-agents work from the paste. They do not search.
+
+Searches that do start together take turns on `.index/recall.lock` (up to 20 s, then they run anyway with a note on
+stderr), so a stray parallel run is slow, not broken; batching is still the cheaper way.
 
 The index has exactly one writer (`scripts/memory/mem_index.py`, one at a time, guarded by a lock). Readers wait
 briefly on a lock instead of failing.

@@ -36,12 +36,12 @@ private final class Probe: NSObject, WKScriptMessageHandler {
 @MainActor
 @Suite("Local chat window", .serialized, .guiExclusive, .scratchWorld, .enabled(if: guiTestsEnabled))
 struct LocalChatWindowGuiTests {
-  @Test func unavailableLocalChatOffersStartAndSettings() async throws {
+  @Test func unavailableLocalChatOffersStartAndPointsToTheStrip() async throws {
     _ = NSApplication.shared
     cannotTakeTheKeyboard()
     var actions: [String] = []
     let local = LocalChatWindow(home: TmuxWorld.root + "/missing-chat-" + UUID().uuidString,
-      start: { actions.append("start") }, settings: { actions.append("settings") })
+      start: { actions.append("start") }, joinServer: { actions.append("join") })
     defer { local.close() }
     await withCheckedContinuation { (afterFailure: CheckedContinuation<Void, Never>) in
       var polls = 0
@@ -52,12 +52,33 @@ struct LocalChatWindowGuiTests {
     }
     let content = try #require(local.window?.contentView as? NSStackView)
     let buttons = content.arrangedSubviews.compactMap { $0 as? NSButton }
-    #expect(buttons.map(\.title) == ["Start Talos", "Open Settings"])
+    #expect(buttons.map(\.title) == ["Start Talos"])
     for button in buttons { click(button) }
-    #expect(actions == ["start", "settings"])
-    #expect(content.arrangedSubviews.compactMap { ($0 as? NSTextField)?.stringValue }.contains {
-      $0.contains("Local chat is unavailable") && $0.contains("join a server")
-    })
+    #expect(actions == ["start"])
+    #expect(content.arrangedSubviews.compactMap { ($0 as? NSTextField)?.stringValue } == [LocalChatBanner.unavailable])
+    #expect(!local.bannerHiddenForTest)
+  }
+}
+
+@MainActor
+@Suite("Local chat banner", .serialized, .guiExclusive, .scratchWorld, .enabled(if: guiTestsEnabled))
+struct LocalChatBannerGuiTests {
+  @Test func noServerWindowShowsTheStripAndItsButtonOpensTheJoinStep() async throws {
+    _ = NSApplication.shared
+    cannotTakeTheKeyboard()
+    var actions: [String] = []
+    let local = LocalChatWindow(home: TmuxWorld.root + "/missing-chat-" + UUID().uuidString,
+      start: { actions.append("start") }, joinServer: { actions.append("join") })
+    defer { local.close() }
+    local.show(checkRelay: {}, hasRelay: { false })
+    let strip = try #require(local.bannerViewForTest)
+    #expect(!local.bannerHiddenForTest)
+    #expect(local.window?.titlebarAccessoryViewControllers.contains { $0.view === strip } == true)
+    #expect(strip.arrangedSubviews.compactMap { ($0 as? NSTextField)?.stringValue } == [LocalChatBanner.message])
+    let button = try #require(strip.arrangedSubviews.compactMap { $0 as? NSButton }.first)
+    #expect(button.title == "Get the full app")
+    click(button)
+    #expect(actions == ["join"])
   }
 }
 

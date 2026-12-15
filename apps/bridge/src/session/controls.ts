@@ -24,6 +24,7 @@ import { say } from '../owner-words.ts'
 import { noteTurnEnded } from '../router/update-resend.ts'
 import { OWNER_STOP_LINE } from '../sdk-thread/owner-stop.ts'
 import { dispatchMainControl, mainControlResult } from './sdk-main-control.ts'
+import { MainInventoryFeed, typedCheckInventory } from './sdk-main-inventory.ts'
 import { sdkStop } from './sdk-stop.ts'
 import { sdkLeadFor, threadGone, typeCommand } from './typed-command.ts'
 
@@ -45,8 +46,11 @@ type Pending = { timer: unknown; finish: () => void; action: string; thread: str
 export class SessionControls {
   private mainPending: string | undefined
   private readonly pending = new Map<string, Pending>()
+  private readonly mainInventory: MainInventoryFeed
 
-  constructor(private readonly ctx: BridgeContext) {}
+  constructor(private readonly ctx: BridgeContext) {
+    this.mainInventory = new MainInventoryFeed(ctx)
+  }
 
   /** Stops every backstop timer (Bridge.stop). A pending control stays unconsumed, so the relay replays it. */
   close(): void {
@@ -155,8 +159,14 @@ export class SessionControls {
     // A typed built-in needs no mod, so it is judged against the last list the session sent, even a stale one.
     // The inventory is Main's (the mod is Main's): a thread with its own session has none, and the fixed list of built-ins stands in.
     const ownSession = f.action === 'type_command' && leadThreadFor(ctx.config.config, f.thread_id) !== undefined
+    // SDK Main has no mod: its own session's list (sdk-main-inventory.ts) stands in, so a skill it lists is typed too
+    const mainList = () => (ctx.env?.mainSdk ? typedCheckInventory(ctx) : undefined)
     const inventory =
-      f.action === 'type_command' ? (ownSession ? undefined : ctx.mod.snapshot().inventory) : ctx.mod.liveInventory()
+      f.action === 'type_command'
+        ? ownSession
+          ? undefined
+          : (ctx.mod.snapshot().inventory ?? mainList())
+        : ctx.mod.liveInventory()
     const modelValues = inventory?.models.map((m) => m.value)
     const verdict = checkSessionControl(
       {
@@ -279,6 +289,7 @@ export class SessionControls {
   }
 
   pollMain() {
+    this.mainInventory.tick() // SDK Main's `/` list goes to the app on the same poll
     if (!this.mainPending) return
     const r = mainControlResult(this.ctx.store.kvGet(`ctd:${this.mainPending}`))
     if (r && r.control_id === this.mainPending) this.finishMain(r)

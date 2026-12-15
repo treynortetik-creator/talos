@@ -165,3 +165,28 @@ describe('a change of engine or voice stops the warm workers', () => {
     expect(stopped).toBe(1)
   })
 })
+
+test('the UK voice asks Kokoro for UK English phonemization', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { VOICE_LOCAL_VOICES } = await import('@talos-app/protocol')
+  const uk = VOICE_LOCAL_VOICES.find((v) => v.label.includes('(UK)'))!
+  const renderer = join(import.meta.dir, '../../../kit/scripts/voice/kokoro_tts.py')
+  writeFileSync(
+    join(dir, 'kokoro_onnx.py'),
+    [
+      'class Kokoro:',
+      '    def __init__(self, *args): pass',
+      '    def create(self, text, voice, speed, lang): return voice + ":" + lang, 24000',
+    ].join('\n'),
+  )
+  writeFileSync(join(dir, 'soundfile.py'), 'def write(path, data, rate): open(path, "w").write(data)\n')
+  const e = env()
+  const local = {
+    ...fakeLocal({ ready: true, engine: 'local', cmd: ['/usr/bin/env', `PYTHONPATH=${dir}`, 'python3', renderer] }),
+    prefs: () => ({ engine: 'local' as const, voice: uk.id }),
+  }
+  const route = new VoiceRoute({ env: e, local, mac: true, say: okSay })
+  const result = await synthesize(e, paths(), 'Read the schedule.', 'locale', undefined, route)
+  expect(result.ok).toBe(true)
+  if (result.ok) expect(readFileSync(result.path, 'utf8')).toBe('bm_george:en-gb')
+})

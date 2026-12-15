@@ -21,6 +21,12 @@ STATES = ("not_offered", "later", "declined", "in_progress", "done")
 LAST_WAVE = 8
 MAX_BYTES = 65536
 AGENT = os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
+try:        # started in a subfolder: use the agent root (nearest folder at or above with .talos-version), so every process agrees
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from _agent_root import agent_above
+    AGENT = agent_above(AGENT)
+except ImportError:        # a lone copy with no helper beside it: the old rule
+    pass
 STATE_DIR = os.path.join(AGENT, ".agent-state")
 STATE_FILE = os.path.join(STATE_DIR, "onboarding.json")
 try:        # where the wiki is: wiki/, or memory/wiki/ on a layout-2 agent (one resolver, scripts/_talos_layout.py)
@@ -157,7 +163,10 @@ def main(argv):
         save(argv[2], d["wave"])
         print(argv[2])
     elif cmd == "record" and len(argv) > 3 and argv[2] == "--wave" and argv[3].isdigit() and 1 <= int(argv[3]) <= LAST_WAVE:
-        cmd_record(int(argv[3]), sys.stdin.read(1 << 16))
+        answers = sys.stdin.read(MAX_BYTES + 1)
+        if len(answers) > MAX_BYTES:
+            sys.exit("answers are longer than %d characters; nothing recorded. Shorten them and record again" % MAX_BYTES)
+        cmd_record(int(argv[3]), answers)
     else:
         sys.exit(__doc__)
 

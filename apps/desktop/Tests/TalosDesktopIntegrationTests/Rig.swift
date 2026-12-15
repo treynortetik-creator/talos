@@ -407,7 +407,7 @@ final class Rig: @unchecked Sendable {
   /// The pids of tmux servers of this user started with `-L <socket>` (never a client, never another socket).
   static func serverPids(socket: String) -> [Int32] {
     let uid = String(getuid())
-    let r = ProcessRunner.run(["/bin/ps", "-u", uid, "-o", "pid=,command="], env: ["PATH": "/usr/bin:/bin"], timeout: 5)
+    let r = ProcessRunner.run(["/bin/ps", "-u", uid, "-o", "pid=,command="], env: ["PATH": "/usr/bin:/bin"], timeout: 5 * waitScale)
     guard r.ok, socket.hasPrefix("talos-test-") else { return [] }
     var pids: [Int32] = []
     for line in r.out.split(separator: "\n") {
@@ -423,7 +423,7 @@ final class Rig: @unchecked Sendable {
     sup?.detach()
     if kind == .tmux, let t = Rig.tmuxPath {
       // Only our own test server, by its private socket name.
-      _ = ProcessRunner.run([t, "-L", socket, "kill-server"], env: loginEnv, timeout: 5)
+      _ = ProcessRunner.run([t, "-L", socket, "kill-server"], env: loginEnv, timeout: 5 * waitScale)
       // A test that deleted or hid the socket file leaves a server that kill-server cannot reach: find it by its own argv (this user, tmux, our
       // private `-L` name, not a client) and end it by pid.
       for pid in Rig.serverPids(socket: socket) { kill(pid, SIGKILL) }
@@ -549,7 +549,7 @@ extension LocalProcess {
     let fd = childfd
     guard fd >= 0 else { return false }
     var rest = data[...]
-    let until = Date().addingTimeInterval(5)
+    let until = Date().addingTimeInterval(5 * waitScale)
     while !rest.isEmpty {
       let n = rest.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
       if n > 0 {
@@ -562,21 +562,6 @@ extension LocalProcess {
     }
     return true
   }
-}
-
-/// Every `wait` in these tests waits for something that should happen, and returns as soon as it does, so a longer limit only
-/// costs time when a test is failing anyway. CI runs these beside other suites on a loaded Mac, where a worker that parks in
-/// 1 s on a quiet one can take several, so each limit is stretched by this factor: 3 times the machine's time factor
-/// (TALOS_TEST_TIME_FACTOR, which the gate and CI set by the machine's cores and load; 1 when unset or not a number of 1 or more).
-/// TALOS_TEST_WAIT_SCALE overrides it (1 = as written). Checks that something does NOT happen use fixed windows (`staysUp`,
-/// `usleep`) and are not stretched.
-let waitScale = readWaitScale(ProcessInfo.processInfo.environment)
-
-func readWaitScale(_ env: [String: String]) -> Double {
-  if let s = env["TALOS_TEST_WAIT_SCALE"], let v = Double(s), v > 0 { return v }
-  // the same reading as vitest.config.ts: a factor below 1 never shortens a wait
-  guard let s = env["TALOS_TEST_TIME_FACTOR"], let f = Double(s), f.isFinite, f >= 1 else { return 3 }
-  return 3 * f
 }
 
 /// The manager's awake clock, plus a jump the test makes: a minute of the awake clock passes at once, whatever the load is.

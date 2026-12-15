@@ -65,8 +65,9 @@ const open = (c: FakeClient) => renderWith(<ThreadScreen />, c, '/t/general', '/
 const sentMessages = (c: FakeClient) => c.sent.filter((f) => f.type === 'message')
 
 describe('the working line (screen)', () => {
-  it('says who is working, with a Stop pill that is not red, and no Stop in the message box', async () => {
+  it('says who is working, with a Stop pill that is not red (the message box has its own Stop, #1544)', async () => {
     const c = setup()
+    setMessages(c, [msg('owner', 'do it')]) // Main's turn is the newest owner message's
     working(c)
     open(c)
     act(() => c.session.patch({ busy: true, turn_id: 'turn_1' }))
@@ -76,8 +77,31 @@ describe('the working line (screen)', () => {
     expect(stop.textContent).toBe('Stop')
     expect(stop.className).toMatch(/text-accent-text/)
     expect(stop.className).not.toMatch(/danger/)
-    expect(within(screen.getByTestId('composer')).queryByRole('button', { name: /Stop/ })).toBeNull()
-    expect(screen.queryByTestId('composer-stop')).toBeNull()
+    expect(within(screen.getByTestId('composer')).getByRole('button', { name: 'Stop' })).toBeTruthy()
+  })
+
+  it('offers the pill for SDK Main too, which reports itself from hooks and not from the mod (#1544)', async () => {
+    const c = setup({ mod: 'absent' })
+    working(c)
+    open(c)
+    act(() =>
+      c.emit('session.state', {
+        state: {
+          session_id: 'main-1',
+          scope: 'main',
+          source: 'hooks',
+          capabilities: ['stop'],
+          busy: true,
+          turn_id: 'sdk_turn',
+          rate_limits: [],
+          surfaces: [],
+          at: new Date().toISOString(),
+        },
+      }),
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'Stop your agent' }))
+    await waitFor(() => expect(c.sent.filter((f) => f.type === 'session.control')).toHaveLength(1))
+    expect(c.sent.filter((f) => f.type === 'session.control')[0]).toMatchObject({ action: 'stop', turn_id: 'sdk_turn' })
   })
 
   it('sits inside the thread scroll area, after the last row', async () => {

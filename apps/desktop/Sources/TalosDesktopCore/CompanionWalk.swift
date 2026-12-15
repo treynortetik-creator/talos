@@ -72,6 +72,13 @@ public struct CompanionWalkPlan: Equatable, Sendable {
     return l.fromX + (l.toX - l.fromX) * f
   }
 
+  /// Where he is shown at `elapsed` while leg `i` is the one on screen: never past that leg's end. A leg's slide stops at its end and
+  /// its clip is swapped by a timer that may fire a few ms late; in that gap he stands at the turn, facing the way he came.
+  public func x(at elapsed: TimeInterval, onLeg i: Int) -> CGFloat {
+    guard legs.indices.contains(i) else { return x(at: elapsed) }
+    return x(at: min(elapsed, legs[i].end))
+  }
+
   /// Whether the pointer is within `margin` of where he is at `elapsed`. His place is the plan's, never the panel's: during a walk
   /// the panel spans the whole path.
   public func pointerIsNear(_ pointer: CGPoint, at elapsed: TimeInterval, y: CGFloat, size: CGSize, margin: CGFloat = 60) -> Bool {

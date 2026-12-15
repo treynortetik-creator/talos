@@ -601,6 +601,7 @@ final class SupervisorController: ObservableObject {
 
   /// What the quit coordinator needs from the app. Called once the app is up.
   func installQuitHooks() {
+    AppQuitMarker.clear(talosHome: workersHome)  // this start is not a quit: the helper may say its line again
     QuitCoordinator.shared.observePowerOff()
     QuitCoordinator.shared.hooks = QuitCoordinator.Hooks(
       inputs: { [weak self] in
@@ -624,7 +625,8 @@ final class SupervisorController: ObservableObject {
         return phase == .idle
       },
       reply: { NSApp.reply(toApplicationShouldTerminate: $0) },
-      withdraw: { [weak self] in self?.supervisor.withdrawSdkHostFacts() })
+      withdraw: { [weak self] in self?.supervisor.withdrawSdkHostFacts() },
+      markQuit: { [weak self] in if let h = self?.workersHome { AppQuitMarker.write(talosHome: h, atMs: Date().timeIntervalSince1970 * 1000) } })
   }
 
   /// Asked before an SDK restart cuts a turn in progress; a test replaces it (the real one is a modal alert).

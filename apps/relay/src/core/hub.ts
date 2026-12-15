@@ -239,7 +239,7 @@ export class Hub implements Bus {
       expireCard: (card) => cardsFrames.expireCard.call(this.cardsCtx, card),
       agentConfig: () => this.agentConfig(),
       nativeApproveCard: (body) => this.nativeApproveCard(body),
-      putCardBackToPending: (cardId, reason) => this.putCardBackToPending(cardId, reason),
+      putCardBackToPending: (cardId, reason, deferred) => this.putCardBackToPending(cardId, reason, deferred),
     }
     this.configCtx = {
       d,
@@ -276,7 +276,7 @@ export class Hub implements Bus {
       clearQueuedTimer: (msgId) => this.status.clearQueuedTimer(msgId),
       bridgeIsTwoStage: () => this.bridgeIsTwoStage(),
       nativeApproveCard: (body) => this.nativeApproveCard(body),
-      putCardBackToPending: (cardId, reason) => this.putCardBackToPending(cardId, reason),
+      putCardBackToPending: (cardId, reason, deferred) => this.putCardBackToPending(cardId, reason, deferred),
       decisionCard: (type, f) => this.decisionCard(type, f),
       cardDecidedOnMac: (type, f) => this.cardDecidedOnMac(type, f),
     }
@@ -935,16 +935,18 @@ export class Hub implements Bus {
     this.ephemeral.prune()
     this.appRouter.prune()
     // Reports and warnings are courtesies: whatever they hit, the retention below still runs.
+    let unreported: string[] = []
     try {
-      this.reportUndelivered()
-      this.warnDeadMac() // and the held bug reports' day-5 line (hub-undelivered.ts warnHeldProblems)
+      unreported = this.reportUndelivered() // frames whose receipt would not write: the sweep keeps them for the next try
     } catch (e) {
       this.d.log.warn({ err: errName(e) }, 'dead-mac report failed')
     }
+    this.warnDeadMac() // guarded on its own: a failed report must not skip it, nor it the retention
     const res = this.d.store.sweep({
       bufferMs: this.d.env.BUFFER_DAYS * DAY_MS,
       dedupMs: 8 * DAY_MS,
       decisionCard: (type, body) => this.decisionCard(type, body as Record<string, unknown>),
+      keepFrames: unreported,
     })
     this.d.media.removeFiles(res.mediaIds)
     if (res.problemsDropped) this.d.log.warn({ problems: res.problemsDropped }, 'bug reports dropped past the backstop')

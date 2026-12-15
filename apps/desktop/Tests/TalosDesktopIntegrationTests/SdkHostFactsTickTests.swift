@@ -218,6 +218,30 @@ struct SdkHostFactsTickTests {
     #expect(seal(r) == nil, "a tick after the quit began writes nothing: \(String(describing: seal(r)))")
   }
 
+  /// A reopened app that finds Main's pane still running attaches to it and starts nothing, so no start publishes the facts: the quit took the
+  /// seal away and the SDK threads stayed held ("waiting for the Talos app to open") for as long as that pane lived. The attach publishes too.
+  @Test(.enabled(if: Rig.hasTmux))
+  func anAttachToARunningPaneAfterAQuitWritesTheSealAgain() throws {
+    let wall = WallBox(1_700_000_000_000)
+    let r = try Rig(.tmux, scenario: "idle.sh") { $0.args = ["--dangerously-skip-permissions"] }
+    r.tuneOptions = { o in
+      o.sdkHostHook = Rig.hookSource
+      o.wallClock = { wall.ms }
+    }
+    let s1 = r.makeSupervisor()
+    defer { r.teardown() }
+    s1.start()
+    #expect(r.wait(10) { s1.tickNow(); return seal(r) != nil }, "the first run wrote the seal")
+    s1.withdrawSdkHostFacts()  // the owner quits the app
+    #expect(seal(r) == nil, "the quit took it away")
+    wall.ms += 10_000
+    let s2 = r.makeSupervisor()  // the app opens again: its Main pane is still there
+    defer { s2.detach(); s1.detach() }
+    s2.attachOrStart(allowColdStart: true)
+    #expect(r.wait(5) { s2.status.phase == .running && s2.status.startKind == .attached }, "\(s2.status.phase)")
+    #expect(seal(r) == "ok 1700000010\n", "an attached start publishes the facts: \(String(describing: seal(r)))")
+  }
+
   /// R1-6: a seal that stays withheld for the same reason is in the audit log once, however many checks run; the reason is in `why`.
   @Test func aSealWithheldForOneReasonIsAuditedOnceAndWrittenToWhy() throws {
     let wall = WallBox(1_700_000_000_000)

@@ -82,7 +82,7 @@ const LIVE =
 /** Bytes shares uploaded since `since` (ms). Their own budget; the owner's media budget subtracts them. */
 export function shareBytesSince(db: RelayServices['db'], since: number): number {
   return (
-    db.prepare('select coalesce(sum(size), 0) s from core_share_uploads where created_at >= ?').get(since) as {
+    db.prepare('select coalesce(sum(size), 0) s from core_share_uploads where created_at > ?').get(since) as {
       s: number
     }
   ).s

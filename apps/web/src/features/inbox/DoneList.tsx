@@ -16,10 +16,12 @@ export function DoneList() {
   const [fetched, setFetched] = useState<InboxItemT[] | null>(null)
   const [cut, setCut] = useState(false)
   const [error, setError] = useState(false)
+  const [loading, setLoading] = useState(false)
   const [note, setNote] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     setError(false)
+    setLoading(true)
     try {
       const r = await fetchDone(client)
       setFetched(r.items)
@@ -27,6 +29,8 @@ export function DoneList() {
     } catch {
       setError(true)
       setFetched((cur) => cur ?? [])
+    } finally {
+      setLoading(false)
     }
   }, [client])
   useEffect(() => void load(), [load])
@@ -77,7 +81,9 @@ export function DoneList() {
         </p>
       ) : null}
       {items.length === 0 ? (
-        error ? null : (
+        error ? null : loading ? (
+          <p className="py-12 text-center text-text-2">Loading…</p>
+        ) : (
           <p className="py-12 text-center text-text-2" data-testid="done-empty">
             Nothing finished yet.
           </p>

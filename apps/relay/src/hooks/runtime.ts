@@ -64,6 +64,7 @@ export function purge(rt: HooksRuntime): void {
   db.prepare("delete from hooks_inbound where received_at < ? and state != 'pending'").run(keep)
   db.prepare('delete from hooks_deliveries where at < ?').run(now - 7 * DAY_MS)
   db.prepare('delete from hooks_claims where expires_at < ?').run(now - DAY_MS)
+  db.prepare('delete from hooks_poll_state where conn_id not in (select id from hooks_connections)').run()
   purgePeerFrames(rt)
   sweepPeerLinks(rt)
 }

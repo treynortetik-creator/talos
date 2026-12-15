@@ -1,7 +1,7 @@
 // MCP Apps AP2, the page route: PUT /bridge/media/:id with X-Talos-App-Csp and GET /media/:id/app (spec M3.5, M6.3).
 // Everything goes through the real relay over HTTP; the app content is hostile, so the assertions are on the exact bytes
 // of the headers and on what is (not) stored after a refusal.
-import { existsSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { buildAppCsp, jcs, LOCKED_PAGE_CSP, PAGE_CSP, sha256Hex } from '@talos-app/protocol'
 import Database from 'better-sqlite3'
@@ -19,7 +19,9 @@ afterEach(async () => {
   relay = null
 })
 const start = async () => (relay = await startTestRelay())
-const mediaFiles = (r: TestRelay, id: string) => existsSync(join(r.dir, 'media', `${id}.bin`))
+// any blob (legacy <id>.bin or <id>.<sha256>.bin, staged or not) stored for this id
+const mediaFiles = (r: TestRelay, id: string) =>
+  existsSync(join(r.dir, 'media')) && readdirSync(join(r.dir, 'media')).some((f) => f.startsWith(`${id}.`))
 
 describe('GET /media/:id/app serves exactly the M3.5 headers', () => {
   it('real entry point: a stored app_csp gives the sandbox CSP, the policy builder output and the fixed headers', async () => {

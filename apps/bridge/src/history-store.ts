@@ -385,8 +385,50 @@ export class HistoryStore {
     return { messages: rows.slice(0, take).reverse().map(rowMessage), hasMore: take < rows.length }
   }
 
+  /**
+   * A page of rows older than the row `beforeId` in timeline order (see `timelinePage`): the cursor's place is its seq,
+   * or for a row with none the seq of the numbered row it arrived behind. Rows of that group that sort at or above the
+   * cursor (it and the rows that arrived after it) are left out, the rest of the group is the start of this page.
+   */
+  private timelineBefore(q: HistoryQuery): { messages: MessageT[]; hasMore: boolean } {
+    const cur = this.db.query('SELECT ord, seq, thread_id FROM messages WHERE id = ?').get(q.beforeId as string) as {
+      ord: number
+      seq: number | null
+      thread_id: string
+    } | null
+    if (!cur || cur.thread_id !== q.thread_id) return { messages: [], hasMore: false }
+    const place =
+      cur.seq ??
+      (
+        this.db
+          .query(
+            'SELECT seq FROM messages WHERE thread_id = ? AND ord < ? AND seq IS NOT NULL ORDER BY ord DESC LIMIT 1',
+          )
+          .get(q.thread_id, cur.ord) as { seq: number } | null
+      )?.seq ??
+      0
+    // the cursor's group, newest first: those that sort at or above the cursor are not older than it
+    const skip = new Set(
+      (
+        this.db
+          .query(
+            `SELECT m.id AS id FROM messages m WHERE m.thread_id = ? AND m.ord >= ? AND
+               (m.seq = ? OR (m.seq IS NULL AND COALESCE((SELECT p.seq FROM messages p WHERE p.thread_id = m.thread_id
+                 AND p.ord < m.ord AND p.seq IS NOT NULL ORDER BY p.ord DESC LIMIT 1), 0) = ?))`,
+          )
+          .all(q.thread_id, cur.ord, place, place) as Array<{ id: string }>
+      ).map((r) => r.id),
+    )
+    const wide = this.timelinePage({ ...q, beforeSeq: place + 1, limit: q.limit + skip.size })
+    const kept = wide.messages.filter((m) => !skip.has(m.id))
+    const messages = kept.slice(-q.limit)
+    return { messages, hasMore: wide.hasMore || kept.length > q.limit }
+  }
+
   /** Newest `limit` messages matching the filter, oldest first, and whether older ones remain. */
   page(q: HistoryQuery): { messages: MessageT[]; hasMore: boolean } {
+    if (q.timeline && q.beforeId !== undefined && q.beforeTs === undefined && q.beforeSeq === undefined)
+      return this.timelineBefore(q)
     if (q.beforeTs === undefined && q.beforeId === undefined && (q.beforeSeq !== undefined || q.timeline))
       return this.timelinePage(q)
     const where = ['thread_id = ?']

@@ -19,14 +19,16 @@ export function stateOf(rt: HooksRuntime, id: string): PollState {
   return r ?? { cursor: null, next_at: 0, fail_count: 0 }
 }
 
+/** Writes the schedule for a connection that still exists; a deleted one gets no row back. */
 export function saveState(rt: HooksRuntime, id: string, s: PollState, lastError: string | null): void {
   rt.services.db
     .prepare(
-      `insert into hooks_poll_state (conn_id, cursor, next_at, fail_count, last_error) values (?, ?, ?, ?, ?)
+      `insert into hooks_poll_state (conn_id, cursor, next_at, fail_count, last_error)
+       select ?, ?, ?, ?, ? where exists (select 1 from hooks_connections where id = ?)
        on conflict(conn_id) do update set cursor = excluded.cursor, next_at = excluded.next_at,
          fail_count = excluded.fail_count, last_error = excluded.last_error`,
     )
-    .run(id, s.cursor, s.next_at, s.fail_count, lastError)
+    .run(id, s.cursor, s.next_at, s.fail_count, lastError, id)
 }
 
 /** Resets the schedule so the next tick polls (used when a connection is resumed or its credentials change). */
@@ -53,7 +55,7 @@ export async function pollConnection(rt: HooksRuntime, conn: ConnRow): Promise<P
   if (active.has(conn.id)) return { ok: true, count: 0 }
   const token = Symbol()
   active.set(conn.id, token)
-  const current = () => active.get(conn.id) === token
+  const current = () => active.get(conn.id) === token && getConn(rt, conn.id) !== null
   const secrets = credsFor(rt, conn.id)
   const state = stateOf(rt, conn.id)
   try {
@@ -90,7 +92,7 @@ export async function pollConnection(rt: HooksRuntime, conn: ConnRow): Promise<P
     if (fails >= POLL_PAUSE_AFTER) await pauseAfterFailures(rt, conn, msg)
     return { ok: false, error: msg }
   } finally {
-    if (current()) active.delete(conn.id)
+    if (active.get(conn.id) === token) active.delete(conn.id)
   }
 }
 

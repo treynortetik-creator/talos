@@ -666,10 +666,13 @@ function appWorld() {
   mkdirSync(join(app, 'run'), { recursive: true })
   writeFileSync(join(w.home, 'supervisor.json'), JSON.stringify({ ...w.cfg, env: { TALOS_APP_HOME: app } }))
   const agents: { list: AgentEntry[] | null } = { list: [] }
-  const wiring = macMainWiring(w.home, w.userHome, (e) => w.audit.push(e), {
-    withToken: (env) => env,
-    list: async () => agents.list,
-  })
+  const wiring = macMainWiring(
+    w.home,
+    w.userHome,
+    (e) => w.audit.push(e),
+    (env) => env,
+    async () => agents.list,
+  )
   const paneFile = (o: Record<string, unknown> = {}, where = app) =>
     writeFileSync(join(where, MAIN_APP_PANE_FILE), JSON.stringify({ active: 'sdk', pane_pid: 0, at: Date.now(), ...o }))
   return { w, app, agents, wiring, paneFile }
@@ -1294,4 +1297,82 @@ it('Main on the SDK launches past the second pane check when the only live bridg
   expect(w.sdk.children).toHaveLength(1)
   expect(main.status().note).not.toBe(APP_PANE_WAIT_LINE)
   await main.stop()
+})
+
+it('#1441: a hold from the first start, then sdk_default off and on again by hand, still clears when the app proves the seal', async () => {
+  const w = world('sdk')
+  rmSync(join(w.home, 'sdk-host', 'seal-ok'))
+  const main = w.runtime()
+  await main.attachOrStart(true)
+  expect(main.status().phase).toBe('starting')
+  w.writeDesktop({ main: { runtime: 'cli' } })
+  for (let i = 0; i < 3; i++) await w.advance(main, 2)
+  expect(main.status()).toMatchObject({ paneRunBy: 'app' })
+  w.writeDesktop({ main: { runtime: 'sdk' } })
+  for (let i = 0; i < 3; i++) await w.advance(main, 2)
+  expect(w.sdk.children).toHaveLength(0)
+  expect(main.status().note).toBe('waiting for the Talos app to open')
+  writeFileSync(join(w.home, 'sdk-host', 'seal-ok'), `ok ${Math.floor(Date.now() / 1000)}\n`)
+  for (let i = 0; i < 3; i++) await w.advance(main, 2)
+  expect(w.sdk.children).toHaveLength(1)
+  expect(main.status()).toMatchObject({ phase: 'running' })
+  await main.stop()
+})
+
+it('#1436: only a start that waits for an absent app is told as such, once per look; the app’s own reason, and a start that goes on, release it', async () => {
+  const w = world('sdk')
+  const calls: boolean[] = []
+  w.deps.appAway = (held) => calls.push(held)
+  const seal = join(w.home, 'sdk-host', 'seal-ok')
+  writeFileSync(seal, `ok ${Math.floor(Date.now() / 1000) - 600}\n`) // the app is closed
+  const main = w.runtime()
+  await main.attachOrStart(true)
+  expect(main.status().note).toBe('waiting for the Talos app to open')
+  expect(calls).toEqual([true])
+  await w.advance(main, 2)
+  expect(calls).toEqual([true, true])
+  // the app is there but says the seal is bad: its own reason is a hold of another kind, so the absent-app look is released
+  mkdirSync(join(w.home, 'sdk-host', 'why'), { recursive: true })
+  writeFileSync(join(w.home, 'sdk-host', 'why', '_seal'), 'the app’s code signature does not check out')
+  await w.advance(main, 2)
+  expect(calls).toEqual([true, true, false])
+  // the seal is proven: Main goes on
+  rmSync(join(w.home, 'sdk-host', 'why', '_seal'))
+  writeFileSync(seal, `ok ${Math.floor(Date.now() / 1000)}\n`)
+  await w.advance(main, 2)
+  expect(main.status()).toMatchObject({ phase: 'running' })
+  expect(calls).toEqual([true, true, false, false]) // the hold's release says it once more; never true again
+  await main.stop()
+})
+
+it('#1436 wiring: the notice goes through the owner’s channel once, not after a deliberate quit of this boot, not with the app running', async () => {
+  const w = world('sdk')
+  const run = async (o: { quit: string | null; running: boolean; bootMs?: number }) => {
+    const said: string[] = []
+    let t = 0
+    const m = macMainWiring(
+      w.home,
+      w.userHome,
+      () => {},
+      (e) => e,
+      async () => null,
+      (e) => said.push(e.kind === 'sdk_line' ? e.text : '?'),
+      {
+        appRunning: async () => o.running,
+        quitMarker: () => o.quit,
+        bootMs: () => o.bootMs ?? 1000,
+        now: () => t,
+      },
+    )
+    for (const s of [0, 30, 61, 90]) {
+      t = s
+      m.appAway(true)
+      await flush()
+    }
+    return said
+  }
+  expect(await run({ quit: null, running: false })).toEqual(["Talos isn't open. Open Talos to start your agent."])
+  expect(await run({ quit: JSON.stringify({ at: 2000 }), running: false })).toEqual([])
+  expect(await run({ quit: JSON.stringify({ at: 500 }), running: false })).toHaveLength(1) // an earlier boot's quit
+  expect(await run({ quit: null, running: true })).toEqual([])
 })

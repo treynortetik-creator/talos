@@ -139,4 +139,12 @@ describe('zapier, make and n8n', () => {
       expect(e?.source).toBe(id)
     }
   })
+
+  it('maps a title inside a top-level array', async () => {
+    const [event] = await generic.normalize(
+      raw(JSON.stringify([{ subject: 'Build finished' }])),
+      conn({ extra: { map_title: '/0/subject' } }),
+    )
+    expect(event?.title).toBe('Build finished')
+  })
 })

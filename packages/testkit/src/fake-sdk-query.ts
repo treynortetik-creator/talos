@@ -344,6 +344,22 @@ export class FakeSdkChild {
     server.status = enabled ? 'connected' : 'disabled'
   }
 
+  /** The `setModel(model)` calls, in order (`undefined` is the default model). */
+  readonly models: Array<string | undefined> = []
+  /** The `applyFlagSettings(settings)` calls, in order. */
+  readonly flagSettings: Array<Record<string, unknown>> = []
+
+  /** As the real call: a closed session refuses it. */
+  async setModel(model?: string): Promise<void> {
+    if (this.closed) throw new Error('Query closed')
+    this.models.push(model)
+  }
+
+  async applyFlagSettings(settings: Record<string, unknown>): Promise<void> {
+    if (this.closed) throw new Error('Query closed')
+    this.flagSettings.push(settings)
+  }
+
   /** The `getContextUsage(opts)` calls' options, in order. */
   readonly contextAsks: Array<{ detail?: 'summary' | 'full' } | undefined> = []
 

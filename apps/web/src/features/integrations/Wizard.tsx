@@ -121,9 +121,20 @@ export function PickScreen({ specs, onPick }: { specs: Spec[]; onPick: (id: stri
       <p className="text-sm text-text-2">
         Anything else that can send a webhook works too: pick <strong>Any app</strong>.
       </p>
-      {unlocking ? <WorkEnableDialog spec={unlocking} readOnly={readOnly} onClose={() => setUnlocking(null)} /> : null}
+      {unlocking ? (
+        <WorkEnableDialog
+          spec={unlocking}
+          readOnly={readOnly}
+          onClose={() => setUnlocking((cur) => (cur?.id === unlocking.id ? null : cur))}
+        />
+      ) : null}
       {turningOff ? (
-        <WorkEnableDialog spec={turningOff} mode="disable" readOnly={readOnly} onClose={() => setTurningOff(null)} />
+        <WorkEnableDialog
+          spec={turningOff}
+          mode="disable"
+          readOnly={readOnly}
+          onClose={() => setTurningOff((cur) => (cur?.id === turningOff.id ? null : cur))}
+        />
       ) : null}
     </div>
   )

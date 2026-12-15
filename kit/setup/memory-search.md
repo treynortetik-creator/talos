@@ -80,6 +80,36 @@ fails, the run says which index file to delete before running again.
 | `NO RESULTS -- search verified working` | a control term (the title of `wiki/me.md`) was found, so nothing matched this phrasing: try others |
 | `SEARCH DEGRADED` | the control term did not match, or the corpus is empty: this is **not** evidence that nothing is recorded |
 
+## What each hit says, and how sure the search is
+
+The second line is `today: YYYY-MM-DD` (local date). Each hit has one `date: <date> (<basis>) | origin: <where>` line. The date is
+the day the note is **about**, taken in this order: a daily-log file name (`memory/YYYY-MM-DD.md`, basis `daily-filename`), a date
+inside the file name (`filename`; a date after today is a deadline, not the note's date, and is skipped), the note's frontmatter `updated:` and then `created:` (`frontmatter`), and the file's modification
+time only when nothing else exists (`mtime`; a sync or a bulk copy touches many files at once). Any other date after today counts as today.
+Origin is `wiki`, `memory`, `learnings`, `transcript` (under a `transcripts/` folder) or `notes`. `--json` has `today` at the top and
+`event_date`, `date_basis` and `origin` on each result; `coverage` gains `top_term_coverage` and `likely_not_recorded`. No key was renamed or removed.
+
+A recent note gets up to a +15% nudge that halves every 90 days of that date. The keyword arm counts a note by the share of the query's
+weight (rare words weigh more) that it holds, so a note with the one rare word you asked for is not buried under notes that share a
+common word.
+
+Confidence: `low` when no result was found by both arms. It is also `low`, with a "likely NOT recorded" line, when the top note holds
+under 70% of the query's words **and** the top chunk scored under 0.70 (only with a semantic score: keyword-only search never says it, it stays `low` as a keyword match). A top score under
+0.55 is a weak lead. Each arm that said nothing says so on its own line. "Top hits older than 90 days" counts from the note's date.
+Treat "likely not recorded" as a prompt to try other words, not as proof: a question phrased with words the note never uses can trigger it.
+
+| Setting | Default | Does |
+|---|---|---|
+| `RECALL_HALFLIFE_DAYS` | 90 | recency half-life in days |
+| `RECALL_RECENCY=legacy` | off | the earlier rule: file time, fading to nothing at 180 days |
+| `RECALL_KW_SHARE_FULL` | 0.5 | keyword share that counts in full; `0` turns keyword share off |
+| `RECALL_ABSTAIN_COVERAGE` / `RECALL_ABSTAIN_SCORE` | 0.70 / 0.70 | the "likely not recorded" limits; coverage `0` turns it off |
+| `RECALL_WEAK_SCORE` | 0.55 | below this a top score is called weak |
+| `TALOS_RECALL_TODAY` | the local date | fixes "today" (tests, replays) |
+| `RECALL_ENTITY` | on | `0` switches the entity arm off |
+| `RECALL_ENTITY_WEIGHT` | 0.8 | the entity arm's weight in the fusion (keyword 1.0, meaning 1.2); `0` is off |
+| `RECALL_LOCK_WAIT` | 20 | seconds a search waits for another search to finish (`0` = do not wait) |
+
 ## Flags
 
 | Flag | What it does |
@@ -98,6 +128,18 @@ fails, the run says which index file to delete before running again.
 **Faster keyword search.** With ripgrep installed (`brew install ripgrep`), the keyword arm is one `rg` pass over your notes and
 runs while the semantic search answers; the results are the same as without it. Without ripgrep, `recall.py` reads every note
 and says so once on stderr.
+
+**Named people and projects (entity arm).** When the query names someone or something your wiki has a note for, `recall.py` also
+returns that note first, then the wiki notes that `[[link]]` to it (most links first; index and README files, files starting with `_`, daily logs and learnings are not linkers), tagged `entity` in the first column and in
+`--json` `via`. The names come from the memory reflex's gazetteer (`scripts/wiki-gazetteer.py`) and the reflex's own matching
+rules, so an ambiguous name is dropped here too. It never counts as a second arm: confidence and the "found by both arms" count
+ignore it. When the query asks something about the name ("Orrery Atlas budget"), only the entity's own note joins; linkers
+are added for a bare name, and not when the keyword arm already found them. With no gazetteer, a stale entry, or a reflex that will not load, the arm is simply absent and the output is
+exactly what it would be with `RECALL_ENTITY=0`. A note in a personal folder, or one the memory corpus leaves out, is never returned.
+
+**One search at a time.** Searches take turns on `.index/recall.lock` (a 0600 file, never followed if it is a link), so searches
+started together do not fight over the index or load the model at once. A search waits up to `RECALL_LOCK_WAIT` seconds (default 20);
+after that it runs anyway and says so in one line on stderr. A lock file that cannot be used gets the same line.
 
 **Loud failures.** If the semantic search was set up but failed, or a rerank was asked for (or chosen by default) and could not
 run, the first and last lines of the output are a warning and `--json` has a `degraded` object with the reason. The exit code
@@ -127,7 +169,7 @@ evidence: the dream run reads leads only to decide where to look (see `setup/dre
 
 - **One writer.** Only `scripts/memory/mem_index.py` writes the index, one run at a time (a lock folder with
   its pid; a lock whose process is dead is stolen). Readers wait up to 5 seconds on a lock instead of failing.
-- **Never fan `recall.py` out to parallel sub-agents.** Each can load the model and open the index. Gather in the
+- **Never fan `recall.py` out to parallel sub-agents.** Each can load the model and open the index; the search lock makes them queue, not fail, but it is still slower. Gather in the
   main session with `python3 scripts/recall.py --batch "q1" "q2" "q3"` and paste results into their briefs.
 - **Two models cannot mix.** The index records which model built it; `mem_index.py --embed-model small` against
   an index built with `base` is refused until you pass `--full`.

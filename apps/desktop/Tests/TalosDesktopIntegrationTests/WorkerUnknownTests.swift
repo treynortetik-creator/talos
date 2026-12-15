@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TalosTestSupport
 import TalosDesktopCore
 import TalosSupervisor
 

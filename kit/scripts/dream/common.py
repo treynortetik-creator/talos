@@ -1,19 +1,24 @@
 """Shared helpers for the nightly dream cycle (collect / verify_quotes / apply / revert / digest / budget).
 
 The dream cycle CONNECTS and FLAGS; it never rewrites. Only `## Related` links are ever applied automatically;
-everything else goes to memory/dream/QUEUE.md for a human to decide. See setup/dream-cycle.md.
+everything else goes to memory/dream/QUEUE.md for a human to decide. Exception, OFF unless a switch file exists: up to a few checked, high
+confidence prose corrections a night (see is_frozen / dream_config below, apply.process_corrections). See setup/dream-cycle.md.
 
 The agent folder is derived from this file's location (<agent>/scripts/dream/common.py); there is no environment
 variable that can point it somewhere else. Standard library only, Python 3.9 compatible.
 """
 import datetime
+import errno
+import fnmatch
 import hashlib
 import hmac
 import json
 import os
 import re
 import shutil
+import stat
 import sys
+import time
 import unicodedata
 
 try:        # the agent folder, not the folder above this file (that is a plugin release in the plugin layout)
@@ -79,6 +84,22 @@ def allowed_input(relpath):
     if base.startswith("_") or base in SKIP_BASENAMES:
         return False
     return not (set(r.lower().split("/")[:-1]) & SKIP_DIR_PARTS)
+
+
+def readable_text(rel, wiki_only=False):
+    """The text of an agent-relative note, or None when the dream cycle may not read it: not an allowed input, a private or
+    personal path (also through a link), a `..` part, a path outside the agent folder, or no such file. `wiki_only` leaves out
+    daily logs. Every check that opens a note for a verdict, a list or a recheck goes through here."""
+    r = str(rel or "").replace(os.sep, "/")
+    if not r or r.startswith("/") or ".." in r.split("/") or not allowed_input(r):
+        return None
+    if wiki_only and not r.startswith(WIKI_REL + "/"):
+        return None
+    full = os.path.join(ROOT, r)
+    real = os.path.realpath(full)
+    if not real.startswith(os.path.realpath(ROOT) + os.sep) or is_personal_path(full) or not os.path.isfile(real):
+        return None
+    return read(full)
 
 
 def kind_of(relpath):
@@ -214,6 +235,55 @@ def write(path, text):
         raise
 
 
+class QueueLock(object):
+    """An exclusive flock on `.<name>.lock` beside the queue file (QUEUE.md), held while the night run rechecks the queue and appends
+    to it, so two dream runs never rewrite it together. It does NOT stop an editor or a sync client, which never take it: the
+    recheck also re-reads the queue right before it rewrites it (recheck_queue.recheck_file). The wait is bounded; a lock that
+    cannot be used (a link there, not a plain file, a read-only folder, the wait ran out) is said in one line on stdout and the
+    run goes on without it. The file is 0600, a link is never followed, and the descriptor is not inherited by child processes."""
+
+    def __init__(self, qpath, wait=20.0):
+        self.path = os.path.join(os.path.dirname(qpath), ".%s.lock" % os.path.basename(qpath))
+        self.wait = wait
+        self.fd = None
+
+    def take(self):
+        fd = None
+        try:
+            import fcntl
+            os.makedirs(os.path.dirname(self.path), exist_ok=True)
+            fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0), 0o600)
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise OSError(errno.EINVAL, "not a regular file")
+            end = time.monotonic() + self.wait
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except (BlockingIOError, PermissionError):
+                    if time.monotonic() >= end:
+                        raise OSError(errno.EAGAIN, "another run holds it")
+                    time.sleep(0.1)
+            self.fd = fd
+            return True
+        except (OSError, ImportError) as e:
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+            print("queue lock not used (%s); the queue is still re-read before it is rewritten" % (getattr(e, "strerror", None) or type(e).__name__))
+            return False
+
+    def release(self):
+        if self.fd is not None:
+            try:
+                os.close(self.fd)              # closing the descriptor drops the flock
+            except OSError:
+                pass
+            self.fd = None
+
+
 def jload(path, default=None):
     try:
         with open(path, encoding="utf-8") as fh:
@@ -308,3 +378,222 @@ def seal_ok(run):
     want = (jload(os.path.join(run, "verify-summary.json"), {}) or {}).get("seal")
     got = seal_of(run)
     return bool(want and got and hmac.compare_digest(str(want), got))
+
+
+# ---------- switches and settings (kept in the STATE folder, outside what the restricted night job may write) ----------
+DEFAULT_CONFIG = {
+    "corrections": {"cap": 5, "target_folders": None, "evidence_folders": None, "max_added": 400},     # None = the wiki folder / the wiki and the daily logs
+    "frozen": {"folders": [], "age_folders": None, "dated_name_days": 0, "untouched_days": 0, "statuses": ["superseded", "archived", "retired"]},
+}
+
+
+def config_path():
+    return os.path.join(state_dir(), "dream-config.json")
+
+
+def corrections_flag():
+    """Prose corrections are applied ONLY while this file exists. Nothing creates it but `corrections_switch.py on`."""
+    return os.path.join(state_dir(), "dream-corrections.on")
+
+
+def _int(v, default, lo, hi):
+    return v if isinstance(v, int) and not isinstance(v, bool) and lo <= v <= hi else default
+
+
+def _strs(v, default):
+    return [x.strip().replace(os.sep, "/") for x in v if isinstance(x, str) and x.strip()] if isinstance(v, list) else default
+
+
+def dream_config():
+    """The settings, each key checked on its own: a missing or wrong-typed value falls back to its safe default. The file is
+    <state folder>/dream-config.json: {"corrections": {"cap": 5, "target_folders": [...], "evidence_folders": [...]},
+    "frozen": {"folders": ["wiki/reviews/*"], "age_folders": ["wiki/meetings/*"], "dated_name_days": 0, "untouched_days": 0,
+    "statuses": [...]}}. A day count of 0 means that rule is off; the two day rules apply only to notes in `age_folders` (when not
+    given: in `folders`)."""
+    raw = jload(config_path(), {})
+    raw = raw if isinstance(raw, dict) else {}
+    c, f = raw.get("corrections"), raw.get("frozen")
+    c, f = c if isinstance(c, dict) else {}, f if isinstance(f, dict) else {}
+    d = DEFAULT_CONFIG
+    sts = [x.lower() for x in _strs(f.get("statuses"), d["frozen"]["statuses"]) if re.fullmatch(r"[A-Za-z-]+", x)]
+    return {"corrections": {"cap": _int(c.get("cap"), d["corrections"]["cap"], 0, 50),
+                            "target_folders": _strs(c.get("target_folders"), None),
+                            "evidence_folders": _strs(c.get("evidence_folders"), None),
+                            "max_added": _int(c.get("max_added"), d["corrections"]["max_added"], 0, 100000)},
+            "frozen": {"folders": _strs(f.get("folders"), []), "age_folders": _strs(f.get("age_folders"), None),
+                       "dated_name_days": _int(f.get("dated_name_days"), 0, 0, 36500),
+                       "untouched_days": _int(f.get("untouched_days"), 0, 0, 36500),
+                       "statuses": sts or d["frozen"]["statuses"]}}
+
+
+def _now():
+    raw = os.environ.get("TALOS_RECALL_TODAY", "").strip()      # the same fixed-date switch the stale list uses
+    try:
+        if re.match(r"^\d{4}-\d{2}-\d{2}$", raw):
+            return time.mktime(datetime.date.fromisoformat(raw).timetuple()) + 43200
+    except (ValueError, OverflowError):
+        pass
+    return time.time()
+
+
+def is_frozen(rel, text=None, now=None):
+    """THE one frozen rule (the queue recheck, the queue gate, the link step and the corrections all ask it). True when the note is
+    in a configured folder pattern, has a dated name older than `dated_name_days`, was last touched more than `untouched_days` ago,
+    or its frontmatter `status:` is one of the configured words (superseded, archived, retired). With no settings only the status
+    rule is on. `rel` is agent-relative ('' when only the text is known); `text` is the note's text, read from `rel` when not given."""
+    cfg = dream_config()["frozen"]
+    r = str(rel or "").replace(os.sep, "/")
+    now = _now() if now is None else now
+    if r:
+        for pat in cfg["folders"]:
+            if fnmatch.fnmatch(r, pat) or fnmatch.fnmatch(r, pat.rstrip("/") + "/*"):
+                return True
+        # the two age rules look only inside the folders named for them (`age_folders`, else `folders`): never at the whole wiki, whose
+        # oldest notes are the ones most likely to hold a stale fact
+        scope = cfg["age_folders"] if cfg["age_folders"] is not None else cfg["folders"]
+        aged = any(fnmatch.fnmatch(r, pat) or fnmatch.fnmatch(r, pat.rstrip("/") + "/*") for pat in scope)
+        ds = re.findall(r"\d{4}-\d{2}-\d{2}", os.path.basename(r))
+        if aged and cfg["dated_name_days"] and ds:
+            try:
+                if now - time.mktime(datetime.date.fromisoformat(ds[-1]).timetuple()) > cfg["dated_name_days"] * 86400:
+                    return True
+            except (ValueError, OverflowError):
+                pass
+        full = os.path.join(ROOT, r)
+        if aged and cfg["untouched_days"]:
+            try:
+                if now - os.path.getmtime(full) > cfg["untouched_days"] * 86400:
+                    return True
+            except OSError:
+                pass
+        if text is None and not is_personal_path(full):
+            text = read(full)
+    m = re.match(r"^---\s*\n(.*?)\n---\s*\n", text or "", re.S)
+    return bool(m and re.search(r"(?mi)^status:\s*[\"']?(%s)\b" % "|".join(re.escape(s) for s in cfg["statuses"]), m.group(1)))
+
+
+def plain_note_path(rel, folders=None):
+    """The full path of an agent-relative wiki note that may be EDITED, else None: relative, no `..`, an allowed input under the wiki
+    (so never personal, `_` bookkeeping, index, README, the archive, or a daily log), inside `folders` when given, a regular file, and
+    NOT reached through a link (the file or any folder above it): the resolved path must be the plain one."""
+    r = str(rel or "").replace(os.sep, "/")
+    if not r or r.startswith("/") or ".." in r.split("/") or not r.startswith(WIKI_REL + "/") or not allowed_input(r):
+        return None
+    if folders is not None and not any(r.startswith(f.rstrip("/") + "/") for f in folders):
+        return None
+    full = os.path.join(ROOT, r)
+    if os.path.realpath(full) != os.path.join(os.path.realpath(ROOT), *r.split("/")) or os.path.islink(full) or not os.path.isfile(full):
+        return None
+    return full
+
+
+def read_exact(path):
+    """The text with its line endings exactly as on disk (CRLF stays CRLF), or None when unreadable or not valid UTF-8 (such a note is
+    never edited, since writing it back could change bytes)."""
+    try:
+        with open(path, "rb") as fh:
+            return fh.read().decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def write_plain(path, text):
+    """Replace an existing regular file atomically (temp file in the same folder, fsync, rename) and NEVER through a link: a link at
+    `path` raises. Keeps the file's mode; writes the text byte for byte (no newline translation). A failure leaves the old file whole and
+    no temp file behind."""
+    st = os.lstat(path)
+    if not stat.S_ISREG(st.st_mode):
+        raise OSError(errno.EINVAL, "not a plain file: %s" % os.path.basename(path))
+    d = os.path.dirname(path)
+    tmp = os.path.join(d, ".%s.tmp-%d" % (os.path.basename(path), os.getpid()))
+    try:
+        os.unlink(tmp)
+    except OSError:
+        pass
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0), 0o600)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(text.encode("utf-8"))
+            fh.flush()
+            os.fchmod(fh.fileno(), stat.S_IMODE(st.st_mode))
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def corr_key(file, old):
+    """The identity of a correction: the note and the old text with line endings and spacing evened out (a CRLF or extra-space copy is the same one)."""
+    return (str(file or ""), norm(str(old if isinstance(old, str) else "")))
+
+
+def same_correction(key, earlier):
+    """True when `key` (corr_key) matches an earlier one: equal, or one old text holds the other (the same sentence, cut differently)."""
+    f, o = key
+    return bool(o) and any(f == ef and eo and (o in eo or eo in o) for ef, eo in earlier)
+
+
+def history_path():
+    return os.path.join(state_dir(), "dream-corrections.log")
+
+
+def history_add(op, file, old):
+    """Append `applied` or `reverted` for a correction to the log in the STATE folder (the night job cannot write there). Append-only."""
+    try:
+        os.makedirs(state_dir(), exist_ok=True)
+        fd = os.open(history_path(), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        with os.fdopen(fd, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"op": op, "file": file, "old": old}) + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        return True
+    except OSError:
+        return False
+
+
+def corr_seal(date, e):
+    """HMAC (the same key as the verified.json seal) over a ledger correction's fields and the run date; None without a key. The night job
+    can write the ledger but not this key, so it cannot make a record revert.py will act on."""
+    key = seal_key()
+    if not key:
+        return None
+    fields = ("id", "file", "old", "new", "old_x", "new_x", "evidence_path", "evidence_date", "before_sha", "after_sha", "preimage")
+    body = json.dumps({k: e.get(k) for k in fields}, sort_keys=True, ensure_ascii=True).encode("utf-8")
+    return hmac.new(key, b"corr|" + str(date).encode() + b"|" + body, hashlib.sha256).hexdigest()
+
+
+def corr_seal_ok(date, e):
+    want, got = e.get("seal"), corr_seal(date, e)
+    return bool(isinstance(want, str) and got and hmac.compare_digest(want, got))
+
+
+def earlier_corrections(run):
+    """{corr_key} of every correction EVER applied or reverted: the `corrections` of every run folder's applied.json AND applied.reverted.json
+    (the night job can write those), plus the append-only log in the state folder (it cannot). A reverted correction is never applied again."""
+    out = set()
+    try:
+        with open(history_path(), encoding="utf-8") as fh:
+            for line in fh:
+                try:
+                    h = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(h, dict):
+                    out.add(corr_key(h.get("file"), h.get("old")))
+    except OSError:
+        pass
+    root = os.path.dirname(os.path.abspath(run))
+    try:
+        names = sorted(os.listdir(root))
+    except OSError:
+        return out
+    for n in names:
+        for fn in ("applied.json", "applied.reverted.json"):
+            led = jload(os.path.join(root, n, fn), None)
+            if isinstance(led, dict) and isinstance(led.get("corrections"), list):
+                out.update(corr_key(e.get("file"), e.get("old")) for e in led["corrections"] if isinstance(e, dict))
+    return out

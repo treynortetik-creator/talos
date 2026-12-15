@@ -65,6 +65,12 @@ describe('inbox logic', () => {
     expect(snoozeUntil(now, 'UTC', { start: '22:00', end: '07:30' }).toISOString()).toBe('2026-10-29T07:30:00.000Z')
     expect(snoozeUntil(now, 'America/New_York', null).toISOString()).toBe('2026-10-29T12:00:00.000Z')
   })
+
+  it('wakes at the end of quiet hours across the missing local hour', () => {
+    const now = new Date('2026-03-08T06:55:00Z') // 01:55 in New York
+    const wake = snoozeUntil(now, 'America/New_York', { start: '22:00', end: '02:30' })
+    expect(wake.toISOString()).toBe('2026-03-08T07:00:00.000Z') // 03:00, already outside quiet hours
+  })
 })
 
 describe('InboxScreen', () => {

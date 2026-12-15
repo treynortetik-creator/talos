@@ -25,6 +25,11 @@ export type VoiceLocalDeps = {
   synth?: typeof synthesize
 }
 
+/** The protocol caps `message` at 300 characters; a long filesystem path in an error could exceed it. The full text is already logged. */
+function boundMessage(m: string): string {
+  return m.length <= 300 ? m : `${m.slice(0, 299)}…`
+}
+
 export class VoiceLocalService {
   readonly available = true
   private sampling = false
@@ -65,7 +70,7 @@ export class VoiceLocalService {
       phase: st.phase,
       ...(st.step ? { step: st.step } : {}),
       ...(st.percent !== undefined ? { percent: st.percent } : {}),
-      ...(st.message ? { message: st.message } : {}),
+      ...(st.message ? { message: boundMessage(st.message) } : {}),
       engine: p.engine,
       voice: p.voice,
       using: first === 'command' ? 'command' : first === 'local' ? 'local' : 'say',

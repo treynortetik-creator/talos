@@ -95,6 +95,9 @@ final class ScreenLog: @unchecked Sendable {
 struct OnboardingSignInTests {
   /// A limit a test means to run out: long enough that the fake login has started and written its pids first.
   static let shortLimit = 8.0
+  /// The status check of a sign-in that is already done is a real process, started beside a loaded machine's other suites: its limit grows
+  /// with the wait scale as every wait does (production keeps ClaudeSignInPlan.statusTimeout). The tests of a hung status pass their own short one.
+  static let statusLimit = ClaudeSignInPlan.statusTimeout * waitScale
 
   private func env(_ t: FakeTools, _ extra: [String: String] = [:]) -> [String: String] { t.env.merging(extra) { _, new in new } }
 
@@ -102,7 +105,7 @@ struct OnboardingSignInTests {
     let t = try FakeTools()
     defer { t.remove() }
     t.signIn()
-    let o = await ClaudeSignIn.run(claude: t.claude, env: env(t), interval: 0.1, limit: 5)
+    let o = await ClaudeSignIn.run(claude: t.claude, env: env(t), interval: 0.1, limit: 5, statusTimeout: Self.statusLimit)
     #expect(o == .alreadySignedIn)
     #expect(!t.exists("login-runs"), "no login was started")
   }
@@ -110,7 +113,7 @@ struct OnboardingSignInTests {
   @Test func notSignedInRunsLoginThenPollsUntilStatusSaysYes() async throws {
     let t = try FakeTools()
     defer { t.remove() }
-    let o = await ClaudeSignIn.run(claude: t.claude, env: env(t, ["FAKE_LOGIN": "ok", "FAKE_LOGIN_DELAY": "0.5"]), interval: 0.1, limit: 60)
+    let o = await ClaudeSignIn.run(claude: t.claude, env: env(t, ["FAKE_LOGIN": "ok", "FAKE_LOGIN_DELAY": "0.5"]), interval: 0.1, limit: 60, statusTimeout: Self.statusLimit)
     #expect(o == .signedIn)
     #expect(t.exists("login-runs"))
     #expect(!o.message.contains("SECRET"))
@@ -126,7 +129,7 @@ struct OnboardingSignInTests {
     // the limit itself (half of 120 s), so a run that sat on the right answer for most of the limit fails too.
     let limit = 120.0
     let start = Date()
-    let o = await ClaudeSignIn.run(claude: t.claude, env: env(t, ["FAKE_LOGIN": "fail"]), interval: 0.1, limit: limit)
+    let o = await ClaudeSignIn.run(claude: t.claude, env: env(t, ["FAKE_LOGIN": "fail"]), interval: 0.1, limit: limit, statusTimeout: Self.statusLimit)
     #expect(o == .loginEndedNotSignedIn)
     let events = t.read("events").split(separator: "\n").map(String.init)
     let ended = try #require(events.firstIndex(of: "login-ended"), "control: the login ran and ended: \(events)")
@@ -140,7 +143,7 @@ struct OnboardingSignInTests {
     let t = try FakeTools()
     defer { t.remove() }
     // The limit also covers the login's own start (a pty, then bash writing its pid): 1 s ran out before it on a busy machine.
-    let o = await ClaudeSignIn.run(claude: t.claude, env: env(t, ["FAKE_LOGIN": "hang"]), interval: 0.1, limit: Self.shortLimit)
+    let o = await ClaudeSignIn.run(claude: t.claude, env: env(t, ["FAKE_LOGIN": "hang"]), interval: 0.1, limit: Self.shortLimit, statusTimeout: Self.statusLimit)
     #expect(o == .timedOut)
     let pid = t.pid("login-runs", within: 5)
     #expect(pid > 0)
@@ -161,7 +164,7 @@ struct OnboardingSignInTests {
     defer { t.remove() }
     let e = env(t, ["FAKE_LOGIN": "hang"])
     let claude = t.claude
-    let task = Task { await ClaudeSignIn.run(claude: claude, env: e, interval: 0.1, limit: 60) }
+    let task = Task { await ClaudeSignIn.run(claude: claude, env: e, interval: 0.1, limit: 60, statusTimeout: Self.statusLimit) }
     let pid = t.pid("login-runs")
     #expect(pid > 0, "the login never started")
     task.cancel()
@@ -176,7 +179,7 @@ struct OnboardingSignInTests {
     defer { t.remove() }
     let log = ScreenLog()
     let o = await ClaudeSignIn.run(
-      claude: t.claude, env: env(t, ["FAKE_LOGIN": "ok", "FAKE_LOGIN_DELAY": "0.5"]), interval: 0.1, limit: 60,
+      claude: t.claude, env: env(t, ["FAKE_LOGIN": "ok", "FAKE_LOGIN_DELAY": "0.5"]), interval: 0.1, limit: 60, statusTimeout: Self.statusLimit,
       session: ClaudeLoginSession(claude: t.claude, env: env(t, ["FAKE_LOGIN": "ok", "FAKE_LOGIN_DELAY": "0.5"])), onScreen: { log.add($0) })
     #expect(o == .signedIn)
     #expect(t.exists("login-runs"))
@@ -192,7 +195,7 @@ struct OnboardingSignInTests {
     let dir = t.dir
     let task = Task {
       await ClaudeSignIn.run(
-        claude: claude, env: e, interval: 0.1, limit: 30, session: ClaudeLoginSession(claude: claude, env: e),
+        claude: claude, env: e, interval: 0.1, limit: 30, statusTimeout: Self.statusLimit, session: ClaudeLoginSession(claude: claude, env: e),
         onScreen: { s in
           log.add(s)
           if s.url != nil { FileManager.default.createFile(atPath: dir + "/opened", contents: Data()) }  // the owner opened it
@@ -214,7 +217,7 @@ struct OnboardingSignInTests {
     let typed = ScreenLog()
     let task = Task {
       await ClaudeSignIn.run(
-        claude: claude, env: e, interval: 0.1, limit: 30, session: session,
+        claude: claude, env: e, interval: 0.1, limit: 30, statusTimeout: Self.statusLimit, session: session,
         onScreen: { s in
           log.add(s)
           if s.wantsCode, typed.all.isEmpty {
@@ -241,7 +244,7 @@ struct OnboardingSignInTests {
     let claude = t.claude
     let sent = ScreenLog()
     let o = await ClaudeSignIn.run(
-      claude: claude, env: e, interval: 0.1, limit: 60, session: session,
+      claude: claude, env: e, interval: 0.1, limit: 60, statusTimeout: Self.statusLimit, session: session,
       onScreen: { s in if s.wantsCode, sent.all.isEmpty { sent.add(s); session.submit(code: code) } })
     #expect(t.read("code-received").trimmingCharacters(in: .whitespacesAndNewlines) == code, "the Return reached the CLI after the code")
     #expect(o == .signedIn)
@@ -255,7 +258,7 @@ struct OnboardingSignInTests {
     let claude = t.claude
     let sent = ScreenLog()
     let o = await ClaudeSignIn.run(
-      claude: claude, env: e, interval: 0.1, limit: 30, session: session,
+      claude: claude, env: e, interval: 0.1, limit: 30, statusTimeout: Self.statusLimit, session: session,
       onScreen: { s in if s.wantsCode, sent.all.isEmpty { sent.add(s); session.submit(code: "WRONG") } })
     #expect(o == .loginEndedNotSignedIn)
   }
@@ -265,7 +268,7 @@ struct OnboardingSignInTests {
     defer { t.remove() }
     let e = env(t, ["FAKE_LOGIN": "hang"])
     let claude = t.claude
-    let task = Task { await ClaudeSignIn.run(claude: claude, env: e, interval: 0.1, limit: 60, session: ClaudeLoginSession(claude: claude, env: e)) }
+    let task = Task { await ClaudeSignIn.run(claude: claude, env: e, interval: 0.1, limit: 60, statusTimeout: Self.statusLimit, session: ClaudeLoginSession(claude: claude, env: e)) }
     let child = t.pid("child-pid")  // written after login-runs
     let pid = t.pid("login-runs")
     #expect(pid > 0 && child > 0 && kill(pid, 0) == 0)
@@ -277,7 +280,7 @@ struct OnboardingSignInTests {
     defer { t2.remove() }
     let e2 = env(t2, ["FAKE_LOGIN": "hang"])
     let o = await ClaudeSignIn.run(
-      claude: t2.claude, env: e2, interval: 0.1, limit: Self.shortLimit, session: ClaudeLoginSession(claude: t2.claude, env: e2))
+      claude: t2.claude, env: e2, interval: 0.1, limit: Self.shortLimit, statusTimeout: Self.statusLimit, session: ClaudeLoginSession(claude: t2.claude, env: e2))
     #expect(o == .timedOut)
     let child2 = t2.pid("child-pid", within: 5)
     #expect(child2 > 0 && waitUntil(timeout: 20) { kill(child2, 0) != 0 }, "a timeout kills the group too")
@@ -291,10 +294,10 @@ struct OnboardingSignInTests {
     let c = ClaudeSignInCoordinator()
     defer { c.stopNow() }
     let e = env(t, ["FAKE_LOGIN": "hang"])
-    #expect(c.start(claude: t.claude, env: e, interval: 0.1, limit: 60))
+    #expect(c.start(claude: t.claude, env: e, interval: 0.1, limit: 60, statusTimeout: Self.statusLimit))
     _ = waitUntil(timeout: 20) { t.exists("login-runs") }
     // the window closes and a new one opens: it asks again
-    #expect(!c.start(claude: t.claude, env: e, interval: 0.1, limit: 60), "a second start is refused")
+    #expect(!c.start(claude: t.claude, env: e, interval: 0.1, limit: 60, statusTimeout: Self.statusLimit), "a second start is refused")
     #expect(c.isRunning)
     if case .waiting = c.state {} else { Issue.record("the reopened window sees a sign-in in progress: \(c.state)") }
     // timing-ok: a negative window; a second login would show within it, and no event marks "never"
@@ -358,7 +361,7 @@ struct OnboardingSignInTests {
     let window = SignInTick()
     c.onChange = { window.bump() }  // a ClaudeSignInModel is created after the card: it sets this slot
     c.onChange = { window.bump() }  // and a second window replaces it
-    #expect(c.start(claude: t.claude, env: env(t, ["FAKE_LOGIN": "ok", "FAKE_LOGIN_DELAY": "0.4"]), interval: 0.1, limit: 60))
+    #expect(c.start(claude: t.claude, env: env(t, ["FAKE_LOGIN": "ok", "FAKE_LOGIN_DELAY": "0.4"]), interval: 0.1, limit: 60, statusTimeout: Self.statusLimit))
     _ = waitUntil(timeout: 30) { !c.isRunning }
     #expect(c.state == .finished(.signedIn))
     #expect(fired.value == 1, "the sign-in's success reached the card once")
@@ -367,7 +370,7 @@ struct OnboardingSignInTests {
     watcher.stop()
     c.reset()
     t.signOut()
-    #expect(c.start(claude: t.claude, env: env(t, ["FAKE_LOGIN": "ok", "FAKE_LOGIN_DELAY": "0.2"]), interval: 0.1, limit: 60))
+    #expect(c.start(claude: t.claude, env: env(t, ["FAKE_LOGIN": "ok", "FAKE_LOGIN_DELAY": "0.2"]), interval: 0.1, limit: 60, statusTimeout: Self.statusLimit))
     _ = waitUntil(timeout: 30) { !c.isRunning }
     #expect(fired.value == 1)
   }
@@ -380,7 +383,7 @@ struct OnboardingSignInTests {
     let fired = SignInTick()
     let watcher = SignInDoneWatcher(c) { fired.bump() }
     defer { watcher.stop() }
-    #expect(c.start(claude: t.claude, env: env(t, ["FAKE_LOGIN": "fail"]), interval: 0.1, limit: 60))
+    #expect(c.start(claude: t.claude, env: env(t, ["FAKE_LOGIN": "fail"]), interval: 0.1, limit: 60, statusTimeout: Self.statusLimit))
     _ = waitUntil(timeout: 30) { !c.isRunning }
     #expect(fired.value == 0)
   }
@@ -391,13 +394,13 @@ struct OnboardingSignInTests {
     t.signIn()
     let c = ClaudeSignInCoordinator()
     defer { c.stopNow() }
-    #expect(c.start(claude: t.claude, env: env(t), interval: 0.1, limit: 60))
+    #expect(c.start(claude: t.claude, env: env(t), interval: 0.1, limit: 60, statusTimeout: Self.statusLimit))
     _ = waitUntil(timeout: 30) { !c.isRunning }
     #expect(c.state == .finished(.alreadySignedIn))
     c.reset()
     #expect(c.state == .idle, "a stale result can be dropped")
     t.signOut()
-    #expect(c.start(claude: t.claude, env: env(t, ["FAKE_LOGIN": "hang"]), interval: 0.1, limit: 60), "and a new sign-in starts")
+    #expect(c.start(claude: t.claude, env: env(t, ["FAKE_LOGIN": "hang"]), interval: 0.1, limit: 60, statusTimeout: Self.statusLimit), "and a new sign-in starts")
   }
 
   @Test func aLoginStoppedBeforeItStartsNeverLaunches() throws {
@@ -441,7 +444,7 @@ struct OnboardingSignInTests {
     let t = try FakeTools()
     defer { t.remove() }
     let c = ClaudeSignInCoordinator()
-    #expect(c.start(claude: t.claude, env: env(t, ["FAKE_LOGIN": "hang"]), interval: 0.1, limit: 60))
+    #expect(c.start(claude: t.claude, env: env(t, ["FAKE_LOGIN": "hang"]), interval: 0.1, limit: 60, statusTimeout: Self.statusLimit))
     let child = t.pid("child-pid")  // written after login-runs
     let pid = t.pid("login-runs")
     #expect(pid > 0 && child > 0 && kill(pid, 0) == 0)
@@ -466,8 +469,8 @@ struct OnboardingSignInTests {
   @Test func retryAfterAFailureWorks() async throws {
     let t = try FakeTools()
     defer { t.remove() }
-    #expect(await ClaudeSignIn.run(claude: t.claude, env: env(t, ["FAKE_LOGIN": "fail"]), interval: 0.1, limit: 60) == .loginEndedNotSignedIn)
-    #expect(await ClaudeSignIn.run(claude: t.claude, env: env(t, ["FAKE_LOGIN": "ok", "FAKE_LOGIN_DELAY": "0.3"]), interval: 0.1, limit: 60) == .signedIn)
+    #expect(await ClaudeSignIn.run(claude: t.claude, env: env(t, ["FAKE_LOGIN": "fail"]), interval: 0.1, limit: 60, statusTimeout: Self.statusLimit) == .loginEndedNotSignedIn)
+    #expect(await ClaudeSignIn.run(claude: t.claude, env: env(t, ["FAKE_LOGIN": "ok", "FAKE_LOGIN_DELAY": "0.3"]), interval: 0.1, limit: 60, statusTimeout: Self.statusLimit) == .signedIn)
   }
 
   @Test func claudeIsNeverRunByABareNameOrWhenMissing() async throws {
@@ -484,8 +487,8 @@ struct OnboardingSignInTests {
     let t = try FakeTools()
     defer { t.remove() }
     let outcomes: [ClaudeSignInPlan.Outcome] = [
-      await ClaudeSignIn.run(claude: t.claude, env: env(t, ["FAKE_LOGIN": "fail"]), interval: 0.1, limit: 60),
-      await ClaudeSignIn.run(claude: t.claude, env: env(t, ["FAKE_LOGIN": "ok", "FAKE_LOGIN_DELAY": "0.2"]), interval: 0.1, limit: 60),
+      await ClaudeSignIn.run(claude: t.claude, env: env(t, ["FAKE_LOGIN": "fail"]), interval: 0.1, limit: 60, statusTimeout: Self.statusLimit),
+      await ClaudeSignIn.run(claude: t.claude, env: env(t, ["FAKE_LOGIN": "ok", "FAKE_LOGIN_DELAY": "0.2"]), interval: 0.1, limit: 60, statusTimeout: Self.statusLimit),
     ]
     for o in outcomes { #expect(!"\(o)".contains("SECRET") && !o.message.contains("SECRET")) }
   }

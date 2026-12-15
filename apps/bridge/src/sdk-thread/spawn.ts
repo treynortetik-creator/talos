@@ -14,6 +14,7 @@ import { processGroup, processStartTime } from '../proc-identity.ts'
 import { signalOwnGroup, systemIdentity } from '../supervisor/proc.ts'
 import { type CleanupAudit, type DescendantWatch, descendantWatch } from './descendants.ts'
 import { DEFAULT_BOUNDS } from './group.ts'
+import { type StartDiag, tailKeeper } from './start-diag.ts'
 
 export type SpawnFn = typeof nodeSpawn
 
@@ -47,7 +48,7 @@ const GROUP_WATCH_SCRIPT = [
 ].join('\n')
 
 /** The child, its pid (which is also its group id) and its start time; `pid` is null when the spawn itself failed (the SDK then reports the error). */
-export type Spawned = { proc: SpawnedProcess; pid: number | null; start: string | null }
+export type Spawned = { proc: SpawnedProcess; pid: number | null; start: string | null } & StartDiag
 
 /** A shell function exported through the environment (`BASH_FUNC_<name>%%`) could take over `kill`, `cd` or `read` in the watcher: none is passed on. */
 function cleanEnv(env: NodeJS.ProcessEnv | undefined): NodeJS.ProcessEnv | undefined {
@@ -69,9 +70,15 @@ export function spawnDetached(o: SpawnOptions, d: SpawnDeps = {}): Spawned {
       windowsHide: true,
     },
   )
-  child.stderr?.on('data', () => {})
+  // read so the child never blocks on a full pipe; the end of it is kept for a start that fails (start-diag.ts)
+  const tail = tailKeeper()
+  child.stderr?.on('data', (b: Buffer | string) => tail.push(String(b)))
+  const diag: StartDiag = {
+    stderrTail: tail.text,
+    exit: () => ({ code: child.exitCode, signal: child.signalCode }),
+  }
   const pid = child.pid ?? null
-  if (pid === null) return { proc: child as unknown as SpawnedProcess, pid: null, start: null }
+  if (pid === null) return { proc: child as unknown as SpawnedProcess, pid: null, start: null, ...diag }
   // the process was just made here, so it is ours to end if its identity cannot be read (it may already be gone)
   const start = (d.startOf ?? ((p) => processStartTime(p)))(pid)
   const watch = d.watch ?? descendantWatch
@@ -117,5 +124,5 @@ export function spawnDetached(o: SpawnOptions, d: SpawnDeps = {}): Spawned {
       gate?.end('ready\n')
     }
   })
-  return { proc: child as unknown as SpawnedProcess, pid, start }
+  return { proc: child as unknown as SpawnedProcess, pid, start, ...diag }
 }

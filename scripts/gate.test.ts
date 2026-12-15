@@ -101,6 +101,24 @@ describe('gate.sh picks the suites from the changed paths', () => {
     expect(r.plan()).toEqual(CHECKS)
   })
 
+  it('a change under apps/nyx adds a nyx typecheck step right after typecheck (nyx is outside pnpm typecheck); a docs-only nyx change and other paths do not', () => {
+    const r = repo()
+    r.commit({ 'apps/nyx/src/a.ts': 'y\n' })
+    const p = r.plan()
+    expect(p.slice(0, 2)).toEqual(['typecheck', 'nyx-typecheck'])
+    expect(p.filter((l) => l === 'nyx-typecheck')).toHaveLength(1)
+    const q = repo()
+    q.commit({ 'apps/nyx/README.md': 'y\n', 'apps/web/src/b.ts': 'y\n' })
+    expect(q.plan()).not.toContain('nyx-typecheck')
+  })
+
+  it('--full always typechecks nyx (no changed list to read) where apps/nyx exists, and plans no step where it does not', () => {
+    const r = repo()
+    expect(r.plan('--full')).not.toContain('nyx-typecheck')
+    r.commit({ 'apps/nyx/package.json': '{}\n' })
+    expect(r.plan('--full').slice(0, 2)).toEqual(['typecheck', 'nyx-typecheck'])
+  })
+
   it('a module in a Vitest project goes to vitest related, one path per line, spaces and all', () => {
     const r = repo()
     r.commit({ 'apps/web/src/b.ts': 'y\n', 'apps/web/src/with space.ts': 'y\n' })
@@ -487,7 +505,13 @@ describe('gate.sh picks the suites from the changed paths', () => {
     const bin = join(r.T, 'bin')
     mkdirSync(bin)
     writeFileSync(join(bin, 'pnpm'), '#!/bin/sh\nexit 0\n', { mode: 0o755 }) // the other steps are stand-ins
-    for (const f of ['test-delta.ts', 'timing-lint.ts', 'check-no-personal.sh', 'denylist.generic.txt'])
+    for (const f of [
+      'test-delta.ts',
+      'timing-lint.ts',
+      'timing-lint-swift.ts',
+      'check-no-personal.sh',
+      'denylist.generic.txt',
+    ])
       cpSync(join(here, f), join(r.T, 'scripts', f))
     r.put('.gitignore', 'node_modules\nbin\n')
     r.commit({ 'apps/bridge/test/a.test.ts': "it('one', () => {})\nit('two', () => {})\n" })
@@ -559,6 +583,52 @@ describe('gate.sh picks the suites from the changed paths', () => {
         expect(bad.status, f).toBe(1)
         expect(bad.stderr, f).toContain('REFUSED: pre-land failed')
       }
+    })
+
+    it('a nyx change runs the nyx typecheck (npm, its own package) in --checks-only, and its failure refuses; no nyx change runs none', () => {
+      const r = checksRepo()
+      writeFileSync(
+        join(r.bin, 'npm'),
+        '#!/bin/sh\necho "$*" >> "$0.log"\n[ "$1" != ci ] || mkdir -p apps/nyx/node_modules\ncase "$*" in *"$FAIL_ON"*) exit 1 ;; esac\nexit 0\n',
+        { mode: 0o755 },
+      )
+      expect(r.run().status).toBe(0)
+      expect(existsSync(join(r.bin, 'npm.log'))).toBe(false)
+      r.commit({ 'apps/nyx/src/a.ts': 'y\n', 'apps/nyx/package-lock.json': '{}\n' })
+      const ok = r.run()
+      expect(ok.status, ok.stderr).toBe(0)
+      expect(readFileSync(join(r.bin, 'npm.log'), 'utf8')).toContain('run typecheck --prefix apps/nyx\n')
+      const bad = r.run('run typecheck')
+      expect(bad.status).toBe(1)
+      expect(bad.stderr).toContain('REFUSED: nyx typecheck failed')
+    })
+
+    it('nyx packages are installed when the lock changes or an install did not finish, not only when node_modules is missing', () => {
+      const r = checksRepo()
+      writeFileSync(
+        join(r.bin, 'npm'),
+        '#!/bin/sh\necho "$*" >> "$0.log"\n[ "$1" != ci ] || mkdir -p apps/nyx/node_modules\nexit 0\n',
+        {
+          mode: 0o755,
+        },
+      )
+      r.commit({ 'apps/nyx/src/a.ts': 'y\n', 'apps/nyx/package-lock.json': '{"v":1}\n' })
+      const calls = () => readFileSync(join(r.bin, 'npm.log'), 'utf8').trim().split('\n')
+      expect(r.run().status).toBe(0)
+      expect(calls()).toEqual([
+        'ci --prefix apps/nyx --no-audit --no-fund --ignore-scripts',
+        'run typecheck --prefix apps/nyx',
+      ])
+      r.commit({ 'apps/nyx/src/b.ts': 'y\n' }) // same lock: no second install
+      expect(r.run().status).toBe(0)
+      expect(calls().filter((l) => l.startsWith('ci '))).toHaveLength(1)
+      r.commit({ 'apps/nyx/package-lock.json': '{"v":2}\n' }) // a changed lock: reinstall
+      expect(r.run().status).toBe(0)
+      expect(calls().filter((l) => l.startsWith('ci '))).toHaveLength(2)
+      rmSync(join(r.T, 'apps/nyx/node_modules/.talos-lock-cksum')) // an install that never finished: reinstall
+      r.commit({ 'apps/nyx/src/c.ts': 'y\n' })
+      expect(r.run().status).toBe(0)
+      expect(calls().filter((l) => l.startsWith('ci '))).toHaveLength(3)
     })
 
     it('the notices check runs after lint, and a stale notices file (pnpm notices:check failing) refuses the gate and writes no stamp', () => {

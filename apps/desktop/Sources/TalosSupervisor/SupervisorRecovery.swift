@@ -271,7 +271,7 @@ extension Supervisor {
   /// (`--yes` skips its question), so it runs as a plain child; `--newest-start` makes it use only the newest saved start version or
   /// do nothing, and `--agent-dir` (one argv element) makes it refuse a version saved from another folder: exit 1, nothing written.
   /// A non-zero exit, a timeout or no `talos-app` at all means nothing is restarted and nothing is retried. `talos-app` is the
-  /// owner's own (`talos_app_command` or the login PATH), never the agent folder's `.mcp.json`, which the agent can write.
+  /// owner's own (`talos_app_command`, the login PATH or the installer's wrapper in `~/.local/bin`), never the agent folder's `.mcp.json`, which the agent can write.
   private func startRestore(_ why: AgentRecovery.Reason) {
     var env = launchEnv()
     env["TALOS_APP_HOME"] = talosAppHome
@@ -346,7 +346,7 @@ extension Supervisor {
   /// `done` runs on the queue once the post has finished, whichever way (also at once when nothing was started).
   /// `result` says how the post came out (`.failed` also when nothing could be started); a caller that must send until it has gone out uses it.
   func postToPhone(asMac: Bool = true, _ text: (String?) -> String, done: (@Sendable () -> Void)? = nil, result: (@Sendable (PostOutcome) -> Void)? = nil) -> Bool {
-    let env = launchEnv()
+    let env = launchEnv().merging(["TALOS_APP_HOME": talosAppHome]) { _, b in b }  // the installer's wrapper may pin another home
     let found = resolveTalosApp(env: env)
     let app = CrashPost.readAppConfig(probe.readFile(talosAppHome + "/config.json"))
     let line = text(app.agentName)
@@ -385,7 +385,8 @@ extension Supervisor {
   /// log says which.
   public func postToThread(_ thread: String, text: String) -> PostOutcome {
     let (found, env) = q.sync { () -> ((command: [String]?, why: String), [String: String]) in
-      let env = launchEnv()
+      var env = launchEnv()
+      env["TALOS_APP_HOME"] = talosAppHome  // the installer's wrapper may pin another home
       return (resolveTalosApp(env: env), env)
     }
     guard let cmd = found.command else {
@@ -404,8 +405,8 @@ extension Supervisor {
     }
   }
 
-  /// `talos-app` as the owner set it up: `talos_app_command`, else the login PATH, else (when `fromAgentFolder`) the agent folder's
-  /// `.mcp.json`. The agent can write that file, so nothing that acts on a trigger the agent can cause (the restore) uses it. When
+  /// `talos-app` as the owner set it up: `talos_app_command`, else the login PATH, else the installer's wrapper
+  /// (`~/.local/bin/talos-app`, by its mark), else (when `fromAgentFolder`) the agent folder's `.mcp.json`. The agent can write that file, so nothing that acts on a trigger the agent can cause (the restore) uses it. When
   /// there is none, `why` says what was missing (for the audit log).
   func resolveTalosApp(env: [String: String], fromAgentFolder: Bool = true) -> (command: [String]?, why: String) {
     if !config.talosAppCommand.isEmpty {
@@ -416,6 +417,10 @@ extension Supervisor {
       return (typed, "")
     }
     if let t = LoginShellEnv.which("talos-app", path: env["PATH"], isExecutable: probe.isExecutable) { return ([t], "") }
+    // A standard install: the installer's wrapper in `~/.local/bin`, which the login PATH usually does not list (#1456).
+    if let w = TalosAppLocator.installerWrapper(home: options.home, readFile: probe.readFile, isExecutable: probe.isExecutable) {
+      return ([w], "")
+    }
     if fromAgentFolder, let f = TalosAppLocator.fromMcpJson(
       probe.readFile(config.expandedAgentDir(home: options.home) + "/.mcp.json"), searchPath: env["PATH"],
       home: options.home, isExecutable: probe.isExecutable, fileExists: { FileManager.default.fileExists(atPath: $0) })

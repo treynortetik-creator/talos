@@ -61,7 +61,9 @@ extension WorkerRig {
   @discardableResult
   func restartedCopy(idle: Double? = nil, tmux: String? = nil, busyWindow: Double = 0.5, probe: SystemProbe? = nil) -> WorkerManager {
     let m = manager(idle: idle, tmux: tmux, busyWindow: busyWindow, probe: probe)
-    m.tune { $0.auditLogPath = lookAuditPath }
+    // a tmux call is a real process: beside the other suites a `list-panes` has outlasted the product's 10 s, and a look that could not
+    // read the table then waits for the start's own look (look=start), a path that is right but is not what these tests are about
+    m.tune { $0.auditLogPath = lookAuditPath; $0.callTimeout *= waitScale }
     return m
   }
 
@@ -162,7 +164,16 @@ struct WorkerLookTests {
     #expect(r.entry("trip")?.session_id == was.session)
     #expect(!r.audited.contains("worker_stray_stopped"), "\(r.audited)")
     #expect(!r.audited.contains("worker_start "), "\(r.audited)")
-    #expect(r.audited.contains("worker_pane_repaired thread=trip pid=\(was.pid) from=parked look=wake"), "\(r.audited)")
+    // The wake's own look. Only when tmux timed out on it (the held start's audit line says `timed_out=true`, before the start's look) may the
+    // start's look on a later tick take the pane instead; a wake that never looked would show look=start with no timeout, and fails here.
+    let repaired = "worker_pane_repaired thread=trip pid=\(was.pid) from=parked look="
+    let timedOut = r.audited.range(of: "worker_start_held thread=trip reason=tmux_session_unreadable").flatMap { held in
+      r.audited[held.lowerBound...].prefix(while: { $0 != "\n" }).contains("timed_out=true") ? held : nil
+    }
+    let startLook = r.audited.range(of: repaired + "start")
+    #expect(
+      r.audited.contains(repaired + "wake") || (timedOut != nil && startLook != nil && timedOut!.lowerBound < startLook!.lowerBound),
+      "\(r.audited)")
   }
 
   // MARK: case 2: startup

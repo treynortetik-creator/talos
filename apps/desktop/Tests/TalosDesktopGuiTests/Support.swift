@@ -11,6 +11,16 @@ import TalosTestSupport
 /// controller left on the default one would aim at `talos`, the owner's live agent (`ControllerSocketGuardTests` scans for it).
 let guiTestSocket = "talos-test-gui-\(getpid())"
 let guiTestsEnabled = ProcessInfo.processInfo.environment["TALOS_GUI_TESTS"] == "1"
+/// Whether the tmux binary the tmux worlds run is there. A suite or test that builds a `TmuxWorld` (or runs `TmuxWorld.realTmux` any other
+/// way) takes `.enabled(if: realTmuxInstalled, realTmuxMissingReason)`, so a Mac without it skips with a reason.
+let realTmuxInstalled = FileManager.default.isExecutableFile(atPath: TmuxWorld.realTmux)
+let realTmuxMissingReason: Comment = "needs the tmux binary at /opt/homebrew/bin/tmux, which this Mac does not have"
+
+/// Whether the app itself would find a tmux it can use here: the same search and version check the app runs (`SupervisorController.locateTmux`:
+/// the PATH, Homebrew, ~/.local, the bundled copy, and a supported version). Tests that need the app's thread-session workers take
+/// `.enabled(appTmuxMissingReason) { await appTmuxUsable() }`, so a Mac whose tmux is elsewhere still runs them and an old tmux skips them.
+@MainActor func appTmuxUsable() -> Bool { SupervisorController.locateTmux(env: ProcessInfo.processInfo.environment).path != nil }
+let appTmuxMissingReason: Comment = "needs a tmux the app can use (none found, or below the supported version)"
 
 /// One lock for the whole GUI test process. These suites share things a process has only one of: the environment
 /// (`HOME`, `PATH` and `TALOS_COMPANION_DIR` are set by fixtures), `NSApplication`, the main run loop, Carbon hot keys,

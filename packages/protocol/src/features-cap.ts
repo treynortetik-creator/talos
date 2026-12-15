@@ -12,7 +12,7 @@ import { THREAD_TRACE_PAGE_FEATURE } from './frames-thread-trace.ts'
 import { FEATURES_MAX, FEATURES_MAX_V1, READY_WIDE_FEATURE, WIDE_FEATURES_FEATURE } from './models.ts'
 import { PROBLEMS_FEATURE } from './problems.ts'
 import { NATIVE_ACT_FEATURE } from './push-rich.ts'
-import { USAGE_SPEND_FEATURE } from './session.ts'
+import { SESSION_TURN_THREAD_FEATURE, USAGE_SPEND_FEATURE } from './session.ts'
 import { SIGNIN_CARD_FEATURE } from './signin-rules.ts'
 import { TURN_PUSH_FEATURE } from './turn-push.ts'
 
@@ -72,6 +72,7 @@ const READY_GATED: ReadonlyArray<{ gate: string; features: readonly string[]; fo
   { gate: GENERIC_SELECT_FEATURE, features: [GENERIC_SELECT_FEATURE] },
   { gate: ACCOUNT_SWITCH_FEATURE, features: [ACCOUNT_SWITCH_FEATURE] },
   { gate: USAGE_SPEND_FEATURE, features: [USAGE_SPEND_FEATURE] },
+  { gate: SESSION_TURN_THREAD_FEATURE, features: [SESSION_TURN_THREAD_FEATURE] },
   { gate: BROWSER_VIEW_FEATURE, features: [BROWSER_VIEW_FEATURE], forApp: true },
   { gate: BROWSER_CLICK_MODS_FEATURE, features: [BROWSER_CLICK_MODS_FEATURE], forApp: true },
   { gate: CARD_CODE_FEATURE, features: [CARD_CODE_FEATURE] },

@@ -24,7 +24,7 @@ import { config, errAnswer, item, cmd as kitCmd, ok, printing, script, tmpDir } 
 
 longTimeouts()
 // the waits of one test (the slot, the wake record, the kill) add up past the harness's 60 s; the longest tests say so themselves
-setDefaultTimeout(t(30_000))
+setDefaultTimeout(t(120_000))
 
 // A configured second in real ms. The run's own limit (30 s configured = 6 s here) and a source's limit are real time: on a starved
 // box a `/bin/sh` source that takes longer fails the run (a `failed-` file, never the `ran-` the tests wait for), and the frozen
@@ -186,7 +186,7 @@ describe('a wake through the real bridge', () => {
     'shadow mode never wakes through the real bridge',
     async () => {
       await begin([act('a')], { mode: 'shadow' })
-      await waitFor(() => ran().length === 1, 6_000, 'the slot to close')
+      await waitFor(() => ran().length === 1, 20_000, 'the slot to close')
       expect(h.notesOf('schedule_run')).toEqual([])
       expect(h.notes).toEqual([])
       expect(existsSync(packDir(h.home))).toBe(false)
@@ -198,7 +198,7 @@ describe('a wake through the real bridge', () => {
     'without the triage agent nothing is woken: the items are plain lines and the install line is said once (R1-4)',
     async () => {
       await begin([act('a', { title: 'Reply to Pat' })], {}, false)
-      await waitFor(() => ran().length === 1, 6_000, 'the slot to close')
+      await waitFor(() => ran().length === 1, 20_000, 'the slot to close')
       expect(h.notesOf('schedule_run')).toEqual([])
       const text = rows()
         .map((r) => r.message.text)
@@ -371,7 +371,7 @@ describe('cards in the heartbeat thread (R1-1, R1-3)', () => {
     'the rule holds after a restart, with no wake open',
     async () => {
       await begin([])
-      await waitFor(() => ran().length === 1, 6_000, 'the empty slot')
+      await waitFor(() => ran().length === 1, 20_000, 'the empty slot')
       for (const t of ['one', 'two', 'three']) expect((await card({ title: t })).content[0]?.text).toContain('pending')
       h = await restartBridge(h)
       const r = await card({ title: 'after restart', origin: 'chat' })
@@ -385,7 +385,7 @@ describe('cards in the heartbeat thread (R1-1, R1-3)', () => {
     'an expired card frees a place',
     async () => {
       await begin([])
-      await waitFor(() => ran().length === 1, 6_000, 'the empty slot')
+      await waitFor(() => ran().length === 1, 20_000, 'the empty slot')
       for (const t of ['one', 'two', 'three']) await card({ title: t })
       h.bridge.ctx.ledger.expire(pending()[0]?.id as string)
       expect((await card({ title: 'six' })).content[0]?.text).toContain('pending')
@@ -400,7 +400,7 @@ describe('supersedes (R1-2)', () => {
     "only a pending card in the same thread can be replaced; another thread's card is refused and stays pending",
     async () => {
       await begin([])
-      await waitFor(() => ran().length === 1, 6_000, 'the empty slot')
+      await waitFor(() => ran().length === 1, 20_000, 'the empty slot')
       const other = await card({ thread_id: 'general', title: 'Unrelated' })
       const otherId = other.content[0]?.text.match(/card (c_[A-Z0-9]+)/)?.[1] as string
       expect(otherId).toBeDefined()
@@ -422,7 +422,7 @@ describe('supersedes (R1-2)', () => {
     'at three pending, a same-thread supersede replaces one and stays at three; two at once cannot push it to four',
     async () => {
       await begin([])
-      await waitFor(() => ran().length === 1, 6_000, 'the empty slot')
+      await waitFor(() => ran().length === 1, 20_000, 'the empty slot')
       const ids: string[] = []
       for (const t of ['one', 'two', 'three'])
         ids.push((await card({ title: t })).content[0]?.text.match(/card (c_[A-Z0-9]+)/)?.[1] as string)
@@ -470,7 +470,7 @@ describe('a heartbeat needs its own thread (R1-1)', () => {
     'a heartbeat created with no thread, or in the default thread, is refused before any card exists; its own thread is accepted',
     async () => {
       await begin([])
-      await waitFor(() => ran().length === 1, 6_000, 'the empty slot')
+      await waitFor(() => ran().length === 1, 20_000, 'the empty slot')
       const none = await propose({ thread_id: 'general' })
       const dflt = await propose({ thread_id: 'general', result_thread_id: 'general' })
       for (const r of [none, dflt]) {
@@ -488,7 +488,7 @@ describe('a heartbeat needs its own thread (R1-1)', () => {
     'an update that moves a heartbeat back to the default thread is refused',
     async () => {
       await begin([])
-      await waitFor(() => ran().length === 1, 6_000, 'the empty slot')
+      await waitFor(() => ran().length === 1, 20_000, 'the empty slot')
       const r = await tool('schedule_propose', {
         op: 'update',
         id: 'beat',
@@ -543,12 +543,12 @@ describe('a heartbeat with no thread of its own (R2-2)', () => {
         rows().filter((r) =>
           r.message.text?.includes("Heartbeat can't wake you until it has a thread of its own. Pick one in Schedules."),
         )
-      await waitFor(() => ran().length === 1, 6_000, 'the slot to close')
+      await waitFor(() => ran().length === 1, 20_000, 'the slot to close')
       expect(h.notesOf('schedule_run')).toEqual([])
       expect(said().length).toBe(1)
       expect(rows().some((r) => r.message.text?.includes('Needs you:'))).toBe(true) // the item itself is still shown
       await h.advance(2 * 3600_000 + 40 * 60_000) // the 12:15 slot, with a new item
-      await waitFor(() => ran().length === 2, 6_000, 'the second slot')
+      await waitFor(() => ran().length === 2, 20_000, 'the second slot')
       await waitFor(
         () => rows().filter((r) => r.message.text?.includes('Needs you:')).length >= 2,
         10_000,
@@ -574,7 +574,7 @@ describe('a source that is slow to answer on a loaded machine', () => {
         jobs: [job(config([cmd('news', slow)]))],
         heartbeat: { secondMs: SECOND_MS, triageAvailable: () => true },
       })
-      await waitFor(() => ran().length === 1, 6_000, 'the slot to close')
+      await waitFor(() => ran().length === 1, 20_000, 'the slot to close')
       expect(readdirSync(h.box.stateDir()).filter((f) => f.startsWith('failed-beat'))).toEqual([])
     },
     t(145_000),

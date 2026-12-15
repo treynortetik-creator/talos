@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { WAKE_COMMAND_MAX, WORKER_POINTER_TEXT, type WorkerThread } from '@talos-app/protocol'
 import { FAKE_THREAD, fakeClock, scriptedSdkQuery, sdkCompactBoundary, sdkResult } from '@talos-app/testkit'
+import { ownerStopWake } from '../../src/sdk-thread/owner-stop.ts'
 import type { SdkQueryFn } from '../../src/sdk-thread/port.ts'
 import { SLASH_WORDS } from '../../src/sdk-thread/slash.ts'
 import { tracePath } from '../../src/sdk-thread/trace.ts'
@@ -21,13 +22,15 @@ afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
 })
 const SDK: WorkerThread = { ...FAKE_THREAD, id: 'trip', runtime: 'sdk' }
-const COMMANDS = [{ name: 'compact' }, { name: 'context' }]
+const COMMANDS = [{ name: 'compact' }, { name: 'context' }, { name: 'usage' }]
 
-async function rig() {
+async function rig(
+  turn: Parameters<typeof scriptedSdkQuery>[0][number] = [sdkCompactBoundary({ postTokens: 800 }), sdkResult()],
+) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'talos-slashwake-')))
   dirs.push(home)
   const clock = fakeClock()
-  const sdk = scriptedSdkQuery([[], [sdkCompactBoundary({ postTokens: 800 }), sdkResult()]], { commands: COMMANDS })
+  const sdk = scriptedSdkQuery([[], turn], { commands: COMMANDS })
   const posts: Array<[string, string]> = []
   const w = createSdkRunner({
     home,
@@ -86,13 +89,60 @@ describe('a command wake on the runner’s tick', () => {
     expect(x.typed().filter((t) => t === '/compact')).toHaveLength(1)
   })
 
-  it('a terminal-bound command is answered in the thread and never typed', async () => {
+  it('a sign-out is answered in the thread and never typed', async () => {
     const x = await rig()
+    x.command('/logout')
+    await x.w.tick()
+    await flush()
+    expect(x.posts).toEqual([['trip', SLASH_WORDS.terminal('logout')]])
+    expect(x.typed()).toEqual([WORKER_POINTER_TEXT])
+  })
+
+  it('a sign-out in any spelling is answered in the thread and never typed', async () => {
+    for (const line of ['/logout now', '/LOGOUT', '/login']) {
+      const x = await rig()
+      x.command(line)
+      await x.w.tick()
+      await flush()
+      expect(x.posts).toHaveLength(1)
+      expect(x.posts[0]![1]).toContain('needs the terminal')
+      expect(x.typed()).toEqual([WORKER_POINTER_TEXT])
+    }
+  })
+
+  // R1-4: an unanswered command waits up to 12 s for the CLI; a Stop for the thread must not wait behind it
+  it('a Stop wake right after an unanswered command is served without the 12 s wait', async () => {
+    const x = await rig([])
+    x.command('/usage')
+    await x.w.tick()
+    await flush()
+    expect(x.typed().at(-1)).toBe('/usage')
+    expect(x.posts).toEqual([]) // still waiting for the CLI's words
+    writeControl(x.home, {
+      v: 1,
+      thread_id: 'trip',
+      message_ids: [],
+      at: x.clock.iso(),
+      reason: 'control',
+      action: 'command',
+      text: ownerStopWake(x.w.runner.entryOf('trip')?.turn_started_at ?? ''),
+      by: 'owner',
+    })
+    await x.w.tick() // the fake clock has not moved: a tick that waited on the command would never come back
+    await flush()
+    expect(x.sdk.last().interrupts).toBe(1)
+    x.clock.advance(12_000)
+    await flush()
+    expect(x.posts.map((p) => p[1])).toContain(SLASH_WORDS.sent('usage'))
+  })
+
+  it('a menu built-in is typed and the CLI’s own words are posted in the thread', async () => {
+    const x = await rig([sdkResult({ numTurns: 0, result: 'Config: theme dark, verbose off' })])
     x.command('/config')
     await x.w.tick()
     await flush()
-    expect(x.posts).toEqual([['trip', SLASH_WORDS.terminal('config')]])
-    expect(x.typed()).toEqual([WORKER_POINTER_TEXT])
+    expect(x.posts).toEqual([['trip', 'Config: theme dark, verbose off']])
+    expect(x.typed()).toEqual([WORKER_POINTER_TEXT, '/config'])
   })
 
   it('an unknown command is answered in the thread', async () => {

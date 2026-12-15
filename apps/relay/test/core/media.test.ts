@@ -39,9 +39,35 @@ describe('media upload limits', () => {
     c.advance(25 * 3600_000)
     expect((await upload(relay, big, { 'content-type': 'text/plain' })).status).toBe(200)
   })
+
+  it('accepts the upload at the advertised daily retry time', async () => {
+    const c = fakeClock('2031-03-04T09:00:00.000Z')
+    relay = await startTestRelay({ clock: c, env: { MEDIA_DAILY_MAX_MB: '1' } })
+    const file = new Uint8Array(600 * 1024).fill(97)
+    expect((await upload(relay, file)).status).toBe(200)
+    const refused = await upload(relay, file)
+    expect(refused.status).toBe(429)
+    const seconds = Number(refused.headers.get('retry-after'))
+    expect(seconds).toBe(86400)
+    c.jump(seconds * 1000)
+    const retry = await upload(relay, file)
+    expect([retry.status, retry.headers.get('retry-after')]).toEqual([200, null])
+  })
 })
 
 describe('media', () => {
+  it('returns an image attachment for an AVIF photo', async () => {
+    relay = await startTestRelay()
+    // A 16 by 16 red still image encoded by ffmpeg with libaom-av1.
+    const photo = Buffer.from(
+      'AAAAIGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZk1BMUIAAAD5bWV0YQAAAAAAAAAvaGRscgAAAAAAAAAAcGljdAAAAAAAAAAAAAAAAFBpY3R1cmVIYW5kbGVyAAAAAA5waXRtAAAAAAABAAAAHmlsb2MAAAAARAAAAQABAAAAAQAAASEAAAAdAAAAKGlpbmYAAAAAAAEAAAAaaW5mZQIAAAAAAQAAYXYwMUNvbG9yAAAAAGppcHJwAAAAS2lwY28AAAAUaXNwZQAAAAAAAAAQAAAAEAAAABBwaXhpAAAAAAMICAgAAAAMYXYxQ4EADAAAAAATY29scm5jbHgAAgACAAIAAAAAF2lwbWEAAAAAAAAAAQABBAECgwQAAAAlbWRhdAoGGAz/2wCAMhMYAAAAUAAAAACpjmy2qrHGtoVA',
+      'base64',
+    )
+    const res = await upload(relay, photo, { 'content-type': 'image/avif', 'x-talos-name': 'red.avif' })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({ kind: 'image', mime: 'image/avif' })
+  })
+
   it('stores an upload and serves it back with the sandbox headers', async () => {
     relay = await startTestRelay()
     const res = await upload(relay, PNG, {
@@ -353,6 +379,24 @@ describe('an HTML report the Mac sends', () => {
     },
   )
 
+  it('keeps the original attachment readable if the replacement metadata write fails', async () => {
+    relay = await startTestRelay()
+    const id = newId('md')
+    const put = (body: string) =>
+      bridgeFetch(relay!, 'PUT', `/bridge/media/${id}`, text(body), {
+        'content-type': 'text/plain',
+        'x-talos-sha256': sha256Hex(text(body)),
+      })
+    expect((await put('original')).status).toBe(200)
+    relay.runtime.store.db.exec(`CREATE TEMP TRIGGER fail_media BEFORE INSERT ON core_media
+      BEGIN SELECT RAISE(ABORT, 'injected metadata failure'); END`)
+    expect((await put('replacement')).status).toBe(500)
+    const res = await get(relay, `/media/${id}`)
+    expect(res.status).toBe(200)
+    expect(res.headers.get('etag')).toBe(`"${sha256Hex(text('original'))}"`)
+    expect(await res.text()).toBe('original')
+  })
+
   it("the app's own upload cannot claim words into a page", async () => {
     relay = await startTestRelay()
     const ref = (await (
@@ -389,4 +433,23 @@ describe('sniffMime', () => {
   for (const [name, bytes, claimed, want] of cases) {
     it(name, () => expect(sniffMime(bytes, claimed)).toBe(want))
   }
+})
+
+describe('range resume', () => {
+  it('restarts a range download when the saved ETag belongs to the previous bytes', async () => {
+    relay = await startTestRelay()
+    const id = newId('md')
+    const path = `/media/${id}`
+    const put = (body: string) =>
+      bridgeFetch(relay!, 'PUT', `/bridge${path}`, text(body), {
+        'content-type': 'text/plain',
+        'x-talos-sha256': sha256Hex(text(body)),
+      })
+    expect((await put('old note')).status).toBe(200)
+    const oldTag = (await get(relay, path)).headers.get('etag')!
+    expect((await put('new document')).status).toBe(200)
+    const resumed = await get(relay, path, { range: 'bytes=4-', 'if-range': oldTag })
+    expect(resumed.headers.get('etag')).not.toBe(oldTag)
+    expect([resumed.status, await resumed.text()]).toEqual([200, 'new document'])
+  })
 })

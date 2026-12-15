@@ -263,6 +263,20 @@ describe('Done view (real mode: GET /api/inbox?state=done)', () => {
     expect(screen.queryByTestId('done-truncated')).toBeNull()
   })
 
+  it('drops the Priority truncation warning on a complete Done response', async () => {
+    const client = setup()
+    client.store.setState({ inboxTruncated: true })
+    const finished = makeItem({ title: 'Only finished item', state: 'done' })
+    vi.stubGlobal('fetch', async () =>
+      Response.json({ items: [finished], counts: { priority: 0, other: 0 }, truncated: false }),
+    )
+    renderWith(<InboxScreen />, client)
+    expect(screen.getByText(/some mail was skipped/i)).toBeTruthy()
+    await userEvent.click(screen.getByRole('tab', { name: 'Done' }))
+    expect(await screen.findByText(finished.title)).toBeTruthy()
+    expect(screen.queryByText(/some mail was skipped/i)?.textContent).toBeUndefined()
+  })
+
   it('a failed load says so and Try again loads it', async () => {
     let ok = false
     vi.stubGlobal('fetch', async () => (ok ? Response.json(feed([doneItem])) : new Response('{}', { status: 500 })))
@@ -274,6 +288,22 @@ describe('Done view (real mode: GET /api/inbox?state=done)', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
     expect(await screen.findByText('Relay says done')).toBeTruthy()
     expect(screen.queryByTestId('done-error')).toBeNull()
+  })
+
+  it('keeps Done out of its empty state while a retry is pending', async () => {
+    const retry = Promise.withResolvers<Response>()
+    let retrying = false
+    vi.stubGlobal('fetch', async () => (retrying ? retry.promise : new Response(null, { status: 503 })))
+    renderWith(<InboxScreen />, setup())
+    await userEvent.click(screen.getByRole('tab', { name: 'Done' }))
+    const button = await screen.findByRole('button', { name: 'Try again' })
+    retrying = true
+    await userEvent.click(button)
+    const pendingText = screen.queryByTestId('done-empty')?.textContent
+    const item = makeItem({ state: 'done', title: 'Finished after all' })
+    retry.resolve(Response.json({ items: [item], counts: { priority: 0, other: 0 } }))
+    expect(await screen.findByText(item.title)).toBeTruthy()
+    expect(pendingText).toBeUndefined()
   })
 
   // Driven by the restore's own looks at the Done list, never by timing: the restore gets its own http (no other screen or test

@@ -46,6 +46,11 @@ The fields beyond the first block, and the lint warns (it does not fail the run)
   bulk-set either one: a stamped date nobody checked is worse than none.
 - **`source:`** where the facts came from: the note that holds the evidence, or a URL.
 
+**A correction keeps history.** When a fact in a note turns out to be out of date, the fix is added beside the old
+wording, dated, not typed over it: the old sentence stays word for word inside the new text, and no date, number, link or
+URL it carried is dropped. The nightly dream cycle follows the same rule for the few corrections it may apply
+(`setup/dream-cycle.md`; off unless you switch it on), and never edits frontmatter or a timeline.
+
 ## The rules that matter
 
 1. **One idea per note.** Five ideas in a source is five notes.

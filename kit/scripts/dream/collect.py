@@ -31,6 +31,7 @@ from collections import defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common as C  # noqa: E402
+import stale_check  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 try:
     import _talos_git as _tg  # noqa: E402  (a real git or none: never Apple's install-dialog stub)
@@ -224,7 +225,7 @@ def recall_neighbours(queries, k=8, timeout=300):
     try:
         r = subprocess.run([sys.executable, rp, "--batch"] + list(queries) + ["-k", str(k)],
                            capture_output=True, text=True, timeout=timeout, cwd=C.ROOT,
-                           env=dict(os.environ, TALOS_NO_GAPLOG="1"))       # the job's own searches are not gaps
+                           env=dict(os.environ, TALOS_NO_GAPLOG="1", RECALL_ENTITY="0"))   # not gaps; and no entity arm: the query names the note itself, so its linkers would fill every slot
         d = json.loads(r.stdout)
     except Exception as e:
         return {}, ["recall --batch failed (%s): no neighbour excerpts" % type(e).__name__]
@@ -353,6 +354,13 @@ def main(argv=None):
     if gap_err:
         errors.append(gap_err)
 
+    try:                          # notes past their own stale_after, listed before any model sees anything (no model here)
+        stale = stale_check.stale_notes()
+        stale_total = len(stale_check.stale_notes(limit=0)) if len(stale) >= 40 else len(stale)
+    except Exception as e:
+        stale, stale_total = [], 0
+        errors.append("stale_check: %s: %s" % (type(e).__name__, str(e)[:120]))
+
     sdir = os.path.join(run, "shards")
     os.makedirs(sdir, exist_ok=True)
     for old in os.listdir(sdir):
@@ -381,6 +389,10 @@ def main(argv=None):
         if shards == 0 and (gap_flags or gap_searches):          # the leads go to the run once, in the first shard
             sh["gap_leads"] = {"instructions": "Leads say where to look, never what is true: they are NEVER evidence. Quote only notes.",
                                "flags": gap_flags, "searches": [{k: v for k, v in g.items() if k != "ids"} for g in gap_searches]}
+        if shards == 0 and stale:
+            sh["stale_notes"] = {"instructions": "Notes past their own stale_after date, with the verified date when they have one. A lead for what "
+                                 "to re-check: never evidence, and never a reason to propose a change without a quote from a note's text.",
+                                 "notes": [{k: r[k] for k in ("path", "slug", "stale_after", "days_over", "verified")} for r in stale]}
         shards += 1
         C.jdump(sh, os.path.join(sdir, "shard-%02d.json" % shards))
 
@@ -390,17 +402,19 @@ def main(argv=None):
             "name_filter_terms": len(nf.terms), "vault_configured": bool(C.vault_dir()),
             "notes": [{k: v for k, v in n.items() if k != "text"} for n in notes],
             "rolled_over": [p for (_, p, _, _) in rolled],
-            "candidate_links": pairs, "lint_hits": lint, "errors": errors}
+            "candidate_links": pairs, "lint_hits": lint, "errors": errors,
+            "stale_count": stale_total, "stale_notes": stale}
     handed = ([f["id"] for f in gap_flags] + [i for g in gap_searches for i in g["ids"]]) if shards else []
     if not shards:
         gap_flags, gap_searches = [], []
     coll["gap_flags"], coll["gap_searches"] = len(gap_flags), len(gap_searches)
-    C.jdump({"date": date, "handed": handed}, os.path.join(run, "gaps.json"))   # the next run skips these ids
+    C.jdump({"date": date, "handed": handed, "searches": [{"id": g["id"], "query": g["query"]} for g in gap_searches]},
+            os.path.join(run, "gaps.json"))   # the next run skips these ids; digest.py checks the judge's verdict on each search
     C.jdump(coll, os.path.join(run, "collect.json"))
     print("dream collect %s: %d notes (%d rolled over), %d shards, %d link candidates, %d lint hits, "
-          "%d personal paths excluded, %d daily-log lines dropped, %d gap flags, %d weak-search leads" %
+          "%d personal paths excluded, %d daily-log lines dropped, %d gap flags, %d weak-search leads, %d notes past their stale_after" %
           (date, len(notes), len(rolled), shards, len(pairs), len(lint), excluded_personal, dropped_lines,
-           len(gap_flags), len(gap_searches)))
+           len(gap_flags), len(gap_searches), stale_total))
     for e in errors:
         print("  note:", e)
     print("run dir:", run)

@@ -242,6 +242,22 @@ class TestCollect(unittest.TestCase):
         self.assertTrue(all("altered neighbour text" not in x[2] for x in seen), seen)
         self.assertTrue(any("plain neighbour text" in x[2] for x in seen), seen)
 
+    def test_neighbour_batch_runs_without_the_entity_arm(self):
+        # The query is a note's own title + description, so it names the note's entity: with the entity arm on, the notes that
+        # already link to it would fill the neighbour slots. The batch must run with RECALL_ENTITY=0 (and no gap log), and a
+        # related note that does NOT link to it must still come through as a neighbour.
+        seen_env = os.path.join(TMP, "recall-env.txt")
+        w("scripts/recall.py", "import json, os, sys\n"
+          "open(%r, 'w').write(os.environ.get('RECALL_ENTITY', 'unset') + ' ' + os.environ.get('TALOS_NO_GAPLOG', 'unset'))\n"
+          "qs = [a for a in sys.argv[2:] if not a.startswith('-')]\n"
+          "hit = {'file': 'wiki/concepts/gamma.md', 'via': ['lexical'], 'snippet': 'related but unlinked text', 'links': None}\n"
+          "print(json.dumps({'semantic': None, 'batch': {q: [hit] for q in qs}}))\n" % seen_env)
+        run_dir = self.collect()
+        with open(seen_env) as fh:
+            self.assertEqual(fh.read(), "0 1")
+        shard = jl(run_dir + "/shards/shard-01.json")
+        self.assertTrue(any("related but unlinked text" in nb["excerpt"] for n in shard["notes"] for nb in n["neighbours"]))
+
     def test_refuses_to_recollect_an_applied_night(self):
         self.collect("--no-recall")
         w("memory/dream/%s/applied.json" % TODAY, "{}")
@@ -414,7 +430,7 @@ class TestApplyRevert(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.run_dir, "applied.json")))
 
     def test_only_accepted_links_touch_the_wiki(self):
-        ver = [self.prop(1, "supersession", "alpha", "beta", self.A, self.B),
+        ver = [dict(self.prop(1, "supersession", "alpha", "beta", self.A, self.B), scope="note"),     # (no scope would mean line-level: see test_corrections.py)
                self.prop(2, "stale-fact", "alpha", "", self.A, ""),
                self.prop(3, "link", "alpha", "beta", self.A, self.B)]
         self.stage(ver, (1, 2), (3,))

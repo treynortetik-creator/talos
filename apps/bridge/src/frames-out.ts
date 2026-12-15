@@ -9,6 +9,7 @@ import {
   type Frame,
   type MessageT,
   newUlid,
+  SESSION_TURN_THREAD_FEATURE,
   type SessionInventoryT,
   type SessionStateT,
   type ThreadT,
@@ -245,11 +246,23 @@ export const readAnswerFrame = <T extends ReadAnswer>(
 
 /** C2.5: what the mod reported, relayed to the app (ephemeral: the relay keeps the last one for `ready`). */
 /** Capabilities limited to SESSION_CAPABILITIES_V1: an older app or relay refuses a state with one it doesn't know. */
-export const sessionStateFrame = (now: number, state: SessionStateT): Of<'session.state'> => ({
-  ...env(now),
-  type: 'session.state',
-  state: wireSessionState(state),
-})
+/**
+ * `turn_thread_id` goes only to a relay that lists SESSION_TURN_THREAD_FEATURE (`relayFeatures` = its last `ready.features`): an older
+ * relay or app reads the state strictly and would refuse the whole of it, busy and Stop included.
+ */
+export const sessionStateFrame = (
+  now: number,
+  state: SessionStateT,
+  relayFeatures: readonly string[],
+): Of<'session.state'> => {
+  const wire = wireSessionState(state)
+  const { turn_thread_id: _thread, ...rest } = wire
+  return {
+    ...env(now),
+    type: 'session.state',
+    state: relayFeatures.includes(SESSION_TURN_THREAD_FEATURE) ? wire : rest,
+  }
+}
 /** docs/SUBAGENTS.md: the agents panel snapshot (ephemeral; already trimmed under AGENT_LIMITS.frameBytes). */
 export const sessionAgentsFrame = (now: number, agents: AgentsSnapshotT): Of<'session.agents'> => ({
   ...env(now),

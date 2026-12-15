@@ -12,11 +12,19 @@ import {
 import { FAKE_THREAD, fakeClock, fakeSdkQuery, startCanUseTool } from '@talos-app/testkit'
 import type { SdkQueryFn, SdkStore, SdkThreadPort, StoredSdk } from '../../src/sdk-thread/port.ts'
 import { SdkThreadRunner } from '../../src/sdk-thread/runner.ts'
+import { SLASH_REPLY_MS } from '../../src/sdk-thread/slash-reply.ts'
 import { echoedUuids, isPromptUuid, STEER_HELD_MS } from '../../src/sdk-thread/steer.ts'
 import { hostPart } from './host-part.ts'
 
 const flush = async () => {
   for (let i = 0; i < 40; i++) await Promise.resolve()
+}
+/** Types a command the fake CLI never answers: its wait for an answer runs out on the fake clock. */
+async function typedLine(r: { runner: SdkThreadRunner; clock: { advance(ms: number): void } }, line: string) {
+  const asked = r.runner.slash('trip', line)
+  await flush()
+  r.clock.advance(SLASH_REPLY_MS)
+  return asked
 }
 const SID = (n: number) => `aaaaaaaa-0000-4000-8000-${String(n).padStart(12, '0')}`
 const THREAD: WorkerThread = { ...FAKE_THREAD, id: 'trip', cwd: '/home/alex/work' }
@@ -176,7 +184,7 @@ describe('a message during a turn is steered in', () => {
     const r = await running()
     r.sdk.last().finishTurn()
     await flush()
-    expect((await r.runner.slash('trip', '/summary')).ok).toBe(true) // a typed turn, not a pointer turn
+    expect((await typedLine(r, '/summary')).ok).toBe(true) // a typed turn, not a pointer turn
     await r.runner.notify('trip')
     await flush()
     const uuid = r.sent()[2]?.uuid as string
@@ -192,7 +200,7 @@ describe('a message during a turn is steered in', () => {
     const r = await running()
     r.sdk.last().finishTurn()
     await flush()
-    await r.runner.slash('trip', '/summary')
+    await typedLine(r, '/summary')
     await r.runner.notify('trip')
     await flush()
     r.posts.length = 0

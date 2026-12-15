@@ -228,12 +228,13 @@ printf '%s' "$(cd "$DF" && python3 scripts/recall.py furnace --json 2>&1)" | pyt
 
 # an ordinary note prints exactly as before
 exp='1. [lexical         ] wiki/people/dana-ruiz.md
+      date: 2026-01-01 (frontmatter) | origin: wiki
       > Dana leads vendor procurement and approves contracts over ten thousand dollars. See [[alex-rivera]].'
-got="$(cd "$DF" && python3 scripts/recall.py "vendor procurement" 2>/dev/null | grep -A1 '^1\.')"
-[ "$got" = "$exp" ] && ok "an ordinary note's text output is byte-identical to before" || no "ordinary output changed" "$got"
-jgot="$(cd "$DF" && python3 scripts/recall.py "vendor procurement" --json 2>/dev/null | python3 -c 'import json,sys; r=json.load(sys.stdin)["results"][0]; print(json.dumps(r, sort_keys=True))')"
+got="$(cd "$DF" && python3 scripts/recall.py "vendor procurement" 2>/dev/null | grep -A2 '^1\.')"
+[ "$got" = "$exp" ] && ok "an ordinary note's text output is as before plus its one date line" || no "ordinary output changed" "$got"
+jgot="$(cd "$DF" && python3 scripts/recall.py "vendor procurement" --json 2>/dev/null | python3 -c 'import json,sys; r=json.load(sys.stdin)["results"][0]; [r.pop(k) for k in ("event_date", "date_basis", "origin")]; print(json.dumps(r, sort_keys=True))')"
 jexp='{"file": "wiki/people/dana-ruiz.md", "links": null, "snippet": "Dana leads vendor procurement and approves contracts over ten thousand dollars. See [[alex-rivera]].", "via": ["lexical"]}'
-[ "$jgot" = "$jexp" ] && ok "an ordinary note's JSON row is byte-identical to before" || no "ordinary JSON row changed" "$jgot"
+[ "$jgot" = "$jexp" ] && ok "an ordinary note's JSON row is as before plus event_date, date_basis and origin" || no "ordinary JSON row changed" "$jgot"
 
 # heading and chunk come from the semantic arm: a fake backend returns hostile ones
 SAVE_XDG="$XDG_DATA_HOME"; export XDG_DATA_HOME="$SB/xdg-defuse"; DV="$XDG_DATA_HOME/talos/venv/bin"; mkdir -p "$DV"; touch "$DV/../.talos-memory-ok"

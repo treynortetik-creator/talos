@@ -308,3 +308,59 @@ test.skipIf(process.getuid?.() === 0 || process.platform === 'win32')(
     expect(v.status().phase).toBe('not_installed')
   },
 )
+
+// skip: chmod 0555 does not block root, and Windows has no POSIX modes
+test.skipIf(process.getuid?.() === 0 || process.platform === 'win32')(
+  'a long filesystem path still produces a valid failed status answer',
+  async () => {
+    const { chmodSync } = await import('node:fs')
+    const { newUlid, parseFrame } = await import('@talos-app/protocol')
+    const { readAnswerFrame } = await import('../src/frames-out.ts')
+    const { VoiceRoute } = await import('../src/voice/route.ts')
+    const { VoiceLocalService } = await import('../src/voice/service.ts')
+    const longHome = join(home, 'a'.repeat(150), 'b'.repeat(150))
+    const local = new LocalVoice({ home: longHome, manifest, renderer: '/kit/kokoro_tts.py', deps: mkDeps().deps })
+    const uvDir = join(local.dir, 'uv')
+    mkdirSync(uvDir, { recursive: true })
+    writeFileSync(join(uvDir, 'old'), 'previous partial install')
+    chmodSync(uvDir, 0o555)
+    try {
+      await local.install()
+      expect(local.status().phase).toBe('failed')
+      const env = {} as import('../src/config.ts').BridgeEnv
+      const route = new VoiceRoute({ env, local, mac: true, say: async () => ({ ok: true }) })
+      const service = new VoiceLocalService({
+        env,
+        local,
+        route,
+        paths: {} as never,
+        media: {} as never,
+        log: {} as never,
+      })
+      const status = await service.request({ action: 'status' })
+      const frame = readAnswerFrame(Date.now(), 'voice.local_result', newUlid(), status)
+      expect(parseFrame({ ...frame, message: 'Filesystem error' }).ok).toBe(true)
+      expect(parseFrame(frame).ok).toBe(true)
+    } finally {
+      chmodSync(uvDir, 0o755)
+    }
+  },
+)
+
+// skip: root and Windows ignore directory permission bits, so a read-only folder cannot be simulated
+test.skipIf(process.getuid?.() === 0 || process.platform === 'win32')(
+  'a read-only voice folder reports a local write failure',
+  async () => {
+    const { chmodSync } = await import('node:fs')
+    const { v } = mk({ fetchFile: defaultDeps.fetchFile })
+    mkdirSync(v.dir)
+    chmodSync(v.dir, 0o555)
+    try {
+      await v.install()
+      expect(v.status().phase).toBe('failed')
+      expect(v.status().message).not.toMatch(/internet|connection/i)
+    } finally {
+      chmodSync(v.dir, 0o755)
+    }
+  },
+)

@@ -44,7 +44,13 @@ function setup(
     kvKeys: (p) => [...kv.keys()].filter((k) => k.startsWith(p)),
     dedicated: (t) => t === 'trip',
     file: () =>
-      readable ? ({ v: 1, supervisor: {}, threads: entry ? { trip: entry } : {} } as unknown as WorkersFileT) : null,
+      readable
+        ? ({
+            v: 1,
+            supervisor: { heartbeat_at: new Date(clock.now()).toISOString() },
+            threads: entry ? { trip: entry } : {},
+          } as unknown as WorkersFileT)
+        : null,
     reason: () => reason,
     cardPending: (_t, since) => {
       cardSince.push(since)

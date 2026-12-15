@@ -4,7 +4,7 @@
 // the shell validates what it receives from the page. Shells cannot do passkeys in a web view; they sign in with the
 // one-time setup code (`POST /api/auth/enroll/session`, docs/SPEC.md 5.3).
 //
-//   web -> native   ready · notify · badge · open_external · haptic · threads · pair_status · companion_state · companion_reply · terminal_view · terminal_resume · terminal_leave · pick_folder · shell_pane · shell_pane_close · run_witness · capture_ack · new_pair_code
+//   web -> native   ready · notify · badge · open_external · haptic · threads · pair_status · companion_state · companion_reply · terminal_view · terminal_resume · terminal_leave · modal_view · pick_folder · shell_pane · shell_pane_close · run_witness · capture_ack · new_pair_code
 //   native -> web   navigate · compose · enroll_code · companion_reply_request · notify_permission · terminal_sessions · terminal_resume_result · terminal_select · run_result · folder_picked · capture_drop
 import { z } from 'zod'
 import { normalizeEnrollCode } from './enroll.ts'
@@ -165,6 +165,18 @@ export const NativeTerminalResume = msg('terminal_resume', { thread_id: ThreadId
  */
 export const NativeTerminalLeave = msg('terminal_leave', {})
 
+// ---- a modal sheet open in the page ----
+/** The feature the Mac app lists in its user agent (`TalosFeatures/…,modal-view`) when it answers `modal_view`. An older app drops the message. */
+export const SHELL_FEATURE_MODAL_VIEW = 'modal-view'
+/**
+ * Where the page's open modal sheet or dialog is, in page pixels from the top-left of the page, or null when none is open. The
+ * Mac app keeps its desktop companion off that rectangle so it never covers the sheet's buttons. Geometry only: nothing about what
+ * the sheet says or holds crosses this message.
+ */
+export const NativeModalView = msg('modal_view', {
+  rect: z.strictObject({ x: TerminalCoord, y: TerminalCoord, width: TerminalCoord, height: TerminalCoord }).nullable(),
+})
+
 // ---- a new pairing code for this Mac's own window ----
 /** The feature the Mac app lists in its user agent (`TalosFeatures/…,new-pair-code`) when it answers `new_pair_code`. An older app drops the message. */
 export const SHELL_FEATURE_NEW_PAIR_CODE = 'new-pair-code'
@@ -241,6 +253,7 @@ export const WEB_TO_NATIVE = {
   terminal_view: NativeTerminalView,
   terminal_resume: NativeTerminalResume,
   terminal_leave: NativeTerminalLeave,
+  modal_view: NativeModalView,
   pick_folder: NativePickFolder,
   shell_pane: NativeShellPane,
   shell_pane_close: NativeShellPaneClose,
@@ -261,6 +274,7 @@ export const WebToNative = z.discriminatedUnion('type', [
   NativeTerminalView,
   NativeTerminalResume,
   NativeTerminalLeave,
+  NativeModalView,
   NativePickFolder,
   NativeShellPane,
   NativeShellPaneClose,

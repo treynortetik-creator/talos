@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test'
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, watch, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { fakeClock, waitForPidToVanish } from '@talos-app/testkit'
+import { fakeClock, t, waitForPidToVanish } from '@talos-app/testkit'
 import type { RunNote } from '../../src/schedules/sidecar.ts'
 import { fileShare } from '../../src/share/inbox-file.ts'
 import { type Harness, startHarness } from '../helpers.ts'
@@ -386,34 +386,38 @@ describe('github', () => {
       expect(found()).toEqual(['m50', 'm51', 'm52', 'm53', 'm54'])
     })
 
-    test('two unread spans merge into one, and every item is found by the end', async () => {
-      const olds = Array.from({ length: 300 }, (_, i) => mk(`o${String(i).padStart(3, '0')}`, 399 - i))
-      olds[299] = mine('old-first', 100) // the oldest of the first batch
-      olds[150] = mine('old-mid', 399 - 150)
-      const news = Array.from({ length: 300 }, (_, i) => mk(`w${String(i).padStart(3, '0')}`, 7599 - i))
-      news[299] = mine('new-first', 7300)
-      news[0] = mine('new-last', 7599)
-      const all = [...olds]
-      await start({ ghBin: fakeGh(answersFor(all, [], {})) })
-      await k.run(config([src]))
-      clock.advance(2 * HOUR) // 7200 s
-      await k.run(config([src])) // reads the newest 250 of the first batch
-      expect(cursor()).toMatchObject({ since: MON_1000_UTC, upto: iso() })
-      expect(found()).toEqual(['old-mid'])
-      // 300 more arrive; the budget goes to the newer span, and the older one is still unread
-      const ans = JSON.parse(readFileSync(join(dir, 'notifications.json'), 'utf8'))
-      writeFileSync(join(dir, 'notifications.json'), JSON.stringify([...ans, ...news]))
-      clock.advance(HOUR)
-      await k.run(config([src]))
-      expect(cursor()).toMatchObject({ since: MON_1000_UTC, upto: iso() }) // one span, from the older start
-      expect(found()).toEqual(['new-last', 'old-mid'])
-      for (let i = 0; i < 3; i++) {
+    test(
+      'two unread spans merge into one, and every item is found by the end',
+      async () => {
+        const olds = Array.from({ length: 300 }, (_, i) => mk(`o${String(i).padStart(3, '0')}`, 399 - i))
+        olds[299] = mine('old-first', 100) // the oldest of the first batch
+        olds[150] = mine('old-mid', 399 - 150)
+        const news = Array.from({ length: 300 }, (_, i) => mk(`w${String(i).padStart(3, '0')}`, 7599 - i))
+        news[299] = mine('new-first', 7300)
+        news[0] = mine('new-last', 7599)
+        const all = [...olds]
+        await start({ ghBin: fakeGh(answersFor(all, [], {})) })
+        await k.run(config([src]))
+        clock.advance(2 * HOUR) // 7200 s
+        await k.run(config([src])) // reads the newest 250 of the first batch
+        expect(cursor()).toMatchObject({ since: MON_1000_UTC, upto: iso() })
+        expect(found()).toEqual(['old-mid'])
+        // 300 more arrive; the budget goes to the newer span, and the older one is still unread
+        const ans = JSON.parse(readFileSync(join(dir, 'notifications.json'), 'utf8'))
+        writeFileSync(join(dir, 'notifications.json'), JSON.stringify([...ans, ...news]))
         clock.advance(HOUR)
         await k.run(config([src]))
-      }
-      expect(found()).toEqual(['new-first', 'new-last', 'old-first', 'old-mid'])
-      expect(cursor()).toEqual({ since: iso() })
-    })
+        expect(cursor()).toMatchObject({ since: MON_1000_UTC, upto: iso() }) // one span, from the older start
+        expect(found()).toEqual(['new-last', 'old-mid'])
+        for (let i = 0; i < 3; i++) {
+          clock.advance(HOUR)
+          await k.run(config([src]))
+        }
+        expect(found()).toEqual(['new-first', 'new-last', 'old-first', 'old-mid'])
+        expect(cursor()).toEqual({ since: iso() })
+      },
+      t(60_000),
+    ) // seven runs of a fake gh over 600 items: 2 s alone, 14 s in a loaded check lane, and 20 s (the runner's own limit) failed
 
     test('PR lookups run side by side, a few at a time', async () => {
       const prs = Array.from({ length: 8 }, (_, i) => pr(i + 1))

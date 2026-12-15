@@ -109,6 +109,26 @@ describe('bug hunt #5: the agent posts into an archived thread', () => {
   })
 })
 
+describe('bug hunt: a thread archived while an attachment uploads', () => {
+  test('a thread archived during an attachment upload receives no file message', async () => {
+    const h = await startHarness({ config: withProj() })
+    stops.push(() => h.stop())
+    const { tempHome } = await import('../helpers.ts')
+    const path = join(tempHome('thread-upload-'), 'report.txt')
+    writeFileSync(path, 'Report')
+    const media = h.bridge.ctx.media
+    const upload = media.upload.bind(media)
+    media.upload = async (...args) => {
+      const ref = await upload(...args)
+      archive(h, PROJ.id)
+      return ref
+    }
+    const result = await h.bridge.callTool('attach', { thread_id: PROJ.id, path })
+    expect(h.bridge.ctx.config.thread(PROJ.id)?.archived).toBe(true)
+    expect({ refused: result.isError === true, sent: repliesIn(h, PROJ.id).length }).toEqual({ refused: true, sent: 0 })
+  })
+})
+
 describe('bug hunt #5: a background job whose result thread is archived', () => {
   const sidecarWith = (home: string, thread: string) =>
     writeFileSync(

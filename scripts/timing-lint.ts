@@ -17,11 +17,16 @@
 //   (d) unreasoned-skip  a skipped test that does not say why: it.skip / test.skip / describe.skip / .skipIf( / xit( in vitest, bun and
 //                     Playwright, and Swift Testing's .disabled(. The reason is a `// skip: <why>` (or `// quarantine: <why>`) comment on the
 //                     line or the line before; Playwright's test.skip(cond, "why") and Swift's .disabled("why") carry it in the call.
+//   (a) swift         the same for Swift test files (apps/desktop/Tests): a sleep over 200 ms (usleep, Thread.sleep, sleep, Task.sleep), a deadline
+//                     over 1 s (addingTimeInterval, Date(timeIntervalSinceNow:), DispatchTime.now() + ...) and a literal timeout
+//                     (`timeout: 5`, `callTimeout = 1`, `statusTimeout: 10`) on a line with no waitScale / scaled( / timeFactor. The
+//                     waits that scale themselves (the rig's wait(n), waitUntil(timeout:) and poll(n), which multiply by waitScale) pass.
 // `// timing-ok: <reason>` on the line, or the line before, allows one. --changed <base> reports only added or changed lines.
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { lintSwiftWaits } from './timing-lint-swift.ts'
 
 export type Rule =
   | 'unscaled'
@@ -225,7 +230,7 @@ export function isTestFile(file: string): boolean {
   if (/(^|\/)(node_modules|fixtures)\//.test(file) || /\.d\.ts$/.test(file)) return false
   if (file.startsWith('apps/nyx/')) return false // Nyx-owned: runs in the nyx CI job (its own npm project and test conventions)
   if (/^kit\/scripts\/test-[^/]+\.sh$/.test(file)) return true
-  if (/(^|\/)[A-Za-z]*Tests?\/.*\.swift$/.test(file)) return true // the (d) skip rule only: lintSource sends Swift there
+  if (/(^|\/)[A-Za-z]*Tests?\/.*\.swift$/.test(file)) return true // the (d) skip rule and the (a) swift waits: lintSource sends Swift there
   if (!/\.(m?ts|tsx)$/.test(file)) return false
   return (
     /^(apps|packages)\/[^/]+\/test(-browser)?\//.test(file) ||
@@ -831,7 +836,8 @@ export function lintSkips(file: string, text: string): Hit[] {
 
 export function lintSource(file: string, text: string, opts: Opts = {}): Hit[] {
   if (file.endsWith('.sh')) return lintShell(file, text, opts)
-  if (file.endsWith('.swift')) return lintSkips(file, text)
+  if (file.endsWith('.swift'))
+    return [...lintSkips(file, text), ...lintSwiftWaits(file, text)].sort((a, b) => a.line - b.line)
   const out: Hit[] = []
   const c = makeCtx(file, text, opts, out)
   const tests = findTests(c)

@@ -221,6 +221,13 @@ plan_corepack() {
   COREPACK=0
   for t in "${VIT[@]+"${VIT[@]}"}"; do [ "$t" != scripts/root-install.test.ts ] || COREPACK=1; done
 }
+plan_nyx() { # NYX = 1 when CHANGED holds a non-doc file under apps/nyx (its own npm package, outside `pnpm typecheck`); outside the second count
+  local f
+  NYX=0
+  for f in "${CHANGED[@]+"${CHANGED[@]}"}"; do
+    case "$f" in apps/nyx/*.md) ;; apps/nyx/*) NYX=1 ;; esac
+  done
+}
 plan_records() { # the plan as NUL-separated NAME<US>value records, for the second count
   local v
   for v in "${VIT[@]+"${VIT[@]}"}"; do printf 'VIT\037%s\0' "$v"; done

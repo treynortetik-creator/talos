@@ -11,7 +11,7 @@
 //   - Safety: a turn that produced replies is always told, exactly once.
 //       exited (a crash, or a park or stop someone asked for) -> the push now, with no outcome (today's words);
 //       the session gone from workers.json (or no longer live) without a turn_ended, for GONE_GRACE_MS -> the same;
-//       workers.json unreadable and nothing heard for UNKNOWN_MS since the last reply or event -> the same.
+//       workers.json unreadable (or its supervisor heartbeat stale) and nothing heard for UNKNOWN_MS since the last reply or event -> the same.
 //     Never on a timer while workers.json says the session runs: a long turn with long gaps is still one push, at its end.
 //   - Main and shared threads never pass through here (their replies are main's own): a push per reply, unchanged.
 import {
@@ -19,6 +19,7 @@ import {
   markdownToPlain,
   newUlid,
   type ReplyOutcome,
+  supervisorFresh,
   TURN_PUSH_FEATURE,
   WORKER_LIVE_STATES,
   type WorkersFileT,
@@ -218,6 +219,14 @@ export class TurnPush {
         continue
       }
       const e = file.threads[session]
+      if (e && !supervisorFresh(file, now)) {
+        // A dead supervisor's last snapshot may still say busy: believe it only for a turn end it recorded, else treat it as unreadable.
+        const endedAt = e.last_turn_at ? Date.parse(e.last_turn_at) : Number.NaN
+        const split = Number.isFinite(endedAt) ? splitAt(owed, endedAt) : undefined
+        if (split) this.endTurn(session, split.payee, split.rest)
+        else if (now - owed.heardAt >= UNKNOWN_MS) this.pay(session, owed, undefined, [])
+        continue
+      }
       if (!e || !WORKER_LIVE_STATES.includes(e.state)) {
         const since = this.goneSince.get(session) ?? now
         this.goneSince.set(session, since)

@@ -156,7 +156,7 @@ export async function startSched(
       ...(opts.wrapAdapter ? { wrapSchedulerAdapter: opts.wrapAdapter } : {}),
       // The product's 5 s per `api version` call, scaled by the machine's time factor: a starved CI box can take longer than 5 s to
       // start the fake Chronos, and an unanswered discovery here means no job ever runs.
-      discoveryTimeoutMs: opts.discoveryTimeoutMs ?? t(5000),
+      discoveryTimeoutMs: opts.discoveryTimeoutMs ?? DISCOVERY_MS,
     },
   })
   // the bridge batches the relay's post-`ready` replay behind a settle timer; on the injected clock it needs a nudge.
@@ -309,7 +309,14 @@ export class FakeAgent {
 }
 
 /** Waits until a `schedule_run` notification (optionally for one job) has arrived. */
-export async function nextRun(h: SchedHarness, id?: string, ms = 8000): Promise<Notification> {
+// The first run can wait for the service's discovery, which on the frozen clock is never asked again once it says "unanswered": its call
+// limit (DISCOVERY_MS) stretches like every wait, and the wait for the first run outlasts the whole discovery (twice the call limit).
+export const DISCOVERY_MS = t(5000) * waitScale()
+export async function nextRun(
+  h: SchedHarness,
+  id?: string,
+  ms = 8000 + (2 * DISCOVERY_MS) / waitScale(),
+): Promise<Notification> {
   let found: Notification | undefined
   await waitFor(
     () => {

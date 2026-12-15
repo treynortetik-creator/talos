@@ -196,7 +196,7 @@ export const readThread: ToolRecord = {
       const before = str(args.before)
       if (before !== undefined && !/^m_[0-9A-HJKMNP-TV-Z]{26}$/.test(before))
         throw new ToolError('before must be a message id (m_...)')
-      const page = ctx.store.page({ thread_id: id, limit, ...(before ? { beforeId: before } : {}) })
+      const page = ctx.store.page({ thread_id: id, limit, timeline: true, ...(before ? { beforeId: before } : {}) })
       if (!page.messages.length) return ok('(no messages)')
       const lines = page.messages.map((m) => {
         const n = Array.isArray(m.attachments) ? m.attachments.length : 0

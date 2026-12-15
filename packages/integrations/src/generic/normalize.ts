@@ -46,22 +46,26 @@ export function normalizeGeneric(
   const json = parseJson(raw)
   const ts = (v: unknown) => toIso(v, raw.receivedAt)
   const key = `${source}:${genericDedupKey(raw)}`
+  const ptr = (name: string): unknown => {
+    const p = conn.extra[name]
+    return p ? getPointer(json, p) : undefined
+  }
   if (!isRecord(json)) {
     const body = json === undefined ? decodeText(raw.rawBody) : text(json, 280)
+    // A top-level array has no title/summary keys, but configured pointers (`/0/subject`) still apply.
+    const mapped = Array.isArray(json)
+    const summary = clean((mapped && text(ptr('map_summary'), 280)) || body, 280) || 'Empty webhook body'
     return [
       makeEvent(conn, source, {
         kind: 'generic.event',
-        title: 'Webhook received',
-        summary: clean(body, 280) || 'Empty webhook body',
+        title: (mapped && text(ptr('map_title'), 200)) || 'Webhook received',
+        summary,
+        url: mapped ? ptr('map_url') : undefined,
         ts: ts(undefined),
         priority: 'low',
         dedup_key: key,
       }),
     ]
-  }
-  const ptr = (name: string): unknown => {
-    const p = conn.extra[name]
-    return p ? getPointer(json, p) : undefined
   }
   const rawTitle = ptr('map_title') ?? pick(json, ['title', 'subject', 'name', 'event'])
   const rawSummary = ptr('map_summary') ?? pick(json, ['summary', 'message', 'text', 'body', 'description'])

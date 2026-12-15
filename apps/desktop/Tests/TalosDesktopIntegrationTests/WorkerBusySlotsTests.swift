@@ -22,7 +22,7 @@ struct WorkerBusySlotsTests {
     // no turn. Whatever the phase of the repaints, it reads as quiet once the pointer's own output is past the busy window, and stays
     // quiet through several more repaints. How soon the first quiet read comes is the machine's speed, so only that wait is stretched.
     let busy = { r.mgr.queue.sync { r.mgr.isBusy("aa", now: Date().timeIntervalSince1970) } }
-    let quiet = waitUntil(timeout: 3 + 4 * waitScale, poll: 0.23, observe: busy) { !$0 }
+    let quiet = waitUntil(timeout: 3 + 4 * waitScale, poll: 0.23, exact: true, observe: busy) { !$0 }
     #expect(quiet.ok, "a status line repaint kept the slot holder busy: \(quiet)")
     var reads: [Bool] = []
     let until = Date().addingTimeInterval(4)

@@ -156,7 +156,7 @@ struct RemoteShellHardeningTests {
     defer { if let shell, rigAlive(shell) { kill(shell, SIGKILL) } }
     #expect(waitUntil { c.text.contains("FLOODED") }, "the flood of questions was printed and the app kept going")
     end(r, c)
-    #expect(waitUntil(timeout: 3) { !r.closes.isEmpty }, "the shell ended within about three seconds: \(r.closes)")  // timing-ok: the contract's bound for an end under a flood
+    #expect(waitUntil(timeout: 3, exact: true) { !r.closes.isEmpty }, "the shell ended within about three seconds: \(r.closes)")  // timing-ok: the contract's bound for an end under a flood
     if let closedBy { #expect(c.ops("closed").last?["why"] as? String == closedBy) }
   }
 

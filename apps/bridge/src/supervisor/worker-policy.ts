@@ -516,7 +516,7 @@ const VALUED = new Set([
 const OPTIONAL_VALUED = new Set(['-r', '--resume', '--debug', '-w', '--worktree', '--from-pr', '--remote', '--rc'])
 
 /** Whether the argument at `k` takes the next word as its value (as Claude Code reads them). */
-function skipsNext(args: readonly string[], k: number): boolean {
+export function skipsNext(args: readonly string[], k: number): boolean {
   const a = args[k] as string
   if (VALUED.has(a)) return true
   const next = args[k + 1]

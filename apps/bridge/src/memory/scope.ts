@@ -22,6 +22,7 @@ import {
   statSync,
 } from 'node:fs'
 import { dirname, join, sep } from 'node:path'
+import { isSafeRelPath } from '@talos-app/protocol'
 import { openResolvedNoFollow, openSeam } from '../safe-open.ts'
 import { type MemoryConfig, type MemoryRootCfg, throughDenied, within } from './config.ts'
 import { fold, MAX_EXPOSED_BYTES, PRIVATE_MARKER, pathDenied, segmentDenied } from './deny.ts'
@@ -65,7 +66,8 @@ export class ResolvedRoot {
 const byteLen = (s: string) => Buffer.byteLength(s, 'utf8')
 
 /** A path the protocol can carry: `MemoryPath` is at most 512 UTF-8 bytes and a name at most 255 characters. */
-export const addressable = (rel: string) => byteLen(rel) <= 512 && rel.split('/').every((s) => s.length <= 255)
+export const addressable = (rel: string) =>
+  isSafeRelPath(rel) && byteLen(rel) <= 512 && rel.split('/').every((s) => s.length <= 255)
 
 export class MemoryScope {
   readonly roots: ResolvedRoot[]

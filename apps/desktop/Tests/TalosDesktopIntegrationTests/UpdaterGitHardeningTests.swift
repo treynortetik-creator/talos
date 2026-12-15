@@ -244,6 +244,24 @@ struct UpdaterGitHardeningTests {
     #expect(prep.argv[try #require(prep.argv.firstIndex(of: "--commit")) + 1] == r.b)
   }
 
+  @Test func thePrepareNamesTheReleaseVersionSoAnOlderReleaseCheckoutCanMoveForward() throws {
+    let r = try Rig()
+    try r.publish()
+    let calls = Box<[Call]>([])
+    let u = Self.recording(r, calls)
+    r.driveToSwap(u)
+    let prep = try #require(calls.get().first { $0.argv.contains("--prepare") })
+    let i = try #require(prep.argv.firstIndex(of: "--release-version"), "a checkout on an earlier release (a prerelease) is a sibling only with this")
+    let v = try #require(prep.argv.firstIndex(of: "--version"))
+    #expect(prep.argv[i + 1] == prep.argv[v + 1], "the release being moved to: tags of a lower version are the older releases")
+    #expect(!prep.argv[i + 1].isEmpty)
+    // the swap moves the checkout too, and its way back must find the same older release a sibling: it needs the same two arguments
+    let swapArgv = try #require(r.spawns.get().first { $0.contains("--swap") })
+    let sv = try #require(swapArgv.firstIndex(of: "--version"))
+    #expect(swapArgv[try #require(swapArgv.firstIndex(of: "--release-version")) + 1] == swapArgv[sv + 1])
+    #expect(swapArgv[try #require(swapArgv.firstIndex(of: "--repo-url")) + 1] == r.root + "/origin.git")
+  }
+
   // MARK: the way back names the release's commit
 
   @Test func theWayBackAfterABusyLastLookNamesTheReleasesCommit() throws {
@@ -263,6 +281,8 @@ struct UpdaterGitHardeningTests {
     let back = try #require(calls.get().first { $0.argv.contains("--restore") })
     #expect(back.argv[try #require(back.argv.firstIndex(of: "--commit")) + 1] == r.b)
     #expect(back.argv[try #require(back.argv.firstIndex(of: "--to")) + 1] == "main")
+    #expect(back.argv[try #require(back.argv.firstIndex(of: "--release-version")) + 1] == "1.5.0", "the way back names the release too")
+    #expect(back.argv[try #require(back.argv.firstIndex(of: "--repo-url")) + 1] == r.root + "/origin.git")
   }
 
   @Test func theWayBackAfterAStoppedRunNamesTheReleasesCommit() throws {
@@ -280,6 +300,8 @@ struct UpdaterGitHardeningTests {
     #expect(r.branch() == "main" && r.head() == r.a)
     let back = try #require(calls.get().first { $0.argv.contains("--restore") })
     #expect(back.argv[try #require(back.argv.firstIndex(of: "--commit")) + 1] == r.b)
+    #expect(back.argv[try #require(back.argv.firstIndex(of: "--release-version")) + 1] == "1.5.0", "the repair names the pending release")
+    #expect(back.argv[try #require(back.argv.firstIndex(of: "--repo-url")) + 1] == r.root + "/origin.git")
     let firstPreflight = try #require(calls.get().firstIndex { $0.argv.contains("--preflight") })
     #expect(firstPreflight < (calls.get().firstIndex { $0.isGit } ?? Int.max), "the preflight came before the app's own git reads")
   }

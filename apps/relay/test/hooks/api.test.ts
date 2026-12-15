@@ -169,6 +169,34 @@ describe('catalog and connections API', () => {
   })
 })
 
+describe('credential save during provisioning', () => {
+  it('keeps a confirmed pause while Linear finishes provisioning', async () => {
+    let startedFn = () => {}
+    let respond: (r: Response) => void = () => {}
+    const started = new Promise<void>((res) => {
+      startedFn = res
+    })
+    const response = new Promise<Response>((res) => {
+      respond = res
+    })
+    const s = setup({
+      fetch: (async () => {
+        startedFn()
+        return response
+      }) as typeof fetch,
+    })
+    const c = await s.create('linear')
+    const path = `/api/connections/${c.id}`
+    const saving = s.api('POST', `${path}/credentials`, { fields: { api_key: `lin_api_${'a'.repeat(20)}` } })
+    await started
+    const pause = await s.api('PATCH', path, { status: 'paused' })
+    expect(await pause.json()).toMatchObject({ status: 'paused' })
+    respond(Response.json({ data: { webhookCreate: { success: true } } }))
+    expect(await (await saving).json()).toMatchObject({ ok: true })
+    expect(await (await s.api('GET', path)).json()).toMatchObject({ status: 'paused' })
+  })
+})
+
 describe('rotate', () => {
   it('the old secret keeps working for 24 hours, the new one works at once', async () => {
     const s = setup()

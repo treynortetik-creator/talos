@@ -193,6 +193,6 @@ struct DeafThreadIntegrationTests {
     #expect(waitUntil(timeout: Double(lifetime)) { !ours().isEmpty }, "control: the task is running")
     kill(child.processIdentifier, SIGKILL)  // no trap, no teardown
     child.waitUntilExit()
-    #expect(waitUntil(timeout: Double(lifetime) + 20 * waitScale) { ours().isEmpty }, "the task ended by itself: \(ours())")
+    #expect(waitUntil(timeout: Double(lifetime) + 20 * waitScale, exact: true) { ours().isEmpty }, "the task ended by itself: \(ours())")
   }
 }

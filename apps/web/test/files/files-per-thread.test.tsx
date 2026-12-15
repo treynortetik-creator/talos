@@ -162,4 +162,24 @@ describe('the Files browser belongs to one thread', () => {
     })
     expect(text(seen.b)).toBe('revised version')
   })
+
+  it('Show more does not combine different versions of the file', async () => {
+    const files = fakeFiles()
+    files.read = async (threadId, path, offset) => ({
+      threadId,
+      path,
+      offset,
+      kind: 'text',
+      size: 4,
+      truncated: false,
+      text: offset === 0 ? 'AA' : 'BB',
+      nextOffset: offset === 0 ? 2 : null,
+      mtime: offset === 0 ? '2026-01-01T00:00:00Z' : '2026-01-01T00:01:00Z',
+    })
+    const { seen } = mount(files, 'a')
+    await act(() => seen.b?.view('README.md'))
+    expect(text(seen.b)).toBe('AA')
+    await act(() => seen.b?.more())
+    expect(text(seen.b)).not.toBe('AABB')
+  })
 })

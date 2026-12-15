@@ -403,7 +403,7 @@ struct RemoteShellHostTests {
     // one that opened is not held to it
     let d = try r.connect()
     #expect(r.opened(d))
-    #expect(waitUntil(timeout: 1.5) { d.closedByPeer } == false)
+    #expect(waitUntil(timeout: 1.5, exact: true) { d.closedByPeer } == false)  // timing-ok: a negative window; the one that opened is not closed by the peer
   }
 
   // MARK: ending

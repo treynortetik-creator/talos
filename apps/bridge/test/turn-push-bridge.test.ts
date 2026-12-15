@@ -2,7 +2,7 @@
 // thread's agent replies go out with `push: false` (not silent: they count unread) while the relay lists turn-push/1, and the turn's end sends ONE turn.push with its outcome. With
 // the feature unlisted, and on main or a shared thread, every reply pushes as it always did. No real claude: workers.json and the
 // transcript are written as the supervisor and Claude Code write them.
-import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
+import { afterEach, describe, expect, setDefaultTimeout, setSystemTime, test } from 'bun:test'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { BRIDGE_STANDBY_FEATURE, type MessageT, newId, newUlid, TURN_PUSH_FEATURE } from '@talos-app/protocol'
@@ -416,4 +416,22 @@ test('an unsent turn completion becomes a notice after restarting on an older re
   restarted.bridge.optionCTick()
   expect(restarted.bridge.ctx.store.kvKeys('turn_push_retry:')).toEqual([])
   expect(tripPushes()).toEqual(['reply trip: New replies in this thread.'])
+})
+
+test('a stale busy snapshot cannot hold a reply notification after supervisor loss', async () => {
+  const { x } = await start()
+  expect(await sessionReply(x, 'Result ready.')).toMatchObject({ ok: true })
+  expect(x.bridge.ctx.turnPush?.owes('trip')).toBe(true)
+  // The supervisor stops here. Its last workers.json stays on disk.
+  const startMs = x.bridge.ctx.clock.now()
+  try {
+    for (const minutes of [11, 60, 1_440]) {
+      setSystemTime(new Date(startMs + minutes * 60_000))
+      x.bridge.optionCTick()
+    }
+  } finally {
+    setSystemTime()
+  }
+  await quiet()
+  expect(pushes(x)).toEqual(['turn trip -: Result ready.'])
 })

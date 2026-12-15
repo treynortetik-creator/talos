@@ -116,11 +116,16 @@ async function evaluate(m: Marker, home: string, p: RebootProbes): Promise<Check
       detail: 'the Main state on disk was written before the boot: waiting for the supervisor to write a new one',
     })
   else if (line === 'main=running') out.push({ name: 'main', ok: true, detail: 'Main is running' })
-  else if (line === null || line === 'main=starting')
+  else if (line === null || line === 'main=starting' || line === 'main=no_bridge')
     out.push({
       name: 'main',
       ok: false,
-      detail: line === null ? 'no Main state published yet' : 'Main is still starting',
+      detail:
+        line === null
+          ? 'no Main state published yet'
+          : line === 'main=starting'
+            ? 'Main is still starting'
+            : 'Main is up but its bridge is not live yet (it clears by itself)',
     })
   else if (line === 'main=signin')
     out.push({

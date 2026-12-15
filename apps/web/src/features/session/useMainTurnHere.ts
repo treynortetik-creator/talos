@@ -1,0 +1,33 @@
+// Does Main's running turn belong to THIS thread? Main's `busy` is global: it says a turn runs, not whose. The SDK bridge says which
+// thread the turn answers (`turn_thread_id`). SDK Main without one (a card, schedule or hook wake, files-only before the bridge named
+// them, a turn that has not read its inbox yet, or a bridge that predates the field) is in NO thread: failing closed beats stopping
+// the wrong conversation. A tmux Main never names one, so there the turn is taken to be the newest owner message across the threads
+// Main answers, so exactly one thread claims it. (The session panel's Stop does not depend on this.)
+import { leadThreadFor } from '@talos-app/protocol'
+import { useStore } from 'zustand'
+import { useTalos } from '../../lib/client.ts'
+import { useSessionController } from './store.ts'
+import { useModBusy } from './useModBusy.ts'
+
+export function useMainTurnHere(threadId: string): boolean {
+  const ctl = useSessionController()
+  const modBusy = useModBusy()
+  const sdkBusy = useStore(ctl.store, (s) => s.phase === 'live' && s.state?.scope === 'main' && s.state.busy === true)
+  // the SDK host's turn is in the state whenever it says scope main, hooks source or a live mod's merged one (withSdkMainTurn)
+  const sdkMain = useStore(ctl.store, (s) => s.state?.scope === 'main')
+  const turnThread = useStore(ctl.store, (s) => s.state?.turn_thread_id)
+  const newest = useTalos((s) => {
+    let best: { thread: string; at: string } | undefined
+    for (const [id, rows] of Object.entries(s.messages)) {
+      if (s.config && leadThreadFor(s.config, id) !== undefined) continue // a thread with its own session is not Main's
+      const last = rows.at(-1)
+      if (last?.author !== 'owner') continue
+      if (!best || last.created_at > best.at) best = { thread: id, at: last.created_at }
+    }
+    return best?.thread
+  })
+  if (!modBusy && !sdkBusy) return false
+  if (turnThread !== undefined) return turnThread === threadId
+  if (sdkMain) return false
+  return newest === threadId
+}

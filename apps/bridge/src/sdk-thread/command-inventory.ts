@@ -1,0 +1,130 @@
+// Ported from t3code apps/server/src/provider/ClaudeProvider.ts, commit 9abb72871 (MIT, Copyright (c) 2026 T3 Tools Inc.; licence text: THIRD_PARTY_NOTICES.md)
+// The `/` list of an SDK session (docs: issue 175, "make every slash command work through the SDK"). The SDK's own command list
+// (`supportedCommands()`, or the `commands` of a `commands_changed` push) is parsed and deduped the way T3 does it, then shaped as the
+// SessionInventory the app already draws its picker from (the tmux mod's list takes the same road). Skills and custom commands are
+// in that list; the fixed built-ins stand ahead of it so the picker keeps its usual rows.
+import {
+  CommandName,
+  FIXED_BUILTINS,
+  type InventoryCommandT,
+  routeFor,
+  type SessionInventoryT,
+} from '@talos-app/protocol'
+
+/** One command as the SDK lists it. `builtin` is the SDK's own mark: Claude Code's own command, absent for a skill, a plugin or an MCP prompt. */
+export type SdkSlashCommand = {
+  name?: unknown
+  description?: unknown
+  argumentHint?: unknown
+  builtin?: unknown
+}
+
+/** One command after parsing: T3's provider slash command, plus the `builtin` mark (kept so the picker can tell a skill from a built-in). */
+export type ProviderSlashCommand = {
+  name: string
+  description?: string
+  input?: { hint: string }
+  builtin?: true
+}
+
+// Older Claude Code CLIs send a plugin's unquoted YAML `argument-hint: [a|b]` as an array,
+// despite the SDK typing these fields as strings.
+function nonEmptyProbeString(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const candidate = value.trim()
+  return candidate ? candidate : undefined
+}
+
+export function parseClaudeInitializationCommands(
+  commands: ReadonlyArray<SdkSlashCommand> | undefined,
+): ReadonlyArray<ProviderSlashCommand> {
+  return dedupeSlashCommands(
+    (commands ?? []).flatMap((command) => {
+      const name = nonEmptyProbeString(command?.name)
+      if (!name) {
+        return []
+      }
+
+      const description = nonEmptyProbeString(command.description)
+      const argumentHint = nonEmptyProbeString(command.argumentHint)
+
+      return [
+        {
+          name,
+          ...(description ? { description } : {}),
+          ...(argumentHint ? { input: { hint: argumentHint } } : {}),
+          ...(command.builtin === true ? { builtin: true as const } : {}),
+        } satisfies ProviderSlashCommand,
+      ]
+    }),
+  )
+}
+
+export function dedupeSlashCommands(
+  commands: ReadonlyArray<ProviderSlashCommand>,
+): ReadonlyArray<ProviderSlashCommand> {
+  const commandsByName = new Map<string, ProviderSlashCommand>()
+
+  for (const command of commands) {
+    const name = nonEmptyProbeString(command.name)
+    if (!name) {
+      continue
+    }
+
+    const key = name.toLowerCase()
+    const existing = commandsByName.get(key)
+    if (!existing) {
+      commandsByName.set(key, {
+        ...command,
+        name,
+      })
+      continue
+    }
+
+    commandsByName.set(key, {
+      ...existing,
+      ...(existing.description ? {} : command.description ? { description: command.description } : {}),
+      ...(existing.input?.hint ? {} : command.input?.hint ? { input: { hint: command.input.hint } } : {}),
+      // Talos: a name Claude Code itself owns stays a built-in, whichever row came first
+      ...(existing.builtin || command.builtin ? { builtin: true as const } : {}),
+    })
+  }
+
+  return [...commandsByName.values()]
+}
+
+/** The most rows a SessionInventory holds. */
+const MAX_ROWS = 400
+
+/**
+ * The inventory an SDK session's list makes. The fixed built-ins come first (so a built-in the SDK does not list is still in the
+ * picker, and a skill with a built-in's name never takes its row); then the SDK's own rows. A row the SDK marks `builtin` is a
+ * built-in; a name with a colon (`plugin:command`) is a plugin's; any other is a skill or a custom command (`user`). A name that is
+ * no valid command name is dropped. The route is `routeFor`'s, never taken from the SDK.
+ */
+export function inventoryFromSdkCommands(
+  raw: ReadonlyArray<SdkSlashCommand> | undefined,
+  at: string,
+): SessionInventoryT {
+  const fixed: ProviderSlashCommand[] = FIXED_BUILTINS.map((c) => ({
+    name: c.name,
+    description: c.description,
+    builtin: true,
+  }))
+  const rows: InventoryCommandT[] = []
+  for (const c of dedupeSlashCommands([...fixed, ...parseClaudeInitializationCommands(raw)])) {
+    if (!CommandName.safeParse(c.name).success) continue
+    const colon = c.name.indexOf(':')
+    const source = c.builtin ? ('builtin' as const) : colon > 0 ? ('plugin' as const) : ('user' as const)
+    const plugin = source === 'plugin' ? c.name.slice(0, colon) : ''
+    rows.push({
+      name: c.name,
+      description: (c.description ?? '').slice(0, 200),
+      source,
+      route: routeFor({ source, name: c.name }),
+      ...(plugin && plugin.length <= 64 ? { plugin } : {}),
+    })
+    if (rows.length >= MAX_ROWS) break
+  }
+  return { commands: rows, models: [], efforts: [], mcp_servers: [], plugins: [], at }
+}

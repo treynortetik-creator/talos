@@ -452,4 +452,92 @@ describe('tools', () => {
     expect(frames[1]?.priority).toBe('high')
     expect(['new', 'read']).toContain(frames[1]?.state ?? '')
   })
+
+  test('offline inbox triage tells the caller the change is queued', async () => {
+    h = await startHarness({
+      startBridge: false,
+      bridge: {
+        fetchFn: async () => {
+          throw new Error('offline')
+        },
+      },
+    })
+    const result = await h.bridge.callTool('inbox_triage', {
+      event_id: 'e_01JBF3V7Q8K2M4N6P8R0S2T4V6',
+      priority: 'high',
+    })
+    expect(result.isError).toBeFalsy()
+    expect(h.bridge.ctx.store.outboxList().filter((row) => row.type === 'inbox.update')).toHaveLength(1)
+    expect(h.relay.rec.of('inbox.update', 'from_bridge')).toHaveLength(0)
+    expect(text(result)).toMatch(/queued|pending/i)
+  })
+
+  test('thread history contains one reply after retrying a failed outbox insert', async () => {
+    h = await startHarness()
+    const { db } = h.bridge.ctx.store
+    const args = { thread_id: 'general', text: 'The report is ready' }
+    db.run(`CREATE TEMP TRIGGER reject_reply BEFORE INSERT ON outbox
+      WHEN NEW.type = 'reply' BEGIN SELECT RAISE(FAIL, 'outbox unavailable'); END`)
+    try {
+      const failed = await h.bridge.callTool('reply', args)
+      expect(failed.isError).toBe(true)
+      expect(text(failed)).toContain('outbox unavailable')
+    } finally {
+      db.run('DROP TRIGGER reject_reply')
+    }
+    expect((await h.bridge.callTool('reply', args)).isError).toBeFalsy()
+    expect(h.relay.rec.of('reply', 'from_bridge').filter((f) => f.message.text === args.text)).toHaveLength(1)
+    const history = text(await h.bridge.callTool('read_thread', { thread_id: 'general' }))
+    expect(history.split(args.text).length - 1).toBe(1)
+  })
+
+  test('read_thread and the owner timeline agree on the newest numbered message', async () => {
+    h = await startHarness()
+    const { store } = h.bridge.ctx
+    for (const seq of [12, 11]) {
+      store.addMessage({
+        id: `m_${newUlid()}`,
+        thread_id: 'general',
+        seq,
+        author: 'owner',
+        kind: 'text',
+        text: `Update ${seq}`,
+        format: 'plain',
+        attachments: [],
+        via: 'app',
+        created_at: new Date(Date.UTC(2026, 10, 1, 0, seq)).toISOString(),
+      })
+    }
+    expect(store.page({ thread_id: 'general', limit: 1, timeline: true }).messages[0]?.text).toBe('Update 12')
+    const latest = text(await h.bridge.callTool('read_thread', { thread_id: 'general', limit: 1 }))
+    expect(latest).toContain('Update 12')
+  })
+
+  test('read_thread pages back from a message id in timeline order, through unnumbered rows', async () => {
+    h = await startHarness()
+    const { store } = h.bridge.ctx
+    const ids: string[] = []
+    for (const seq of [12, 11, null, 10]) {
+      const id = `m_${newUlid()}`
+      ids.push(id)
+      store.addMessage({
+        id,
+        thread_id: 'general',
+        ...(seq === null ? {} : { seq }),
+        author: 'owner',
+        kind: 'text',
+        text: `Row ${seq ?? 'local'}`,
+        format: 'plain',
+        attachments: [],
+        via: 'app',
+        created_at: new Date(Date.UTC(2026, 10, 1, 0, seq ?? 5)).toISOString(),
+      } as never)
+    }
+    // timeline, oldest first: 10, local (placed after 11's arrival), 11 ... 12 newest
+    const first = text(await h.bridge.callTool('read_thread', { thread_id: 'general', limit: 2 }))
+    expect(first).toContain('Row 12')
+    const second = text(await h.bridge.callTool('read_thread', { thread_id: 'general', limit: 50, before: ids[0] }))
+    expect(second).not.toContain('Row 12')
+    for (const t of ['Row 11', 'Row local', 'Row 10']) expect(second).toContain(t)
+  })
 })

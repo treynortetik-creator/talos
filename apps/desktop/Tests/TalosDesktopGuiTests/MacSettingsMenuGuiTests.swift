@@ -311,7 +311,7 @@ struct ScreenShotTests {
     try png.write(to: URL(fileURLWithPath: path))
   }
 
-  @Test func render() throws {
+  @Test(.enabled(if: realTmuxInstalled, realTmuxMissingReason)) func render() throws {
     let dir = try #require(ProcessInfo.processInfo.environment["TALOS_SHOT_DIR"])
     try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
     let world = try TmuxWorld()

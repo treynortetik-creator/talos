@@ -848,6 +848,8 @@ report() { # report <job> <exit code> <seconds> <why it skipped>
   titan_red_convert "$j" "$took" # a Titan part's red (machine.sh)
   # For a run of this commit waiting behind this one. A skip is stored as "skip", not 0: it is a pass for a run that may skip, and
   # no answer at all for a --full run, which skips nothing (see the wait above).
+  # a lane wait that ran out (lane.sh) is "not tested" too: nothing else tests the job, so the run must not look green
+  [ ! -e "$RESULTS/$j.lanefail" ] || nottested="$(head -1 "$RESULTS/$j.refused")"
   # a refusal (a tool missing here) or a "not tested" is no answer for a run waiting behind this one: it tests the job itself
   if [ -s "$RESULTS/$j.refused" ] || [ -n "$nottested" ]; then echo refused > "$RESDIR/$j"
   elif [ "$rc" = 0 ] && [ -n "$why" ]; then echo skip > "$RESDIR/$j"; else printf '%s\n' "$rc" > "$RESDIR/$j"; fi

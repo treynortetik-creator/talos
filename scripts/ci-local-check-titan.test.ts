@@ -24,6 +24,7 @@ import { fileURLToPath } from 'node:url'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { findTestFiles } from '../apps/bridge/scripts/test-parallel.ts'
 import { t as scaled } from '../packages/testkit/src/time-factor.ts'
+import { stopRuns } from './ci-local-jobs-helpers'
 import { cleanEnv, copyCiLocalParts } from './ci-test-env'
 import { fakeTool } from './fake-tool'
 import { waitForFile } from './wait-loop.ts'
@@ -36,8 +37,8 @@ vi.setConfig({ testTimeout: scaled(60_000), hookTimeout: scaled(60_000) })
 
 const dirs: string[] = []
 const live: ChildProcess[] = []
-afterEach(() => {
-  for (const c of live.splice(0)) c.kill('SIGKILL')
+afterEach(async () => {
+  await stopRuns(live.splice(0))
 })
 afterAll(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
@@ -496,6 +497,37 @@ describe('check with CI_CHECK_PART: the macOS subset here, Titan folded in, toda
     expect(readFileSync(join(r.home, 'ev'), 'utf8').trim()).toBe('desktop')
     expect(r.log('check')).toContain('taking check back from check-titan')
     expect(existsSync(join(r.home, '.cache/talos-ci/locks/heavy-lane'))).toBe(false)
+  })
+
+  it("a release run: the macOS subset runs under the heavy lane (never beside another run's desktop), and the lane is let go before the wait for the part", async () => {
+    const r = repo(
+      [],
+      'eval "orig_$(declare -f step_macos_subset)"\nstep_macos_subset() { head -1 "$LOCKS/heavy-lane/what" > "$HOME/lane-in-subset" 2>/dev/null; orig_step_macos_subset "$@"; }\n' +
+        'eval "orig_$(declare -f ci_fold_wait)"\nci_fold_wait() { [ "$2" != check ] || { [ -d "$LOCKS/heavy-lane" ] && echo held || echo free; } > "$HOME/lane-in-wait"; orig_ci_fold_wait "$@"; }',
+    )
+    r.set('rows', [partPass])
+    r.set('jobs', ['check-titan\tcompleted'])
+    const run = r.start(['--ref', 'HEAD', '--full', '--jobs', 'check'], { ...on, CI_LANE_TIMEOUT: '20' })
+    expect(await run.done, run.out()).toBe(0)
+    expect(readFileSync(join(r.home, 'lane-in-subset'), 'utf8')).toMatch(/^check /)
+    expect(readFileSync(join(r.home, 'lane-in-wait'), 'utf8').trim()).toBe('free')
+    expect(existsSync(join(r.home, '.cache/talos-ci/locks/heavy-lane'))).toBe(false)
+  })
+
+  it('a release run: a live holder of the heavy lane keeps the macOS subset from starting; past CI_LANE_TIMEOUT check is not tested and the run exits 1', async () => {
+    const r = repo()
+    r.set('rows', [partPass])
+    r.set('jobs', ['check-titan\tcompleted'])
+    const lock = join(r.home, '.cache/talos-ci/locks/heavy-lane')
+    mkdirSync(lock, { recursive: true })
+    writeFileSync(join(lock, 'owner'), `${process.pid}\n\nnonce-of-a-live-run\n`)
+    writeFileSync(join(lock, 'what'), 'desktop 1234567\n')
+    const run = r.start(['--ref', 'HEAD', '--full', '--jobs', 'check'], { ...on, CI_LANE_TIMEOUT: '2' })
+    expect(await run.done, run.out()).toBe(1)
+    expect(subset(r)).toEqual([]) // the subset never ran beside that desktop
+    expect(r.log('check')).toContain('check waits for the heavy lane')
+    expect(r.log('check')).toContain('not tested: the heavy lane was not had in 2s')
+    expect(existsSync(lock), 'a live holder keeps its lock').toBe(true)
   })
 
   it('while check waits only for the part it does not hold the turn from a gate; taking the part back takes the turn again', async () => {

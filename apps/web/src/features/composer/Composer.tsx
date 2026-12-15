@@ -18,6 +18,7 @@ import { useComposerAttachments } from './useComposerAttachments.ts'
 import { useComposerDraft } from './useComposerDraft.ts'
 import { useComposerKeyboard } from './useComposerKeyboard.ts'
 import { type Note, useComposerSend } from './useComposerSend.ts'
+import { useComposerStop } from './useComposerStop.ts'
 import { useComposerTextBox } from './useComposerTextBox.ts'
 import { useReplyQuote } from './useReplyQuote.ts'
 
@@ -65,7 +66,17 @@ export function Composer({ threadId, placeholder }: { threadId: string; placehol
     keepFocus,
     emptyBox,
   })
-  const { choose, onKeyDown } = useComposerKeyboard({ picker, storage, threadId, taRef, setText, setNote, send })
+  const stop = useComposerStop(threadId)
+  const { choose, onKeyDown } = useComposerKeyboard({
+    picker,
+    storage,
+    threadId,
+    taRef,
+    setText,
+    setNote,
+    send,
+    stop,
+  })
   const att = useComposerAttachments({ client, storage, threadId, text, taRef, setText, setError })
 
   // A line sent to this thread's composer from outside (see handleCaptureDrop): shown as the error line, then forgotten.
@@ -136,6 +147,7 @@ export function Composer({ threadId, placeholder }: { threadId: string; placehol
           canSend={canSend}
           waiting={uploading}
           tooLong={tooLong}
+          stop={stop}
           onSend={() => void send()}
         />
       </div>

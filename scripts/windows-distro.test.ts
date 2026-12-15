@@ -1042,6 +1042,8 @@ describe('the status the tray reads every 30 s (Windows step 2; Fable R1-1, R1-2
       const line = (main: string) => runWith(withState('active', 0, main), 'status').out
       expect(line('main=signin')).toBe('isolated=yes\nsupervisor=active main=signin launch=unknown\n')
       expect(line('main=running')).toBe('isolated=yes\nsupervisor=active main=running launch=unknown\n')
+      expect(line('main=no_bridge')).toBe('isolated=yes\nsupervisor=active main=no_bridge launch=unknown\n')
+      expect(line('main=no-bridge')).toBe('isolated=yes\nsupervisor=active main=unknown launch=unknown\n')
       expect(line('main=waiting:trust')).toBe('isolated=yes\nsupervisor=active main=waiting:trust launch=unknown\n')
       expect(line('main=waiting:rm -rf')).toBe('isolated=yes\nsupervisor=active main=unknown launch=unknown\n')
       expect(line('running')).toBe('isolated=yes\nsupervisor=active main=unknown launch=unknown\n')
@@ -2582,6 +2584,14 @@ describe.skipIf(linuxOnly)('restart and restore, root verbs for the tray: fixed 
       'restart',
     )
     expect(r.out).toBe('restarted\n')
+    expect(lines().filter((l) => l.includes('run/main-state')).length).toBeGreaterThan(1)
+    // main=no_bridge is Main up too (no tmux session for an SDK Main): not "gone" either, the wait runs its course
+    rmSync(join(root, '.ran'))
+    const nb = runWith(
+      { ...env(), FAKE_MAIN_STATE: 'main=no_bridge', FAKE_SESSION_RC: '1', TALOS_WSL_STOP_WAIT: '2' },
+      'restart',
+    )
+    expect(nb.out).toBe('restarted\n')
     expect(lines().filter((l) => l.includes('run/main-state')).length).toBeGreaterThan(1)
     // and once the SDK Main says stopped there is no wait at all
     rmSync(join(root, '.ran'))

@@ -296,3 +296,5 @@ talos-tp-test-
 
 # Desktop guards-test.sh: the parallel sub-tests' logs (sub-tests-run.sh; removed at its end)
 talos-subtests-
+
+talos-quitmarker-

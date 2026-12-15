@@ -2,7 +2,7 @@
 
 Once a night, one headless session reads what changed in your wiki and daily logs and looks for four things:
 notes that should link to each other, two notes that disagree, an old fact a newer note has overtaken, and a dated
-fact written as if it were timeless. **It connects and flags. It never rewrites.**
+fact written as if it were timeless. **It connects and flags. It never rewrites, unless you switch corrections on (see below).**
 
 Job: `talos-dream-cycle` (ships disabled, restricted, 02:30 daily). Scripts: `scripts/dream/`. Tests: `bash scripts/test-dream.sh`.
 
@@ -20,6 +20,17 @@ Everything the model finds that is not a link (contradiction, supersession, flat
 `memory/dream/QUEUE.md` as an unchecked item with the two verbatim quotes, `file:line`, and a proposed action.
 Nothing reads that file to edit anything. It is a to-do list for you.
 
+Three checks run with no model. **Stale notes:** `collect.py` lists every note past its own `stale_after:` date (with its
+`verified:` date when it has one) in shard 01, using the same rule as the weekly lint (`scripts/dream/stale_check.py`).
+**Search verdicts:** for each weak search handed to the night run the judge says "exists", "missing" or "unclear"; "exists"
+counts only if its quote is really in the note it names, otherwise the digest calls it unclear. **Queue recheck:** before it
+queues anything, `apply.py` looks again at the open items in `QUEUE.md` (`scripts/dream/recheck_queue.py`). An item whose
+quote or target note is gone is cleared as already fixed (so is an item that carries an `old:` line, written by hand, once that text is gone from the note; the night run does not write one), one whose note is now `superseded` or `archived` is
+rejected, and a repeat of an earlier item is dropped. Cleared items are logged in `memory/dream/QUEUE-cleared-<date>.md` and
+their keys stay, so they are not queued again. A new item is held, not queued, when its note is gone, is now `superseded` or `archived`, or no longer holds the quote; the digest says how many and why. The recheck keeps a lock file beside `QUEUE.md` while it runs and re-reads the queue just before it rewrites it: if you edited it meanwhile, nothing is rewritten that night and the same items are looked at again the next.
+The stale list skips `wiki/_archive` and personal notes, and when two notes share a name it lists both (the weekly lint does not).
+These checks only drop or hold items; none of them writes a note.
+
 ## Turn it on
 
 ```bash
@@ -35,6 +46,64 @@ python3 scripts/dream/collect.py --days 7 --no-recall    # writes memory/dream/<
 
 Start in **queue-only mode** if you want to review before anything touches the wiki: `touch memory/dream/QUEUE-ONLY`.
 Links are then queued like everything else and nothing is applied. Delete the file to let links through.
+
+## Corrections (off by default)
+
+A **correction** is one exact replacement inside one wiki note: the night run finds a sentence that newer evidence has
+overtaken and proposes the fixed sentence. A correction **keeps history**: the old sentence stays word for word inside the
+new text (with the fix and its date beside it), no date, number, link or URL is lost, and any new date or number has to appear
+in the evidence quote. It never touches frontmatter or a timeline section, and never a note that is frozen, private, a link
+to somewhere else, or not an ordinary wiki note.
+
+**Nothing is edited unless you switch corrections on.** With the switch off, every correction that passes the checks is queued in
+`memory/dream/QUEUE.md` for you, exactly like the other findings, and no note changes.
+
+```bash
+python3 scripts/dream/corrections_switch.py on        # corrections may be applied (at most 5 a night)
+python3 scripts/dream/corrections_switch.py off       # back to queue-only
+python3 scripts/dream/corrections_switch.py status
+```
+
+The switch is a file in the state folder (`~/.local/state/talos/<agent>-<id>/dream-corrections.on`), next to the seal key, where the
+restricted night job cannot write, so the model cannot turn it on. When it is on, `apply.py` applies a correction only if its
+confidence is `high`, it passes `verify_corrections.py` (no model) **again right before the edit**, and fewer than the nightly cap
+were applied; the rest are queued. Before each edit the old note is copied to `memory/dream/<date>/preimage/` and the ledger
+(`applied.json`, key `corrections`) is written; the note is then replaced atomically, never through a link, with its line endings
+kept. Each ledger record is sealed with the same key as `verified.json`, and `revert.py` refuses a record whose seal is missing or
+wrong. A correction that was ever applied or reverted is never applied again (also tracked in an append-only log in the state folder,
+matched by note and old text with spacing and line endings ignored).
+
+Settings live in `dream-config.json` in the same state folder (every key is optional; a wrong value falls back to its default):
+
+```json
+{"corrections": {"cap": 5, "target_folders": ["wiki/concepts"], "evidence_folders": ["wiki", "memory"]},
+ "frozen": {"folders": ["wiki/reviews/*"], "age_folders": ["wiki/meetings/*"], "dated_name_days": 30, "untouched_days": 90,
+            "statuses": ["superseded", "archived", "retired"]}}
+```
+
+**Frozen notes** are never edited, and their queue items are rejected: a note in a `frozen.folders` pattern, one whose dated file
+name is older than `dated_name_days`, one untouched for more than `untouched_days`, or one whose `status:` is superseded, archived or
+retired. The two day rules look ONLY at notes in `age_folders` (when you give none, in `frozen.folders`), never at the whole wiki; 0
+turns each off, and 0 is the default. **What freezing does to the queue:** a frozen note gets no link and no correction, and a queue item
+about it is held by the gate and rejected by the recheck. So never freeze the notes that are likely to hold a stale fact (an
+"untouched for a week" rule over the whole wiki would hold back exactly those); keep the day rules for folders of dated records you
+want left alone. The same rule is used by the queue recheck and the queue gate.
+
+A correction may also add at most `corrections.max_added` (default 400) characters, and any URL or `[[link]]` it adds, like any date or
+number it adds, has to be in the evidence quote; it may not add the timeline marker, a heading line or a `---` line.
+
+**The night job does not propose corrections yet.** Nothing in it writes `corrections.json`, so switching the corrections on changes
+nothing until a later update adds that step. To use the pipeline, put a list of corrections
+(`id`, `target_path`, `old`, `new`, `evidence_quote`, `evidence_path`, `evidence_date`, `confidence`, `reason`) in the run folder;
+`python3 scripts/dream/verify_corrections.py` shows which pass and why the others do not.
+
+**Undo** a night's corrections with the same command as links: `python3 scripts/dream/revert.py <date>`. A note unchanged since the
+edit is restored byte for byte; one you edited since only has the new text swapped back for the old. If neither is safe, or a record's
+seal does not check out, the note is left alone, a line says why, and the ledger stays; nothing else (no links) is undone until you
+run it again with the problem fixed, or run it with `--leave-refused` to keep those corrections in the note and undo the rest.
+
+A supersession (a newer note replaces an older statement) is queued as a stale fact about the one quoted line, unless the extractor
+marks it `scope: note`; only then is the whole note treated as replaced.
 
 ## Reviewing each morning
 

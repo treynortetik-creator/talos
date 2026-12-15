@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The one gate every push goes through (the pre-push hook runs it; builders run it by hand before they push). It REFUSES on
 # any failure, and when it cannot run at all: there is no "warning only" here, except the size cap (step 4). In this order, stopping at the first that fails:
-#   1. typecheck  the whole workspace (pnpm typecheck: tsgo by default, TALOS_TYPECHECK=tsc for tsc; scripts/typecheck.mjs picks)
+#   1. typecheck  the whole workspace (pnpm typecheck: tsgo by default, TALOS_TYPECHECK=tsc for tsc; scripts/typecheck.mjs picks), and apps/nyx (npm run typecheck there) when the change touches it
 #   2. lint       biome check . (the whole tree)
 #   2a. notices   builds the web bundle, then pnpm notices:check: THIRD_PARTY_NOTICES.md against what the bundle ships (CI's check job runs it too)
 #   3. personal   check-no-personal on the working tree, with the maintainer's private list when this checkout or the main
@@ -55,6 +55,7 @@ cd "$(git rev-parse --show-toplevel)" || exit 2
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
 
 [ "${1:-}" = --push ] && { shift; exec bash "$GS/gate-push.sh" "$@"; }
+NYX=0
 FULL=0 PLAN=0 CHECKS_ONLY=0 LIGHT=0 BASE="" IN_LOCK=0 COREPACK=0 FAST=0 READERS=0 READ_FILES=()
 ARGS=("$@") # as given: the suites run again under the heavy lock with the same options (see the suites, below)
 while [ $# -gt 0 ]; do
@@ -253,11 +254,13 @@ ASK_FAST="$FAST"
 if [ "$FULL" = 1 ]; then
   VIT_ALL=1 BUN_ALL=1
   plan_swift_all # no changed list in --full: every Swift package is built
+  [ ! -f apps/nyx/package.json ] || NYX=1 # no changed list either: nyx is always typechecked
 else
   plan_suites || refuse "planning the suites failed (exit $?): nothing runs on a plan that did not finish"
   LIGHT_BUN_WAS_ALL="$BUN_ALL" # (--light: fast_plan below clears it when its scan succeeds)
   [ "$FAST" = 0 ] || fast_plan
   plan_corepack
+  plan_nyx
   plan_check
   plan_swift # outside the second count: it reads the same CHANGED list and nothing else
 fi
@@ -341,7 +344,9 @@ fi
 if [ "$PLAN" = 1 ]; then
   # one step per line; a suite's files follow it, one per line, indented by a tab
   if [ "$ASK_FAST" = 1 ] && [ "$LIGHT" = 0 ]; then if [ "$FAST" = 1 ]; then echo fast; else echo "full-gate: $FAST_WHY"; fi; fi
-  printf '%s\n' typecheck lint notices personal size retries timing
+  echo typecheck
+  [ "$NYX" = 0 ] || echo nyx-typecheck
+  printf '%s\n' lint notices personal size retries timing
   [ "$CHECKS_ONLY" = 0 ] || echo pre-land
   if [ "$VIT_ALL" = 1 ]; then echo vitest-all; elif [ "${#VIT[@]}" -gt 0 ]; then echo vitest; printf '\t%s\n' "${VIT[@]}"; fi
   if [ "$VIT_ALL" = 0 ] && [ "${#VPROJ[@]}" -gt 0 ]; then echo vitest-project; printf '\t%s\n' "${VPROJ[@]}"; fi
@@ -597,10 +602,22 @@ swift_parse() {
   return $rc
 }
 
+nyx_typecheck() { # reinstalls apps/nyx's packages unless the lock is the one a finished install used (a stamp written after npm ci), then typechecks
+  local stamp=apps/nyx/node_modules/.talos-lock-cksum want
+  want="$(cksum < apps/nyx/package-lock.json)" || return 1
+  if [ ! -f "$stamp" ] || [ "$(cat "$stamp")" != "$want" ]; then
+    rm -f "$stamp"
+    npm ci --prefix apps/nyx --no-audit --no-fund --ignore-scripts || return 1
+    printf '%s\n' "$want" > "$stamp"
+  fi
+  npm run typecheck --prefix apps/nyx
+}
 STAMP_BEFORE="" STAMP_SKIPPED="" # the state the steps start from, and what was skipped (checks_stamp)
 if [ "$IN_LOCK" = 0 ]; then
   STAMP_BEFORE="$(rec_state)" || STAMP_BEFORE=""
   step typecheck twrap pnpm -s typecheck
+  # apps/nyx is its own npm package (own tsconfig), so `pnpm typecheck` never sees it; typecheck it when the change touches it (GATE-NYX-TC)
+  [ "$NYX" = 0 ] || step "nyx typecheck" nyx_typecheck
   step lint twrap node_modules/.bin/biome check .
   # the notices are read from the built web bundle (dist is gitignored, and a stale one hides a bumped dependency), so it builds first
   step notices twrap sh -c 'pnpm -s --filter @talos-app/web build >/dev/null && pnpm -s notices:check'

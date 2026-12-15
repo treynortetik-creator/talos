@@ -1,13 +1,26 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
-import type { AgentConfigT, MainLaunchConfig } from '@talos-app/protocol'
+import { type AgentConfigT, DOCUMENTED_EFFORTS, type MainLaunchConfig, ModelValue } from '@talos-app/protocol'
 import { desktopJsonPath, macAppHome, readDesktopSettings } from '../app-managed.ts'
 import { readJsonFile } from '../fsutil.ts'
 import { fleetLeadThread } from '../peer/fleet.ts'
 import { readSdkDefault } from '../sdk-thread/default-runtime.ts'
+import { withFlagValue } from './flag-value.ts'
 import { superviseHost } from './host-platform.ts'
 import { isSessionId } from './launch-approval.ts'
 import { modeOf } from './worker-policy.ts'
+
+/** The arguments with the phone's saved model and effort put on them (`default` and `auto` leave the flag out). */
+function phoneFlags(args: string[], phone: Record<string, unknown>): string[] {
+  let out = args
+  const model = phone.model
+  if (typeof model === 'string' && ModelValue.safeParse(model).success)
+    out = withFlagValue(out, '--model', model === 'default' ? null : model)
+  const effort = phone.effort
+  if (typeof effort === 'string' && (effort === 'auto' || (DOCUMENTED_EFFORTS as readonly string[]).includes(effort)))
+    out = withFlagValue(out, '--effort', effort === 'auto' ? null : effort)
+  return out
+}
 
 type RuntimeRead = { runtime: 'cli' | 'sdk'; explicit: boolean } | { error: string }
 
@@ -127,12 +140,19 @@ export function readSupervisorConfig(
     if (picked)
       args.unshift(picked === 'bypassPermissions' ? '--dangerously-skip-permissions' : `--permission-mode=${picked}`)
   }
+  // what the owner set from the phone (`/model x`, `/effort x`) rides on top of the arguments, after the carry-over above; a stored
+  // value that does not pass the same checks the phone's command does is ignored
+  const phone =
+    o.main_flags && typeof o.main_flags === 'object' && !Array.isArray(o.main_flags)
+      ? (o.main_flags as Record<string, unknown>)
+      : {}
+  const finalArgs = phoneFlags(args, phone)
   return {
     runtime: fleetMain ? 'cli' : runtime,
     ...(fleetMain && explicit && runtime === 'sdk' ? { sdkRefusedForFleetLead: true } : {}),
     agentDir: resolve(tilde(agentDir)),
     claudePath: tilde((o.claude_path as string | undefined) ?? 'auto'),
-    args,
+    args: finalArgs,
     env: { ...((o.env as Record<string, string> | undefined) ?? {}) },
     host: 'tmux',
     autoRestart: (o.auto_restart as boolean | undefined) ?? true,

@@ -145,7 +145,7 @@ function InboxScreenInner({ navigate }: { navigate: NavigateFunction }) {
   return (
     <>
       <section aria-label="Inbox" className="mx-auto flex w-full max-w-3xl flex-col gap-3 p-4">
-        {truncated ? (
+        {truncated && tab !== 'done' ? (
           <p role="status" className="rounded-card border border-warn p-3 text-sm text-warn">
             {TRUNCATED_NOTICE}
           </p>

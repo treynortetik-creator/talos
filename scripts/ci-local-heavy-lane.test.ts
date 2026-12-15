@@ -2,7 +2,7 @@
 // 2026-12-13, a release run that ran them together reached load 12-17 and eight timing tests failed; each passed when its lane ran
 // alone. The jobs here are fakes that write start and end events to one file. Light jobs (mod, image) are never held back.
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { t as scaled } from '../packages/testkit/src/time-factor.ts'
@@ -96,23 +96,52 @@ job_image() { for i in $(seq 1 400); do [ -f "$HOME/check-up" ] && return 0; sle
     expect(existsSync(lock), 'released at the end').toBe(false)
   })
 
-  it('a holder that lives holds the job back until CI_LANE_TIMEOUT: then the job is "not tested" with the reason, never a red', async () => {
+  it('a holder that lives holds the job back until CI_LANE_TIMEOUT: then the job is "not tested" with the reason (error status, the run exits 1), never a red', async () => {
     const r = repo(`job_desktop() { touch "$HOME/ran-desktop"; }`)
     const lock = join(r.home, '.cache/talos-ci/locks/heavy-lane')
     mkdirSync(lock, { recursive: true })
     writeFileSync(join(lock, 'owner'), `${process.pid}\n\nnonce-of-a-live-run\n`)
     writeFileSync(join(lock, 'what'), 'check 1234567\n')
     const run = r.start([...noStatus, '--full', '--jobs', 'desktop'], { CI_SLOTS: '1', CI_LANE_TIMEOUT: '2' })
-    expect(await run.done, run.out()).toBe(0) // refused: nothing failed
+    expect(await run.done, run.out()).toBe(1) // not tested: no other machine takes it over, so the run is not green (LANE-EXIT)
+    expect(run.out()).toContain('FAILED: desktop')
     expect(existsSync(join(r.home, 'ran-desktop'))).toBe(false)
     expect(run.out()).toContain('check 1234567')
-    expect(run.out()).toContain('desktop refused: not tested: the heavy lane was not had in 2s')
+    expect(run.out()).toMatch(/✗ desktop \(.*\): not tested: the heavy lane was not had in 2s/)
     expect(r.log('desktop')).toContain('not tested: the heavy lane was not had in 2s (held by: check 1234567)')
     expect(r.log('desktop')).toContain('NOT RUN: the desktop job (the heavy lane was not had in time)')
     const results = join(r.home, '.cache/talos-ci/results')
     const stored = readdirSync(results).map((d) => readFileSync(join(results, d, 'desktop'), 'utf8').trim())
     expect(stored).toEqual(['refused']) // a rerun of the sha tests it again
     expect(existsSync(lock), 'a live holder keeps its lock').toBe(true)
+  })
+
+  it('a job that waited for the lane takes its turn (ci_fold_resume, which can wait on a gate) without holding the lane', async () => {
+    // before (LANE-IDLE): the resume ran with the lane taken, so a job could hold the lane idle behind a gate
+    const r = repo(`
+eval "orig_$(declare -f ci_fold_resume)"
+ci_fold_resume() { { [ -d "$LOCKS/heavy-lane" ] && echo held || echo free; } >> "$HOME/resume-lane"; orig_ci_fold_resume "$@"; }
+job_check() { [ -d "$LOCKS/heavy-lane" ] && touch "$HOME/lane-held-in-job"; : > "$RESULTS/quiet-done"; }`)
+    const lock = join(r.home, '.cache/talos-ci/locks/heavy-lane')
+    mkdirSync(lock, { recursive: true })
+    writeFileSync(join(lock, 'owner'), `${process.pid}\n\nnonce-of-a-live-run\n`)
+    writeFileSync(join(lock, 'what'), 'desktop 1234567\n')
+    const run = r.start([...noStatus, '--full', '--jobs', 'check'], {
+      CI_SLOTS: '1',
+      CI_LANE_TIMEOUT: '60',
+      CI_POLL: '0.2',
+    })
+    await vi.waitUntil(() => run.out().includes('waits for the heavy lane'), { timeout: scaled(30_000), interval: 50 })
+    rmSync(lock, { recursive: true, force: true }) // the holder lets go
+    expect(await run.done, run.out()).toBe(0)
+    const resumed = readFileSync(join(r.home, 'resume-lane'), 'utf8').trim().split('\n')
+    expect(resumed.length).toBeGreaterThan(0)
+    expect(
+      resumed.every((l) => l === 'free'),
+      resumed.join(','),
+    ).toBe(true)
+    expect(existsSync(join(r.home, 'lane-held-in-job')), 'the job still runs holding the lane').toBe(true)
+    expect(existsSync(lock), 'released at the end').toBe(false)
   })
 
   it('a job group that dies in a live run lets go of the lane: the other job goes on', async () => {

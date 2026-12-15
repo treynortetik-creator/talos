@@ -31,6 +31,12 @@ const waitingRows = (db: Database.Database, order: 'e.seq desc' | 'e.created_at'
     )
     .all() as Row[]
 
+/** The queue seqs of frames whose dead-Mac report has not been made (its receipt write failed): the sweep keeps them. */
+export function seqsOfFrames(db: Database.Database, frameIds: string[]): number[] {
+  const sql = 'select seq from core_outbox where frame_id in (select value from json_each(?))'
+  return (db.prepare(sql).all(JSON.stringify(frameIds)) as Array<{ seq: number }>).map((o) => o.seq)
+}
+
 /** What the sweep keeps of the held reports, and how many it drops past the backstop. Runs inside the sweep's transaction. */
 export function heldProblemsToKeep(
   db: Database.Database,

@@ -9,9 +9,19 @@
 # cancelled run lets go of it with its other locks (ci_release_owned). Waiting is idle time (ci_fold_wait), as in wait_for_job.
 lane_run() { # lane_run <job> <log> <cmd...>: cmd, holding the heavy lane. Not had in time: cmd never runs, and the job is "not tested"
   # (a .refused file, which report() posts as an error and stores as "refused": no red, and a rerun of the sha tests it again)
-  local j="$1" log="$2" t=$(date +%s) said="" held rc waited="" why
+  local j="$1" log="$2" t=$(date +%s) said="" held rc waited="" resumed="" why
   shift 2
-  until ci_lock_try "$LANE_LOCK" "$j ${SHORT:-?}"; do
+  while :; do
+    if ci_lock_try "$LANE_LOCK" "$j ${SHORT:-?}"; then
+      [ -n "$waited" ] || break # free at once (or just resumed): go
+      # It waited, so its turn begins (ci_fold_resume: it can wait, up to CI_TURN_MAX_S, for a gate that holds the machine). Never with the lane
+      # in hand, or the job holds the lane idle behind a gate: let go, resume, then take it again (waiting again if it was taken meanwhile). A
+      # gate never takes the lane, so the resume cannot wait on a lock this job holds (LANE-IDLE).
+      ci_lock_release "$LANE_LOCK"
+      ci_fold_resume "$RESULTS" "${CI_JOBNAME:-}" "$LOCKS" # its turn begins: after any gate that holds the machine now
+      waited="" resumed=1
+      continue
+    fi
     if [ -z "$waited" ]; then waited=1; ci_fold_wait "$RESULTS" "${CI_JOBNAME:-}"; fi # idle only while it waits, never when the lane is free
     held="$(head -1 "$LANE_LOCK/what" 2>/dev/null)"
     [ "$held" = "$said" ] || { echo "ci-local: $j waits for the heavy lane (check and desktop never run together), held by: ${held:-unknown}" >&2; said="$held"; }
@@ -19,6 +29,7 @@ lane_run() { # lane_run <job> <log> <cmd...>: cmd, holding the heavy lane. Not h
       why="not tested: the heavy lane was not had in ${CI_LANE_TIMEOUT}s (held by: ${held:-unknown})"
       echo "$why" | tee -a "$log" >&2
       echo "$why" > "$RESULTS/$j.refused"
+      : > "$RESULTS/$j.lanefail" # report() reads it: no other machine takes this job over, so the run exits 1 (a plain refusal exits 0)
       not_run "$log" "the heavy lane was not had in time" "the $j job"
       ci_fold_end "$RESULTS" "${CI_JOBNAME:-}"
       JOB_WAITED=$((JOB_WAITED + $(date +%s) - t))
@@ -26,10 +37,7 @@ lane_run() { # lane_run <job> <log> <cmd...>: cmd, holding the heavy lane. Not h
     fi
     sleep "$CI_POLL"
   done
-  if [ -n "$waited" ]; then
-    ci_fold_resume "$RESULTS" "${CI_JOBNAME:-}" "$LOCKS" # its turn begins: after any gate that holds the machine now
-    JOB_WAITED=$((JOB_WAITED + $(date +%s) - t))
-  fi
+  [ -z "$resumed" ] || JOB_WAITED=$((JOB_WAITED + $(date +%s) - t))
   "$@"
   rc=$?
   ci_lock_release "$LANE_LOCK"

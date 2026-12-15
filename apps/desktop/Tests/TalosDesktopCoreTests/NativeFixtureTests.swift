@@ -25,7 +25,7 @@ struct NativeFixtureTests {
       Set(w.keys) == [
         "ready", "notify", "badge", "open_external", "haptic", "threads", "pair_status", "companion_state", "companion_reply",
         "terminal_view", "terminal_resume", "terminal_leave", "pick_folder", "shell_pane", "shell_pane_close", "run_witness", "capture_ack",
-        "new_pair_code",
+        "new_pair_code", "modal_view",
       ])
     for (type, entry) in w {
       let sample = try #require((entry as? [String: Any])?["sample"])

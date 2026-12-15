@@ -30,6 +30,8 @@ independent judge. Compensate by being hostile to your own output. The scripts, 
    - contradiction: two statements that cannot both be true now (different dates, amounts, owners, statuses). Quote both.
    - supersession: a newer statement that replaces an older one (a plan, date, decision or status now overtaken).
      `from` = the OLD note, `to` = the NEWER note. Quote both.
+     `scope` (supersession only; leave it out otherwise): "note" ONLY when the newer note replaces the older note's whole
+     subject; "line" when just the quoted statement is overtaken. When unsure, "line": a line-level fix is the safe one.
    - flattened-date: a fact the source marks as dated, in progress or ongoing but a note states as timeless.
    - stale-fact: a dated or time-bound fact in a note (a renewal date, headcount, owner, "pending", "next week") that a
      NEWER excerpt or daily-log line contradicts or has overtaken.
@@ -40,9 +42,9 @@ independent judge. Compensate by being hostile to your own output. The scripts, 
    private or family life; if a line looks personal, leave it out. (e) No link that already exists, no hub-to-everything
    link, no note linked to itself. (f) The hints are leads, not evidence: quote the notes, not the hints. Shard 01 may also hold `gap_leads` (searches
    memory could not answer, notes an agent flagged): they say where to look and are NEVER evidence, so a lead is never quoted
-   and never makes a proposal on its own; prove anything from the notes' text.
+   and never makes a proposal on its own; prove anything from the notes' text. Shard 01 may also hold `stale_notes`: notes past their own `stale_after` date (with `verified` when they have one). That list is a lead to re-check, never evidence either.
    Write RUN/proposals/shard-NN.json as a JSON array, no prose, no code fences, each item exactly:
-   {"type":"link|contradiction|supersession|flattened-date|stale-fact","from":"<slug>","to":"<slug or empty>","claim":"<one sentence>","why":"<one line>","quote_from":"<verbatim>","file_from":"<path>","quote_to":"<verbatim or empty>","file_to":"<path or empty>"}
+   {"type":"link|contradiction|supersession|flattened-date|stale-fact","from":"<slug>","to":"<slug or empty>","claim":"<one sentence>","why":"<one line>","quote_from":"<verbatim>","file_from":"<path>","quote_to":"<verbatim or empty>","file_to":"<path or empty>","scope":"line|note"}
    If a shard yields nothing, write `[]`. Always write the file, even for a shard you read and found empty.
 
 5. VERIFY (enforced by the script, not by you). Run, exactly: `bash {{TALOS_HOME}}/scripts/talos-py.sh {{TALOS_HOME}}/scripts/dream/verify_quotes.py`
@@ -63,8 +65,12 @@ independent judge. Compensate by being hostile to your own output. The scripts, 
    many exist). Say whether each drop or rejection was right ("agree") or the idea was actually good
    ("should-have-kept", one line why). A dropped item with a non-verbatim quote can never be applied; just report it.
    A rejected item you now think is good: change its decision to accept and start its reason with "spotcheck-flip:".
-   Write RUN/judged.json as {"judgements":[{"id":"p-0001","decision":"accept|reject","reason":"..."}],"spotcheck":[{"id":"p-0003","verdict":"agree|should-have-kept","note":"..."}]}
-   with exactly one judgement per verified proposal. If verified.json is empty, write {"judgements":[],"spotcheck":[]}.
+   GAP VERDICTS: if shard 01 held `gap_leads.searches`, give each one a verdict by searching the notes. "exists" needs the `note`
+   path and a `quote` copied verbatim from that note (15+ characters); a script checks it and downgrades an "exists" whose
+   quote is not really there. "missing" = you searched and nothing answers it. Anything else = "unclear". Never use a
+   private or personal note.
+   Write RUN/judged.json as {"judgements":[{"id":"p-0001","decision":"accept|reject","reason":"..."}],"spotcheck":[{"id":"p-0003","verdict":"agree|should-have-kept","note":"..."}],"gaps":[{"id":"<id from gap_leads.searches>","verdict":"exists|missing|unclear","note":"<path or empty>","quote":"<verbatim or empty>"}]}
+   with exactly one judgement per verified proposal. If verified.json is empty, write {"judgements":[],"spotcheck":[],"gaps":[...]}.
 
 7. APPLY. Run, exactly: `bash {{TALOS_HOME}}/scripts/talos-py.sh {{TALOS_HOME}}/scripts/dream/apply.py`
    It adds only accepted link proposals (max 15, de-duplicated, above any timeline separator, each tagged with the

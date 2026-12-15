@@ -18,8 +18,30 @@ vi.setConfig({ testTimeout: scaled(60_000), hookTimeout: scaled(60_000) })
 export const dirs: string[] = []
 export const live: ChildProcess[] = []
 export const sandboxes: { T: string; allowed: boolean }[] = []
-afterEach(() => {
-  for (const c of live.splice(0)) c.kill('SIGKILL')
+/** Stop the runs a test left going: TERM first (ci-local.sh then stops its job groups and lets go of its locks), KILL after 15 s. */
+export async function stopRuns(runs: ChildProcess[]) {
+  // A run still going at the end of a test (an assertion failed, a timeout) is asked to stop with TERM first: ci-local.sh then stops its job
+  // groups and lets go of its locks. A KILL alone left the script's own forked copies, polling for good, with their parent gone.
+  for (const c of runs) c.kill('SIGTERM')
+  await Promise.all(
+    runs.map(
+      (c) =>
+        new Promise<void>((done) => {
+          if (c.exitCode !== null || c.signalCode !== null) return done()
+          const t = setTimeout(() => {
+            c.kill('SIGKILL')
+            done()
+          }, 15_000)
+          c.once('exit', () => {
+            clearTimeout(t)
+            done()
+          })
+        }),
+    ),
+  )
+}
+afterEach(async () => {
+  await stopRuns(live.splice(0))
   // a refusing stub was called (scripts/harness-path.ts): a real tool no test stubbed. The test fails, unless it said it expects that.
   const marked = sandboxes.splice(0).filter((b) => !b.allowed && existsSync(join(b.T, 'refused')))
   const hits = marked.map((b) => readFileSync(join(b.T, 'refused'), 'utf8').trim()).filter(Boolean)

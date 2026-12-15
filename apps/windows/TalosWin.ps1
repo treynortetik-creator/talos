@@ -469,6 +469,7 @@ function Get-TalosTrayView([string]$Text) {
         # green only when the supervisor says Main runs (Pantheon, 2026-11-12): never "running" for an install that is
         # not signed in, or one whose supervisor does not say how Claude is
         elseif ($main -eq 'running') { $c = 'green'; $w = 'running' }
+        elseif ($main -eq 'no_bridge') { $c = 'amber'; $w = 'Claude is up, but its link to your phone isn''t connected' }
         elseif ($main -eq 'starting') { $c = 'amber'; $w = 'starting Claude' }
         elseif ($main -eq 'stopped') { $c = 'amber'; $w = 'Talos is up; Claude is stopped (choose Restart Talos)' }
         else { $c = 'amber'; $w = "Talos is up; Claude's state isn't known yet" }
@@ -492,7 +493,7 @@ function Get-TalosPairItem($View) {
   if ($View -and $View.Colour -eq 'green' -and $View.Main -eq 'running') {
     return New-Object PSObject -Property @{ Enabled = $true; Text = 'Pair a phone...' }
   }
-  $why = if ($View -and $View.Main -eq 'signin') { 'Sign in to Claude first' } else { 'once the dot is green' }
+  $why = if ($View -and $View.Main -eq 'signin') { 'Sign in to Claude first' } elseif ($View -and $View.Main -eq 'no_bridge') { 'the phone link is not connected' } else { 'once the dot is green' }
   New-Object PSObject -Property @{ Enabled = $false; Text = "Pair a phone ($why)" }
 }
 

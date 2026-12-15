@@ -507,10 +507,19 @@ describe('revoke purges what is still queued', () => {
 })
 
 describe('refusals and limits of the peer inbox', () => {
-  it('a body over 16 KiB is 413 and nothing is stored', async () => {
+  it('accepts 8192 bytes of peer text that needs JSON escaping', async () => {
+    const { parsePeerMessage } = await import('@talos-app/protocol')
     const x = await world()
     const c = await x.create('work')
-    const res = await x.send(c, 'x'.repeat(16 * 1024 + 1), { id: 'msg_01HZX3K9M2Q4R5T6V7W8Y9ABCD' })
+    const msg = x.msg({ text: '"'.repeat(8192) })
+    expect(parsePeerMessage(msg).success).toBe(true)
+    expect((await x.send(c, msg)).status).toBe(200)
+  })
+
+  it('a body over the peer envelope limit is 413 and nothing is stored', async () => {
+    const x = await world()
+    const c = await x.create('work')
+    const res = await x.send(c, 'x'.repeat(8192 * 6 + 4 * 1024 + 1), { id: 'msg_01HZX3K9M2Q4R5T6V7W8Y9ABCD' })
     expect(res.status).toBe(413)
     expect(x.count('core_events')).toBe(0)
   })

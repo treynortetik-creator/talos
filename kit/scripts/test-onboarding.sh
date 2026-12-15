@@ -14,7 +14,7 @@ ok()  { echo "  PASS  $1"; pass=$((pass+1)); }
 bad() { echo "  FAIL  $1"; fail=$((fail+1)); }
 
 A="$T/agent"; mkdir -p "$A/hooks" "$A/scripts" "$A/templates" "$A/wiki" "$A/memory"
-cp "$KIT/hooks/session-start.py" "$KIT/hooks/_talos_session.py" "$KIT/hooks/_talos_common.py" "$A/hooks/"; cp "$KIT/scripts/onboarding-state.py" "$A/scripts/"
+cp "$KIT/hooks/session-start.py" "$KIT/hooks/_talos_session.py" "$KIT/hooks/_talos_common.py" "$A/hooks/"; cp "$KIT/scripts/onboarding-state.py" "$KIT/scripts/_agent_root.py" "$A/scripts/"
 cp "$KIT/templates/_onboarding-progress.md.tmpl" "$A/templates/"
 export CLAUDE_PROJECT_DIR="$A" TALOS_APP_HOME="$T/app"
 talos_test_sandbox "$T"
@@ -75,6 +75,14 @@ digest="$(sed -n '/=== WHERE YOU LEFT OFF (continuity digest) ===/,/=== end cont
 { [ "$rc" -eq 0 ] && grep -q 'SETUP (offer once)' <<<"$out" && grep -q 'TRUST BOUNDARY' <<<"$digest" && grep -q 'MAIN-STATE-MARKER' <<<"$digest" \
   && [ "$(grep -c 'MAIN-STATE-MARKER' <<<"$out")" = 1 ]; } \
   && ok "helper missing: the digest is still shown, only inside its own trust wrapper, and the SETUP block is kept" || bad "helper-missing output wrong"
+
+# ---- a subfolder of the agent: start there, and the agent root sees the same state ----
+B="$T/agent2"; mkdir -p "$B/scripts" "$B/memory/projects/example"; cp "$A/scripts/"*.py "$B/scripts/"; echo "layout=2" > "$B/.talos-version"
+sub() { (cd "$B/memory/projects/example" && CLAUDE_PROJECT_DIR="$B/memory/projects/example" python3 "$B/scripts/onboarding-state.py" "$@"); }
+top() { (cd "$B" && CLAUDE_PROJECT_DIR="$B" python3 "$B/scripts/onboarding-state.py" "$@"); }
+sub start >/dev/null
+top status | grep -q '"in_progress"' && ok "start in a subfolder: the agent root reports in_progress" || bad "agent root says: $(top status)"
+[ -e "$B/memory/projects/example/.agent-state" ] && bad "state was written inside the subfolder" || ok "no .agent-state in the subfolder"
 
 echo; echo "onboarding: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

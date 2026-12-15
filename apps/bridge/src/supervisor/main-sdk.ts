@@ -23,21 +23,27 @@ import { claimSdkStop } from '../router/main-stop-claim.ts'
 import { withoutCanUseToolShadowedWarning } from '../sdk-thread/ask-wire.ts'
 import { expiryText } from '../sdk-thread/auth-expiry.ts'
 import { type AccountProblemCode, accountProblem, accountSentence } from '../sdk-thread/checks.ts'
+import { inventoryFromSdkCommands } from '../sdk-thread/command-inventory.ts'
 import { SdkContextRecorder } from '../sdk-thread/context-meter.ts'
 import { DEFAULT_BOUNDS, stopGroup } from '../sdk-thread/group.ts'
+import { APP_AWAY } from '../sdk-thread/host-gate.ts'
 import { type SdkInput, sdkInput, userText } from '../sdk-thread/input.ts'
 import { type MainAskCards, MainAsks } from '../sdk-thread/main-asks.ts'
 import { SdkOptionsRefused } from '../sdk-thread/options.ts'
 import type { SdkQuery, SdkQueryFn } from '../sdk-thread/port.ts'
 import { bounded, exitOf, TimedOut } from '../sdk-thread/runner-util.ts'
 import { answerSlash, slashSeat } from '../sdk-thread/slash.ts'
+import { SlashReply } from '../sdk-thread/slash-reply.ts'
+import type { SlashSettings } from '../sdk-thread/slash-setting.ts'
 import { spawnDetached } from '../sdk-thread/spawn.ts'
+import { type StartDiag, startFailureFields } from '../sdk-thread/start-diag.ts'
 import { classifyClaudeStartError } from '../sdk-thread/start-errors.ts'
 import { echoedUuids } from '../sdk-thread/steer.ts'
 import { emptyTaskNotification } from '../sdk-thread/stop-reason.ts'
 import { mainTraceStore } from '../sdk-thread/trace-service.ts'
 import { takeMainCommand } from '../session/sdk-main-command.ts'
 import { takeMainControl } from '../session/sdk-main-control.ts'
+import { commandsOfMessage, writeMainInventory } from '../session/sdk-main-inventory.ts'
 import { SdkUsageRecorder } from '../usage/sdk-usage-recorder.ts'
 import { TokenLedger } from '../usage/token-ledger.ts'
 import { createTurnUsageHook } from '../usage/turn-usage.ts'
@@ -116,6 +122,8 @@ export class MainSdkHost {
   private blockedStop: EndReason | undefined
   private reaping: Promise<boolean> = Promise.resolve(true)
   private child: SdkQuery | null = null
+  /** What the current child's stderr and exit say (start-diag.ts), for a start that fails. */
+  private diag: StartDiag | undefined
   private readonly asked: MainAsks
   private input: SdkInput | null = null
   private env: Record<string, string> | null = null
@@ -123,6 +131,7 @@ export class MainSdkHost {
   private owed = false
   private queuedPointer: string | undefined
   private epoch = randomUUID()
+  private commandsSeq = 0
   readonly bridge: MainBridge
   private busy = false
   // the open turn answers a message Talos sent (not one a background notification started): only its own result may end it
@@ -145,6 +154,8 @@ export class MainSdkHost {
   private permissionLife = new AbortController()
   private changingPermission: SdkQuery | null = null
   private answeringCommand = false
+  /** Catches the CLI's own answer to a typed command (sdk-thread/slash-reply.ts). */
+  private readonly reply = new SlashReply(undefined, () => this.child)
   private startedWallMs = 0
   private started = 0
   private due = 0
@@ -364,6 +375,7 @@ export class MainSdkHost {
           audit: this.d.audit,
           reportCleanupProblem: (text) => this.d.tell?.({ kind: 'sdk_line', text }),
         })
+        this.diag = child
         if (child.pid !== null && child.start === null) {
           child.proc.kill('SIGTERM')
           throw new SdkOptionsRefused('Main’s process identity could not be verified.')
@@ -395,6 +407,7 @@ export class MainSdkHost {
       this.owed = this.queueAge.hasUnread()
       this.startedWallMs = this.d.wallMs()
       stage = 'SDK initialization'
+      this.diag = undefined
       this.input = input
       const child = withoutCanUseToolShadowedWarning(() => this.queryFn({ prompt: input.iterable, options }))
       this.permissionLife = new AbortController()
@@ -425,6 +438,7 @@ export class MainSdkHost {
       this.state.phase = 'running'
       this.newTurnState()
       this.releaseHold()
+      void this.shareCommands(child, { commands: (info as { commands?: unknown } | undefined)?.commands }) // the list is there before the first turn
       if (launch.limitedConnections) this.state.note = MAIN_CONNECTION_WARNING
       this.publish()
       void this.pump(child, cfg.agentDir, bridgeHome)
@@ -441,7 +455,15 @@ export class MainSdkHost {
     } catch (error) {
       if (this.pendingStops || this.halted) return
       this.releaseHold()
-      const initError = stage === 'SDK initialization' ? classifyClaudeStartError(error, '', false) : undefined
+      // read before the child is closed: its exit then is ours, not why the start failed
+      const failure =
+        stage === 'SDK initialization'
+          ? startFailureFields(error, this.diag, { home: this.env?.TALOS_APP_HOME ?? this.home })
+          : undefined
+      const initError =
+        stage === 'SDK initialization'
+          ? classifyClaudeStartError(error, this.diag?.stderrTail() ?? '', false)
+          : undefined
       if (
         stage === 'SDK initialization' &&
         !(error instanceof SdkOptionsRefused) &&
@@ -452,7 +474,7 @@ export class MainSdkHost {
       ) {
         if (!(await this.close())) return this.finish('start_failed')
         const now = this.d.now()
-        this.d.audit('main_sdk_init_failed')
+        this.d.audit('main_sdk_init_failed', failure)
         if (!this.loop.mayRestart(now)) return this.finish('crash_loop')
         this.clean = false
         this.attempt++
@@ -477,6 +499,7 @@ export class MainSdkHost {
   /** The start waits for the Mac app: one status with its words, one audit line per reason, and the next try a few seconds on. */
   private hold(why: string) {
     this.due = this.d.now() + MAIN_HOLD_RETRY_S
+    this.d.appAway?.(why === APP_AWAY) // an app that is not there is told to the owner; a hold the app itself gave is not that
     if (why === this.heldWhy) return
     this.heldWhy = why
     this.state.note = why
@@ -484,6 +507,7 @@ export class MainSdkHost {
     this.publish()
   }
   private releaseHold() {
+    if (this.heldWhy) this.d.appAway?.(false)
     this.heldWhy = ''
     delete this.state.note
   }
@@ -571,6 +595,7 @@ export class MainSdkHost {
           if (finishedResults.has(msg.uuid)) continue
           finishedResults.add(msg.uuid)
         }
+        this.reply.offer(msg) // a typed command's own answer goes to the thread through its answer, not as a turn's result
         usage.onMessage('main', this.state.sessionId ?? '', msg, child)
         context.onMessage('main', this.state.sessionId ?? '', msg) // Main's context meter (sdk-thread/context-meter.ts)
         context.syncWindow('main', this.state.sessionId ?? '', msg, child) // its window is the session's own, as /context says it (#1533)
@@ -602,6 +627,8 @@ export class MainSdkHost {
         }
         if (msg.type === 'system' && msg.subtype === 'init')
           noteInit(this.env?.TALOS_APP_HOME ?? this.home, 'main', msg)
+        if (msg.type === 'system' && (msg.subtype === 'init' || msg.subtype === 'commands_changed'))
+          void this.shareCommands(child, msg) // the `/` list of the app's picker (session/sdk-main-inventory.ts)
         if (msg.type === 'system' && (msg.subtype === 'init' || msg.subtype === 'status'))
           this.asked.setMode((msg as { permissionMode?: unknown }).permissionMode)
         if (msg.type === 'assistant' && rootOutput) this.assistantUuid = msg.uuid
@@ -819,6 +846,19 @@ export class MainSdkHost {
       this.publish()
     }
   }
+  /** Writes the command list this run's session has for the bridge to send on; a newer list is never overwritten by an older one still being fetched. */
+  private async shareCommands(q: SdkQuery, msg: Parameters<typeof commandsOfMessage>[1]) {
+    const seq = ++this.commandsSeq
+    const epoch = this.epoch
+    try {
+      const list = await commandsOfMessage(q, msg, (p) => bounded(realClock, p, 15_000))
+      if (this.child !== q || this.commandsSeq !== seq) return
+      const at = new Date(this.d.wallMs()).toISOString()
+      writeMainInventory(this.env?.TALOS_APP_HOME ?? this.home, epoch, inventoryFromSdkCommands(list, at))
+    } catch {
+      this.d.audit('main_commands_share_failed')
+    }
+  }
   /** A slash command typed on the phone for Main: answered by the same rules as an SDK thread's (slash.ts), with this query as the seat. */
   private answerCommand(active: SdkQuery, text: string) {
     const stateNow = () =>
@@ -838,8 +878,52 @@ export class MainSdkHost {
       rec,
       (p, ms) => bounded(realClock, p, ms ?? 15_000),
       (line) => stateNow() === 'idle' && this.send(line),
+      this.reply,
+      this.d.saveFlag ? this.settingsOf(active) : undefined,
     )
     return answerSlash(seat, text)
+  }
+  /**
+   * `/model x` and `/effort x`: the live session changes and the value is saved (supervisor.json `main_flags`, never the owner's
+   * `args`), so a restart keeps it and the model check in tick (which restarts Main when the saved `--model` differs from `this.model`)
+   * sees no difference: `this.model` is read back from the saved settings with no wait after the write. A failed save puts the live
+   * value back; a Main that restarted meanwhile saves nothing.
+   */
+  private settingsOf(active: SdkQuery): SlashSettings {
+    const config = () => {
+      const cfg = this.d.config()
+      if ('error' in cfg) throw new Error(cfg.error)
+      return cfg
+    }
+    const save = (flag: '--model' | '--effort', value: string) => {
+      if (this.child !== active) throw new Error('Main restarted')
+      this.d.saveFlag?.(flag, value)
+      if (flag === '--model') this.model = lastFlagValue(config().args, '--model')
+    }
+    return {
+      setModel: async (model) => {
+        if (!active.setModel) throw new Error('This session cannot change its model.')
+        const was = this.model
+        await active.setModel(model ?? undefined)
+        try {
+          save('--model', model ?? 'default')
+        } catch (err) {
+          await active.setModel(was).catch(() => {}) // the live model goes back to the saved one
+          throw err
+        }
+      },
+      setEffort: async (level) => {
+        if (!active.applyFlagSettings) throw new Error('This session cannot change its effort.')
+        const was = lastFlagValue(config().args, '--effort')
+        await active.applyFlagSettings({ effortLevel: level })
+        try {
+          save('--effort', level ?? 'auto')
+        } catch (err) {
+          await active.applyFlagSettings({ effortLevel: was ?? null }).catch(() => {})
+          throw err
+        }
+      },
+    }
   }
   private close(graceMs = 0) {
     this.bridge.endSession()

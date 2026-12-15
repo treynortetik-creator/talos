@@ -408,3 +408,27 @@ describe('the talos-interview skill text', () => {
     expect(interview).toContain('config_propose')
   })
 })
+
+describe('onboarding-state record with an oversized answer', () => {
+  it('rejects it and stays on the same wave instead of dropping the ending', () => {
+    const project = join(base, 'big-answer')
+    mkdirSync(project, { recursive: true })
+    const run = (args: string[], input?: string) =>
+      spawnSync('python3', [join(ROOT, 'kit/scripts/onboarding-state.py'), ...args], {
+        input,
+        encoding: 'utf8',
+        env: { PATH: process.env.PATH ?? '', HOME: base, CLAUDE_PROJECT_DIR: project },
+      })
+    expect(run(['start']).status).toBe(0)
+    const marker = 'Final decision: use the December schedule.'
+    const r = run(['record', '--wave', '1'], `${'a'.repeat(65536)}\n${marker}`)
+    const wave = JSON.parse(run(['status']).stdout).wave
+    const progress = readFileSync(join(project, 'wiki/_onboarding-progress.md'), 'utf8')
+    if (r.status === 0) {
+      expect(progress).toContain(marker)
+      expect(wave).toBe(2)
+    } else {
+      expect(wave).toBe(1)
+    }
+  })
+})

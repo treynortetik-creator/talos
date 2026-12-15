@@ -145,15 +145,16 @@ describe('D15 working row: Stop honesty', () => {
       statuses: { [id]: { thread_id: id, state: 'working', since: new Date(Date.now() - ageMs).toISOString() } },
     }))
 
-  it('Stop lives on the working line, not in the composer or the bar; the line says who is working and the bar is silent', async () => {
+  it('The working line carries the Stop pill, never the bar (the message box has its own Stop, #1544); the line says who is working and the bar is silent', async () => {
     const client = setup()
+    setMessages(client, 'general', [msg('general', 'owner', 'do it')]) // Main's turn is the newest owner message's
     working(client)
     openThread(client)
     act(() => client.session.patch({ busy: true, turn_id: 'turn_1' }))
     const bar = await screen.findByTestId('working-row')
     const stop = await screen.findByRole('button', { name: 'Stop your agent' })
     expect(screen.getByTestId('stop-line').contains(stop)).toBe(true)
-    expect(within(screen.getByTestId('composer')).queryByRole('button', { name: /stop/i })).toBeNull()
+    expect(within(screen.getByTestId('composer')).getByRole('button', { name: 'Stop' })).toBeTruthy()
     expect(bar.contains(stop)).toBe(false)
     expect(within(bar).queryByRole('button')).toBeNull()
     // said once to a screen reader: by the line (a status), not again by the bar

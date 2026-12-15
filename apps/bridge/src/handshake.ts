@@ -49,6 +49,7 @@ import {
   SCHEDULES_FEATURE_V2,
   SEARCH_FEATURE,
   SESSION_FEATURE,
+  SESSION_TURN_THREAD_FEATURE,
   SESSION_TYPE_COMMAND_FEATURE,
   SETTINGS_LOCK_FEATURE,
   SPEAK_FEATURE,
@@ -189,6 +190,9 @@ export function bridgeFeatures(svc: {
     // asks the relay whether it reads the company spend meter's dollars (`rate_limits[].used_usd`, `limit_usd`, `period`) and reads its answer
     // past 20; only the relay answers it; before attest/1, which a test pins last
     USAGE_SPEND_FEATURE,
+    // asks the relay whether it reads `session.state.turn_thread_id` (the thread SDK Main's turn answers) and reads its answer past 20; only the
+    // relay answers it; before attest/1, which a test pins last
+    SESSION_TURN_THREAD_FEATURE,
     // checks a native.act signed by a phone's certified act-device key; only the relay reads it. Before attest/1, which a test pins last
     NATIVE_ACT_DEVICE_FEATURE,
     // a `peer link` card's pairing code goes to the approving app through the relay (card-code.ts); before attest/1, which a test pins last

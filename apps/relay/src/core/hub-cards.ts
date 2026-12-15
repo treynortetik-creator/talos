@@ -53,7 +53,7 @@ export type CardsCtx = {
   expireCard(card: CardT): void
   agentConfig(): ReturnType<Hub['agentConfig']>
   nativeApproveCard(body: unknown): string | undefined
-  putCardBackToPending(cardId: string, reason: string): void
+  putCardBackToPending(cardId: string, reason: string, deferred?: Array<() => void>): void
 }
 
 /** Refusals of a card.resolve that mean the card is closed on the Mac. Every other refusal reopens the card here. */
@@ -281,8 +281,10 @@ export const cardsFrames = {
   /**
    * A card past its expiry is expired instead. One put back to pending gets its expiry timer again: timers are armed at
    * boot only for cards pending then, so a card that was `resolved` across a restart had none and would stay open here.
+   * With `deferred`, the writes are made now but the timer and the fan-out are pushed onto it, for a caller that runs them
+   * only once its own transaction has committed.
    */
-  putCardBackToPending(this: CardsCtx, cardId: string, reason: string): void {
+  putCardBackToPending(this: CardsCtx, cardId: string, reason: string, deferred?: Array<() => void>): void {
     let card: CardT | null
     try {
       card = this.d.store.getCard(cardId)
@@ -294,12 +296,16 @@ export const cardsFrames = {
     const expired = expiresAt <= this.d.clock.now()
     const state = expired ? 'expired' : 'pending'
     if (!this.d.store.setCardState(card.id, { state })) return
-    if (!expired) cardsFrames.scheduleCardExpiry.call(this, card.id, expiresAt)
-    this.fanOut(
-      this.stampForApps(
-        mkFrame(this.d.clock, 'card.update', { card_id: card.id, state, reason: expired ? 'expired' : reason }),
-      ),
+    const stamped = this.stampForApps(
+      mkFrame(this.d.clock, 'card.update', { card_id: card.id, state, reason: expired ? 'expired' : reason }),
     )
+    const id = card.id
+    const after = () => {
+      if (!expired) cardsFrames.scheduleCardExpiry.call(this, id, expiresAt)
+      this.fanOut(stamped)
+    }
+    if (deferred) deferred.push(after)
+    else after()
   },
 }
 

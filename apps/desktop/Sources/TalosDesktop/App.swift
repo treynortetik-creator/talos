@@ -82,6 +82,10 @@ struct TalosApp: App {
         .accessibilityLabel(status.summary.icon.menuBarLabel)
         .task {
           web.openLocalSettings = { SettingsRouter.open(.advanced) { openWindow(id: $0) } }
+          web.openLocalJoin = {
+            SettingsNavigator.shared.joinRequested = true
+            SettingsRouter.open(.advanced) { openWindow(id: $0) }
+          }
           web.startLocalTalos = {
             if !model.configured || model.sessionIsUp || model.status.sdkMainUp || !model.start() {
               web.openLocalSettings?()

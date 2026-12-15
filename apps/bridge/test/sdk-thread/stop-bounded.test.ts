@@ -4,7 +4,7 @@
 // with a `sleep` under it, spawned through the SDK's own spawn option; no model, no sign-in.
 import { afterEach, describe, expect, it } from 'bun:test'
 import { spawn } from 'node:child_process'
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { WorkerThread } from '@talos-app/protocol'
@@ -214,6 +214,55 @@ describe('a bounded stop', () => {
     expect(groupGone(x.fake.leaders.get('trip') as number)).toBe(true)
     expect(x.w.runner.stateOf('trip')).toBe('failed')
     expect(x.w.runner.entryOf('trip')?.pane_pid).toBe(0)
+  })
+
+  it('a child that exits by itself before init gives up: its own exit code and a stderr file name, never the stderr', async () => {
+    const x = rig([T('trip')], ['sh', '-c', 'echo "mcp server connected; then the real reason" >&2; exit 3'], {
+      initNever: true,
+    })
+    expect(await x.w.runner.notify('trip')).toBe('failed')
+    const row = x.audits.find(([e]) => e === 'sdk_start_diag')?.[1]
+    expect(row?.thread).toBe('trip')
+    expect(row?.exit_code).toBe('3')
+    expect(row?.exit_signal).toBeUndefined()
+    expect(row?.stderr).toBeUndefined()
+    expect(JSON.stringify(row)).not.toContain('real reason')
+    expect(readFileSync(join(x.home, 'problems', 'sdk-start', row?.stderr_file as string), 'utf8')).toContain(
+      'the real reason',
+    )
+  })
+
+  it('a later start that fails before it spawns does not report the earlier child', async () => {
+    let plans = 0
+    const x = rig([T('trip')], ['sh', '-c', 'echo "old child reason" >&2; exit 3'], { initNever: true }, BOUNDS, {
+      plan: (r: {
+        thread: WorkerThread
+        baseEnv: Record<string, string>
+        nonce: string
+        sessionId: string
+        resume: boolean
+      }) => {
+        if (++plans > 1) throw new Error('no plan this time')
+        return {
+          launch: {
+            session: `t-${r.thread.id}`,
+            argv: ['/usr/bin/claude', '--settings', '/h/s.json', r.resume ? '--resume' : '--session-id', r.sessionId],
+            cwd: r.thread.cwd,
+            env: { ...r.baseEnv, TALOS_APP_WORKER_THREAD: r.thread.id, TALOS_APP_WORKER_NONCE: r.nonce },
+          },
+          settingsJSON: '{}',
+          cwd: r.thread.cwd,
+        }
+      },
+    })
+    expect(await x.w.runner.notify('trip')).toBe('failed')
+    expect(await x.w.runner.notify('trip')).toBe('failed')
+    const rows = x.audits.filter(([e]) => e === 'sdk_start_diag').map(([, f]) => f)
+    expect(rows.length).toBe(2)
+    expect(rows[0]?.exit_code).toBe('3')
+    expect(rows[1]?.error).toBe('no plan this time')
+    expect(rows[1]?.exit_code).toBeUndefined()
+    expect(rows[1]?.stderr_file).toBeUndefined()
   })
 
   it('does not hold sdk.tick for the other threads while one child is wedged', async () => {

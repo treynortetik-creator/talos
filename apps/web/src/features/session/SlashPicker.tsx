@@ -5,7 +5,7 @@ import { fixedBuiltinCommands, type InventoryCommandT } from '@talos-app/protoco
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useStore } from 'zustand'
 import { cn } from '../../ui/cn.ts'
-import { commandBlock, filterCommands, GROUPS } from './logic.ts'
+import { commandBlock, filterCommands, GROUPS, sdkMainControls } from './logic.ts'
 import { type Outcome, useSessionController } from './store.ts'
 
 export type PickerItem = {
@@ -27,6 +27,7 @@ export function useSlashPicker(text: string, threadId: string) {
   const modOnline = useStore(ctl.store, (s) => s.modOnline) && !ctl.ownSession(threadId)
   // with no inventory yet the fixed list of Claude Code's built-ins stands in for it
   const own = ctl.ownSession(threadId)
+  const sdkMain = useStore(ctl.store, (s) => sdkMainControls(s.state)) && !own // its list is the session's own: skills are typed in
   const commands = useMemo(() => (own ? undefined : inventory?.commands) ?? fixedBuiltinCommands(), [inventory, own])
   const [dismissedFor, setDismissedFor] = useState<string | null>(null)
   const [active, setActive] = useState(0)
@@ -46,8 +47,8 @@ export function useSlashPicker(text: string, threadId: string) {
     const order = new Map(GROUPS.map((g, i) => [g.source, i]))
     const listed =
       query === '' ? [...found].sort((a, b) => (order.get(a.source) ?? 9) - (order.get(b.source) ?? 9)) : found
-    return listed.map((cmd, i) => ({ cmd, id: `slash-opt-${i}`, ...commandBlock(cmd, modOnline, commands) }))
-  }, [open, commands, query, modOnline])
+    return listed.map((cmd, i) => ({ cmd, id: `slash-opt-${i}`, ...commandBlock(cmd, modOnline, commands, sdkMain) }))
+  }, [open, commands, query, modOnline, sdkMain])
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new query starts at the top
   useEffect(() => setActive(0), [query])

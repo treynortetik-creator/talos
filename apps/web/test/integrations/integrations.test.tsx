@@ -564,3 +564,24 @@ describe('ConnectionDetail', () => {
     expect(created.id).toMatch(/^cn_/)
   })
 })
+
+it('a late Slack confirmation leaves a newly opened work dialog alone', async () => {
+  const client = setup()
+  const ack = Promise.withResolvers<void>()
+  const patch = client.patchConfig.bind(client)
+  vi.spyOn(client, 'patchConfig').mockImplementation(async (...args) => {
+    await ack.promise
+    return patch(...args)
+  })
+  renderWith(<IntegrationsScreen />, client)
+  await userEvent.click(await screen.findByRole('button', { name: /Slack/ }))
+  await userEvent.click(screen.getByRole('button', { name: 'Turn on' }))
+  await userEvent.keyboard('{Escape}')
+  await userEvent.click(screen.getByRole('button', { name: /Jira/i }))
+  expect(screen.getByRole('dialog').textContent).toMatch(/Jira/i)
+  await act(async () => {
+    ack.resolve()
+    await vi.waitFor(() => expect(client.store.getState().config?.work.enabled).toContain('slack'))
+  })
+  expect(screen.queryByRole('dialog', { name: /Jira/i })).not.toBeNull()
+})

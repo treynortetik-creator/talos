@@ -13,24 +13,44 @@ final class LocalChatWindow: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
   private var loaded = false
 
   private let start: () -> Void
-  private let settings: () -> Void
+  private let joinServer: () -> Void
 
-  init(home: String, start: @escaping () -> Void, settings: @escaping () -> Void) {
+  init(home: String, start: @escaping () -> Void, joinServer: @escaping () -> Void) {
     self.home = home
     self.start = start
-    self.settings = settings
+    self.joinServer = joinServer
   }
 
   @objc private func startTalos() { start() }
-  @objc private func openSettings() { settings() }
+  @objc private func getFullApp() { LocalChatBanner.press(open: { _ in joinServer() }) }
+
+  /// The strip over the chat: what this window is, and one button that opens Settings with the Join a server sheet up.
+  private lazy var banner: NSTitlebarAccessoryViewController = {
+    let note = NSTextField(wrappingLabelWithString: LocalChatBanner.message)
+    note.font = .systemFont(ofSize: 12)
+    let button = NSButton(title: LocalChatBanner.buttonTitle, target: self, action: #selector(getFullApp))
+    button.bezelStyle = .rounded
+    button.controlSize = .small
+    let row = NSStackView(views: [note, button])
+    row.orientation = .horizontal
+    row.spacing = 12
+    row.edgeInsets = NSEdgeInsets(top: 6, left: 12, bottom: 6, right: 12)
+    row.identifier = NSUserInterfaceItemIdentifier("local-chat-banner")
+    let bar = NSTitlebarAccessoryViewController()
+    bar.layoutAttribute = .bottom
+    bar.view = row
+    return bar
+  }()
+
+  /// Tests: the strip's words and button.
+  var bannerViewForTest: NSStackView? { banner.view as? NSStackView }
+  var bannerHiddenForTest: Bool { banner.isHidden }
 
   private func recoveryView() -> NSView {
-    let message = NSTextField(wrappingLabelWithString:
-      "Local chat is unavailable. Start Talos on this Mac, or open Settings to join a server.")
+    let message = NSTextField(wrappingLabelWithString: LocalChatBanner.unavailable)
     let stack = NSStackView(views: [
       message,
       NSButton(title: SignInHelp.startTalos, target: self, action: #selector(startTalos)),
-      NSButton(title: "Open Settings", target: self, action: #selector(openSettings)),
     ])
     stack.orientation = .vertical
     stack.distribution = .gravityAreas
@@ -38,7 +58,7 @@ final class LocalChatWindow: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
     return stack
   }
 
-  func show(checkRelay: @escaping @MainActor () -> Void) {
+  func show(checkRelay: @escaping @MainActor () -> Void, hasRelay: @escaping @MainActor () -> Bool = { false }) {
     if window == nil {
       let cfg = WKWebViewConfiguration()
       cfg.websiteDataStore = .nonPersistent()
@@ -53,6 +73,8 @@ final class LocalChatWindow: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
       w.isReleasedWhenClosed = false
       w.center()
       w.delegate = self
+      w.addTitlebarAccessoryViewController(banner)
+      banner.isHidden = !LocalChatBanner.isShown(relayConfigured: hasRelay())
       window = w
       page.loadHTMLString("<p style='font: 16px system-ui'>Waiting for Talos on this Mac…</p>", baseURL: nil)
       let home = self.home
@@ -60,6 +82,7 @@ final class LocalChatWindow: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
         while !Task.isCancelled {
           checkRelay()
           if Task.isCancelled { return }
+          self?.banner.isHidden = !LocalChatBanner.isShown(relayConfigured: hasRelay())
           if let self, !self.loaded, let page {
             let html = try? await Self.request(home, .page)
             guard !Task.isCancelled else { return }
@@ -145,7 +168,7 @@ extension WebController {
     if localChat?.home != home {
       localChat?.close()
       localChat = LocalChatWindow(home: home, start: { [weak self] in self?.startLocalTalos?() },
-        settings: { [weak self] in self?.openLocalSettings?() })
+        joinServer: { [weak self] in self?.openLocalJoin?() })
     }
     refreshRelay = { Self.resolveRelay(configured: relayUrl, configEnv: configEnv, home: userHome) }
     configure(relay: refreshRelay?())
@@ -163,9 +186,9 @@ extension WebController {
       show()
       return
     }
-    localChat?.show { [weak self] in
+    localChat?.show(checkRelay: { [weak self] in
       guard let self, let r = self.refreshRelay?() else { return }
       self.configure(relay: r)
-    }
+    }, hasRelay: { [weak self] in self?.refreshRelay?() != nil })
   }
 }

@@ -186,6 +186,8 @@ export class Bridge {
   private relayAgents = false
   /** The readings in the last main state sent to the app (so a poll sends it again only when they change). */
   private usageSentKey = ''
+  /** The last `ready.features` from the relay: what it reads decides what `session.state` may carry (frames-out.ts sessionStateFrame). */
+  private relayFeatureNames: readonly string[] = []
   private stopped = false
   private closed = false
   /** Another bridge took over this key (4409) and this one has not rejoined (`pauseSuperseded`, `rejoin`). */
@@ -292,7 +294,7 @@ export class Bridge {
           const main = withSdkMainTurn(modLink.liveState(), sdk)
           const out = usage && main ? usage.forApp(main, now) : state
           this.usageSentKey = JSON.stringify(out.rate_limits)
-          transport.sendEphemeral(frames.sessionStateFrame(now, out))
+          transport.sendEphemeral(frames.sessionStateFrame(now, out, this.relayFeatureNames))
         },
         inventory: (inventory) => {
           if (live) transport.sendEphemeral(frames.sessionInventoryFrame(this.clock.now(), inventory))
@@ -680,6 +682,7 @@ export class Bridge {
     this.syncConfig()
     this.noteTrust()
     this.expiry.sync()
+    this.relayFeatureNames = ready?.features ?? []
     this.router?.setRelayFeatures(ready?.features ?? [])
     ctx.usage?.setRelayFeatures(ready?.features ?? [])
     this.usageSentKey = '' // the relay may read `as_of` now (or no longer): main's state goes again at the next poll
@@ -840,7 +843,7 @@ export class Bridge {
     const sdk = this.ctx.env.mainSdk ? sdkMainState(this.ctx.paths.home, now)?.state : undefined
     r.tick(
       (status) => this.ctx.transport.sendEphemeral(frames.workersStatusFrame(now, status)),
-      (state) => this.ctx.transport.sendEphemeral(frames.sessionStateFrame(now, state)),
+      (state) => this.ctx.transport.sendEphemeral(frames.sessionStateFrame(now, state, this.relayFeatureNames)),
       sdk?.session_id,
     )
     // a thread session's newer usage reading changes what main's state says: send it now, not at the mod's next change
@@ -850,7 +853,7 @@ export class Bridge {
       const key = JSON.stringify(sdk ? out : out.rate_limits)
       if (key !== this.usageSentKey) {
         this.usageSentKey = key
-        this.ctx.transport.sendEphemeral(frames.sessionStateFrame(now, out))
+        this.ctx.transport.sendEphemeral(frames.sessionStateFrame(now, out, this.relayFeatureNames))
       }
     }
   }

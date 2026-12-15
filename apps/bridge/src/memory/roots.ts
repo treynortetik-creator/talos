@@ -74,16 +74,29 @@ export class MemoryRoots {
   }
 
   /** Visible notes in one folder, counted up to MEMORY_FOLDER_NOTES_MAX (a quick walk: the list runs on the read queue). */
-  private count(agentDir: string, name: string): number {
+  private count(agentDir: string, name: string, was?: MemoryRootCfg): number {
     const scope = new MemoryScope({
       version: 1,
       enabled: true,
       agent_dir: agentDir,
-      roots: [{ id: 'x', label: 'x', path: name, include: DEFAULT_INCLUDE, exclude: [] }],
+      roots: [
+        { id: 'x', label: 'x', path: name, include: was?.include ?? DEFAULT_INCLUDE, exclude: was?.exclude ?? [] },
+      ],
       max_file_kb: DEFAULT_MAX_FILE_KB,
     })
     const root = scope.roots[0]
     return root ? scope.walk(root, MEMORY_FOLDER_NOTES_MAX).files.length : 0
+  }
+
+  /** The folders the picker lists: those already picked first, so a pick is never pushed past the cap, then the rest, by name. */
+  private shown(agentDir: string, cfg: MemoryConfig | null): string[] {
+    const all = subdirs(agentDir, '')
+    const picked = new Set((cfg?.roots ?? []).filter((r) => plain(r.path)).map((r) => r.path))
+    const first = all.filter((n) => picked.has(n))
+    const rest = all.filter((n) => !picked.has(n))
+    return [...first, ...rest.slice(0, Math.max(0, MEMORY_FOLDERS_LIST_MAX - first.length))].sort((a, b) =>
+      a < b ? -1 : a > b ? 1 : 0,
+    )
   }
 
   private body(
@@ -91,12 +104,20 @@ export class MemoryRoots {
     extra: Partial<Body> = {},
   ): Body {
     const { cfg, agentDir, broken } = cur
-    const names = agentDir ? subdirs(agentDir, '').slice(0, MEMORY_FOLDERS_LIST_MAX) : []
+    const names = agentDir ? this.shown(agentDir, cfg) : []
     const listed = new Set(names)
     // picked: the plain top-level roots that are in the list (a link, a nested path or `.` is kept but never shown)
     const chosen = (cfg?.roots ?? []).map((r) => r.path).filter((p) => plain(p) && listed.has(p))
     return {
-      folders: names.map((name) => ({ name, notes: this.count(agentDir as string, name) })),
+      folders: names.map((name) => ({
+        name,
+        // a folder already picked is counted by its saved include and exclude globs, a new one by the defaults
+        notes: this.count(
+          agentDir as string,
+          name,
+          (cfg?.roots ?? []).find((r) => plain(r.path) && r.path === name),
+        ),
+      })),
       chosen: chosen.slice(0, MEMORY_ROOTS_MAX),
       enabled: Boolean(cfg?.enabled && this.d.switchIsOn()),
       ...(broken ? { error: MEMORY_ROOTS_WORDING.broken } : agentDir ? {} : { error: MEMORY_ROOTS_WORDING.notSetUp }),
@@ -116,12 +137,13 @@ export class MemoryRoots {
     if (!agentDir) return this.body(cur, { error: MEMORY_ROOTS_WORDING.notSetUp })
     // exact entries of this Mac's own listing, nothing else
     const listed = new Set(subdirs(agentDir, ''))
+    const shown = new Set(this.shown(agentDir, cfg))
     const wanted = [...new Set(names)]
     if (wanted.length > MEMORY_ROOTS_MAX || wanted.some((n) => !listed.has(n)))
       return this.body(cur, { error: MEMORY_ROOTS_WORDING.unknown })
     const before = cfg?.roots ?? []
     // roots the picker does not manage stay exactly as they are
-    const untouched = before.filter((r) => !(plain(r.path) && listed.has(r.path)))
+    const untouched = before.filter((r) => !(plain(r.path) && shown.has(r.path)))
     const kept = new Map(before.filter((r) => plain(r.path)).map((r) => [r.path, r]))
     const taken = new Set(untouched.map((r) => r.id))
     const picked: MemoryRootCfg[] = wanted.map((name) => {

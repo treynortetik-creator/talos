@@ -85,3 +85,12 @@ describe('the graph', () => {
     ).toBe(false)
   })
 })
+
+test('truncating the graph does not redirect a link to a different note', () => {
+  const files: Record<string, string> = { 'local/topic.md': '', 'local/source.md': '[[topic]]', 'other/topic.md': '' }
+  for (let i = 0; i < 1998; i++) files[`extra${i}.md`] = ''
+  const graph = buildGraph(notes(files))
+  expect(graph.nodes.some((n) => n.p === 'local/source.md')).toBe(true)
+  expect(graph.nodes.some((n) => n.p === 'local/topic.md')).toBe(false)
+  expect(graph.edges.map(([a, b]) => [graph.nodes[a]?.p, graph.nodes[b]?.p])).toEqual([])
+})

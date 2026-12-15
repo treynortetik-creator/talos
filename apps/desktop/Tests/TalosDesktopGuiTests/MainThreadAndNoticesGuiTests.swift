@@ -251,7 +251,7 @@ struct MainThreadAndNoticesGuiTests {
 
   // MARK: the Talos home
 
-  @Test func anImportedTalosHomeMovesTheThreadSessionsThere() async throws {
+  @Test(.enabled(appTmuxMissingReason) { await appTmuxUsable() }) func anImportedTalosHomeMovesTheThreadSessionsThere() async throws {
     let w = try World()
     defer { w.close() }
     let first = try #require(w.model.workers, "this Mac has no usable tmux, so there are no thread sessions to move")
@@ -274,7 +274,7 @@ struct MainThreadAndNoticesGuiTests {
     #expect(!w.model.notice.hasPrefix(TalosHomeChange.restartPrefix))
   }
 
-  @Test func aNewTalosHomeWithAThreadSessionRunningSaysARestartIsNeeded() async throws {
+  @Test(.enabled(appTmuxMissingReason) { await appTmuxUsable() }) func aNewTalosHomeWithAThreadSessionRunningSaysARestartIsNeeded() async throws {
     let w = try World()
     defer { w.close() }
     let first = try #require(w.model.workers)
@@ -303,7 +303,7 @@ struct MainThreadAndNoticesGuiTests {
 }
 
 extension MainThreadAndNoticesGuiTests {
-  @Test func aSetupDuringAHomeMoveDoesNotReviveTheManagerBeingLetGo() async throws {
+  @Test(.enabled(appTmuxMissingReason) { await appTmuxUsable() }) func aSetupDuringAHomeMoveDoesNotReviveTheManagerBeingLetGo() async throws {
     let w = try World()
     defer { w.close() }
     let first = try #require(w.model.workers)
@@ -346,7 +346,7 @@ extension MainThreadAndNoticesGuiTests {
     QuitCoordinator.shared.hooks = h
   }
 
-  @Test func quitAndStopComesBackAtOnceWithASlowWorkerStopAndTheLimitStillFires() async throws {
+  @Test(.enabled(appTmuxMissingReason) { await appTmuxUsable() }) func quitAndStopComesBackAtOnceWithASlowWorkerStopAndTheLimitStillFires() async throws {
     let w = try World()
     defer { w.close() }
     let mgr = try #require(w.model.workers)
@@ -374,7 +374,7 @@ extension MainThreadAndNoticesGuiTests {
     #expect(replies.all == [true], "the limit fires and the quit goes ahead: \(replies.all)")
   }
 
-  @Test func quitAndStopWaitsForTheThreadSessionsAndGoesWhenTheyAreStopped() async throws {
+  @Test(.enabled(appTmuxMissingReason) { await appTmuxUsable() }) func quitAndStopWaitsForTheThreadSessionsAndGoesWhenTheyAreStopped() async throws {
     let w = try World()
     defer { w.close() }
     let mgr = try #require(w.model.workers)

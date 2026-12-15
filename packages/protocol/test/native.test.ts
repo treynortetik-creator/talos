@@ -54,6 +54,7 @@ const ok = {
   },
   capture_ack: { type: 'capture_ack', req: 'r12', ok: true },
   new_pair_code: { type: 'new_pair_code' },
+  modal_view: { type: 'modal_view', rect: { x: 380, y: 120, width: 520, height: 420 } },
 } as const
 
 describe('web -> native bridge messages', () => {
@@ -236,6 +237,18 @@ describe('new_pair_code', () => {
     expect(WebToNative.safeParse({ type: 'new_pair_code', code: 'x' }).success).toBe(false)
     expect(NativeToWeb.safeParse({ type: 'new_pair_code' }).success).toBe(false)
     expect(SHELL_FEATURE_NEW_PAIR_CODE).toBe('new-pair-code')
+  })
+})
+
+describe('modal_view', () => {
+  it('is page -> shell only, carries a rectangle or null and nothing else', () => {
+    expect(WebToNative.safeParse({ type: 'modal_view', rect: null }).success).toBe(true)
+    expect(WebToNative.safeParse({ type: 'modal_view' }).success).toBe(false)
+    expect(WebToNative.safeParse({ type: 'modal_view', rect: null, title: 'x' }).success).toBe(false)
+    expect(WebToNative.safeParse({ type: 'modal_view', rect: { x: -1, y: 0, width: 1, height: 1 } }).success).toBe(
+      false,
+    )
+    expect(NativeToWeb.safeParse({ type: 'modal_view', rect: null }).success).toBe(false)
   })
 })
 

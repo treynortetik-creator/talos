@@ -34,6 +34,8 @@ final class SettingsNavigator: ObservableObject {
     }
   }
   @Published var selected: Tab = .agent
+  /// Set by "Get the full app" in the chat window: Settings opens on Advanced with the Join a server sheet already up.
+  @Published var joinRequested = false
 }
 
 struct SettingsView: View {
@@ -117,7 +119,9 @@ struct SettingsView: View {
         launchDraft = t
         commitLaunch()
       }
+      takeJoinRequest()
     }
+    .onChange(of: nav.joinRequested) { takeJoinRequest() }
     .onDisappear { commitDrafts() }
     // Import and Adopt rewrite desktop.json while this window is open; the boxes follow (unless he is typing in one).
     .onChange(of: model.configRevision) {
@@ -129,6 +133,14 @@ struct SettingsView: View {
       if LaunchEdit.shouldReload(draft: launchDraft, loaded: launchLoaded, current: LaunchEdit.line(for: cfg)) { loadLaunch() }
     }
     .onChange(of: nav.selected) { if nav.selected == .agent { loadThreads() } }
+  }
+
+  /// A press of "Get the full app" asked for the Join a server sheet: put it up once, with the field empty.
+  private func takeJoinRequest() {
+    guard nav.joinRequested else { return }
+    nav.joinRequested = false
+    join.reset()
+    joinOpen = true
   }
 
   /// The left list. Advanced sits apart at the bottom, quieter: nothing in it is needed to use Talos.

@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TalosTestSupport
 import TalosDesktopCore
 import TalosSupervisor
 
@@ -47,7 +48,7 @@ struct SignallerTests {
 
 extension Rig {
   static func waitUntil(_ timeout: Double, _ cond: () -> Bool) -> Bool {
-    let until = Date().addingTimeInterval(timeout)
+    let until = Date().addingTimeInterval(timeout * waitScale)
     while Date() < until {
       if cond() { return true }
       usleep(50_000)

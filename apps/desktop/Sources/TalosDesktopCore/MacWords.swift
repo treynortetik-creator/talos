@@ -103,6 +103,7 @@ public enum MacWords {
       AutoUpdate.relayBehindLine(version: "0.1.9", relay: "abc", app: "def"),
       UpdateStatus.relayBehind(version: "0.1.9", relay: "abc", app: "def").words.headline,
       UpdateStatus.relayBehind(version: "0.1.9", relay: "abc", app: "def").words.detail,
+      LocalChatBanner.message, LocalChatBanner.buttonTitle, LocalChatBanner.unavailable,
       MacSettingsText.screenshotCaption, MacSettingsText.screenshotNeedsScreen, CaptureFlow.notTakenLine,
     ]
       + [CapturePage.connecting, .signedOut, .tooOld].compactMap(\.problem)

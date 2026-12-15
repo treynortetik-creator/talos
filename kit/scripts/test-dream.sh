@@ -17,9 +17,19 @@ unset TALOS_UNATTENDED CHRONOS_RUN
 LOG="$T/unittest.log"
 python3 -W ignore "$KIT/scripts/dream/tests/test_dream.py" >"$LOG" 2>&1
 RC=$?
+LOG2="$T/unittest-checks.log"
+python3 -W ignore "$KIT/scripts/dream/tests/test_dream_checks.py" >"$LOG2" 2>&1
+RC2=$?
+cat "$LOG2" >>"$LOG"
+[ "$RC" -eq 0 ] && RC=$RC2
+LOG3="$T/unittest-corrections.log"
+python3 -W ignore "$KIT/scripts/dream/tests/test_corrections.py" >"$LOG3" 2>&1
+RC3=$?
+cat "$LOG3" >>"$LOG"
+[ "$RC" -eq 0 ] && RC=$RC3
 grep -E '^(test_|FAIL|ERROR| *\.\.\.)|\.\.\. (ok|FAIL|ERROR|skipped)' "$LOG" | sed 's/^/  /'
 if [ "$RC" -ne 0 ]; then echo; sed -n '/^======/,$p' "$LOG" | head -80; fi
-RAN="$(grep -oE '^Ran [0-9]+' "$LOG" | tail -1 | grep -oE '[0-9]+')"
+RAN="$(grep -oE '^Ran [0-9]+' "$LOG" | grep -oE '[0-9]+' | awk '{s+=$1} END{print s+0}')"
 BAD="$(grep -E '^FAILED \(' "$LOG" | grep -oE '[0-9]+' | awk '{s+=$1} END{print s+0}')"
 BAD="${BAD:-0}"
 RAN="${RAN:-0}"

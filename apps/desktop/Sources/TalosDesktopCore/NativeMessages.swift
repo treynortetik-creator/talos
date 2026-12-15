@@ -30,6 +30,8 @@ public enum WebToNative: Equatable, Sendable {
   case terminalResume(threadId: String)
   /// The Terminal screen was left (`terminal_leave`). A `terminal_view` with no rect is only "no terminal to show right now".
   case terminalLeave
+  /// Where the page's open modal sheet is (`modal_view`), or nil when none is: the companion keeps off it.
+  case modalView(TerminalViewRect?)
   /// Choose… next to a thread's folder (`pick_folder`): show the open panel, beginning at `start` when it is given.
   case pickFolder(req: String, start: String?)
   /// Where the page left room for a thread's Terminal pane, or nil while the slot is not showing (`shell_pane`). Geometry and a
@@ -152,6 +154,11 @@ public enum WebToNative: Equatable, Sendable {
         reason = s
       }
       return .captureAck(req: req, ok: ok, reason: reason)
+    case "modal_view":
+      guard only(["rect"]) else { return nil }
+      if o["rect"] is NSNull { return .modalView(nil) }
+      guard let r = rect(o["rect"]) else { return nil }
+      return .modalView(r)
     case "terminal_view":
       guard allowed(required: ["rect"], optional: ["session"]) else { return nil }
       // Absent = Main (a page that predates the tabs). Present and not "main" or a thread id = refused, the whole message.

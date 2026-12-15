@@ -1,8 +1,19 @@
 // Media: encrypted at rest on the volume, MIME sniffed from magic bytes, served with the sandbox headers (spec 5.4).
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  closeSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import { type AppCspT, type AttachmentRefT, newId, sha256Hex, storedMime } from '@talos-app/protocol'
 import type { Clock, CryptoService, MediaStore } from '../services.ts'
+import { liveMediaBlobs, mediaBlobName } from './media-blobs.ts'
 import { bridgeMime, kindForMime, sniffMime } from './sniff.ts'
 import type { MediaRow, Store } from './store.ts'
 
@@ -19,6 +30,30 @@ export type SaveArgs = {
   appCsp?: AppCspT | undefined
 }
 
+/** What a media blob file is called on disk: `<id>.bin` (legacy), `<id>.<sha256>.bin` (current), either with `.tmp` while staged. */
+const BLOB_FILE = /^md_[0-9A-HJKMNP-TV-Z]{26}(\.[0-9a-f]{64})?\.bin(\.tmp)?$/
+
+function syncDir(dir: string): void {
+  const fd = openSync(dir, 'r')
+  try {
+    fsyncSync(fd)
+  } finally {
+    closeSync(fd)
+  }
+}
+
+/** Writes `data` to a new file and fsyncs it before returning, so a committed row never points at bytes still in the page cache. */
+function writeDurable(path: string, data: Uint8Array): void {
+  const fd = openSync(path, 'w')
+  try {
+    let off = 0
+    while (off < data.length) off += writeSync(fd, data, off)
+    fsyncSync(fd)
+  } finally {
+    closeSync(fd)
+  }
+}
+
 export class FileMediaStore implements MediaStore {
   private dir: string
   constructor(
@@ -29,13 +64,34 @@ export class FileMediaStore implements MediaStore {
   ) {
     this.dir = join(dataDir, 'media')
     mkdirSync(this.dir, { recursive: true })
+    this.sweepOrphans()
   }
 
-  private path(id: string) {
-    return join(this.dir, `${id}.bin`)
+  /** The file a row's bytes are in: the name the row stores, or the legacy `<id>.bin` for a row that has none. */
+  private blobPath(id: string, blobName: string | null | undefined) {
+    return join(this.dir, blobName ?? `${id}.bin`)
   }
 
-  /** Stores bytes under `id` (or a new one). The stored MIME is the sniffed one, never the claimed one (but see `bridgeMime`). */
+  /**
+   * Startup: drops staged `.tmp` files and blobs no live row names (a crash between the blob write and the row commit, or
+   * between the row commit and the old blob's removal). A legacy `<id>.bin` a row still uses is kept. Anything that is not
+   * shaped like one of our blob files is left alone.
+   */
+  private sweepOrphans(): void {
+    const live = liveMediaBlobs(this.store.db)
+    for (const f of readdirSync(this.dir)) {
+      if (!BLOB_FILE.test(f)) continue
+      if (f.endsWith('.tmp') || !live.has(f)) rmSync(join(this.dir, f), { force: true })
+    }
+  }
+
+  /**
+   * Stores bytes under `id` (or a new one). The stored MIME is the sniffed one, never the claimed one (but see `bridgeMime`).
+   *
+   * The blob is content-addressed (`<id>.<sha256>.bin`) and the row names it, so a reader opens exactly the file its row
+   * describes. Order: stage and fsync the blob, rename it into place, fsync the directory, commit the row, then remove the old
+   * blob. A failure or crash before the commit leaves the old row and the old bytes; after it, the new row and the new bytes.
+   */
   save(args: SaveArgs): { ref: AttachmentRefT; row: MediaRow } {
     const id = args.id ?? newId('md')
     const sniffed = sniffMime(args.bytes, args.claimedMime)
@@ -45,21 +101,34 @@ export class FileMediaStore implements MediaStore {
     const sha256 = sha256Hex(args.bytes)
     const name = cleanName(args.name)
     const blob = this.crypto.encrypt(args.bytes, `media:${id}`)
-    const tmp = `${this.path(id)}.tmp`
-    writeFileSync(tmp, blob)
-    renameSync(tmp, this.path(id))
+    const blobName = `${id}.${sha256}.bin`
+    const final = join(this.dir, blobName)
+    const tmp = `${final}.tmp`
+    const oldName = mediaBlobName(this.store.db, id) // undefined = a first upload, null = a legacy row
+    const oldFile = oldName === undefined ? undefined : (oldName ?? `${id}.bin`)
+    const ours = oldFile !== blobName // the final file is ours alone unless the old row already names it (same bytes again)
     const kind = kindForMime(mime)
-    this.store.putMediaRow({
-      media_id: id,
-      mime,
-      name,
-      size: args.bytes.length,
-      sha256,
-      kind,
-      origin: args.origin,
-      duration_ms: args.durationMs ?? null,
-      app_csp: args.appCsp ?? null,
-    })
+    try {
+      writeDurable(tmp, blob)
+      renameSync(tmp, final)
+      syncDir(this.dir)
+    } catch (e) {
+      rmSync(tmp, { force: true })
+      if (ours) rmSync(final, { force: true }) // no row names it; a leftover would be swept at the next start anyway
+      throw e
+    }
+    try {
+      this.putRow(id, { mime, name, size: args.bytes.length, sha256, kind, blobName, args })
+    } catch (e) {
+      if (ours) rmSync(final, { force: true })
+      throw e
+    }
+    // The row now names the new blob; the old one is only disk space. A failure here is cleaned at the next start.
+    if (ours && oldFile !== undefined) {
+      try {
+        rmSync(join(this.dir, oldFile), { force: true })
+      } catch {}
+    }
     const row = this.store.getMediaRow(id) as MediaRow
     const ref: AttachmentRefT = {
       media_id: id,
@@ -72,6 +141,33 @@ export class FileMediaStore implements MediaStore {
       ...(args.durationMs ? { duration_ms: args.durationMs } : {}),
     }
     return { ref, row }
+  }
+
+  private putRow(
+    id: string,
+    m: {
+      mime: string
+      name: string
+      size: number
+      sha256: string
+      kind: ReturnType<typeof kindForMime>
+      blobName: string
+      args: SaveArgs
+    },
+  ) {
+    const { args, mime, name, sha256, kind } = m
+    this.store.putMediaRow({
+      media_id: id,
+      mime,
+      name,
+      size: m.size,
+      sha256,
+      kind,
+      origin: args.origin,
+      duration_ms: args.durationMs ?? null,
+      app_csp: args.appCsp ?? null,
+      blob_name: m.blobName,
+    })
   }
 
   async put(args: { bytes: Uint8Array; mime: string; name: string; durationMs?: number }): Promise<AttachmentRefT> {
@@ -88,7 +184,7 @@ export class FileMediaStore implements MediaStore {
     const row = this.store.getMediaRow(id)
     if (!row || row.evicted) return null
     try {
-      const bytes = this.crypto.decrypt(readFileSync(this.path(id)), `media:${id}`)
+      const bytes = this.crypto.decrypt(readFileSync(this.blobPath(id, row.blob_name)), `media:${id}`)
       return { bytes, row }
     } catch {
       return null
@@ -101,13 +197,13 @@ export class FileMediaStore implements MediaStore {
   }
 
   async remove(id: string): Promise<void> {
-    rmSync(this.path(id), { force: true })
+    rmSync(this.blobPath(id, mediaBlobName(this.store.db, id)), { force: true })
     this.store.db.prepare('update core_media set evicted = 1 where media_id = ?').run(id)
   }
 
   /** Called by the sweeper for rows it just marked evicted. */
   removeFiles(ids: string[]): void {
-    for (const id of ids) rmSync(this.path(id), { force: true })
+    for (const id of ids) rmSync(this.blobPath(id, mediaBlobName(this.store.db, id)), { force: true })
   }
 
   age(): number {

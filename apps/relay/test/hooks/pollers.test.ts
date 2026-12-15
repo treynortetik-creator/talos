@@ -245,3 +245,30 @@ it('continues polling with the working GitHub token after a replacement is refus
     titles: ['After failed save'],
   })
 })
+
+it('keeps a deleted connection out of poll storage after an in-flight response', async () => {
+  let started!: () => void
+  const startedP = new Promise<void>((r) => {
+    started = r
+  })
+  let respond!: (r: Response) => void
+  const responseP = new Promise<Response>((r) => {
+    respond = r
+  })
+  const s = setup({
+    fetch: (async () => {
+      started()
+      return responseP
+    }) as typeof fetch,
+  })
+  const c = await s.create('github', { fields: { token: TOKEN } })
+  const polling = s.tick()
+  await startedP
+  expect((await s.api('DELETE', `/api/connections/${c.id}`)).status).toBe(204)
+  respond(Response.json([notif('1', 'mention', 'Late result')]))
+  await polling
+  s.f.clock.advance(40 * 86_400_000)
+  await s.tick()
+  expect(s.count('hooks_connections')).toBe(0)
+  expect(s.count('hooks_poll_state')).toBe(0)
+})

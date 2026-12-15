@@ -20,6 +20,15 @@ function rig() {
 }
 
 describe('relay session module', () => {
+  test('R3-1: a state with turn_thread_id (its schema reads it) goes on to apps with the field', async () => {
+    const r = rig()
+    const state = fx('session.state')
+    const withThread = { ...state, state: { ...(state.state as object), turn_thread_id: 'general' } }
+    await r.bus.injectBridgeFrame(withThread)
+    const last = r.bus.toAppsLog.at(-1)?.frame as { state?: { turn_thread_id?: string } } | undefined
+    expect(last?.state?.turn_thread_id).toBe('general')
+  })
+
   test('keeps the last state and inventory for ready, and fans both out ephemerally', async () => {
     const r = rig()
     expect(r.ready()).toEqual({})

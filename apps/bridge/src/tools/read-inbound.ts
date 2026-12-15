@@ -12,6 +12,7 @@ import {
 import type { BridgeContext } from '../context.ts'
 import { receiptFrame } from '../frames-out.ts'
 import { claimMainInbound } from '../main-inbound.ts'
+import { noteMainTurnThread, turnThreadOf } from '../main-wake.ts'
 import { lookupNotes, type NotePointer } from '../memory/reflex.ts'
 import type { Notification } from '../notify.ts'
 import { isFleetLead, ledgerOf } from '../peer/fleet.ts'
@@ -151,6 +152,8 @@ export const readInboundTool: ToolRecord = {
         const notes = pointersFor(ctx, m, 'main')
         return notes.length ? { ...m, notes } : m
       })
+      // the thread this turn answers, for the app's Stop (a batch can span threads: the newest owner text decides)
+      noteMainTurnThread(ctx.paths.home, turnThreadOf(messages))
       return inboundResult({ ...claimed, messages, already_handled_by_main: [] })
     }
     if (!thread) return inboundResult({ messages: [], already_handled_by_main: [] })

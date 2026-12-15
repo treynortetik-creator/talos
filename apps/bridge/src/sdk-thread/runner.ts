@@ -25,7 +25,6 @@ import {
   clearTimer,
   clearTimers,
   deferPark,
-  dropChild,
   forgetChild,
   freshEntry,
   makeRec,
@@ -54,7 +53,7 @@ import {
   withError,
   withSessionId,
 } from './runner-util.ts'
-import { reapChild, spawnChild } from './session-child.ts'
+import { reapChild, sayStartFailed, spawnChild } from './session-child.ts'
 import { checkedSessionOptions, launchChanged, launchChangeSettled, prepareSession } from './session-launch.ts'
 import { answerSlash, initCommandNames, type SdkCommandInfo, type SlashAnswer, slashSeat } from './slash.ts'
 import * as retry from './start-retry.ts'
@@ -106,9 +105,7 @@ export class SdkThreadRunner {
 
   /** Sessions that hold a slot under max_live. */
   liveCount(): number {
-    let n = 0
-    for (const r of this.recs.values()) if (SDK_SLOT_STATES.includes(r.state)) n++
-    return n
+    return [...this.recs.values()].filter((r) => SDK_SLOT_STATES.includes(r.state)).length
   }
 
   /** Every thread this runner holds: a session, or an entry waiting to be handed over. */
@@ -459,6 +456,7 @@ export class SdkThreadRunner {
   }
 
   private async beginOnce(rec: Rec, thread: WorkerThread): Promise<NotifyResult> {
+    rec.diag = undefined // a start that fails before it spawns has no child's stderr or exit to report
     const p = this.p
     const generation = rec.gen
     const cancelled = (): NotifyResult | null => {
@@ -665,6 +663,7 @@ export class SdkThreadRunner {
           if (finishedResults.has(m.uuid)) continue
           finishedResults.add(m.uuid)
         }
+        rec.reply.offer(m)
         this.onMessage(rec, m)
       }
     } catch (e) {
@@ -803,6 +802,7 @@ export class SdkThreadRunner {
       rec ?? null,
       (q, ms) => bounded(this.p.clock, q, ms ?? this.bounds.initMs),
       (text) => (rec ? this.typeLine(rec, text) : false),
+      rec?.reply,
     )
   }
 
@@ -862,7 +862,7 @@ export class SdkThreadRunner {
 
   /** A start that failed after its child may have been spawned: the stream is let go, the group ended, and the thread is `failed`. */
   private async failStart(rec: Rec, detail: string, cause?: retry.StartFailCause, keepOwed = false): Promise<void> {
-    dropChild(rec)
+    sayStartFailed(this.p, rec, detail) // before the child is ended: its exit is then ours
     if (await reapChild(rec, this.p, this.bounds)) forgetChild(rec)
     this.fail(rec, 'start_failed', detail, cause, keepOwed) // a start that threw keeps its message owed, as a restore that threw does
   }

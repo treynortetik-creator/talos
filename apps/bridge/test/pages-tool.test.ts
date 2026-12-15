@@ -251,4 +251,59 @@ describe('publish_page', () => {
     expect(WORKER_THREAD_LOCKED_TOOLS).toContain('publish_page')
     expect(AGENT_TOOL_NAMES.filter((n) => /share|unshare/.test(n))).toEqual([])
   })
+
+  test('retry after a bridge restart posts a page update whose history insert failed', async () => {
+    h = await startHarness()
+    const publish = (args: Record<string, unknown>) => h.bridge.callTool('publish_page', args)
+    const first = { thread_id: 'general', title: 'Rota', html: HTML }
+    const { page_id } = json(await publish(first))
+    const update = { ...first, page_id, html: `${HTML}<p>Week two</p>` }
+    const { db } = h.bridge.ctx.store
+    db.run(`CREATE TEMP TRIGGER fail_page BEFORE INSERT ON messages
+      WHEN json_extract(NEW.json, '$.page.page_id') IS NOT NULL
+      BEGIN SELECT RAISE(FAIL, 'temporary history failure'); END`)
+    let version: unknown
+    try {
+      const failed = json(await publish(update))
+      expect(failed.thread_message).toContain('temporary history failure')
+      version = failed.version
+    } finally {
+      db.run('DROP TRIGGER fail_page')
+    }
+    await h.bridge.stop()
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        '-e',
+        `
+      import { Bridge } from './src/bridge.ts'
+      import { loadEnv } from './src/config.ts'
+      const bridge = await Bridge.create({ env: loadEnv() })
+      try {
+        const result = await bridge.callTool('publish_page', JSON.parse(process.env.PAGE_ARGS))
+        const rows = bridge.ctx.store.page({ thread_id: 'general', limit: 50 }).messages
+        console.log(JSON.stringify({ result: JSON.parse(result.content[0].text), versions: rows.map(m => m.page?.version) }))
+      } finally {
+        await bridge.stop()
+      }
+    `,
+      ],
+      {
+        cwd: join(import.meta.dir, '..'),
+        env: {
+          ...process.env,
+          TALOS_APP_HOME: h.home,
+          TALOS_APP_RELAY_URL: h.relay.httpUrl,
+          PAGE_ARGS: JSON.stringify(update),
+        },
+        stdout: 'pipe',
+        stderr: 'pipe',
+      },
+    )
+    const output = await new Response(child.stdout).text()
+    expect(await child.exited, await new Response(child.stderr).text()).toBe(0)
+    const after = JSON.parse(output)
+    expect(after.result).toMatchObject({ page_id, version, unchanged: true })
+    expect(after.versions).toContain(version)
+  })
 })

@@ -6,7 +6,6 @@ import {
   type AgentConfigT,
   type ApnsEnvT,
   AppCsp,
-  type AppCspT,
   type CardT,
   NATIVE_ACT_TYPE,
   ownValue,
@@ -18,10 +17,12 @@ import {
 import type Database from 'better-sqlite3'
 import type { Clock, CryptoService, Logger } from '../services.ts'
 import { openJson, sealJson } from './crypto.ts'
-import { heldProblemsToKeep, outboxTtl, waitingProblems } from './held-problems.ts'
+import { heldProblemsToKeep, outboxTtl, seqsOfFrames, waitingProblems } from './held-problems.ts'
+import type { MediaRow } from './media-blobs.ts'
 import { type OpenedOutboxRow, outboxAllRows, outboxDepthOf, outboxDueRows } from './outbox-rows.ts'
-
 import { dropPushLast } from './push-last.ts'
+
+export type { MediaRow } from './media-blobs.ts'
 
 export type Audience = 'app' | 'bridge' | 'both'
 export type StoredFrame = Record<string, unknown> & {
@@ -41,21 +42,6 @@ export type OutboxRow = {
   expires_at: number
   /** Set when the stored frame would not open: the resend queries skip the row (migration 0024). */
   quarantined_at: number | null
-}
-export type MediaRow = {
-  media_id: string
-  mime: string
-  name: string
-  size: number
-  sha256: string
-  kind: string
-  origin: 'app' | 'bridge'
-  duration_ms: number | null
-  evicted: number
-  created_at: number
-  /** The approved CSP of an MCP app page (AP2); null for every other file, and for a stored value that no longer parses. */
-  app_csp: AppCspT | null
-  app_csp_bad?: true // a policy is stored but will not open or parse: still an app page, never served under PAGE_CSP
 }
 export type PushDevice = { deviceId: string; token: string; env: ApnsEnvT }
 export type NativeGrantRow = { deviceId: string; encPub: string; actPub: string; grantJson: string; exp: number }
@@ -653,11 +639,12 @@ export class Store {
   // ---- media rows -------------------------------------------------------------------------------------------------
 
   putMediaRow(
-    r: Omit<MediaRow, 'created_at' | 'evicted' | 'app_csp'> & { created_at?: number; app_csp?: AppCspT | null },
+    r: Omit<MediaRow, 'created_at' | 'evicted' | 'app_csp' | 'blob_name'> &
+      Partial<Pick<MediaRow, 'created_at' | 'app_csp' | 'blob_name'>>,
   ): void {
     this.db
       .prepare(
-        'insert or replace into core_media (media_id, mime, name, size, sha256, kind, origin, duration_ms, evicted, created_at, app_csp) values (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)',
+        'insert or replace into core_media (media_id, mime, name, size, sha256, kind, origin, duration_ms, evicted, created_at, app_csp, blob_name) values (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)',
       )
       .run(
         r.media_id,
@@ -670,6 +657,7 @@ export class Store {
         r.duration_ms,
         r.created_at ?? this.clock.now(),
         r.app_csp ? sealJson(this.crypto, r.app_csp, `core_media_csp:${r.media_id}`) : null,
+        r.blob_name ?? null,
       )
   }
   getMediaRow(id: string): MediaRow | undefined {
@@ -695,7 +683,7 @@ export class Store {
   uploadedBytesSince(since: number): number {
     return (
       this.db
-        .prepare("select coalesce(sum(size), 0) s from core_media where origin = 'app' and created_at >= ?")
+        .prepare("select coalesce(sum(size), 0) s from core_media where origin = 'app' and created_at > ?")
         .get(since) as { s: number }
     ).s
   }
@@ -911,6 +899,7 @@ export class Store {
     dedupMs: number
     /** The card an owner frame decides, if it decides one. A decided card is kept while such a frame is still queued. */
     decisionCard?: (type: string, body: StoredFrame) => string | undefined
+    keepFrames?: string[] // outbox frame ids whose report is not made yet: kept for a later sweep
   }): { mediaIds: string[]; events: number; problemsDropped: number } {
     const now = this.clock.now()
     const cutoff = now - args.bufferMs
@@ -922,8 +911,8 @@ export class Store {
         now,
         cutoff,
       )
-      // A relay that swept before the app floor existed: what is below today's floor is gone already, so it is the mark to
-      // start from ('0': nothing was ever pruned).
+      keepSeqs.push(...seqsOfFrames(this.db, args.keepFrames ?? []))
+      // A relay that swept before the app floor existed: today's floor is the mark to start from ('0': none pruned).
       if (this.getState('app_floor') === null) this.setState('app_floor', String(this.floor() ?? 0))
       const prunedApp = (
         this.db
@@ -950,8 +939,10 @@ export class Store {
         )
         .run(now)
       this.db
-        .prepare('delete from core_outbox where expires_at <= ? or seq not in (select seq from core_events)')
-        .run(now)
+        .prepare(
+          'delete from core_outbox where (expires_at <= ? and seq not in (select value from json_each(?))) or seq not in (select seq from core_events)',
+        )
+        .run(now, JSON.stringify(keepSeqs))
       // A tap refusal can be replayed while its action is still within the buffer window.
       this.db
         .prepare("delete from core_dedup where created_at < ? and (key not glob 'ef:*' or created_at < ?)")

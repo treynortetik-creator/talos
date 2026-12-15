@@ -2,6 +2,8 @@
 // `talos-wsl.sh status`): `$TALOS_APP_HOME/run/main-state`, rewritten atomically whenever the supervisor publishes Main's
 // status. Derived from the same MainStatus the supervisor writes to its status file, so the two never disagree.
 //   main=running            the input box is up
+//   main=no_bridge         Main is up but the supervisor confirmed its bridge is not live (`bridge_not_live`): not pairable, and a
+//                           reader that does not know the word shows it as unknown (never as running)
 //   main=starting           spawned, restarting, or cleaning up after an exit
 //   main=stopped            stopped (by the owner, a crash loop, a start that failed)
 //   main=signin             Claude Code is not signed in, or its token was refused: the tray offers "Sign in"
@@ -61,7 +63,7 @@ function mainStateLine(s: MainStatus, x: MainStateExtras): string {
   if (n?.kind === 'start_stalled') return 'main=waiting:unknown'
   switch (s.phase) {
     case 'running':
-      return 'main=running'
+      return n?.kind === 'bridge_not_live' ? 'main=no_bridge' : 'main=running'
     case 'starting':
     case 'cleaning_up':
     case 'waiting_to_restart':

@@ -220,6 +220,22 @@ describe('reboot-test after', () => {
     expect(polls).toBe(3)
   })
 
+  test('Main up but its bridge not live is waited for, not a final fail, and passes once it clears', async () => {
+    const w = world()
+    await restarted(w)
+    w.mainState('main=no_bridge')
+    let polls = 0
+    w.state.linger = 'yes'
+    const orig = w.io.sleep
+    w.io.sleep = async (ms) => {
+      polls++
+      if (polls === 3) w.mainState('main=running')
+      await orig(ms)
+    }
+    expect(await w.run('after', '--wait', '600')).toBe(0)
+    expect(polls).toBe(3)
+  })
+
   test('Main never comes up: fails when the wait is over, and says it was still starting', async () => {
     const w = world()
     await restarted(w)

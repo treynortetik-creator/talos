@@ -905,7 +905,7 @@ the ones that are Talos's own (`apps/bridge/src/supervisor/first-start.ts`, on r
   It is never logged; reports already redact it (`redact`). With a token set, Claude Code shows no login at all. A refused
   token shows only as the 401 answer row (`● Please run /login · API Error: 401 …`), which reads as `main=signin`, never a
   restart loop. A new token while Main is signed out, or stopped by a failed start, starts it again.
-- **The state.** `$TALOS_APP_HOME/run/main-state`: one line (`main=running|starting|stopped|signin|waiting:<kind>`), with a
+- **The state.** `$TALOS_APP_HOME/run/main-state`: one line (`main=running|starting|stopped|signin|no_bridge|waiting:<kind>`), with a
   200-character cleaned, redacted excerpt of the screen on a second line for `waiting:unknown`.
 - **Keys and screens.** A key goes only to a screen read the same twice in a row, and never to the screen the last key went
   to (a redraw that lags never takes a second arrow; a screen that stays put after a key is reported waiting after 5 ticks).

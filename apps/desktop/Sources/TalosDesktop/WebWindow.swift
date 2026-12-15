@@ -31,7 +31,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
         onPageGone?()
         companionGone()
         // The room the page asked for belonged to the document that is gone; a new document asks again.
-        terminalRect = nil
+        terminalRect = nil; modalRect = nil; applyModal()
         terminal.close()
         stopTerminalSessions()
         forgetShellPaneSlot()
@@ -79,6 +79,8 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
   let terminal = EmbeddedTerminal()
 
   private(set) var terminalRect: TerminalViewRect?
+  var onModalKeepOut: ((CGRect?) -> Void)?  // the page's open sheet on the screen, or nil (WebWindowModal.swift)
+  var modalRect: TerminalViewRect?
   /// The owner's own shell laid over the page's Terminal pane slot (`shell_pane`, WebWindowShellPane.swift), and the slot the
   /// page last asked for. The page places it; it cannot type into it, read it, or choose what it runs.
   let shellPane = OwnerShellPane()
@@ -170,6 +172,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
 
   var startLocalTalos: (() -> Void)?
   var openLocalSettings: (() -> Void)?
+  var openLocalJoin: (() -> Void)?
   var localChat: LocalChatWindow?
   var refreshRelay: (() -> RelayOrigin?)?
 
@@ -259,6 +262,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     window?.makeKeyAndOrderFront(nil)
     applyTerminal()
     applyShellPane()
+    applyModal()  // the page keeps its DOM while hidden: a sheet still open there is still in the way
   }
 
   private func build(_ relay: RelayOrigin) {
@@ -303,6 +307,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     ) { [weak self] _ in
       Task { @MainActor in self?.pushNotifyPermission() }
     }
+    observeAppVisibilityForModal()
   }
 
   /// Tells the page what macOS says about notifications (Settings > Notifications). Only to a page that has said `ready`.
@@ -385,13 +390,8 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     sender.orderOut(nil)
     // willClose never posts for a window that only hides, so the Dock icon is told here (a hidden window does not count).
     ActivationPolicyController.shared.refresh(excluding: sender)
+    applyModal()
     return false
-  }
-
-  /// The page sends the new room a moment after a resize. Until then the terminal is cut to what the window has left.
-  func windowDidResize(_ notification: Notification) {
-    applyTerminal()
-    applyShellPane()
   }
 
   // MARK: agent terminal
@@ -408,7 +408,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
 
   /// Lays the terminal over the room the page asked for, or takes it away: nothing asked, the window is hidden, the page is
   /// not signed in, or what is left of the room inside the window is too small.
-  private func applyTerminal() {
+  func applyTerminal() {
     if !signedIn { stopTerminalSessions() }
     guard let wv = webView,
       let frame = TerminalViewRect.placement(
@@ -551,6 +551,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
       startTerminalSessions()
       applyTerminal()
     case .terminalLeave: pauseTerminalSessions()
+    case .modalView(let r): modalRect = r; applyModal()
     case .shellPane(let thread, let rect): shellPaneAsked(thread: thread, rect: rect)
     case .shellPaneClose(let thread):
       guard signedIn, !shellPaneBarred else { break }  // like `companionState`: a signed-out page, or one past a sign-out, closes nothing

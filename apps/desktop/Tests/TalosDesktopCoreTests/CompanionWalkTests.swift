@@ -61,6 +61,16 @@ struct CompanionWalkTests {
     #expect(plan.legIndex(at: 3.99) == 0 && plan.legIndex(at: 4.0) == 1 && plan.legIndex(at: 8.0) == nil)
   }
 
+  @Test func aTurnTimerThatFiresLateLeavesHimStandingAtTheTurnNotAlreadyWalkingBack() {
+    // The leg's slide has ended and the clip swap waits on its timer: where he is shown must be the end of the leg on screen.
+    let plan = CompanionWalkPlan(homeX: 400, places: [592, 400])
+    #expect(plan.x(at: 4.01) < 592, "the plan itself has turned")
+    #expect(plan.x(at: 4.01, onLeg: 0) == 592 && plan.legs[0].facingRight)
+    #expect(plan.x(at: 2, onLeg: 0) == plan.x(at: 2), "inside the leg nothing changes")
+    #expect(plan.x(at: 4.01, onLeg: 1) == plan.x(at: 4.01))
+    #expect(plan.x(at: 9, onLeg: 1) == 400)
+  }
+
   @Test func positionIsLinearInTimeSoNoHopsAndEndsAtHome() {
     let plan = CompanionWalkPlan(homeX: 400, places: [592, 400])
     var prev = plan.x(at: 0)

@@ -4,9 +4,9 @@ import { type MemoryLinkT, type RawLink, scanLinks } from '@talos-app/protocol'
 
 /** The frontmatter block at the top of a note, and the body after it. */
 export function splitFrontmatter(text: string): { front: string; body: string } {
-  const m = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text)
+  const m = /^---[ \t]*\r?\n(?:---[ \t]*(?:\r?\n|$)|([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$))/.exec(text)
   if (!m) return { front: '', body: text }
-  return { front: m[1] as string, body: text.slice(m[0].length) }
+  return { front: m[1] ?? '', body: text.slice(m[0].length) }
 }
 
 /** `title:` from frontmatter, else the first `# ` heading, else the file name. */
@@ -73,6 +73,8 @@ export function resolveLinks(
     for (const p of index.paths(rootId)) {
       const s = stem(p)
       if (s !== want && !s.endsWith(`/${want}`)) continue
+      // a candidate that is gone or hidden right now is passed over for the next nearest
+      if (!visible(rootId, p)) continue
       const key = nearness(rootId === from.rootId ? from.path : '', p)
       if (!best || better(key, best.key)) best = { key, path: p }
     }

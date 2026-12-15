@@ -525,6 +525,65 @@ struct AgentRequestRulesIntegrationTests {
     #expect(r.starts.count == 1, "and nothing restarted")
   }
 
+  /// A standard install (#1456): `talos_app_command` is empty and the login PATH has no `~/.local/bin`, where install.sh put its wrapper.
+  /// `pinnedHome`: the launch env names that Talos home instead of the app's own, and the wrapper logs the `TALOS_APP_HOME` each call got.
+  private func standardInstall(wrapperLine2: String?, pinnedHome: String? = nil) throws -> Rig {
+    let r = try Rig(.direct, scenario: "idle.sh", env: pinnedHome.map { ["TALOS_APP_HOME": $0] } ?? [:]) { c in
+      c.args = ["--dangerously-skip-permissions"]
+      c.talosAppCommand = []
+    }
+    if let mark = wrapperLine2 {
+      let dir = r.home + "/.local/bin"
+      try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+      let homeLog = "printf '%s home=%s\\n' \"$1\" \"$TALOS_APP_HOME\" >> \"$FAKE_POST_LOG.homes\"\n"
+      let body = "#!/bin/sh\n\(mark)\n\(homeLog)exec \"\(Rig.fixtures)/talos-app\" \"$@\"\n"
+      try body.write(toFile: dir + "/talos-app", atomically: true, encoding: .utf8)
+      try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir + "/talos-app")
+    }
+    return r
+  }
+
+  // The installer's wrapper is the owner's own program: a standard install restores with it though PATH does not list its folder
+  @Test func aRestoreOnAStandardInstallRunsTheInstallersWrapper() throws {
+    let r = try standardInstall(wrapperLine2: TalosAppLocator.installerWrapperMark)
+    defer { r.teardown() }
+    r.startPlain()
+
+    try r.bridgeGoesDown()
+    #expect(r.tickUntil { r.audited("restore_start") == 1 }, "audit: \(r.audit)")
+    #expect(r.wait(20) { r.restoreCalls == [r.restoreArgv] }, "restore calls: \(r.restoreCalls), audit: \(r.audit)")
+    #expect(r.audited("restore_skipped") == 0, "\(r.audit)")
+  }
+
+  // The wrapper may pin another home: a post through it still names the app's own (as the restore does), on the phone post
+  @Test func aPhonePostThroughTheInstallersWrapperSetsTheAppsHome() throws {
+    let other = "/home/alex/other-talos-home"
+    let r = try standardInstall(wrapperLine2: TalosAppLocator.installerWrapperMark, pinnedHome: other)
+    defer { r.teardown() }
+    r.startPlain()
+
+    try r.bridgeGoesDown()
+    #expect(r.tickUntil { r.audited("restore_start") == 1 }, "audit: \(r.audit)")
+    #expect(r.wait(20) { r.sup.tickNow(); return r.restorePosts.count == 1 }, "the phone is told: \(r.posts), audit: \(r.audit)")
+    let calls = ((try? String(contentsOfFile: r.postLog + ".homes", encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+    #expect(calls.contains("restore-last-good home=\(r.talosHome)"), "restore: \(calls)")
+    #expect(calls.contains("post home=\(r.talosHome)"), "post: \(calls)")
+    #expect(!calls.contains { $0.contains(other) }, "no call got the pinned home: \(calls)")
+  }
+
+  // A file of that name the installer did not write is never run by the restore
+  @Test func aRestoreOnAStandardInstallSkipsAWrapperWithoutTheInstallersMarker() throws {
+    let r = try standardInstall(wrapperLine2: "# my own script")
+    defer { r.teardown() }
+    r.startPlain()
+
+    try r.bridgeGoesDown()
+    #expect(r.tickUntil { r.recovered == [.restoreSkipped] }, "events: \(r.recovered), audit: \(r.audit)")
+    r.sup.drain()
+    #expect(r.audited("restore_skipped") == 1 && r.audited("restore_start") == 0, "\(r.audit)")
+    #expect(r.posts.isEmpty, "nothing was run: \(r.posts)")
+  }
+
   // The app quit (tmux: detached, the agent left running) while the restore ran
   @Test func aRestoreThatFinishesAfterTheAppDetachedDoesNotRestartOrTakeTheLockBack() throws {
     let r = try Rig.plain(.tmux, talosApp: "talos-app-slow")

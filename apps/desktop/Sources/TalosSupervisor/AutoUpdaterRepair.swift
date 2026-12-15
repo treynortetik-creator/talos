@@ -17,6 +17,7 @@ extension AutoUpdater {
       return true
     }
     var args = ["--restore", "--checkout", p.checkout, "--to", p.old_ref]
+    args += ["--repo-url", options.repoURL, "--release-version", p.version]  // the way back from a prepare that left an older release's commit
     if let c = p.commit { args += ["--commit", c] }
     let r = runApply(args + ["--result", dir + "/restore.json"], deps: true, timeout: 900)
     audit("restore", ["ok": r.ok ? "1" : "0", "exit": "\(r.status)"])
