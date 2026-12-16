@@ -36,7 +36,7 @@ public struct ProcessSnapshot: Equatable, Sendable {
   public var commandLine: String { argv.joined(separator: " ") }
 }
 
-/// `ps -p <pid> -o lstart=,command=` under `LC_ALL=C`, split the way the bridge does (lifecycle.ts `psInfo`).
+/// `ps -p <pid> -o lstart=,command=` under `LC_ALL=C` and `TZ=UTC0`, split the way the bridge does (lifecycle.ts `psInfo`).
 public struct PsInfo: Equatable, Sendable {
   public var lstart: String
   public var command: String
@@ -52,6 +52,32 @@ public struct PsInfo: Equatable, Sendable {
     let head = String(chars.prefix(24)).trimmingCharacters(in: .whitespaces)
     let tail = chars.count > 24 ? String(chars[24...]).trimmingCharacters(in: .whitespaces) : ""
     return PsInfo(lstart: head, command: tail)
+  }
+}
+
+/// A process's start identity as the bridge writes it (proc-identity.ts `sameStart`, `utcStartToken`): `utc:<epoch ms>`, the same in every
+/// time zone. A value an older build stored is ps's local-time text; it still matches (#1776).
+public enum StartToken {
+  private static func date(_ text: String, zone: TimeZone) -> Date? {
+    let f = DateFormatter()
+    f.locale = Locale(identifier: "en_US_POSIX")
+    f.timeZone = zone
+    f.dateFormat = "EEE MMM d HH:mm:ss yyyy"
+    // ps pads a one-digit day with a second space
+    return f.date(from: text.split(whereSeparator: { $0 == " " }).joined(separator: " "))
+  }
+
+  /// `utc:<epoch ms>` for the lstart text of a ps run with `TZ=UTC0`; nil when the text is not a date.
+  public static func fromUtcLstart(_ text: String) -> String? {
+    date(text, zone: TimeZone(identifier: "UTC") ?? .gmt).map { "utc:\(Int64(($0.timeIntervalSince1970 * 1000).rounded()))" }
+  }
+
+  /// Whether `stored` names the process whose start token now reads `current`. Local-time text is read in `zone` (the zone the Mac is in
+  /// at the first launch after the upgrade).
+  public static func same(_ stored: String, _ current: String, zone: TimeZone = .current) -> Bool {
+    if stored == current { return true }
+    guard current.hasPrefix("utc:"), !stored.hasPrefix("utc:"), !stored.hasPrefix("linux:"), let d = date(stored, zone: zone) else { return false }
+    return "utc:\(Int64((d.timeIntervalSince1970 * 1000).rounded()))" == current
   }
 }
 

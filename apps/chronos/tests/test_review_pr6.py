@@ -212,6 +212,55 @@ class ADeadHeadlessClaimDoesNotBlockLaterSlots(Base):
         self.assertTrue(os.path.isdir(self.p("claim-hb-" + K[0])))
 
 
+class ADayOldSessionClaimStopsBlockingOtherSlots(Base):
+    """#1605: a session that dies holding one slot's claim must not stop the job for good. After a day the claim no longer blocks OTHER keys. It is
+    never removed: the run that owns it can still finish it."""
+    jobs = [hb(times=["09:45", "17:15"], catchup_min=180, in_session=True, headless=True)]
+    TUE = "2026-10-06"
+    NEXT = TUE + "T09:56"                                                   # 24 hours 6 minutes after the claim
+
+    def setUp(self):
+        super().setUp()
+        self.assertTrue(self.claim(RID[0], K[0], MON + "T09:50")["ok"])      # then the session dies: no finish, no release
+
+    def due(self, at):
+        r = self.cli("due", CHRONOS_NOW=at, TZ=NY)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.strip()
+
+    def kept(self):
+        self.assertTrue(os.path.isdir(self.p("claim-hb-" + K[0])), "the dead session's claim was removed")
+        self.assertEqual(json.load(open(self.p("claim-hb-%s.owner.json" % K[0])))["run_id"], RID[0])
+
+    def test_the_next_days_slot_is_due_offered_and_claimable(self):
+        ds = self.TUE + "T0945"
+        self.assertEqual(self.due(self.NEXT), "hb|" + ds)
+        out, _ = api(self.e, ["due", "--for", "session"], now=self.NEXT)
+        self.assertEqual([d["ds"] for d in out["due"]], [ds])
+        self.assertTrue(self.claim(RID[1], ds, self.NEXT)["ok"])
+        self.kept()
+
+    def test_the_cli_claim_takes_the_next_slot(self):
+        self.assertEqual(self.cli("claim", "hb", self.TUE + "T0945", CHRONOS_NOW=self.NEXT, TZ=NY).stdout.strip(), "CLAIMED")
+        self.kept()
+
+    def test_the_snapshot_stops_saying_running_and_run_now_is_accepted(self):
+        s = sched(self.e, "hb", now=self.NEXT)
+        self.assertEqual((s["today"], s["ds"]), ("waiting", self.TUE + "T0945"))
+        self.assertTrue(self.claim(RID[1], None, "2026-10-12T12:00", manual=True)["ok"])
+        self.kept()
+
+    def test_the_owner_can_still_finish_after_another_slot_was_claimed(self):
+        ds = self.TUE + "T0945"
+        self.assertTrue(self.claim(RID[1], ds, self.NEXT)["ok"])
+        self.assertEqual(self.finish(RID[0], self.TUE + "T09:57"), {"ok": True})
+        self.assertTrue(os.path.exists(self.p("ran-hb-" + K[0])))
+        self.assertTrue(os.path.isdir(self.p("claim-hb-" + ds)), "the late finish released the newer run's claim")
+
+    def test_under_a_day_old_it_still_blocks(self):
+        self.assertEqual(self.claim(RID[1], None, self.TUE + "T09:45", manual=True)["reason"], "running_elsewhere")      # 23 h 55 m
+
+
 class RunNowSettlesOnlyTheNewestStartedSlot(Base):
     """settle_run_now marks as ran only the newest slot that had started when the Run now was claimed (same day, window open); other stalled slots are only cleared."""
     jobs = [hb()]                                                           # 09:45 12:15 14:45 17:15, windows stay open all day

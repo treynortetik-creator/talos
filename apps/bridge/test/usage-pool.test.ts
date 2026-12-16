@@ -418,3 +418,42 @@ test('an equivalent reset timestamp on idle reconnect leaves the reading expired
   const rate_limits = pool.readings(reconnected, now)
   expect(governor(DedicatedConfig.parse({ enabled: true }), { rate_limits }, now).state).toBe('unknown')
 })
+
+test('an idle sync after sleep does not date an old busy reading at wakeup', () => {
+  const pool = new UsagePool()
+  const later = T0 + 31 * 60_000
+  pool.readings(mainState(96, { busy: true }), T0)
+  const rate_limits = pool.readings(mainState(96, { at: iso(later) }), later)
+  expect(governor(DedicatedConfig.parse({}), { rate_limits }, later).state).toBe('unknown')
+})
+
+test('a turn that ended inside the live window dates the reading at the sync', () => {
+  const pool = new UsagePool()
+  const at = T0 + 20_000
+  pool.readings(mainState(50, { busy: true }), T0)
+  expect(seven(pool.readings(mainState(50, { at: iso(at) }), at))?.as_of).toBe(iso(at))
+})
+
+test('a clock moved back between a busy sync and the turn end leaves no future reading', () => {
+  const pool = new UsagePool()
+  pool.readings(mainState(96, { busy: true }), T0)
+  const back = T0 - 2 * 3_600_000
+  pool.readings(mainState(96, { at: iso(back) }), back)
+  const now = back + 40 * 60_000
+  const rate_limits = pool.readings(mainState(96, { at: iso(now) }), now)
+  expect(Date.parse(seven(rate_limits)?.as_of ?? '')).toBeLessThanOrEqual(back)
+  expect(governor(DedicatedConfig.parse({}), { rate_limits }, now).state).toBe('unknown')
+})
+
+test('a changed five-hour figure on idle reconnect dates the unchanged weekly one too, so the governor stays strict', () => {
+  const pool = new UsagePool()
+  const later = T0 + 31 * 60_000
+  const limits = (five: number) => [
+    { kind: 'five_hour', percent: five },
+    { kind: 'seven_day', percent: 96 },
+  ]
+  pool.readings(mainState(undefined, { busy: true, rate_limits: limits(10) }), T0)
+  pool.readings(undefined, later)
+  const rate_limits = pool.readings(mainState(undefined, { at: iso(later), rate_limits: limits(20) }), later)
+  expect(governor(DedicatedConfig.parse({}), { rate_limits }, later).state).toBe('park_all')
+})

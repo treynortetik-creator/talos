@@ -2,7 +2,7 @@
 
 import { ownValue, type ThreadT } from '@talos-app/protocol'
 import { Fragment, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { NavLink, useLocation, useNavigate } from 'react-router'
+import { useLocation, useNavigate } from 'react-router'
 import { useTalos } from '../../lib/client.ts'
 import { useDeviceKeymap } from '../../lib/deviceKeymap.ts'
 import { chordLabel, isMacPlatform, numberedThreads } from '../../lib/keymap.ts'
@@ -10,6 +10,7 @@ import { freshStatus, freshStatuses } from '../../lib/threadStatus.ts'
 import { cn } from '../../ui/cn.ts'
 import { GreekIcon } from '../../ui/GreekIcon.tsx'
 import { IconSidebar, IconThreads } from '../../ui/icons.tsx'
+import { NavLink } from '../../ui/link.tsx'
 import { Mascot } from '../../ui/Mascot.tsx'
 import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
 import { TileGlyph } from '../../ui/TileGlyph.tsx'
@@ -57,13 +58,18 @@ export function useUnreadTotal(): number {
   })
 }
 
+/** One line at any text size: a long label at Largest is cut with an ellipsis rather than wrapping under its icon. */
+function TabLabel({ children }: { children: ReactNode }) {
+  return <span className="max-w-full truncate whitespace-nowrap px-0.5">{children}</span>
+}
+
 export function BottomBar() {
   const bugB = bugPlacement() === 'b'
   const needs = useNeedsYouCount()
   const unreadTotal = useUnreadTotal()
   const item = ({ isActive }: { isActive: boolean }) =>
     cn(
-      'relative flex min-h-[3.75rem] flex-1 flex-col items-center justify-center gap-1 pt-2.5 pb-1.5 text-xs transition-colors duration-[var(--dur-1)] ease-talos',
+      'relative flex min-h-[3.75rem] min-w-0 flex-1 flex-col items-center justify-center gap-1 pt-2.5 pb-1.5 text-xs transition-colors duration-[var(--dur-1)] ease-talos',
       // the terracotta tab indicator: a 3 px bar on the frieze's top edge, plus weight (never colour alone)
       "before:absolute before:inset-x-[22%] before:top-0 before:h-[3px] before:rounded-b-pill before:bg-accent before:opacity-0 before:content-['']",
       isActive ? 'font-semibold text-on-chrome before:opacity-100' : 'text-on-chrome-2',
@@ -79,7 +85,7 @@ export function BottomBar() {
           {unreadTotal > 0 && (
             <span
               data-testid="threads-tab-count"
-              className="absolute -top-1.5 left-[calc(100%-0.5rem)] min-w-5 rounded-pill bg-accent px-1 text-center font-mono text-xs leading-5 text-on-accent shadow-[0_0_0_2px_var(--chrome)]"
+              className="absolute -top-1.5 left-full ml-0.5 min-w-5 rounded-pill bg-accent px-1 text-center font-mono text-xs leading-5 text-on-accent shadow-[0_0_0_2px_var(--chrome)]"
               role="img"
               aria-label={`${unreadTotal} unread`}
             >
@@ -87,14 +93,14 @@ export function BottomBar() {
             </span>
           )}
         </span>
-        Threads
+        <TabLabel>Threads</TabLabel>
       </NavLink>
       <NavLink to="/" end className={item}>
         <span className="relative">
           <GreekIcon name="needs" size={22} />
           {needs > 0 && (
             <span
-              className="absolute -top-1.5 left-[calc(100%-0.5rem)] min-w-5 rounded-pill bg-accent px-1 text-center font-mono text-xs leading-5 text-on-accent shadow-[0_0_0_2px_var(--chrome)]"
+              className="absolute -top-1.5 left-full ml-0.5 min-w-5 rounded-pill bg-accent px-1 text-center font-mono text-xs leading-5 text-on-accent shadow-[0_0_0_2px_var(--chrome)]"
               role="img"
               aria-label={`${needs} need you`}
             >
@@ -102,18 +108,18 @@ export function BottomBar() {
             </span>
           )}
         </span>
-        Needs you
+        <TabLabel>Needs you</TabLabel>
       </NavLink>
       <NavLink to="/schedules" className={item}>
         <span className="relative">
           <TileGlyph glyph="hourglass" size={22} />
           <SchedulesDot />
         </span>
-        Schedules
+        <TabLabel>Schedules</TabLabel>
       </NavLink>
       <NavLink to="/settings" className={item}>
         <GreekIcon name="settings" size={22} />
-        Settings
+        <TabLabel>Settings</TabLabel>
       </NavLink>
       {bugB && (
         <button
@@ -124,7 +130,7 @@ export function BottomBar() {
           className={item({ isActive: false })}
         >
           <GreekIcon name="bug" size={22} />
-          {BUG_LABEL}
+          <TabLabel>{BUG_LABEL}</TabLabel>
         </button>
       )}
     </nav>

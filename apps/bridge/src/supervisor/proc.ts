@@ -4,7 +4,7 @@
 // this file never reads it itself. The host takes a ProcIdentity so a test can fake a reused pid.
 export type RunResult = { ok: boolean; status: number; out: string; err: string; timedOut: boolean }
 
-import { processGroup, processStartTime } from '../proc-identity.ts'
+import { processGroup, processStartTime, sameStart } from '../proc-identity.ts'
 
 /** The pid-identity functions the supervisor needs. */
 export interface ProcIdentity {
@@ -74,7 +74,7 @@ export function signalOwnGroup(id: ProcIdentity, pid: number, started: string, s
   if (!Number.isInteger(pid) || pid <= 1 || pid === process.pid) return false
   if (pid === id.processGroup(process.pid)) return false
   if (leaderAlive(pid)) {
-    if (id.processStartTime(pid) !== started || id.processGroup(pid) !== pid) return false
+    if (!sameStart(started, id.processStartTime(pid)) || id.processGroup(pid) !== pid) return false
   } else if (!groupAlive(pid)) return false
   try {
     process.kill(-pid, signal)

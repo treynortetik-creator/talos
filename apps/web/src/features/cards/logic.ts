@@ -8,6 +8,7 @@ import {
   type CardT,
   cardExpiryMs,
   type Host,
+  isAgentCardKind,
   isBodyEditable,
   payloadHash,
   editedHash as protocolEditedHash,
@@ -160,7 +161,8 @@ function macCollapseLine(card: CardT, o: { agent: string; timeZone?: string; now
     case 'expired':
       return expired()
     case 'superseded':
-      return '↻ Replaced by a newer draft'
+      // an agent's card is a draft; a card the bridge made (the busy-thread offer, a session error) is replaced by a card
+      return isAgentCardKind(card.kind) ? '↻ Replaced by a newer draft' : '↻ Replaced by the newer card below'
     case 'failed':
       // The Mac says nothing ran (the request was gone, Apps were off), or that it cannot tell whether the agent got the
       // decision ('unknown'): "ask it to retry" would be wrong either way. Show the Mac's own words.

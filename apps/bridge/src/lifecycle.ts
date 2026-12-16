@@ -5,9 +5,13 @@ import { existsSync, readFileSync } from 'node:fs'
 import type { BridgePaths } from './config.ts'
 import { readJsonFile, removeFile, writeJsonAtomic } from './fsutil.ts'
 import type { Logger } from './log.ts'
-import { isProcToken, processStartTime } from './proc-identity.ts'
+import { isProcToken, localLstartText, processStartTime, psEnv, sameStart, utcStartToken } from './proc-identity.ts'
 
-export type PidRecord = { pid: number; started_at: string; instance: string }
+/**
+ * `started_at`: the start as ps prints it in local time (what a build before #1776 compares byte for byte, so an app and a bridge of
+ * different builds still agree); `started_utc`: the same start as `utc:<epoch ms>`, which new readers prefer (a zone change does not move it).
+ */
+export type PidRecord = { pid: number; started_at: string; started_utc?: string; instance: string }
 /** `psLstart`: on Linux, ps's own start-time text beside the /proc token in `lstart`, for pid files an older build wrote. */
 export type PsInfo = { lstart: string; command: string; psLstart?: string }
 export const BRIDGE_ENTRY = 'apps/bridge/src/server.ts'
@@ -23,7 +27,11 @@ export const parsePsLine = (line: string): PsInfo => ({
  * /proc cannot answer (the pid went between the two reads) there is no answer at all, never ps's drifting text.
  */
 export function withStableStart(pid: number, info: PsInfo): PsInfo | undefined {
-  if (process.platform !== 'linux') return info
+  if (process.platform !== 'linux') {
+    // ps was asked in UTC (`PS_ENV`): the text becomes a `utc:` token, the same in every time zone (#1776)
+    const token = utcStartToken(info.lstart)
+    return token ? { ...info, lstart: token } : undefined
+  }
   const token = processStartTime(pid)
   return token ? { ...info, lstart: token, psLstart: info.lstart } : undefined
 }
@@ -34,7 +42,7 @@ export function psInfo(pid: number): PsInfo | undefined {
     const r = Bun.spawnSync(['ps', '-p', String(pid), '-o', 'lstart=,command='], {
       stdout: 'pipe',
       stderr: 'ignore',
-      env: { ...process.env, LC_ALL: 'C' }, // lstart text must not depend on the shell's locale
+      env: { ...process.env, ...psEnv() },
     })
     if (r.exitCode !== 0) return undefined
     const line = r.stdout.toString().replace(/\n$/, '')
@@ -52,7 +60,7 @@ export function psInfo(pid: number): PsInfo | undefined {
 export function isOurBridge(rec: PidRecord, ps: (pid: number) => PsInfo | undefined = psInfo): boolean {
   const info = ps(rec.pid)
   if (!info?.command.includes(BRIDGE_ENTRY)) return false
-  if (info.lstart === rec.started_at) return true
+  if (sameStart(rec.started_utc ?? rec.started_at, info.lstart)) return true
   // a pid file from a build before Linux read /proc holds ps's text: that one is compared the old way
   return info.psLstart !== undefined && !isProcToken(rec.started_at) && info.psLstart === rec.started_at
 }
@@ -100,9 +108,12 @@ export async function takeOver(
 }
 
 export function writePidFile(p: BridgePaths, selfPs: (pid: number) => PsInfo | undefined = psInfo): PidRecord {
+  const start = selfPs(process.pid)?.lstart ?? ''
+  const local = localLstartText(start)
   const rec: PidRecord = {
     pid: process.pid,
-    started_at: selfPs(process.pid)?.lstart ?? '',
+    started_at: local ?? start,
+    ...(local ? { started_utc: start } : {}),
     instance: randomBytes(8).toString('hex'),
   }
   writeJsonAtomic(p.pid, rec, 0o600)

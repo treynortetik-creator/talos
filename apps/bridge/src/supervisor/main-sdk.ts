@@ -32,12 +32,12 @@ import { type SdkInput, sdkInput, userText } from '../sdk-thread/input.ts'
 import { type MainAskCards, MainAsks } from '../sdk-thread/main-asks.ts'
 import { SdkOptionsRefused } from '../sdk-thread/options.ts'
 import type { SdkQuery, SdkQueryFn } from '../sdk-thread/port.ts'
-import { bounded, exitOf, TimedOut } from '../sdk-thread/runner-util.ts'
+import { bounded, exitOf } from '../sdk-thread/runner-util.ts'
 import { answerSlash, slashSeat } from '../sdk-thread/slash.ts'
 import { SlashReply } from '../sdk-thread/slash-reply.ts'
 import { spawnDetached } from '../sdk-thread/spawn.ts'
 import { type StartDiag, startFailureFields } from '../sdk-thread/start-diag.ts'
-import { classifyClaudeStartError } from '../sdk-thread/start-errors.ts'
+import { ClaudeResumeMissingError, classifyClaudeStartError } from '../sdk-thread/start-errors.ts'
 import { echoedUuids } from '../sdk-thread/steer.ts'
 import { emptyTaskNotification } from '../sdk-thread/stop-reason.ts'
 import { mainTraceStore } from '../sdk-thread/trace-service.ts'
@@ -56,10 +56,12 @@ import type { MainDeps } from './main-deps.ts'
 import { MAIN_HOLD_RETRY_S } from './main-mac-host.ts'
 import { MAIN_CONNECTION_WARNING } from './main-mcp-scope.ts'
 import { restoredMainMode } from './main-permission-state.ts'
+import { launchConfigDir } from './main-sdk-config-dir.ts'
 import { applyMainPermission, mainResultLine } from './main-sdk-control.ts'
 import { MainMcpSignIn } from './main-sdk-mcp.ts'
 import { MainMcpList } from './main-sdk-mcp-list.ts'
 import { mainSdkOptions } from './main-sdk-options.ts'
+import { startRefusalLine } from './main-sdk-refusal.ts'
 import { type MainModel, mainSettings } from './main-sdk-settings.ts'
 import { MainStreamWatch } from './main-stream-watch.ts'
 import { backoffDelay, CrashLoop, nextAttempt } from './restart-rules.ts'
@@ -93,26 +95,6 @@ function isHomeDir(path: string): boolean {
   } catch {
     return false
   }
-}
-
-function startRefusalLine(error: unknown, stage: string): string {
-  if (error instanceof TimedOut) return 'Claude timed out while starting Main.'
-  if (stage === 'SDK initialization') {
-    const { code, signal } = exitOf(error)
-    if (error instanceof SdkOptionsRefused) return error.message
-    if (signal) return `Claude stopped on signal ${signal} while starting Main.`
-    if (code !== null) return `Claude exited with code ${code} while starting Main.`
-    return 'Claude could not initialize Main’s SDK session.'
-  }
-  if (stage === 'bridge') {
-    const why = error instanceof Error && error.message ? ` (${error.message.replace(/[.!?]+$/, '')})` : ''
-    return `The Talos bridge did not start for Main${why}. Its log is bridge.log in the Talos folder.`
-  }
-  if (error instanceof SyntaxError) return 'Main could not read a launch file because it contains invalid JSON.'
-  if (!(error instanceof Error) || !error.message) return 'Main could not read its launch settings.'
-  if (error.message.startsWith('a stray argument in the plan:'))
-    return 'Main has an unexpected argument in its launch settings.'
-  return /[.!?]$/.test(error.message) ? error.message : `${error.message}.`
 }
 
 type EndReason = MainStopReason | 'model_changed'
@@ -237,6 +219,8 @@ export class MainSdkHost {
   launchEnv() {
     return this.env ? { known: true, env: { ...this.env } } : null
   }
+  /** The session whose SDK start found no conversation in the child's config folder: Main goes back to the pane for it (#1811). */
+  missingFor: string | null = null
   turnIdle() {
     return !this.busy && !this.owed
   }
@@ -317,6 +301,7 @@ export class MainSdkHost {
       const wait = mac?.hold(cfg.agentDir)
       if (wait) return this.hold(wait)
       const env = buildMainEnv(this.d.loginEnv(), cfg.env)
+      launchConfigDir(this.d, cfg, env) // the pane's Claude config folder, which MAIN_LOGIN_ENV leaves out
       this.restoreProcess()
       if (this.process && !(await this.close()))
         return this.waitForChannel('Main is waiting for its previous process group to stop.')
@@ -505,6 +490,7 @@ export class MainSdkHost {
         this.publish()
         return
       }
+      if (initError instanceof ClaudeResumeMissingError) this.missingFor = this.state.sessionId
       const note = initError?.message ?? startRefusalLine(error, stage)
       this.state.note = note
       this.state.stage = stage
@@ -777,7 +763,12 @@ export class MainSdkHost {
       this.d.audit('main_sdk_restart', { session: this.state.sessionId ?? '' })
       await this.launch()
     }
-    if (this.state.phase === 'stopped' && this.state.stopReason === 'start_failed' && this.refusal) {
+    if (
+      this.state.phase === 'stopped' &&
+      this.state.stopReason === 'start_failed' &&
+      this.refusal &&
+      !this.missingFor
+    ) {
       // the owner wrote after the refusal: try once more (a refusal again waits for the next message)
       const wake = mainWake(this.refusal.home)
       if (wake && wake !== this.refusal.wake) {

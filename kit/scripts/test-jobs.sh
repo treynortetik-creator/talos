@@ -249,6 +249,65 @@ python3 "$TJ" enable talos-state-sweep >/dev/null 2>&1 && no "enable switched on
 python3 "$TJ" access talos-state-sweep --restricted --agent-dir "$SB/agent" --kit-dir "$KIT" >/dev/null 2>&1 && no "access --restricted accepted on 0.2.1" || ok "access --restricted refuses on an old Chronos"
 python3 "$TJ" unregister >/dev/null 2>&1
 
+# 8b2. a register that fails before jobs.json is written removes the folders it made, and only those (#1630)
+mkplist "$SB/rt" 0.2.2
+mkdir -p "$JD/talos-state-sweep"; echo "owner's own copy" > "$JD/talos-state-sweep/prompt.md"   # already there before the register
+chmod 500 "$HOME/.config/chronos"
+if ( : > "$HOME/.config/chronos/.probe" ) 2>/dev/null; then
+  rm -f "$HOME/.config/chronos/.probe"; echo "  skip failed-register cleanup check (this user can write a read-only folder)"
+else
+  python3 "$TJ" register --agent-dir "$SB/agent" --kit-dir "$KIT" --full-access >/dev/null 2>&1 && no "register succeeded although jobs.json could not be written" \
+    || { [ ! -e "$JD/talos-morning-brief" ] && [ ! -e "$JD/talos-dream-cycle" ] && ok "a register that fails before jobs.json is written removes the job folders it created" || no "failed register left orphan job folders: $(ls "$JD" | tr '\n' ' ')"; }
+  [ "$(cat "$JD/talos-state-sweep/prompt.md" 2>/dev/null)" = "owner's own copy" ] && ok "a failed register leaves a job folder that already existed untouched" || no "a failed register removed or changed a pre-existing job folder"
+fi
+chmod 700 "$HOME/.config/chronos"
+rm -rf "$JD/talos-state-sweep"
+python3 "$TJ" register --agent-dir "$SB/agent" --kit-dir "$KIT" --full-access >/dev/null 2>&1; n=$(cnt)
+[ "$n" = 10 ] && ok "after a failed register the next one adds all three Claude jobs" || no "retry after a failed register added $n jobs (want 10)"
+python3 "$TJ" unregister >/dev/null 2>&1
+# an interrupt that lands AFTER jobs.json was written must keep the folders the new jobs.json names
+python3 - "$TJ" "$SB/agent" "$KIT" "$JF" "$JD" <<'PY' && ok "an interrupt after jobs.json is written keeps the job folders that file names" || no "an interrupt after the write removed folders the new jobs.json references"
+import importlib.machinery, importlib.util, json, os, sys
+tj, agent, kit, jf, jd = sys.argv[1:6]
+loader = importlib.machinery.SourceFileLoader("talos_jobs_under_test", tj)
+spec = importlib.util.spec_from_loader(loader.name, loader); m = importlib.util.module_from_spec(spec); loader.exec_module(m)
+real = m.write_jobs
+def write_then_interrupt(path, jobs):
+    real(path, jobs)
+    raise KeyboardInterrupt
+m.write_jobs = write_then_interrupt
+try:
+    m.main(["register", "--agent-dir", agent, "--kit-dir", kit, "--full-access"])
+except KeyboardInterrupt:
+    pass
+ids = {j["id"] for j in json.load(open(jf))}
+assert "talos-morning-brief" in ids and os.path.isdir(os.path.join(jd, "talos-morning-brief")), "folder gone"
+PY
+python3 "$TJ" unregister >/dev/null 2>&1
+# the same interrupt, but the reread of jobs.json in the cleanup fails too: nothing it made may be removed
+python3 - "$TJ" "$SB/agent" "$KIT" "$JD" <<'PY' && ok "if jobs.json cannot be reread after an interrupted write, every folder this run made is kept" || no "an unreadable jobs.json after the write made the cleanup remove registered folders"
+import importlib.machinery, importlib.util, os, sys
+tj, agent, kit, jd = sys.argv[1:5]
+loader = importlib.machinery.SourceFileLoader("talos_jobs_under_test2", tj)
+spec = importlib.util.spec_from_loader(loader.name, loader); m = importlib.util.module_from_spec(spec); loader.exec_module(m)
+real_write, real_read, calls = m.write_jobs, m.read_jobs, []
+def write_then_interrupt(path, jobs):
+    real_write(path, jobs)
+    raise KeyboardInterrupt
+def read_once(path):
+    calls.append(1)
+    if len(calls) > 1:
+        raise SystemExit(1)
+    return real_read(path)
+m.write_jobs, m.read_jobs = write_then_interrupt, read_once
+try:
+    m.main(["register", "--agent-dir", agent, "--kit-dir", kit, "--full-access"])
+except KeyboardInterrupt:
+    pass
+assert os.path.isdir(os.path.join(jd, "talos-morning-brief")) and os.path.isdir(os.path.join(jd, "talos-dream-cycle")), "folder gone"
+PY
+python3 "$TJ" unregister >/dev/null 2>&1
+
 # 8c2. THE REVIEW'S CASE: the clone Talos made is 0.2.2 (chronos-dir says so) but launchd still runs an older copy
 mkdir -p "$HOME/.config/talos" "$SB/clone022/lib"; printf 'VERSION = "0.2.2"\n' > "$SB/clone022/lib/chronoslib.py"; printf '%s\n' "$SB/clone022" > "$HOME/.config/talos/chronos-dir"
 mkplist "$SB/rt" 0.2.1

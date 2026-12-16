@@ -131,7 +131,9 @@ export class TerminalFlip {
     const r = this.read()
     const now = this.p.clock.now()
     if (rt === 'cli' && r[thread]) {
-      r[thread] = { ...(r[thread] ?? NEW), deadline: now + TERMINAL_RETURN_MS }
+      // reopening takes back a return still owed from an earlier close
+      const { back: _, ...rec } = r[thread]
+      r[thread] = { ...rec, deadline: now + TERMINAL_RETURN_MS }
       this.write(r)
       this.askPane(thread)
       return 'flipped'

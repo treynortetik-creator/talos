@@ -78,8 +78,8 @@ public final class SdkHelperRestarter: @unchecked Sendable {
   private let lock = NSLock()
   private var answers: [String: AutoUpdate.MainRestart] = [:]
   private var told = Set<String>()
-  private let run: SuperviseAgentRunner.Run
-  private let uid: uid_t
+  let run: SuperviseAgentRunner.Run
+  let uid: uid_t
   private let started: @Sendable (Int32) -> Date?
   public init(
     uid: uid_t = getuid(), via run: @escaping SuperviseAgentRunner.Run = SuperviseAgentRunner.realRun,

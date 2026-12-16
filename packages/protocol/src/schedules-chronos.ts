@@ -161,6 +161,9 @@ export const ChronosApproved = z
     guard: z.string().nullable(),
     approved_at: IsoTs,
     via: z.enum(['api_apply', 'ui', 'adopt', 'migrate']),
+    // the mode and tools as approved (#1765); a record from before Chronos kept them has neither. A bad value is dropped, never a refusal
+    permissions: z.enum(['command', 'restricted', 'full']).optional().catch(undefined),
+    allowed_tools: z.array(z.string()).optional().catch(undefined),
   })
   .nullable()
 export const ChronosConfigSetOk = z.strictObject({

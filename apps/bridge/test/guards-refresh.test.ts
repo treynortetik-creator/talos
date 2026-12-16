@@ -32,7 +32,7 @@ import {
 } from '../src/guards/install.ts'
 import { REFRESH_LINE, runGuardsRefresh } from '../src/guards/refresh.ts'
 import { buildGuardConfig, denyRules, guardDecision } from '../src/guards/rules.ts'
-import { processStartTime } from '../src/proc-identity.ts'
+import { localLstartText, processStartTime } from '../src/proc-identity.ts'
 import { refusedForWorkers } from '../src/worker/cli-refusal.ts'
 
 // Several cases start the CLI and its installed hooks repeatedly, including when run directly with Bun.
@@ -961,4 +961,21 @@ describe('the app hooks (`bun run --cwd <bridge> --silent cli hook <event>`) sta
     expect(p.stdout.toString().trim()).toBe('unset')
     expect(existsSync(join(x.w, 'preload-ran'))).toBe(false)
   })
+})
+
+describe('guards refresh: a lock from the build before #1776', () => {
+  // skip: Linux reads /proc, where the start was never ps's local text
+  test.skipIf(process.platform === 'linux')(
+    'R1-1: a live holder whose start is local ps text is still busy, not taken over',
+    () => {
+      const x = world()
+      install(x)
+      const lock = join(x.guards, '.refresh.lock')
+      // the old build's lock text: ps's local lstart, rebuilt from the start token (no spawn: test-bridge-spawn polices those)
+      const text = localLstartText(processStartTime(process.pid) ?? '')
+      expect(text).toBeTruthy()
+      writeFileSync(lock, `${process.pid} ${text}`)
+      expect(refresh(x, { bun: cellarBun(x, '5.0.0') }).line).toBe(`${REFRESH_LINE} refused busy`)
+    },
+  )
 })

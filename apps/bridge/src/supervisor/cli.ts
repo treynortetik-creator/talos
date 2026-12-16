@@ -50,6 +50,7 @@ import {
 } from '../worker-lifecycle/index.ts'
 import { handOffConversationSeen, handOffSessionId } from './desktop-session-handoff.ts'
 import { firstStartWiring } from './first-start-wiring.ts'
+import { takeLockRecorded } from './helper-record.ts'
 import { buildLaunchEnv, processEnv } from './launch-env.ts'
 import { isMacAppHome, readSupervisorConfig } from './main-config.ts'
 import { macMainWiring } from './main-mac-wiring.ts'
@@ -558,7 +559,7 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
   delete process.env.TALOS_SUPERVISE_APP
   const first = readSupervisorConfig(home, userHome)
   if ('error' in first) return refusedSettings(io, audit, first.error, superviseHost.platform === 'darwin')
-  if (!takeLock(home)) return refusedSecond(io, audit, lockHolder(home))
+  if (!takeLockRecorded(home, audit)) return refusedSecond(io, audit, lockHolder(home))
   const socket = testSocket(audit)
   if (socket === null) {
     releaseLock(home)

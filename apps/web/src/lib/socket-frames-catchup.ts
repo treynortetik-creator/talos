@@ -1,6 +1,7 @@
 // What happens after a connection: `ready`, catch-up batches (the lastSeq logic), the reset, and history pages.
 // Handlers of the frame switch in socketClient.ts, which dispatches to them. Each reads the closure through ctx.
 import { cardExpiryMs, type FrameOf, hostOf, parseFrame } from '@talos-app/protocol'
+import { placePage, placeSeqOf } from './historyPlace.ts'
 import { rememberHost } from './hostWords.ts'
 import type { FrameContext } from './socket-frames-context.ts'
 import { unknownOfFrame } from './unknownFrames.ts'
@@ -76,7 +77,7 @@ export function onCatchupReset(ctx: FrameContext, frame: FrameOf<'catchup.reset'
       Object.entries(s.messages).map(([t, list]) => [
         t,
         // A row the relay gave up on (D38) is the only copy of the owner's text once the buffer dropped it: it stays.
-        list.filter((m) => m.seq === undefined || m.seq >= frame.min_seq || m.receipt === 'not_delivered'),
+        list.filter((m) => (placeSeqOf(m) ?? frame.min_seq) >= frame.min_seq || m.receipt === 'not_delivered'),
       ]),
     ),
     // Exactly the relay's floor, also when that is BELOW what this device holds (a restored relay: the device is ahead). A
@@ -112,7 +113,7 @@ export function onHistoryPage(ctx: FrameContext, frame: FrameOf<'history.page'>)
   // Dropped, not merged: beside rows from after the wipe it would leave a hole nobody asks for again.
   const stale = gen !== undefined && gen !== resetGen
   if (!contextRequests.has(frame.request_id) && !stale) {
-    for (const m of frame.messages) if (m.thread_id === asked) upsertMessage(m)
+    for (const m of placePage(frame.messages.filter((x) => x.thread_id === asked))) upsertMessage(m)
     // A page with no `before_seq` is the thread's newest. On a device that has never caught up (`lastSeq` 0) the
     // relay sends no catch-up on the next hello (relay hub-app-conn appHello: only when last_seq > 0), so what this page
     // holds is where the device now stands. Only a request made at lastSeq 0 is in `latestRequests`, and it counts only

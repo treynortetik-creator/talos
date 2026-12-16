@@ -3,6 +3,7 @@
 import type { CardT, DeviceKey, Frame, FrameOf, MessageT } from '@talos-app/protocol'
 import type { StoreApi } from 'zustand/vanilla'
 import type { ClientState, TalosClientError } from './client.ts'
+import type { SocketCtx } from './socket-ctx.ts'
 import type { InboxOutcome } from './socket-types.ts'
 import type { OutboxEntry } from './socketClient.ts'
 import type { createUnknownNotes } from './unknownFrames.ts'
@@ -55,6 +56,7 @@ export type FrameContext = {
   historyWaiters: Map<string, (p: FrameOf<'history.page'>) => void>
   historyErrors: Map<string, (e: TalosClientError) => void>
   inboxSettled: (frameId: string, outcome?: InboxOutcome) => boolean
+  refreshUnlisted: SocketCtx['refreshUnlisted']
   onAcked: (frameId: string) => Promise<void>
   flushOutbox: () => Promise<void>
   flushReads: () => void

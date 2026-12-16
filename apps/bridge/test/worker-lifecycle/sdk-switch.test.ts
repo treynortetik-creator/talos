@@ -114,6 +114,30 @@ describe('a start held for the SDK side outlives the cap hold', () => {
   })
 })
 
+describe('a start held for the SDK side, then for the cap', () => {
+  it('gets the whole cap hold from when the SDK side lets go, said as a cap hold, and is dropped only after it', async () => {
+    let owns = true
+    // another thread's SDK session holds the only slot
+    const x = setup({ saved: () => true, maxLive: () => 1, sdk: { owns: () => owns, live: () => 1 } })
+    const heldForCap = () => x.audit.filter(([a, f]) => a === 'worker_start_held' && f?.why === 'cap')
+    const dropped = () => x.audit.filter(([a]) => a === 'worker_cap_dropped')
+    await x.tick()
+    giveSession(x.home, 'trip', S)
+    await x.m.start('trip')
+    for (let i = 0; i < 10; i++) await x.tick(30) // the SDK side's turn runs five minutes
+    owns = false // the SDK side let go of this thread; the slot is still another SDK session's
+    await x.tick()
+    await x.tick(5)
+    expect(dropped()).toEqual([])
+    expect(heldForCap().length).toBe(1) // said once, not at every ask
+    expect(x.hosts.get('trip')?.launches ?? []).toEqual([])
+    await x.tick(110)
+    expect(dropped()).toEqual([])
+    await x.tick(10) // past the cap hold's own 120 s
+    expect(dropped().length).toBe(1)
+  })
+})
+
 describe('a fresh start tapped while the SDK side still holds the thread', () => {
   it('is kept for the start that follows: it begins a new conversation, not the old one', async () => {
     let owns = true

@@ -474,6 +474,8 @@ def cmd_register(a):
             die("the shipped template is invalid: %s" % "; ".join(errs))
     os.makedirs(jd, exist_ok=True)
     added, kept, skipped, restricted_skipped = [], [], [], []
+    writing = False
+    made = []        # job folders this run created: removed again if the run fails before jobs.json is written
     cv = chronos_version()
     old_chronos = None if a.full_access else restricted_blocker()
     if re.search(r"\s", agent) and not a.full_access:
@@ -481,40 +483,52 @@ def cmd_register(a):
               "cannot be matched reliably, so those jobs would be refused their own scripts (they fail closed, loudly). "
               "Use a folder name without spaces, or --full-access if you accept unrestricted scheduled runs." % agent)
     with JobsLock(jf):
-        jobs = read_jobs(jf)
-        have = set(str(j.get("id")) for j in jobs if isinstance(j, dict))
-        for j in tmpl:
-            jid = j["id"]
-            if jid in have or (not is_command(j) and os.path.exists(os.path.join(jd, jid))):
-                kept.append(jid)
-                continue
-            if is_command(j):
-                if cv is not None and cv < COMMAND_MIN_CHRONOS:
-                    skipped.append((jid, ".".join(str(x) for x in cv)))
+        try:
+            jobs = read_jobs(jf)
+            have = set(str(j.get("id")) for j in jobs if isinstance(j, dict))
+            for j in tmpl:
+                jid = j["id"]
+                if jid in have or (not is_command(j) and os.path.exists(os.path.join(jd, jid))):
+                    kept.append(jid)
                     continue
-                rec = render_job(j, agent)
+                if is_command(j):
+                    if cv is not None and cv < COMMAND_MIN_CHRONOS:
+                        skipped.append((jid, ".".join(str(x) for x in cv)))
+                        continue
+                    rec = render_job(j, agent)
+                    rec["created"] = rec["updated"] = now_iso()
+                    jobs.append(rec)
+                    added.append(jid)
+                    continue
+                if is_restricted(j) and not a.full_access and old_chronos:
+                    restricted_skipped.append((jid, old_chronos))
+                    continue
+                src = os.path.join(kit, "jobs", jid)
+                dst = os.path.join(jd, jid)
+                os.makedirs(dst)
+                made.append(dst)
+                for fname in ("prompt.md", "guard.md"):
+                    sp = os.path.join(src, fname)
+                    if os.path.isfile(sp):
+                        text = open(sp, encoding="utf-8").read().replace(PLACEHOLDER, agent)
+                        with open(os.path.join(dst, fname), "w", encoding="utf-8") as fh:
+                            fh.write(text)
+                rec = render_job(j, agent, a.full_access)
                 rec["created"] = rec["updated"] = now_iso()
                 jobs.append(rec)
                 added.append(jid)
-                continue
-            if is_restricted(j) and not a.full_access and old_chronos:
-                restricted_skipped.append((jid, old_chronos))
-                continue
-            src = os.path.join(kit, "jobs", jid)
-            dst = os.path.join(jd, jid)
-            os.makedirs(dst)
-            for fname in ("prompt.md", "guard.md"):
-                sp = os.path.join(src, fname)
-                if os.path.isfile(sp):
-                    text = open(sp, encoding="utf-8").read().replace(PLACEHOLDER, agent)
-                    with open(os.path.join(dst, fname), "w", encoding="utf-8") as fh:
-                        fh.write(text)
-            rec = render_job(j, agent, a.full_access)
-            rec["created"] = rec["updated"] = now_iso()
-            jobs.append(rec)
-            added.append(jid)
-        if added:
-            write_jobs(jf, jobs)
+            if added:
+                writing = True
+                write_jobs(jf, jobs)
+        except BaseException:
+            try:        # an interrupt can land just after jobs.json was replaced: a folder that file names is a registered job, keep it
+                named = set(str(j.get("id")) for j in read_jobs(jf) if isinstance(j, dict))
+            except BaseException:
+                named = set(os.path.basename(d) for d in made) if writing else set()    # cannot tell what the write left: keep all
+            for d in made:
+                if os.path.basename(d) not in named:
+                    shutil.rmtree(d, ignore_errors=True)
+            raise
     for jid in added:
         print("  registered %s (disabled)" % jid)
     for jid in kept:

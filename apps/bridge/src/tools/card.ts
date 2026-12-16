@@ -117,6 +117,7 @@ export const card: ToolRecord = {
   },
   async handler(ctx, args) {
     let claimed: string | null = null
+    let replacesPending = false
     try {
       // Only the bridge's schedule path mints kind:'schedule' (docs/SCHEDULES.md S6.1, S8.4); the agent uses schedule_propose.
       if (args.kind === 'schedule')
@@ -242,14 +243,15 @@ export const card: ToolRecord = {
           `invalid card: ${issues.join(', ')}${issues.includes('duplicate_field_key') ? ' (each field key may be used once)' : ''}`,
         )
       c.payload_hash = payloadHash(bindingFrom(c))
-      // "Always allow" (always-allow.ts): a send kind the owner always allows is approved now, with no card; read from config at
-      // this moment, so a kind he removed a second ago is a card again
-      if (alwaysAllowedNow(ctx, c.kind) && cardOffersAlways(c, ctx.config.config))
-        return ok(await allowWithoutCard(ctx, c))
-      const createFrame = cardCreateFrame(nowMs, c)
-      assertFrameFits(createFrame) // a schema-valid card can still be over the relay's frame limit; refuse it up front
-      // From here to `ledger.create` there is no await: the supersede check, the count of pending cards and the card itself are
-      // one step, so two cards made at the same moment cannot both pass a check the other has not yet changed.
+      const withdraw = (id: string) => {
+        ctx.expiry?.cancel(id)
+        ctx.transport
+          .sendDurable(cardUpdateFrame(nowMs, { card_id: id, state: 'superseded', reason: 'superseded' }))
+          .catch((e) => ctx.log.warn('card.update not sent', { error: (e as Error).message }))
+      }
+      // From here to `ledger.create` (or to the close of the old card, for a pass without a card) there is no await: the supersede
+      // check, the count of pending cards and the card itself are one step, so two cards made at the same moment cannot both pass
+      // a check the other has not yet changed.
       if (typeof c.supersedes === 'string') {
         const t = ctx.ledger.get(c.supersedes)
         if (t && t.thread_id !== threadId) throw new ToolError('supersedes must name a pending card in the same thread')
@@ -257,13 +259,42 @@ export const card: ToolRecord = {
         // retiring one would leave the owner a look-alike in its place
         if (t && (t.actor !== 'agent' || !isAgentCardKind(t.binding.kind)))
           throw new ToolError('supersedes must name one of your own cards, not one Talos made')
-        const usable = t?.state === 'pending' && !superseding.has(c.supersedes)
+        // an approval can arrive during the awaits above: a second card beside it would let the same thing be sent twice
+        if (t?.resolution?.action === 'primary')
+          throw new ToolError(
+            `supersedes names card ${c.supersedes}, which the owner already approved: no new card made (leave supersedes out to ask for something new)`,
+          )
+        replacesPending = t?.state === 'pending'
+        const usable = replacesPending && !superseding.has(c.supersedes)
         if (hbJob && !usable) throw new ToolError('supersedes must name a pending card in the same thread')
         if (usable) {
           superseding.add(c.supersedes)
           claimed = c.supersedes
         }
       }
+      // "Always allow" (always-allow.ts): a send kind the owner always allows is approved now, with no card; read from config at
+      // this moment, so a kind he removed a second ago is a card again
+      if (alwaysAllowedNow(ctx, c.kind) && cardOffersAlways(c, ctx.config.config)) {
+        // A replacement of that card may be pending, or still being sent, or already approved: letting this one pass too would put
+        // two versions out
+        if (c.supersedes) {
+          const waiting = ctx.ledger.pendingReplacement(c.supersedes)
+          if (waiting)
+            throw new ToolError(
+              `supersedes names card ${c.supersedes}, whose replacement card ${waiting.id} is still waiting for the owner: no new card made (wait for the owner to decide ${waiting.id})`,
+            )
+          const approved = ctx.ledger.decidedReplacement(c.supersedes)
+          if (approved?.resolution?.action === 'primary')
+            throw new ToolError(
+              `supersedes names card ${c.supersedes}, whose replacement ${approved.id} the owner already approved: no new card made (leave supersedes out to ask for something new)`,
+            )
+        }
+        // no card is made, so the one it replaces is closed here, before the notice is awaited
+        if (c.supersedes && ctx.ledger.supersede(c.supersedes)) withdraw(c.supersedes)
+        return ok(await allowWithoutCard(ctx, c))
+      }
+      const createFrame = cardCreateFrame(nowMs, c)
+      assertFrameFits(createFrame) // a schema-valid card can still be over the relay's frame limit; refuse it up front
       if (hbJob && claimed === null) {
         const waiting = ctx.ledger
           .list('pending')
@@ -286,12 +317,21 @@ export const card: ToolRecord = {
         }
         throw e
       }
-      if (c.supersedes && ctx.ledger.supersede(c.supersedes)) {
-        ctx.expiry?.cancel(c.supersedes)
-        ctx.transport
-          .sendDurable(cardUpdateFrame(nowMs, { card_id: c.supersedes, state: 'superseded', reason: 'superseded' }))
-          .catch((e) => ctx.log.warn('card.update not sent', { error: (e as Error).message }))
+      // The owner can decide the old card while the send waits. The ledger has then retired this one (CardLedger.resolve).
+      const decided = c.supersedes ? ctx.ledger.decidedReplacement(c.id) : undefined
+      if (decided && ctx.ledger.get(c.id)?.state === 'superseded') {
+        withdraw(c.id)
+        throw new ToolError(
+          `supersedes failed: the owner already decided card ${decided.id} (${decided.resolution?.action}) while its replacement was being sent. The replacement ${c.id} was withdrawn; follow the decision on ${decided.id}`,
+        )
       }
+      // The old card is already superseded here when the owner decided this one first: the app is still to be told
+      if (
+        c.supersedes &&
+        (ctx.ledger.supersede(c.supersedes) ||
+          (replacesPending && ctx.ledger.get(c.supersedes)?.state === 'superseded'))
+      )
+        withdraw(c.supersedes)
       ctx.expiry?.sync()
       try {
         ctx.seen.answered(threadId, answeredIds)

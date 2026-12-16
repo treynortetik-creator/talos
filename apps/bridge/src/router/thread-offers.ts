@@ -123,7 +123,10 @@ export class ThreadOffers {
   private readonly handling = new Set<string>()
   /** Hand-overs that failed, by message id: how many repeats were made and when the next may be. In memory: a start repeats them anyway. */
   /** The takes (by their stamp) whose "Main is taking it, as you asked" is already said. */
-  private readonly noticed = new Set<number>()
+  /** Shared with the router's start (resume), so a take is told "as you asked" once per start, whichever path repeats its messages. */
+  readonly noticed = new Set<number>()
+  /** The first look of this start has looked for takes whose hand-over row was never written. */
+  private recovered = false
   private readonly failedTakes = new Map<string, { tries: number; next: number }>()
 
   constructor(
@@ -173,11 +176,36 @@ export class ThreadOffers {
   // ---- the look -------------------------------------------------------------------------------------------------------
 
   private async pass(): Promise<void> {
+    await this.finishLostTakes()
     this.sweep()
     await this.settleDecided()
     await this.completeTakes()
     this.retryTakes()
     await this.cards()
+  }
+
+  /**
+   * The first look after a start (1760): a take whose claim for Main stands but whose `main_handover` row was never written (its insert threw,
+   * then the hand-over failed and the bridge stopped before the retry list, which is in memory, was used). Its offer row is still there, so
+   * Main has not got it. Each one is put in `failedTakes`, due now: that keeps `sweep` from dropping it, and `retryTakes` (this same look)
+   * writes the row and starts the router's own repeat, with the same bounded backoff and give-up as a failure in this run. Only once per
+   * start, and after any take already in flight. Never a worker's claim, never a message whose offer is gone (Main has it), never one with a
+   * row (resume repeats those). A double fault (the row insert failed AND a crash, or a failed `endMainHandover` after Main's emit) can
+   * repeat a message Main already has: a duplicate rather than a loss, as for any late hand-over (router.claimLate).
+   */
+  private async finishLostTakes(): Promise<void> {
+    if (this.recovered) return
+    this.recovered = true
+    await this.chain
+    if (this.ctx.closing) return
+    const { store } = this.d
+    const now = this.ctx.clock.now()
+    for (const o of store.allOffers()) {
+      const id = o.message_id
+      if (o.taken_at === null || store.claimedBy(id) !== 'main' || store.hasMainHandover(id) || !store.route(id))
+        continue
+      if (!this.failedTakes.has(id)) this.failedTakes.set(id, { tries: 0, next: now })
+    }
   }
 
   /** What changed in the store since the last look: answered by the session, gone, a card tap parked too long. */

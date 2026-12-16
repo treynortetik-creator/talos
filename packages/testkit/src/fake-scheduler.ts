@@ -69,7 +69,14 @@ type Claim = {
   claimedMs: number
 }
 type Run = { run: ScheduleRunT; report: string; closed: boolean; startedMs: number }
-type Approved = { contentHash: string; prompt: string; guard: string | null; approvedAt: string; via: string }
+type Approved = {
+  contentHash: string
+  prompt: string
+  guard: string | null
+  approvedAt: string
+  via: string
+  tools: { permissions: Rec['permissions']; allowed_tools: string[] }
+}
 
 export type FakeSchedulerOptions = {
   tz?: string
@@ -250,6 +257,7 @@ export class FakeScheduler implements SchedulerAdapter {
       guard: j.guard,
       approvedAt: this.iso(),
       via,
+      tools: { permissions: j.rec.permissions, allowed_tools: [...j.rec.allowed_tools] },
     })
   }
   private scheduledOn(rec: Rec, ds: string): boolean {
@@ -570,7 +578,9 @@ export class FakeScheduler implements SchedulerAdapter {
   async approved(id: string) {
     this.calls.push('approved')
     const a = this.approvedRecs.get(id)
-    return a ? { contentHash: a.contentHash, prompt: a.prompt, guard: a.guard, approvedAt: a.approvedAt } : null
+    return a
+      ? { contentHash: a.contentHash, prompt: a.prompt, guard: a.guard, approvedAt: a.approvedAt, tools: a.tools }
+      : null
   }
 
   async dueForSession(): Promise<DueForSession[]> {

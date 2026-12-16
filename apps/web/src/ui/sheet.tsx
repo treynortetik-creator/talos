@@ -1,5 +1,5 @@
 import * as DialogPrimitive from '@radix-ui/react-dialog'
-import { type ComponentProps, useEffect } from 'react'
+import { type ComponentProps, type MutableRefObject, useEffect, useRef, useState } from 'react'
 import { cn } from './cn.ts'
 import { OVERLAY_LAYER } from './layers.ts'
 
@@ -27,12 +27,36 @@ function MarkClosed() {
   return null
 }
 
+type Opener = { el: HTMLElement; ring: boolean } | null
+
+/** What had focus as the sheet drew (the opener, even when it is no SheetTrigger), and whether it showed a keyboard ring. */
+function readOpener(): Opener {
+  const el = document.activeElement
+  if (!(el instanceof HTMLElement) || el === document.body) return null
+  let ring = false
+  try {
+    ring = el.matches(':focus-visible')
+  } catch {}
+  return { el, ring }
+}
+
+/** Mounts with the sheet's content (SheetContent itself renders while closed): notes the opener as the sheet draws. */
+function NoteOpener({ into }: { into: MutableRefObject<Opener> }) {
+  // Read while rendering: the content's own focus move comes later, in an effect.
+  useState(() => {
+    into.current = readOpener()
+  })
+  return null
+}
+
 export function SheetContent({
   className,
   children,
   side = 'bottom',
+  onCloseAutoFocus,
   ...props
 }: ComponentProps<typeof DialogPrimitive.Content> & { side?: 'bottom' | 'right' | 'left' }) {
+  const opener = useRef<Opener>(null)
   return (
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay className={cn('fixed inset-0 bg-black/50', OVERLAY_LAYER)} />
@@ -46,8 +70,18 @@ export function SheetContent({
           className,
         )}
         data-side={side}
+        // Closing hands focus back to the opener. A script focus does not always paint the ring (WebKit), so one opened from the
+        // keyboard gets it forced. A caller that handles the close itself (preventDefault) keeps doing so.
+        onCloseAutoFocus={(e) => {
+          onCloseAutoFocus?.(e)
+          const back = opener.current
+          if (e.defaultPrevented || !back?.el.isConnected) return
+          e.preventDefault()
+          back.el.focus(back.ring ? ({ focusVisible: true } as FocusOptions) : undefined)
+        }}
         {...props}
       >
+        <NoteOpener into={opener} />
         <MarkClosed />
         {children}
       </DialogPrimitive.Content>

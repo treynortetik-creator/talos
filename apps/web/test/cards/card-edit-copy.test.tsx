@@ -21,7 +21,7 @@ describe('CardView: Copy while editing', () => {
     const changed = 'Updated release notes 🌙 שלום'
     const box = screen.getByRole('textbox', { name: 'Message body' })
     fireEvent.change(box, { target: { value: changed } })
-    await userEvent.click(screen.getByRole('button', { name: 'More' }))
+    await userEvent.click(screen.getByRole('button', { name: /^More actions for/ }))
     await userEvent.click(screen.getByRole('menuitem', { name: 'Copy' }))
     await waitFor(() => expect(written.length).toBe(1))
     expect(written[0]).toContain(changed)

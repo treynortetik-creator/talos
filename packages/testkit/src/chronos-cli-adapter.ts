@@ -217,9 +217,21 @@ export class ChronosCliAdapter implements SchedulerAdapter {
       prompt: string
       guard: string | null
       approved_at: string
+      permissions?: 'command' | 'full' | 'restricted'
+      allowed_tools?: string[]
     } | null
     if (!r || this.err(r)) return null
-    return { contentHash: r.content_hash, prompt: r.prompt, guard: r.guard, approvedAt: r.approved_at }
+    const tools =
+      r.permissions !== undefined && Array.isArray(r.allowed_tools)
+        ? { permissions: r.permissions, allowed_tools: r.allowed_tools }
+        : undefined
+    return {
+      contentHash: r.content_hash,
+      prompt: r.prompt,
+      guard: r.guard,
+      approvedAt: r.approved_at,
+      ...(tools ? { tools } : {}),
+    }
   }
 
   async dueForSession(): Promise<DueForSession[]> {

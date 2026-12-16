@@ -2,8 +2,8 @@
 // things that happened, how it is going right now, and what runs next.
 
 import type { ThreadT } from '@talos-app/protocol'
-import { Link } from 'react-router'
 import { useThreadStatus } from '../../../lib/threadStatus.ts'
+import { Link } from '../../../ui/link.tsx'
 import { CardView } from '../../cards/CardView.tsx'
 import { useAwaitingOwner } from '../../cards/useAwaitingOwner.ts'
 import { countdownText, nextJob } from '../../schedules/logic.ts'

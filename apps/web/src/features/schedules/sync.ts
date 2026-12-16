@@ -1,6 +1,6 @@
 // Keeps the Schedules slice fresh (docs/SCHEDULES.md S5.2): loads the cached snapshot from IndexedDB, asks the Mac for the
 // real one, applies `schedule.status` (health directly, rows by one re-fetch), and caches every new snapshot. One
-// in-flight `schedules.list` per client, however many components ask.
+// in-flight `schedules.list` per client and at most one queued behind it, however many components ask.
 import type { ScheduleSnapshotT } from '@talos-app/protocol'
 import { useEffect, useMemo } from 'react'
 import { type ClientState, type TalosClient, TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
@@ -9,8 +9,12 @@ import { useStorage } from '../../lib/storageContext.tsx'
 import { navDot, needsRefetch, revsOf } from './logic.ts'
 
 const CACHE_KEY = 'snapshot'
-/** The `schedules.list` running now, per client; `token` tells a request apart from one started after it was abandoned. */
-const inflight = new WeakMap<TalosClient, { token: object; p: Promise<void>; ac: AbortController }>()
+/** The `schedules.list` running now, per client; `token` tells a request apart from one started after it was abandoned, and
+ * `next` is the one queued behind it. */
+const inflight = new WeakMap<
+  TalosClient,
+  { token: object; p: Promise<void>; ac: AbortController; next?: Promise<void> }
+>()
 /** How many requests each client has started: the newest one is the only one whose failure is shown. */
 const latest = new WeakMap<TalosClient, number>()
 
@@ -30,10 +34,17 @@ function errorName(e: unknown, current: string | null): string {
   return 'internal'
 }
 
-/** One `schedules.list`, shared by everyone who asks while it is running. */
+/**
+ * A `schedules.list` taken after this call. One already running may have been read on the Mac before the change that
+ * prompted the ask, so one more is queued behind it, shared by everyone who asks while it runs.
+ */
 export function refreshSchedules(client: TalosClient): Promise<void> {
   const cur = inflight.get(client)
-  if (cur) return cur.p
+  if (cur) {
+    // abandoned (the Mac went away): nothing is queued, the refresh when it is back asks afresh
+    cur.next ??= cur.p.then(() => (cur.ac.signal.aborted ? undefined : refreshSchedules(client)))
+    return cur.next
+  }
   const token = {}
   const ac = new AbortController()
   // a request may speak only while no newer one has started: an abandoned one's late failure is not news
@@ -101,7 +112,7 @@ export async function loadCached(
 
 /**
  * Mounted once in the shell chrome: cache, first load, reconnect load, `schedule.status` handling, and the cache write.
- * Safe to mount twice (the in-flight list is shared).
+ * Safe to mount twice (the in-flight and queued lists are shared).
  */
 export function useSchedulesSync(): void {
   const client = useTalosClient()

@@ -182,12 +182,14 @@ export async function addFromOwnerTap(ctx: BridgeContext, kind: string, threadId
 /**
  * A card the bridge itself made (a schedule or undo card) for a kind the owner always allows: approved at once, as his tap
  * would have, with no card shown. `apply` is the same handler his tap would call. False (and the card is left as it is) when
- * the kind is not granted, the card does not qualify, or the ledger refuses.
+ * the kind is not granted, the card does not qualify, or the ledger refuses. `onApproved` runs as soon as the ledger takes the
+ * approval, before anything is awaited.
  */
 export async function passBridgeCard(
   ctx: BridgeContext,
   card: CardT,
   apply: (row: LedgerRow, approved: CardBinding) => void | Promise<void>,
+  onApproved?: () => void,
 ): Promise<boolean> {
   if (!alwaysAllowedNow(ctx, card.kind) || !cardOffersAlways(card, ctx.config.config)) return false
   const nowMs = ctx.clock.now()
@@ -198,6 +200,7 @@ export async function passBridgeCard(
   )
   if (!out.ok) return false
   ctx.expiry?.cancel(card.id)
+  onApproved?.()
   await allowWithoutCard(ctx, card)
   await apply(out.row, out.approved)
   return true

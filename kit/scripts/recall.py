@@ -100,8 +100,17 @@ def venv_python():
     return os.path.join(base, "talos", "venv", "bin", "python")
 
 
+# Chinese, Japanese and Korean names are often two characters, so those words count from two.
+_SHORT_OK = re.compile("[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
+# rg matches raw bytes-as-text and cannot fold accents, so a note holding any accented Latin letter, combining mark or
+# compatibility letter is always read; the Python match on folded text then decides.
+_RG_MAY_FOLD = (r"[\x{00C0}-\x{024F}\x{0300}-\x{036F}\x{1100}-\x{11FF}\x{1E00}-\x{1EFF}\x{212A}\x{212B}"
+                r"\x{3099}\x{309A}\x{FB00}-\x{FB06}]")
+
+
 def terms(query):
-    return [w for w in re.findall(r"[a-z0-9][a-z0-9\-]+", query.lower()) if w not in STOP and len(w) > 2]
+    return [w for w in recall_rank.words(query)
+            if w not in STOP and (len(w) > 2 or (len(w) == 2 and _SHORT_OK.search(w)))]
 
 
 # ------------------------------------------------------------------------------------------- lexical arm
@@ -200,16 +209,16 @@ def _note_rg_fallback(why):
 
 
 def _rg_candidates(ws):
-    """Set of corpus files that contain at least one of the words (rg: fixed strings, case-insensitive). Raises on any rg
-    problem, so the caller falls back. rg only narrows the notes that are read; it never decides a score."""
+    """Set of corpus files that may contain one of the words (case-insensitive; a word from terms() has no regex characters),
+    plus those whose text folding could change. Raises on any rg problem, so the caller falls back. rg only narrows the notes that are read; it never decides a score."""
     rg = find_rg()
     if not rg:
         raise RuntimeError("no rg binary")
     roots = [os.path.join(ROOT, d) for d in corpus.corpus_dirs(ROOT) if os.path.isdir(os.path.join(ROOT, d))]
     if not roots:
         return set()
-    cmd = [rg, "-l", "-i", "-F", "-a", "--no-config", "--no-messages", "--hidden", "--no-ignore", "--iglob", "*.md"]
-    for w in dict.fromkeys(ws):
+    cmd = [rg, "-l", "-i", "-a", "--no-config", "--no-messages", "--hidden", "--no-ignore", "--iglob", "*.md"]
+    for w in list(dict.fromkeys(ws)) + [_RG_MAY_FOLD]:
         cmd += ["-e", w]
     r = subprocess.run(cmd + ["--"] + roots, capture_output=True, text=True, timeout=RG_TIMEOUT, stdin=subprocess.DEVNULL)
     if r.returncode not in (0, 1):
@@ -233,10 +242,10 @@ def lexical_rank(query):
         _note_rg_fallback("%s: %s" % (type(e).__name__, e))
     score, held = defaultdict(float), defaultdict(set)
     for f in files:
-        low = text_of(f).lower()
+        low = recall_rank.fold(text_of(f))
         if not low:
             continue
-        name = os.path.basename(f).lower()
+        name = recall_rank.fold(os.path.basename(f))
         title = ""
         m = re.search(r"^title:\s*(.+)$", low, re.M)
         if m:
@@ -342,7 +351,7 @@ def snippet(path, query, n=140):
         s = line.strip()
         if re.match(r"^(title|type|tags|created|updated|source|status|stale_after|---)", s):
             continue
-        if len(s) > 15 and any(w in s.lower() for w in ws):
+        if len(s) > 15 and any(w in recall_rank.fold(s) for w in ws):
             return s[:n]
     return ""
 

@@ -20,7 +20,9 @@ const DISCOVER_BATCH = 200
  * Put between two files' texts in one column. A quoted phrase matches only tokens that sit next to each other, so a word that
  * ends one file and a word that starts the next would otherwise read as a phrase. A file that holds the word itself only splits its own phrases there.
  */
-export const FILE_BREAK = 'talosfilebreak'
+export const FILE_BREAK = 'zqxfilebreakzqx'
+/** What the break was called before it stopped starting with the product's name (so a search for `talos` matched it). Rows indexed then still hold it. */
+export const LEGACY_FILE_BREAK = 'talosfilebreak'
 const EXTS = new Set(['.md', '.txt', '.csv', '.log', '.json', '.yaml', '.yml'])
 
 export function isTextAttachment(a: Pick<AttachmentRefT, 'role' | 'kind' | 'mime' | 'name' | 'size'>): boolean {

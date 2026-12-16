@@ -1,7 +1,7 @@
 // WP-V2 web: the search screen, hit rows, the offline fallback and the context view, driven by the frames the REAL bridge
 // captured (packages/testkit/fixtures/captured/search). `replay.ts` runs the real createSocketSearch over those frames.
 
-import type { MessageT } from '@talos-app/protocol'
+import type { MessageT, SearchHitT } from '@talos-app/protocol'
 import { foldForSearch, newId, SEARCH_LIMITS } from '@talos-app/protocol'
 import { mkFrame } from '@talos-app/testkit'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -340,6 +340,38 @@ describe('search screen on the captured frames', () => {
     expect((await screen.findByRole('alert')).textContent).toMatch(/Too many searches/)
     expect(screen.queryAllByTestId('hit-row')).toHaveLength(rows.length)
     expect(screen.getByRole('button', { name: 'Show more' })).toBeTruthy()
+  })
+
+  it('Show more does not list a hit twice when the next page repeats one', async () => {
+    const { replay } = mountSearch()
+    const sample = resultsOf('01-relevance', 0).hits[0] as SearchHitT
+    const one = { ...sample, message_id: newId('m') }
+    const two = { ...sample, message_id: newId('m') }
+    const three = { ...sample, message_id: newId('m') }
+    const page = (hits: SearchHitT[], nextCursor: string | null) =>
+      ({ hits, nextCursor, totalEstimate: 3, index: 'ready', tookMs: 1 }) as never
+    vi.spyOn(replay, 'search')
+      .mockResolvedValueOnce(page([one, two], 'page2'))
+      .mockResolvedValueOnce(page([two, three], null))
+    await userEvent.click(screen.getByRole('button', { name: /Sorted by best match/ }))
+    await type('release')
+    expect(await screen.findAllByTestId('hit-row')).toHaveLength(2)
+    await userEvent.click(screen.getByRole('button', { name: 'Show more' }))
+    await waitFor(() => expect(screen.getAllByTestId('hit-row')).toHaveLength(3))
+  })
+
+  it('Show more says the results changed when the Mac no longer has that page, and keeps the rows', async () => {
+    const { replay } = mountSearch()
+    await userEvent.click(screen.getByRole('button', { name: /Sorted by best match/ }))
+    await type('release')
+    const rows = await screen.findAllByTestId('hit-row')
+    vi.spyOn(replay, 'search').mockRejectedValueOnce(
+      new TalosClientError('bad_query', 'Those results changed. Search again.'),
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Show more' }))
+    expect((await screen.findByRole('alert')).textContent).toMatch(/results changed.*search again/i)
+    expect(screen.queryAllByTestId('hit-row')).toHaveLength(rows.length)
+    expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull()
   })
 })
 

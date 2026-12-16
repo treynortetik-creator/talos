@@ -127,7 +127,7 @@ describe('Answering a card', () => {
     const card = makeCard()
     const client = setup({ cards: [card] })
     renderWith(<LiveCard id={card.id} />, client)
-    await userEvent.click(await screen.findByRole('button', { name: 'More' }))
+    await userEvent.click(await screen.findByRole('button', { name: /^More actions for/ }))
     await userEvent.click(screen.getByRole('menuitem', { name: /Tell Talos what to change/ }))
     await userEvent.type(screen.getByRole('textbox', { name: /What should Talos change/ }), 'shorter please')
     await userEvent.click(screen.getByRole('button', { name: 'Send note' }))

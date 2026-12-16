@@ -6,7 +6,7 @@ with read and search tools and exactly one command, and no write tool at all. Do
 1. Run `date`.
 2. Run, exactly, `bash {{TALOS_HOME}}/scripts/talos-py.sh {{TALOS_HOME}}/scripts/state-sweep.py` in the FOREGROUND and keep its full output. It is a read-only check of
    `memory/STATE.md`: its size against the ceiling, rows that look finished but sit in a live section, stale rows,
-   dates coming up, and an oversized RECENTLY CLOSED list.
+   overdue hard dates, dates coming up, and an oversized RECENTLY CLOSED list.
 3. Your final message IS the report (Chronos writes the report file). First line: its first line verbatim (`nothing to do` or `needs attention`). Then, only if
    it needs attention, the findings grouped as it printed them, one line each, plain text, no tables. If it says
    nothing to do, say exactly that in one sentence.

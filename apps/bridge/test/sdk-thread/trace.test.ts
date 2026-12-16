@@ -149,6 +149,18 @@ describe('the file', () => {
     expect(seqs).toEqual(Array.from({ length: 170 }, (_, i) => i + 1))
   })
 
+  it('keeps the first new event after restarting with a torn trace line', () => {
+    const h = home()
+    const first = store(h)
+    first.append('trip', asst({ type: 'text', text: 'before' }))
+    first.close()
+    writeFileSync(tracePath(h, 'trip'), '{"seq":2,"at":', { flag: 'a' })
+
+    const restarted = store(h)
+    restarted.append('trip', asst({ type: 'text', text: 'after' }))
+    expect(restarted.page('trip', 1, 10).events).toMatchObject([{ text: 'after' }])
+  })
+
   it('drops lines older than seven days, and a file with nothing left', () => {
     const h = home()
     const s = store(h)
@@ -208,6 +220,27 @@ describe('the seven-day sweep by file', () => {
 })
 
 describe('the page the view reads', () => {
+  it('serves new events after the previous cursor when retention emptied the trace', () => {
+    const h = home()
+    let now = Date.UTC(2026, 0, 1)
+    const open = () => new TraceStore({ home: h, now: () => now })
+    const first = open()
+    first.error('trip', 'old event')
+    const cursor = first.page('trip', 0, 10).next_seq
+    expect(cursor).toBe(1)
+    now += 8 * 86_400_000
+    first.pruneAll()
+    expect(first.read('trip')).toEqual([])
+    first.close()
+
+    // a second sweep over the empty trace does not lose the mark
+    open().pruneAll()
+
+    const restarted = open()
+    restarted.error('trip', 'new event')
+    expect(restarted.page('trip', cursor, 10).events).toMatchObject([{ text: 'new event' }])
+  })
+
   it('is after_seq, at most limit events and at most maxBytes, with the seq to ask after next and whether more is kept', () => {
     const h = home()
     const s = store(h)

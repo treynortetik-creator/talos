@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link, useLocation, useNavigate } from 'react-router'
+import { useLocation, useNavigate } from 'react-router'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import {
   hostSteps,
@@ -16,6 +16,7 @@ import { useStorage } from '../../lib/storageContext.tsx'
 import { resetStockTheme } from '../../lib/theme.ts'
 import { countUnsent, discardUnsent } from '../../lib/unsent.ts'
 import { Button } from '../../ui/index.ts'
+import { Link } from '../../ui/link.tsx'
 import { Mascot } from '../../ui/Mascot.tsx'
 import { Wordmark } from '../../ui/Wordmark.tsx'
 import { HELP_PATH } from '../help/path.ts'

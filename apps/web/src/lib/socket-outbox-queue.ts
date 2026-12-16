@@ -1,11 +1,14 @@
 // The signed outbox, loaded and kept: reading the saved queue at start, giving waiting messages their rows back,
 // dropping an acked entry, the per-message lock, and the written mark.
+
 import { type AttachmentRefT, type MessageT, newId } from '@talos-app/protocol'
 import { isArchivedVoice } from './archivedVoice.ts'
-import { TalosClientError } from './client.ts'
+import { type ClientState, TalosClientError } from './client.ts'
+import { placeCached } from './historyPlace.ts'
 import { releaseAck } from './reloadHold.ts'
-import { ACKED_REFS_MAX, INBOX_QUEUE } from './socket-constants.ts'
+import { ACKED_REFS_MAX, INBOX_QUEUE, SNAPSHOT } from './socket-constants.ts'
 import type { SocketCtx } from './socket-ctx.ts'
+import { pickSnapshot } from './socket-state.ts'
 import type { InboxPatch, OutboxEntry } from './socket-types.ts'
 import { signedFor } from './unsent.ts'
 
@@ -26,12 +29,14 @@ export function createOutboxQueue(c: SocketCtx) {
     // queue, or a recording it left waiting to upload, is never sent. They are removed, with one line saying so.
     const removed = await dropArchivedVoice(stored)
     let foreign = 0
+    const foreignIds = new Set<string>()
     const mine: OutboxEntry[] = []
     for (const e of stored as OutboxEntry[]) {
       if (isArchivedVoice(e)) continue
       const who = signedFor(e.bytes)
       if (deviceId !== undefined && who !== null && who !== deviceId) {
         foreign++
+        foreignIds.add((e as OutboxEntry).clientMsgId)
         await storage.del('outbox', e.id)
         continue
       }
@@ -44,7 +49,11 @@ export function createOutboxQueue(c: SocketCtx) {
     } catch {}
     c.outboxOrder = 0
     restoreRows(c.outbox)
-    if (foreign > 0) noticeRemoved(foreign)
+    const waiting = new Set(mine.map((e) => e.clientMsgId))
+    c.set((st) => ({
+      messages: Object.fromEntries(Object.entries(st.messages).map(([t, list]) => [t, placeCached(list, waiting)])),
+    }))
+    if (foreign > 0) await removeUnsentRows(foreignIds, noticeRemoved(foreign))
     if (removed > 0) c.addSystemRow(VOICE_NOTE_REMOVED_NOTE, newId('m'))
   }
 
@@ -94,14 +103,44 @@ export function createOutboxQueue(c: SocketCtx) {
       }))
     return ids.size
   }
-  /** Tells the owner that waiting messages were removed instead of sent (a different sign-in, or a revoked key). */
-  function noticeRemoved(n: number) {
+  /**
+   * Takes the rows of removed entries out of the timeline and out of the saved render cache: left there, they would be
+   * drawn as sent. A later start() loads that cache over the timeline, so the notice is saved in it too. A row with a
+   * seq or a receipt stays: the relay has that message, or the row already says it was not delivered.
+   */
+  async function removeUnsentRows(ids: Set<string>, noticeId?: string) {
+    const without = (messages: Record<string, MessageT[]>): Record<string, MessageT[]> =>
+      Object.fromEntries(
+        Object.entries(messages).map(([t, list]) => [
+          t,
+          list.filter((m) => !ids.has(m.id) || m.seq !== undefined || m.receipt !== undefined),
+        ]),
+      )
+    c.set((st) => ({ messages: without(st.messages) }))
+    const note = Object.values(store.getState().messages)
+      .flat()
+      .find((m) => m.id === noticeId)
+    try {
+      const snap = await storage.get<Partial<ClientState>>('cache', SNAPSHOT)
+      if (!snap) return
+      const messages = without(pickSnapshot(snap).messages ?? {})
+      if (note) messages[note.thread_id] = [...c.rowsOf(messages, note.thread_id).filter((m) => m.id !== note.id), note]
+      await storage.put('cache', SNAPSHOT, { ...snap, messages })
+    } catch {} // the cache is only what is drawn first: failing to rewrite it must not stop a start or a re-enrollment
+  }
+  /**
+   * Tells the owner that waiting messages were removed instead of sent (a different sign-in, or a revoked key).
+   * Returns the id of the line's row.
+   */
+  function noticeRemoved(n: number): string {
+    const id = newId('m')
     c.addSystemRow(
       `${n === 1 ? '1 message that was waiting was' : `${n} messages that were waiting were`} removed and not sent: ${
         n === 1 ? 'it was' : 'they were'
       } queued under a sign-in that is no longer this one.`,
-      newId('m'),
+      id,
     )
+    return `m_${id}`
   }
   /** Give each recovered message a row so the owner can see it and tap to retry one that fails. */
   function restoreRows(entries: OutboxEntry[]) {
@@ -211,6 +250,7 @@ export function createOutboxQueue(c: SocketCtx) {
   c.mergeSharedOutbox = mergeSharedOutbox
   c.markWritten = markWritten
   c.noticeRemoved = noticeRemoved
+  c.removeUnsentRows = removeUnsentRows
   c.onAcked = onAcked
   c.signedAtOf = signedAtOf
   c.withEntryLock = withEntryLock

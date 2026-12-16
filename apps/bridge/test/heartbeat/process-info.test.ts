@@ -52,8 +52,7 @@ describe('processInfo', () => {
     const p = processInfo(NO_PID, { timeoutMs: 10_000 })
     const ticks = await ticksDuring(p)
     // on Linux the start comes from /proc, which knows no such pid: no answer, never the fake ps's text
-    const answer =
-      process.platform === 'linux' ? 'unknown' : { lstart: 'Mon Jan  1 00:00:00 2001', command: '/bin/sleep 1' }
+    const answer = process.platform === 'linux' ? 'unknown' : { lstart: 'utc:978307200000', command: '/bin/sleep 1' } // ps is asked in UTC: the token is the same in every zone
     expect(await p).toEqual(answer)
     expect(ticks).toBeGreaterThanOrEqual(10) // 0.6 s of 20 ms ticks: a blocked loop gets none
   })

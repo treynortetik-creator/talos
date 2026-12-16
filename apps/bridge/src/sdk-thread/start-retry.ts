@@ -1,7 +1,9 @@
 // When an SDK thread that failed to start tries again by itself (runner.ts, `fail`). Only a cause that can clear on its own is retried:
 // a sealed kit release that is simply not there yet (never one that is there but not sealed, linked, writable or changed), a launch
 // or plan that threw, a session that did not come up, a sign-in that is missing. A refusal by policy or seal, a crash loop and a
-// session whose group would not die are never retried; a cause nobody listed is not retried either.
+// session that ended but left processes behind (`group_alive`) are never retried; a cause nobody listed is not retried either. A
+// retryable failure whose old group will not die IS retried (a restore included): each try ends that group first, and holds while
+// it lives, so there is never a second child.
 
 import type { Clock } from './port.ts'
 import { clearTimer, type Rec } from './rec.ts'

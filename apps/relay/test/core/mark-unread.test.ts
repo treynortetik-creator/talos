@@ -89,4 +89,31 @@ describe('D36 mark unread (real relay)', () => {
     await waitFor(() => r.runtime.store.manualUnread().length === 0, 5000, 'flag cleared by thread.read')
     expect((await readyOf(k))?.unread).toEqual({})
   })
+
+  // #1612: an app ahead of the relay (volume lost or restored) must not leave a mark that hides what comes next.
+  it('a thread.read past the newest seq stops at it, for the other devices too, so later replies count', async () => {
+    const { k, a, b, bridge, r } = await world()
+    bridge.reply('general', 'seen')
+    await a.expectFrame('reply', (f) => f.message.text === 'seen')
+    const top = r.runtime.store.maxSeq()
+    a.send({ type: 'thread.read', thread_id: 'general', up_to_seq: top + 1000 })
+    const forwarded = await b.expectFrame('thread.read')
+    bridge.reply('general', 'not read yet')
+    await a.expectFrame('reply', (f) => f.message.text === 'not read yet')
+    expect((await readyOf(k))?.unread).toEqual({ general: 1 })
+    expect((await readyOf(k))?.read_upto).toEqual({ general: top })
+    expect(forwarded.up_to_seq).toBe(top)
+  })
+
+  it('a mark already stored past the newest seq comes back down on the next thread.read', async () => {
+    const { a, b, bridge, r } = await world()
+    bridge.reply('general', 'seen')
+    const seen = await a.expectFrame('reply', (f) => f.message.text === 'seen')
+    const seq = seen.relay?.seq as number
+    // what a relay without the clamp left behind
+    r.runtime.store.db.prepare('insert into core_read (thread_id, up_to_seq) values (?, ?)').run('general', seq + 1000)
+    a.send({ type: 'thread.read', thread_id: 'general', up_to_seq: seq })
+    await b.expectFrame('thread.read')
+    expect(r.runtime.store.readByThread()).toEqual({ general: seq })
+  })
 })

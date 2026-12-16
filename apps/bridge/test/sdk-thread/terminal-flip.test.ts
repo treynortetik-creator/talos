@@ -161,6 +161,37 @@ describe('TerminalFlip: open and return', () => {
     f.tick()
     expect(x.runtime()).toBe('sdk')
   })
+
+  it('keeps a reopened terminal on CLI after an earlier return write failed', () => {
+    const x = rig()
+    let failReturn = true
+    const f = new TerminalFlip({
+      home: x.home,
+      clock: x.clock,
+      runtime: () => x.runtime(),
+      setRuntime: (_id, to) => {
+        if (to === 'sdk' && failReturn) return false
+        x.set(to)
+        return true
+      },
+      audit: () => {},
+    })
+    expect(f.open('trip')).toBe('flipped')
+    f.released('trip')
+    expect(x.runtime()).toBe('cli')
+    f.tick() // still closed, still failing: the return stays owed
+    expect(x.runtime()).toBe('cli')
+    failReturn = false
+    expect(f.open('trip')).toBe('flipped')
+    f.tick()
+    expect(x.runtime()).toBe('cli')
+    // the renewed lease still ends as usual, and a new failed return is retried
+    failReturn = true
+    f.released('trip')
+    failReturn = false
+    f.tick()
+    expect(x.runtime()).toBe('sdk')
+  })
 })
 
 describe("TerminalFlip: the owner's own runtime choice wins", () => {

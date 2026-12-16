@@ -318,16 +318,19 @@ export async function runScan(d: ScanDeps): Promise<ScanResult> {
     }
     // 7. write: Keychain copies first (a failure leaves the old catalog in place), then catalog, resources, hooks
     ensureAppDirs(P)
-    const cat: AppCatalogT = {
-      rev: (prev?.rev ?? 0) + 1,
-      scanned_at: iso(d.now()),
-      claude_code_version: version,
-      strict: prev?.strict ?? false,
-      servers: outServers,
-    }
     for (const pc of pendingConfigs) {
       if (!outServers.some((s) => serverIdOf(s.server, s.source) === pc.id)) continue
       await d.secrets.saveConfig(pc.id, pc.config)
+    }
+    // read again: `apps strict` may have run while an approval prompt was open (no await between here and the write)
+    const nowRead = readCatalog(P)
+    const latest = (nowRead.ok ? nowRead.catalog : undefined) ?? prev
+    const cat: AppCatalogT = {
+      rev: (latest?.rev ?? 0) + 1,
+      scanned_at: iso(d.now()),
+      claude_code_version: version,
+      strict: latest?.strict ?? false,
+      servers: outServers,
     }
     writeCatalog(P, cat)
     pinResources(P, cat, d)

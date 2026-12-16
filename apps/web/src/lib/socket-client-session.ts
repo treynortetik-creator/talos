@@ -63,7 +63,8 @@ export function createClientSession(
         // Count what is waiting in storage (this client may not have started and loaded it yet) so the owner can be told.
         const waiting = (await storage.all<OutboxEntry>('outbox').catch(() => [] as OutboxEntry[])).filter(
           (e) => !isArchivedVoice(e),
-        ).length
+        )
+        const removed = new Set([...waiting, ...c.outbox].map((e) => e.clientMsgId))
         await deleteDeviceKey(storage)
         c.key = null
         c.outbox = []
@@ -72,7 +73,7 @@ export function createClientSession(
         await storage.clear('blobs')
         c.refreshQueued()
         for (const f of c.wipeListeners) f()
-        if (waiting > 0) c.noticeRemoved(waiting)
+        if (waiting.length > 0) await c.removeUnsentRows(removed, c.noticeRemoved(waiting.length))
       }
       return c.ensureKey()
     },

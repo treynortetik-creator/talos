@@ -4,7 +4,15 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { type CardT, CONFIG_PROPOSE_FEATURE, newId } from '@talos-app/protocol'
 import { mkFrame, t } from '@talos-app/testkit'
-import { HARNESS_START_MS, type Harness, pushConfigPatchPastRelay, sleep, startHarness, waitFor } from './helpers.ts'
+import {
+  HARNESS_START_MS,
+  type Harness,
+  pushCardResolvePastRelay,
+  pushConfigPatchPastRelay,
+  sleep,
+  startHarness,
+  waitFor,
+} from './helpers.ts'
 
 // the harness start, a card and the owner's answer add up past bun's 5 s default
 setDefaultTimeout(t(30_000))
@@ -369,6 +377,147 @@ describe('using it, and taking it back', () => {
       await waitFor(() => allowed(h as Harness).length === 0, 4000, 'removed')
       const r = await h.bridge.callTool('card', EMAIL)
       expect(text(r)).toMatch(/card c_\S+ pending/)
+    },
+    HARNESS_START_MS + t(30_000),
+  )
+})
+
+// The pass makes no card, so the card it replaces has to be judged and closed before the pass, as on the card path (#1635)
+describe('an always-allowed card that supersedes another', () => {
+  const replace = (x: Harness, id: string, over: Record<string, unknown> = {}) =>
+    x.bridge.callTool('card', { ...EMAIL, body: 'See you Saturday.', supersedes: id, ...over })
+  const state = (x: Harness, id: string) => x.bridge.ctx.ledger.get(id)?.state
+  const passLines = (x: Harness) => replies(x).filter((m) => m.message.text.startsWith('Allowed without'))
+  /** The owner's "Always allow emails" tap on a second card, so the first one stays pending. */
+  async function allowEmails(x: Harness) {
+    const { card } = await emailCard(x, { title: 'Another email' })
+    await x.app.resolveCard(card as CardT, 'primary', (card as CardT).payload_hash, { always: true })
+    await tellsAgent(x, (card as CardT).id)
+    await waitFor(() => allowed(x).includes('email'), 4000, 'always_allow written')
+  }
+
+  test(
+    'the old card is superseded before the notice goes out, and cannot be approved',
+    async () => {
+      h = await start()
+      const a = (await emailCard(h)).card as CardT
+      await allowEmails(h)
+      const transport = h.bridge.ctx.transport
+      const send = transport.sendDurable.bind(transport)
+      let whenTold: string | undefined
+      transport.sendDurable = async (frame) => {
+        if (frame.type === 'reply' && frame.message.text?.startsWith('Allowed without'))
+          whenTold = state(h as Harness, a.id)
+        return send(frame)
+      }
+      const r = await replace(h, a.id)
+      expect(text(r)).toMatch(/^approved without a card/)
+      expect(whenTold).toBe('superseded')
+      expect(state(h, a.id)).toBe('superseded')
+      await h.relay.expectFrame('card.update', (u) => u.card_id === a.id && u.state === 'superseded', {
+        direction: 'from_bridge',
+      })
+      // past the relay, which refuses it too: this is the Mac's own refusal
+      const tap = await pushCardResolvePastRelay(h, a, a.payload_hash)
+      const refusal = await h.relay.expectFrame('error', (f) => f.ref === tap.id, { direction: 'from_bridge' })
+      expect(refusal.code).toBe('card_not_pending')
+      expect(h.notes.some((n) => n.meta.card_id === a.id)).toBe(false)
+    },
+    HARNESS_START_MS + t(30_000),
+  )
+
+  test(
+    'the old card was already approved: refused, nothing passes',
+    async () => {
+      h = await start()
+      const a = (await emailCard(h)).card as CardT
+      await h.app.resolveCard(a, 'primary', a.payload_hash)
+      await tellsAgent(h, a.id)
+      await allowEmails(h)
+      const r = await replace(h, a.id)
+      expect(r.isError).toBe(true)
+      expect(text(r)).toContain('already approved')
+      expect(passLines(h)).toHaveLength(0)
+    },
+    HARNESS_START_MS + t(30_000),
+  )
+
+  test(
+    'a card in another thread: refused, nothing passes, the card stays',
+    async () => {
+      h = await start()
+      const a = (await emailCard(h)).card as CardT
+      await allowEmails(h)
+      const r = await replace(h, a.id, { thread_id: 'inbox' })
+      expect(r.isError).toBe(true)
+      expect(text(r)).toContain('in the same thread')
+      expect(state(h, a.id)).toBe('pending')
+      expect(passLines(h)).toHaveLength(0)
+    },
+    HARNESS_START_MS + t(30_000),
+  )
+
+  test(
+    'the old card was sent back for changes: the replacement still passes',
+    async () => {
+      h = await start()
+      const a = (await emailCard(h, { allow_revise: true })).card as CardT
+      await h.app.resolveCard(a, 'revise', a.payload_hash)
+      await tellsAgent(h, a.id)
+      await allowEmails(h)
+      expect(text(await replace(h, a.id))).toMatch(/^approved without a card/)
+    },
+    HARNESS_START_MS + t(30_000),
+  )
+
+  test(
+    'the card that replaced it was approved: a later pass for the old card is refused, so B and C cannot both go out',
+    async () => {
+      h = await start()
+      const a = (await emailCard(h)).card as CardT
+      const rb = await replace(h, a.id)
+      const bId = /card (c_\S+) pending/.exec(text(rb))?.[1] as string
+      await waitFor(() => cardsOnWire(h as Harness).some((c) => c.id === bId), 4000, 'card.create')
+      const b = cardsOnWire(h).find((c) => c.id === bId) as CardT
+      await h.app.resolveCard(b, 'primary', b.payload_hash)
+      await tellsAgent(h, bId)
+      await allowEmails(h)
+      const r = await replace(h, a.id, { body: 'See you Sunday.' })
+      expect(r.isError).toBe(true)
+      expect(text(r)).toContain('already approved')
+      expect(passLines(h)).toHaveLength(0)
+    },
+    HARNESS_START_MS + t(30_000),
+  )
+
+  test(
+    'a replacement of that card is still being sent: the pass is refused, so only one version can go out',
+    async () => {
+      h = await start()
+      const a = (await emailCard(h)).card as CardT
+      const transport = h.bridge.ctx.transport
+      const send = transport.sendDurable.bind(transport)
+      let during: Promise<unknown> | undefined
+      transport.sendDurable = async (frame) => {
+        const r = await send(frame)
+        // B (a card, since nothing is allowed yet) is sent and still pending; now the owner allows emails and the agent revises again
+        if (frame.type === 'card.create' && frame.card.supersedes === a.id && !during)
+          during = (async () => {
+            await allowEmails(h as Harness)
+            return replace(h as Harness, a.id, { body: 'See you Sunday.' })
+          })()
+        return r
+      }
+      const rb = await replace(h, a.id)
+      const bId = /card (c_\S+) pending/.exec(text(rb))?.[1] as string
+      const c = (await during) as { isError?: boolean; content: Array<{ text?: string }> }
+      expect(c.isError).toBe(true)
+      expect(text(c)).toContain(`card ${bId} is still waiting for the owner`)
+      expect(text(c)).not.toContain('supersede it')
+      expect(passLines(h)).toHaveLength(0)
+      // B alone stands: it is the one version, and A is closed by it
+      expect(state(h, bId)).toBe('pending')
+      expect(state(h, a.id)).toBe('superseded')
     },
     HARNESS_START_MS + t(30_000),
   )

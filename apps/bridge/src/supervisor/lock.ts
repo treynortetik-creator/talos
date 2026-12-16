@@ -1,6 +1,6 @@
 import { closeSync, constants, openSync, readFileSync, unlinkSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
-import { processStartTime } from '../proc-identity.ts'
+import { processStartTime, sameStart } from '../proc-identity.ts'
 
 export const SUPERVISOR_FILES = {
   config: 'supervisor.json',
@@ -49,7 +49,7 @@ export function lockHolder(
   startOf: (pid: number) => string | null = (p) => processStartTime(p),
 ): LockHolder | null {
   const held = readLock(home)
-  return held && held.pid > 1 && startOf(held.pid) === held.start ? held : null
+  return held && held.pid > 1 && sameStart(held.start, startOf(held.pid)) ? held : null
 }
 
 export function supportsPhoneMainControl(bridge: { independentOfMain?: boolean; paths?: { home: string } }): boolean {
@@ -90,7 +90,7 @@ export function takeLock(home: string, startOf: (pid: number) => string | null =
 /** The lock still names this process (a supervisor that lost a takeover race finds out here and steps back). */
 export function holdsLock(home: string, startOf: (pid: number) => string | null = (p) => processStartTime(p)): boolean {
   const held = readLock(home)
-  return held !== null && held.pid === process.pid && held.start === startOf(process.pid)
+  return held !== null && held.pid === process.pid && sameStart(held.start, startOf(process.pid))
 }
 
 /**
@@ -109,7 +109,7 @@ export function lockState(
   if (held.pid !== process.pid) return 'other'
   const now = startOf(process.pid)
   if (now === null) return 'unknown'
-  return now === held.start ? 'mine' : 'other'
+  return sameStart(held.start, now) ? 'mine' : 'other'
 }
 
 /** The lock is not proven lost: `mine` or `unknown` (a failed probe). For a check that must not give up Main on one bad `ps`. */

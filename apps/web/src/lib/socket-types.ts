@@ -22,6 +22,11 @@ export type OutboxEntry = {
   writtenAt?: number | null
   /** Offered to the owner as "Failed, tap to retry": a reload keeps it waiting for the tap instead of sending it. */
   held?: true
+  /**
+   * The owner tapped retry on a message that may already be delivered and it could not go at once: the next send signs it
+   * again, which clears this. One tap, one send.
+   */
+  tapped?: true
 }
 export type SocketClientOptions = {
   storage: Storage
@@ -35,6 +40,8 @@ export type SocketClientOptions = {
   isVisible?: () => boolean
   /** How long a queued frame waits before the flush is tried again after a send that could not be saved (default 10 s). */
   flushRetryMs?: number
+  /** How long a send still being saved holds back the ones pressed after it (default 10 s). */
+  saveOrderCapMs?: number
   /** How long the probe, when the page comes back, waits for the relay's pong before the socket is replaced (default 10 s). */
   wakeProbeMs?: number
   /** How long a dial (connecting, or open and waiting for `ready`) may take before the client itself gives up on it (default HANDSHAKE_GIVE_UP_MS, 20 s). */

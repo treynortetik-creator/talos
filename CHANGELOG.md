@@ -1,10 +1,57 @@
 # Changelog
 
+## Connection state
+
+- During a relay outage the window now says "Can't reach your server" steadily after about 10 s, instead of after a minute or more and then on and off with each reconnect try. It clears only once the link has stayed up for a few seconds. The thread's status reads "Not connected" instead of "Idle" while it is shown, and a sent message keeps the time you sent it after it was delivered from the queue (#1766).
+## Keyboard
+
+- Tab now stops on the app's links in the Mac window: the Settings sections and sub-tabs, the sidebar's thread rows, "See all results" in the sidebar search, and the schedule names (#1789).
+## Threads list
+
+- A thread's row in the Threads list now shows its newest message and its time, even when an older notice from the app (such as a dropped message) was added after it. The row agrees with the bottom of the thread (#1749).
+## Schedule detail
+
+- Editing a background job that failed earlier today (a new time, or a new task) now clears that failure, so a one-off you set for later today does run, instead of saying Saved and never starting (#1785).
+- A job held for review no longer lists "Next:" times; it says it is paused until you review the change (#1756). A background job no longer says "Still runs if your agent is back", since it does not use the agent.
+## Help covers Schedules
+
+- Help now has a Schedules section: how to make a job (tell your agent, fill in a form, or Heartbeat), what "With my live agent" and "In the background" mean, Run now, Pause all and the switch on each job, what "on hold" means and what Review does, and what to do when Talos says it does not manage the scheduler yet. Searching Help for "schedule", "job" or "on hold" finds it (#1754).
+## Largest text on a phone
+
+- With Text size set to Largest on a phone, the "Threads keep topics apart" card now scrolls away with the thread list instead of staying pinned and squeezing it to a row and a half, and the bottom tab labels stay on one line (cut with an ellipsis if too long) with the unread badge beside the Threads icon instead of on top of it (#1750).
+## Keyboard focus
+
+- Keyboard use is easier to follow (#1767). The sidebar's rows now show a focus ring in the light theme (it was black on the black sidebar and clipped by the scrolling list). The Settings menu in the sidebar closes when focus goes anywhere else, even if it was opened by hover. Closing a sheet such as Library puts a visible ring back on the button that opened it. When you decline or send a card from the keyboard, focus moves to the card's one-line status instead of being lost. A card's menu button now reads "More actions for" and the card's title, so a screen reader can tell cards apart.
+## Thread agents on the Mac can ask for your OK
+
+- On the Mac, a thread with its own agent (the SDK) can now show the OK card for a file write or a command. Before, every such call was refused at once with no card, and the agent told you it "was declined".
+## Thread header on a narrow window
+
+- The thread name keeps room for a few words in the header while your agent is busy, and the "Busy with another task" line folds to a small hourglass (its full text is the label and tooltip) when the window is not wide.
+## Schedules on-hold banner
+
+- The Schedules banner for jobs held after a change outside the app now says how many are held and names as many as fit, ending on whole names ("10 jobs changed outside the app and are on hold: a, b, c and 7 more."), instead of cutting a job name in half.
+
+## Message order
+
+- Messages sent close together now reach your agent in the order you sent them, even when an earlier one takes longer to save on your device. A save that hangs holds the later ones back for at most 10 seconds.
+## Schedule review cards
+
+- The review card for a schedule changed outside the app now says "Proposed by: Changed outside the app" instead of "your form" (#1757).
+- A schedule that was changed outside the app and only gained allowed tools now shows what was added: the review card lists each new tool with a "+", each dropped one with a "-", and says plainly when a new tool can run commands or change files. Chronos now records the permissions and tools you approve, so the card has something to compare with (#1765). A job approved before this is filled in from what is on disk the first time Chronos looks at it, as long as it has not been edited since. If it was already edited outside the app before then, there is no approved list to compare, so the card says the approved tools are unknown and warns when a tool can run commands or change files. A job moved to a command is also called out as a widening. This needs the Chronos that ships with this version; an older one records no tools, and its cards say unknown.
+
 ## Messages a thread can't answer
 
 - Main no longer takes over a thread's message by itself when that thread's own agent does not answer. Your message waits, you get one card ("Have Main take it" or "Keep waiting"), and Main only gets it when you tap.
 - While anything is waiting, the thread shows a small line, "2 messages waiting · Have Main take it", so a waiting message is never lost. It goes when nothing is waiting. It needs a relay that lists `main-take/1`; an older relay or app shows no line and the card still works.
+- A card the bridge made and a newer card replaced (such as the "can't answer right now" offer) now reads "Replaced by the newer card below" instead of "Expired". The app reads the `superseded` reason the bridge already sends. A card the bridge made (not one your agent drafted) no longer shows "Ask again", since the agent cannot re-issue it.
+## Usage readings keep their age across idle syncs and sleep
 
+- After the computer sleeps, an idle Main no longer makes an old usage reading look new. When any limit's figure changes, every limit in that update is dated as new, so a high weekly figure keeps stopping new workers.
+
+## Replies shown twice
+
+- A reply or card no longer arrives a second time, with a second notification, when your Mac sends it again more than 8 days later because it never heard that the server had it. This takes effect once your online relay is updated.
 ## Relay
 
 - `talos-app relay disconnect` now says so and exits 1 when the connection file cannot be removed (for example a read-only Talos home), instead of reporting success.
@@ -260,6 +307,10 @@
 - Settings on the web and iPhone now groups everyday choices by task. Open Notifications & voice for quiet hours, or Account & devices to pair a phone. Manual setup and service controls are under Advanced.
 - In the new Settings, Set up my agent is on the Agent page, Quiet hours show their time zone with a link to change it, and the thread-name and message-text choices stay visible in the Mac window and iPhone app and say they apply to all your devices. An old Settings bookmark opens the group and panel its section moved to.
 
+## The Mac app says version 0.1.34
+
+- This release is 0.1.34. A thread with its own agent can now ask you to approve a tool on the Mac, as Main already could; before, the call was refused with no card (#1778). When the Mac app opens, it restarts its background helper if the helper is running older code than the installed version, once nothing is busy (#1806). Main in the background now uses the same Claude settings folder as Main in a terminal, so switching from the terminal no longer fails with "No conversation found" on a Mac that keeps a separate folder, and a missing conversation is no longer retried five times (#1811). Changing the Mac's time zone no longer makes the supervisor lose its lock and restart Main (#1776). Run now on a background job passes your Mac account name, so Claude can find its sign-in, and a run that fails for lack of a sign-in says so (#1780). The Schedules on-hold banner says how many jobs are held and names as many as fit, ending "and N more", never cutting a name (#1755). An outside-change review card no longer says "Proposed by: your form" (#1757). Tab now reaches the Mac window's links (#1789), Show more in Search no longer repeats or hides a result (#1646), messages go out in the order you pressed Send (#1652), and an always-allowed revised card now closes the card it replaces instead of leaving it approvable (#1635). Plus fixes across schedules and Chronos, the relay, offline search, keyboard focus, large text on the phone and the kit.
+
 ## The Mac app says version 0.1.33
 
 - This release is 0.1.33. Main no longer takes over a thread's message by itself when that thread's agent does not answer: the message waits, and you choose "Have Main take it" or "Keep waiting" on a card, with a "messages waiting" line in the web thread. After "Quit Talos (stops your agent)" and reopening, the agent starts again when "Start my agent when Talos opens" is on (#1655); while you have stopped it, the thread says "Your agent is stopped" with a Start button instead of "Busy with another task", and the Mac menu offers Start. One failed process check no longer makes the background supervisor restart Main (#1747). The Mac menu bar keeps Settings…, Reload, Show Talos and Quick message after you open and close other windows (#1745). Choosing an option on a decision card no longer counts as killing the card (#1621). A schedule approval card no longer calls a restricted job "Read-only": it lists the job's tools and says first when any of them can do more than read (#1761). Your skills can be typed from the / list when Main runs in the background (#1739). Pane Main gets ready on a Mac without tmux 3.2 (#1577), a thread stuck on a refused key no longer blocks updates (#1588), and the supervisor log no longer repeats one line every second (#1586). Plus fixes across pairing, the relay, message delete and the Mac companion.
@@ -384,6 +435,7 @@
 
 - The company spend meter now finds `claude` in the installer's own folder (`~/.local/bin`) as Main does, so it is no longer silently off when the bridge has a bare PATH. When no `claude` is found, the bridge log says so once (#1472).
 - Invites now tell you when the server needs an update. If the server turns away your computer’s key, Talos explains who can help.
+- On a phone, pressing Save on the schedule form with a missing field now scrolls to the first field that needs fixing and puts the cursor there, and a Once date you have not picked looks empty instead of showing a grey date (#1752).
 ## Card notifications
 
 - In browsers that show notification buttons, choose Approve to review the card or Reply to open its conversation.

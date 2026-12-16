@@ -1,8 +1,8 @@
 // `/schedules/:id` (docs/SCHEDULES.md S5.3): when, how it runs, what it does, recent runs, the hold banner, and the action
 // bar. Run now confirms; Pause writes nothing; Edit, Delete and Turn on go through a card.
-import type { ScheduleDetailT, ScheduleLastRunT, ScheduleT } from '@talos-app/protocol'
+import { runsInSession, type ScheduleDetailT, type ScheduleLastRunT, type ScheduleT } from '@talos-app/protocol'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Link, Navigate, useParams, useSearchParams } from 'react-router'
+import { Navigate, useParams, useSearchParams } from 'react-router'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { cn } from '../../ui/cn.ts'
 import { IconAlert, IconBack, IconMore } from '../../ui/icons.tsx'
@@ -16,6 +16,7 @@ import {
   SheetContent,
   SheetTitle,
 } from '../../ui/index.ts'
+import { Link } from '../../ui/link.tsx'
 import { Meander } from '../../ui/Meander.tsx'
 import { ScrollRegion } from '../../ui/ScrollRegion.tsx'
 import { copyText } from '../cards/util.ts'
@@ -186,6 +187,7 @@ function Detail({ s, embedded = false }: { s: ScheduleT; embedded?: boolean }) {
   const shownPrompt = promptAll ? lines : lines.slice(0, PROMPT_PREVIEW_LINES)
   const tooLong = detail.prompt_truncated
   const canWrite = t.macOnline
+  const held = s.today === 'held' || s.changed_outside
   const window = s.catchup_min >= 60 ? `${Math.round((s.catchup_min / 60) * 10) / 10} h` : `${s.catchup_min} min`
 
   const ask = useMemo(() => (health ? runNowAsk(s, health, t.now) : null), [s, health, t.now])
@@ -304,7 +306,7 @@ function Detail({ s, embedded = false }: { s: ScheduleT; embedded?: boolean }) {
       </div>
 
       <ScrollRegion label="Job details" className={cn('min-h-0 flex-1', embedded ? '' : 'overflow-y-auto')}>
-        {s.today === 'held' || s.changed_outside ? (
+        {held ? (
           <div
             role="status"
             data-testid="hold-banner"
@@ -333,14 +335,18 @@ function Detail({ s, embedded = false }: { s: ScheduleT; embedded?: boolean }) {
 
         <Section title="When">
           <p className="m-0 text-md">{s.when_text}</p>
-          {detail.next_runs.length > 0 ? (
+          {held ? (
+            <p className="m-0 text-sm text-text-2">Paused until you review the change.</p>
+          ) : detail.next_runs.length > 0 ? (
             <ul className="m-0 list-none space-y-0.5 p-0 text-sm text-text-2" aria-label="Next runs">
               {detail.next_runs.map((n) => (
                 <li key={n}>Next: {t.when(n)}</li>
               ))}
             </ul>
           ) : null}
-          <p className="m-0 text-sm text-text-2">Still runs if your agent is back within {window}.</p>
+          {!held && runsInSession(s) ? (
+            <p className="m-0 text-sm text-text-2">Still runs if your agent is back within {window}.</p>
+          ) : null}
         </Section>
 
         <Section title="How it runs">

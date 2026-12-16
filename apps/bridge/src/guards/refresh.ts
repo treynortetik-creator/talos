@@ -19,7 +19,7 @@ import { closeSync, constants, lstatSync, openSync, statSync, unlinkSync, writeS
 import { basename, dirname, join, sep } from 'node:path'
 import type { BridgeEnv } from '../config.ts'
 import { BUN_CACHE_OFF, bridgeBunfig } from '../mcp-config.ts'
-import { processStartTime } from '../proc-identity.ts'
+import { processStartTime, sameStart } from '../proc-identity.ts'
 import { readRegularFile } from '../safe-open.ts'
 import { parseGuardConfig } from './hook.ts'
 import {
@@ -184,7 +184,7 @@ function holderAlive(text: string): boolean {
   const m = /^(\d+) (.+)$/.exec(text.trim())
   if (!m) return false
   const pid = Number(m[1])
-  return pid > 1 && processStartTime(pid) === m[2]
+  return pid > 1 && sameStart(m[2], processStartTime(pid))
 }
 
 /** One refresh at a time per home. A lock whose holder is gone (killed midway, or its pid reused) is taken over. */

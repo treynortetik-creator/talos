@@ -2,6 +2,7 @@ import { newId, SearchHit } from '@talos-app/protocol'
 import { act, fireEvent, screen } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import { ThreadSearchPanel } from '../../src/features/search/ThreadSearchPanel.tsx'
+import { TalosClientError } from '../../src/lib/client.ts'
 import { renderWith, setup } from '../cards/helpers.tsx'
 import { resultsOf } from './captured.ts'
 
@@ -85,4 +86,24 @@ it('keeps loaded search matches through a disconnect and resumes the same page a
   fireEvent.click(screen.getByRole('button', { name: 'Show more results' }))
   await vi.waitFor(() => expect(screen.getAllByTestId('hit-row')).toHaveLength(51))
   expect(search.mock.calls.map(([args]) => args.cursor)).toEqual([null, 'page2', 'page2'])
+})
+
+it('offers a fresh search, not a retry of the dead cursor, when the Mac says the results changed', async () => {
+  const c = setup()
+  const sample = resultsOf('01-relevance', 0).hits[0]
+  const hits = Array.from({ length: 50 }, () => SearchHit.parse({ ...sample, message_id: newId('m') }))
+  const search = vi
+    .fn()
+    .mockResolvedValueOnce({ hits, nextCursor: 'page2', totalEstimate: 60 })
+    .mockRejectedValueOnce(new TalosClientError('bad_query', 'Those results changed. Search again.'))
+    .mockResolvedValueOnce({ hits, nextCursor: null, totalEstimate: 50 })
+  Object.assign(c, { search: { search } })
+  renderWith(<ThreadSearchPanel threadId="general" threadName="General" onClose={() => {}} />, c)
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'release' } })
+  expect(await screen.findAllByTestId('hit-row')).toHaveLength(50)
+  fireEvent.click(screen.getByRole('button', { name: 'Show more results' }))
+  expect((await screen.findByRole('alert')).textContent).toMatch(/results changed/i)
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh results' }))
+  await vi.waitFor(() => expect(search).toHaveBeenCalledTimes(3))
+  expect(search.mock.calls.map(([args]) => args.cursor)).toEqual([null, 'page2', null])
 })

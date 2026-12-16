@@ -6,7 +6,7 @@
 // and stdout, under the S2.4 timeout; there is no schedule maths in TypeScript; output is parsed with the protocol
 // schemas (`CHRONOS_API`) and a parse failure is a `registry_unreadable` issue, never a crash.
 
-import type { ScheduleDetailT, SchedulePreviewT, SchedulerHealthT, ScheduleSnapshotT } from './schedules.ts'
+import type { ScheduleDetailT, SchedulePreviewT, SchedulerHealthT, ScheduleSnapshotT, ScheduleT } from './schedules.ts'
 import type { ChronosChangeT } from './schedules-chronos.ts'
 
 /** `ds` is the date Chronos claimed (its own `date_key` when the caller passed `ds: null` for Run now). */
@@ -73,10 +73,17 @@ export interface SchedulerAdapter {
   apply(change: ChronosChangeT, expectedEtag: string | null): Promise<ApplyResult>
   setPaused(scope: { id: string } | 'all', paused: boolean): Promise<void>
   disable(id: string): Promise<{ etag: string }>
-  /** The last approved prompt/guard text, for the Adopt diff (N7). Read-only; the scheduler owns the record. */
-  approved(
-    id: string,
-  ): Promise<{ contentHash: string; prompt: string; guard: string | null; approvedAt: string } | null>
+  /**
+   * The last approved prompt/guard text, for the Adopt diff (N7), and the permissions mode and tools as approved (#1765; `tools` is
+   * left out when the record was made before the scheduler kept them: "unknown", not "none"). Read-only; the scheduler owns the record.
+   */
+  approved(id: string): Promise<{
+    contentHash: string
+    prompt: string
+    guard: string | null
+    approvedAt: string
+    tools?: { permissions: ScheduleT['permissions']; allowed_tools: string[] }
+  } | null>
   /** Jobs a live session may take now (no grace). Also refreshes the session heartbeat (S7.4). */
   dueForSession(): Promise<DueForSession[]>
   /**

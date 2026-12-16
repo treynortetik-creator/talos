@@ -115,7 +115,7 @@ struct MenuRepairBudgetTests {
   }
 
   @Test func repairsResumeOnceTheWindowPasses() {
-    var b = MenuRepairBudget(limit: 3, window: 60)
+    var b = MenuRepairBudget(limit: 3, window: 60, heldGap: .infinity)
     for i in 0..<3 { _ = b.request(at: t0 + Double(i)) }
     #expect(b.request(at: t0 + 10) == .stopAndLog)
     #expect(b.request(at: t0 + 61) == .stop, "the refused burst doubled the window to 120")
@@ -153,7 +153,7 @@ struct MenuRepairWaitTests {
   let t0 = Date(timeIntervalSince1970: 7_000_000)
 
   @Test func theWaitIsUntilTheOldestInstallAgesOut() {
-    var b = MenuRepairBudget(limit: 3, window: 60)
+    var b = MenuRepairBudget(limit: 3, window: 60, heldGap: .infinity)
     #expect(b.waitUntilAllowed(at: t0) == 0)
     for i in 0..<3 { _ = b.request(at: t0 + Double(i) * 10) }
     #expect(b.request(at: t0 + 25) != .go)
@@ -170,6 +170,8 @@ final class FakeMenuWorld {
   var timers: [(due: Date, run: @MainActor () -> Void)] = []
   var intact = true
   var fights = false
+  /// How long the other menu owner waits before swapping back after an install (0: at once).
+  var fightDelay: TimeInterval = 0
   var installs = 0
   var refusals: [(limit: Int, window: TimeInterval)] = []
   var scheduler: MenuRepairScheduler!
@@ -182,7 +184,9 @@ final class FakeMenuWorld {
       install: { [unowned self] in
         installs += 1
         intact = true
-        if fights { swap() }
+        if fights {
+          if fightDelay == 0 { swap() } else { timers.append((now.addingTimeInterval(fightDelay), { [unowned self] in swap() })) }
+        }
       },
       refused: { [unowned self] l, w in refusals.append((l, w)) })
   }
@@ -292,5 +296,72 @@ struct MenuRepairBackoffTests {
     // A fight: a swap every 0.05 s for ten minutes.
     for i in 0..<12_000 where b.request(at: t0 + Double(i) * 0.05) == .go { goes += 1 }
     #expect(goes < 120, "was about 1200 with a flat 20 in 10 s; got \(goes)")
+  }
+}
+
+@MainActor
+@Suite("Slow, spaced stock-menu resets are always repaired (#1745, 0.1.33)")
+struct MenuFieldWindowTests {
+  /// What the e2e round showed: the menu is stock for a minute at a time after a relaunch. A noisy start (SwiftUI swaps the
+  /// menu on every window and scene change) pushes the back-off up; the resets that follow are slow and few, and each one
+  /// must still be put right within a moment instead of waiting out a long window that the start-up burst earned.
+  @Test func twoMinutesOfRepeatedStockResetsLeaveTheTalosMenuUpAfterEveryRepair() {
+    let w = FakeMenuWorld(budget: MenuRepairBudget())
+    var elapsed = 0.0
+    // The first 25 s: a reset every 0.3 s while windows open.
+    while elapsed < 25 { w.swap(); w.advance(0.3); elapsed += 0.3 }
+    // Then a reset every 4 s for the rest of the 2 minutes; sampled 0.5 s after each one, and just before the next.
+    var samples = 0
+    var missed: [Double] = []
+    while elapsed < 120 {
+      w.swap()
+      w.advance(0.5)
+      elapsed += 0.5
+      samples += 1
+      if !w.intact { missed.append(elapsed) }
+      w.advance(3.5)
+      elapsed += 3.5
+    }
+    #expect(missed.isEmpty, "stock menu still up \(missed.count) of \(samples) samples after a repair, first at \(missed.first ?? 0) s")
+    #expect(w.intact, "the Talos menu is up at the end")
+  }
+
+  @Test func aTightFightIsStillCutOffAndASlowResetAfterItIsRepaired() {
+    let w = FakeMenuWorld(budget: MenuRepairBudget())
+    w.fights = true
+    w.swap()
+    w.advance(120)
+    #expect(w.installs < 100, "a flat 20 in 10 s would be 240 here; got \(w.installs)")
+    #expect(!w.refusals.isEmpty)
+    w.fights = false
+    w.advance(30)
+    w.swap()
+    w.advance(0.5)
+    #expect(w.intact, "once the other owner stops, the next reset is repaired")
+  }
+
+  @Test func aResetEveryThreeAndAHalfSecondsAfterANoisyStartIsRepairedEachTime() {
+    let w = FakeMenuWorld(budget: MenuRepairBudget())
+    for _ in 0..<300 { w.swap(); w.advance(0.3) }  // start-up storm: the back-off climbs
+    w.advance(310)  // the storm is over and the last refused repair has been retried
+    for i in 0..<60 {
+      w.swap()
+      w.advance(0.5)
+      #expect(w.intact, "reset \(i + 1)")
+      w.advance(3)
+    }
+  }
+
+  /// The 2 s poll is the only thing that sees this swap: it comes exactly one poll period after each install. It is a fight,
+  /// not a run of held repairs, so `heldGap` must be longer than the poll period.
+  @Test func aSwapSeenOnlyByThePollTwoSecondsAfterEachInstallIsStillCutOff() {
+    // A small limit: the shipped 20 in 10 s is never reached by a swap every 2 s, which is only 0.5 rebuilds a second.
+    let w = FakeMenuWorld(budget: MenuRepairBudget(limit: 4, window: 10))
+    w.fights = true
+    w.fightDelay = AppMenuPoll.period
+    w.swap()
+    w.advance(600)
+    #expect(w.installs < 150, "unbroken that is 300 installs in 10 minutes; got \(w.installs)")
+    #expect(!w.refusals.isEmpty)
   }
 }

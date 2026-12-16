@@ -20,6 +20,8 @@ import os
 import re
 import sys
 
+import recall_rank
+
 MAX_NAMES = 3          # entities per query, as many as the reflex points at
 MAX_OUT = 20           # entity notes plus linkers
 _WIKILINK = re.compile(r"\[\[([^\]]+)\]\]")
@@ -66,6 +68,10 @@ def reflex(here=__file__):
     return _REFLEX[0]
 
 
+def _name_words(s):
+    return [w for part in recall_rank.words(s) for w in part.split("-") if w]
+
+
 def _entity_paths(query, rx, root, ok_rel):
     """-> (up to MAX_NAMES absolute note paths the reflex resolves from `query`, best first, each one the reflex would show,
     the set of lowercase words the matched names are made of)."""
@@ -89,7 +95,7 @@ def _entity_paths(query, rx, root, ok_rel):
         if not ok_rel(p.replace(os.sep, "/")) or full in out:
             continue
         out.append(full)
-        words.update(re.findall(r"[a-z0-9]+", (str(r.get("name", "")) + " " + os.path.splitext(os.path.basename(p))[0]).lower()))
+        words.update(_name_words(str(r.get("name", "")) + " " + os.path.splitext(os.path.basename(p))[0]))
         if len(out) >= MAX_NAMES:
             break
     return out, words
@@ -117,7 +123,7 @@ def _linker_map(wiki, files, text_of, slug_of):
 
 def _extra_words(query, names):
     """True when the query has words beyond the entity's name (and plain question filler)."""
-    return any(w not in names and w not in _FILLER for w in re.findall(r"[a-z0-9]+", query.lower()))
+    return any(w not in names and w not in _FILLER for w in _name_words(query))
 
 
 def entity_rank(query, root, files, text_of, slug_of, ok_rel, wiki=None, skip=()):

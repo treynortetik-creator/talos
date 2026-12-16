@@ -1,14 +1,19 @@
 // A short drop of the relay link, or of the Mac, shows nothing (owner, 2026-11-15: "it flashes on and off pretty regularly");
-// one that lasts LINK_DOWN_GRACE_MS says so (lib/linkShown.ts). Sending still reads the real state.
-import { act, render, screen } from '@testing-library/react'
+// one that lasts RELAY_DOWN_GRACE_MS (10 s) says so (lib/linkShown.ts). Sending still reads the real state.
+import { act, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Banners } from '../../src/features/threads/Banners.tsx'
-import { LINK_DOWN_GRACE_MS, resetLinkShownForTests, setLinkGraceForTests } from '../../src/lib/linkShown.ts'
+import {
+  RELAY_DOWN_GRACE_MS,
+  RELAY_UP_STABLE_MS,
+  resetLinkShownForTests,
+  setLinkGraceForTests,
+} from '../../src/lib/linkShown.ts'
 import { renderWith, setup } from '../cards/helpers.tsx'
 
 beforeEach(() => {
   resetLinkShownForTests()
-  setLinkGraceForTests(LINK_DOWN_GRACE_MS)
+  setLinkGraceForTests(null)
   vi.useFakeTimers({ shouldAdvanceTime: true })
 })
 afterEach(() => {
@@ -24,19 +29,75 @@ describe('a drop of the relay link', () => {
     renderWith(<Banners />, client, '/t/general', '/t/:thread')
     act(() => client.store.setState((s) => ({ ...s, connection: 'unreachable' })))
     act(() => {
-      vi.advanceTimersByTime(LINK_DOWN_GRACE_MS - 5_000)
+      vi.advanceTimersByTime(RELAY_DOWN_GRACE_MS - 5_000)
     })
     expect(screen.queryByText(offlineLine)).toBeNull()
-    // back inside the window: nothing was ever shown
+    // back, and stayed back: nothing was ever shown
     act(() => client.store.setState((s) => ({ ...s, connection: 'online' })))
+    act(() => {
+      vi.advanceTimersByTime(RELAY_UP_STABLE_MS + 100)
+    })
     act(() => client.store.setState((s) => ({ ...s, connection: 'unreachable' })))
     act(() => {
-      vi.advanceTimersByTime(LINK_DOWN_GRACE_MS - 1_000)
+      vi.advanceTimersByTime(RELAY_DOWN_GRACE_MS - 1_000)
     })
     expect(screen.queryByText(offlineLine)).toBeNull()
     act(() => {
       vi.advanceTimersByTime(2_000)
     })
     expect(screen.getByText(offlineLine)).toBeTruthy()
+  })
+})
+
+const link = (client: ReturnType<typeof setup>, connection: 'online' | 'connecting' | 'unreachable') =>
+  act(() => client.store.setState((s) => ({ ...s, connection })))
+
+describe('one steady state across reconnect attempts (#1766)', () => {
+  it('the banner is up by about 10 s of a dial that never ends, and does not flicker between attempts', async () => {
+    const client = setup({})
+    link(client, 'online')
+    renderWith(<Banners />, client, '/t/general', '/t/:thread')
+    link(client, 'unreachable')
+    act(() => {
+      vi.advanceTimersByTime(RELAY_DOWN_GRACE_MS - 1_000)
+    })
+    expect(screen.queryByText(offlineLine)).toBeNull()
+    act(() => {
+      vi.advanceTimersByTime(2_000)
+    })
+    expect(screen.getByText(offlineLine)).toBeTruthy()
+    // every retry flips the socket to 'connecting' for its dial and back to 'unreachable' when it fails: the line stays
+    for (let i = 0; i < 4; i++) {
+      link(client, 'connecting')
+      expect(screen.getByText(offlineLine)).toBeTruthy()
+      act(() => {
+        vi.advanceTimersByTime(5_000)
+      })
+      expect(screen.getByText(offlineLine)).toBeTruthy()
+      link(client, 'unreachable')
+      expect(screen.getByText(offlineLine)).toBeTruthy()
+    }
+  })
+
+  it('a reconnect that says ready and drops again does not clear it; one that stays up does', async () => {
+    const client = setup({})
+    link(client, 'online')
+    renderWith(<Banners />, client, '/t/general', '/t/:thread')
+    link(client, 'unreachable')
+    act(() => {
+      vi.advanceTimersByTime(RELAY_DOWN_GRACE_MS + 1_000)
+    })
+    link(client, 'online')
+    expect(screen.getByText(offlineLine)).toBeTruthy()
+    act(() => {
+      vi.advanceTimersByTime(RELAY_UP_STABLE_MS - 1_000)
+    })
+    link(client, 'unreachable')
+    expect(screen.getByText(offlineLine)).toBeTruthy()
+    link(client, 'online')
+    act(() => {
+      vi.advanceTimersByTime(RELAY_UP_STABLE_MS + 200)
+    })
+    expect(screen.queryByText(offlineLine)).toBeNull()
   })
 })

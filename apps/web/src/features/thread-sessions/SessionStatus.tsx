@@ -1,9 +1,9 @@
 // A thread session's status as the owner sees it (the mock the owner approved, 2026-11-13): a dot and a short line on the thread list
 // row, and a sheet with the whole sentence, what to do at the Mac, and the way to a pending request. Words: words.ts.
 import { useState } from 'react'
-import { Link } from 'react-router'
 import { cn } from '../../ui/cn.ts'
 import { IconClose } from '../../ui/icons.tsx'
+import { Link } from '../../ui/link.tsx'
 import { type DotShape, StatusDot } from '../../ui/StatusDot.tsx'
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from '../../ui/sheet.tsx'
 import type { SessionTone, SessionWords } from './words.ts'

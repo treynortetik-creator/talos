@@ -164,7 +164,7 @@ describe('CardView: pending card', () => {
     const card = makeCard()
     const client = setup({ cards: [card] })
     renderWith(view(card), client)
-    await userEvent.click(screen.getByRole('button', { name: 'More' }))
+    await userEvent.click(screen.getByRole('button', { name: /^More actions for/ }))
     await userEvent.click(screen.getByRole('menuitem', { name: /Tell Talos what to change/ }))
     await userEvent.type(screen.getByRole('textbox', { name: /What should Talos change/ }), 'shorter please')
     await userEvent.click(screen.getByRole('button', { name: 'Send note' }))
@@ -178,7 +178,7 @@ describe('CardView: pending card', () => {
     const card = makeCard()
     const client = setup({ cards: [card] })
     renderWith(view(card), client)
-    await userEvent.click(screen.getByRole('button', { name: 'More' }))
+    await userEvent.click(screen.getByRole('button', { name: /^More actions for/ }))
     await userEvent.click(screen.getByRole('menuitem', { name: /Tell Talos what to change/ }))
     const box = screen.getByRole('textbox', { name: /What should Talos change/ })
     await userEvent.click(box)
@@ -194,7 +194,7 @@ describe('CardView: pending card', () => {
     let release: () => void = () => {}
     client.resolveCard = () => new Promise<never>((_, reject) => (release = () => reject(new Error('stop'))))
     renderWith(view(card), client)
-    await userEvent.click(screen.getByRole('button', { name: 'More' }))
+    await userEvent.click(screen.getByRole('button', { name: /^More actions for/ }))
     await userEvent.click(screen.getByRole('menuitem', { name: /Tell Talos what to change/ }))
     const box = screen.getByRole('textbox', { name: /What should Talos change/ }) as HTMLTextAreaElement
     await userEvent.type(box, 'First note')

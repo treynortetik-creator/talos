@@ -45,7 +45,8 @@ class ApprovedRecord(unittest.TestCase):
         p = approved_path(self.e, "alpha")
         self.assertEqual(stat.S_IMODE(os.stat(p).st_mode), 0o600)
         rec = json.load(open(p))
-        self.assertEqual(set(rec), {"content_hash", "prompt", "guard", "approved_at", "via"})
+        self.assertEqual(set(rec), {"content_hash", "prompt", "guard", "permissions", "allowed_tools", "approved_at", "via"})
+        self.assertEqual((rec["permissions"], rec["allowed_tools"]), ("full", []))
         self.assertEqual(rec["content_hash"], expected_content_hash(self.e, "alpha"))
         self.assertEqual(rec["prompt"], "Do the thing.\n")
         self.assertIsNone(rec["guard"])
@@ -364,6 +365,116 @@ class SessionStartHook(unittest.TestCase):
             self.assertNotIn("sess", self.run_hook(e))
         finally:
             e.cleanup()
+
+
+class ApprovedToolsAreRecorded(unittest.TestCase):
+    """#1765: the record keeps the approved permissions mode and allowed tools, so a review can diff them."""
+    TOOLS = ["Read(/home/alex/notes/**)", "Bash(date)"]
+
+    def setUp(self):
+        self.e = Env([], approval_required=True)
+        make(self.e, "scout", permissions="restricted", allowed_tools=list(self.TOOLS))
+
+    def tearDown(self):
+        self.e.cleanup()
+
+    def approved(self):
+        out, _ = api(self.e, ["approved", "scout"])
+        return out
+
+    def widen_by_hand(self, extra):
+        jobs = json.load(open(self.e.cfg["jobs_file"]))
+        jobs[0]["allowed_tools"] = list(jobs[0]["allowed_tools"]) + extra
+        json.dump(jobs, open(self.e.cfg["jobs_file"], "w"))
+
+    def test_create_round_trips_the_mode_and_tools_through_the_api_and_the_library(self):
+        rec = self.approved()
+        self.assertEqual((rec["permissions"], rec["allowed_tools"]), ("restricted", self.TOOLS))
+        self.assertEqual(C.read_approved(self.e.cfg, "scout")["allowed_tools"], self.TOOLS)
+
+    def test_a_tools_only_outside_edit_holds_the_job_and_the_record_keeps_the_approved_tools(self):
+        self.widen_by_hand(["Edit(/home/alex/notes/**)", "Bash(touch /home/alex/x)"])
+        self.assertEqual(sched(self.e, "scout")["today"], "held")
+        self.assertEqual(self.approved()["allowed_tools"], self.TOOLS)      # what was approved, not what is on disk
+
+    def test_adopting_the_edit_records_the_new_tools(self):
+        self.widen_by_hand(["Edit(/home/alex/notes/**)"])
+        s = sched(self.e, "scout")
+        api(self.e, ["apply"], {"change": {"op": "adopt", "id": "scout", "content_hash": s["content_hash"]}, "expected_etag": s["etag"]})
+        self.assertEqual(self.approved()["allowed_tools"], self.TOOLS + ["Edit(/home/alex/notes/**)"])
+        self.assertEqual(self.approved()["via"], "api_apply")
+
+    def test_an_update_through_the_writer_records_the_new_tools(self):
+        s = sched(self.e, "scout")
+        apply_ok(self.e, {"op": "update", "id": "scout", "base_etag": s["etag"], "set": {"allowed_tools": ["Read"]}})
+        self.assertEqual(self.approved()["allowed_tools"], ["Read"])
+
+    def test_migrate_records_the_mode_and_tools(self):
+        e = Env([job("old", restricted=True, allowed_tools=["Read"], time="08:30")])
+        try:
+            api(e, ["migrate"], stdin="y\n")
+            rec, _ = api(e, ["approved", "old"])
+            self.assertEqual((rec["permissions"], rec["allowed_tools"]), ("restricted", ["Read"]))
+        finally:
+            e.cleanup()
+
+    def strip_to_old_format(self, **extra):
+        p = approved_path(self.e, "scout")
+        rec = json.load(open(p))
+        rec.pop("permissions", None)
+        rec.pop("allowed_tools", None)
+        rec.update(extra)
+        json.dump(rec, open(p, "w"))
+
+    def test_an_old_record_without_them_still_reads_and_means_unknown(self):
+        self.strip_to_old_format()
+        self.widen_by_hand(["Edit(/home/alex/notes/**)"])           # edited since, so nothing on disk can stand in for the approved tools
+        rec = self.approved()
+        self.assertNotIn("permissions", rec)
+        self.assertNotIn("allowed_tools", rec)           # absent, not []: [] would read as "approved with no tools"
+        self.assertEqual(rec["prompt"], "Do the thing.\n")
+        old = C.read_approved(self.e.cfg, "scout")
+        self.assertIsNotNone(old)
+        self.assertIsNone(old.get("allowed_tools"))
+        self.assertEqual(sched(self.e, "scout")["today"], "held")
+
+    def raw(self):
+        return json.load(open(approved_path(self.e, "scout")))
+
+    def test_an_old_record_of_an_unchanged_job_is_filled_in_from_disk_by_a_snapshot(self):
+        self.strip_to_old_format()
+        before = self.raw()
+        self.assertNotIn("allowed_tools", before)
+        self.assertEqual(sched(self.e, "scout")["today"], "waiting")
+        after = self.raw()
+        self.assertEqual((after["permissions"], after["allowed_tools"]), ("restricted", self.TOOLS))
+        for k in ("content_hash", "prompt", "guard", "approved_at", "via"):      # nothing else is touched
+            self.assertEqual(after[k], before[k], k)
+        self.assertEqual(stat.S_IMODE(os.stat(approved_path(self.e, "scout")).st_mode), 0o600)
+        # so the first outside edit after an upgrade has a real base to diff against
+        self.widen_by_hand(["Edit(/home/alex/notes/**)"])
+        self.assertEqual(self.approved()["allowed_tools"], self.TOOLS)
+
+    def test_the_approved_verb_fills_in_an_old_record_of_an_unchanged_job_too(self):
+        self.strip_to_old_format()
+        self.assertEqual(self.approved()["allowed_tools"], self.TOOLS)
+        self.assertEqual(self.raw()["allowed_tools"], self.TOOLS)
+
+    def test_an_old_record_of_a_job_already_edited_stays_unknown(self):
+        self.strip_to_old_format()
+        self.widen_by_hand(["Edit(/home/alex/notes/**)"])                     # the disk no longer is what was approved
+        self.assertEqual(sched(self.e, "scout")["today"], "held")
+        self.assertNotIn("allowed_tools", self.approved())
+        self.assertNotIn("allowed_tools", self.raw())
+
+    def test_a_malformed_pair_reads_as_unknown_not_as_an_empty_list(self):
+        for bad in ({"permissions": "restricted", "allowed_tools": "Bash"}, {"permissions": "root", "allowed_tools": []},
+                    {"permissions": "restricted", "allowed_tools": ["Read", 7]}, {"allowed_tools": ["Read"]}):
+            self.strip_to_old_format(**bad)
+            old = C.read_approved(self.e.cfg, "scout")
+            self.assertIsNotNone(old, bad)
+            self.assertNotIn("permissions", old, bad)
+            self.assertNotIn("allowed_tools", old, bad)
 
 
 if __name__ == "__main__":

@@ -77,6 +77,7 @@ describe('the Help page', () => {
       'Where do I change…',
       'First setup, in order',
       'Fix it',
+      'Schedules: jobs that run on a timer',
       'Keyboard shortcuts',
       'What cannot be done',
       'Report a bug',
@@ -126,6 +127,19 @@ describe('the Help page', () => {
       const parts = sections.reduce((n, sec) => n + sec.children.length - extra(sec), 0)
       expect(count, q).toBe(parts)
     }
+  })
+
+  it.each([
+    ['schedule', /Fill in a form/],
+    ['job', /Pause all/],
+    ['on hold', /Review change/],
+    ['scheduler yet', /does not manage this scheduler yet/],
+  ])('searching "%s" lands on the Schedules section', async (query, text) => {
+    open()
+    await userEvent.type(await screen.findByRole('searchbox', { name: 'Search Help' }), query)
+    const section = document.querySelector('main section[aria-labelledby="help-schedules"]')
+    expect(section, `"${query}" finds no Schedules section`).not.toBeNull()
+    expect(within(section as HTMLElement).getByText(text)).toBeTruthy()
   })
 
   it('"iphone server address" finds the limit about the iPhone app\'s server address', async () => {

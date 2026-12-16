@@ -7,6 +7,7 @@ import {
   buildFtsQuery,
   type FrameOf,
   type MessageT,
+  newUlid,
   SEARCH_LIMITS,
   type SearchHitT,
   type SearchMatchInT,
@@ -15,6 +16,7 @@ import type { HistoryStore } from '../history-store.ts'
 import { say } from '../owner-words.ts'
 import { ReadError, type SearchService } from '../v2-seams.ts'
 import { clean, namedAttachments, SENTINEL_CLOSE, SENTINEL_OPEN } from './columns.ts'
+import { FILE_BREAK, LEGACY_FILE_BREAK } from './files.ts'
 import type { SearchIndexer } from './indexer.ts'
 import { BM25_WEIGHTS, FTS_COLUMNS } from './schema.ts'
 
@@ -78,6 +80,15 @@ function filterSql(f: Filters): { sql: string; args: Array<string | number> } {
 }
 
 /** Plain text window around the first sentinel, and the [start,end) marks inside it (UTF-16 offsets, after stripping). */
+/** The word indexed between two files' texts is bookkeeping: it never reaches a snippet. */
+function withoutFileBreaks(highlighted: string): string {
+  return highlighted.replace(FILE_BREAK_RE, ' ')
+}
+const FILE_BREAK_RE = new RegExp(
+  `\\s*${SENTINEL_OPEN}?(?:${FILE_BREAK}|${LEGACY_FILE_BREAK})${SENTINEL_CLOSE}?\\s*`,
+  'g',
+)
+
 export function windowOf(highlighted: string): { snippet: string; marks: Array<[number, number]> } {
   const flat = highlighted.replace(/\s/g, ' ')
   const first = flat.indexOf(SENTINEL_OPEN)
@@ -127,6 +138,10 @@ export type QueryDeps = {
 export function createQuery(d: QueryDeps) {
   const { db } = d
   const budget = d.budgetMs ?? SEARCH_LIMITS.budgetMs
+  /** Relevance rankings kept for Show more: key -> the ords in the order the first page ranked them. */
+  const snapshots = new Map<string, { ords: number[]; at: number; hash: string }>()
+  const SNAPSHOT_TTL_MS = 10 * 60_000
+  const SNAPSHOT_MAX = 50
 
   // Local file contents still queued also mean the index is catching up.
   const filesPending = (): boolean =>
@@ -166,7 +181,7 @@ export function createQuery(d: QueryDeps) {
     let col = FTS_COLUMNS.findIndex((_, i) => (row[`c${i}`] ?? '').includes(SENTINEL_OPEN))
     if (col < 0) col = 0 // matched only through a NOT-free structure we cannot highlight: show the start of the text
     const colName = FTS_COLUMNS[col] as (typeof FTS_COLUMNS)[number]
-    const raw = row[`c${col}`] ?? ''
+    const raw = withoutFileBreaks(row[`c${col}`] ?? '')
     const { snippet, marks } = windowOf(raw)
     const hit: SearchHitT = {
       message_id: msg.id,
@@ -244,24 +259,60 @@ export function createQuery(d: QueryDeps) {
           next = more && last ? b64({ o: last.ord, s: 'newest', h: hash, n: prior + picked.length }) : null
           total = countCap(match, f.filters)
         } else {
-          // The first page notes the newest row it could see; later pages leave out anything newer, so a match that arrives
-          // between two pages cannot move the ranking under the cursor and repeat a hit.
+          // The first page keeps its ranking (the order of the ords) under a short key that the cursor carries. Later pages
+          // page through that kept order, so a row re-indexed between two pages (a transcript or file text arrives, or an
+          // edit, a delete) cannot move the offset and make a page repeat one hit or skip another. Pages are cut by snapshot
+          // position. A cursor whose snapshot has gone (restart, expiry, eviction) cannot be paged faithfully, so it is
+          // answered with "results changed" and never ranked again.
+          const nowMs = d.now()
+          let kept: { ords: number[]; at: number; hash: string } | undefined
+          if (cur && typeof cur.k === 'string') {
+            kept = snapshots.get(cur.k)
+            if (!kept || kept.hash !== hash || nowMs - kept.at >= SNAPSHOT_TTL_MS) {
+              snapshots.delete(cur.k)
+              throw new ReadError('bad_query', 'Those results changed. Search again.')
+            }
+            // using a snapshot keeps it alive and moves it to the back of the eviction order
+            kept.at = nowMs
+            snapshots.delete(cur.k)
+            snapshots.set(cur.k, kept)
+          }
           const seen = cur && typeof cur.m === 'number' ? cur.m : null
           const all = candidates(match, f.filters, 'bm', null, SEARCH_LIMITS.relevanceCap)
-          const rows = seen === null ? all : all.filter((r) => r.ord <= seen)
-          const newest = seen ?? all.reduce((m, r) => Math.max(m, r.ord), 0)
-          const nowMs = d.now()
-          const scored = rows
-            .map((r) => ({ r, score: -r.bm / (1 + Math.max(0, nowMs - Date.parse(r.created_at)) / DAY / 30) }))
-            .sort(
-              (a, b) =>
-                b.score - a.score ||
-                (a.r.created_at < b.r.created_at ? 1 : a.r.created_at > b.r.created_at ? -1 : b.r.ord - a.r.ord),
-            )
           const off = cur && typeof cur.o === 'number' ? cur.o : 0
-          picked = scored.slice(off, off + f.limit).map((x) => x.r)
-          next = off + f.limit < scored.length ? b64({ o: off + f.limit, s: 'relevance', h: hash, m: newest }) : null
-          total = scored.length
+          if (kept) {
+            const byOrd = new Map(all.map((r) => [r.ord, r]))
+            // cut the page by snapshot position first; a row that no longer matches drops out of this page only
+            picked = kept.ords.slice(off, off + f.limit).flatMap((o) => byOrd.get(o) ?? [])
+            total = kept.ords.length
+            next =
+              off + f.limit < kept.ords.length
+                ? b64({ o: off + f.limit, s: 'relevance', h: hash, m: seen ?? 0, k: cur?.k })
+                : null
+          } else {
+            const newest = seen ?? all.reduce((m, r) => Math.max(m, r.ord), 0)
+            const rows = seen === null ? all : all.filter((r) => r.ord <= seen)
+            const scored = rows
+              .map((r) => ({ r, score: -r.bm / (1 + Math.max(0, nowMs - Date.parse(r.created_at)) / DAY / 30) }))
+              .sort(
+                (a, b) =>
+                  b.score - a.score ||
+                  (a.r.created_at < b.r.created_at ? 1 : a.r.created_at > b.r.created_at ? -1 : b.r.ord - a.r.ord),
+              )
+              .map((x) => x.r)
+            let key: string | null = null
+            if (scored.length > f.limit) {
+              key = newUlid().slice(-10)
+              snapshots.set(key, { ords: scored.map((r) => r.ord), at: nowMs, hash })
+              while (snapshots.size > SNAPSHOT_MAX) snapshots.delete(snapshots.keys().next().value as string)
+            }
+            picked = scored.slice(off, off + f.limit)
+            next =
+              off + f.limit < scored.length
+                ? b64({ o: off + f.limit, s: 'relevance', h: hash, m: newest, ...(key ? { k: key } : {}) })
+                : null
+            total = scored.length
+          }
         }
         if (Date.now() - t0 > budget) throw new ReadError('search_unavailable', 'Search took too long. Try again.')
         const hits = picked.map((c) => hitFor(c, match)).filter((h): h is SearchHitT => h !== null)

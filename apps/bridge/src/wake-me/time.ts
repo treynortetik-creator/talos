@@ -41,6 +41,20 @@ export function instantsOf(local: string, zone: string): number[] {
   return [...out].sort((a, b) => a - b)
 }
 
+/**
+ * The scheduler reads a wall time that happens twice (fall back) as its first pass, so an instant in the second pass cannot be
+ * written there. For one, the first later instant whose wall time happens once; undefined for any other instant.
+ */
+export function afterRepeat(ms: number, zone: string): number | undefined {
+  const passes = (t: number) => instantsOf(wallOf(t, zone), zone)
+  const found = passes(ms)
+  if (found.length < 2 || ms <= (found[0] as number)) return undefined
+  let t = ms
+  do t += MIN
+  while (passes(t).length > 1)
+  return t
+}
+
 const LOCAL = /^(\d{4}-\d{2}-\d{2})T([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d)(?:\.\d{1,9})?)?$/
 const WITH_ZONE = /^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/
 

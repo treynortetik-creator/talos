@@ -24,7 +24,7 @@ import { ALWAYS_LOAD, ok } from './common.ts'
 import { type ToolRecord, WORKER_NO_THREAD } from './define.ts'
 
 /** Per process: main-claimed ids already reported, so each is said once. */
-const reported = new WeakMap<BridgeContext, { since: number }>()
+const reported = new WeakMap<BridgeContext, { since: number; said: Set<string> }>()
 const stores = new WeakMap<BridgeContext, WorkerStore>()
 
 export function workerStoreOf(ctx: BridgeContext): WorkerStore {
@@ -107,9 +107,11 @@ export function readInbound(ctx: BridgeContext, thread: string, activeMode?: Fle
     const shown = row.message_id.replace(/~(?:retry~.*|again)$/, '')
     if (shown.startsWith('m_')) ctx.transport.sendEphemeral(receiptFrame(now, shown, 'seen'))
   }
-  const cursor = reported.get(ctx) ?? { since: now - 10 * 60_000 }
-  const handled = store.handledByMainSince(thread, cursor.since)
-  reported.set(ctx, { since: now })
+  const cursor = reported.get(ctx) ?? { since: now - 10 * 60_000, said: new Set<string>() }
+  const claims = store.handledByMainSince(thread, cursor.since)
+  const handled = claims.map((c) => c.message_id).filter((id) => !cursor.said.has(id))
+  // main may claim again in this same millisecond: the next read starts AT it, past the ids already said there
+  reported.set(ctx, { since: now, said: new Set(claims.filter((c) => c.at >= now).map((c) => c.message_id)) })
   return { messages, already_handled_by_main: handled }
 }
 

@@ -10,7 +10,7 @@ import type { TurnRecord } from './rerun.ts'
 import { isoOf, SDK_HOLD_S } from './runner-util.ts'
 import { SlashReply } from './slash-reply.ts'
 import type { StartDiag } from './start-diag.ts'
-import type { SdkState } from './states.ts'
+import { type SdkState, stateFromFile } from './states.ts'
 import { noSteer, releaseSteer, type SteerState } from './steer.ts'
 import type { TurnSeen } from './unclaimed.ts'
 
@@ -246,6 +246,7 @@ export function recordFailure(rec: Rec, clock: Clock, code: string, detail: stri
     rec.rerunNext = false
   }
   rec.turn = null
+  rec.holdSince = null // a failed start waits for nothing: the next hold is timed from its own start
   rec.entry = {
     ...rec.entry,
     error: { code: code as 'start_failed', detail, at: isoOf(clock.now()) },
@@ -256,11 +257,12 @@ export function recordFailure(rec: Rec, clock: Clock, code: string, detail: stri
 export function restoreRec(rec: Rec, s: StoredSdk): void {
   rec.rewindResult = s.rewindResult
   rec.switchingUntil = s.switchingUntil ?? null
+  rec.owed = s.owed // on every path (an old group that will not end too): a later save must not drop the message
   rec.rerunNext = s.owed && s.rerunNext === true
   rec.retryable = rec.state === 'failed' && s.retryable === true
-  rec.holdSince = s.holdSince ?? null
+  rec.holdSince = s.owed ? (s.holdSince ?? null) : null // nothing owed, nothing waiting: an old stamp is dropped
   if (s.owed && rec.switchingUntil !== null) rec.holdSince = rec.switchingUntil - SDK_HOLD_S * 1000 // the pane wait ends with the stamp
-  rec.turn = rec.state === 'running' ? (s.turn ?? null) : null
+  rec.turn = stateFromFile(s.entry.state) === 'running' ? (s.turn ?? null) : null // by the file: a stuck group forces `failed`
 }
 
 /** Only the current query's stream reaches here. An init without a recognised mode clears the previous report. */

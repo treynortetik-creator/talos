@@ -10,6 +10,8 @@ live sections. This finds both:
   size            characters (Python len(), not bytes) against the ceiling (default 30,000)
   close or evict  a row in a LIVE section that reads as finished (done, closed, shipped, resolved, a strike-through)
   stale           a live row whose newest date is more than 14 days old (an untouched bet should die by default)
+  overdue         a HARD DATES row whose newest date has passed and that does not read as finished (paid, filed, submitted,
+                  sent, cancelled, attended, booked, done, closed; "done by", "due by" and "not ..." do not count as finished)
   coming up       a date inside the next 7 days in any live section
   prune           RECENTLY CLOSED holds more than 15 rows: move the oldest to the day's log
 
@@ -31,6 +33,9 @@ except ImportError:        # a lone copy of this file with no helper beside it: 
     ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 DATE = re.compile(r"\b(20\d\d)-(\d\d)-(\d\d)\b")
 DONE = re.compile(r"\b(?:done|closed|shipped|resolved|complete[d]?|finished|merged|killed)\b|✅|~~", re.I)
+HARD_DONE = re.compile(r"\b(?:done|closed|shipped|resolved|complete[d]?|finished|merged|killed|paid|filed|submitted|sent|cancell?ed|attended|booked)\b|✅|~~", re.I)    # DONE's words plus the dated-row ones
+STILL_OPEN = re.compile(r"\b(?:pending|due|todo|waiting)\b|\bnot\s+(?:yet\s+)?booked\b", re.I)    # the row says part of it is still open
+NOT_FINISHED = re.compile(r"\b(?:done|due)\s+by\b|\bnot\s+(?:yet\s+)?\w+", re.I)    # a deadline phrase or a negation is not a finished row
 LIVE = ("FUSES", "ACTIVE FIVE", "WAITING ON", "BLOCKERS", "HARD DATES")
 STALE_DAYS, SOON_DAYS, CLOSED_KEEP = 14, 7, 15
 
@@ -63,6 +68,14 @@ def rows_by_section(text):
     return sections
 
 
+def finished(row, k):
+    if k != "HARD DATES":
+        return bool(DONE.search(row))
+    if STILL_OPEN.search(row):
+        return False
+    return bool(HARD_DONE.search(NOT_FINISHED.sub(" ", row)))
+
+
 def kind(title):
     t = title.upper()
     for k in LIVE + ("RECENTLY CLOSED",):
@@ -83,7 +96,7 @@ def newest_date(row):
 
 def sweep(text, today, ceiling):
     out = {"today": today.isoformat(), "chars": len(text), "ceiling": ceiling, "over_ceiling": len(text) > ceiling,
-           "close_or_evict": [], "stale": [], "coming_up": [], "recently_closed_rows": 0, "prune": 0, "rows": 0}
+           "close_or_evict": [], "stale": [], "overdue": [], "coming_up": [], "recently_closed_rows": 0, "prune": 0, "rows": 0}
     for sec in rows_by_section(text):
         k = kind(sec["title"])
         out["rows"] += len(sec["rows"])
@@ -96,13 +109,17 @@ def sweep(text, today, ceiling):
         for r in sec["rows"]:
             nd = newest_date(r)
             short = re.sub(r"\s+", " ", r)[:110]
-            if DONE.search(r):
+            fin = finished(r, k)
+            if fin:
                 out["close_or_evict"].append({"section": k, "row": short})
             elif nd is not None and (today - nd).days > STALE_DAYS and k != "HARD DATES":
                 out["stale"].append({"section": k, "row": short, "age_days": (today - nd).days})
-            if nd is not None and 0 <= (nd - today).days <= SOON_DAYS and not DONE.search(r):
+            if nd is not None and nd < today and k == "HARD DATES" and not fin:
+                out["overdue"].append({"section": k, "row": short, "overdue_days": (today - nd).days})
+            if nd is not None and 0 <= (nd - today).days <= SOON_DAYS and not fin:
                 out["coming_up"].append({"section": k, "row": short, "in_days": (nd - today).days})
-    out["needs_attention"] = bool(out["over_ceiling"] or out["close_or_evict"] or out["stale"] or out["prune"])
+    out["needs_attention"] = bool(out["over_ceiling"] or out["close_or_evict"] or out["stale"] or out["overdue"]
+                                 or out["coming_up"] or out["prune"])
     return out
 
 
@@ -134,11 +151,12 @@ def main(argv):
     print("rows: %d" % r["rows"])
     for title, key in (("close or evict (looks finished, still in a live section)", "close_or_evict"),
                        ("stale (newest date more than %d days old)" % STALE_DAYS, "stale"),
+                       ("overdue (a hard date that has passed)", "overdue"),
                        ("coming up (inside %d days)" % SOON_DAYS, "coming_up")):
         if r[key]:
             print("\n%s:" % title)
             for x in r[key]:
-                extra = " [%dd old]" % x["age_days"] if "age_days" in x else (" [in %dd]" % x["in_days"] if "in_days" in x else "")
+                extra = " [%dd old]" % x["age_days"] if "age_days" in x else (" [in %dd]" % x["in_days"] if "in_days" in x else (" [%dd overdue]" % x["overdue_days"] if "overdue_days" in x else ""))
                 print("  - %s: %s%s" % (x["section"], x["row"], extra))
     if r["prune"]:
         print("\nprune: RECENTLY CLOSED has %d rows (keep %d); move the oldest %d to today's log." % (r["recently_closed_rows"], CLOSED_KEEP, r["prune"]))

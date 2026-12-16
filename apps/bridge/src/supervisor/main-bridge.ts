@@ -7,7 +7,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import { bridgeIdentity } from '../bridge-identity.ts'
 import { paths } from '../config.ts'
-import { processStartTime } from '../proc-identity.ts'
+import { processStartTime, sameStart } from '../proc-identity.ts'
 import { REPO_DIR, resolveVersion } from '../version.ts'
 import { lockNotLost } from './lock.ts'
 
@@ -73,7 +73,7 @@ export class MainBridge {
 
   owns(pid: number) {
     const live = this.live
-    return !!live?.start && live.transport.pid === pid && this.startOf(pid) === live.start
+    return !!live?.start && live.transport.pid === pid && sameStart(live.start, this.startOf(pid))
   }
 
   endSession() {

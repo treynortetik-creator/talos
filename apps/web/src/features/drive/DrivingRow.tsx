@@ -1,8 +1,9 @@
 // Settings -> Voice: the driving mode toggle and its preferences (docs/V2-FEATURES.md V4.1).
 import { useState } from 'react'
-import { Link, useInRouterContext } from 'react-router'
+import { useInRouterContext } from 'react-router'
 import { useFeature } from '../../lib/v2Client.ts'
 import { Switch } from '../../ui/index.ts'
+import { Link } from '../../ui/link.tsx'
 import { useWriteBlock } from '../settings/offline.ts'
 import { useDrivingState, useDrivingToggle } from './driving.ts'
 import { loadPhoneVoiceFallback, savePhoneVoiceFallback } from './prefs.ts'

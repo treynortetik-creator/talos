@@ -111,16 +111,11 @@ export function searchCached(
         [cardish ? (m.text ?? '') : appText, 'card'],
       ]
       const folded = candidates.map(([text]) => foldForSearch(text))
-      let hit = candidates.findIndex(
-        ([text], i) =>
-          text && terms.every((t) => folded[i]?.includes(t)) && !excluded.some((t) => folded[i]?.includes(t)),
-      )
+      // an excluded word anywhere in the message removes it, as the bridge's NOT does across every column
+      if (excluded.some((t) => folded.some((f) => f.includes(t)))) continue
+      let hit = candidates.findIndex(([text], i) => text && terms.every((t) => folded[i]?.includes(t)))
       // words may be split across fields (a caption and a filename): all must match collectively, then show a field with one
-      if (
-        hit < 0 &&
-        terms.every((t) => folded.some((f) => f.includes(t))) &&
-        !excluded.some((t) => folded.some((f) => f.includes(t)))
-      )
+      if (hit < 0 && terms.every((t) => folded.some((f) => f.includes(t))))
         hit = folded.findIndex((f) => terms.some((t) => f.includes(t)))
       const picked = candidates[hit]
       if (picked) rows.push({ m, text: picked[0], where: picked[1] })

@@ -86,6 +86,30 @@ export function createOutboxEnqueue(c: SocketCtx) {
     return c.canSend() ? 'sent' : 'queued'
   }
 
+  /**
+   * Holds this send's place from the click: entries after it are not sent until `done` is called, or the cap passes (a
+   * save that hangs must not block them for ever; it then goes out late, when it lands). `earlier` settles when the
+   * sends pressed before this one have let go.
+   */
+  function takeTurn(order: number) {
+    const earlier = [...c.unsaved].map((u) => u.done)
+    let settle!: () => void
+    const turn = {
+      order,
+      done: new Promise<void>((resolve) => {
+        settle = resolve
+      }),
+    }
+    const done = () => {
+      clearTimeout(cap)
+      c.unsaved.delete(turn)
+      settle()
+    }
+    const cap = setTimeout(done, c.saveOrderCapMs)
+    c.unsaved.add(turn)
+    return { earlier, done }
+  }
+
   async function enqueue(
     kind: OutboxKind,
     threadId: string,
@@ -96,14 +120,19 @@ export function createOutboxEnqueue(c: SocketCtx) {
     // From the click until the row is in the queue (signing and saving can take seconds on a busy machine) no reload may
     // take the page; after that the queued row itself (queuedIds) holds it until the ack.
     const release = holdReload()
+    const order = ++c.outboxOrder
+    const turn = takeTurn(order)
     try {
-      await signAndStore(kind, threadId, clientMsgId, fields)
+      await signAndStore(kind, threadId, clientMsgId, fields, order)
+      // Saves can finish in any order; the sends go out in the order they were pressed.
+      if (turn.earlier.length) await Promise.all(turn.earlier)
       const state = sendState()
-      if (state === 'sent' && (c.epoch !== began || !(await c.flushNewEntry(clientMsgId)))) {
-        return { clientMsgId, state: 'queued' }
-      }
+      const flushed = state === 'sent' && c.epoch === began ? c.flushNewEntry(clientMsgId) : undefined
+      turn.done() // only after joining the flush: a later send must not reach it first
+      if (state === 'sent' && !(await flushed)) return { clientMsgId, state: 'queued' }
       return { clientMsgId, state }
     } finally {
+      turn.done()
       release()
     }
   }

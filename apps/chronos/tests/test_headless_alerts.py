@@ -333,5 +333,68 @@ class Stalls(unittest.TestCase):
         self.assertEqual(run(True, CHRONOS_CONFIG=bad).returncode, 3, "an unreadable config must not read as sent")
 
 
+class SignInFailures(unittest.TestCase):
+    """A run that failed because Claude Code found no sign-in says so plainly (issue 1780): the owner and Main must not read it as a
+    permissions problem and widen the job's permissions."""
+    SAID = "sign-in was not found"
+
+    def setUp(self):
+        self.e = Env([job("alpha", time="09:00")], notify=True)
+        notify_sh = os.path.join(self.e.tmp, "notify.sh")
+        with open(notify_sh, "w") as fh:
+            fh.write('#!/bin/bash\necho "${CHRONOS_JOB:-none}|${CHRONOS_EVENT:-}|$1" >> "%s"\n' % self.e.notify_file)
+
+    def tearDown(self):
+        self.e.cleanup()
+
+    def run_job(self, mode, at="T09:15"):
+        self.e.run(["/bin/bash", TICK], CHRONOS_NOW=D + at, FAKE_MODE=mode)
+        self.assertTrue(self.e.wait_for(lambda: os.path.exists(self.e.cfg["runs_file"]), 30), "no run row")
+        self.assertTrue(self.e.wait_for(lambda: not os.path.isdir(os.path.join(self.e.cfg["state_dir"], "claim-alpha-" + D)), 20))
+        return [json.loads(l) for l in open(self.e.cfg["runs_file"])][-1]
+
+    def notes(self):
+        return open(self.e.notify_file).read() if os.path.exists(self.e.notify_file) else ""
+
+    def test_a_login_failure_says_the_sign_in_was_not_found_and_not_a_permission_problem(self):
+        row = self.run_job("notlogged")
+        self.assertEqual((row["status"], row["ok"], row.get("reason")), ("failed", False, "not_signed_in"))
+        said = RL.schedule_run(self.e.cfg, row)["summary"]
+        self.assertIn(self.SAID, said)
+        self.assertIn("not a permissions problem", said)
+        self.assertLessEqual(len(said), 280)
+        self.assertTrue(self.e.wait_for(lambda: self.SAID in self.notes(), 30), self.notes())
+
+    def not_called_a_missing_sign_in(self, mode):
+        row = self.run_job(mode)
+        self.assertNotEqual(row.get("reason"), "not_signed_in")
+        self.assertNotIn("summary", RL.schedule_run(self.e.cfg, row))
+
+    def test_an_ordinary_failure_is_not_called_a_missing_sign_in(self):
+        self.not_called_a_missing_sign_in("fail")
+
+    def test_a_successful_run_whose_answer_says_run_login_is_not_called_a_missing_sign_in(self):
+        row = self.run_job("loginwords")
+        self.assertNotEqual(row.get("reason"), "not_signed_in")
+
+    def test_a_tools_not_logged_into_message_with_no_result_is_not_called_a_missing_sign_in(self):
+        self.not_called_a_missing_sign_in("toolnotlogged")
+
+    def test_a_timed_out_run_is_never_called_a_missing_sign_in(self):
+        a = type("A", (), {"timed_out": 1})()
+        res = {"is_error": True, "result": "Not logged in \u00b7 Please run /login"}
+        self.assertFalse(RL.login_failure(a, {"result": res, "parsed": 1}, "", ""))
+
+    def test_the_pattern_is_claude_codes_phrasing(self):
+        a = type("A", (), {"timed_out": 0})()
+        for text, want in (("Not logged in \u00b7 Please run /login", True), ("not logged into any GitHub hosts", False),
+                           ("Invalid API key \u00b7 Please run /login", True), ("you are not logged in to gh", False)):
+            with self.subTest(text):
+                self.assertEqual(RL.login_failure(a, {"result": None, "parsed": 0}, text, ""), want)
+
+    def test_an_error_the_model_reported_is_not_called_a_missing_sign_in(self):
+        self.not_called_a_missing_sign_in("iserror")
+
+
 if __name__ == "__main__":
     unittest.main()

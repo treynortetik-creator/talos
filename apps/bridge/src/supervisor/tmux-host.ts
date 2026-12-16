@@ -27,6 +27,7 @@ import {
   type PtyLaunch,
   type PtySendResult,
 } from '@talos-app/protocol'
+import { sameStart } from '../proc-identity.ts'
 import { readDialog } from './dialog-reader.ts'
 import {
   type AccountBind,
@@ -741,7 +742,7 @@ export class TmuxPtyHost implements PtyHost {
   childPid(): number | null {
     const pid = this.pid
     const started = this.started
-    return pid !== null && started !== null && this.identity.processStartTime(pid) === started ? pid : null
+    return pid !== null && started !== null && sameStart(started, this.identity.processStartTime(pid)) ? pid : null
   }
 
   onExit(cb: (exit: PtyExit) => void): void {

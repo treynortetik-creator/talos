@@ -34,6 +34,7 @@ import {
   RequestTimeoutError,
   type TalosClient,
   TalosClientError,
+  useTalos,
   useTalosClient,
 } from '../../lib/client.ts'
 import { getThreadSessionsController, hasSdkSession } from '../thread-sessions/store.ts'
@@ -62,7 +63,14 @@ export type Outcome = {
   /** The bridge refused it and nothing ran, so the composer gives the command text back. Not "offline". */
   giveBack?: boolean
 }
-export type Pending = { controlId: string; label: string /** agent_stop: the row being stopped. */; agentId?: string }
+export type Pending = {
+  controlId: string
+  label: string
+  /** agent_stop: the row being stopped. */
+  agentId?: string
+  /** stop: the session being stopped, as `stopKey` names it. */
+  stopOf?: string
+}
 
 export type SessionStoreState = {
   state: SessionStateT | undefined
@@ -106,6 +114,10 @@ export function buildControlFrame(threadId: string, controlId: string, f: Contro
     ...('args' in f && f.args !== undefined ? { args: f.args } : {}),
   }
 }
+
+/** The session a thread's Stop goes to: its own session's lead thread, or '' for Main. */
+const stopKey = (config: AgentConfigT | null | undefined, threadId: string): string =>
+  (config ? leadThreadFor(config, threadId) : undefined) ?? ''
 
 /** The snapshot the panel draws: never a leftover of another session (docs/SUBAGENTS.md 6.1). */
 export function visibleAgents(s: Pick<SessionStoreState, 'agents' | 'state'>): AgentsSnapshotT | undefined {
@@ -326,7 +338,12 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
       controlId,
       setTimeout(() => settle(controlId, { kind: 'error', text: NO_ANSWER_TEXT }), timeoutFor(f.action)),
     )
-    const pend: Pending = { controlId, label, ...(f.action === 'agent_stop' ? { agentId: f.agent_id } : {}) }
+    const pend: Pending = {
+      controlId,
+      label,
+      ...(f.action === 'agent_stop' ? { agentId: f.agent_id } : {}),
+      ...(f.action === 'stop' ? { stopOf: stopKey(client.store.getState().config, threadId) } : {}),
+    }
     if (f.action === 'agent_stop') {
       agentOf.set(controlId, f.agent_id)
       const { [f.agent_id]: _old, ...others } = s.agentOutcomes
@@ -518,6 +535,12 @@ export function useSessionController(): SessionController {
   const c = useMemo(() => getSessionController(client), [client])
   useEffect(() => c.start(), [c])
   return c
+}
+
+/** A Stop for the session answering this thread is in flight. Other controls and other sessions' Stops don't count. */
+export function useStopInFlight(threadId: string): boolean {
+  const key = useTalos((s) => stopKey(s.config, threadId))
+  return useStore(useSessionController().store, (s) => Object.values(s.pending).some((p) => p.stopOf === key))
 }
 
 export function useSession<T>(selector: (s: SessionStoreState) => T): T {

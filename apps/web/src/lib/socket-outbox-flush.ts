@@ -36,6 +36,12 @@ export function createOutboxFlush(c: SocketCtx) {
       if (liveSends.has(e.clientMsgId)) continue // saved during the shared read: the next pass has its caller
       if (meta.getState().failed[e.clientMsgId]) continue // waits for the owner's tap
       if (writtenOn.get(e.clientMsgId) === c.connection) continue // already on this connection, waiting for its ack
+      // One pressed earlier is still being saved: this one and those after it wait for it. Its own send flushes them; the
+      // timer covers a save that fails with nothing else left to do so.
+      if ([...c.unsaved].some((u) => u.order < e.order)) {
+        scheduleFlushRetry()
+        break
+      }
       // A frame the relay would drop the connection over (1009) is never sent: an old build could have stored one, and it
       // would otherwise reconnect-and-resend in a loop that blocks every message behind it.
       if (overFrameLimit(e.bytes)) {
@@ -44,7 +50,7 @@ export function createOutboxFlush(c: SocketCtx) {
       }
       // Written before, never acked, and old enough that the dedupe memory is gone: sending it again could reach the agent
       // twice, and not sending it would lose it. So it waits for the owner, who is told, and a tap sends it again.
-      if (c.mayAlreadyBeDelivered(e)) {
+      if (!e.tapped && c.mayAlreadyBeDelivered(e)) {
         c.holdAsAmbiguous(e)
         continue
       }

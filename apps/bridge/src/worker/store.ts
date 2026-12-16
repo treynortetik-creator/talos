@@ -412,16 +412,15 @@ export class WorkerStore {
     return rows.map(toRoute)
   }
 
-  /** Routed messages of a thread that main claimed since `since` (the worker hears "already handled by main"). */
-  handledByMainSince(threadId: string, since: number): string[] {
-    const rows = this.db
+  /** Routed messages of a thread that main claimed at or after `since` (the worker hears "already handled by main"). */
+  handledByMainSince(threadId: string, since: number): Array<{ message_id: string; at: number }> {
+    return this.db
       .query(
-        `SELECT r.message_id FROM worker_routes r JOIN inbound_claims c ON c.message_id = r.message_id
-         WHERE r.thread_id = ? AND c.claimed_by = 'main' AND c.at > ?
+        `SELECT r.message_id, c.at FROM worker_routes r JOIN inbound_claims c ON c.message_id = r.message_id
+         WHERE r.thread_id = ? AND c.claimed_by = 'main' AND c.at >= ?
          AND COALESCE(json_extract(r.notification_json, '$.meta.fleet_type'), '') != 'TASK' ORDER BY c.at`,
       )
-      .all(threadId, since) as Array<{ message_id: string }>
-    return rows.map((r) => r.message_id)
+      .all(threadId, since) as Array<{ message_id: string; at: number }>
   }
 
   /** Worker claims not settled yet, oldest first. */

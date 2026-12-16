@@ -10,10 +10,10 @@ import {
   trustOn,
 } from '@talos-app/protocol'
 import { useId, useState } from 'react'
-import { Link } from 'react-router'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { placeWords, useHost } from '../../lib/hostWords.ts'
 import { Input, Switch } from '../../ui/index.ts'
+import { Link } from '../../ui/link.tsx'
 import type { SettingsSectionProps } from '../contracts.ts'
 import { friendlyPatchError } from '../threads/manage/useThreadPatch.ts'
 import { useThreadSessionsSupported, useWorkersStatus, workerLine } from './store.ts'

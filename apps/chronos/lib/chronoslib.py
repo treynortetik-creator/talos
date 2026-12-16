@@ -648,7 +648,14 @@ def _utc(dt):
     return dt.astimezone(datetime.timezone.utc)
 
 
-def next_fires(job, after, count=3, horizon_days=800):
+def key_spent(cfg, job, ds):
+    """True once the tick will never take run key `ds` again: it ran, failed or stalled (Run now on a plain job spends today's date key)."""
+    jid = job["id"]
+    return any(os.path.exists(p(cfg, jid, ds)) for p in (ran_path, failed_path, stalled_path)) or prior_form_done(cfg, job, ds)
+
+
+def next_fires(job, after, count=3, horizon_days=800, cfg=None):
+    """The next fire times after `after`. With `cfg`, a fire whose run key is already spent is left out, as the tick would."""
     out = []
     after_u = _utc(after)
     if not clock_on(job):
@@ -658,11 +665,13 @@ def next_fires(job, after, count=3, horizon_days=800):
             dt = parse_once(job["once"])
         except ValueError:
             return out
+        if cfg is not None and key_spent(cfg, job, day_str(dt.date())):
+            return out
         return [dt] if _utc(localize(dt)) > after_u else []
     day = after.date()
     for _ in range(horizon_days):
-        for _key, f in slots(job, day):
-            if _utc(f) > after_u:
+        for key, f in slots(job, day):
+            if _utc(f) > after_u and not (cfg is not None and key_spent(cfg, job, key)):
                 out.append(f)
                 if len(out) >= count:
                     return out
@@ -978,12 +987,33 @@ def claim_lock(cfg, jid):
 
 
 def other_run_live(cfg, job, ds, at=None):
-    """True when a job with `times` has a live claim under a key other than `ds`: one run of a job at a time."""
+    """True when a job with `times` has a claim that blocks a key other than `ds`: one run of a job at a time."""
     if not (is_times(job) and not job.get("once")):
         return False
     at = at or now()
     # an orphaned claim (no owner file at all, older than stale_claim_min) does not block: due and claim agree. A session claim keeps blocking
-    return any(k != ds and not claim_orphaned(cfg, claim_path(cfg, job["id"], k), at) for k in live_claims(cfg, job["id"], at))
+    # until it is abandoned (see `claim_abandoned`)
+    return any(k != ds and not claim_orphaned(cfg, claim_path(cfg, job["id"], k), at) for k in blocking_claims(cfg, job["id"], at))
+
+
+ABANDONED_CLAIM_S = 24 * 3600    # far past any run: a session run may outlast stale_claim_min ("running long"), so that alone does not free the job
+
+
+def claim_abandoned(cfg, cp, at=None):
+    """True for a claim with an owner file, no pid (a session claim) and older than a day (or stale_claim_min, when that is longer). Nothing
+    else ever ends it: only a claim of its own key sweeps it, and a past slot's key cannot be claimed again. It stops blocking the job's OTHER
+    keys and stops reading as running, but it is NOT removed: the run that owns it can still finish it. A READ."""
+    try:
+        with open(cp + ".owner.json", encoding="utf-8") as fh:
+            age = elapsed_s(at or now(), json.load(fh)["claimed_at"])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+    return not claim_has_pid(cp) and age > max(ABANDONED_CLAIM_S, cfg["stale_claim_min"] * 60)
+
+
+def blocking_claims(cfg, jid, at=None):
+    """`live_claims` of a job with `times`, without the abandoned ones."""
+    return [k for k in live_claims(cfg, jid, at) if not claim_abandoned(cfg, claim_path(cfg, jid, k), at)]
 
 
 def settle_run_now(cfg, job, ds, at=None, own=None):
@@ -1016,7 +1046,7 @@ def settle_run_now(cfg, job, ds, at=None, own=None):
         for k, f in slots(job, d):
             if not os.path.exists(stalled_path(cfg, job["id"], k)):
                 continue
-            if newest is not None and k == newest[0] and f.date() == t.date() and t < window_end(f, job):
+            if newest is not None and k == newest[0] and f.date() == t.date() and window_open(f, t, job):
                 try:
                     open(ran_path(cfg, job["id"], k), "a").close()
                 except OSError:
@@ -1221,7 +1251,6 @@ def due_jobs(cfg, at=None):
             if j.get("headless") is False:
                 continue            # session-only (S2.1): the live session takes it; the tick NEVER spawns it
             jid = j["id"]
-            win = int(j.get("catchup_min", 180))
             due_slots = []              # (fire datetime, grace, ds): the one-shot's own date, or yesterday's and today's fires (the midnight rule, S7.5), one per slot
             if j.get("once"):
                 due_slots.append((fire_dt(j, at.date()), 0, date_key(j, at)))
@@ -1230,7 +1259,7 @@ def due_jobs(cfg, at=None):
                     for ds_, f_ in slots(j, d):
                         due_slots.append((f_, cfg["grace_min"], ds_))
             for f, grace, ds in due_slots:
-                if not (f + datetime.timedelta(minutes=grace) <= at < f + datetime.timedelta(minutes=win)):
+                if not (f + datetime.timedelta(minutes=grace) <= at and window_open(f, at, j)):
                     continue
                 if _due_ds(cfg, j, jid, ds, at):
                     out.append((jid, ds))
@@ -1312,7 +1341,7 @@ def job_in_fire_window(job, at):
     else:
         days = (at.date() - datetime.timedelta(days=1), at.date())
         fires = [f for d in days for _k, f in slots(job, d)] if is_times(job) else [fire_dt(job, d) for d in days if is_due_day(job, d)]
-    return any(f <= at < window_end(f, job) for f in fires)
+    return any(f <= at and window_open(f, at, job) for f in fires)
 
 
 # --------------------------------------------------------------------------- claim / done
@@ -1418,6 +1447,27 @@ def mark_done(cfg, jid, ds=None):
 # --------------------------------------------------------------------------- event runs (triggers)
 PRUNE_DAYS = 15              # longer than the UI's 14-day strip (ui/server.py STRIP_DAYS), so a ran slot never turns into a red "missed" day
 _SLOT_MARKER_RE = re.compile(r"^(ran|failed|stalled|usagelimit|waitnotified|run)-([a-z0-9-]{2,40}?)-(\d{4}-\d{2}-\d{2})(T\d{4})?(\.json)?\Z")
+
+
+def clear_failed_today(cfg, jid, at=None):
+    """An owner edit that changes when a job runs or what it does makes it a new job for today: remove that job's failed and stalled
+    markers for today's date (the date key and every slot of it) so the changed job can be claimed. Other days, other kinds of
+    marker (ran-, usagelimit-) and other jobs are never touched. -> the names removed."""
+    today = day_str((at or now()).date())
+    try:
+        names = os.listdir(cfg["state_dir"])
+    except OSError:
+        return []
+    gone = []
+    for name in names:
+        m = _SLOT_MARKER_RE.fullmatch(name)
+        if m and m[2] == jid and m[3] == today and m[1] in ("failed", "stalled") and not m[5]:
+            try:
+                os.unlink(os.path.join(cfg["state_dir"], name))
+                gone.append(name)
+            except OSError:
+                pass
+    return gone
 
 
 def retire_schedule_markers(cfg, jid):
@@ -2129,14 +2179,15 @@ def start_run(cfg, jid, again=False):
     os.makedirs(cfg["state_dir"], exist_ok=True)
     os.makedirs(cfg["logs_dir"], exist_ok=True)
     cp = claim_path(cfg, jid, ds)
-    sweep_stale_claim(cfg, cp)
-    sweep_dead_claims(cfg, jid)
-    if other_run_live(cfg, job, ds):
-        raise RunError(409, "This job is already running (claim held).", running=True)
-    try:
-        os.mkdir(cp)
-    except FileExistsError:
-        raise RunError(409, "This job is already running (claim held).", running=True)
+    with claim_lock(cfg, jid):
+        sweep_stale_claim(cfg, cp)
+        sweep_dead_claims(cfg, jid)
+        if other_run_live(cfg, job, ds):
+            raise RunError(409, "This job is already running (claim held).", running=True)
+        try:
+            os.mkdir(cp)
+        except FileExistsError:
+            raise RunError(409, "This job is already running (claim held).", running=True)
     # Only UNDER the claim (as `chronos api claim` and `start` do): a Run now that is refused because a run still holds the claim must not
     # have deleted that run's done or failed marker, or the tick would run the day a second time.
     for marker in (failed_path(cfg, jid, ds), stalled_path(cfg, jid, ds)) + ((ran,) if again else ()):
@@ -2211,13 +2262,21 @@ def approved_path(cfg, jid):
 
 
 def read_approved(cfg, jid):
-    """The approved record {content_hash, prompt, guard, approved_at, via}, or None (missing or unreadable)."""
+    """The approved record {content_hash, prompt, guard, permissions, allowed_tools, approved_at, via}, or None (missing or unreadable).
+    `permissions` (command | restricted | full) and `allowed_tools` (a list of strings) are the mode and tools as approved. A record written
+    before they were kept has neither, and one with a malformed pair loses both: absent means "the approved tools are unknown", never "unchanged"."""
     try:
         with open(approved_path(cfg, jid), encoding="utf-8") as fh:
             d = json.load(fh)
-        return d if isinstance(d, dict) and isinstance(d.get("content_hash"), str) else None
     except (OSError, ValueError):
         return None
+    if not (isinstance(d, dict) and isinstance(d.get("content_hash"), str)):
+        return None
+    tools = d.get("allowed_tools")
+    if d.get("permissions") not in ("command", "restricted", "full") or not (isinstance(tools, list) and all(isinstance(t, str) for t in tools)):
+        d.pop("permissions", None)
+        d.pop("allowed_tools", None)
+    return d
 
 
 def changed_outside(cfg, job):
@@ -2283,11 +2342,20 @@ def _closed_without_running(cfg, jid, ds):
     return "stalled" if os.path.exists(limited_day_path(cfg, jid, ds)) else "missed"
 
 
+def _window_end_utc(f, job):
+    return localize(f).astimezone(datetime.timezone.utc) + datetime.timedelta(minutes=window_minutes(job))
+
+
 def window_end(f, job):
     """The instant a fire's catch-up window closes, as a naive local datetime: elapsed real minutes after the fire, added in UTC, so a DST
-    change inside the window does not stretch or shrink it (wall-clock arithmetic would)."""
-    u = localize(f).astimezone(datetime.timezone.utc) + datetime.timedelta(minutes=window_minutes(job))
-    return u.astimezone(zone_info()).replace(tzinfo=None)
+    change inside the window does not stretch or shrink it (wall-clock arithmetic would). For showing and for durations: to ask whether
+    the window is still open use window_open, since naive times compare wrongly inside the repeated fall-back hour."""
+    return _window_end_utc(f, job).astimezone(zone_info()).replace(tzinfo=None)
+
+
+def window_open(f, at, job):
+    """True while the naive local `at` is before the close of the window of the fire `f`, compared as instants. The one window test."""
+    return localize(at).astimezone(datetime.timezone.utc) < _window_end_utc(f, job)
 
 
 def window_minutes(job):
@@ -2332,7 +2400,7 @@ def day_state(cfg, job, d, at=None):
     f = fire_dt(job, d)
     if at < f:
         return "pending"
-    if at < window_end(f, job):
+    if window_open(f, at, job):
         return "waiting"
     return _closed_without_running(cfg, jid, ds)
 
@@ -2357,13 +2425,13 @@ def slot_state(cfg, job, d, ds, f, at):
         return "failed"
     if os.path.exists(stalled_path(cfg, jid, ds)):
         return "stalled"
-    if os.path.isdir(claim_path(cfg, jid, ds)):
+    if os.path.isdir(claim_path(cfg, jid, ds)) and not claim_abandoned(cfg, claim_path(cfg, jid, ds), at):
         return "running"
     if job.get("enabled") is not True or not clock_on(job) or d > at.date():
         return "not_due"
     if at < f:
         st = "pending"
-    elif at < window_end(f, job):
+    elif window_open(f, at, job):
         st = "waiting"
         if newer_slot_started(job, ds, at):
             st = _closed_without_running(cfg, jid, ds)            # superseded by a later slot that has started
@@ -2390,7 +2458,7 @@ def current_slot(cfg, job, at=None):
         if want == ("running",):
             # a Run now holds an ad-hoc key that is no slot: the job is running all the same
             slot_keys = set(c[0] for c in cands)
-            adhoc = [k for k in live_claims(cfg, job["id"], at) if k not in slot_keys and len(k) > 10]
+            adhoc = [k for k in blocking_claims(cfg, job["id"], at) if k not in slot_keys and len(k) > 10]
             if adhoc:
                 try:
                     return (adhoc[-1], datetime.date.fromisoformat(adhoc[-1][:10]), datetime.datetime.strptime(adhoc[-1], "%Y-%m-%dT%H%M"), "running")
@@ -2444,7 +2512,7 @@ def due_for_session(cfg, at=None):
             if is_paused(cfg, jid) or not os.path.isfile(prompt_file(cfg, jid)) or is_held(cfg, j):
                 continue
             if is_times(j):
-                if any(True for _k in live_claims(cfg, jid, at)):
+                if blocking_claims(cfg, jid, at):
                     continue            # one run of a job at a time: a live run of any slot means nothing more is offered
                 for d in (at.date() - datetime.timedelta(days=1), at.date()):
                     for ds, f in slots(j, d):

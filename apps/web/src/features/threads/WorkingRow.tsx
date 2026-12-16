@@ -5,7 +5,7 @@ import { ownValue, type ThreadStatusT, threadSessionMode } from '@talos-app/prot
 import { useStore } from 'zustand'
 import { useTalos } from '../../lib/client.ts'
 import { useThreadStatus } from '../../lib/threadStatus.ts'
-import { useSessionController } from '../session/store.ts'
+import { useSessionController, useStopInFlight } from '../session/store.ts'
 import { useMainTurnHere } from '../session/useMainTurnHere.ts'
 
 /** A thread with its own worker session: main's `busy` and turn say nothing about it. */
@@ -39,7 +39,7 @@ export function useWorkingStop(threadId: string) {
   const state = useThreadState(threadId)
   const dedicated = useDedicated(threadId)
   const ctl = useSessionController()
-  const busy = useStore(ctl.store, (s) => Object.keys(s.pending).length > 0)
+  const busy = useStopInFlight(threadId)
   const canStop = useStore(
     ctl.store,
     (s) =>

@@ -104,6 +104,17 @@ describe('composeScheduleCard', () => {
     const form = composeScheduleCard(create, preview, null, opts({ base: null, proposedBy: 'owner_form' }))
     expect(form.destination.find((d) => d.label === 'Proposed by')?.value).toBe('your form')
   })
+  it('an adopt card says the change came from outside the app; the other form ops still say "your form" (#1757)', () => {
+    const who = (c: ScheduleChangeT, o: Partial<ComposeScheduleCardOpts>) =>
+      composeScheduleCard(c, preview, null, opts({ proposedBy: 'owner_form', ...o })).destination.find(
+        (d) => d.label === 'Proposed by',
+      )?.value
+    const adopt: ScheduleChangeT = { op: 'adopt', id: base.id, content_hash: base.content_hash }
+    expect(who(adopt, {})).toBe('Changed outside the app')
+    expect(who({ op: 'delete', id: base.id, base_etag: base.etag }, {})).toBe('your form')
+    const card = composeScheduleCard(adopt, preview, null, opts({ proposedBy: 'owner_form' }))
+    expect(ScheduleCardPayload.parse(card.payload).proposed_by).toBe('owner_form') // old apps still accept the wire value
+  })
   it('never lets the owner edit fields in place, always allows Revise', () => {
     const card = composeScheduleCard(create, preview, null, opts({ base: null }))
     expect(card.allow_edit).toBe(false)

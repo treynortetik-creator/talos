@@ -169,8 +169,7 @@ function liveItems(store: TraceStore, home: string, thread: string, nowMs: numbe
   if (found.length === 0) return []
   const each = Math.floor(LIVE_BUDGET_BYTES / found.length)
   const texts = found.map((t) => cutBytes(t, each).text)
-  const all = store.read(thread)
-  const seq = (all[all.length - 1]?.seq ?? 0) + 1
+  const seq = store.nextSeq(thread)
   const at = new Date(nowMs).toISOString()
   return texts.map((text) => ({
     seq,

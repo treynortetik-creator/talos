@@ -20,7 +20,7 @@ export function createOutboxSend(c: SocketCtx) {
       if (!restartOf && writtenOn.get(clientMsgId) === c.connection) return true
       const cur = c.outbox.find((x) => x.clientMsgId === clientMsgId)
       if (c.epoch !== began || !cur || discarding.has(clientMsgId)) return false
-      const fresh = await freshEntry(cur, restartOf?.(cur) ?? false, began)
+      const fresh = await freshEntry(cur, cur.tapped === true || (restartOf?.(cur) ?? false), began)
       if (discarding.has(clientMsgId)) return false
       const marked = await c.markWritten(fresh, began)
       if (c.epoch !== began || !c.canSend() || discarding.has(clientMsgId)) return false
@@ -55,6 +55,15 @@ export function createOutboxSend(c: SocketCtx) {
       `ambiguous_${e.clientMsgId}`,
       e.threadId,
     )
+  }
+
+  /** Saves the owner's tap with the entry, so a reconnect or a reload does not hold it as ambiguous again. Best effort. */
+  function keepTap(clientMsgId: string) {
+    const e = c.outbox.find((x) => x.clientMsgId === clientMsgId)
+    if (!e || !mayAlreadyBeDelivered(e)) return
+    const next: OutboxEntry = { ...e, tapped: true }
+    c.outbox = c.outbox.map((x) => (x.id === e.id ? next : x))
+    void storage.put('outbox', next.id, next).catch(() => {})
   }
 
   /** True when this entry was written to a socket (or may have been) longer ago than the relay and the Mac remember ids. */
@@ -105,8 +114,9 @@ export function createOutboxSend(c: SocketCtx) {
     )
     // The dedupe memory counts from the first write, so a normal re-sign keeps it; the owner's tap on a message that may
     // already be delivered starts over (that memory is gone), as a message never written.
+    const { tapped: _used, ...kept } = e
     const next: OutboxEntry = {
-      ...e,
+      ...kept,
       id: (signed as { id: string }).id,
       bytes: JSON.stringify(signed),
       // an older build's entry keeps counting from when it was signed, not from this re-sign
@@ -125,6 +135,7 @@ export function createOutboxSend(c: SocketCtx) {
   }
 
   c.holdAsAmbiguous = holdAsAmbiguous
+  c.keepTap = keepTap
   c.mayAlreadyBeDelivered = mayAlreadyBeDelivered
   c.sendEntry = sendEntry
   c.sendFailed = sendFailed

@@ -41,11 +41,21 @@ type Status =
 const select =
   'min-h-11 rounded-pill border border-line bg-surface px-3 text-sm text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus'
 
-function errorText(e: unknown): string {
+/** A later page can repeat a hit the owner already has; list each message once. */
+const appendNew = (prev: SearchHitT[], next: SearchHitT[]): SearchHitT[] => {
+  const have = new Set(prev.map((h) => h.message_id))
+  return [...prev, ...next.filter((h) => !have.has(h.message_id))]
+}
+
+/** `more`: a later page whose ranking the Mac no longer holds (bad_query) cannot be paged on, so say the results changed. */
+function errorText(e: unknown, more = false): string {
   if (e instanceof TalosClientError) {
     if (e.code === 'rate_limited') return 'Too many searches at once. Give it a few seconds.'
     if (e.code === 'search_unavailable') return e.message || 'Search is not ready on your Mac yet.'
-    if (e.code === 'bad_query') return 'That search is not valid. Try different words.'
+    if (e.code === 'bad_query')
+      return more
+        ? 'Those results changed while you were reading. Search again.'
+        : 'That search is not valid. Try different words.'
     if (e.code === 'sig_invalid' || e.code === 'device_not_pinned') return 'Your Mac has not confirmed this device yet.'
     if (e.message) return e.message
   }
@@ -117,7 +127,7 @@ function SearchEntry() {
         const cursor = more && nextPage?.kind === 'remote' ? nextPage.cursor : null
         const r = await client.search.search({ q, filters, sort, cursor, limit: PAGE_SIZE })
         if (mine !== gen.current) return
-        setHits((prev) => (more ? [...prev, ...r.hits] : r.hits))
+        setHits((prev) => (more ? appendNew(prev, r.hits) : r.hits))
         setNextPage(r.nextCursor ? { kind: 'remote', cursor: r.nextCursor } : null)
         setTotal(r.totalEstimate)
         setTotalIsEstimate(true)
@@ -128,9 +138,10 @@ function SearchEntry() {
         if (mine !== gen.current) return
         if (e instanceof SearchFallbackError) return searchDevice(e.reason)
         if (e instanceof TalosClientError && e.code === 'mac_offline') return searchDevice('mac_offline')
+        if (more && e instanceof TalosClientError && e.code === 'bad_query') setNextPage(null)
         // a failed next page keeps the rows and cursor already loaded, so Show more can be retried
         if (!more) setHits([])
-        setStatus({ kind: 'error', message: errorText(e) })
+        setStatus({ kind: 'error', message: errorText(e, more) })
       }
     },
     [client, fallback, from, hasFile, nextPage, q, range, sort, threadId],

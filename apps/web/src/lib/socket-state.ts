@@ -2,6 +2,7 @@
 
 import { type AgentConfigT, type CardT, type MessageT, ownValue } from '@talos-app/protocol'
 import type { ClientState } from './client.ts'
+import { byPlace, placeSeqOf } from './historyPlace.ts'
 import { SNAPSHOT, UNREAD_SEQ_THREADS, UNREAD_SEQS_PER_THREAD } from './socket-constants.ts'
 import type { SocketCtx } from './socket-ctx.ts'
 import type { OutboxEntry } from './socket-types.ts'
@@ -37,6 +38,11 @@ export function pickSnapshot(snap: Partial<ClientState>): Partial<ClientState> {
         Object.entries(snap.unread).filter(([, n]) => Number.isInteger(n) && (n as number) >= 0),
       ) as ClientState['unread'],
     )
+  // A read made before this page's first `ready` is checked against these (socket-inbox.ts `readsOnReady`).
+  if (isPlainObject(snap.readUpto))
+    out.readUpto = Object.fromEntries(
+      Object.entries(snap.readUpto).filter(([, n]) => Number.isInteger(n) && (n as number) >= 0),
+    ) as Record<string, number>
   if (isPlainObject(snap.statuses)) out.statuses = snap.statuses
   if (isPlainObject(snap.appStates)) out.appStates = snap.appStates
   if (typeof snap.lastSeq === 'number') out.lastSeq = snap.lastSeq
@@ -60,6 +66,7 @@ export function createSocketState(c: SocketCtx) {
       cards: s.cards,
       inbox: s.inbox,
       unread: s.unread,
+      readUpto: s.readUpto,
       statuses: s.statuses,
       appStates: s.appStates,
       lastSeq: s.lastSeq,
@@ -117,8 +124,7 @@ export function createSocketState(c: SocketCtx) {
         }
       } else {
         next = [...list, m]
-        if (m.seq !== undefined)
-          next.sort((a, b) => (a.seq ?? Number.MAX_SAFE_INTEGER) - (b.seq ?? Number.MAX_SAFE_INTEGER))
+        if (placeSeqOf(m) !== undefined) next.sort(byPlace)
       }
       return { messages: { ...s.messages, [m.thread_id]: next } }
     })

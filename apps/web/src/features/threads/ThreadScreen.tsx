@@ -29,6 +29,7 @@ import { rowShowsSession, useSessionWords } from '../thread-sessions/useSessionW
 import { WaitingLine } from '../thread-sessions/WaitingLine.tsx'
 import { ArchivedBanner } from './ArchivedBanner.tsx'
 import { Banners } from './Banners.tsx'
+import { HeaderStatusLabel } from './HeaderStatusLabel.tsx'
 import { ItemSheet } from './ItemSheet.tsx'
 import { NeedsYouChip } from './NeedsYouChip.tsx'
 import { StatusWord } from './StatusPill.tsx'
@@ -149,7 +150,7 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
                 <ThreadIcon id={thread.id} icon={thread.icon} color={thread.color} size={40} />
                 <h1
                   data-look-title
-                  className="m-0 min-w-[2em] max-w-max flex-1 truncate font-display text-xl font-semibold leading-tight"
+                  className="m-0 min-w-[12ch] max-w-max flex-1 truncate font-display text-xl font-semibold leading-tight"
                 >
                   {thread.name}
                 </h1>
@@ -169,9 +170,7 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
                   ) : (
                     <>
                       <StatusWord state={state} pill />
-                      {status?.label ? (
-                        <span className="min-w-0 max-w-max flex-1 truncate text-xs text-text-2">{status.label}</span>
-                      ) : null}
+                      {status?.label ? <HeaderStatusLabel label={status.label} /> : null}
                     </>
                   )}
                 </div>

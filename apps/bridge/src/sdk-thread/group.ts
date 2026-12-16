@@ -3,6 +3,7 @@
 // ends the stream at once and signals the child later. The signalling rules are the pane host's (supervisor/proc.ts signalOwnGroup):
 // never this process's own group, never pid 0 or 1, and a live leader must still be the process that was started.
 
+import { sameStart } from '../proc-identity.ts'
 import { groupAlive, type ProcIdentity, signalOwnGroup, systemIdentity } from '../supervisor/proc.ts'
 import { type DescendantWatch, descendantWatch } from './descendants.ts'
 
@@ -47,7 +48,7 @@ export function groupState(pid: number, start: string, id: ProcIdentity = system
   } catch (e) {
     leader = (e as NodeJS.ErrnoException).code === 'EPERM'
   }
-  if (leader) return id.processStartTime(pid) === start && id.processGroup(pid) === pid ? 'ours' : 'foreign'
+  if (leader) return sameStart(start, id.processStartTime(pid)) && id.processGroup(pid) === pid ? 'ours' : 'foreign'
   return groupAlive(pid) ? 'ours' : 'gone'
 }
 

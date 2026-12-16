@@ -211,6 +211,37 @@ describe('wake_me: set, fire once, gone', () => {
   )
 })
 
+// The scheduler takes a local wall time and reads a repeated one as its first pass, so the bridge holds these itself.
+describe('wake_me in the second pass of a fall-back hour', () => {
+  const FIRST_0110 = '2026-11-01T05:10:00Z' // 01:10 EDT; the clocks go back at 06:00Z
+
+  for (const [how, asked] of [
+    ['in_minutes', { in_minutes: 59 }], // the harness is a moment past 01:10, so this rounds up to 01:10 EST
+    ['an offset time', { at: '2026-11-01T01:10:00-05:00' }],
+  ] as const)
+    test(
+      `set by ${how}: fires at that instant, not an hour early`,
+      async () => {
+        await start(FIRST_0110)
+        const r = await h.bridge.callTool('wake_me', { ...asked, note: 'after the clocks go back' })
+        expect(r.isError, text(r)).toBeFalsy()
+        expect(text(r)).toContain('in about 60 min')
+        expect(text(r)).toContain('the second time')
+        const id = idIn(text(r))
+        expect(store().get(id)?.at).toBe(Date.parse('2026-11-01T06:10:00Z'))
+        await h.advance(MIN)
+        await h.advance(58 * MIN)
+        expect(h.notesOf('wake')).toHaveLength(0) // 06:09Z: not early
+        await h.advance(2 * MIN)
+        await eventually(() => expect(h.notesOf('wake')).toHaveLength(1))
+        expect(h.notesOf('wake')[0]?.content).not.toContain('It is late')
+        await eventually(async () => expect(await jobIds()).not.toContain(id))
+        expect(store().get(id)).toBeUndefined()
+      },
+      SCHED_START_MS + t(60_000),
+    )
+})
+
 describe('thread sessions', () => {
   test(
     'a parked thread session is woken: a wake file names the item, and read_inbound hands it over with agent trust',

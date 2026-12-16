@@ -140,16 +140,44 @@ def write_jobs(cfg, jobs):
 
 
 # --------------------------------------------------------------------------- the approved record
+def approved_tools_of(job):
+    t = job.get("allowed_tools")
+    return [x for x in t if isinstance(x, str)] if isinstance(t, list) else []
+
+
 def approve(cfg, job, via):
     """Write <state_dir>/approved/<id>.json for the job as it is on disk right now. Caller holds the lock."""
     jid = job["id"]
     pb, gb = C._read_bytes(C.prompt_file(cfg, jid)), C._read_bytes(C.guard_file(cfg, jid))
     rec = {"content_hash": C.record_content_hash(job, pb, gb), "prompt": pb.decode("utf-8", "replace"),
            "guard": gb.decode("utf-8", "replace") if os.path.isfile(C.guard_file(cfg, jid)) else None,
+           "permissions": C.job_permissions(job), "allowed_tools": approved_tools_of(job),
            "approved_at": C.aware_iso(C.now()), "via": via}
     os.makedirs(cfg["approved_dir"], mode=0o700, exist_ok=True)
     atomic_write(C.approved_path(cfg, jid), json.dumps(rec, indent=2, ensure_ascii=False) + "\n", 0o600)
     return rec
+
+
+def backfill_tools(cfg, job, rec=None):
+    """An approved record made before the mode and tools were kept (#1765), for a job that has not changed since: its content_hash
+    still equals the job on disk, and that hash covers restricted and allowed_tools, so what is on disk IS what was approved.
+    Add `permissions` and `allowed_tools` from the job, atomically under the lock, leaving every other key as it was.
+    A job that changed since keeps its old record (tools stay unknown). Returns the record as it reads afterwards."""
+    rec = rec if rec is not None else C.read_approved(cfg, job["id"])
+    if rec is None or "allowed_tools" in rec:
+        return rec
+    try:
+        with jobs_lock(cfg):
+            cur = next((j for j in read_jobs(cfg) if isinstance(j, dict) and j.get("id") == job["id"]), None)
+            rec = C.read_approved(cfg, job["id"])
+            if cur is None or rec is None or "allowed_tools" in rec or rec["content_hash"] != C.job_content_hash(cfg, cur):
+                return rec
+            rec["permissions"] = C.job_permissions(cur)
+            rec["allowed_tools"] = approved_tools_of(cur)
+            atomic_write(C.approved_path(cfg, job["id"]), json.dumps(rec, indent=2, ensure_ascii=False) + "\n", 0o600)
+            return rec
+    except Exception:
+        return rec         # a read-only state dir or an unreadable registry: leave it unknown, never fail a read
 
 
 def approve_on_disk(cfg, jid, via, content_hash=None):
@@ -499,16 +527,17 @@ def plan_change(cfg, change, jobs, ui=False):
     prompt = n["prompt"].encode("utf-8") if "prompt" in n else None
     pb = prompt if prompt is not None else C._read_bytes(C.prompt_file(cfg, jid))
     return ({"op": "update", "id": jid, "base_etag": base, "set": norm_set},
-            {"op": op, "id": jid, "old": old, "new": new, "prompt": prompt, "etag": C.record_etag(new, pb, C._read_bytes(C.guard_file(cfg, jid))),
+            {"op": op, "id": jid, "old": old, "new": new, "prompt": prompt, "set": norm_set, "etag": C.record_etag(new, pb, C._read_bytes(C.guard_file(cfg, jid))),
              "was_clean": not C.changed_outside(cfg, old)})
 
 
 def preview(cfg, plan):
     rec = plan["new"] or plan["old"]
+    state = cfg if plan["old"] is not None else None      # a new job: publishing it retires whatever markers its id left
     nf = []
     try:
         if rec is not None and C.clock_on(rec):
-            nf = [C.aware_iso(x) for x in C.next_fires(rec, C.now(), 3)]
+            nf = [C.aware_iso(x) for x in C.next_fires(rec, C.now(), 3, cfg=state)]
     except Exception:
         nf = []
     return {"when_text": C.english(rec) if rec is not None else "", "next_runs": nf, "tz": C.zone_name()}
@@ -551,6 +580,8 @@ def execute(cfg, plan, jobs, via):
         try:
             atomic_write(C.prompt_file(cfg, jid), plan["prompt"], 0o644)
             C.retire_schedule_markers(cfg, jid)
+            import chronos_triggers as TR
+            TR.forget_state(cfg, jid)
             write_jobs(cfg, jobs + [plan["new"]])
             approve(cfg, plan["new"], via)
         except Exception:
@@ -562,6 +593,8 @@ def execute(cfg, plan, jobs, via):
             atomic_write(C.prompt_file(cfg, jid), plan["prompt"], 0o644)
         out = [plan["new"] if j.get("id") == jid else j for j in jobs]
         write_jobs(cfg, out)
+        if "when" in plan["set"] or plan["prompt"] is not None:
+            C.clear_failed_today(cfg, jid)      # a changed schedule or task is a new job for today: the old one's failed marker must not lock it out
         # re-approve only a job that matched its record before this update: otherwise the update would approve outside
         # edits (a hand-changed prompt, model or tool list) that the caller never submitted
         if plan.get("was_clean", True):
@@ -573,7 +606,7 @@ def execute(cfg, plan, jobs, via):
 
 
 def delete_files(cfg, jid, jobs):
-    """Archive the job folder under history/deleted/, drop the record, its approval, its pause flag, its webhook secret and queue."""
+    """Archive the job folder under history/deleted/, drop the record, its approval, its pause flag, its trigger state, webhook secret and queue."""
     import chronos_triggers as TR
     tdir = os.path.join(cfg["jobs_dir"], jid)
     arch = os.path.join(cfg["history_dir"], "deleted", "%s-%s" % (jid, _stamp()))
@@ -593,6 +626,10 @@ def delete_files(cfg, jid, jobs):
             pass
     TR.delete_secret(cfg, jid)
     TR.clear_queue(cfg, jid)
+    try:
+        TR.forget_state(cfg, jid)
+    except OSError:
+        pass  # the job is already gone; a create under this id removes the state again, and refuses if it cannot
     return arch
 
 

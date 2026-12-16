@@ -7,7 +7,7 @@
 // relay's, never the message's. A page the relay no longer has says so (without the message's title). A version the page no
 // longer lists says this message is about an older one; the card still shows the current page, inline and full screen, in the
 // sandboxed frame the relay serves at /p/<id>/frame (an opaque origin, no network), with Open in new tab (/p/<id>, the relay's
-// wrapper) and Download (/p/<id>/download). The drawing is HtmlFrameCard, the same card a reply's .html file gets. Share stays
+// wrapper) and Download (/p/<id>/download, only where the relay has that route). The drawing is HtmlFrameCard, the same card a reply's .html file gets. Share stays
 // off until coworker sign-in exists (phase 3).
 import type { PageInfoT, PageRefT } from '@talos-app/protocol'
 import { useEffect, useState } from 'react'
@@ -15,7 +15,15 @@ import { useTalosClient } from '../../lib/client.ts'
 import { cn } from '../../ui/cn.ts'
 import { Button } from '../../ui/index.ts'
 import { HtmlFrameCard } from './HtmlFrameCard.tsx'
-import { fetchPage, PAGES_TEXT, pageDownloadUrl, pageFrameUrl, pagePageUrl, pageShareLabel } from './pagesData.ts'
+import {
+  fetchPage,
+  fetchPageDownloadable,
+  PAGES_TEXT,
+  pageDownloadUrl,
+  pageFrameUrl,
+  pagePageUrl,
+  pageShareLabel,
+} from './pagesData.ts'
 
 export const PAGE_CARD_TEXT = {
   kicker: 'Page',
@@ -23,6 +31,7 @@ export const PAGE_CARD_TEXT = {
   older: 'This message is about an older version. The card shows the current one.',
   share: 'Share',
   shareLater: 'Coworker sharing comes later.',
+  noDownload: 'Downloading this page needs a relay update.',
 } as const
 
 type Info = { state: 'loading' } | { state: 'ready'; page: PageInfoT } | { state: 'missing' } | { state: 'failed' }
@@ -42,6 +51,23 @@ function usePageInfo(id: string): Info {
     }
   }, [client, id])
   return info
+}
+
+/** null until the relay has answered (or when it could not): no Download, and nothing said about it. */
+function useDownloadable(id: string): boolean | null {
+  const [can, setCan] = useState<boolean | null>(null)
+  useEffect(() => {
+    let live = true
+    setCan(null)
+    fetchPageDownloadable(id).then(
+      (v) => live && setCan(v),
+      () => {},
+    )
+    return () => {
+      live = false
+    }
+  }, [id])
+  return can
 }
 
 export function PageCard({
@@ -79,6 +105,7 @@ function Card({
   nowMs: number
   className?: string | undefined
 }) {
+  const downloadable = useDownloadable(page.id)
   const older = !page.versions.some((v) => v.hash === version)
   const shareId = `share-later-${page.id}`
   return (
@@ -102,8 +129,13 @@ function Card({
         published
         frameSrc={pageFrameUrl(page.id)}
         newTabHref={pagePageUrl(page.id)}
-        downloadHref={pageDownloadUrl(page.id)}
+        downloadHref={downloadable ? pageDownloadUrl(page.id) : undefined}
       />
+      {downloadable === false && (
+        <p data-testid="page-no-download" className="m-0 text-xs text-text-2">
+          {PAGE_CARD_TEXT.noDownload}
+        </p>
+      )}
       {older && (
         <p data-testid="page-older" className="m-0 text-xs text-text-2">
           {PAGE_CARD_TEXT.older}

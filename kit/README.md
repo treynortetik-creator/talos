@@ -358,7 +358,7 @@ Everything here is opt-in; none of it is needed for the memory, the wiki, the ho
 | **A public-repo gate** | the `talos-go-public` skill and `scripts/go-public.sh`: account check, secret and personal-content scan, fresh squashed history, logged-out verification. Read-only unless you pass `--yes-i-reviewed` |
 | **Pretty reports** | `python3 scripts/md2html.py brief.md --audio narration.m4a` makes one self-contained HTML page (light and dark, optional brand colour and logo from `~/.config/talos/brand.json`, nothing fetched from outside, raw HTML in the source escaped) |
 | **YouTube transcripts** | `python3 scripts/yt-fetch.py --install` once, then `python3 scripts/yt-fetch.py <url>`; for "I watched X and it said Y": read X first |
-| **A daily STATE check** | the `talos-state-sweep` job (read-only): size, rows that look finished, stale rows, dates coming up. `python3 scripts/state-sweep.py` runs it by hand |
+| **A daily STATE check** | the `talos-state-sweep` job (read-only): size, rows that look finished, stale rows, overdue hard dates, dates coming up. `python3 scripts/state-sweep.py` runs it by hand |
 | **A decision council** | the `talos-agora` skill: five adversarial seats, two rounds, a short memo (about ten sub-agent runs; on demand only) |
 | **Idea Miner** | Ask “What should I build next?” for a ranked list based on today’s and yesterday’s notes. |
 | **Social drafts** | Ask “Draft a post about this” or paste a post and ask for a reply. Copy and share the draft when you’re ready. |
@@ -491,7 +491,7 @@ launchd (every 5 min) -> Chronos tick -> claim the job -> claude -p in Chronos's
 | `talos-weekly-wiki-lint` | Monday 08:17 | `scripts/weekly-wiki-check.sh`, a plain command (no Claude usage): the linter, the config lint and the deep-dive selector; reports, fixes nothing. **On** from install |
 | `talos-weekly-snapshot` | Friday 16:11 | `scripts/weekly-snapshot.sh`, a plain command (no Claude usage): stages `memory`, `wiki`, `.learnings` and makes one local commit. **On** from install |
 | `talos-memory-index` | daily 06:41 | refreshes the semantic search index. A plain command (needs Chronos 0.2.1): no Claude session, no usage. Only useful after `scripts/memory/setup.sh`, which enables it |
-| `talos-state-sweep` | weekdays 16:37 | read-only check of `memory/STATE.md`: size, rows that look finished, stale rows, dates coming up |
+| `talos-state-sweep` | weekdays 16:37 | read-only check of `memory/STATE.md`: size, rows that look finished, stale rows, overdue hard dates, dates coming up |
 | `talos-dream-cycle` | daily 02:30 | restricted Claude job: finds links, contradictions and stale facts in what changed, quote-verifies them by script, adds at most 15 `## Related` links and queues the rest in `memory/dream/QUEUE.md`. Sends nothing. [`setup/dream-cycle.md`](setup/dream-cycle.md) |
 | `talos-watch-am` / `-mid` / `-pm` / `-eve` | weekdays 09:45, 12:15, 14:45, 18:45 | plain commands (no Claude): silent unless a calendar event is close, a STATE.md date is inside 48 hours or an event changed; one short message through your notify command. Needs `~/.config/talos/watcher.json`. [`setup/quiet-checkins.md`](setup/quiet-checkins.md) |
 

@@ -92,7 +92,14 @@ export function toolPropose(
     // who proposed it, kept beside the card: supersede, the pending count and the apply-time check read it
     this.ctx.store.kvSet(proposerKey(minted.card.id), scope?.thread ?? MAIN_PROPOSER)
     // "Always allow schedule changes": the owner's standing yes is applied as his tap would be, with no card shown
-    if (await passBridgeCard(this.ctx, minted.card, (row, approved) => this.applyCard(row, approved, minted.card.id)))
+    const passed = await passBridgeCard(
+      this.ctx,
+      minted.card,
+      (row, approved) => this.applyCard(row, approved, minted.card.id),
+      // no card is sent, so publishCard never runs: the card it replaces is closed here, before the owner can tap it
+      () => this.closeReplaced(minted.card),
+    )
+    if (passed)
       return yes(
         `card ${minted.card.id} approved without a card (the owner always allows schedule changes); it is being saved`,
       )

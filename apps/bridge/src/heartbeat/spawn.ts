@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process'
 import { HEARTBEAT_SOURCE_MAX_BYTES } from '@talos-app/protocol'
 import { stillRunning, waitChild } from '../child-wait.ts'
 import { type PsInfo, parsePsLine, withStableStart } from '../lifecycle.ts'
+import { psEnv } from '../proc-identity.ts'
 import { endLeftovers, recordSpawn } from './leftovers.ts'
 
 /** Not a secret, and enough for a source to find its own tools and its own credential files. Nothing else is inherited. */
@@ -51,7 +52,7 @@ export async function processInfo(pid: number, o: { timeoutMs?: number } = {}): 
       stdin: 'ignore',
       stdout: 'pipe',
       stderr: 'ignore',
-      env: { ...process.env, LC_ALL: 'C' }, // lstart text must not depend on the shell's locale
+      env: { ...process.env, ...psEnv() },
     })
   } catch {
     return 'unknown'

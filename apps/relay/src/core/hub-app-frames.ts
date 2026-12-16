@@ -108,9 +108,11 @@ export const appFrames = {
         if (!isScheduleOwnerType(frame.type)) return
         return this.schedules.onOwnerFrame(a.id, frame as never, raw)
       }
-      case 'thread.read':
-        store.setRead(frame.thread_id, frame.up_to_seq)
-        return this.fanOut(raw, undefined, a.id)
+      case 'thread.read': {
+        // The other devices keep a max of their own, so they get the cut mark too, never one past the newest seq.
+        const up_to_seq = store.setRead(frame.thread_id, frame.up_to_seq)
+        return this.fanOut({ ...raw, up_to_seq }, undefined, a.id)
+      }
       case 'thread.unread': {
         // The read mark only rises, so this is the one frame that lowers it (store.markUnread). EVERY device, the sender
         // included, gets the relay's answer: the sender cannot work out the new mark or count by itself.

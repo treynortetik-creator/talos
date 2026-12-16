@@ -36,6 +36,8 @@ import { stillRunning, waitChild } from '../child-wait.ts'
 import { killWhileLive } from '../heartbeat/leftovers.ts'
 import { say } from '../owner-words.ts'
 import { ownerHost } from '../platform.ts'
+import { identityEnv } from './chronos-identity.ts'
+import { cannotRunText, heldJobsText, listIds, unreadableText } from './health-text.ts'
 import { chronosRefusal, testRootOf } from './test-root.ts'
 
 export class AdapterError extends Error {
@@ -77,6 +79,8 @@ export type ChronosAdapterOptions = {
   chronosNow?: (() => string | undefined) | undefined
   /** Environment the child gets (no more than this plus Chronos's own variables). */
   env?: { path?: string; home?: string; tz?: string } | undefined
+  /** Where the identity variables come from (chronos-identity.ts). Absent: this process's environment; a test passes its own. */
+  inherit?: Record<string, string | undefined> | undefined
   meta?: AdapterMeta
   hostLabel?: string
   /**
@@ -290,6 +294,7 @@ export class ChronosAdapter implements SchedulerAdapter {
       // every 30 s. Not a shared /tmp folder either: another account could plant a .pyc there that this one would run.
       PYTHONPYCACHEPREFIX: chronosPycache(this.o.env?.home),
     }
+    Object.assign(e, identityEnv(this.o.inherit ?? process.env))
     if (this.o.env?.home) e.HOME = this.o.env.home
     if (this.o.env?.tz) e.TZ = this.o.env.tz
     if (this.o.config) e.CHRONOS_CONFIG = this.o.config
@@ -644,9 +649,25 @@ export class ChronosAdapter implements SchedulerAdapter {
       prompt: string
       guard: string | null
       approved_at: string
+      permissions?: unknown
+      allowed_tools?: unknown
     } | null
     if (!r || errOf(r)) return null
-    return { contentHash: r.content_hash, prompt: r.prompt, guard: r.guard, approvedAt: r.approved_at }
+    // the mode and tools as approved (#1765). A record from before Chronos kept them has neither: `tools` is then left out, "unknown"
+    const mode = r.permissions
+    const tools: { permissions: 'command' | 'full' | 'restricted'; allowed_tools: string[] } | undefined =
+      (mode === 'full' || mode === 'restricted' || mode === 'command') &&
+      Array.isArray(r.allowed_tools) &&
+      r.allowed_tools.every((t) => typeof t === 'string')
+        ? { permissions: mode, allowed_tools: r.allowed_tools as string[] }
+        : undefined
+    return {
+      contentHash: r.content_hash,
+      prompt: r.prompt,
+      guard: r.guard,
+      approvedAt: r.approved_at,
+      ...(tools ? { tools } : {}),
+    }
   }
 
   /**
@@ -888,7 +909,11 @@ export class ChronosAdapter implements SchedulerAdapter {
     }
     for (const [code, ids] of grouped) {
       const [, base] = ISSUES[code] as [string, string, string | null]
-      const text = ids.length ? `${base.replace(/\.$/, '')}: ${ids.join(', ')}.` : base
+      const text = !ids.length
+        ? base
+        : code === 'held_jobs'
+          ? heldJobsText(ids)
+          : listIds(`${base.replace(/\.$/, '')}: `, ids, '.', base)
       add(issueFor(code as HealthIssueT['code'], since, ids.length === 1 ? (ids[0] as string) : null, text))
     }
     // off a Mac a job that runs by itself in the background runs only with the scheduler's timer beating, and a restricted one not
@@ -904,8 +929,8 @@ export class ChronosAdapter implements SchedulerAdapter {
           severity: 'warn',
           text: say({
             mac: '',
-            linux: `Some jobs can't run on this computer: ${stuck.join(', ')}.`,
-          }).slice(0, 200),
+            linux: cannotRunText(stuck),
+          }),
           fix: say({
             mac: '',
             linux: beating
@@ -919,19 +944,10 @@ export class ChronosAdapter implements SchedulerAdapter {
     if (h.tcc_suspected) add(issueFor('tcc_suspected', since, null))
     if (h.registry_synced_folder) add(issueFor('registry_synced_folder', since, null))
     if (h.tick_age_s !== null && h.tick_age_s > TICK_STALE_S) add(issueFor('tick_missing', since, null))
-    const lists = this.unreadableLists.size
-      ? ` Some scheduled runs can't be read either (${[...this.unreadableLists.keys()].join(', ')}); the rest still run.`
-      : ''
-    if (unreadable.length)
-      add(
-        issueFor(
-          'registry_unreadable',
-          since,
-          null,
-          `Some of your scheduler's jobs can't be read: ${unreadable.map((u) => u.id).join(', ')}.${lists}`,
-        ),
-      )
-    else if (lists) add(issueFor('registry_unreadable', since, null, lists.trim()))
+    const lists = [...this.unreadableLists.keys()]
+    const unreadableIds = unreadable.map((u) => u.id)
+    if (unreadableIds.length || lists.length)
+      add(issueFor('registry_unreadable', since, null, unreadableText(unreadableIds, lists)))
     if (jobs.length > MAX_SCHEDULES_PER_SNAPSHOT) add(issueFor('truncated', since, null))
     const order = { error: 0, warn: 1, info: 2 } as const
     issues.sort((a, b) => order[a.severity] - order[b.severity])

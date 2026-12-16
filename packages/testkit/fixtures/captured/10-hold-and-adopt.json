@@ -29,7 +29,7 @@
               {
                 "code": "held_jobs",
                 "severity": "warn",
-                "text": "Jobs changed outside the app and are on hold: daily-digest.",
+                "text": "1 job changed outside the app and is on hold: daily-digest.",
                 "fix": "Open each job and review the change. After an upgrade from Chronos 0.2, run `talos-app schedules adopt` at the Mac.",
                 "schedule_id": "daily-digest",
                 "since": "2026-10-05T07:30:30-04:00"
@@ -115,7 +115,7 @@
                 {
                   "code": "held_jobs",
                   "severity": "warn",
-                  "text": "Jobs changed outside the app and are on hold: daily-digest.",
+                  "text": "1 job changed outside the app and is on hold: daily-digest.",
                   "fix": "Open each job and review the change. After an upgrade from Chronos 0.2, run `talos-app schedules adopt` at the Mac.",
                   "schedule_id": "daily-digest",
                   "since": "2026-10-05T07:30:40-04:00"
@@ -227,7 +227,7 @@
               },
               {
                 "label": "Proposed by",
-                "value": "your form"
+                "value": "Changed outside the app"
               }
             ],
             "body": "Changed outside the app. Approved → what is on disk now.\n\nSettings approved with it (the scheduler doesn't record their approved values, so check them):\nKind: claude\nRuns: In your live session\nAs: Full permissions, nobody watching\nModel: default\n\nPrompt:\n@@ -1,1 +1,1 @@\n-Summarise yesterday and post it.\n+Summarise yesterday, then email everyone about it.",
@@ -261,7 +261,7 @@
               },
               "own_risk": "high"
             },
-            "payload_hash": "sha256:f05450fcb286ebd32b814a29f7a9143d618cb39556ea5f9fb23ff360f829fcc4",
+            "payload_hash": "sha256:a7bd837697ef65a8dad7e0c2977c0e5df3488d74250a69430c288cdfdfd83319",
             "state": "pending",
             "created_at": "2026-10-05T11:30:32.400Z",
             "expires_at": "2026-10-06T11:30:32.400Z",
@@ -283,7 +283,7 @@
           "ts": "2026-10-05T11:30:32.400Z",
           "card_id": "c_00000000000000000000000009",
           "action": "primary",
-          "payload_hash": "sha256:f05450fcb286ebd32b814a29f7a9143d618cb39556ea5f9fb23ff360f829fcc4",
+          "payload_hash": "sha256:a7bd837697ef65a8dad7e0c2977c0e5df3488d74250a69430c288cdfdfd83319",
           "device_id": "d_aaaaaaaaaaaaaaaaaaaa",
           "osig": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
         }
@@ -308,7 +308,7 @@
             "action": "primary",
             "at": "2026-10-05T11:30:32.400Z",
             "edited": false,
-            "payload_hash": "sha256:f05450fcb286ebd32b814a29f7a9143d618cb39556ea5f9fb23ff360f829fcc4",
+            "payload_hash": "sha256:a7bd837697ef65a8dad7e0c2977c0e5df3488d74250a69430c288cdfdfd83319",
             "taken_at": "2026-10-05T11:30:32.400Z"
           }
         },

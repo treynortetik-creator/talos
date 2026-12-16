@@ -24,6 +24,9 @@ public enum MenuIntegrity {
   }
 }
 
+/// How often `AppMenu` looks at the menu on its own, for a swap that posts no notification.
+public enum AppMenuPoll { public static let period: TimeInterval = 2 }
+
 /// A ceiling on how often the menu may be reinstalled, so two things that disagree about what the menu should look like can
 /// never turn into a loop that makes the menu bar flicker. Installs are counted in a sliding window. It is a loop breaker, not
 /// a quota: SwiftUI swaps the menu on every window it opens or closes, so a few minutes of the owner using Settings, About and
@@ -43,13 +46,22 @@ public struct MenuRepairBudget: Sendable {
   public let limit: Int
   public let baseWindow: TimeInterval
   public let maxWindow: TimeInterval
+  /// A repair that was still standing this long before the next reset "held": that reset is a new, independent one, not
+  /// another round of a fight, so it is always allowed and wipes the back-off. Only a tight fight (the menu swapped back
+  /// within this time of every repair) is counted. It is longer than `AppMenuPoll.period` on purpose: a swap that only the poll
+  /// sees arrives one period after the repair, and that is a fight, not a held repair. Before this, a noisy start-up pushed the window up to five minutes and
+  /// the slow resets that followed used up the count and left the stock menus up for a minute at a time (#1745).
+  public let heldGap: TimeInterval
   private var level = 0
+  private var lastInstall: Date?
+  private var refusedSinceInstall = false
   private var lastRefusal: Date?
   private var stamps: [Date] = []
   private var logged = false
 
-  public init(limit: Int = 20, window: TimeInterval = 10, maxWindow: TimeInterval = 300) {
+  public init(limit: Int = 20, window: TimeInterval = 10, maxWindow: TimeInterval = 300, heldGap: TimeInterval = AppMenuPoll.period + 1) {
     self.limit = limit
+    self.heldGap = heldGap
     self.baseWindow = window
     self.maxWindow = max(window, maxWindow)
   }
@@ -66,6 +78,11 @@ public struct MenuRepairBudget: Sendable {
 
   public mutating func request(at now: Date) -> Verdict {
     // A clock that jumped back must not keep old stamps alive forever: drop anything in the future too.
+    if let last = lastInstall, now >= last, !refusedSinceInstall, now.timeIntervalSince(last) >= heldGap {
+      stamps.removeAll()
+      level = 0
+      lastRefusal = nil
+    }
     let w = window
     stamps.removeAll { $0 > now || now.timeIntervalSince($0) >= w }
     // The fight is over after a full window with no refusal AND no spinning: a loop that is refused, waits out the window and
@@ -76,10 +93,13 @@ public struct MenuRepairBudget: Sendable {
     }
     if stamps.count < limit {
       stamps.append(now)
+      lastInstall = now
+      refusedSinceInstall = false
       logged = false
       return .go
     }
     lastRefusal = now
+    refusedSinceInstall = true
     if logged { return .stop }
     logged = true
     level += 1

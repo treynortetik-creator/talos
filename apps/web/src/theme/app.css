@@ -25,6 +25,10 @@ body {
     outline: 2px solid var(--focus);
     outline-offset: 2px;
   }
+  /* The frieze's lists scroll (overflow clips an outer ring at the row's edges), so its rings sit just inside the control. */
+  .frieze *:focus-visible {
+    outline-offset: -2px;
+  }
   /* A field that cannot be used looks it, as a disabled Button or Switch does (a utility class still wins). */
   input:disabled,
   select:disabled,

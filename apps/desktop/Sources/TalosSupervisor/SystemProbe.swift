@@ -83,10 +83,13 @@ public final class LiveSystem: SystemProbe, @unchecked Sendable {
   public func psInfo(_ pid: Int32) -> PsInfo? {
     guard pid > 0 else { return nil }
     var env = ProcessInfo.processInfo.environment
-    env["LC_ALL"] = "C"  // lstart must not depend on the locale (as lifecycle.ts psInfo)
+    env["LC_ALL"] = "C"  // lstart must not depend on the locale or the Mac's time zone (as lifecycle.ts psInfo)
+    env["TZ"] = "UTC0"
     let r = ProcessRunner.run(["/bin/ps", "-p", String(pid), "-o", "lstart=,command="], env: env, timeout: 5)
     guard r.ok else { return nil }
-    return PsInfo.parse(r.out)
+    guard let p = PsInfo.parse(r.out) else { return nil }
+    // the bridge writes `utc:<epoch ms>` into bridge.pid (#1776); text that is not a date stays as it is and matches nothing
+    return PsInfo(lstart: StartToken.fromUtcLstart(p.lstart) ?? p.lstart, command: p.command)
   }
 
   public func readFile(_ path: String) -> Data? { FileManager.default.contents(atPath: path) }

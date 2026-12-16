@@ -14,12 +14,12 @@ import {
   THINKING_NOTE,
 } from '@talos-app/protocol'
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router'
 import { useStore } from 'zustand'
 import { useTalos } from '../../lib/client.ts'
 import { placeWords, useHost } from '../../lib/hostWords.ts'
 import { cn } from '../../ui/cn.ts'
 import { Badge, Button, Tabs, TabsContent, TabsList, TabsTrigger } from '../../ui/index.ts'
+import { Link } from '../../ui/link.tsx'
 import { StatusDot } from '../../ui/StatusDot.tsx'
 import { AgentsList, OfflineBadge, useAgentsView } from '../agents/AgentsList.tsx'
 import { chipLabel, EMPTY_TEXT } from '../agents/logic.ts'
@@ -46,7 +46,7 @@ import {
 import { McpTab } from './McpTab.tsx'
 import { PLUGIN_WEB_WORDS } from './pluginWords.ts'
 import { spendAsOf, spendOf, spendWords } from './spend.ts'
-import { type Outcome, useSession, useSessionController } from './store.ts'
+import { type Outcome, useSession, useSessionController, useStopInFlight } from './store.ts'
 import { useThreadContext } from './threadContext.ts'
 
 // ---- meters -------------------------------------------------------------------------------------------------------
@@ -266,6 +266,8 @@ function Controls({
   // a control can't be sent while this device is not connected or the Mac is offline: greyed (settings/offline.ts)
   const blocked = useWriteBlock() !== null
   const busyCtl = useStore(ctl.store, (s) => Object.keys(s.pending).length > 0) || blocked
+  // Stop waits only for its own session's Stop, never for another control (#1648)
+  const stopping = useStopInFlight(threadId)
   const [menu, setMenu] = useState(false)
   const [confirmClear, setConfirmClear] = useState(false)
   const caps = state.capabilities
@@ -300,7 +302,7 @@ function Controls({
           <Button
             variant="danger"
             className="border border-danger"
-            disabled={busyCtl}
+            disabled={stopping || blocked}
             onClick={() => void ctl.stopTurn(threadId)}
           >
             Stop

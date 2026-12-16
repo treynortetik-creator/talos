@@ -3,9 +3,10 @@
 // rows open it). Everything shown comes from data the app already holds.
 import type { ThreadT } from '@talos-app/protocol'
 import { useEffect, useRef, useState } from 'react'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
+import { useNavigate, useParams, useSearchParams } from 'react-router'
 import { useTalos } from '../../../lib/client.ts'
 import { Button, Tabs, TabsContent, TabsList, TabsTrigger } from '../../../ui/index.ts'
+import { Link } from '../../../ui/link.tsx'
 import { Meander } from '../../../ui/Meander.tsx'
 import { ScrollRegion } from '../../../ui/ScrollRegion.tsx'
 import { ThreadIcon } from '../../../ui/ThreadIcon.tsx'

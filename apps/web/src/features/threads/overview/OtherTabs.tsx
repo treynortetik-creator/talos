@@ -1,10 +1,10 @@
 // The smaller tabs of the thread Overview page: Instructions, Tools, Schedules, Memory and Activity.
 import { AGENTS_MD_FEATURE, type ThreadT, threadSessionMode } from '@talos-app/protocol'
 import { useMemo, useState } from 'react'
-import { Link } from 'react-router'
 import { useTalos, useTalosClient } from '../../../lib/client.ts'
 import { useFeature } from '../../../lib/v2Client.ts'
 import { Button, Switch } from '../../../ui/index.ts'
+import { Link } from '../../../ui/link.tsx'
 import { GroupSection } from '../../schedules/GroupList.tsx'
 import { groupByThread, type OrgGroup, organize, runnerOf } from '../../schedules/logic.ts'
 import { Notice } from '../../schedules/shared.tsx'

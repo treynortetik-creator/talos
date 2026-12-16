@@ -9,7 +9,7 @@ function Card({ title }: { title: string }) {
   const [open, setOpen] = useState(false)
   return (
     <section aria-label={title}>
-      <OverflowMenu open={open} onToggle={() => setOpen((o) => !o)} onClose={() => setOpen(false)}>
+      <OverflowMenu title={title} open={open} onToggle={() => setOpen((o) => !o)} onClose={() => setOpen(false)}>
         <MenuItem onClick={() => {}}>View details</MenuItem>
       </OverflowMenu>
     </section>
@@ -25,7 +25,7 @@ describe('card More menus', () => {
         <Card title="Tuesday" />
       </>,
     )
-    const [first, second] = screen.getAllByRole('button', { name: 'More' })
+    const [first, second] = screen.getAllByRole('button', { name: /^More actions for/ })
     await user.click(first as HTMLElement)
     expect(screen.getAllByRole('menu')).toHaveLength(1)
     await user.click(second as HTMLElement)

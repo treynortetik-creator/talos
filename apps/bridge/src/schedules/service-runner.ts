@@ -346,7 +346,7 @@ export async function heartbeatRun(
 }
 
 /** Why an offer was given back when the agent channel refused its notification; the retry of that slot reuses its run id. */
-const SEND_FAILED_WHY = 'the agent channel did not take it'
+export const SEND_FAILED_WHY = 'the agent channel did not take it'
 const CLAIM_FAILED_WHY = 'the scheduler did not answer'
 
 /**

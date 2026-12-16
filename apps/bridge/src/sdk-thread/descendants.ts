@@ -4,6 +4,7 @@
 // process table is read while the child works, each process under it is recorded by pid AND start time (a reused pid is a different
 // process and never passes), and what is still running from that record when the child ends is signalled.
 import { execFile } from 'node:child_process'
+import { psEnv } from '../proc-identity.ts'
 
 export type ProcessRow = { pid: number; ppid: number; pgid: number; started: string }
 /** One read of the process table; an empty list is a failed read. */
@@ -23,13 +24,13 @@ export function parseProcessTable(table: string): ProcessRow[] {
   })
 }
 
-/** The real table: `ps` in the C locale (the start time's text is then the same on every read), or no rows when it does not answer. */
+/** The real table: `ps` in the C locale and, off Linux, UTC (the start time's text is then the same on every read, whatever the Mac's zone), or no rows when it does not answer. */
 export const readProcessTable: ReadTable = () =>
   new Promise((resolve) => {
     execFile(
       'ps',
       ['-A', '-o', 'pid=,ppid=,pgid=,lstart='],
-      { encoding: 'utf8', timeout: 2000, env: { ...process.env, LC_ALL: 'C' }, maxBuffer: 16 * 1024 * 1024 },
+      { encoding: 'utf8', timeout: 2000, env: { ...process.env, ...psEnv() }, maxBuffer: 16 * 1024 * 1024 },
       (err, out) => resolve(err ? [] : parseProcessTable(out)),
     )
   })

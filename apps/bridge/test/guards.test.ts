@@ -1160,6 +1160,20 @@ describe('guard decisions', () => {
       expect(OS_SANDBOX_DENY_WRITE).toContain('terminal-flips.json')
     })
   })
+  describe('the helper record (#1806): a planted one would keep a stale helper alive', () => {
+    test('run/talos-helper-record.json is never written by a shell or a file tool, and is write-denied in the OS sandbox', () => {
+      const f = join(home, 'run/talos-helper-record.json')
+      expect(bash(`echo '{}' > ${f}`)).toBeDefined()
+      for (const tool of ['Write', 'Edit', 'MultiEdit']) expect(write(f, tool), tool).toBeDefined()
+      expect(OS_SANDBOX_DENY_WRITE).toContain('run/talos-helper-record.json')
+      expect(SUPERVISOR_NEVER).toContain('run/talos-helper-record.json')
+    })
+    test('an ordinary file that is merely called helper.json is not refused', () => {
+      expect(bash('cat src/helper.json')).toBeUndefined()
+      expect(bash('ls test-helper.json')).toBeUndefined()
+      expect(bash('cp a.json my-helper.json')).toBeUndefined()
+    })
+  })
   describe("the Mac app's settings hand-off: a planted one would change the app's settings without the settings path", () => {
     test('desktop-settings-handoff.json is never written by a shell or a file tool, and is write-denied in the OS sandbox', () => {
       const f = join(home, 'desktop-settings-handoff.json')

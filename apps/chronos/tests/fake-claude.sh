@@ -42,6 +42,12 @@ case "${FAKE_MODE:-ok}" in
     exec sleep 120 ;;
   hang_text) echo "${FAKE_ERR_TEXT:-Claude usage limit reached. Your limit will reset at 9pm.}" >&2; exec sleep 120 ;;
   fail) echo "simulated failure"; exit 1 ;;
+  # Claude Code with no sign-in it can find: its result line says so and it exits 1 within seconds
+  notlogged) echo '{"type":"result","subtype":"success","is_error":true,"result":"Not logged in \u00b7 Please run /login","total_cost_usd":0,"num_turns":1,"usage":{"input_tokens":0,"output_tokens":0},"session_id":"abc"}'; exit 1 ;;
+  # a run that succeeds and whose answer merely contains the words
+  loginwords) echo '{"type":"result","subtype":"success","is_error":false,"result":"Tell the user: Please run /login","total_cost_usd":0,"num_turns":1,"usage":{"input_tokens":0,"output_tokens":0},"session_id":"abc"}'; exit 0 ;;
+  # a tool (gh) said it is not logged in; the run then ends with no result line at all
+  toolnotlogged) echo '{"type":"user","message":{"content":[{"type":"tool_result","content":"You are not logged into any GitHub hosts. Run gh auth login to authenticate."}]}}'; exit 1 ;;
   iserror) say "the model reported an error" true; exit 0 ;;
   nomarker) say "did the thing but forgot the marker"; [ -n "$report" ] && echo "report" > "$report"; exit 0 ;;
   *) if [ "$prompt" = "Reply with the word OK." ]; then echo "OK"; exit 0; fi       # the probe

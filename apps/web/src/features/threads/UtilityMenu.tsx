@@ -12,13 +12,14 @@ import {
   useRef,
   useState,
 } from 'react'
-import { NavLink, useLocation } from 'react-router'
+import { useLocation } from 'react-router'
 import { useTalos } from '../../lib/client.ts'
 import { getShell } from '../../lib/native/shell.ts'
 import { cn } from '../../ui/cn.ts'
 import { GreekIcon } from '../../ui/GreekIcon.tsx'
 import { IconBrowser, IconChevronUp } from '../../ui/icons.tsx'
 import { OVERLAY_LAYER } from '../../ui/layers.ts'
+import { NavLink } from '../../ui/link.tsx'
 import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
 import { TileGlyph } from '../../ui/TileGlyph.tsx'
 import { useBrowserViewListed } from '../browser/listed.ts'
@@ -130,11 +131,18 @@ export function UtilityMenu({ collapsed, iconPx }: { collapsed: boolean; iconPx:
     const onDown = (e: globalThis.PointerEvent) => {
       if (!wrap.current?.contains(e.target as Node)) hide()
     }
+    // Focus landing anywhere outside closes it too. The wrap's blur only fires when focus was inside, and a hover or a tap that
+    // WebKit does not focus leaves focus on the page.
+    const onFocusIn = (e: FocusEvent) => {
+      if (e.target instanceof Node && !wrap.current?.contains(e.target)) hide()
+    }
     document.addEventListener('keydown', onKey)
     document.addEventListener('pointerdown', onDown)
+    document.addEventListener('focusin', onFocusIn)
     return () => {
       document.removeEventListener('keydown', onKey)
       document.removeEventListener('pointerdown', onDown)
+      document.removeEventListener('focusin', onFocusIn)
     }
   }, [open])
   useEffect(() => () => clearTimeout(timer.current), [])

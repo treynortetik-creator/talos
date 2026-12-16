@@ -52,7 +52,17 @@ const thread = (id: string, extra: Record<string, unknown> = {}) => ({
   ...extra,
 })
 
-async function start(o: { heartbeatAt?: string; supervisorPid?: number; check?: boolean; fake?: boolean } = {}) {
+async function start(
+  o: {
+    heartbeatAt?: string
+    supervisorPid?: number
+    lockPid?: number
+    lockStart?: string
+    orphan?: boolean // the SDK worker is a group leader whose parent is a shell, not this process
+    check?: boolean
+    fake?: boolean
+  } = {},
+) {
   clk = fakeClock(new Date().toISOString())
   h = await startHarness({
     ...(o.fake ? { clock: clk } : {}), // a test of the ack wait moves time itself
@@ -93,7 +103,37 @@ async function start(o: { heartbeatAt?: string; supervisorPid?: number; check?: 
       },
     }),
   )
+  // the Mac helper (`supervise`) holds supervisor.lock, while workers.json may name the app
+  if (o.lockPid !== undefined)
+    writeFileSync(
+      join(h.home, 'supervisor.lock'),
+      JSON.stringify({ pid: o.lockPid, start: o.lockStart ?? processStartTime(o.lockPid) }),
+    )
   child = Bun.spawn(['sleep', '300'], { detached: true })
+  let worker = child.pid
+  if (o.orphan) {
+    // a group leader of its own that is a child of a shell, so its parent is not this process
+    child.kill()
+    await child.exited
+    // macOS has no setsid(1); perl's POSIX::setsid works on both, so the orphan really exists (#1778 fix check R2-1)
+    const sh = Bun.spawn(['sh', '-c', 'perl -MPOSIX -e "POSIX::setsid(); exec q(sleep), 300" & echo $!; wait'], {
+      detached: true,
+      stdout: 'pipe',
+    })
+    child = sh
+    const first = await (sh.stdout as ReadableStream<Uint8Array>).getReader().read()
+    worker = Number.parseInt(new TextDecoder().decode(first.value), 10)
+    for (let i = 0; i < 100 && processStartTime(worker) === null; i++) await Bun.sleep(20)
+    if (processStartTime(worker) === null) throw new Error('the orphan worker never started')
+    const grand = worker
+    socks.push({
+      destroy: () => {
+        try {
+          process.kill(grand)
+        } catch {}
+      },
+    })
+  }
   const sdk = {
     runtime: 'sdk',
     state: 'busy',
@@ -101,8 +141,8 @@ async function start(o: { heartbeatAt?: string; supervisorPid?: number; check?: 
     cwd: h.home,
     error: null,
     session_id: '6f1c2a9e-4b3d-4c8e-9a71-2d5e8f0b3c41',
-    pane_pid: child.pid,
-    pane_start: processStartTime(child.pid),
+    pane_pid: worker,
+    pane_start: processStartTime(worker),
   }
   writeFileSync(join(h.home, 'sdk-workers.json'), JSON.stringify({ v: 1, threads: { sdk1: sdk } }))
   for (const id of ['sdk1', 'cli1', 'pane1', 'shared1']) {
@@ -163,6 +203,18 @@ const cards = (x: Harness) =>
 const nextCard = async (x: Harness): Promise<CardT> => {
   await eventually(() => expect(cards(x).length).toBeGreaterThan(0))
   return cards(x)[0] as CardT
+}
+
+function editSdk(home: string, f: (sdk1: Record<string, unknown>) => void) {
+  const path = join(home, 'sdk-workers.json')
+  const file = JSON.parse(readFileSync(path, 'utf8'))
+  f(file.threads.sdk1)
+  writeFileSync(path, JSON.stringify(file))
+}
+function editPanes(home: string, extra: Record<string, unknown>) {
+  const path = join(home, 'workers.json')
+  const file = JSON.parse(readFileSync(path, 'utf8'))
+  writeFileSync(path, JSON.stringify({ ...file, ...extra, threads: { ...file.threads, ...(extra.threads as object) } }))
 }
 
 describe('the hub: a perm line from the SDK runner', () => {
@@ -304,6 +356,78 @@ describe('the hub: a perm line from the SDK runner', () => {
   test('a caller that is not the supervisor process (the peer pid differs from workers.json): none, no card', async () => {
     const x = await start({ supervisorPid: process.ppid })
     expect(await rawCall(x.home, sdkLine()).result).toMatchObject({ decision: 'none' })
+    expect(cards(x)).toHaveLength(0)
+  })
+
+  test('the Mac helper: the live supervisor.lock holder proves a thread though workers.json names the app (#1778)', async () => {
+    const x = await start({ supervisorPid: process.ppid, lockPid: process.pid })
+    rawCall(x.home, sdkLine())
+    expect((await nextCard(x)).thread_id).toBe('sdk1')
+  })
+
+  test('the lock holder proves a thread when workers.json has stopped beating too (#1778)', async () => {
+    const x = await start({
+      supervisorPid: process.ppid,
+      lockPid: process.pid,
+      heartbeatAt: '2020-01-01T00:00:00.000Z',
+    })
+    rawCall(x.home, sdkLine())
+    expect((await nextCard(x)).thread_id).toBe('sdk1')
+  })
+
+  test.each([
+    ['a random pid that does not hold the lock', { supervisorPid: process.ppid, lockPid: process.ppid }],
+    [
+      'a stale lock (the start token no longer matches the holder)',
+      { supervisorPid: process.ppid, lockPid: process.pid, lockStart: 'not-the-start' },
+    ],
+  ])('%s is refused (not_owner), no card (#1778)', async (_n, o) => {
+    const x = await start(o)
+    expect(await rawCall(x.home, sdkLine()).result).toMatchObject({ decision: 'none', reason: 'not_owner' })
+    expect(cards(x)).toHaveLength(0)
+  })
+
+  test.each([
+    ['a wrong nonce', {}, { nonce: 'f'.repeat(30) }, 'not_owner'],
+    ['a thread that shares Main', {}, { thread_id: 'shared1' }, 'not_owner'],
+    ['a thread on the CLI runtime', {}, { thread_id: 'cli1' }, 'not_owner'],
+    ['no settings record', { check: false }, {}, 'project_settings'],
+  ])('the lock holder with %s is still refused (#1778)', async (_n, o, over, reason) => {
+    const x = await start({ supervisorPid: process.ppid, lockPid: process.pid, ...o })
+    expect(await rawCall(x.home, sdkLine(over)).result).toMatchObject({ decision: 'none', reason })
+    expect(cards(x)).toHaveLength(0)
+  })
+
+  // The worker's own checks hold on the lock-holder path too: the peer is the live lock holder, yet the worker record is wrong.
+  test.each([
+    ['M1: the worker is not a direct child of the lock holder', { orphan: true }, () => {}],
+    [
+      'M2: the worker start token does not match pane_start',
+      {},
+      (home: string) => editSdk(home, (s) => Object.assign(s, { pane_start: 'previous-child' })),
+    ],
+    [
+      'M3: the worker state is parked',
+      {},
+      (home: string) => editSdk(home, (s) => Object.assign(s, { state: 'parked' })),
+    ],
+    [
+      'M4: the thread is listed as unavailable',
+      {},
+      (home: string) => editPanes(home, { unreadable_threads: { sdk1: '{}' } }),
+    ],
+    [
+      'M5: workers.json records a pane for the thread',
+      {},
+      (home: string) =>
+        editPanes(home, { threads: { sdk1: { state: 'live', tmux: 't-sdk1', cwd: '/work', pane_pid: 123 } } }),
+    ],
+  ])('the lock holder is refused, no card: %s (#1778)', async (_n, o, mutate) => {
+    const x = await start({ supervisorPid: process.ppid, lockPid: process.pid, ...o })
+    mutate(x.home)
+    const r = await rawCall(x.home, sdkLine()).result
+    expect(r).toMatchObject({ decision: 'none' })
+    expect(['not_owner', 'worker_unavailable']).toContain(r?.reason as string)
     expect(cards(x)).toHaveLength(0)
   })
 

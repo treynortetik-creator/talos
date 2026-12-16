@@ -325,7 +325,7 @@ def describe_job(job, detail=False):
         out["schedule_text"] = "Schedule unreadable"
         out["schedule_ok"] = False
     try:
-        nf = C.next_fires(job, n, 3) if job.get("enabled") else []
+        nf = C.next_fires(job, n, 3, cfg=CFG) if job.get("enabled") else []
     except Exception:
         nf = []
     out["next_fire"] = iso(nf[0]) if nf else None
@@ -336,7 +336,7 @@ def describe_job(job, detail=False):
     tds = C.day_str(today)
     ev_claims = C.event_claims(CFG, jid, tds)
     # a job with `times` has one claim per slot, and a Run now holds an ad-hoc key that is no slot: any live claim of the job is "running"
-    tkeys = (C.live_claims(CFG, jid, n) if C.is_times(job) else [tds])
+    tkeys = (C.blocking_claims(CFG, jid, n) if C.is_times(job) else [tds])
     live = [k for k in tkeys if os.path.isdir(C.claim_path(CFG, jid, k)) and not os.path.exists(C.ran_path(CFG, jid, k))]
     out["running"] = bool(live) or bool(ev_claims)
     try:

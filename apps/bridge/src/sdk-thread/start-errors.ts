@@ -70,6 +70,18 @@ export class ClaudeMcpRegistrationTimeoutError extends ClaudeStartError {
   }
 }
 
+/** `--resume` of a session the child's config folder does not hold: retrying cannot change that (#1811). */
+export class ClaudeResumeMissingError extends ClaudeStartError {
+  readonly retry = false
+  constructor(cause: unknown) {
+    super(
+      'Main could not resume this conversation under the SDK: it is not in the Claude config folder the SDK uses.',
+      cause,
+    )
+  }
+}
+
+const NO_CONVERSATION = 'No conversation found with session ID'
 const ROOT_REFUSAL = '--dangerously-skip-permissions cannot be used with root/sudo privileges for security reasons'
 const EXIT_CLASSES: ReadonlySet<unknown> = new Set(['process_killed_by_signal', 'process_exited_nonzero'])
 
@@ -83,6 +95,8 @@ export function classifyClaudeStartError(
   if (answered) return undefined
   if (cause instanceof ClaudeStartError) return cause
   if (stderrTail.includes(ROOT_REFUSAL)) return new ClaudeCodeRootRefusalError(cause)
+  if (stderrTail.includes(NO_CONVERSATION) || (cause instanceof Error && cause.message.includes(NO_CONVERSATION)))
+    return new ClaudeResumeMissingError(cause)
   if (typeof cause !== 'object' || cause === null) return undefined
   const { errorClass, telemetryMessage } = cause as Record<string, unknown>
   if (!EXIT_CLASSES.has(errorClass) || typeof telemetryMessage !== 'string') return undefined

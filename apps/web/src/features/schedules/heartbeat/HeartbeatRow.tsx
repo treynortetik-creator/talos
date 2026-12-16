@@ -3,10 +3,10 @@
 // cache, and its switch is off the table.
 import type { ScheduleT } from '@talos-app/protocol'
 import { useState } from 'react'
-import { Link } from 'react-router'
 import { useTalos, useTalosClient } from '../../../lib/client.ts'
 import { cn } from '../../../ui/cn.ts'
 import { Switch } from '../../../ui/index.ts'
+import { Link } from '../../../ui/link.tsx'
 import { CAPS, refusalWords, TONE, useSchedTime } from '../shared.tsx'
 import { heartbeatView, rowOutcome } from './logic.ts'
 

@@ -200,6 +200,19 @@ function retireQueued(env: BridgeEnv, name: string): number {
   return rows.filter((r) => !isStatusBody(r.body)).length
 }
 
+/**
+ * The local record goes before the config entry and the secret: the bridge may be collecting this link right now, and it writes
+ * neither once the record is gone (link-collect.ts). Undefined: the record could not be removed.
+ */
+function removeRecord(env: BridgeEnv, io: CliIO, name: string): boolean | undefined {
+  try {
+    return removeInboundPeer(env.home, name)
+  } catch (e) {
+    io.err(`talos-app: the local record of "${name}" was not removed (${(e as Error).message}).`)
+    return undefined
+  }
+}
+
 async function runPeer(
   env: BridgeEnv,
   args: string[],
@@ -406,7 +419,9 @@ async function runPeer(
           `talos-app: could not reach the relay to remove the inbox "${n}" (${e instanceof RelayHttpError ? `relay said ${e.status}` : (e as Error).message}). Run this again when it is reachable.`,
         )
       }
-      // the config entry goes first: a copy of a legacy secret needs a config entry, so nothing can bring the secret back after this
+      const record = removeRecord(env, io, n)
+      if (record === undefined) code = 1
+      // then the config entry: a copy of a legacy secret needs a config entry, so nothing can bring the secret back after this
       try {
         const file = config()
         if (file.load().peers.some((p) => p.name === n)) {
@@ -430,7 +445,7 @@ async function runPeer(
         code = 1
         io.err(`talos-app: could not delete the secret file of "${n}" (${(e as Error).message}).`)
       }
-      if (removeInboundPeer(env.home, n)) found.push('the local record')
+      if (record) found.push('the local record')
       const lost = retireQueued(env, n)
       io.out(
         code === 0

@@ -34,6 +34,8 @@ export type Offer = {
   released?: { at: number; why: string }
   /** How many offers of this job and slot have ended in SKIP so far, this one included. Caps the re-offers. */
   skips?: number
+  /** When its approved text changed and a new offer was made in its place: this run id starts nothing any more (#1616). */
+  replaced?: number
 }
 /** After this many SKIPs of one job and slot the runner stops offering it: a job that always skips must not ask once a minute. */
 export const MAX_SKIPS_PER_SLOT = 3
@@ -298,6 +300,29 @@ export class Sidecar {
     return this.commit(() => {
       this.data.offers[key] = before
     })
+  }
+  /**
+   * Marks the offer of `runId` as replaced. False when the save was refused (nothing changed). A Run now offer is filed
+   * under its own run id, so the offer made in its place does not overwrite it: the mark does that.
+   */
+  setReplaced(runId: string, at: number): boolean {
+    if (!this.canWrite()) return false
+    const entry = Object.entries(this.data.offers).find(([, o]) => o.run_id === runId)
+    if (!entry) return true
+    const [key, before] = entry
+    this.data.offers[key] = { ...before, replaced: at }
+    return this.commit(() => {
+      this.data.offers[key] = before
+    })
+  }
+  /** Takes the mark back: nothing was offered in its place. */
+  clearReplaced(runId: string): void {
+    const entry = Object.entries(this.data.offers).find(([, o]) => o.run_id === runId)
+    if (!entry) return
+    const [key, { replaced: _r, ...rest }] = entry
+    // Memory changes even when the file cannot, so a retry really is offered; the next save writes it (#1616).
+    this.data.offers[key] = rest
+    this.save()
   }
   /** Every offer made for a job on one day (`day` is YYYY-MM-DD; a slot key like 2026-10-05T0945 belongs to its date). */
   offersOfDay(id: string, day: string): Offer[] {

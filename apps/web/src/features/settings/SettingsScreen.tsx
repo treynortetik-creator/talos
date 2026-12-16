@@ -1,6 +1,6 @@
 import { MEMORY_ROOTS_FEATURE, SHARE_FEATURE } from '@talos-app/protocol'
 import { type ComponentType, lazy, Suspense, useMemo } from 'react'
-import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router'
+import { Navigate, useLocation, useNavigate, useParams } from 'react-router'
 import { useTalos } from '../../lib/client.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { cn } from '../../ui/cn.ts'
@@ -15,6 +15,7 @@ import {
   IconTerminal,
   IconUser,
 } from '../../ui/icons.tsx'
+import { Link } from '../../ui/link.tsx'
 import { Meander } from '../../ui/Meander.tsx'
 import { ScrollRegion } from '../../ui/ScrollRegion.tsx'
 import { useAgentUnsaved } from '../agent-config/useAgentUnsaved.ts'

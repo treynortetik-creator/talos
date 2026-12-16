@@ -175,17 +175,17 @@ export class SdkThreadRunner {
     const was = stateFromFile(s.entry.state)
     const rec = this.newRec(id, { ...s.entry, runtime: 'sdk' }, stuck ? 'failed' : was, s.start)
     restoreRec(rec, s)
+    if (rec.retryable) retry.scheduleStartRetry(this.p, this.retryBegin, rec, 'ended_starting') // a failure that can clear: tried again from the first wait
+    if (was === 'running') cutTurn(rec, this.p.audit, (line) => this.say(rec.id, line)) // run again once if text only, else the thread is told (rerun.ts)
     if (stuck) {
       const still = 'a session this thread had before is still running'
       rec.entry = withError(rec.entry, 'start_failed', still, this.p.clock.now())
       this.p.audit('sdk_old_group_alive', { thread: id, pid: String(s.entry.pane_pid) })
+      if (was === 'running') this.save(rec) // the cut turn is judged: another restart must not tell the thread twice
       return
     }
-    if (rec.retryable) retry.scheduleStartRetry(this.p, this.retryBegin, rec, 'ended_starting') // a failure that can clear: tried again from the first wait
-    rec.owed = s.owed
     const childGone = was === 'starting' || was === 'running' || was === 'idle' || was === 'stopping'
     if (childGone) {
-      if (was === 'running') cutTurn(rec, this.p.audit, (line) => this.say(rec.id, line)) // run again once if text only, else the thread is told (rerun.ts)
       rec.entry = {
         ...rec.entry,
         stopped_why: 'interrupted',
@@ -209,7 +209,6 @@ export class SdkThreadRunner {
     if (!rec) {
       rec = this.newRec(id, { ...saved.entry, runtime: 'sdk' }, 'starting', saved.start)
       restoreRec(rec, saved)
-      rec.owed = saved.owed
     }
     if (rec.state === 'off' || rec.state === 'parked') this.go(rec, 'starting')
     this.fail(rec, 'start_failed', error instanceof Error ? error.message : String(error), undefined, true)

@@ -20,6 +20,7 @@ import type { ClosedAdapter } from './closed-adapter.ts'
 import { detailText, listText } from './format.ts'
 import { rememberRun } from './job-memory-run.ts'
 import type { ScheduleService } from './service.ts'
+import { SEND_FAILED_WHY } from './service-runner.ts'
 import {
   excerptOf,
   fail,
@@ -51,6 +52,8 @@ export function toolRunStart(this: ScheduleService, runId: string): Promise<Tool
     if (used?.closed && this.heartbeatRunEnded(runId)) return yes(WAKE_ENDED_TEXT)
     if (used) return yes(used.closed ? 'SKIP: already done' : 'SKIP: running elsewhere')
     const offer = this.sidecar.offerByRun(runId)
+    // One re-offer per run id (#1616), whatever the text is now: the run that took its place is the only one that may start.
+    if (offer?.replaced) return yes('SKIP: this run was replaced by a new one when its instructions changed')
     // Read the approved text AT START, not what the notification carried: if the owner approved new instructions since,
     // the notification's text is no longer approved. Refuse, and offer the job again with the current text (review R4).
     const sp = await d.adapter.sessionPrompt(job.id)
@@ -64,8 +67,44 @@ export function toolRunStart(this: ScheduleService, runId: string): Promise<Tool
       return skip(sp.code === 'held' ? 'on hold' : 'not runnable in a session')
     }
     if (offer?.content_hash && sp.contentHash !== offer.content_hash) {
-      await this.offer(job.id, offer.ds || null, offer.fire_at, offer.window_ends, offer.trigger, offer.again)
-      return yes('SKIP: its instructions changed since this was offered; a new run was offered with the approved text')
+      const changed = 'SKIP: its instructions changed since this was offered'
+      // Marked BEFORE the new offer goes out, and saved: a retry of this id must never offer the job a second time.
+      if (!this.sidecar.setReplaced(runId, this.now()))
+        return yes(`${changed}; a new run could not be recorded, so none was offered`)
+      const progress = { started: false }
+      let next: Awaited<ReturnType<ScheduleService['offer']>>
+      try {
+        next = await this.offer(
+          job.id,
+          offer.ds || null,
+          offer.fire_at,
+          offer.window_ends,
+          offer.trigger,
+          offer.again,
+          progress,
+        )
+      } catch (e) {
+        // Thrown before anything could reach the session (the scheduler did not answer): a retry may offer it. Past that
+        // point the notification may have landed, so the mark stays.
+        if (!progress.started) this.sidecar.clearReplaced(runId)
+        // A Run now has no later tick (offer() retries a clock slot itself), and this id stays refused: tell the owner.
+        else if (offer.trigger === 'run_now')
+          await this.slotNotStarted({
+            key: `resend|${runId}`,
+            id: job.id,
+            ds: offer.ds || this.iso().slice(0, 10),
+            trigger: 'run_now',
+            runId,
+            tries: 1,
+            why: SEND_FAILED_WHY,
+          }).catch((x) => this.log('unsent run not reported', { job: job.id, error: (x as Error).message }))
+        throw e
+      }
+      if (!next.ok) {
+        this.sidecar.clearReplaced(runId)
+        return yes(`${changed}; a new run could not be offered`)
+      }
+      return yes(`${changed}; a new run was offered with the approved text`)
     }
     const r = await d.adapter.claim(job.id, {
       runId,

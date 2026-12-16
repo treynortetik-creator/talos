@@ -63,18 +63,21 @@ export const MAIN_LIVE_REFRESH_MS = 30_000
 /** Beside it (ours too): what Main's own messages say of its context window (sdk-thread/context-meter.ts). */
 export const MAIN_CONTEXT_FILE = 'run/main-sdk-context.json'
 export const MAIN_APP_PANE_FILE = 'run/main-app-pane'
+/** The background helper's own record of the code it started from (supervisor/helper-record.ts); the Mac app reads it (#1806). */
+export const HELPER_RECORD_FILE = 'run/talos-helper-record.json'
 /** Beside it, the app writes the epoch milliseconds of the hold's FIRST write (every refresh writes it again, unchanged). The cap below is
  * measured from it, not from the latest rewrite of the word. Absent, unreadable or left over: the file's own time, as before (#371 item 3). */
 export const MAIN_SWITCH_FIRST_FILE = 'run/main-sdk-switch-first'
 /** The first time of the hold the owner was last told about (the 15-minute notice), so a restart does not tell again. */
 export const MAIN_SWITCH_TOLD_FILE = 'run/main-sdk-switch-told'
-/** All four, for the guards' write-deny lists (guards/rules.ts), in the order they follow `run/main-sdk-switch` there and in the OS sandbox: the switch hold's first-time and told files, and the pane and live files
+/** All five, for the guards' write-deny lists (guards/rules.ts), in the order they follow `run/main-sdk-switch` there and in the OS sandbox: the switch hold's first-time and told files, and the pane, live and helper-record files
  * (writing 0 to the first-time file would release the hold at once). */
 export const MAIN_APP_SIGNAL_FILES = [
   MAIN_SWITCH_FIRST_FILE,
   MAIN_SWITCH_TOLD_FILE,
   MAIN_APP_PANE_FILE,
   MAIN_LIVE_FILE,
+  HELPER_RECORD_FILE,
 ] as const
 /** A stamp older than this is stale (both files above). */
 export const STAMP_MAX_AGE_MS = 90_000

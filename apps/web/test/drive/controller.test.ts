@@ -314,7 +314,7 @@ describe('DriveController', () => {
   })
 
   it('relaunched mid-drive: replies after the last handled seq are played', async () => {
-    const saved = { seq: 5, until: Date.now() + 3600_000 }
+    const saved = { seq: 5, until: NOW + 3600_000 }
     const t = setup({ heard: saved })
     t.drive.watch()
     t.push({ seq: 6, text: 'Missed one.' })

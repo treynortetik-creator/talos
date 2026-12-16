@@ -73,3 +73,18 @@ export const pageFrameUrl = (id: string) => `/p/${encodeURIComponent(id)}/frame`
 export const pagePageUrl = (id: string) => `/p/${encodeURIComponent(id)}`
 /** The current version as a file: the relay serves it as an inert attachment. */
 export const pageDownloadUrl = (id: string) => `/p/${encodeURIComponent(id)}/download`
+
+/**
+ * Whether this relay serves the download route: a relay from before it (0.1.11) has the frame but answers 404 here. Asked
+ * with HEAD, so no page is transferred. Any other failure throws: not known.
+ */
+export async function fetchPageDownloadable(id: string, http: Http = defaultHttp): Promise<boolean> {
+  if (isFake()) return true
+  try {
+    await http.request('HEAD', pageDownloadUrl(id))
+    return true
+  } catch (e) {
+    if (e instanceof HttpError && e.status === 404) return false
+    throw e
+  }
+}

@@ -9,6 +9,7 @@ import { type CardT, CLAIM_DEADLINE_MS, type StatusWaitingT } from '@talos-app/p
 import { fakeClock, t } from '@talos-app/testkit'
 import type { Notification } from '../src/notify.ts'
 import type { ThreadRouter } from '../src/router/router.ts'
+import { ThreadRouter as Router } from '../src/router/router.ts'
 import { BridgeStopping } from '../src/stopping.ts'
 import { eventually, type Harness, pastClaimDeadline, startHarness, waitFor } from './helpers.ts'
 
@@ -372,5 +373,174 @@ describe('1758 review: the point before the hand-over throws', () => {
     for (let i = 0; i < 3; i++) await tick(60_000)
     expect(mainGot(A1)).toHaveLength(1)
     expect(lines()).toEqual([LINE])
+  })
+})
+
+/** The bridge stops (the old router closes) and starts again: a new router on the same store, its own emit recorded. */
+function restart() {
+  router().close()
+  const got: Notification[] = []
+  const b = new Router(ctx(), async (n) => void got.push(n), { store: store() })
+  b.resume()
+  return { got, b }
+}
+
+describe('1760 a take whose hand-over row was never written, then a restart', () => {
+  test('the row insert throws and Main throws: after the restart Main gets it once, with no second line', async () => {
+    await hub()
+    await parked()
+    emitting()
+    mode.fail = true
+    const st = store()
+    const real = st.beginMainHandover.bind(st)
+    let calls = 0
+    st.beginMainHandover = (id: string, now: number) => {
+      if (calls++ === 0) throw new Error('disk is busy')
+      real(id, now)
+    }
+    await fromLine()
+    await pump(() => expect(lines()).toEqual([LINE]), 6_000)
+    expect(st.claimedBy(A1)).toBe('main')
+    expect(st.hasMainHandover(A1)).toBe(false)
+    expect(st.offer(A1)).toBeDefined()
+    const { got, b } = restart() // before the next look: the in-memory retry list is gone
+    await pump(() => expect(got.filter((n) => n.meta.message_id === A1)).toHaveLength(1), 6_000)
+    for (let i = 0; i < 4; i++) await tick(60_000)
+    expect(got.filter((n) => n.meta.message_id === A1)).toHaveLength(1) // once, however many looks
+    expect(mainGot(A1)).toHaveLength(0)
+    expect(st.hasMainHandover(A1)).toBe(false)
+    expect(st.offer(A1)).toBeUndefined()
+    expect(lines()).toEqual([LINE]) // no new failure line
+    expect(systemRows().filter((s) => s.includes('as you asked'))).toHaveLength(1)
+    b.close()
+  })
+
+  test('a row that was written is repeated by the start only: once, as before', async () => {
+    await hub()
+    await parked()
+    emitting()
+    mode.fail = true
+    await fromLine()
+    await pump(() => expect(lines()).toEqual([LINE]), 6_000)
+    expect(store().hasMainHandover(A1)).toBe(true)
+    const { got, b } = restart()
+    await pump(() => expect(got.filter((n) => n.meta.message_id === A1)).toHaveLength(1), 6_000)
+    for (let i = 0; i < 3; i++) await tick(60_000)
+    expect(got.filter((n) => n.meta.message_id === A1)).toHaveLength(1)
+    expect(store().offer(A1)).toBeUndefined()
+    expect(lines()).toEqual([LINE])
+    b.close()
+  })
+
+  test('Main already got it (the offer row is gone): the start hands nothing over', async () => {
+    await hub()
+    await parked()
+    emitting()
+    await fromLine()
+    await pump(() => expect(mainGot(A1)).toHaveLength(1), 6_000)
+    expect(store().offer(A1)).toBeUndefined()
+    const { got, b } = restart()
+    for (let i = 0; i < 3; i++) await tick(60_000)
+    expect(got).toHaveLength(0)
+    expect(mainGot(A1)).toHaveLength(1)
+    b.close()
+  })
+
+  test('a worker has it: the start hands nothing over and the offer is dropped', async () => {
+    await hub()
+    await parked()
+    emitting()
+    const st = store()
+    st.stampTaken([A1], clock.now())
+    expect(st.claim(A1, 'worker:trip', clock.now())).toBe(true)
+    const { got, b } = restart()
+    for (let i = 0; i < 3; i++) await tick(60_000)
+    expect(got).toHaveLength(0)
+    expect(st.offer(A1)).toBeUndefined()
+    b.close()
+  })
+})
+
+/** A look of the restarted router's own offers, then time moves on (the harness poll still belongs to the closed one). */
+async function look(b: Router, ms = 1_000) {
+  await b.offers.reconcile()
+  await settle()
+  clock.advance(ms)
+}
+
+/** The row insert throws for these ids (each for its first `times` calls), as a busy database would. */
+function failInsert(ids: string[], times: number) {
+  const st = store()
+  const real = st.beginMainHandover.bind(st)
+  const seen = new Map<string, number>()
+  st.beginMainHandover = (id: string, now: number) => {
+    const n = seen.get(id) ?? 0
+    seen.set(id, n + 1)
+    if (ids.includes(id) && n < times) throw new Error('disk is busy')
+    real(id, now)
+  }
+}
+
+describe('1760 review: the recovery itself meets faults', () => {
+  test('(a) its own row insert throws once after the restart: the offer is kept and Main still gets it once', async () => {
+    await hub()
+    await parked()
+    emitting()
+    mode.fail = true
+    failInsert([A1], 2) // the take's insert, then the recovery's
+    await fromLine()
+    await pump(() => expect(lines()).toEqual([LINE]), 6_000)
+    const { got, b } = restart()
+    for (let i = 0; i < 8; i++) await look(b, 6_000)
+    expect(got.filter((n) => n.meta.message_id === A1)).toHaveLength(1)
+    expect(store().offer(A1)).toBeUndefined()
+    expect(store().hasMainHandover(A1)).toBe(false)
+    expect(lines()).toEqual([LINE])
+    b.close()
+  })
+
+  test('(b) Main fails at the first look after the restart: a later look in the same run delivers it once', async () => {
+    await hub()
+    await parked()
+    emitting()
+    mode.fail = true
+    failInsert([A1], 1)
+    await fromLine()
+    await pump(() => expect(lines()).toEqual([LINE]), 6_000)
+    router().close()
+    const got: Notification[] = []
+    let calls = 0
+    const b = new Router(
+      ctx(),
+      async (n) => {
+        if (calls++ === 0) throw new Error('main did not answer')
+        got.push(n)
+      },
+      { store: store() },
+    )
+    b.resume()
+    for (let i = 0; i < 8; i++) await look(b, 40_000)
+    expect(calls).toBeGreaterThanOrEqual(2)
+    expect(got.filter((n) => n.meta.message_id === A1)).toHaveLength(1)
+    expect(store().offer(A1)).toBeUndefined()
+    b.close()
+  })
+
+  test('(c) a take of two where one row was written and one insert failed: one "as you asked" after the restart', async () => {
+    await hub()
+    await parked()
+    await parkedSecond()
+    emitting()
+    mode.fail = true
+    failInsert([B1], 1)
+    await fromLine()
+    await pump(() => expect(lines()).toHaveLength(1), 6_000)
+    expect(store().hasMainHandover(A1)).toBe(true)
+    expect(store().hasMainHandover(B1)).toBe(false)
+    const { got, b } = restart()
+    for (let i = 0; i < 6; i++) await look(b, 40_000)
+    expect(got.map((n) => n.meta.message_id).sort()).toEqual([A1, B1])
+    expect(systemRows().filter((s) => s.includes('as you asked'))).toHaveLength(1)
+    b.close()
   })
 })

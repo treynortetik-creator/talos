@@ -6,7 +6,7 @@ import { type FakeApp, fakeClock, mkFrame, sleep, t, waitFor } from '@talos-app/
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Logger } from '../../src/services.ts'
 import { startTestRelay, type TestRelay } from './harness.ts'
-import { kit } from './helpers.ts'
+import { kit, silentBridge } from './helpers.ts'
 
 vi.setConfig({ testTimeout: t(30_000) }) // a test whose waits add up higher (the relay and sockets it starts, each testkit wait at x3) says so itself
 const DAY = 86_400_000
@@ -123,6 +123,42 @@ describe('D38 a message to a dead Mac', () => {
     t(75_000),
   )
 
+  // #1609: the Mac sends its receipts after the hand-over and its `consumed` ack after those: a socket that drops between
+  // the two leaves a frame that looks taken and unconfirmed, though the agent has it
+  it.each(['delivered', 'seen'] as const)(
+    'a message whose receipts reached `%s` keeps its receipt, with no push, though `consumed` was lost',
+    async (last) => {
+      const { c, r, app } = await world()
+      const mac = await silentBridge(r, r.bridgeKey)
+      const earlier = await app.sendMessage('general', 'first')
+      await mac.reaches('message', String(earlier.id), 1)
+      mac.ack(String(earlier.id), 'consumed') // the relay learns this Mac acks in two stages
+      await mac.sync()
+      const start = c.now()
+      const sent = await app.sendMessage('general', 'second')
+      await mac.reaches('message', String(sent.id), 1)
+      mac.ack(String(sent.id), 'delivered')
+      // two days on, so the receipt is still inside retention when the frame runs out: the sweep drops older meta rows
+      c.set(start + 2 * DAY)
+      for (const state of last === 'seen' ? ['delivered', 'seen'] : ['delivered'])
+        mac.send(mkFrame('receipt', { message_id: sent.client_msg_id, state }))
+      await mac.sync()
+      await mac.close()
+      await waitFor(() => !r.runtime.hub.bridgeOnline(), 5000, 'bridge gone')
+
+      c.set(start + 6 * DAY + 3_600_000)
+      r.runtime.hub.sweep()
+      c.set(start + 8 * DAY)
+      r.runtime.hub.sweep()
+      expect(r.runtime.store.outboxDepth()).toBe(0)
+      expect(r.runtime.store.getMeta(String(sent.client_msg_id)).receipt).toBe(last)
+      await handled(app)
+      expect(app.rec.of('receipt', 'in').filter((f) => f.state === 'not_delivered')).toHaveLength(0)
+      expect(warnings(r)).toHaveLength(0)
+    },
+    t(40_000),
+  )
+
   it(
     'a bridge that has never pushed a frame (an older one that only says delivered) is not reported or warned about',
     async () => {
@@ -206,6 +242,31 @@ describe('D38 a message to a dead Mac', () => {
     },
     t(60_000),
   )
+
+  // #1610: the patch that sets the bug webhook is stored for the Mac only, and was swept with no word
+  it('the settings change that sets the bug webhook is warned at day 6 and reported like any other', async () => {
+    const { c, r, app } = await world()
+    const store = r.runtime.store
+    const sent = await app.sendConfigPatch(0, { bug_webhook_url: 'https://hooks.example.com/bugs/secret-part' })
+    await app.expectFrame('ack', (f) => f.ref === sent.id)
+    expect(store.outboxDepth()).toBe(1)
+
+    c.set(c.now() + 6 * DAY + 3_600_000)
+    r.runtime.hub.sweep()
+    await waitFor(() => warnings(r).length === 1, 5000, 'the day-6 push')
+
+    c.set(c.now() + 2 * DAY)
+    r.runtime.hub.sweep()
+    expect(store.outboxDepth()).toBe(0)
+    const stored = store.appEventsAfter(0, 100)
+    expect(stored.filter((f) => f.type === 'message.stored')).toEqual([
+      expect.objectContaining({
+        message: expect.objectContaining({ text: expect.stringContaining('A settings change never reached your Mac') }),
+      }),
+    ])
+    // the report names no address: what devices can read back still never carries it
+    expect(JSON.stringify(stored)).not.toContain('secret-part')
+  })
 })
 
 describe('D38 the day-6 warning', () => {

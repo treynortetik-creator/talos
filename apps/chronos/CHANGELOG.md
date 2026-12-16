@@ -2,6 +2,23 @@
 
 ## Next release
 
+- **An edit that changes when a job runs, or its task, clears today's failed marker.** The changed job is a new job for today, so
+  `claim` no longer answers FAILED_TODAY for it. Only that job's failed and stalled markers for today go (#1785).
+- **A run that failed for lack of a sign-in says so.** When Claude Code answers "Not logged in" or "Please run /login", the row says
+  `reason: not_signed_in`, the run's `summary` and the failure notice say the Claude sign-in was not found on this Mac and that it is
+  not a permissions problem, so nobody widens the job's permissions. A run's environment keeps USER and LOGNAME from its caller (a
+  caller that drops them makes Claude Code miss its sign-in).
+- **A new job that reuses a deleted job's id starts clean.** Deleting a job now removes its trigger state, and creating one removes
+  any left under that id, so the new job's first check records a baseline and it has its own rate budget.
+- **A dead session no longer stops a `times` job for good.** A session claim (owner file, no pid) older than 24 hours (or `stale_claim_min`,
+  when longer) no longer blocks the job's other slots or Run now, and no longer reads as running. The claim is not removed, so the run that
+  owns it can still finish it. Younger claims block as before.
+- **The next run is one that will happen.** After Run now (or a failed or stalled run) on a day, the app and the web UI no longer
+  name that day's clock time as the next run: the tick does not take a spent date or slot again (#1607).
+- **A catch-up window is real elapsed minutes everywhere (#1604).** On a DST night the tick, a session claim, the schedules list's
+  `window_ends`, the retry verdict, the stalled list and the session-start hook now close a window at the same instant as the day's
+  state does. Before, they could lose a run at spring forward or start one already shown as Missed at fall back.
+
 - **A headless block tells the owner once.** When `headless.blocked` is made, one plain line (what is paused, since when, what to do)
   goes through the `notify` command with no job named, so it reaches the owner's own thread and not the stalled job's. The send is
   bounded (`ch_step`); `headless.blocked.notified` records the block that was told, only after the send succeeded, so a failed send is
@@ -23,6 +40,10 @@
 - **`chronos list` shows a paused job as `paused`.** A pause (one job, or everything) leaves `enabled` alone, so the list said `on`
   with a next fire time for a job that nothing would start. It now says `paused` with no next time; `disabled` is unchanged.
   `health` no longer reports a paused job under `missed_recently`, nor any job while everything is paused.
+
+- **Run now cannot start a second run beside a scheduled one.** The web UI's Run now and `chronos run` now check for a live claim and
+  take their own under the job's claim lock, as the tick and `api start` do. Pressed just as the tick claimed a slot of a `times` job,
+  they could start two runs at once.
 
 - **A stall that can record nothing holds its job for an hour, and says so.** When a launch stall can write neither the stalled
   marker nor the block, the job's claim is kept for one hour so the next tick does not start it again, and the run log and

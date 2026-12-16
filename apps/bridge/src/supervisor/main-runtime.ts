@@ -9,6 +9,7 @@ import { APP_PANE_WAIT_LINE, AppPaneMain, type PaneMain } from './app-pane-main.
 import { type MainDeps, MainSupervisor } from './main.ts'
 import { restoredPaneArgs } from './main-permission-state.ts'
 import { MainSdkHost } from './main-sdk.ts'
+import { switchRefusal } from './main-sdk-config-dir.ts'
 import { NoPaneHost } from './no-pane-host.ts'
 import { claudeIsReady, draftPresent } from './screen.ts'
 
@@ -84,17 +85,59 @@ export class MainRuntime {
     if (this.heldHome) holdMainInbound(this.heldHome, false)
     this.heldHome = undefined
   }
+  /** A pane this process can start: not the Mac app's (cli there runs nothing, and the app still reads runtime sdk), not a host with no tmux. */
+  private canFallBack() {
+    return !this.mac && !(this.d.host instanceof NoPaneHost)
+  }
+  /** The SDK could not resume Main's conversation where no pane can take over: Main stays stopped, and the owner is told once what to do. */
+  private resumeMissingSaid?: string
+  private sayResumeMissing() {
+    const c = this.d.config()
+    const id = this.sdk.missingFor
+    if (id === null || 'error' in c || id !== c.session.id || this.canFallBack() || this.resumeMissingSaid === id)
+      return
+    this.resumeMissingSaid = id
+    this.d.audit('main_sdk_resume_missing_stopped')
+    this.d.tell?.({
+      kind: 'sdk_line',
+      text: 'Main could not resume this conversation under the SDK, so it stays stopped. Switch Main back to Terminal in Settings, then start it again.',
+    })
+  }
   private desired() {
     const c = this.d.config()
     if ('error' in c) return this.active
     if (c.sdkRefusedForFleetLead && !this.fleetRefusalReported) this.d.audit('main_sdk_fleet_lead_refused')
     this.fleetRefusalReported = !!c.sdkRefusedForFleetLead
-    if (c.runtime !== 'sdk') return this.cli
+    if (c.runtime !== 'sdk') {
+      this.sdk.missingFor = null
+      return this.cli
+    }
+    // the SDK start found no conversation in its config folder and will not find one by trying again: the pane has it
+    const missing = this.sdk.missingFor
+    if (missing !== null && missing === c.session.id && this.canFallBack()) return this.cli
     // on the Mac app's home `cli` is the app's pane (AppPaneMain runs nothing): a terminal request never moves Main off the SDK here
     if (this.mac) return this.sdk
     // a supervisor with no tmux has a host that refuses every pane: a terminal request would stop the SDK for a pane that cannot start
     if (this.d.host instanceof NoPaneHost) return this.sdk
     return mainTerminalRequested(this.bridgeHome(c), this.d.wallMs()) ? this.cli : this.sdk
+  }
+  /** The switch to the SDK waits when the child could not run under the folder the pane runs under: said once, the pane never stopped. */
+  private refusedWhy?: string
+  private switchBlocked(desired: PaneMain | MainSdkHost): boolean {
+    // a Mac's pane is the app's, stopped by the app: the SDK start checks its own folder (main-sdk.ts)
+    if (this.mac || this.active !== this.cli || desired !== this.sdk) return false
+    const why = switchRefusal(this.d, this.cli.launchEnv())
+    if (!why) {
+      this.refusedWhy = undefined
+      return false
+    }
+    this.releaseHold()
+    if (why !== this.refusedWhy) {
+      this.refusedWhy = why
+      this.d.audit('main_sdk_switch_refused', { why: 'config_dir' })
+      this.d.tell?.({ kind: 'sdk_line', text: why })
+    }
+    return true
   }
   private serial(fn: () => Promise<void>) {
     const next = this.queue.then(() => {
@@ -192,6 +235,28 @@ export class MainRuntime {
   tick() {
     return this.serial(async () => {
       const desired = this.desired()
+      if (desired !== this.sdk) this.refusedWhy = undefined
+      this.sayResumeMissing()
+      if (
+        !this.switching &&
+        !this.ownerStopped &&
+        this.active === this.sdk &&
+        desired === this.cli &&
+        this.sdk.status().phase === 'stopped' &&
+        this.sdk.missingFor !== null
+      ) {
+        // the SDK could not resume Main's conversation: its pane starts instead, with the session it already has
+        this.d.audit('main_runtime_cli_fallback')
+        this.d.tell?.({
+          kind: 'sdk_line',
+          text: 'Main could not resume this conversation under the SDK, so it is back on the terminal.',
+        })
+        this.active = this.cli
+        this.releaseHold()
+        await this.sdk.bridge.close()
+        await this.cli.start()
+        return this.clearCutMarkerOnPane()
+      }
       if (this.mac && this.active === this.cli && !this.switching) {
         // cli to sdk on a Mac: nothing of ours stops. The SDK starts once the app's pane is gone, never before.
         const wants = desired === this.sdk && !this.ownerStopped
@@ -219,7 +284,12 @@ export class MainRuntime {
         this.switching = true
         await this.sdk.stop({ quiet: true })
       }
-      if (!this.switching && desired !== this.active && this.active.status().phase === 'running') {
+      if (
+        !this.switching &&
+        desired !== this.active &&
+        this.active.status().phase === 'running' &&
+        !this.switchBlocked(desired)
+      ) {
         if (this.active === this.cli && !this.heldHome) {
           const home = this.bridgeHome()
           this.writeHold(home)

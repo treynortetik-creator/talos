@@ -34,6 +34,7 @@ import { proposerKey, pruneScheduleKv, startedKey } from './kv-prune.ts'
 import {
   applyCard,
   applyCardInner,
+  closeReplaced,
   endCard,
   failStuckCards,
   onCardResolved,
@@ -832,6 +833,10 @@ export class ScheduleService {
 
   publishCard(...a: Parameters<typeof publishCard>) {
     return publishCard.call(this, ...a)
+  }
+
+  closeReplaced(...a: Parameters<typeof closeReplaced>) {
+    return closeReplaced.call(this, ...a)
   }
 
   onCardResolved(...a: Parameters<typeof onCardResolved>) {

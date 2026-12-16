@@ -102,6 +102,8 @@ export type ResolveOutcome =
     }
 
 const TELLING_PREFIX = 'card_telling:'
+/** `card_replaces:<new card>` = the card it was made to replace, kept only when that card was still pending then. */
+const REPLACES_PREFIX = 'card_replaces:'
 
 export class CardLedger {
   constructor(private readonly store: HistoryStore) {}
@@ -127,6 +129,8 @@ export class CardLedger {
     const binding = bindingFrom(card)
     const hash = payloadHash(binding)
     if (hash !== card.payload_hash) throw new Error('card payload_hash does not match its binding')
+    if (actor === 'agent' && card.supersedes && this.get(card.supersedes)?.state === 'pending')
+      this.store.kvSet(`${REPLACES_PREFIX}${card.id}`, card.supersedes)
     this.store.db
       .query(
         'INSERT INTO cards (id, thread_id, binding_json, payload_hash, state, origin, risk, created_at, expires_at, actor) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
@@ -251,6 +255,39 @@ export class CardLedger {
     return this.transition(id, 'pending', 'superseded')
   }
 
+  /** Every card tied to `id` by replacement, in either direction and through other replacements; `id` itself left out. */
+  private linked(id: string): string[] {
+    const seen = new Set([id])
+    // a Set iterates what is added to it on the way, so this walks the whole chain
+    for (const at of seen) {
+      const rows = this.store.db
+        .query(
+          `SELECT value AS other FROM kv WHERE key = ?1
+           UNION SELECT substr(key, ?2) FROM kv WHERE key LIKE ?3 AND value = ?4`,
+        )
+        .all(`${REPLACES_PREFIX}${at}`, REPLACES_PREFIX.length + 1, `${REPLACES_PREFIX}%`, at) as Array<{
+        other: string
+      }>
+      for (const r of rows) seen.add(r.other)
+    }
+    seen.delete(id)
+    return [...seen]
+  }
+
+  /** A pending card tied to `id` by replacement (one being sent, or sent and not yet decided), if any. */
+  pendingReplacement(id: string): LedgerRow | undefined {
+    return this.linked(id)
+      .map((other) => this.get(other))
+      .find((row) => row?.state === 'pending')
+  }
+
+  /** The card tied to `id` by replacement that the owner decided, if any: the reason `id` can no longer be approved. */
+  decidedReplacement(id: string): LedgerRow | undefined {
+    return this.linked(id)
+      .map((other) => this.get(other))
+      .find((row) => row?.resolution && row.resolution.action !== 'expired')
+  }
+
   /** resolved -> done | failed after the agent acted (`card_result`). */
   finish(id: string, ok: boolean): boolean {
     return this.transition(id, 'resolved', ok ? 'done' : 'failed')
@@ -351,6 +388,8 @@ export class CardLedger {
     const tells = row.actor === 'agent' && !isBridgeHandledCardKind(row.binding.kind)
     const won = this.store.db.transaction(() => {
       if (!this.transition(row.id, 'pending', 'resolved', resolution.taken_at, resolution)) return false
+      // One decision per replacement: the others are retired in the same transaction, so a tap on one is card_not_pending
+      for (const other of this.linked(row.id)) this.supersede(other)
       if (tells) this.store.kvSet(`${TELLING_PREFIX}${row.id}`, opts.frameId ?? '')
       return true
     })()

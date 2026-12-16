@@ -194,6 +194,17 @@ describe('the service', () => {
     ])
   })
 
+  it('a live item’s seq stays past a saved cursor when retention emptied the trace', () => {
+    const { home, clock, store } = setup(2)
+    sdk(home)
+    clock.advance(8 * 86_400_000)
+    store.pruneAll()
+    store.append('main', start)
+    store.append('main', delta('new'))
+    clock.advance(60)
+    expect(threadTraceService(home, () => clock.now()).page(ask({ live: true })).live).toMatchObject([{ seq: 3 }])
+  })
+
   it('live items are capped at the frame limit', () => {
     const { home, clock } = setup(1)
     sdk(home)

@@ -5,7 +5,7 @@
 import { leadThreadFor } from '@talos-app/protocol'
 import { useStore } from 'zustand'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
-import { useSessionController } from '../session/store.ts'
+import { useSessionController, useStopInFlight } from '../session/store.ts'
 import { useMainTurnHere } from '../session/useMainTurnHere.ts'
 import { useWriteBlock } from '../settings/offline.ts'
 import { offerStopError, offerStopped } from '../threads/StoppedStrip.tsx'
@@ -24,7 +24,7 @@ export function useComposerStop(threadId: string): ComposerStop {
   const ctl = useSessionController()
   const blocked = useWriteBlock() !== null
   const lead = useTalos((s) => (s.config ? leadThreadFor(s.config, threadId) : undefined))
-  const busy = useStore(ctl.store, (s) => Object.keys(s.pending).length > 0)
+  const busy = useStopInFlight(threadId)
   // Main's `busy` is global: a thread on Main's session only offers Stop while Main is working on THIS thread
   const here = useMainTurnHere(threadId)
   const running = useStore(ctl.store, (s) => {

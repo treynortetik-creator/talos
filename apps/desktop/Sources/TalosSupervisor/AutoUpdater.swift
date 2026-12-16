@@ -119,6 +119,9 @@ public final class AutoUpdater: @unchecked Sendable {
     /// whether it (re)started after `since` (wall seconds). Only the launch catch-up asks (#1458).
     public var restartHelperOnto: @Sendable (_ commit: String) -> AutoUpdate.MainRestart = { _ in .notNeeded }
     public var helperStartedAfter: @Sendable (_ since: Double) -> Bool = { _ in true }
+    /// #1806: restarts the launchd helper if it runs other code than `head` (nil: nothing done); `helperBusy`: an SDK turn is running.
+    public var restartStaleHelper: @Sendable (_ head: String) -> (from: String, answer: AutoUpdate.MainRestart)? = { _ in nil }
+    public var helperBusy: @Sendable () -> Bool = { false }
     /// Before a swap: Main can be restarted onto the release afterwards (`Supervisor.mainCanRestartForUpdate`).
     public var mainCanRestart: @Sendable () -> Bool = { true }
     /// What an Update now would do with the unsent text in Main's box, asked while it waits (nothing is saved).
@@ -211,6 +214,7 @@ public final class AutoUpdater: @unchecked Sendable {
   var forced = false
   /// The launch catch-up (AutoUpdaterCatchup.swift): looked at once per process, and the run in flight.
   var catchupTried = false
+  var staleHelper: QuietWait? = QuietWait()  // #1806: the launch's one helper check; nil once done
   var catchup: CatchupRun?
   var catchupOffer: CatchupRun?  // automatic updates are off: the run waits for the owner's Finish update
   /// Updates on, the catch-up's waits never ended three times: quiet retries go on (`catchupRetryDue`), Finish update is a shortcut.
@@ -249,33 +253,6 @@ public final class AutoUpdater: @unchecked Sendable {
   var failedPath: String { dir + "/failed.json" }
   var scriptPath: String { dir + "/auto-update-apply.sh" }
   var skippedPath: String { dir + "/skipped.json" }
-  var keysPath: String { dir + "/keys.json" }
-
-  /// The keys trusted now: the pinned ones, plus what verified rotations added, minus every kid retired. Only a build that pins at
-  /// least one key gets here.
-  func keyring() -> ReleaseKeyring {
-    var stored = ReleaseKeyring(keys: [], retired: [])
-    if let d = FileManager.default.contents(atPath: keysPath), d.count < 65_536,
-      let r = try? JSONDecoder().decode(ReleaseKeyring.self, from: d)
-    {
-      stored = r
-    }
-    var all = options.keys
-    for k in stored.keys where !all.contains(where: { $0.kid == k.kid }) && ReleaseKey.kid(of: k.publicKey) == k.kid { all.append(k) }
-    let retired = Set(stored.retired)
-    return ReleaseKeyring(keys: all.filter { !retired.contains($0.kid) }, retired: retired.sorted())
-  }
-
-  private func saveKeyring(_ k: ReleaseKeyring) {
-    guard !k.keys.isEmpty, let d = try? JSONEncoder().encode(k) else { return }
-    do {
-      try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-      try AtomicFile.write(d, to: keysPath, mode: 0o600)
-      audit("keys_updated", ["keys": k.keys.map(\.kid).joined(separator: ","), "retired": k.retired.joined(separator: ",")])
-    } catch {
-      audit("keys_not_written")
-    }
-  }
   func healthPath(_ version: String) -> String { dir + "/" + AutoUpdate.healthFileName(version) }
 
   public func start() {
@@ -440,6 +417,7 @@ public final class AutoUpdater: @unchecked Sendable {
 
   func tickLocked() {
     reportHealthIfDue()
+    checkStaleHelper()
     if !ownsPending { guard settlePending() else { return } }
     if once, case .idle = phase { once = false }  // Install this update's one try is over, however it ended (gave up, no folder, refused)
     let s = hooks.settings(), on = s.on || once || catchup != nil

@@ -31,13 +31,12 @@ import type { PublicKeyInfo } from '../keys.ts'
 import { nyxHeader } from '../nyx-agents/hub.ts'
 import { wakeFleetLead } from '../peer/fleet-arrival.ts'
 import { peerInProcessTree } from '../permission/always-tools.ts'
-import { recordedSupervisor } from '../permission/main-sdk-proof.ts'
+import { lockHolderPeer, recordedSupervisor } from '../permission/main-sdk-proof.ts'
 import { NeedsYouNotices } from '../permission/needs-you-notice.ts'
 import { workerScheduleTool } from '../schedules/worker-scope.ts'
 import { configuredRuntime } from '../sdk-thread/default-runtime.ts'
 import { liveSdkWorker } from '../sdk-thread/live-worker.ts'
 import { MAIN_ASK_KEY, readMainLive } from '../sdk-thread/main-ask-proof.ts'
-import { lockHolder } from '../supervisor/lock.ts'
 import { setInstructionsAs } from '../tools/thread-setup.ts'
 import { runCreateThread } from '../tools/threads.ts'
 import { frameBytes } from '../transport.ts'
@@ -701,7 +700,7 @@ export class HubServer {
   /**
    * The SDK runner asks for a thread that has no pane (`sdk: true`). A tool child of the SDK session inherits the worker nonce, so the nonce
    * alone proves nothing: the connection must also come from the supervisor's own process (the kernel's peer pid equals the pid in
-   * workers.json; a peer that cannot be read is refused), the thread must run on the SDK and have its own session, the supervisor must be
+   * workers.json, or the live holder of supervisor.lock: the Mac helper; a peer that cannot be read is refused), the thread must run on the SDK and have its own session, the supervisor must be
    * alive, no pane may be recorded (a pane session proves itself by its pane group, `proveAsker`), the nonce must match, and the project
    * settings are checked as for a pane session. The card goes to that thread only.
    */
@@ -718,7 +717,8 @@ export class HubServer {
     const entry = ctx.config.config.threads.find((t) => t.id === thread)
     if (!entry || configuredRuntime(ctx.config.config, entry, ctx.config.sdkDefault) !== 'sdk')
       return refuse('not_owner')
-    const worker = liveSdkWorker(ctx.paths.home, thread, ctx.clock.now())
+    // A live supervisor.lock holder (the Mac helper, which hosts the thread's agent) stands for the supervisor, as for Main's ask
+    const worker = liveSdkWorker(ctx.paths.home, thread, ctx.clock.now(), lockHolderPeer(ctx.paths.home, peer))
     if (worker.refusal) return refuse(worker.refusal)
     if (peer === undefined || peer !== worker.supervisor) return refuse('not_owner')
     const nonce = readNonce(ctx.paths.home, thread)
@@ -743,8 +743,7 @@ export class HubServer {
     if (!live) return refuse('not_owner')
     if (peer === undefined) return refuse('not_owner')
     // A live supervisor.lock holder (the Mac helper, `supervise`) is Main's asker with or without workers.json; others need its pid
-    const supervisor =
-      peer === lockHolder(ctx.paths.home)?.pid ? peer : recordedSupervisor(ctx.paths.home, ctx.clock.now())
+    const supervisor = lockHolderPeer(ctx.paths.home, peer) ?? recordedSupervisor(ctx.paths.home, ctx.clock.now())
     if (supervisor === undefined) return refuse('worker_unavailable')
     if (peer !== supervisor) return refuse('not_owner')
     if (!sameText(live.nonce, nonce)) return refuse('not_owner')

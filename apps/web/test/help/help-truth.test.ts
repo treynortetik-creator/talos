@@ -984,6 +984,7 @@ describe('Help text hygiene', () => {
       'where',
       'setup',
       'fix',
+      'schedules',
       'keys',
       'limits',
       'report-bug',

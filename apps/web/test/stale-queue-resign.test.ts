@@ -3,7 +3,7 @@
 // again by the same device key (new frame id and time, same client message id) before it is sent, so waiting through a
 // long session expiry does not turn into a silent refusal. The fake Mac checks signature, age and repeats like the real one.
 import { verifyOwnerFrame } from '@talos-app/protocol'
-import { FakeBridge, FakeRelay, waitFor } from '@talos-app/testkit'
+import { FakeBridge, FakeRelay, t, waitFor } from '@talos-app/testkit'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createSocketClient, type SocketClient } from '../src/lib/socketClient.ts'
 import { createMemoryStorage, type Storage } from '../src/lib/storage.ts'
@@ -160,6 +160,72 @@ describe('a queued message that outlived the Mac age limit', () => {
       await waitFor(() => client.outboxSize() === 0, 8000, 'acked')
       expect(Date.now() + skew - Date.parse(again.ts)).toBeLessThan(DAY) // freshly signed
     })
+
+    /** The link drops and stays down, and the owner taps "Failed, tap to retry". */
+    async function tapWhileOffline() {
+      await waitFor(() => Object.values(client.meta.getState().failed)[0] === 'retry', 8000, 'held')
+      relay.holdApps = true
+      relay.dropApps()
+      await waitFor(() => client.store.getState().connection !== 'online', 8000, 'offline')
+      const row = (client.store.getState().messages.general ?? []).find((m) => m.author === 'owner')
+      client.retryMessage(String(row?.id))
+      expect(Object.values(client.meta.getState().failed)).toEqual([]) // shows as queued now
+    }
+
+    it(
+      'retry tapped while offline is honoured once the link is back',
+      async () => {
+        await ackLostThenFifteenDays()
+        await tapWhileOffline()
+        relay.holdApps = false
+        await waitFor(() => fromApp('message').length === 2, 8000, 'the tap sent it')
+        await waitFor(() => client.outboxSize() === 0, 8000, 'acked')
+        expect(Object.values(client.meta.getState().failed)).toEqual([])
+        const [first, again] = fromApp('message').map((f) => JSON.parse(String(f.text)))
+        expect(again.id).not.toBe(first.id)
+        expect(again.client_msg_id).toBe(first.client_msg_id)
+      },
+      t(60_000),
+    )
+
+    it(
+      'retry tapped while offline is kept through a reload',
+      async () => {
+        await ackLostThenFifteenDays()
+        await tapWhileOffline()
+        client.close()
+        relay.holdApps = false
+        client = make()
+        await client.start({ pinned: true })
+        await waitFor(() => fromApp('message').length === 2, 8000, 'sent after the reload')
+        await waitFor(() => client.outboxSize() === 0, 8000, 'acked')
+        expect(Object.values(client.meta.getState().failed)).toEqual([])
+      },
+      t(60_000),
+    )
+
+    it(
+      'one tap is one send: if that ack is lost too and the ids are forgotten again, it waits for a new tap',
+      async () => {
+        await ackLostThenFifteenDays()
+        await tapWhileOffline()
+        relay.swallowAcks = true
+        relay.holdApps = false
+        await waitFor(() => fromApp('message').length === 2, 8000, 'the tap sent it')
+        client.close()
+        relay.swallowAcks = false
+        skew = 30 * DAY
+        relay.forgetSeen()
+        bridge.state.forgetSeen()
+        client = make()
+        await client.start({ pinned: true })
+        await waitFor(() => client.store.getState().connection === 'online', 8000, 'online')
+        await new Promise((r) => setTimeout(r, t(300))) // the flush has had its chance
+        expect(fromApp('message')).toHaveLength(2) // not written again on its own
+        expect(Object.values(client.meta.getState().failed)).toEqual(['retry'])
+      },
+      t(60_000),
+    )
 
     it('an entry saved by an older build (no write record) counts as written', async () => {
       relay.forgetSeen()

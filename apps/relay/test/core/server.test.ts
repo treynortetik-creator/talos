@@ -202,7 +202,9 @@ describe('retention', () => {
     c.jump(2 * 86_400_000 + 3_600_000) // day 8: the first rows are 8 days old
     expect(count("select count(*) n from core_events where type = 'message'")).toBe(0)
     expect(count("select count(*) n from core_events where type = 'reply'")).toBe(1) // the one from day 6
-    expect(count(`select count(*) n from core_dedup where created_at < ${c.now() - 8 * 86_400_000}`)).toBe(0)
+    const oldSeen = `select count(*) n from core_dedup where created_at < ${c.now() - 8 * 86_400_000}`
+    expect(count(`${oldSeen} and key not glob 'bf:*'`)).toBe(0)
+    expect(count(`${oldSeen} and key glob 'bf:*'`)).toBe(1) // the Mac may still resend that reply (#1596)
     expect(readdirSync(join(relay.dir, 'media'))).toHaveLength(0)
     expect(count('select count(*) n from core_media where evicted = 1')).toBe(1)
     expect(store.floor()).toBeGreaterThan(1)

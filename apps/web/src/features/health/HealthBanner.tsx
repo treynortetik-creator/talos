@@ -3,10 +3,10 @@
 // it shows to its parent so the presence banner next to it does not say the same thing twice (D40).
 import { isQuiet } from '@talos-app/protocol'
 import { useEffect, useLayoutEffect, useState } from 'react'
-import { Link } from 'react-router'
 import { useTalos } from '../../lib/client.ts'
 import { useHost } from '../../lib/hostWords.ts'
 import { useFeature } from '../../lib/v2Client.ts'
+import { Link } from '../../ui/link.tsx'
 import { bannerFor, type HealthBannerInfo } from './rows.ts'
 import { fetchStatus } from './useHealthStatus.ts'
 

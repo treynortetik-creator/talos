@@ -4,7 +4,7 @@ import { type FleetModeT, MAIN_TMUX_SESSION, supervisorFresh } from '@talos-app/
 import type { BridgeContext } from '../context.ts'
 import { ppidViaPs } from '../permission/always-tools.ts'
 import { recordedSupervisor } from '../permission/main-sdk-proof.ts'
-import { processGroup, processStartTime } from '../proc-identity.ts'
+import { processGroup, processStartTime, sameStart } from '../proc-identity.ts'
 import { configuredRuntime } from '../sdk-thread/default-runtime.ts'
 import { liveSdkWorker } from '../sdk-thread/live-worker.ts'
 import { readMainLive } from '../sdk-thread/main-ask-proof.ts'
@@ -83,7 +83,7 @@ export async function activeFleetMode(ctx: BridgeContext, lead: string | undefin
     if (sender) return
     if (ctx.env.mainSdk) {
       const live = readMainLive(home)
-      if (!live?.child || !live.start || processStartTime(live.child) !== live.start) return
+      if (!live?.child || !live.start || !sameStart(live.start, processStartTime(live.child))) return
       const supervisor = recordedSupervisor(home, ctx.clock.now())
       return supervisor !== undefined && ppidViaPs(live.child) === supervisor
         ? parseFleetMode(live.reportedMode)

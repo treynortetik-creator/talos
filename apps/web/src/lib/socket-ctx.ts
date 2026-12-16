@@ -51,6 +51,7 @@ export type SocketCtx = {
   baseMs: number
   maxMs: number
   flushRetryMs: number
+  saveOrderCapMs: number
   store: StoreApi<ClientState>
   meta: ReturnType<typeof createMetaStore>
   set: (fn: (s: ClientState) => Partial<ClientState>) => void
@@ -127,6 +128,8 @@ export type SocketCtx = {
   flushRetryTimer: ReturnType<typeof setTimeout> | null
   outbox: OutboxEntry[]
   outboxOrder: number
+  /** Sends still being signed and saved: no queued entry with a higher order is sent ahead of one of these. */
+  unsaved: Set<{ order: number; done: Promise<void> }>
   inboxQueue: Map<string, InboxPatch>
   /** Items whose queued change this tab saw settled: another tab's saved copy of them is not kept. */
   inboxSettledIds: Set<string>
@@ -221,6 +224,8 @@ export type SocketCtx = {
   // socket-inbox.ts
   applyInboxPatch: (eventId: string, patch: InboxPatch) => void
   saveInboxQueue: () => Promise<void>
+  /** An `inbox.update` for an item not listed here: asks the relay for the lists when it may belong in one. */
+  refreshUnlisted: (state: InboxItemT['state']) => Promise<void>
   flushInbox: () => void
   inboxSettled: (frameId: string, outcome?: InboxOutcome) => boolean
   inboxSocketGone: (sock: WebSocket | null) => void
@@ -236,7 +241,8 @@ export type SocketCtx = {
   // socket-outbox-queue.ts
   loadOutbox: (deviceId?: string) => Promise<void>
   mergeSharedOutbox: () => Promise<void>
-  noticeRemoved: (n: number) => void
+  noticeRemoved: (n: number) => string
+  removeUnsentRows: (ids: Set<string>, noticeId?: string) => Promise<void>
   dropFromOutbox: (frameId: string) => Promise<void>
   onAcked: (frameId: string) => Promise<void>
   withEntryLock: <T>(clientMsgId: string, fn: () => Promise<T>) => Promise<T>
@@ -246,6 +252,7 @@ export type SocketCtx = {
   sendEntry: (clientMsgId: string, began: number, restartOf?: (cur: OutboxEntry) => boolean) => Promise<boolean>
   sendFailed: (e: OutboxEntry, err: unknown) => void
   holdAsAmbiguous: (e: OutboxEntry) => void
+  keepTap: (clientMsgId: string) => void
   mayAlreadyBeDelivered: (e: OutboxEntry) => boolean
   // socket-outbox-flush.ts
   flushNewEntry: (clientMsgId: string) => Promise<boolean>
@@ -346,6 +353,7 @@ export function createSocketCtx(opts: SocketClientOptions): SocketCtx {
     baseMs: opts.backoff?.baseMs ?? 1000,
     maxMs: opts.backoff?.maxMs ?? 30_000,
     flushRetryMs: opts.flushRetryMs ?? 10_000,
+    saveOrderCapMs: opts.saveOrderCapMs ?? 10_000,
     store,
     meta,
     set: (fn: (s: ClientState) => Partial<ClientState>) => store.setState((s) => ({ ...s, ...fn(s) })),
@@ -386,6 +394,7 @@ export function createSocketCtx(opts: SocketClientOptions): SocketCtx {
     flushRetryTimer: null,
     outbox: [],
     outboxOrder: 0,
+    unsaved: new Set(),
     inboxQueue: new Map(),
     inboxSettledIds: new Set(),
     inboxBefore: new Map(),

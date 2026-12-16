@@ -142,7 +142,7 @@ describe('the compact card in the thread', () => {
     const c = make()
     renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))
     expect(screen.queryByRole('button', { name: /^Edit/ })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'More' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^More actions for/ })).toBeNull()
     expect(screen.queryByText(/what to change/i)).toBeNull()
   })
 

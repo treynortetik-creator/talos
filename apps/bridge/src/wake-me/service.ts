@@ -35,7 +35,7 @@ import type { ClosedAdapter } from '../schedules/closed-adapter.ts'
 import type { ScheduleService } from '../schedules/service.ts'
 import { fail, type ToolOut, yes } from '../schedules/service-shared.ts'
 import { OPEN_WAKE_STATES, WakeMeStore, type WakeRow } from './store.ts'
-import { askedInstant, wallOf } from './time.ts'
+import { afterRepeat, askedInstant, wallOf } from './time.ts'
 
 /** Whose wake: the main session's own, or the thread session of `thread` (proven by the hub, never named by the caller). */
 export type WakeLane = { kind: 'main' } | { kind: 'thread'; thread: string }
@@ -160,6 +160,11 @@ export class WakeMe {
       this.store.move(id, ['creating'], 'pending', now, at)
       const warnings: string[] = []
       if (asked.note) warnings.push(asked.note)
+      const listed = afterRepeat(ms, zone)
+      if (listed !== undefined)
+        warnings.push(
+          `the clocks go back in ${zone}; this wake is for the second time it is ${wallOf(ms, zone).slice(11)}. Schedules lists it at ${wallOf(listed, zone).slice(11)}, and it still fires on time.`,
+        )
       if (written.at !== undefined && Math.abs(written.at - ms) >= MIN)
         warnings.push(`the scheduler will fire it at ${this.when(written.at)}, not ${this.when(ms)}.`)
       if (at - now > WAKE_WARN_DAYS * DAY)
@@ -189,6 +194,8 @@ export class WakeMe {
     zone: string,
   ): Promise<{ ok: true; at?: number } | { ok: false; error: string }> {
     const adapter = this.svc.adapter
+    // a time in the second pass of a fall-back hour: the job gets the first time after it, and `sweep` sends the wake at `ms`
+    const later = afterRepeat(ms, zone)
     // a fixed name and prompt: nothing of the note reaches the scheduler, where an older bridge could read it as the owner's job
     const name = WAKE_JOB_NAME
     const parsed = ScheduleChange.safeParse({
@@ -197,7 +204,7 @@ export class WakeMe {
         id,
         name,
         description: `A one-shot wake_me timer ${lane.kind === 'main' ? 'the main session' : 'this thread’s session'} set for itself. The bridge delivers it and deletes it.`,
-        when: { type: 'once', at: wallOf(ms, zone) },
+        when: { type: 'once', at: wallOf(later ?? ms, zone) },
         catchup_min: WAKE_CATCHUP_MIN,
         enabled: true,
         runner: 'session',
@@ -230,6 +237,7 @@ export class WakeMe {
     if (lane.kind === 'thread' && !this.svc.sidecar.setThread(id, lane.thread))
       this.svc.log('wake job thread not recorded', { job: id })
     this.svc.chronos()?.invalidate()
+    if (later !== undefined) return { ok: true }
     let at: number | undefined
     try {
       const x = await adapter.detail(id, null)
@@ -403,7 +411,7 @@ export class WakeMe {
    * Each runner tick, after the due jobs: settles what a crash or a missed window left. A row stuck in `creating` is kept when
    * its job exists, else dropped; one stuck in `firing` is sent again with the same message ID; a fired one has its job
    * deleted; one the scheduler missed (asleep past its window) is sent late; one whose job the
-   * owner deleted in Schedules is dropped.
+   * owner deleted in Schedules is dropped; one due in the second pass of a fall-back hour is sent at its time.
    */
   async sweep(): Promise<void> {
     const now = this.svc.now()
@@ -429,8 +437,12 @@ export class WakeMe {
         Date.parse(snap.as_of) > row.changed_at + MIN &&
         !snap.schedules.some((j) => j.id === row.id) &&
         !snap.unreadable.some((u) => u.id === row.id)
-      )
+      ) {
         this.store.remove(row.id, ['pending'])
+        continue
+      }
+      // the second pass of a fall-back hour: the job is set after it (writeJob), so the wake is sent from here
+      if (now >= row.at && afterRepeat(row.at, this.zone()) !== undefined) await this.deliver(row, false)
     }
   }
 

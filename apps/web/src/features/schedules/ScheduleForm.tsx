@@ -8,7 +8,7 @@ import {
   type ScheduleDetailT,
   type ScheduleT,
 } from '@talos-app/protocol'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { placeWords, useHost } from '../../lib/hostWords.ts'
@@ -98,6 +98,9 @@ export function ScheduleForm(p: Props) {
   )
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [formError, setFormError] = useState<string | null>(null)
+  // counts Saves that ended with a field error: each one moves focus to the first invalid field (a phone shows one screenful)
+  const [failedSaves, setFailedSaves] = useState(0)
+  const formRef = useRef<HTMLFormElement>(null)
   const [busy, setBusy] = useState(false)
   const [slow, setSlow] = useState(false)
   const [review, setReview] = useState<{ ref: string; thread: string; saved?: true } | null>(null)
@@ -116,6 +119,17 @@ export function ScheduleForm(p: Props) {
   // a description the agent wrote can be longer than the form edits: it is shown, never cut
   const longDescription = p.mode === 'edit' && f.description.length > EDIT_LIMITS.description
   const cancel = () => (p.onCancel ? p.onCancel() : nav('/schedules'))
+
+  const showErrors = (next: Record<string, string>) => {
+    setErrors(next)
+    setFailedSaves((n) => n + 1)
+  }
+  useEffect(() => {
+    if (failedSaves === 0) return
+    const first = formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"], [data-first-error]')
+    first?.focus()
+    first?.scrollIntoView?.({ block: 'center' })
+  }, [failedSaves])
 
   const submit = async () => {
     if (sending.current) return // two quick taps are one Save
@@ -144,7 +158,7 @@ export function ScheduleForm(p: Props) {
     if (f.kind === 'days' && f.days.length === 0) errs.when = 'Pick at least one day.'
     if (f.kind === 'once' && !f.onceDate) errs.when = 'Pick a date.'
     if (f.kind === 'monthdays' && whenFromForm(f) === null) errs.when = 'List days 1 to 31, like 1, 15.'
-    if (Object.keys(errs).length) return setErrors(errs)
+    if (Object.keys(errs).length) return showErrors(errs)
     setErrors({})
 
     const taken = new Set(snap?.schedules.map((x) => x.id) ?? [])
@@ -154,7 +168,7 @@ export function ScheduleForm(p: Props) {
       const kept = createId.current?.name === f.name ? createId.current.id : slug(f.name, taken)
       createId.current = { name: f.name, id: kept }
       const draft = draftFromForm(f, kept)
-      if (!draft) return setErrors({ when: 'Check the schedule.' })
+      if (!draft) return showErrors({ when: 'Check the schedule.' })
       change = ScheduleChange.safeParse({ op: 'create', draft })
     } else {
       const set = touchedSet(original, f)
@@ -164,7 +178,7 @@ export function ScheduleForm(p: Props) {
     if (!change.success) {
       const next: Record<string, string> = {}
       for (const i of change.error.issues) next[fieldOfPath(i.path.join('.'))] = i.message
-      return setErrors(next)
+      return showErrors(next)
     }
     sending.current = true
     setBusy(true)
@@ -188,7 +202,7 @@ export function ScheduleForm(p: Props) {
       )
       const next: Record<string, string> = {}
       for (const fe of pe.fields) next[fieldOfPath(fe.path)] = fe.message
-      setErrors(next)
+      showErrors(next)
     } finally {
       sending.current = false
       setBusy(false)
@@ -265,6 +279,7 @@ export function ScheduleForm(p: Props) {
           <form
             className="space-y-4 p-4"
             noValidate
+            ref={formRef}
             onSubmit={(e) => {
               e.preventDefault()
               void submit()
@@ -355,9 +370,18 @@ export function ScheduleForm(p: Props) {
                   </Field>
                 ) : null}
                 {f.kind === 'once' ? (
-                  <Field label="Date" error={errors.when}>
+                  <Field label="Date" error={errors.when} hint={f.onceDate ? undefined : 'No date chosen yet.'}>
                     {(a) => (
-                      <Input {...a} type="date" value={f.onceDate} onChange={(e) => up('onceDate', e.target.value)} />
+                      <Input
+                        {...a}
+                        type="date"
+                        value={f.onceDate}
+                        // an unset date must not show the browser's own "today" in grey, which reads as chosen
+                        className={
+                          f.onceDate ? undefined : 'once-date-unset [&:not(:focus)::-webkit-datetime-edit]:opacity-0'
+                        }
+                        onChange={(e) => up('onceDate', e.target.value)}
+                      />
                     )}
                   </Field>
                 ) : null}
@@ -367,7 +391,7 @@ export function ScheduleForm(p: Props) {
                   )}
                 </Field>
                 {f.kind === 'days' && errors.when ? (
-                  <p role="alert" className="text-sm text-danger">
+                  <p role="alert" tabIndex={-1} data-first-error className="text-sm text-danger">
                     {errors.when}
                   </p>
                 ) : null}

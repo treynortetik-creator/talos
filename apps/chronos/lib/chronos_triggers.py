@@ -211,6 +211,20 @@ class JobLock(object):
                 self.fh.close()
 
 
+def forget_state(cfg, jid):
+    """Drop the baseline, pending events and rate budget kept under a job id, so a later job with that id starts with a first check.
+    Waits up to 2 s for a tick that holds the job. The .lock file stays: removing it would let two processes lock the same job."""
+    for _ in range(40):
+        with JobLock(cfg, jid) as got:
+            if got:
+                break
+        time.sleep(0.05)
+    try:
+        os.remove(os.path.join(cfg["trigger_state_dir"], jid + ".json"))
+    except FileNotFoundError:
+        pass
+
+
 def fires_last_hour(st, now):
     return [x for x in st.get("fires", []) if isinstance(x, (int, float)) and now - x < 3600]
 

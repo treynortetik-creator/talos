@@ -402,5 +402,55 @@ class UiAndApiShareOneWriter(unittest.TestCase):
         self.assertEqual([s["id"] for s in snap(self.e)["schedules"]], ["alpha"])
 
 
+class UpdateClearsTodaysFailedMarker(unittest.TestCase):
+    """An owner edit that changes when a job runs (or what it does) makes it a new job for today: a failed marker left by the
+    old version must not shut the new schedule out (the app said Saved, the run never came)."""
+    NOW = "2030-03-06T10:00"
+
+    def setUp(self):
+        self.e = Env([job("alpha"), job("beta")])
+        self.state = self.e.cfg["state_dir"]
+
+    def tearDown(self):
+        self.e.cleanup()
+
+    def marker(self, jid, kind="failed", ds="2030-03-06"):
+        return os.path.join(self.state, "%s-%s-%s" % (kind, jid, ds))
+
+    def claim(self, jid):
+        return self.e.run([sys.executable, CLI, "claim", jid], CHRONOS_NOW=self.NOW).stdout.strip()
+
+    def update(self, jid, set_, **kw):
+        base = sched(self.e, jid, now=self.NOW)["etag"]
+        return apply_ok(self.e, {"op": "update", "id": jid, "base_etag": base, "set": set_}, now=self.NOW, **kw)
+
+    def test_failed_today_then_a_one_off_later_today_runs(self):
+        for jid in ("alpha", "beta"):
+            open(self.marker(jid), "w").close()
+        self.assertEqual(self.claim("alpha"), "FAILED_TODAY")
+        self.update("alpha", {"when": {"type": "once", "at": "2030-03-06T14:30"}})
+        self.assertFalse(os.path.exists(self.marker("alpha")))
+        self.assertTrue(os.path.exists(self.marker("beta")), "only the edited job's marker goes")
+        due = self.e.run([sys.executable, CLI, "due"], CHRONOS_NOW="2030-03-06T14:31").stdout
+        self.assertIn("alpha", due)
+        r = self.e.run([sys.executable, CLI, "claim", "alpha"], CHRONOS_NOW="2030-03-06T14:31")
+        self.assertEqual(r.stdout.strip(), "CLAIMED")
+
+    def test_a_prompt_change_clears_it_too_but_a_rename_does_not(self):
+        open(self.marker("alpha"), "w").close()
+        self.update("alpha", {"name": "Renamed"})
+        self.assertTrue(os.path.exists(self.marker("alpha")))
+        self.update("alpha", {"prompt": "A new task.\n"})
+        self.assertFalse(os.path.exists(self.marker("alpha")))
+
+    def test_stalled_marker_and_a_slot_marker_of_today_go_but_yesterdays_stays(self):
+        names = [self.marker("alpha", "stalled"), self.marker("alpha", "failed", "2030-03-06T0900"), self.marker("alpha", "failed", "2030-03-05"),
+                 self.marker("alpha", "ran")]
+        for n in names:
+            open(n, "w").close()
+        self.update("alpha", {"when": {"type": "daily", "time": "15:00"}})
+        self.assertEqual([os.path.exists(n) for n in names], [False, False, True, True])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2, warnings="ignore")

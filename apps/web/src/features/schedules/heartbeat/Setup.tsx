@@ -3,10 +3,11 @@
 // goes through the ordinary schedule card (`schedule.patch` -> approval card), never a direct write.
 import { HEARTBEAT_FEATURE, heartbeatConfigHashOf, ScheduleChange } from '@talos-app/protocol'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useNavigate } from 'react-router'
+import { useNavigate } from 'react-router'
 import { useTalos } from '../../../lib/client.ts'
 import { IconBack } from '../../../ui/icons.tsx'
 import { Button, Input } from '../../../ui/index.ts'
+import { Link } from '../../../ui/link.tsx'
 import { ScrollRegion } from '../../../ui/ScrollRegion.tsx'
 import { NewThread } from '../../threads/ThreadSettings.tsx'
 import { slug } from '../logic.ts'

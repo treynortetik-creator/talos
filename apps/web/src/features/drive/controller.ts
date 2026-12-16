@@ -326,7 +326,8 @@ export class DriveController {
     const maxSeq = Math.max(s.lastSeq, ...Object.values(s.messages).flatMap((l) => l.map((m) => m.seq ?? 0)), 0)
     // Relaunched mid-drive (iOS killed the app): replies since the last handled one are still owed.
     const saved = this.d.persist?.loadHeard()
-    this.heardSeq = saved && saved.until > Date.now() ? saved.seq : maxSeq
+    // The mark counts only for the window it was saved in; one left by an earlier drive (never cleared) is stale.
+    this.heardSeq = saved && saved.until > Date.now() && saved.until === untilMs ? saved.seq : maxSeq
     this.seen = new Set()
     this.lastMessages = null
     if (this.d.persist && this.lastTouch() === 0) this.touch()

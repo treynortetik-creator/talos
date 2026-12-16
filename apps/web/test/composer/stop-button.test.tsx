@@ -14,10 +14,13 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Composer } from '../../src/features/composer/Composer.tsx'
+import { useComposerStop } from '../../src/features/composer/useComposerStop.ts'
+import { SessionPanel } from '../../src/features/session/SessionPanel.tsx'
 import { getSessionController } from '../../src/features/session/store.ts'
-import { useThreadState } from '../../src/features/threads/WorkingRow.tsx'
+import { useThreadState, useWorkingStop } from '../../src/features/threads/WorkingRow.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
 import type { FakeClient } from '../../src/lib/fakeClient.ts'
+import { fakeInventory } from '../../src/lib/fakeSession.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
 import { StorageProvider } from '../../src/lib/storageContext.tsx'
 import { setup } from '../cards/helpers.tsx'
@@ -371,5 +374,91 @@ describe('Stop in the message box (#1544)', () => {
     await emit(c, sdkMain({ turn_thread_id: 'general' }))
     expect(screen.getByTestId('state-general').textContent).toBe('working')
     expect(screen.getByTestId('state-side').textContent).not.toBe('working')
+  })
+})
+
+/** What each thread's two Stop buttons read as in flight, as of the last render. */
+const seen: Record<string, { composer: boolean; line: boolean }> = {}
+const Busy = ({ id }: { id: string }) => {
+  seen[id] = { composer: useComposerStop(id).busy, line: useWorkingStop(id).busy }
+  return null
+}
+
+// #1648: a control waiting on the Mac (a slow /compact) is not a Stop, and another session's Stop is not this one's
+describe('a pending session control and Stop (#1648)', () => {
+  /** The Mac never answers: every control stays in flight. */
+  function hold(c: FakeClient) {
+    const sent: Record<string, unknown>[] = []
+    c.sendOwnerFrame = async (f: Record<string, unknown>) => {
+      sent.push(f)
+    }
+    return sent
+  }
+  async function start() {
+    const c = boot('trip')
+    const sent = hold(c)
+    render(
+      <ClientProvider client={c}>
+        <Busy id="trip" />
+        <Busy id="general" />
+        <Busy id="side" />
+      </ClientProvider>,
+    )
+    await emit(c, tmuxMain({ capabilities: ['stop', 'compact', 'inventory'] }), worker())
+    await act(async () => c.emit('session.inventory', { inventory: fakeInventory(new Date().toISOString()) }))
+    return { c, sent, ctl: getSessionController(c) }
+  }
+
+  it('a long /compact on Main disables no Stop, and Stop in a worker thread is still sent', async () => {
+    const { sent, ctl } = await start()
+    await act(async () => {
+      void ctl.compact('general')
+    })
+    expect(sent.map((f) => f.action)).toEqual(['compact'])
+    const idle = { composer: false, line: false }
+    expect(seen).toEqual({ trip: idle, general: idle, side: idle })
+    await userEvent.click(screen.getByRole('button', { name: 'Stop' }))
+    expect(sent.map((f) => f.action)).toEqual(['compact', 'stop'])
+  })
+
+  it('a worker’s Stop in flight disables that worker’s Stop only', async () => {
+    const { ctl } = await start()
+    await act(async () => {
+      void ctl.stopTurn('trip')
+    })
+    expect(seen.trip).toEqual({ composer: true, line: true })
+    expect(seen.general).toEqual({ composer: false, line: false })
+  })
+
+  it('Main’s Stop in flight disables it in every thread Main answers, not in a worker thread', async () => {
+    const { ctl } = await start()
+    await act(async () => {
+      void ctl.stopTurn('general')
+    })
+    expect(seen.general).toEqual({ composer: true, line: true })
+    expect(seen.side).toEqual({ composer: true, line: true })
+    expect(seen.trip).toEqual({ composer: false, line: false })
+  })
+
+  it('the Session panel’s Stop is not disabled by a pending compact, only by its own Stop', async () => {
+    const { c, sent, ctl } = await start()
+    cleanup()
+    render(
+      <StorageProvider storage={createMemoryStorage()}>
+        <ClientProvider client={c}>
+          <MemoryRouter>
+            <SessionPanel threadId="trip" inline />
+          </MemoryRouter>
+        </ClientProvider>
+      </StorageProvider>,
+    )
+    await act(async () => {
+      void ctl.compact('general')
+    })
+    const button = () => screen.getByRole('button', { name: 'Stop' }) as HTMLButtonElement
+    expect(button().disabled).toBe(false)
+    await userEvent.click(button())
+    expect(sent.map((f) => f.action)).toEqual(['compact', 'stop'])
+    expect(button().disabled).toBe(true)
   })
 })

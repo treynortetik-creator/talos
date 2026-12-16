@@ -7,6 +7,9 @@
 // elsewhere never saw the transition (the read mark is not replayed, and the snapshot's 0 equals what it already held), and
 // a lookup that failed earlier gets another go.
 //
+// A "session is waiting on you" banner is the exception: it stays while the wait is on, read or not (the session usually posts
+// nothing, so its thread is at 0 all along). The waits come from `workers.status` / `ready.workers_status`.
+//
 // Two stores of delivered notifications, two keys:
 //  * Web push (the service worker): tags are `thread:<id>` and `card:<id>`; closed through the registration.
 //  * The iPhone shell (APNs): Apple only sees `thread:general` / `thread:inbox` for the built-in threads and
@@ -15,12 +18,13 @@
 //
 // The badge is open cards plus unread, archived threads and threads set to off left out (`appBadgeCount`, the same number
 // the iPhone icon and the relay's pushes use; owner call O21).
+import type { WorkersStatusT } from '@talos-app/protocol'
 import type { TalosClient } from '../../lib/client.ts'
 import { appleThreadKey, clearNativeDelivered, nativePushAvailable, retryNativeViewing } from '../../lib/nativePush.ts'
 import { useSession } from '../auth/session.ts'
 import { appBadgeCount } from '../native/badge.ts'
 
-type Notif = { tag?: string; close: () => void }
+type Notif = { tag?: string; data?: { kind?: string } | null; close: () => void }
 const FIXED_THREADS = ['general', 'inbox']
 type Scope = {
   navigator?: {
@@ -49,13 +53,16 @@ export async function closeWebNotifications(tags: readonly string[], scope: unkn
 }
 
 /** Closes every shown web-push notification for which `stale(tag)` says so. Never throws. */
-export async function closeWebWhere(stale: (tag: string) => boolean, scope: unknown = globalThis): Promise<number> {
+export async function closeWebWhere(
+  stale: (tag: string, kind: string | undefined) => boolean,
+  scope: unknown = globalThis,
+): Promise<number> {
   try {
     const reg = await (scope as Scope).navigator?.serviceWorker?.getRegistration?.()
     const shown = (await reg?.getNotifications?.()) ?? []
     let closed = 0
     for (const n of shown)
-      if (n.tag && stale(n.tag)) {
+      if (n.tag && stale(n.tag, n.data?.kind)) {
         n.close()
         closed++
       }
@@ -91,13 +98,36 @@ export function startReadSync(
   let lastBadge = -1
   let prevReady = client.store.getState().readySeq
 
+  // The threads whose session waits on the owner, by the last picture heard (kept while the Mac is away: the iPhone's tray
+  // cannot be listed, so this is all that holds its copy). `current`: that picture is the latest word, so a wait not in it is over.
+  let waiting: { threads: string[]; main: boolean } = { threads: [], main: false }
+  let current = false
+  const heard = (w: WorkersStatusT | undefined) => {
+    current = w?.supervisor_online === true
+    if (!w?.supervisor_online) return
+    waiting = { threads: w.threads.filter((t) => t.needs_you).map((t) => t.thread_id), main: !!w.main_needs_you }
+  }
+  const isWaiting = (t: string) =>
+    waiting.threads.includes(t) || (waiting.main && t === (client.store.getState().config?.default_thread ?? 'general'))
+  // A thread's tag is shared by its replies and its session's wait; only the wait is a `card` kind push. It goes once read
+  // and known to be over.
+  const staleThread = (tag: string, kind: string | undefined) =>
+    kind !== 'card' || (current && !isWaiting(tag.slice(7)))
+
   const clear = (threads: string[], cards: string[], nativeOnly = false) => {
     if (!live() || (threads.length === 0 && cards.length === 0)) return
     const cardTags = cards.map((id) => `card:${id}`)
-    if (!nativeOnly) void closeWebNotifications([...threads.map((t) => `thread:${t}`), ...cardTags], scope)
+    const threadTags = threads.map((t) => `thread:${t}`)
+    if (!nativeOnly)
+      void closeWebWhere(
+        (tag, kind) => cardTags.includes(tag) || (threadTags.includes(tag) && staleThread(tag, kind)),
+        scope,
+      )
     if (!nativePushAvailable(scope)) return
     // the iPhone's copies are keyed by what Apple saw; a thread whose key cannot be learned is skipped, not guessed
-    void Promise.all(threads.map((t) => keyFor(t))).then((keys) => {
+    // `ready` reaches the store before the frame listeners, so the waits are read after the lookups, not before
+    void Promise.all(threads.map(async (t) => ({ t, key: await keyFor(t) }))).then((found) => {
+      const keys = found.filter((f) => !isWaiting(f.t)).map((f) => f.key)
       const tags = [...keys.filter((k): k is string => k !== null).map((k) => `thread:${k}`), ...cardTags]
       clearNativeDelivered(tags, scope)
     })
@@ -108,8 +138,8 @@ export function startReadSync(
     if (!live()) return
     const unread = (t: string) => s.unread[t] ?? 0
     const pendingNow = new Set(s.cards.filter((c) => c.state === 'pending').map((c) => c.id))
-    void closeWebWhere((tag) => {
-      if (tag.startsWith('thread:')) return unread(tag.slice(7)) === 0
+    void closeWebWhere((tag, kind) => {
+      if (tag.startsWith('thread:')) return unread(tag.slice(7)) === 0 && staleThread(tag, kind)
       if (tag.startsWith('card:')) return !pendingNow.has(tag.slice(5))
       return false
     }, scope)
@@ -165,11 +195,15 @@ export function startReadSync(
     lastBadge = -1
     sync()
   }
+  const offReady = client.onFrame?.('ready', (f) => heard(f.workers_status))
+  const offWorkers = client.onFrame?.('workers.status', (f) => heard(f.status))
   sync()
   const offStore = client.store.subscribe(sync)
   const offSession = useSession.subscribe(sync)
   if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible)
   return () => {
+    offReady?.()
+    offWorkers?.()
     offStore()
     offSession()
     if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisible)

@@ -25,17 +25,25 @@ public enum TakeoverCheck {
   /// `$TALOS_APP_HOME/bridge.pid` (lifecycle.ts `PidRecord`).
   public struct BridgePidRecord: Codable, Equatable, Sendable {
     public var pid: Int32
+    /// ps's local-time text (what an app of the build before #1776 compares byte for byte).
     public var startedAt: String
+    /// The same start as `utc:<epoch ms>` (#1776); a record from an older bridge has none.
+    public var startedUtc: String?
     public var instance: String?
     enum CodingKeys: String, CodingKey {
       case pid, instance
       case startedAt = "started_at"
+      case startedUtc = "started_utc"
     }
-    public init(pid: Int32, startedAt: String, instance: String?) {
+    public init(pid: Int32, startedAt: String, startedUtc: String? = nil, instance: String?) {
       self.pid = pid
       self.startedAt = startedAt
+      self.startedUtc = startedUtc
       self.instance = instance
     }
+
+    /// The start to compare: the zone-free token when the bridge wrote one, else the local text.
+    public var start: String { startedUtc ?? startedAt }
   }
 
   public struct BridgePid: Equatable, Sendable {
@@ -156,7 +164,7 @@ public enum TakeoverCheck {
           holderCommand: h.argv.first.map { ($0 as NSString).lastPathComponent }, stop: OtherTarget(pid: h.pid, pgid: h.pgid, startTime: h.startTime, mode: .pid)))
     }
 
-    if let b = i.bridgePid, let ps = b.ps, ps.lstart == b.record.startedAt, ps.command.contains(bridgeEntry),
+    if let b = i.bridgePid, let ps = b.ps, StartToken.same(b.record.start, ps.lstart), ps.command.contains(bridgeEntry),
       let h = b.holder, h.pid == b.record.pid, !i.ourPgids.contains(h.pgid)
     {
       out.append(Blocker(resource: .bridge, holderPid: h.pid, sessionPid: h.pgid, folder: folder(h.pgid)))

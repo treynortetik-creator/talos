@@ -430,6 +430,121 @@ describe('cards', () => {
     expect(b.id).not.toBe(a.id)
   })
 
+  /** Runs `during` once, while the card.create of the card replacing `a` is waiting on the relay. */
+  function whileSending(a: CardT, during: (b: CardT) => Promise<void>) {
+    const t = h.bridge.ctx.transport
+    const send = t.sendDurable.bind(t)
+    t.sendDurable = async (frame) => {
+      if (frame.type !== 'card.create' || frame.card.supersedes !== a.id) return send(frame)
+      const r = await send(frame)
+      await during(frame.card)
+      return r
+    }
+  }
+
+  const approve = (c: CardT) => h.app.resolveCard(c, 'primary', c.payload_hash)
+  const refused = () => h.relay.expectFrame('error', (f) => f.code === 'card_not_pending', { direction: 'from_bridge' })
+  const notedCards = () => h.notes.map((n) => `${n.meta.card_id} ${n.meta.card_action}`)
+  const replace = (a: CardT) => h.bridge.callTool('card', cardArgs({ supersedes: a.id, body: 'Draft body v2' }))
+  const replacement = async (a: CardT) =>
+    (await h.relay.expectFrame('card.create', (f) => f.card.supersedes === a.id, { direction: 'from_bridge' })).card
+  const closedForApps = (id: string) =>
+    h.relay.expectFrame('card.update', (u) => u.card_id === id && u.state === 'superseded', {
+      direction: 'from_bridge',
+    })
+
+  for (const action of ['primary', 'kill'] as const) {
+    test(`a ${action} tap on the old card while its replacement is being sent withdraws the replacement`, async () => {
+      h = await startHarness()
+      const a = await makeCard()
+      whileSending(a, async () => {
+        await h.app.resolveCard(a, action, a.payload_hash)
+        await h.waitNotes(1)
+      })
+      const res = await replace(a)
+      expect(res.isError).toBe(true)
+      expect(res.content[0]?.text).toContain(`already decided card ${a.id}`)
+      const b = await replacement(a)
+      expect(h.bridge.ctx.ledger.get(a.id)?.state).not.toBe('superseded')
+      expect(h.bridge.ctx.ledger.get(b.id)?.state).toBe('superseded')
+      await closedForApps(b.id)
+      const f = await pushCardResolvePastRelay(h, b, b.payload_hash)
+      expect(await errFor(f.id)).toBe('card_not_pending')
+    })
+  }
+
+  test('the old card approved, then the new one, during the send: only the old approval stands', async () => {
+    h = await startHarness()
+    const a = await makeCard()
+    whileSending(a, async (b) => {
+      await approve(a)
+      await h.waitNotes(1)
+      await approve(b)
+      await refused()
+    })
+    expect((await replace(a)).isError).toBe(true)
+    const b = await replacement(a)
+    expect(notedCards()).toEqual([`${a.id} primary`])
+    expect(h.bridge.ctx.ledger.get(b.id)?.resolution).toBeNull()
+  })
+
+  test('the new card approved, then the old one, during the send: only the new approval stands', async () => {
+    h = await startHarness()
+    const a = await makeCard()
+    whileSending(a, async (b) => {
+      await approve(b)
+      await h.waitNotes(1)
+      await approve(a)
+      await refused()
+    })
+    const res = await replace(a)
+    expect(res.isError, res.content[0]?.text).toBeFalsy()
+    const b = await replacement(a)
+    expect(notedCards()).toEqual([`${b.id} primary`])
+    expect(h.bridge.ctx.ledger.get(a.id)?.state).toBe('superseded')
+    await closedForApps(a.id)
+  })
+
+  test('an old card that expires during the send does not block its replacement', async () => {
+    h = await startHarness()
+    const a = await makeCard()
+    whileSending(a, async () => void h.bridge.ctx.ledger.expire(a.id))
+    const res = await replace(a)
+    expect(res.isError, res.content[0]?.text).toBeFalsy()
+    const b = await replacement(a)
+    await approve(b)
+    await h.waitNotes(1)
+    expect(notedCards()).toEqual([`${b.id} primary`])
+  })
+
+  test('a card made after the owner asked for changes can still be approved', async () => {
+    h = await startHarness()
+    const a = await makeCard({ allow_revise: true })
+    await h.app.resolveCard(a, 'revise', a.payload_hash)
+    await h.waitNotes(1)
+    const res = await replace(a)
+    expect(res.isError, res.content[0]?.text).toBeFalsy()
+    const b = await replacement(a)
+    await approve(b)
+    await h.waitNotes(2)
+    expect(notedCards()).toEqual([`${a.id} revise`, `${b.id} primary`])
+  })
+
+  for (const after of ['unreported', 'done', 'failed'] as const) {
+    test(`a replacement for a card the owner approved (${after}) is refused, and no card is made`, async () => {
+      h = await startHarness()
+      const a = await makeCard()
+      await approve(a)
+      await h.waitNotes(1)
+      if (after !== 'unreported')
+        await h.bridge.callTool('card_result', { card_id: a.id, ok: after === 'done', text: 'result' })
+      const res = await replace(a)
+      expect(res.isError).toBe(true)
+      expect(res.content[0]?.text).toContain('already approved')
+      expect(h.bridge.ctx.ledger.list('pending')).toEqual([])
+    })
+  }
+
   test("a card the bridge made, or of a kind the agent cannot make, is not the agent's to supersede", async () => {
     h = await startHarness()
     const a = await makeCard()

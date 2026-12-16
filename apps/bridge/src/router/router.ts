@@ -817,7 +817,7 @@ export class ThreadRouter {
     for (const row of this.store.allWaiting()) if (!this.timers.has(row.message_id)) this.arm(row)
     void this.offers.reconcile() // the cards of what is parked, and a take the stop cut short
     if (this.ctx.closing) return
-    const noticed = new Set<number>() // one "as you asked" per take, however many of its messages are repeated
+    const noticed = this.offers.noticed // one "as you asked" per take for the whole start, however many of its messages are repeated, by either path
     for (const row of this.store.pendingMainHandovers()) this.redeliver(row, noticed)
   }
 

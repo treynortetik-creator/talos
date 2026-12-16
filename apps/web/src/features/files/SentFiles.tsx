@@ -3,12 +3,12 @@
 // A file the Mac removed stays listed, greyed, name and date only. The list is asked for each time this mounts.
 import type { PageInfoT, SentFileT } from '@talos-app/protocol'
 import { useState } from 'react'
-import { Link } from 'react-router'
 import { useTalos } from '../../lib/client.ts'
 import { formatDuration, timeLabel } from '../../lib/format.ts'
 import { isNativeShell } from '../../lib/native.ts'
 import { Button, cn, Input } from '../../ui/index.ts'
 import { ESCAPE_BOX, searchBoxKeys } from '../../ui/keys.ts'
+import { Link } from '../../ui/link.tsx'
 import { FrameOverlay, SandboxedFrame } from '../../ui/SandboxedFrame.tsx'
 import { pageFrameUrl, pageShareLabel } from '../pages/pagesData.ts'
 import { audioLineText, useAudioLine } from '../threads/AudioLines.tsx'

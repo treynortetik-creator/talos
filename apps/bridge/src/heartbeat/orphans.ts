@@ -4,6 +4,7 @@
 import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { PsInfo } from '../lifecycle.ts'
+import { sameStart } from '../proc-identity.ts'
 import { isPlaceholder, killGroup, processInfo } from './spawn.ts'
 import { loadStore, type Running, saveStore } from './store.ts'
 
@@ -65,7 +66,7 @@ const PLACEHOLDER_WAIT_MS = 100
  * change holds ps's own line, which matches itself.
  */
 export function sameProcess(r: Pick<Running, 'command' | 'lstart'>, leader: PsInfo): boolean {
-  if (r.lstart !== undefined && leader.lstart !== r.lstart) return false
+  if (r.lstart !== undefined && !sameStart(r.lstart, leader.lstart)) return false
   if (leader.command === r.command) return true
   return r.lstart !== undefined && r.command.length > 0 && leader.command.endsWith(` ${r.command}`)
 }

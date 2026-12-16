@@ -115,7 +115,7 @@ export async function prepareCard(
           code: 'schedule_conflict',
         }
       const ap = await this.adapter.approved(change.id)
-      approved = ap ? { prompt: ap.prompt, guard: ap.guard } : null
+      approved = ap ? { prompt: ap.prompt, guard: ap.guard, ...(ap.tools ? { tools: ap.tools } : {}) } : null
     }
   }
   // A heartbeat in the meta has to be one this Talos reads in full, on a job that fires at several times a day. This is the
@@ -224,14 +224,19 @@ export async function publishCard(this: ScheduleService, card: CardT) {
     }
     throw e
   }
-  if (card.supersedes && ctx.ledger.supersede(card.supersedes)) {
-    ctx.expiry?.cancel(card.supersedes)
-    this.forgetCard(card.supersedes)
-    ctx.transport
-      .sendDurable(cardUpdateFrame(this.now(), { card_id: card.supersedes, state: 'superseded', reason: 'superseded' }))
-      .catch((e) => this.log('card.update not sent', { error: (e as Error).message }))
-  }
+  this.closeReplaced(card)
   ctx.expiry?.sync()
+}
+
+/** The card this one supersedes can no longer be approved. Called once the replacement is sent, or approved without a card. */
+export function closeReplaced(this: ScheduleService, card: CardT) {
+  const { ctx } = this
+  if (!card.supersedes || !ctx.ledger.supersede(card.supersedes)) return
+  ctx.expiry?.cancel(card.supersedes)
+  this.forgetCard(card.supersedes)
+  ctx.transport
+    .sendDurable(cardUpdateFrame(this.now(), { card_id: card.supersedes, state: 'superseded', reason: 'superseded' }))
+    .catch((e) => this.log('card.update not sent', { error: (e as Error).message }))
 }
 
 /** The owner pressed a button on a bridge-owned card (inbound has run the SPEC 4.5 checks). */

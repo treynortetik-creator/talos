@@ -824,3 +824,26 @@ it('a read-only scan of a new app writes nothing under the home folder and still
   expect(refusedResult.refused).toBe(1)
   expect(snapshot()).toEqual(before)
 })
+
+it('a scan preserves a strict setting turned off while the approval prompt is open', async () => {
+  const first = await mk({ answers: { ask: [true] } })
+  await first.run()
+  const { runCli } = await import('../../src/cli-main.ts')
+  const io = { out() {}, err() {}, prompt: async () => '', now: first.deps.now, sleep: first.deps.sleep }
+  const strict = (value: string) => runCli(['apps', 'strict', value], io, { TALOS_APP_HOME: first.home })
+  expect(await strict('on')).toBe(0)
+  const next = await mk({ home: first.home, secrets: first.sec, env: { PROBE_GEN: '1', PROBE_DRIFT: 'html' } })
+  let revAtPrompt = 0
+  next.deps.io.ask = async () => {
+    expect(await strict('off')).toBe(0)
+    const current = readCatalog(first.P)
+    expect(current.ok && current.catalog?.strict).toBe(false)
+    revAtPrompt = (current.ok && current.catalog?.rev) || 0
+    return true
+  }
+  await next.run()
+  const saved = readCatalog(first.P)
+  expect(saved.ok && saved.catalog?.strict).toBe(false)
+  // a new revision, so a running bridge notices the scan
+  expect(saved.ok && saved.catalog?.rev).toBe(revAtPrompt + 1)
+})

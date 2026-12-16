@@ -41,6 +41,7 @@ keep the clock schedule as well. A one-shot job cannot have triggers.
 
 State lives in `~/.chronos/trigger-state/<id>.json`. `chronos triggers --dry` shows what would fire and
 changes nothing. The **Test** button in the UI does the same for one trigger.
+Deleting a job removes its state, so a new job under the same id starts with a first check.
 
 ## Trigger types and prerequisites
 

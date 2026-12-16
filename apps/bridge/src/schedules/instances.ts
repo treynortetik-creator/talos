@@ -12,7 +12,7 @@ import { readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { ensureDir, readJsonFile, removeFile, writeJsonAtomic } from '../fsutil.ts'
 import { psInfo } from '../lifecycle.ts'
-import { comparableStarts } from '../proc-identity.ts'
+import { comparableStarts, sameStart } from '../proc-identity.ts'
 import { hostLabel } from './discovery.ts'
 
 export type InstanceRecord = { instance: string; pid: number; started_at: string; host?: string; stopped_at?: string }
@@ -90,7 +90,7 @@ export class InstanceRegistry {
     const now = (this.probe.startedAt ?? ((p) => psInfo(p)?.lstart))(rec.pid)
     // the pid is running; a different start time means the number was recycled for another process (a record from before
     // Linux read /proc cannot be compared with a /proc token: no answer, like a start time that could not be read)
-    if (rec.started_at && now && comparableStarts(rec.started_at, now) && now !== rec.started_at) return 'gone'
+    if (rec.started_at && now && comparableStarts(rec.started_at, now) && !sameStart(rec.started_at, now)) return 'gone'
     return 'alive'
   }
 

@@ -274,6 +274,8 @@ plain `time` keeps the date as its key, exactly as before.
   `window_passed`) and the session offer all agree.
 - **One run of a job at a time.** While any slot (or a Run now) of the job holds a claim, no other slot of it is offered or claimed (`RUNNING_ELSEWHERE`);
   the waiting slot starts once the run ends, if its window is still open. Two spring-forward slots that land on the same instant collapse to the first.
+  A session claim (no pid) left by a run that died stops holding the other slots back once it is 24 hours old (or `stale_claim_min`, when that is
+  longer). The claim is kept, so its run can still finish it.
 - `catchup_min`, the grace period, the pause switches and approval all work per slot. A failed slot does not block the next one. The midnight rule
   is per slot: a 23:30 slot with a 60 minute window is still offered at 00:05, on yesterday's key.
 - A slot-key `claim` never falls back to the date key: a key that is not a slot of the job is `NOT_DUE` (or `bad_request` through the API).
@@ -588,8 +590,9 @@ command, restricted, allowed tools, model, `in_session`, `headless`, prompt, gua
 ### Approval and `approval_required`
 
 Every save through the single writer, including each save in the web UI (it is token-gated, at your Mac), writes
-`<state_dir>/approved/<id>.json` (mode 0600): `{content_hash, prompt, guard, approved_at, via}`, with `via` one of `api_apply`,
-`ui`, `adopt`, `migrate`. `snapshot` reports `changed_outside: true` for a job whose files no longer match that record, or that
+`<state_dir>/approved/<id>.json` (mode 0600): `{content_hash, prompt, guard, permissions, allowed_tools, approved_at, via}`, with `via` one of `api_apply`,
+`ui`, `adopt`, `migrate`. `permissions` (`command`, `restricted` or `full`) and `allowed_tools` are the mode and tools as approved, so a
+review can show what an outside edit added; a record written before they were kept has neither, which means "tools unknown". `snapshot` reports `changed_outside: true` for a job whose files no longer match that record, or that
 has none.
 
 With `approval_required: false` (the default) that is information only: a hand-written job, or a hand-edited `prompt.md`, runs

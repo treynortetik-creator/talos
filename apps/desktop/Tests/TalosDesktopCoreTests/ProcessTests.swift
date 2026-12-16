@@ -123,6 +123,48 @@ struct TakeoverCheckTests {
     #expect(TakeoverCheck.check(notAPoller).isEmpty)
   }
 
+  @Test func aStartTimeDoesNotDependOnTheTimeZone() throws {
+    // `ps` run with TZ=UTC0 prints 04:06:00 for the process that Tokyo's clock calls 13:06:00 (#1776)
+    let token = try #require(StartToken.fromUtcLstart("Wed Dec  2 04:06:00 2026"))
+    #expect(token == "utc:\(Int64(1_796_184_360_000))")
+    let tokyo = try #require(TimeZone(identifier: "Asia/Tokyo"))
+    #expect(StartToken.same("Wed Dec  2 13:06:00 2026", token, zone: tokyo), "a value an older build wrote still matches")
+    #expect(!StartToken.same("Wed Dec  2 13:06:01 2026", token, zone: tokyo))
+    #expect(StartToken.same(token, token))
+    #expect(!StartToken.same("linux:0f3c9a1e77b2:5", token))
+    #expect(StartToken.fromUtcLstart("not a date") == nil)
+  }
+
+  @Test func theBridgeKeepsMatchingAfterATimeZoneChange() throws {
+    let token = try #require(StartToken.fromUtcLstart("Thu Oct 29 17:00:00 2026"))
+    let rec = TakeoverCheck.BridgePidRecord(pid: 9, startedAt: token, instance: "i")
+    let live = PsInfo(lstart: token, command: "bun apps/bridge/src/server.ts")
+    let h = snap(9, pgid: 8, argv: ["bun", "apps/bridge/src/server.ts"])
+    let c = TakeoverCheck.check(
+      .init(ourPgids: [500], botPid: nil, bridgePid: .init(record: rec, ps: live, holder: h), agents: nil, processes: [:]))
+    #expect(c.map(\.resource) == [.bridge])
+  }
+
+  @Test func bridgePidRecordsOfBothBuildsReadAndMatch() throws {
+    let token = try #require(StartToken.fromUtcLstart("Thu Oct 29 17:00:00 2026"))
+    let live = PsInfo(lstart: token, command: "bun apps/bridge/src/server.ts")
+    let h = snap(9, pgid: 8, argv: ["bun", "apps/bridge/src/server.ts"])
+    func blockers(_ json: String) throws -> [TakeoverCheck.Blocker] {
+      let rec = try JSONDecoder().decode(TakeoverCheck.BridgePidRecord.self, from: Data(json.utf8))
+      return TakeoverCheck.check(
+        .init(ourPgids: [500], botPid: nil, bridgePid: .init(record: rec, ps: live, holder: h), agents: nil, processes: [:]))
+    }
+    // an older bridge: started_at only, in the Mac's local time (read in the zone the Mac is in now)
+    let local = DateFormatter()
+    local.locale = Locale(identifier: "en_US_POSIX")
+    local.dateFormat = "EEE MMM d HH:mm:ss yyyy"
+    let text = local.string(from: Date(timeIntervalSince1970: try #require(Double(token.dropFirst(4))) / 1000))
+    #expect(try blockers(#"{"pid":9,"started_at":"\#(text)","instance":"i"}"#).map(\.resource) == [.bridge], "an old record, the new app")
+    // a new bridge: the token wins over a local text a zone change made stale
+    #expect(try blockers(#"{"pid":9,"started_at":"Mon Jan  1 00:00:00 2001","started_utc":"\#(token)","instance":"i"}"#).map(\.resource) == [.bridge])
+    #expect(try blockers(#"{"pid":9,"started_at":"Mon Jan  1 00:00:00 2001","started_utc":"utc:1","instance":"i"}"#).isEmpty, "recycled pid")
+  }
+
   @Test func theBridgeNeedsTheSameStartTimeAndEntry() {
     let rec = TakeoverCheck.BridgePidRecord(pid: 9, startedAt: "Thu Oct 29 10:00:00 2026", instance: "i")
     let live = PsInfo(lstart: "Thu Oct 29 10:00:00 2026", command: "bun apps/bridge/src/server.ts")

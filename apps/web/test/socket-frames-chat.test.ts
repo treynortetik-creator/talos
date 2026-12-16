@@ -27,6 +27,22 @@ const agentRow = (id: string, text: string) => ({
 })
 
 describe('chat frames', () => {
+  it("the stored copy of a message keeps the time the owner sent it, not the relay's later stamp", async () => {
+    const id = newId('m')
+    const sent = '2030-03-05T06:45:00.000Z'
+    const delivered = '2030-03-05T06:50:00.000Z'
+    const row = (created_at: string, seq?: number) => ({
+      ...agentRow(id, 'queued while the relay was away'),
+      author: 'owner',
+      created_at,
+      ...(seq !== undefined ? { seq } : {}),
+    })
+    rig.client.store.setState((s) => ({ ...s, messages: { ...s.messages, general: [row(sent) as never] } }))
+    rig.relay.sendToApps(mkFrame('message.stored', { client_msg_id: id, message: row(delivered, 9), ...STAMP(9) }))
+    await waitFor(() => rig.client.store.getState().messages.general?.[0]?.seq === 9, 2000, 'stored copy')
+    expect(rig.client.store.getState().messages.general?.[0]).toMatchObject({ id, created_at: sent, seq: 9 })
+  })
+
   it('a live reply is added to its thread, moves lastSeq and counts as unread', async () => {
     const id = newId('m')
     rig.relay.sendToApps(mkFrame('reply', { message: agentRow(id, 'hello'), ...STAMP(7) }))

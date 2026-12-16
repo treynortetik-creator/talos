@@ -288,6 +288,53 @@ describe('read marks made offline, against what the next `ready` says', () => {
     expect(marks()).toEqual([5])
   })
 
+  // #1653: the app is opened with no network, so the read is made before this page has had any `ready`. The relay`s mark
+  // as this device knew it has to come from the saved cache.
+  async function readOnColdStart(next: Script) {
+    const storage = createMemoryStorage()
+    rig = scriptedSockets({ unread: { general: 2 }, read_upto: { general: 5 } })
+    online = true
+    const open = () =>
+      createSocketClient({
+        storage,
+        wsUrl: 'ws://scripted.invalid/ws',
+        WebSocketImpl: rig.Impl,
+        backoff: { baseMs: 5, maxMs: 10 },
+        isOnline: () => online,
+      })
+    const before = open()
+    await before.ensureDevice()
+    await before.start({ pinned: true })
+    await waitFor(() => before.store.getState().connection === 'online', 4000, 'online')
+    await settle(400) // past the snapshot`s save delay
+    before.close()
+
+    online = false
+    rig.script = next
+    c2 = open()
+    await c2.ensureDevice()
+    await c2.start({ pinned: true })
+    expect(c2.store.getState().unread.general).toBe(2)
+    expect(c2.markThreadRead('general', 7)).toBe(true)
+    expect(c2.store.getState().unread.general).toBe(0)
+    online = true
+    c2.reconnect()
+    await waitFor(() => c2.store.getState().connection === 'online', 4000, 'back')
+    await settle(50)
+  }
+
+  it('a thread read after opening the app offline reaches the relay when the link comes back', async () => {
+    await readOnColdStart({ unread: { general: 2 }, read_upto: { general: 5 } })
+    expect(marks()).toEqual([7])
+    expect(c2.store.getState().unread.general).toBe(0)
+  })
+
+  it('a read made on a cold start is still dropped when the relay`s mark moved since the cache was saved', async () => {
+    await readOnColdStart({ unread: { general: 1 }, read_upto: { general: 4 } })
+    expect(marks()).toEqual([])
+    expect(c2.store.getState().unread.general).toBe(1)
+  })
+
   // Review finding 3: the relay stores receipts now. One that is the newest stored frame must move `lastSeq`, or every
   // later hello asks for it again.
   it('review 3: a stored receipt moves lastSeq, so the next hello does not ask for it again', async () => {

@@ -2,7 +2,8 @@
 // only. A high one (a new prompt, full permissions, more tools, a job turned on or created) still gets a card.
 import { afterEach, describe, expect, test } from 'bun:test'
 import type { CardT } from '@talos-app/protocol'
-import { draft, longTimeouts, type SchedHarness, startSched } from './harness.ts'
+import { t } from '@talos-app/testkit'
+import { draft, longTimeouts, type SchedHarness, startSched, waitFor } from './harness.ts'
 
 longTimeouts()
 
@@ -87,6 +88,28 @@ describe('a schedule grant', () => {
     const r = await h.bridge.callTool('schedule_propose', update({ name: 'Morning Digest' }))
     expect(r.content[0]?.text).toMatch(/approved without a card/)
   })
+
+  test(
+    'a passed change that replaces a waiting card closes that card (#1617)',
+    async () => {
+      h = await startSched({ jobs: [draft()], ...granted })
+      const first = await h.bridge.callTool('schedule_propose', update({ prompt: 'Something else.\n' }))
+      expect(first.content[0]?.text).toMatch(/pending/)
+      const old = scheduleCards(h)[0] as CardT
+      const r = await h.bridge.callTool('schedule_propose', update({ name: 'Morning Digest', supersedes: old.id }))
+      expect(r.content[0]?.text).toMatch(/approved without a card/)
+      await h.bridge.ctx.schedules?.idle()
+      expect(h.bridge.ctx.ledger.get(old.id)?.state).toBe('superseded')
+      const frames = () => h.relay.frames.filter((f) => f.direction === 'from_bridge').map((f) => f.raw)
+      const closed = () => frames().findIndex((f) => f.type === 'card.update' && f.card_id === old.id)
+      const noticed = () => frames().findIndex((f) => JSON.stringify(f).includes('Allowed without a card'))
+      await waitFor(() => closed() >= 0 && noticed() >= 0, 10_000, 'the card.update and the notice')
+      expect(frames()[closed()]).toMatchObject({ state: 'superseded' })
+      // closed as the replacement is approved, not after it is saved: no moment where the owner can still approve the old one
+      expect(closed()).toBeLessThan(noticed())
+    },
+    t(60_000),
+  )
 
   test('without the grant the low-risk change is a card too', async () => {
     h = await startSched({ jobs: [draft()] })

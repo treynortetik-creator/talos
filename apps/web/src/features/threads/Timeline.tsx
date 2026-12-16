@@ -4,6 +4,7 @@ import { Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useM
 import { useStore } from 'zustand'
 import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
 import { dayLabel } from '../../lib/format.ts'
+import { byPlace, placeSeqOf } from '../../lib/historyPlace.ts'
 import { editingInside } from '../../lib/keyboardViewport.ts'
 import { playChatSound, unlockChatAudio } from '../../lib/platform.ts'
 import { useFeature } from '../../lib/v2Client.ts'
@@ -63,7 +64,7 @@ export function orderTimelineRows(messages: MessageT[], cards: CardT[], nowMs: n
     const c = m.kind === 'card' && m.card_id ? byId.get(m.card_id) : undefined
     const row = { key: m.id, at: m.created_at, message: m }
     // A sequenced card stays in place until we know its state has left pending.
-    if (m.seq !== undefined && (c === undefined || c.state === 'pending')) stored.push(row)
+    if (placeSeqOf(m) !== undefined && (c === undefined || c.state === 'pending')) stored.push(row)
     else if (m.kind === 'card' && m.card_id && !waiting(c)) past.push({ ...row, at: c ? placedAt(c) : row.at })
     else if (m.author === 'system' && m.kind === 'text') notices.push(row)
     else local.push(row)
@@ -73,7 +74,7 @@ export function orderTimelineRows(messages: MessageT[], cards: CardT[], nowMs: n
     if (waiting(c)) local.push({ key: c.id, at: c.created_at, card: c })
     else past.push({ key: c.id, at: placedAt(c), card: c })
   }
-  stored.sort((a, b) => (a.message?.seq ?? 0) - (b.message?.seq ?? 0))
+  stored.sort((a, b) => byPlace(a.message as MessageT, b.message as MessageT))
   // Local messages keep the order they were added: a clock moved back between two sends must not swap them. A message
   // never sorts earlier than the local message added before it; cards still go by their own time.
   let latestLocal = Number.NEGATIVE_INFINITY

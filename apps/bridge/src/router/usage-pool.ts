@@ -13,6 +13,7 @@
 import { lstatSync, readFileSync } from 'node:fs'
 import {
   MAX_THREAD_SESSION_STATES,
+  MOD_LIVE_WINDOW_MS,
   newestReadings,
   type RateLimitT,
   readingsFromUsageFile,
@@ -30,7 +31,7 @@ import type { Logger } from '../log.ts'
 import { mainSessionHome } from '../main-wake.ts'
 import type { SpendMeter } from '../usage/spend-meter.ts'
 
-type MainTrack = { session: string; key: string; busy: boolean; asOf: string | undefined }
+type MainTrack = { session: string; readings: RateLimitT[]; history: RateLimitT[]; busy: boolean; at: number }
 type ThreadTrack = {
   fileKey: string
   readings: RateLimitT[]
@@ -38,16 +39,12 @@ type ThreadTrack = {
   file?: { raw: unknown; sessionId: string; mtimeMs: number; checkedAt?: number }
 }
 
-const limitsKey = (ls: readonly RateLimitT[]) =>
-  withoutAsOf(ls)
-    .map(({ resets_at, ...limit }) => JSON.stringify({ ...limit, resets_at: resets_at && Date.parse(resets_at) }))
-    .sort()
-    .join('\n')
+// What makes two readings the same figure, whatever their age; a reset written two ways is one moment.
+const windowKey = ({ as_of: _a, resets_at, ...limit }: RateLimitT) =>
+  JSON.stringify({ ...limit, resets_at: resets_at && Date.parse(resets_at) })
 
 export class UsagePool {
   private main: MainTrack | undefined
-  /** Main's last timed readings, kept after its mod lapses: they age like anyone's. */
-  private mainKept: RateLimitT[] = []
   private readonly threads = new Map<string, ThreadTrack>()
   private asOfOk = false
   private spendOk = false
@@ -84,27 +81,30 @@ export class UsagePool {
     if (!state) {
       // Across a disconnect, an earlier busy state cannot date the end of a turn.
       if (this.main) this.main.busy = false
-      return this.mainKept // untimed ones were dropped when they were taken: a dead mod's figures of unknown age feed nothing
+      return this.main?.readings.filter((r) => r.as_of !== undefined) ?? []
     }
     const busy = state.busy === true || state.compacting === true
     const was = this.main?.session === state.session_id ? this.main : undefined
-    // The mod can sync before usage is available. Keep the last evidence for this session.
-    if (was && !state.rate_limits.length) {
-      was.busy = busy
-      this.mainKept = []
-      return []
-    }
-    const key = limitsKey(state.rate_limits)
     // the mod's own time for this state (its last sync), never later than now
     const sent = Date.parse(state.at)
-    const now = new Date(Number.isFinite(sent) ? Math.min(sent, nowMs) : nowMs).toISOString()
-    let asOf: string | undefined
-    if (!was) asOf = busy ? now : undefined
-    else if (was.key !== key || busy || was.busy) asOf = now
-    else asOf = was.asOf
-    this.main = { session: state.session_id, key, busy, asOf }
-    const readings: RateLimitT[] = state.rate_limits.map(({ as_of: _a, ...r }) => (asOf ? { ...r, as_of: asOf } : r))
-    this.mainKept = readings.filter((r) => r.as_of !== undefined)
+    const at = Number.isFinite(sent) ? Math.min(sent, nowMs) : nowMs
+    const turnEnded = was?.busy && at >= was.at && at - was.at <= MOD_LIVE_WINDOW_MS
+    const fresh = withoutAsOf(state.rate_limits)
+    const previousOf = (r: RateLimitT) => was?.history.find((w) => windowKey(w) === windowKey(r))
+    // Nothing says the windows update separately. When any figure moved, the sync as a whole is news, so every window it
+    // carries is dated now: the governor never gets more permissive from a guess about which window moved.
+    const moved = was !== undefined && fresh.some((r) => !previousOf(r))
+    const readings = fresh.map((r) => {
+      const previous = previousOf(r)
+      // a carried date is never later than this sync: a clock moved back must not leave a future as_of
+      const carried = previous?.as_of && Date.parse(previous.as_of) > at ? new Date(at).toISOString() : previous?.as_of
+      const asOf = busy || turnEnded || moved ? new Date(at).toISOString() : carried
+      return asOf ? { ...r, as_of: asOf } : r
+    })
+    // A sync can omit windows. Keep their ages for comparison without publishing absent readings.
+    const missing = was?.history.filter((old) => !readings.some((r) => r.kind === old.kind)) ?? []
+    const history = [...readings, ...missing].slice(0, 6) // SessionState carries at most six windows
+    this.main = { session: state.session_id, readings, history, busy, at }
     return readings
   }
 

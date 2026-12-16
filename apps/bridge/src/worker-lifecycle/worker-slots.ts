@@ -297,10 +297,12 @@ export class WorkerSlots {
       return true
     }
     this.overLimit.delete(w.id)
-    if (!w.held) this.m.audit('worker_start_held', { thread: w.id, why: 'cap' })
+    // a wait for the SDK side (switch.ts holdForSdk) is not part of the cap's: the cap hold begins, and is said, now
+    const capHeld = w.held?.sdk ? null : w.held
+    if (!capHeld) this.m.audit('worker_start_held', { thread: w.id, why: 'cap' })
     // held for the pointer only while nothing else asked for this start: the owner's start, once held, outlives the pointer
     w.held = {
-      since: w.held?.since ?? this.m.now(),
+      since: capHeld?.since ?? this.m.now(),
       // a fresh start someone asked for stays fresh: a later ask (the pointer's, each tick) never makes it a resume
       fresh: fresh || w.held?.fresh === true,
       victim: cap.kind === 'parkThenStart' ? cap.victim : null,

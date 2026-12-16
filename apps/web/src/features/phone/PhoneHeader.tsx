@@ -19,7 +19,7 @@ import { SessionPill } from '../thread-sessions/SessionStatus.tsx'
 import { rowShowsSession, useSessionWords } from '../thread-sessions/useSessionWords.ts'
 import { useNeedsYouCount } from '../threads/Nav.tsx'
 import { NeedsYouChip } from '../threads/NeedsYouChip.tsx'
-import { statusMark } from '../threads/StatusPill.tsx'
+import { statusMark, useStatusAway } from '../threads/StatusPill.tsx'
 import { usePhonePanel } from './phoneStore.ts'
 
 const R = 8
@@ -137,7 +137,7 @@ export function PhoneHeader({
   const view = useThreadContext(thread.id)
   const parts = chipParts(sessionState, view)
   const ctx = parts?.ctx
-  const mark = statusMark(state)
+  const mark = statusMark(state, useStatusAway())
   // The thread's own session, when it has one (Option C): a word on a pill that opens what it is doing and why.
   const sessionWords = useSessionWords(thread.id)
   // only when it has something to say: a plain idle session keeps the agent's own status (on a call, queued...)

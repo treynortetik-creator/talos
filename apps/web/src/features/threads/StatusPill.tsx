@@ -1,4 +1,5 @@
 import type { ThreadStatusT } from '@talos-app/protocol'
+import { useShownConnection } from '../../lib/linkShown.ts'
 import { cn } from '../../ui/cn.ts'
 import { type DotShape, StatusDot } from '../../ui/StatusDot.tsx'
 
@@ -10,8 +11,15 @@ const WORDS: Record<ThreadStatusT['state'], { word: string; shape: DotShape; ton
   queued: { word: 'Queued', shape: 'quarter', tone: 'text-text-2' },
 }
 
-/** The mark, word and tone for a status, for places that show only the dot. */
-export const statusMark = (s?: ThreadStatusT['state']) => WORDS[s ?? 'idle']
+/** What an idle thread says while this device cannot reach the server: the agent may well be busy, so not "Idle". */
+const NOT_CONNECTED = { word: 'Not connected', shape: 'ring' as DotShape, tone: 'text-text-2' }
+
+/** The mark, word and tone for a status, for places that show only the dot. `away`: this device is not connected. */
+export const statusMark = (s?: ThreadStatusT['state'], away = false) =>
+  away && (s ?? 'idle') === 'idle' ? NOT_CONNECTED : WORDS[s ?? 'idle']
+
+/** True while the link is shown as down (lib/linkShown.ts): the same steady state as the banner. */
+export const useStatusAway = () => useShownConnection() !== 'online'
 
 /** Status word paired with a drawn mark and a color (never color alone, 8.1). */
 export function StatusWord({
@@ -24,7 +32,7 @@ export function StatusWord({
   /** Drawn as a small outlined pill: the chat header's status, beside the title. */
   pill?: boolean
 }) {
-  const w = WORDS[state ?? 'idle']
+  const w = statusMark(state, useStatusAway())
   return (
     <span
       data-testid="status-word"

@@ -3,7 +3,7 @@
 // its pane; this is the twin for the SDK child, which has no pane. Nothing here trusts a number a caller wrote: the supervisor's pid comes from
 // workers.json while its heartbeat is fresh, and each link of the ancestry is read from the system again.
 import { supervisorFresh } from '@talos-app/protocol'
-import { processStartTime } from '../proc-identity.ts'
+import { processStartTime, sameStart } from '../proc-identity.ts'
 import { readMainLive } from '../sdk-thread/main-ask-proof.ts'
 import { lockHolder } from '../supervisor/lock.ts'
 import { readSupervisorWorkers } from '../worker/files.ts'
@@ -16,7 +16,15 @@ export function recordedSupervisor(home: string, now: number): number | undefine
   return pid > 1 ? pid : undefined
 }
 
-/** Is a process with this pid there? (EPERM means there is one that is not ours.) */
+/**
+ * The peer's pid when it is the live holder of supervisor.lock (the Mac helper, `supervise`, which hosts the SDK agents while workers.json
+ * names the app); undefined for anyone else, a dead holder, or a peer that cannot be read.
+ */
+export function lockHolderPeer(home: string, peer: number | undefined): number | undefined {
+  return peer !== undefined && peer === lockHolder(home)?.pid ? peer : undefined
+}
+
+/** Is a process with this pid there?(EPERM means there is one that is not ours.) */
 export function pidAlive(pid: number): boolean {
   try {
     process.kill(pid, 0)
@@ -46,7 +54,7 @@ export function childUnderSupervisor(
 /** A retained bridge spans SDK queries. Verify the current child's birth token and parent on each lookup. */
 export function hostedMainPids(home: string, parentOf: (pid: number) => number | undefined): readonly number[] {
   const live = readMainLive(home)
-  if (!live?.child || !live.start || processStartTime(live.child) !== live.start) return []
+  if (!live?.child || !live.start || !sameStart(live.start, processStartTime(live.child))) return []
   const supervisor = lockHolder(home)
   return supervisor && live.child !== supervisor.pid && parentOf(live.child) === supervisor.pid ? [live.child] : []
 }

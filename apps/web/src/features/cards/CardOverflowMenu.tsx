@@ -3,11 +3,14 @@ import { type ReactNode, useEffect, useId, useRef } from 'react'
 import { Button } from '../../ui/index.ts'
 
 export function OverflowMenu({
+  title,
   open,
   onToggle,
   onClose,
   children,
 }: {
+  /** The card's title: the button says whose actions these are. */
+  title: string
   open: boolean
   onToggle: () => void
   onClose: () => void
@@ -28,7 +31,7 @@ export function OverflowMenu({
     <div className="relative" ref={root}>
       <Button
         variant="ghost"
-        aria-label="More"
+        aria-label={`More actions for ${title}`}
         onKeyDown={(e) => {
           if (e.key === 'Escape') onClose()
         }}

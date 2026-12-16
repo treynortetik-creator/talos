@@ -52,9 +52,11 @@ const EVICTED_MEDIA_ROW_MS = 90 * 86_400_000
 
 /**
  * Owner frames that wait for the Mac (D38): everything stored for both sides, and the owner's own content that is
- * bridge-only: a share, and a Reply or Approve tapped on a notification (`native.act`).
+ * bridge-only: a share, a Reply or Approve tapped on a notification (`native.act`), and a settings change that carries
+ * the bug webhook address (`config.patch`, kept from devices by hub-config.ts).
  */
-const OWNER_FRAME_SQL = "(e.audience = 'both' or (e.audience = 'bridge' and o.type in ('share.item', 'native.act')))"
+const OWNER_FRAME_SQL =
+  "(e.audience = 'both' or (e.audience = 'bridge' and o.type in ('share.item', 'native.act', 'config.patch')))"
 
 const WORK_FRAME_SQL = "'hook.event', 'hook.digest', 'peer.message'"
 
@@ -291,8 +293,8 @@ export class Store {
   /**
    * Owner frames (a message, a voice note, a card decision, a settings change) the Mac never took that the next sweep is
    * about to delete: the same test `sweep` applies. Short-lived frames (hooks, session control, device notices) are
-   * `audience = 'bridge'` and never listed. The one bridge-audience frame that is the owner's own content is `share.item`
-   * (a share he made, queued for the Mac for the full buffer); its message row already says Sent, so it is listed too.
+   * `audience = 'bridge'` and never listed. The bridge-audience frames that are the owner's own are listed too
+   * (OWNER_FRAME_SQL).
    *
    * A row the Mac acked `delivered` but never `consumed` (it took the frame, then died before pushing it into Claude) stays
    * in the outbox until the end of the buffer. It is listed only when `withTaken` is true, which the caller sets once the
@@ -585,13 +587,17 @@ export class Store {
     }
   }
 
-  setRead(threadId: string, upToSeq: number): void {
+  /** Raise the read mark, never past the newest seq (an app ahead of the relay would hide later replies); returns the mark. */
+  setRead(threadId: string, upToSeq: number): number {
+    const top = this.maxSeq()
+    const mark = Math.min(upToSeq, top)
     this.db.prepare('delete from core_state where key = ?').run(`manual_unread:${threadId}`)
     this.db
       .prepare(
-        'insert into core_read (thread_id, up_to_seq) values (?, ?) on conflict(thread_id) do update set up_to_seq = max(up_to_seq, excluded.up_to_seq)',
+        'insert into core_read (thread_id, up_to_seq) values (?, ?) on conflict(thread_id) do update set up_to_seq = max(min(up_to_seq, ?), excluded.up_to_seq)',
       )
-      .run(threadId, upToSeq)
+      .run(threadId, mark, top)
+    return mark
   }
 
   /** Messages the relay gave up on (D38): sent on `ready`, so a device that was away still learns. */
@@ -892,7 +898,9 @@ export class Store {
 
   /**
    * Deletes everything older than the buffer window. Returns the media ids whose files must be removed. Seen ids live
-   * 8 days (spec 3.4), at least as long as the buffer.
+   * 8 days (spec 3.4), except the ids of the Mac's durable frames (`bf:`), which are never deleted: the Mac keeps an
+   * unacked reply or card for as long as it takes and resends it with the same id, so a forgotten one is shown and
+   * pushed a second time (#1596).
    */
   sweep(args: {
     bufferMs: number
@@ -945,7 +953,9 @@ export class Store {
         .run(now, JSON.stringify(keepSeqs))
       // A tap refusal can be replayed while its action is still within the buffer window.
       this.db
-        .prepare("delete from core_dedup where created_at < ? and (key not glob 'ef:*' or created_at < ?)")
+        .prepare(
+          "delete from core_dedup where created_at < ? and key not glob 'bf:*' and (key not glob 'ef:*' or created_at < ?)",
+        )
         .run(now - args.dedupMs, cutoff)
       // The report of a lost card decision comes 7 days after the decision, which can be well after the card was made, and
       // it reads the card to see whether the Mac did decide it: so a card stays while a decision about it is still queued.

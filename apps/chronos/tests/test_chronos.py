@@ -32,6 +32,7 @@ sys.path.insert(0, os.path.join(ROOT, "lib"))
 import chronoslib as C  # noqa: E402
 import chronos_runlog as RL  # noqa: E402
 import chronos_triggers as TR  # noqa: E402
+import chronos_write as W  # noqa: E402
 
 
 def git_checkout_of_this_tree(dest):
@@ -654,6 +655,37 @@ class FileTriggers(unittest.TestCase):
             r = self.e.run([sys.executable, CLI, "claim-event", hit[0], hit[1]])
             self.assertEqual(r.stdout.strip(), "CLAIMED", r.stderr)
         return hits
+
+    def reuse_id(self, delete):
+        """An old `watcher` takes its baseline and fires once; the id is freed; a file lands; `watcher` is created again.
+        -> the new job's first check."""
+        old = C.load_jobs(self.e.cfg)[0]
+        self.assertEqual(self.fire(), [])
+        make_old(os.path.join(self.watch, "old.txt"))
+        self.assertEqual(len(self.fire_claimed()), 1)
+        if delete:
+            W.delete_files(self.e.cfg, "watcher", C.load_jobs(self.e.cfg))
+        else:       # removed by hand, or by a version that kept the trigger state
+            self.e.set_jobs([])
+            shutil.rmtree(os.path.join(self.e.cfg["jobs_dir"], "watcher"))
+        make_old(os.path.join(self.watch, "while-gone.txt"))
+        W.execute(self.e.cfg, {"op": "create", "id": "watcher", "new": old, "prompt": b"new job\n"}, C.load_jobs(self.e.cfg), "ui")
+        return self.fire()
+
+    def test_a_new_job_reusing_a_deleted_id_records_a_baseline(self):
+        self.assertEqual(self.reuse_id(delete=True), [])
+        self.assertEqual(TR.load_state(self.e.cfg, "watcher")["fires"], [], "the rate budget is the new job's own")
+
+    def test_a_new_job_drops_trigger_state_left_under_its_id(self):
+        self.assertEqual(self.reuse_id(delete=False), [])
+        self.assertEqual(TR.load_state(self.e.cfg, "watcher")["fires"], [], "the rate budget is the new job's own")
+
+    def test_delete_removes_the_trigger_state(self):
+        self.assertEqual(self.fire(), [])
+        state = os.path.join(self.e.cfg["trigger_state_dir"], "watcher.json")
+        self.assertTrue(os.path.exists(state))
+        W.delete_files(self.e.cfg, "watcher", C.load_jobs(self.e.cfg))
+        self.assertFalse(os.path.exists(state))
 
     def test_unclaimed_file_is_offered_after_scheduler_restart(self):
         self.assertEqual(self.fire(), [])

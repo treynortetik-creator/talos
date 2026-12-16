@@ -39,7 +39,7 @@ Talos ships ten, in `jobs/`:
 | `talos-weekly-wiki-lint` | Monday 08:17 | `scripts/weekly-wiki-check.sh` (a plain command, no Claude usage, on from install): the linter, the config lint and the deep-dive selector, reports, fixes nothing |
 | `talos-weekly-snapshot` | Friday 16:11 | `scripts/weekly-snapshot.sh` (a plain command, no Claude usage, on from install): `memory`, `wiki`, `.learnings`, one local commit |
 | `talos-memory-index` | daily 06:41 | refreshes the semantic search index; a plain command job, no Claude run; enabled by `scripts/memory/setup.sh`, useless without it |
-| `talos-state-sweep` | weekdays 16:37 | read-only report on `memory/STATE.md`: size, rows to close or evict, stale rows, dates coming up |
+| `talos-state-sweep` | weekdays 16:37 | read-only report on `memory/STATE.md`: size, rows to close or evict, stale rows, overdue hard dates, dates coming up |
 | `talos-dream-cycle` | daily 02:30 | nightly consolidation (a restricted Claude job): at most 15 verified `## Related` links, the rest queued in `memory/dream/QUEUE.md`; [dream-cycle.md](dream-cycle.md) |
 | `talos-watch-am`, `-mid`, `-pm`, `-eve` | weekdays 09:45, 12:15, 14:45, 18:45 | quiet check-ins: command jobs, silent unless something crosses a bar; [quiet-checkins.md](quiet-checkins.md) |
 

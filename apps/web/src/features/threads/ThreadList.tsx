@@ -1,12 +1,13 @@
 import type { MessageT, ThreadT } from '@talos-app/protocol'
 import { ownValue } from '@talos-app/protocol'
 import { useMemo, useState } from 'react'
-import { Link, useSearchParams } from 'react-router'
+import { useSearchParams } from 'react-router'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { shortAge } from '../../lib/format.ts'
 import { useThreadStatus } from '../../lib/threadStatus.ts'
 import { cn } from '../../ui/cn.ts'
 import { IconBell, IconClose } from '../../ui/icons.tsx'
+import { Link } from '../../ui/link.tsx'
 import { Meander } from '../../ui/Meander.tsx'
 import { ScrollRegion } from '../../ui/ScrollRegion.tsx'
 import { StatusDot } from '../../ui/StatusDot.tsx'
@@ -17,6 +18,7 @@ import { SessionLine } from '../thread-sessions/SessionStatus.tsx'
 import { rowShowsSession, useSessionWords } from '../thread-sessions/useSessionWords.ts'
 import { Banners } from './Banners.tsx'
 import { ThreadManageList } from './manage/ThreadManageList.tsx'
+import { newestMessage } from './newestMessage.ts'
 import { readUpTo } from './readSeq.ts'
 import { StatusWord } from './StatusPill.tsx'
 import { inDrawnOrder } from './subThreads.ts'
@@ -57,7 +59,7 @@ function SessionOrPreview({ threadId, preview }: { threadId: string; preview: st
 function Row({ t, by, sub = false }: { t: ThreadT; by?: string | undefined; sub?: boolean }) {
   const unread = useTalos((s) => ownValue(s.unread, t.id) ?? 0)
   const status = useThreadStatus(t.id)
-  const last = useTalos((s) => ownValue(s.messages, t.id)?.at(-1))
+  const last = useTalos((s) => newestMessage(ownValue(s.messages, t.id)))
   // the one "Needs you" rule (pending, not expired, hash checks): the dot agrees with the tab badge and Home
   const attention = useAwaitingOwner(t.id).length > 0
   return (
@@ -207,25 +209,26 @@ export function ThreadList() {
         </p>
       )}
       <Banners />
-      {!dismissed && (
-        <div
-          data-testid="threads-explainer"
-          className="mx-4 mt-3 flex items-start gap-2 rounded-button border border-line bg-surface p-3 text-sm text-text-2"
-        >
-          <p className="m-0 flex-1">
-            Threads keep topics apart. {agent} replies where you ask and files its own updates by topic.
-          </p>
-          <button
-            type="button"
-            aria-label="Dismiss explanation"
-            onClick={dismiss}
-            className="grid size-11 shrink-0 place-items-center"
-          >
-            <IconClose width={16} height={16} />
-          </button>
-        </div>
-      )}
       <ScrollRegion label="Thread list" className="min-h-0 flex-1 overflow-y-auto">
+        {/* inside the scroller: at large text the card scrolls away with the rows instead of pinning them to a sliver */}
+        {!dismissed && (
+          <div
+            data-testid="threads-explainer"
+            className="mx-4 mt-3 flex items-start gap-2 rounded-button border border-line bg-surface p-3 text-sm text-text-2"
+          >
+            <p className="m-0 flex-1">
+              Threads keep topics apart. {agent} replies where you ask and files its own updates by topic.
+            </p>
+            <button
+              type="button"
+              aria-label="Dismiss explanation"
+              onClick={dismiss}
+              className="grid size-11 shrink-0 place-items-center"
+            >
+              <IconClose width={16} height={16} />
+            </button>
+          </div>
+        )}
         {editing ? (
           <div className="px-2 py-2">
             <p className="m-0 px-2 pb-2 text-sm text-text-2">

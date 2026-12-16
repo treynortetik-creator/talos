@@ -24,6 +24,27 @@ export function createSocketInbox(c: SocketCtx) {
       ),
     }))
   }
+  let refreshing = false
+  let refreshAgain = false
+  /**
+   * An `inbox.update` named an item this device does not list: restored from Done on another device, after a refresh here
+   * dropped the done row. The frame has only the id and state, so both lists are asked again (#1636). Updates that come
+   * while they are on the way, `done` ones too (the answer may predate them), share one more round.
+   */
+  async function refreshUnlisted(state: InboxItemT['state']) {
+    if (state === 'done' && !refreshing) return // finished and not listed: nothing to show
+    refreshAgain = true
+    if (refreshing) return
+    refreshing = true
+    while (refreshAgain && !c.closed) {
+      refreshAgain = false
+      try {
+        await c.client.api.inbox('priority')
+        await c.client.api.inbox('other')
+      } catch {} // the next inbox load corrects it
+    }
+    refreshing = false
+  }
   /**
    * Saves the queue so a change made offline survives a closed tab. A save the storage refuses is not forgotten: the queue
    * stays in memory (it is what is sent), and the save is tried again on the next change and on a timer until it lands.
@@ -218,8 +239,8 @@ export function createSocketInbox(c: SocketCtx) {
   }
   /**
    * The owner read `threadId` up to `upTo`, which cleared `cleared` unread here. `known` is the relay's mark for the
-   * thread as this device last knew it, before this read (absent with an older relay). Goes out now, or at the next
-   * `ready`.
+   * thread as this device last knew it, before this read (absent with an older relay, or before the first `ready` over
+   * a cache saved without marks). Goes out now, or at the next `ready`.
    */
   function queueRead(threadId: string, upTo: number, cleared: number, known: number | undefined) {
     const q = c.readQueue.get(threadId)
@@ -267,6 +288,7 @@ export function createSocketInbox(c: SocketCtx) {
   }
 
   c.applyInboxPatch = applyInboxPatch
+  c.refreshUnlisted = refreshUnlisted
   c.flushInbox = flushInbox
   c.inboxSettled = inboxSettled
   c.inboxSocketGone = inboxSocketGone

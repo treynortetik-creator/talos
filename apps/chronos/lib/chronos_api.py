@@ -126,11 +126,11 @@ def describe(cfg, job, at, beat_age, rows=None):
     paused = C.is_paused(cfg, jid)
     held = state == "held"
     enabled = job.get("enabled") is True
-    nf = C.next_fires(job, at, 1) if enabled else []
+    nf = C.next_fires(job, at, 1, cfg=cfg) if enabled else []
     fire_end = None
     if state in ("waiting", "running") and C.clock_on(job):
         try:
-            fire_end = C.aware_iso((slot_f or C.fire_dt(job, d)) + C.datetime.timedelta(minutes=C.window_minutes(job)))
+            fire_end = C.aware_iso(C.window_end(slot_f or C.fire_dt(job, d), job))
         except Exception:
             fire_end = None
     editable, why = _editable(cfg, job, runner, len(pb))
@@ -140,7 +140,7 @@ def describe(cfg, job, at, beat_age, rows=None):
         when, when_text = {"type": "events"}, "Schedule unreadable"
         editable, why = False, "Schedule unreadable"
     etag, chash = C.record_etag(job, pb, gb), C.record_content_hash(job, pb, gb)
-    rec = C.read_approved(cfg, jid)
+    rec = W.backfill_tools(cfg, job)
     beat_bucket = "stale" if beat_age is None or beat_age > 180 else "fresh"
     run_ds = slot_ds or C.day_str(d)
     own = RL.read_owner(cfg, jid, run_ds) if state == "running" else None
@@ -213,7 +213,7 @@ def detail(cfg, jid):
     pb, gb = C._read_bytes(C.prompt_file(cfg, jid)), C._read_bytes(C.guard_file(cfg, jid))
     prompt, truncated = _trim_bytes(pb, DETAIL_PROMPT_MAX)
     guard = _trim_bytes(gb, DETAIL_GUARD_MAX)[0] if os.path.isfile(C.guard_file(cfg, jid)) else None
-    nf = [C.aware_iso(x) for x in C.next_fires(job, at, 3)] if job.get("enabled") is True else []
+    nf = [C.aware_iso(x) for x in C.next_fires(job, at, 3, cfg=cfg)] if job.get("enabled") is True else []
     return {"schedule": s, "prompt": prompt, "prompt_truncated": truncated, "guard": guard, "next_runs": nf, "runs": _recent_runs(cfg, jid)}
 
 
@@ -365,7 +365,9 @@ def run_result(cfg, args):
 def approved(cfg, jid):
     if not C.ID_RE.match(jid or ""):
         raise W.WriteError("bad_request", "bad job id")
-    return C.read_approved(cfg, jid)
+    rec = C.read_approved(cfg, jid)
+    job = next((j for j in W.read_jobs(cfg) if isinstance(j, dict) and j.get("id") == jid), None) if rec is not None and "allowed_tools" not in rec else None
+    return W.backfill_tools(cfg, job, rec) if job is not None else rec
 
 
 def _pause(cfg, req):

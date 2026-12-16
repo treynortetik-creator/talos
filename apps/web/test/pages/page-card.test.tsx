@@ -54,7 +54,7 @@ describe('the page card', () => {
     relay(() => Response.json(info()))
     show()
     const c = await screen.findByTestId('page-card')
-    expect(urls).toEqual([`/api/pages/${ID}`])
+    expect(urls[0]).toBe(`/api/pages/${ID}`)
     expect(within(c).getByRole('heading').textContent).toBe('Trip budget (final)') // not the message's "Trip budget"
     expect(c.textContent).toContain('Version 3')
     expect(chip()).toBe(PAGES_TEXT.share.you)
@@ -149,9 +149,26 @@ describe('the page card', () => {
     expect(tab.getAttribute('href')).toBe(`/p/${ID}`)
     expect(tab.getAttribute('target')).toBe('_blank')
     expect(tab.getAttribute('rel')).toBe('noopener noreferrer')
-    const dl = screen.getByRole('link', { name: HTML_FRAME_TEXT.downloadLabel('Trip budget (final)') })
+    const dl = await screen.findByRole('link', { name: HTML_FRAME_TEXT.downloadLabel('Trip budget (final)') })
+    expect(screen.queryByTestId('page-no-download')).toBeNull()
     expect(dl.getAttribute('href')).toBe(`/p/${ID}/download`)
     expect(dl.getAttribute('download')).toBe('Trip budget (final).html')
+  })
+
+  it('a relay without the download route (0.1.11) keeps the preview, offers no Download, and says why', async () => {
+    const asked: string[] = []
+    vi.stubGlobal('fetch', async (u: string, init?: RequestInit) => {
+      asked.push(`${init?.method ?? 'GET'} ${u}`)
+      return String(u).endsWith('/download') ? new Response('404 Not Found', { status: 404 }) : Response.json(info())
+    })
+    show()
+    const c = await screen.findByTestId('page-card')
+    await new Promise((r) => setTimeout(r, 0))
+    expect(screen.queryByRole('link', { name: HTML_FRAME_TEXT.downloadLabel('Trip budget (final)') })).toBeNull()
+    expect((await screen.findByTestId('page-no-download')).textContent).toBe(PAGE_CARD_TEXT.noDownload)
+    expect(asked).toContain(`HEAD /p/${ID}/download`)
+    expect(c.querySelector('iframe')?.getAttribute('src')).toBe(`/p/${ID}/frame`)
+    expect(screen.getByRole('link', { name: HTML_FRAME_TEXT.newTabLabel('Trip budget (final)') })).toBeTruthy()
   })
 
   it('Expand opens the page full screen in a second sandboxed frame, closes on Escape, and focus goes back to Expand', async () => {

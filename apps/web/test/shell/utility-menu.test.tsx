@@ -190,6 +190,17 @@ describe('the folded utility group', () => {
     expect(menu()).toBeNull()
   })
 
+  it('closes when focus goes elsewhere even though focus was never inside the group (a hover opened it)', async () => {
+    const u = user()
+    render({ extra: <button type="button">Elsewhere</button> })
+    await u.hover(trigger())
+    expect(menu()).not.toBeNull()
+    expect(screen.getByRole('menu').contains(document.activeElement)).toBe(false)
+    expect(trigger()).not.toBe(document.activeElement)
+    act(() => screen.getByRole('button', { name: 'Elsewhere' }).focus())
+    expect(menu()).toBeNull()
+  })
+
   it('focus that a pointer put on the row is not keyboard focus and opens nothing', async () => {
     const u = user()
     render()

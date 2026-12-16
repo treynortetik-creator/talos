@@ -203,6 +203,7 @@
    cue in the phone header. */
 :root[data-brand="talos"] .frieze {
   --warn: var(--frieze-warn);
+  --focus: var(--talos-cream); /* light's black ring is invisible on the always-black chrome */
 }
 
 /* Tailwind 4: utilities map to the variables above (bg-bg, text-text-2, bg-accent, rounded-card, font-display, ...) */

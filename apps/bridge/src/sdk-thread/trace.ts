@@ -1,6 +1,6 @@
 // "Behind the curtain": the raw stream of an SDK thread, kept as `<home>/threads/<id>.trace.jsonl` (0600, in a 0700 folder), one JSON
 // line per item (an `SdkTraceItem` of packages/protocol/src/sdk-host.ts), oldest first, `seq` counting up for the life of the thread
-// (a roll never restarts it). A line written before v2 (`kind` instead of `type`) is read as the item it maps to. Kept: assistant text,
+// (a roll never restarts it, and `<id>.trace.seq` keeps the last one when retention drops lines). A line written before v2 (`kind` instead of `type`) is read as the item it maps to. Kept: assistant text,
 // local command output, each tool call with its input and ask state, tool results cut at 4 KB, file edits as unified diffs, turn results
 // with usage, and errors. Streamed text is folded through the coalescer (text-coalescer.ts): held in memory while it streams
 // (`live`), kept once as the finished message, or as an interrupted one when the stream breaks.
@@ -10,9 +10,11 @@
 import {
   closeSync,
   constants,
+  fstatSync,
   openSync,
   readdirSync,
   readFileSync,
+  readSync,
   renameSync,
   rmSync,
   statSync,
@@ -42,6 +44,8 @@ export type ApprovalState = 'pending' | SdkApprovalDecisionT
 
 export const traceDir = (home: string) => join(home, 'threads')
 export const tracePath = (home: string, thread: string) => join(traceDir(home), `${thread}.trace.jsonl`)
+/** The last seq assigned before retention dropped lines, so an emptied trace goes on from it. Holds the number only. */
+const seqPath = (home: string, thread: string) => join(traceDir(home), `${thread}.trace.seq`)
 /** The text a runner is streaming now, kept for the bridge process to read (the two are separate processes). Not a trace file: `prune` never lists it. */
 export const livePath = (home: string, thread: string) => join(traceDir(home), `${thread}.trace.live.json`)
 /** A live file nobody has touched for this long is a runner that died mid-stream: it shows nothing. */
@@ -588,13 +592,13 @@ export class TraceStore {
         size = 0
       }
       if (size + Buffer.byteLength(line) > TRACE_ROLL_BYTES && size > 0) renameSync(path, `${path}.1`)
-      const fd = openSync(
-        path,
-        constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW,
-        0o600,
-      )
+      const fd = openSync(path, constants.O_RDWR | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW, 0o600)
       try {
-        writeSync(fd, line)
+        // a crash or a short write can leave a torn last line: this item still starts on its own line
+        const end = fstatSync(fd).size
+        const last = Buffer.alloc(1)
+        const torn = end > 0 && readSync(fd, last, 0, 1, end - 1) === 1 && last[0] !== 0x0a
+        writeSync(fd, torn ? `\n${line}` : line)
       } finally {
         closeSync(fd)
       }
@@ -604,11 +608,21 @@ export class TraceStore {
     }
   }
 
-  private nextSeq(thread: string): number {
-    const have = this.seqs.get(thread)
-    if (have !== undefined) return have + 1
+  /** The seq the thread's next item gets. */
+  nextSeq(thread: string): number {
+    return (this.seqs.get(thread) ?? this.lastSeq(thread)) + 1
+  }
+
+  /** The newest seq on disk: of the kept items, or the mark retention left when it dropped newer ones. 0 for none. */
+  private lastSeq(thread: string): number {
+    let mark = 0
+    try {
+      mark = Number(readFileSync(seqPath(this.o.home, thread), 'utf8'))
+    } catch {
+      // nothing was ever dropped
+    }
     const evs = this.read(thread)
-    return (evs[evs.length - 1]?.seq ?? 0) + 1
+    return Math.max(Number.isSafeInteger(mark) ? mark : 0, evs[evs.length - 1]?.seq ?? 0)
   }
 
   /**
@@ -724,6 +738,7 @@ export class TraceStore {
     const cutoff = new Date(this.o.now() - TRACE_RETENTION_DAYS * 86_400_000).toISOString()
     for (const t of threads) {
       const path = tracePath(this.o.home, t)
+      let marked = false
       for (const p of [`${path}.1`, path]) {
         let text: string
         try {
@@ -740,6 +755,16 @@ export class TraceStore {
           }
         })
         if (keep.length === all.length) continue
+        // before the first line goes: keep the last seq, or a saved cursor would be ahead of everything written after a restart.
+        // A failed write never holds the retention back.
+        if (!marked && ThreadId.safeParse(t).success) {
+          try {
+            writeFileAtomic(seqPath(this.o.home, t), String(this.lastSeq(t)), 0o600)
+            marked = true
+          } catch (e) {
+            this.o.audit?.('sdk_trace_prune_failed', { thread: t, runtime: 'sdk', error: (e as Error).message })
+          }
+        }
         try {
           if (keep.length === 0) rmSync(p, { force: true })
           else writeFileAtomic(p, `${keep.join('\n')}\n`, 0o600)

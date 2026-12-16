@@ -24,7 +24,7 @@ export function createClientSend(
         void c.sendEntry(clientMsgId, began, c.mayAlreadyBeDelivered).catch((err) => {
           if (c.epoch === began) c.sendFailed(e, err)
         })
-      }
+      } else c.keepTap(clientMsgId) // no link: the tap is saved for the flush
     },
     async discardMessage(clientMsgId) {
       // Flagged first, so a flush half way through this message writes nothing more; then it waits for that step to end.

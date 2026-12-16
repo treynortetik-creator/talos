@@ -132,6 +132,7 @@ final class AppMenu: NSObject, NSMenuItemValidation {
   }
   private var expected: [[String]]?
   private var mainMenuWatch: NSKeyValueObservation?
+  private var pollTimer: Timer?
   /// Decides when to look, when to reinstall and when to wait; the rules live in Core so they are tested without AppKit.
   private lazy var scheduler = MenuRepairScheduler(
     clock: { Date() },
@@ -166,6 +167,15 @@ final class AppMenu: NSObject, NSMenuItemValidation {
     mainMenuWatch = NSApp.observe(\.mainMenu, options: [.new]) { [weak self] _, _ in
       MainActor.assumeIsolated { self?.repairSoon() }
     }
+    // A swap that posts nothing at all (a submenu replaced on an item) would otherwise stay until the next notification.
+    // The check is a few dozen string compares and does nothing when the menu is whole.
+    // `MenuRepairBudget.heldGap` is longer than this period, so a fight only the poll sees is still counted.
+    let poll = Timer(timeInterval: AppMenuPoll.period, repeats: true) { [weak self] _ in
+      MainActor.assumeIsolated { self?.repairSoon() }
+    }
+    poll.tolerance = 0.5
+    RunLoop.main.add(poll, forMode: .common)
+    pollTimer = poll
     let nc = NotificationCenter.default
     for name in [
       NSApplication.didBecomeActiveNotification, NSWindow.didBecomeKeyNotification, NSMenu.didAddItemNotification,

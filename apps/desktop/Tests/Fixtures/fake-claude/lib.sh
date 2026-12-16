@@ -79,8 +79,11 @@ spawn_holder() {
   local hp=$!
   sleep 0.2
   if [ -n "${FAKE_BRIDGE_PID_FILE:-}" ]; then
-    local ls; ls="$(LC_ALL=C ps -p "$hp" -o lstart= | sed 's/^ *//; s/ *$//')"
-    printf '{"pid":%d,"started_at":"%s","instance":"fake"}' "$hp" "$ls" > "$FAKE_BRIDGE_PID_FILE"
+    # started_at: ps's local text (an older app's form); started_utc: the same start as utc:<epoch ms> (what a new bridge also writes)
+    local ls us; ls="$(LC_ALL=C ps -p "$hp" -o lstart= | sed 's/^ *//; s/ *$//')"
+    us="$(LC_ALL=C TZ=UTC0 ps -p "$hp" -o lstart= | sed 's/^ *//; s/ *$//')"
+    us="utc:$(( $(TZ=UTC0 date -j -f '%a %b %e %H:%M:%S %Y' "$us" +%s) * 1000 ))"
+    printf '{"pid":%d,"started_at":"%s","started_utc":"%s","instance":"fake"}' "$hp" "$ls" "$us" > "$FAKE_BRIDGE_PID_FILE"
   fi
   [ -n "${FAKE_BOT_PID_FILE:-}" ] && printf '%d' "$hp" > "$FAKE_BOT_PID_FILE"
   [ -n "${FAKE_HOLDER_LOG:-}" ] && echo "$hp" >> "$FAKE_HOLDER_LOG"

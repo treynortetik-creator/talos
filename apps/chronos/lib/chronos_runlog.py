@@ -179,6 +179,24 @@ def usage_limit_evidence(cfg, a, ps, raw_text):
     return found
 
 
+# Claude Code's own wording when it found no sign-in ("Not logged in \u00b7 Please run /login"). "not logged into any GitHub hosts" (gh) is not it.
+LOGIN_TEXT_RE = re.compile(r"\bnot logged in\b[^\n]*/(login|status)|\bplease run /login\b", re.I)
+SIGN_IN_SUMMARY = ("The Claude sign-in was not found on this Mac, so the run could not start. This is not a permissions problem: "
+                   "do not widen the job's permissions. Sign in to Claude Code, then press Run now.")
+
+
+def login_failure(a, ps, raw_text, err):
+    """True when a failed run ended because Claude Code found no sign-in. Evidence is its own wording in the final error result; with no
+    result, in the error stream, or in the raw output only when none of it parsed as a stream (plain text). A run the watchdog killed is
+    never classified, and a stream's tool output (gh saying it is not logged in) is not evidence."""
+    if getattr(a, "timed_out", 0):
+        return False
+    res = ps["result"]
+    if res:
+        return bool(res.get("is_error")) and bool(LOGIN_TEXT_RE.search(str(res.get("result") or "")))
+    return bool(LOGIN_TEXT_RE.search(err + ("\n" + raw_text if not ps["parsed"] else "")))
+
+
 def limit_hold_seconds(found, now):
     """How long the job rests: to a minute after the rejected window's reset, never past that window's cap; an hour when no reset is known."""
     if not found or found.get("reset") is None:
@@ -199,8 +217,9 @@ def retry_verdict(cfg, job, ds, kind, hold_s, at):
         for key, fire in C.slots(job, day):
             if key == ds:
                 grace = 0 if job.get("once") else cfg["grace_min"]
-                back = at + datetime.timedelta(seconds=hold_s)
-                if fire + datetime.timedelta(minutes=grace) <= back < fire + datetime.timedelta(minutes=C.window_minutes(job)):
+                utc = C.localize(at).astimezone(datetime.timezone.utc) + datetime.timedelta(seconds=hold_s)
+                back = utc.astimezone(C.zone_info()).replace(tzinfo=None)     # the hold is real seconds, like the window
+                if fire + datetime.timedelta(minutes=grace) <= back and C.window_open(fire, back, job):
                     return "retry"
                 return "late_once" if job.get("once") else "late"
     except (ValueError, TypeError, KeyError, AttributeError):
@@ -300,9 +319,20 @@ def record(cfg, a):
     a.usage_limited = usage_limit_evidence(cfg, a, ps, raw_text) if getattr(a, "launch_stalled", 0) and not getattr(a, "command", 0) else None
     if getattr(a, "launch_stalled", 0):
         ok = False
+    signed_out = False
+    if not ok and not a.usage_limited and not getattr(a, "command", 0):
+        err = ""
+        try:
+            with open(a.err, encoding="utf-8", errors="replace") as fh:
+                err = fh.read()
+        except OSError:
+            pass
+        signed_out = login_failure(a, ps, raw_text, err)
     row["ok"] = bool(ok)
     row.update(run_fields(cfg, a, ok))
     hold_s, verdict = 0, None
+    if signed_out:
+        row["reason"] = "not_signed_in"
     if a.usage_limited:
         hold_s = limit_hold_seconds(a.usage_limited, a.end)
         try:
@@ -336,6 +366,8 @@ def record(cfg, a):
         sys.stderr.write("runlog: could not save rate limits: %r\n" % e)
     if a.usage_limited:
         print("usage_limited %d %s" % (hold_s, verdict))
+    elif signed_out:
+        print("not_signed_in")
     else:
         print("ok" if ok else "fail")
 
@@ -579,7 +611,7 @@ def claim_run(cfg, jid, req, at=None):
             f = C.fire_dt(job, d)
         if at < f:
             return {"ok": False, "reason": "not_due"}
-        if at >= f + datetime.timedelta(minutes=C.window_minutes(job)):
+        if not C.window_open(f, at, job):
             return {"ok": False, "reason": "window_passed"}
         if C.is_times(job) and C.newer_slot_started(job, ds, at):
             return {"ok": False, "reason": "window_passed"}      # superseded: a later slot has started and covers this one
@@ -671,6 +703,8 @@ def schedule_run(cfg, row):
         pass
     if row.get("reason") == "usage_limited":
         out["summary"] = ("The plan's usage limit was reached, so it did not start. " + LIMIT_SUMMARY.get(row.get("retry"), LIMIT_SUMMARY["manual"]))[:280]
+    if row.get("reason") == "not_signed_in":
+        out["summary"] = SIGN_IN_SUMMARY[:280]
     note = late_note(cfg, jid, ds, rid)
     if note:
         out["late_note"] = note[:280]
@@ -1037,7 +1071,7 @@ def health(cfg, at=None):
                 # a missed slot is not news when the next one covers it: report only two missed slots in a row
                 born = str(j.get("created") or "")[:10]
                 past = [(f, C.slot_state(cfg, j, d, k, f, at)) for d in days for k, f in C.slots(j, d) if f <= at and not (born and C.day_str(d) < born)]
-                end = lambda f: f + datetime.timedelta(minutes=C.window_minutes(j))
+                end = lambda f: C.window_end(f, j)
                 if any(a[1] == "missed" and b[1] == "missed" and at - end(b[0]) <= datetime.timedelta(hours=24) for a, b in zip(past, past[1:])):
                     add("missed_recently", j["id"])
             elif j.get("enabled") is True and C.clock_on(j):
@@ -1045,7 +1079,7 @@ def health(cfg, at=None):
                 for d in ([C.parse_once(j["once"]).date()] if j.get("once") else days):
                     if born and C.day_str(d) < born:
                         continue            # a day before the job existed was never missed
-                    if C.day_state(cfg, j, d, at) == "missed" and at - (C.fire_dt(j, d) + datetime.timedelta(minutes=C.window_minutes(j))) <= datetime.timedelta(hours=24):
+                    if C.day_state(cfg, j, d, at) == "missed" and at - C.window_end(C.fire_dt(j, d), j) <= datetime.timedelta(hours=24):
                         add("missed_recently", j["id"])
                         break
         except Exception:
@@ -1085,12 +1119,12 @@ def stalled_in_window(cfg, at):
             if C.is_times(j):
                 for d in (at.date() - datetime.timedelta(days=1), at.date()):
                     for k, f in C.slots(j, d):
-                        if os.path.exists(C.stalled_path(cfg, j["id"], k)) and at < f + datetime.timedelta(minutes=C.window_minutes(j)):
+                        if os.path.exists(C.stalled_path(cfg, j["id"], k)) and C.window_open(f, at, j):
                             out.append({"id": j["id"], "ds": k})
                 continue
             ds_list = [day_str_of_once(j)] if j.get("once") else [C.day_str(at.date() - datetime.timedelta(days=1)), C.day_str(at.date())]
             for ds in ds_list:
-                if os.path.exists(C.stalled_path(cfg, j["id"], ds)) and at < C.fire_dt(j, datetime.date.fromisoformat(ds)) + datetime.timedelta(minutes=C.window_minutes(j)):
+                if os.path.exists(C.stalled_path(cfg, j["id"], ds)) and C.window_open(C.fire_dt(j, datetime.date.fromisoformat(ds)), at, j):
                     out.append({"id": j["id"], "ds": ds})
         except Exception:
             continue
@@ -1215,7 +1249,7 @@ def wait_notices(cfg, at=None, prev_beat=""):
                     os.close(os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
                 except FileExistsError:
                     continue
-                end = f + datetime.timedelta(minutes=C.window_minutes(j))
+                end = C.window_end(f, j)
                 name = re.sub(r"[|\r\n]+", " ", str(j.get("name") or j["id"]))
                 out.append("%s|%s|%s is waiting for your agent session (due %s; runs if it's back before %s)." % (
                     j["id"], ds, name, C.fmt_clock(f.hour, f.minute), C.fmt_clock(end.hour, end.minute)))

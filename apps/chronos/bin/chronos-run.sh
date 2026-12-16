@@ -333,6 +333,9 @@ if [ -n "$stalled" ]; then
   exit 0
 fi
 
+# a run that failed because Claude Code found no sign-in: the notice says so, never "permissions" (issue 1780)
+signin_note() { [ "${OKREC:-}" = not_signed_in ] && printf ' The Claude sign-in was not found on this Mac. This is not a permissions problem, so do not widen the job'"'"'s permissions: sign in to Claude Code, then press Run now.'; return 0; }
+
 if [ -n "$EVENT" ]; then
   # event run: success = a clean exit inside the watchdog with no error result. Chronos writes the done-marker and the
   # report from the final message; the job itself writes no markers (an event run must not suppress the clock run).
@@ -347,7 +350,7 @@ if [ -n "$EVENT" ]; then
     fi
   else
     echo "$(date '+%F %T') FAIL $id event $EHASH rc=$rc timed_out=${timed_out:-0}"
-    [ "$MODE" = "never" ] || notify job_failed "Chronos: $id event run ($ETYPE $EHASH) did not finish (exit $rc${timed_out:+, killed by the watchdog}). Log: $LOG"
+    [ "$MODE" = "never" ] || notify job_failed "Chronos: $id event run ($ETYPE $EHASH) did not finish (exit $rc${timed_out:+, killed by the watchdog}).$(signin_note) Log: $LOG"
   fi
   [ -n "$RUN_ID" ] && [ -f "$REPORT" ] && cp "$REPORT" "$CH_STATE/reports/$id-$D-$RUN_ID.md" 2>/dev/null
   if [ -f "$RAN" ] && [ "$rc" -eq 0 ] && [ -z "$timed_out" ]; then write_status ok; elif [ -n "$timed_out" ]; then write_status timed_out; else write_status failed; fi
@@ -364,7 +367,7 @@ if [ -n "$RESTRICTED" ]; then
   if [ ! -f "$RAN" ] && [ "$rc" -eq 0 ] && [ -z "$timed_out" ] && [ "$OKREC" = "ok" ]; then touch "$RAN"; cp "$LOG" "$REPORT" 2>/dev/null; fi
 else
   if [ ! -f "$RAN" ] && { [ -z "$CH_REQUIRE_MARKER" ] || [ "$KIND" = command ]; } && [ "$rc" -eq 0 ] && [ -z "$timed_out" ]; then touch "$RAN"; fi
-  record schedule >/dev/null || true
+  OKREC="$(record schedule)" || OKREC=""
 fi
 rm -f "$RAW" "$ERRF"
 # a command writes no report of its own: the tail of its output is the report (notices and notify=always show it)
@@ -382,7 +385,7 @@ else
   touch "$FAILED"
   echo "$(date '+%F %T') FAIL $id rc=$rc timed_out=${timed_out:-0}"
   chx notice "$id" "$D" "$LOG" "$REPORT" failed 2>&1 || true
-  [ "$MODE" = "never" ] || notify job_failed "Chronos: $id did not finish (exit $rc${timed_out:+, killed by the watchdog}). Log: $LOG"
+  [ "$MODE" = "never" ] || notify job_failed "Chronos: $id did not finish (exit $rc${timed_out:+, killed by the watchdog}).$(signin_note) Log: $LOG"
 fi
 [ -n "$RUN_ID" ] && [ -f "$REPORT" ] && cp "$REPORT" "$CH_STATE/reports/$id-$D-$RUN_ID.md" 2>/dev/null     # v0.3.0: one report per run; the per-day path stays a copy of the latest
 if [ -f "$RAN" ]; then write_status ok; elif [ -n "$timed_out" ]; then write_status timed_out; else write_status failed; fi

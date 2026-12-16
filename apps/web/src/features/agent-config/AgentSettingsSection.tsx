@@ -2,10 +2,10 @@
 // allowlisted fields that changed. Read-only while the Mac is offline.
 import type { AgentConfigT } from '@talos-app/protocol'
 import { type ReactNode, useEffect, useId, useMemo, useState } from 'react'
-import { Link } from 'react-router'
 import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
 import { capital, hostWords, useHost } from '../../lib/hostWords.ts'
 import { Button, Input } from '../../ui/index.ts'
+import { Link } from '../../ui/link.tsx'
 import type { SettingsSectionProps } from '../contracts.ts'
 import { connectionRefusal, friendlyPatchError } from '../threads/manage/useThreadPatch.ts'
 import { AgentRecover } from './AgentRecover.tsx'

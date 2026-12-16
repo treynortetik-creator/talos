@@ -25,6 +25,7 @@ import math
 import os
 import re
 import time
+import unicodedata
 from collections import defaultdict
 
 DAILY_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})\.md$")
@@ -94,6 +95,21 @@ def event_time(path, text, now=None):
     return out
 
 
+def fold(s):
+    """The one spelling both sides of a keyword match use: casefolded, accents on Latin letters dropped (Zoë = zoe), composed
+    again so a decomposed file reads like a composed query. Marks on other scripts (й, が, Hindi vowels) are kept."""
+    if s.isascii():
+        return s.lower()
+    d = unicodedata.normalize("NFD", s.casefold())
+    return unicodedata.normalize("NFC", re.sub("(?<=[\\x00-\\u024f])[\\u0300-\\u036f]+", "", d))
+
+
+def words(s):
+    """The folded words of `s`: runs of letters, digits, combining marks and inner hyphens, in any script."""
+    kept = "".join(c if c == "-" or unicodedata.category(c)[0] in "LNM" else " " for c in fold(s))
+    return [w for w in (x.lstrip("-") for x in kept.split()) if w]
+
+
 def origin(rel):
     """Where a note lives, from its folder alone: transcript | wiki | memory | learnings | notes."""
     parts = [p.lower() for p in rel.replace("\\", "/").split("/")]
@@ -151,7 +167,7 @@ def meta_line(row):
 
 
 def term_coverage(qterms, text):
-    low = text.lower()
+    low = fold(text)
     return sum(t in low for t in qterms) / float(len(qterms)) if qterms and low else None
 
 
@@ -164,7 +180,8 @@ def coverage(qterms, results, text_of, root, now=None):
                          "world: re-query before concluding it is not recorded."]}
     covered = set()
     for r in results:
-        blob = " ".join(str(r.get(x) or "") for x in ("file", "heading", "chunk", "snippet")).lower()
+        blob = " ".join(str(r.get(x) or "") for x in ("file", "heading", "chunk", "snippet"))
+        blob = fold(blob)
         covered |= set(t for t in qterms if t in blob)
     missing = sorted(qterms - covered)
     # corroborated = found by BOTH search arms; "rerank" only reorders, so it is never a second arm

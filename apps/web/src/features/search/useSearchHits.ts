@@ -105,9 +105,15 @@ export function useSearchHits(text: string, opts: { threadId?: string; limit?: n
             refresh = cursor !== null && !next.nextCursor && hits.length < next.totalEstimate
             pending = false
             show(refresh ? 'Search results changed while you were reading. Refresh to search again.' : undefined)
-          } catch {
+          } catch (e) {
             if (mine !== gen.current) return
             pending = false
+            // the Mac dropped the ranking this cursor belongs to: retrying the cursor cannot work, so offer a fresh search
+            if (cursor !== null && e instanceof TalosClientError && e.code === 'bad_query') {
+              page = { ...page, nextCursor: null }
+              refresh = true
+              return show('Search results changed while you were reading. Refresh to search again.')
+            }
             show(refresh ? 'Could not refresh results. Try again.' : 'Could not load more results. Try again.')
           }
         }

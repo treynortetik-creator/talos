@@ -47,6 +47,31 @@ const deadMacBackoffMs = (tries: number) => Math.min(2 ** (tries - 1), 8) * 3_60
 /** Stores with a day-6 warning on its way: a sweep that finds one does not start a second. */
 const warnInFlight = new WeakSet<object>()
 
+/**
+ * The id of the message an owner frame carries, as the apps and its receipts know it ('' when the frame names none);
+ * undefined for a frame with no message row (a card decision, a settings change).
+ */
+function ownerMessageId(ctx: UndeliveredCtx, type: string, f: Record<string, unknown>): string | undefined {
+  const nativeReply = type === NATIVE_ACT_TYPE && ctx.nativeApproveCard(f.body) === undefined
+  if (type !== 'message' && type !== 'voice_note' && type !== 'share.item' && !nativeReply) return undefined
+  // a share's owner row (via 'share') was stored under the same id as the message inside the share.item frame
+  if (type === 'share.item') return String((f.message as { id?: unknown } | undefined)?.id ?? '')
+  return nativeReply ? nativeReplyMessageId(String(f.id ?? '')) : String(f.client_msg_id ?? '')
+}
+
+/**
+ * True when the Mac's receipts say the agent got the message: the bridge sends `delivered` only after the hand-over, and its
+ * `consumed` ack after that. A socket that drops in between loses the ack, not the message (#1609).
+ */
+function agentGotIt(ctx: UndeliveredCtx, msgId: string): boolean {
+  try {
+    const receipt = ctx.d.store.getMeta(msgId).receipt
+    return receipt === 'delivered' || receipt === 'seen'
+  } catch {
+    return false // a meta row that no longer opens proves nothing; it must not stop the reports after it
+  }
+}
+
 export const undeliveredFrames = {
   /** The card an owner frame decides (a `card.resolve`, or an Approve tapped on a notification), if it decides one. */
   decisionCard(this: UndeliveredCtx, type: string, f: Record<string, unknown>): string | undefined {
@@ -71,6 +96,7 @@ export const undeliveredFrames = {
    * deletes them (the outbox row and the stored frame go together at the end of the buffer window). A message or voice
    * note gets a `not_delivered` receipt, kept in message meta so `ready` and history still carry it; a card decision or a
    * settings change has no row to put a receipt on, so it gets a plain system row, unless the Mac did decide that card.
+   * A message whose receipts already say the agent got it keeps them and is not reported.
    * Once per frame (`nd:` id), so a crash between the report and the sweep repeats nothing.
    */
   reportUndelivered(this: UndeliveredCtx): string[] {
@@ -83,21 +109,16 @@ export const undeliveredFrames = {
         if (store.seen(`nd:${row.frame_id}`) !== undefined) continue
         const report = store.db.transaction((): boolean => {
           const f = row.body as Record<string, unknown>
-          const nativeReply = row.type === NATIVE_ACT_TYPE && this.nativeApproveCard(f.body) === undefined
-          if (row.type === 'message' || row.type === 'voice_note' || row.type === 'share.item' || nativeReply) {
-            // a share's owner row (via 'share') was stored under the same id as the message inside the share.item frame
-            const msgId =
-              row.type === 'share.item'
-                ? String((f.message as { id?: unknown } | undefined)?.id ?? '')
-                : nativeReply
-                  ? nativeReplyMessageId(String(f.id ?? ''))
-                  : String(f.client_msg_id ?? '')
+          const msgId = ownerMessageId(this, row.type, f)
+          if (msgId !== undefined) {
             if (!msgId) return false
-            store.setReceipt(msgId, 'not_delivered', row.thread_id ?? undefined)
-            after.push(() => {
-              this.clearQueuedTimer(msgId)
-              this.fanOut(mkFrame(this.d.clock, 'receipt', { message_id: msgId, state: 'not_delivered' }))
-            })
+            if (!agentGotIt(this, msgId)) {
+              store.setReceipt(msgId, 'not_delivered', row.thread_id ?? undefined)
+              after.push(() => {
+                this.clearQueuedTimer(msgId)
+                this.fanOut(mkFrame(this.d.clock, 'receipt', { message_id: msgId, state: 'not_delivered' }))
+              })
+            }
           } else if (!this.cardDecidedOnMac(row.type, f)) {
             const approveId = row.type === NATIVE_ACT_TYPE ? this.nativeApproveCard(f.body) : undefined
             // A tap that never reached the Mac did nothing there: the card is still pending on the Mac, so it is here too.
@@ -215,9 +236,11 @@ export const undeliveredFrames = {
   warnDeadMacUnguarded(this: UndeliveredCtx): void {
     undeliveredFrames.warnHeldProblems.call(this)
     const store = this.d.store
-    const oldest = store.oldestUndeliveredOwner(this.bridgeIsTwoStage(), (type, body) =>
-      this.cardDecidedOnMac(type, body as Record<string, unknown>),
-    )
+    const oldest = store.oldestUndeliveredOwner(this.bridgeIsTwoStage(), (type, body) => {
+      const f = body as Record<string, unknown>
+      const msgId = ownerMessageId(this, type, f)
+      return msgId === undefined ? this.cardDecidedOnMac(type, f) : agentGotIt(this, msgId)
+    })
     if (oldest === null) {
       if (store.getState('dead_mac_warned') !== null) store.setState('dead_mac_warned', '')
       if (store.getState(DEAD_MAC_TRIES_KEY) !== null) store.setState(DEAD_MAC_TRIES_KEY, '')

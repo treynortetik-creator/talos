@@ -10,6 +10,11 @@ export function onMessageStored(ctx: FrameContext, frame: FrameOf<'message.store
   const prior = findMessage(frame.client_msg_id)
   upsertMessage({
     ...withSeq(frame.message, frame),
+    // The bubble keeps the time the owner sent it: the relay's stored copy is stamped when it arrived, which for a message
+    // that waited in the outbox is the delivery time, minutes later.
+    ...(prior?.author === 'owner' && frame.message.author === 'owner' && prior.created_at
+      ? { created_at: prior.created_at }
+      : {}),
     ...(lostIds.has(frame.client_msg_id)
       ? { receipt: 'not_delivered' as const }
       : prior?.receipt

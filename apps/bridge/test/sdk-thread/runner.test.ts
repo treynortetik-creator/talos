@@ -40,6 +40,7 @@ import { type AccountProblemCode, accountProblem, accountSentence } from '../../
 import { makeDescendantWatch } from '../../src/sdk-thread/descendants.ts'
 import { DEFAULT_BOUNDS } from '../../src/sdk-thread/group.ts'
 import type { SdkQuery, SdkQueryFn, SdkStore, SdkThreadPort, StoredSdk } from '../../src/sdk-thread/port.ts'
+import { CUT_TOOLS_LINE } from '../../src/sdk-thread/rerun.ts'
 import { SdkThreadRunner } from '../../src/sdk-thread/runner.ts'
 import { fileSdkStore } from '../../src/sdk-thread/store.ts'
 import { makeSdkLink, restartAfterSignIn } from '../../src/supervisor/sdk-wiring.ts'
@@ -729,6 +730,87 @@ describe('a bridge restart', () => {
     expect(r.sdk.children.length).toBe(1)
   })
 
+  /** A restore that finds the last bridge's child group still there: it cannot be ended until `old.dies()`. */
+  const withOldGroup = (s: StoredSdk) => {
+    let dead = false
+    const pid = process.pid // a live process stands for the old child; no signal is really sent
+    s.entry.pane_pid = pid
+    s.start = 'old start'
+    const r = seeded(s)
+    const runner = new SdkThreadRunner({
+      ...r.port,
+      bounds: { interruptMs: 10, initMs: 1000, termMs: 0, killMs: 0, graceMs: 0 },
+      proc: {
+        identity: { processStartTime: () => (dead ? 'another process' : 'old start'), processGroup: () => pid },
+        sleep: async () => {},
+        signal: () => true,
+        watch: makeDescendantWatch({ read: async () => [] }),
+      },
+    })
+    const dies = () => {
+      dead = true
+    }
+    return { ...r, runner, old: { dies } }
+  }
+
+  it('keeps the owed message while the old session cannot be ended, and the owner’s Restart delivers it once it can', async () => {
+    const r = withOldGroup(was('busy', { owed: true, rerunNext: true }))
+    await r.runner.restore()
+    await flush()
+    expect(r.runner.stateOf('trip')).toBe('failed')
+    await r.runner.restart('trip', false) // still there: no second child, and the file keeps the message owed
+    await flush()
+    expect(r.sdk.children.length).toBe(0)
+    expect(stored(r)).toMatchObject({ owed: true, rerunNext: true })
+    r.old.dies()
+    await r.runner.restart('trip', false)
+    await flush()
+    expect(r.runner.stateOf('trip')).toBe('running')
+    expect(words(r)).toEqual([[WORKER_POINTER_TEXT]])
+    expect(stored(r)?.owed).toBe(false)
+  })
+
+  it('runs a text-only turn the restart cut once, though the old session could not be ended at first', async () => {
+    const r = withOldGroup(was('busy', { turn: { tools: false, rerun: false } }))
+    await r.runner.restore()
+    await flush()
+    expect(r.sdk.children.length).toBe(0)
+    r.old.dies()
+    await r.runner.restart('trip', false)
+    await flush()
+    expect(words(r)).toEqual([[WORKER_POINTER_TEXT]])
+    expect(stored(r)?.turn).toEqual({ tools: false, rerun: true })
+  })
+
+  it('tells the thread once about a cut turn that had used tools, though the old session cannot be ended', async () => {
+    const r = withOldGroup(was('busy', { turn: { tools: true, rerun: false } }))
+    await r.runner.restore()
+    await flush()
+    expect(r.posts).toEqual([['trip', CUT_TOOLS_LINE]])
+    const next = withOldGroup(stored(r) as StoredSdk) // the bridge restarts again, the old group still there
+    await next.runner.restore()
+    await flush()
+    expect(next.posts).toEqual([])
+    next.old.dies()
+    await next.runner.restart('trip', false)
+    await flush()
+    expect(words(next)).toEqual([[]]) // a session starts, nothing is typed
+  })
+
+  it('arms the retry of a failure that can clear, though the old session cannot be ended yet', async () => {
+    const s = was('failed', { owed: true, retryable: true })
+    const r = withOldGroup(s)
+    await r.runner.restore()
+    await flush()
+    r.clock.advance(30_000) // the first retry finds the old group and starts nothing
+    await flush()
+    expect(r.sdk.children.length).toBe(0)
+    r.old.dies()
+    r.clock.advance(60_000)
+    await flush()
+    expect(words(r)).toEqual([[WORKER_POINTER_TEXT]])
+  })
+
   it('leaves a session that was waiting parked until its next message, which resumes it', async () => {
     const r = seeded(was('live'))
     await r.runner.restore()
@@ -937,6 +1019,50 @@ describe('a crash', () => {
     const n = r.sdk.children.length
     expect(await r.runner.notify('trip')).toBe('failed')
     expect(r.sdk.children.length).toBe(n)
+  })
+
+  /** Crashes `trip` until the crash loop fails it. */
+  const tripCrashLoop = async (r: Rig) => {
+    for (let i = 0; i < 6 && r.runner.stateOf('trip') !== 'failed'; i++) {
+      await r.runner.notify('trip')
+      await flush()
+      r.sdk.last()?.finishTurn()
+      await flush()
+      r.sdk.last()?.exit(1)
+      await flush()
+    }
+    // one more message: this start reaches the crash-loop refusal itself, past the hold stamp
+    expect(await r.runner.notify('trip')).toBe('failed')
+    expect(stored(r)?.entry.error?.code).toBe('crash_loop')
+  }
+
+  it('a later message held by the cap after a crash_loop failure waits anew, and starts when the slot frees (#1594)', async () => {
+    let busyElsewhere = 0
+    const r = mk({ maxLive: 1, elsewhere: () => busyElsewhere })
+    await tripCrashLoop(r)
+    r.clock.advance(60 * 60_000) // well outside the crash window
+    busyElsewhere = 1
+    expect(await r.runner.notify('trip')).toBe('held')
+    expect(r.audits.some(([a]) => a === 'sdk_hold_expired')).toBe(false)
+    const before = r.sdk.children.length
+    busyElsewhere = 0
+    r.clock.advance(31_000)
+    await flush()
+    expect(r.sdk.children.length).toBe(before + 1)
+  })
+
+  it('drops a hold stamp with no message owed at a restart, one an older bridge left included (#1594)', async () => {
+    const first = mk()
+    await tripCrashLoop(first)
+    first.runner.detach()
+    const store = first.store as MemStore
+    const saved = store.map.get('trip') as StoredSdk
+    store.map.set('trip', { ...saved, holdSince: first.clock.now() })
+    const r = mk({ store, maxLive: 1, elsewhere: () => 1 })
+    r.clock.advance(first.clock.now() - r.clock.now() + 60 * 60_000)
+    expect(await r.runner.notify('trip')).toBe('held')
+    expect(r.audits.some(([a]) => a === 'sdk_hold_expired')).toBe(false)
+    expect(r.audits.some(([a]) => a === 'sdk_start_held')).toBe(true)
   })
 })
 

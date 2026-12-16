@@ -430,8 +430,9 @@ the documented maximum, is about 280 characters), so the bridge cuts its validat
 | `state_rev`    | `sha256` over (`ds`, day state, claim owner run id, last run id, paused, held, `session_beat_age_s` bucket: under 3 min or over) plus, added by the adapter, `wait_reason`                                                                     | runs, pauses, stalls, holds, session coming or going. Drives re-fetch                                                                                                  |
 
 **The approved record (N1; Chronos-owned, the only source of truth for "what the owner approved").** It lives at
-`<state_dir>/approved/<id>.json` with mode 0600: `{content_hash, prompt, guard, approved_at, via}`, where `via` is one
-of `api_apply`, `ui`, `adopt` or `migrate`.
+`<state_dir>/approved/<id>.json` with mode 0600: `{content_hash, prompt, guard, permissions, allowed_tools, approved_at, via}`, where `via` is one
+of `api_apply`, `ui`, `adopt` or `migrate`. `permissions` and `allowed_tools` are the mode and tools as approved (#1765); a record
+written before they were kept has neither, which the review card reads as "approved tools unknown", never "unchanged".
 
 - **Writer.** Only `apply_change` writes it, inside the same flock as the record and the prompt, so a write and its
   approval can't come apart. The Chronos UI calls `apply_change` too, and a UI save is an approval: it's token-gated
@@ -1041,8 +1042,9 @@ and `workers.status`, both already sent.
 
 **Body, in order:**
 
-1. **When:** `when_text`, the next three runs, and the catch-up window ("Still runs if your agent is back within
-   3 h").
+1. **When:** `when_text`, the next three runs, and, for a job that runs in the live session only
+   (`runsInSession`), the catch-up window ("Still runs if your agent is back within 3 h"). A held job shows "Paused
+   until you review the change." instead of next runs and the window.
 2. **How it runs:**
    - runner in words: "In your live session (a sub-agent does the work)", "In the background, with no session", or
      "Session, with a background backup (set outside Talos)";
@@ -1110,7 +1112,7 @@ One banner shows the worst issue first, with the mascot `worried` at 24 px, plai
 | `headless_blocked`            | "Background runs are off until this is fixed. Session jobs are unaffected."                         | [How to fix] · [Retry] |
 | `launch_stalled` / `run_hung` | "A background run is stuck: <name>."                                                                | [How to fix]           |
 | `adapter_timeout`             | "Your scheduler didn't answer in 15 s."                                                             | [How to fix]           |
-| `held_jobs`                   | "<n> jobs changed outside the app and are on hold."                                                 | [Review]               |
+| `held_jobs`                   | "<n> jobs changed outside the app and are on hold: <names> and N more."                             | [Review]               |
 | `registry_synced_folder`      | "Your scheduler's files are in a synced folder. Two Macs could run the same job."                   | [How to fix]           |
 | `legacy_both_runner`          | "<n> jobs still have a background backup."                                                          | [How to fix]           |
 | `missed_recently`             | "<n> jobs were missed in the last day."                                                             | [Show]                 |
@@ -1446,7 +1448,7 @@ card shows the **normalized** record exactly as it will be written.
   - **As**: "Full permissions, nobody watching" or "Read-only: …".
   - **Where**: "In your live session" or "In the background".
   - **Posts to**: the result thread.
-  - **Proposed by**: "{agent}" or "your form".
+  - **Proposed by**: "{agent}", "your form", or "Changed outside the app" for an adopt (the wire `proposed_by` stays `owner_form`, so older apps accept the card).
 - **Body:**
   - create: the prompt (≤ 16 KiB);
   - update: the capped line diff (S2.4);

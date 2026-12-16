@@ -33,6 +33,7 @@ import { HealthBanner } from '../health/HealthBanner.tsx'
 import { useMacMascotState } from '../health/useMacMascotState.ts'
 import { snoozeUntil } from '../inbox/logic.ts'
 import { offerUndo, UndoStrip } from '../inbox/undo.tsx'
+import { newestSeq } from '../threads/newestMessage.ts'
 import { readUpTo } from '../threads/readSeq.ts'
 import { buildHome, type HomeRow } from './groups.ts'
 import { SetupCard } from './SetupCard.tsx'
@@ -245,7 +246,7 @@ function HomeScreenInner({ navigate }: { navigate: NavigateFunction }) {
       // Home holds the thread list, not its messages: the seq the relay reported stands in when none are loaded. A mark of
       // 0 would clear the badge here and let the next `ready` put it back, so with nothing known nothing is sent.
       const st = client.store.getState()
-      const upTo = Math.max(ownValue(st.messages, row.thread.id)?.at(-1)?.seq ?? 0, readUpTo(st))
+      const upTo = Math.max(newestSeq(ownValue(st.messages, row.thread.id)), readUpTo(st))
       if (upTo > 0) client.markThreadRead(row.thread.id, upTo)
     }
     if (row.kind === 'snoozed') {

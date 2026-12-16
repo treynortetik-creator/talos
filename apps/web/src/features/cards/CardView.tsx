@@ -15,6 +15,7 @@ import {
   cardOffersAlways,
   type DialogTabAnswerT,
   type Host,
+  isAgentCardKind,
   isAlwaysKind,
   isBodyEditable,
   permissionCardAllowsPrimary,
@@ -74,6 +75,7 @@ import { alwaysToolShown, PermissionCardLive, sessionRulesShown } from './Permis
 import { pushApproveFallbackLine, runPushApprove } from './pushApprove.ts'
 import { ThemePreview, themeOfCard } from './ThemePreview.tsx'
 import { useClearUnsentOnReconnect } from './useClearUnsentOnReconnect.ts'
+import { useFocusStatusOnResolve } from './useFocusStatusOnResolve.ts'
 import { type PermissionReview, useDismissUnavailableReview, usePermissionReview } from './usePermissionReview.ts'
 import { copyText, formatExpiry, prefersReducedMotion, revealHidden, useRelayNow } from './util.ts'
 
@@ -236,6 +238,7 @@ function CardView({
   const expired = isExpiredNow(card, now)
   const line = collapseLine(card, { agent, timeZone, nowMs: now, host })
   const live = card.state === 'pending' && !altered && !expired
+  useFocusStatusOnResolve(rootRef, Boolean(line) && !altered)
 
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState<EditDraft>({ fields: {}, body: undefined })
@@ -491,7 +494,9 @@ function CardView({
   )
 
   // A card that ran out of time unseen (past `expires_at`, or the relay already marked it expired).
-  const lapsed = expired || card.state === 'expired' || card.resolution?.action === 'expired'
+  // Ask again only on a card the agent itself minted: it can re-issue that one. A card the bridge made has no agent behind it.
+  const lapsed =
+    isAgentCardKind(card.kind) && (expired || card.state === 'expired' || card.resolution?.action === 'expired')
   const askAgain = async () => {
     if (ask.kind === 'sending') return
     setAsk({ kind: 'sending' })
@@ -544,6 +549,7 @@ function CardView({
         <button
           type="button"
           className="flex min-h-11 w-full items-center gap-2 text-left"
+          data-card-status=""
           aria-expanded={expanded}
           onClick={() => setExpanded((v) => !v)}
         >
@@ -675,7 +681,12 @@ function CardView({
         <h3 id={titleId} className="min-w-0 flex-1 break-words text-lg font-medium text-text">
           {revealHidden(card.title)}
         </h3>
-        <OverflowMenu open={menuOpen} onToggle={() => setMenuOpen((v) => !v)} onClose={() => setMenuOpen(false)}>
+        <OverflowMenu
+          title={card.title}
+          open={menuOpen}
+          onToggle={() => setMenuOpen((v) => !v)}
+          onClose={() => setMenuOpen(false)}
+        >
           <MenuItem
             onClick={() => {
               setDetailsOpen(true)

@@ -36,7 +36,8 @@ export function HtmlFrameCard({
   frameSrc: string
   /** A tab of its own (top level, safe: the relay serves the page sandboxed or inside its own wrapper). */
   newTabHref: string
-  downloadHref: string
+  /** Left out when there is nothing to download from: no Download link. */
+  downloadHref?: string | undefined
   /** False while the page cannot load yet: no links, no Expand, and `placeholder` where the page goes. */
   published?: boolean
   ready?: boolean
@@ -69,15 +70,17 @@ export function HtmlFrameCard({
                 <IconLink width={16} height={16} />
                 <span className="hidden sm:inline">{HTML_FRAME_TEXT.newTab}</span>
               </a>
-              <a
-                href={downloadHref}
-                download={htmlDownloadName(name)}
-                aria-label={HTML_FRAME_TEXT.downloadLabel(name)}
-                className={BUTTON}
-              >
-                <IconArrowDown width={16} height={16} />
-                <span className="hidden sm:inline">{HTML_FRAME_TEXT.download}</span>
-              </a>
+              {downloadHref && (
+                <a
+                  href={downloadHref}
+                  download={htmlDownloadName(name)}
+                  aria-label={HTML_FRAME_TEXT.downloadLabel(name)}
+                  className={BUTTON}
+                >
+                  <IconArrowDown width={16} height={16} />
+                  <span className="hidden sm:inline">{HTML_FRAME_TEXT.download}</span>
+                </a>
+              )}
             </>
           )}
           <button

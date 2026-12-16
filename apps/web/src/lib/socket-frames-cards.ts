@@ -23,9 +23,11 @@ export function onCardUpdate(ctx: FrameContext, frame: FrameOf<'card.update'>): 
           ? { explain: frame.explain }
           : {}
       if (frame.explain && !frame.resolution && !frame.result) return { ...c, ...explain }
+      // The bridge ends a card a newer one replaced as `expired` with reason `superseded`: it was not left unseen, so it reads as replaced.
+      const state = frame.state === 'expired' && frame.reason === 'superseded' ? 'superseded' : frame.state
       return {
         ...c,
-        state: frame.state,
+        state,
         ...(frame.resolution ? { resolution: frame.resolution } : {}),
         ...(frame.result ? { result: frame.result } : {}),
         ...explain,
@@ -63,7 +65,7 @@ export function onInboxItem(ctx: FrameContext, frame: FrameOf<'inbox.item'>, isC
 }
 
 export function onInboxUpdate(ctx: FrameContext, frame: FrameOf<'inbox.update'>): void {
-  const { set, bumpSeq } = ctx
+  const { store, set, bumpSeq, refreshUnlisted } = ctx
   set((s) => ({
     ...(frame.state ? { inboxStates: { ...s.inboxStates, [frame.event_id]: frame.state } } : {}),
     inbox: s.inbox.map(
@@ -81,5 +83,6 @@ export function onInboxUpdate(ctx: FrameContext, frame: FrameOf<'inbox.update'>)
     ),
   }))
   bumpSeq(frame)
+  if (frame.state && !store.getState().inbox.some((i) => i.id === frame.event_id)) void refreshUnlisted(frame.state)
   return
 }

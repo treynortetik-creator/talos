@@ -95,7 +95,8 @@ function rig(o: Opts) {
   const driver = signInDriverFor({
     home,
     env: () => ({ HOME: '/home/alex', PATH: '/usr/bin' }),
-    claude: () => '/usr/bin/claude',
+    // Never a real binary: a host with Claude Code installed would answer the status probe (signed in) and change the test.
+    claude: () => join(home, 'no-claude-here'),
     main: {
       signedOut: () => o.screenOut === true,
       status: () => ({ phase: 'running' }) as never,

@@ -1,12 +1,12 @@
 // `/help`: Talos Help. One page, rendered from `content.ts`, for the phone, the browser and the Mac app's Talos window.
 // It lives outside the sign-in gate on purpose: someone locked out needs to read it. Only the Ask button needs a session.
 import { useState } from 'react'
-import { Link } from 'react-router'
 import { useTalos } from '../../lib/client.ts'
 import { useDeviceKeymap } from '../../lib/deviceKeymap.ts'
 import { IconBack } from '../../ui/icons.tsx'
 import { Button, Input } from '../../ui/index.ts'
 import { searchBoxKeys } from '../../ui/keys.ts'
+import { Link } from '../../ui/link.tsx'
 import { Meander } from '../../ui/Meander.tsx'
 import { ScrollRegion } from '../../ui/ScrollRegion.tsx'
 import { useSession } from '../auth/session.ts'

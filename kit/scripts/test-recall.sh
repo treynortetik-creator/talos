@@ -110,6 +110,36 @@ else echo "  skip python 3.9 check (the system python is not 3.9 here)"; fi
 }
 runmodes general_checks
 
+# (#1650) accented and non-Latin words: found whole, never cut into ASCII fragments, and an unaccented spelling finds them too
+unicode_checks() {
+F="$SB/agent-u"; mkfixture "$F"
+printf -- '---\ntitle: Zoë Keller\ntype: person\n---\n# Zoë Keller\nZoë runs the bakery on Market St.\n' > "$F/wiki/people/zoe-keller.md"
+printf -- '---\ntitle: Jürgen Müller\ntype: person\n---\n# Jürgen Müller\nJürgen Müller is our accountant.\n' > "$F/wiki/people/jurgen-muller.md"
+printf -- '---\ntitle: Иван Петров\ntype: person\n---\n# Иван Петров\nИван — поставщик муки.\n' > "$F/wiki/people/ivan.md"
+printf -- '---\ntitle: 王伟\ntype: person\n---\n# 王伟\n王伟 ships the flour.\n' > "$F/wiki/people/wang.md"
+printf -- '---\ntitle: हिन्दी पाठ\ntype: concept\n---\n# हिन्दी पाठ\nLessons for हिन्दी reading.\n' > "$F/wiki/concepts/lessons.md"
+# decomposed (NFD) text, as some macOS tools write it
+python3 -c 'import sys,unicodedata as u; open(sys.argv[1],"w",encoding="utf-8").write(u.normalize("NFD","# Renée Dubois\nRenée keeps the ledger.\n"))' "$F/wiki/people/renee.md"
+out="$(R --batch "Zoë" "ZOË" "Zoe" "Müller" "Muller" "Иван Петров" "ИВАН" "王伟" "हिन्दी" "Renée" "Renee")"
+printf '%s' "$out" | python3 -c '
+import json, sys
+b = json.load(sys.stdin)["batch"]
+want = {"Zoë": "zoe-keller", "ZOË": "zoe-keller", "Zoe": "zoe-keller", "Müller": "jurgen-muller", "Muller": "jurgen-muller",
+        "Иван Петров": "ivan", "ИВАН": "ivan", "王伟": "wang", "हिन्दी": "lessons", "Renée": "renee", "Renee": "renee"}
+bad = []
+for q, n in want.items():
+    got = [r["file"].rsplit("/", 1)[-1][:-3] for r in b[q]]
+    if got != [n] or not b[q][0]["snippet"]:
+        bad.append("%s -> %s (want %s with a snippet)" % (q, got, n))
+assert not bad, "; ".join(bad)
+' 2>"$SB/u.err" && ok "accented and non-Latin words find their own note, and only it (#1650)" || no "unicode recall wrong (#1650)" "$(tail -1 "$SB/u.err")"
+out="$(R "Zoë Müller" --json)"
+printf '%s' "$out" | python3 -c 'import json,sys; c=json.load(sys.stdin)["coverage"]["Zoë Müller"]; assert c["unmatched_terms"]==[], c' 2>/dev/null \
+  && ok "coverage counts accented words as matched (#1650)" || no "coverage wrong for accented words (#1650)" "$out"
+}
+runmodes unicode_checks
+
+
 
 # ---- fallback banners, with a FAKE semantic backend (a shell script that stands in for the venv's python)
 V="$XDG_DATA_HOME/talos/venv/bin"; mkdir -p "$V"

@@ -184,6 +184,7 @@ export function createSocketDispatch(c: SocketCtx) {
     historyWaiters,
     historyErrors,
     inboxSettled: c.inboxSettled,
+    refreshUnlisted: c.refreshUnlisted,
     onAcked: c.onAcked,
     flushOutbox: c.flushOutbox,
     flushReads: () => c.flushReads(),

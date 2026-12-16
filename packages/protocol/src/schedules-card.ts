@@ -44,6 +44,11 @@ export type ScheduleApproved = {
   }
   /** The meta as approved, if the scheduler ever records it (Chronos 0.4 does not). Lets an adopt card show what moved. */
   meta?: unknown
+  /**
+   * The permissions mode and allowed tools as approved (#1765). Absent when the approval was recorded before Chronos kept them:
+   * the card then says the approved tools are unknown, never "unchanged". Ignored when `fields` is present.
+   */
+  tools?: { permissions: ScheduleT['permissions']; allowed_tools: string[] }
 }
 
 /** Thrown when the card would show one version and bind another (F4). The bridge re-reads and retries; never mints. */
@@ -58,6 +63,15 @@ const ADOPT_FIELDS = ['kind', 'runner', 'permissions', 'allowed_tools', 'model']
  */
 export function runsInSession(j: { runner: string; permissions: string }): boolean {
   return j.runner === 'session' && j.permissions !== 'restricted'
+}
+
+/**
+ * The "Proposed by" line. An adopt is the owner's tap on an outside change, not something typed into the form, so it says where
+ * the change came from. Only the words differ: the wire `proposed_by` stays 'owner_form', which older apps accept.
+ */
+function proposedByWords(op: string, opts: { proposedBy: 'agent' | 'owner_form'; agentName: string }): string {
+  if (opts.proposedBy === 'agent') return opts.agentName
+  return op === 'adopt' ? 'Changed outside the app' : 'your form'
 }
 
 export type ComposeScheduleCardOpts = {
@@ -229,6 +243,47 @@ export function permissionWords(p: ScheduleT['permissions'], tools: readonly str
     return `${head}… ${tools.length} more`.slice(0, max)
   }
   return 'A command (edited on the Mac)'
+}
+
+/** On an adopt card when the job on disk may use a tool it was not approved for (a tool that can act, or a move to full). */
+export const WIDENED_WARNING = 'Wider than approved: this job can now use tools or permissions it was not approved for.'
+/** On an adopt card for a limited job whose approved tools are not on record: nothing can be compared. */
+const COMMAND_LINE = 'Command: edited at the Mac (not shown here; review it at the Mac first)'
+/** The card warning for a job whose approved tools are unknown but whose tools can act (or that runs a command). */
+export const TOOLS_UNKNOWN_WARNING =
+  'Approved tools are not on record, and this job can run commands or change files: check every tool.'
+const TOOLS_UNKNOWN_WORDS =
+  'Approved tools: unknown (the approval was recorded before the scheduler kept them). Check every tool below.'
+
+/**
+ * What an outside edit did to a job's tools and permissions, against what was approved (#1765): the widening call-out first,
+ * then each added tool as "+ tool" and each dropped one as "- tool". Whole lists, never clipped (they are compared and bound).
+ */
+function toolsDiff(was: NonNullable<ScheduleApproved['tools']>, cur: ScheduleT): { text: string; widened: boolean } {
+  const lines: string[] = []
+  const wasList = was.permissions === 'restricted' ? was.allowed_tools : []
+  const nowList = cur.permissions === 'restricted' ? cur.allowed_tools : []
+  // a job approved with full permissions already held every tool: going to a list can only narrow it
+  const added = was.permissions === 'full' ? [] : [...new Set(nowList)].filter((t) => !wasList.includes(t))
+  const removed = [...new Set(wasList)].filter((t) => !nowList.includes(t))
+  const acting = added.filter((t) => toolsCanAct([t]))
+  const toFull = cur.permissions === 'full' && was.permissions !== 'full'
+  // a command is edited at the Mac and never shown here: moving to one can never read as a narrowing
+  const toCommand = cur.permissions === 'command' && was.permissions !== 'command'
+  if (toFull) lines.push('Wider than approved: it now runs with full permissions.')
+  if (toCommand) lines.push('Wider than approved: it now runs a command (edited at the Mac, not shown here).')
+  if (acting.length) lines.push(`Wider than approved. ${CAN_ACT_WORDS} New: ${acting.join(', ')}`)
+  if (was.permissions !== cur.permissions)
+    lines.push(
+      `As: ${permissionWords(was.permissions, was.allowed_tools, Infinity)} → ${permissionWords(cur.permissions, cur.allowed_tools, Infinity)}`,
+    )
+  for (const t of added) lines.push(`+ ${t}`)
+  for (const t of removed) lines.push(`- ${t}`)
+  const same = was.permissions === cur.permissions && !added.length && !removed.length
+  return {
+    text: same ? 'Tools: unchanged' : `Tools (approved → on disk now):\n${lines.join('\n')}`,
+    widened: toFull || toCommand || acting.length > 0,
+  }
 }
 
 export function runnerWords(r: ScheduleT['runner']): string {
@@ -624,7 +679,7 @@ function body(
       if (tl) now.push(tl)
       const meta = metaSection(change, base, approved)
       if (meta) now.push('', meta)
-      if (cur.kind === 'command') now.push('Command: edited at the Mac (not shown here; review it at the Mac first)')
+      if (cur.kind === 'command') now.push(COMMAND_LINE)
       if (!approved)
         return `Never approved. This is what's on disk now, and what approving makes runnable:\n\n${now.join('\n')}\n\n${guardAndJob(base.guard, base.prompt)}`
       const parts: string[] = ['Changed outside the app. Approved → what is on disk now.']
@@ -639,7 +694,18 @@ function body(
         // times and meta are in content_hash too, and the scheduler records no approved copy of them: show what is on disk
         if (tl) parts.push(tl)
         if (meta) parts.push(meta)
+      } else if (approved.tools) {
+        // the approved tools and mode are on record: a diff. The other settings still are not, so list what is on disk
+        parts.push(toolsDiff(approved.tools, cur).text)
+        const rest = settings.filter((k) => k !== 'permissions').map((k) => `${FIELD_LABEL[k]}: ${fieldWords(k, cur)}`)
+        if (tl) rest.push(tl)
+        if (cur.kind === 'command') rest.push(COMMAND_LINE)
+        parts.push(
+          `Other settings approved with it (the scheduler doesn't record their approved values, so check them):\n${rest.join('\n')}`,
+        )
+        if (meta) parts.push(meta)
       } else {
+        if (cur.permissions === 'restricted') parts.push(TOOLS_UNKNOWN_WORDS)
         parts.push(
           `Settings approved with it (the scheduler doesn't record their approved values, so check them):\n${now.join('\n')}`,
         )
@@ -728,7 +794,7 @@ export function composeScheduleCard(
         { label: 'As', value: permissionWords(eff.permissions, eff.allowed_tools) },
         { label: 'Where', value: runnerWords(eff.runner) },
         { label: 'Posts to', value: clipUnits(opts.threadName(eff.thread_id), 500) },
-        { label: 'Proposed by', value: opts.proposedBy === 'agent' ? opts.agentName : 'your form' },
+        { label: 'Proposed by', value: proposedByWords(change.op, opts) },
       ]
   const fullBody = body(change, preview, approved, opts)
   // F8: when the body is cut, the full new text still travels in the bound card (a read-only field = "Details")
@@ -773,6 +839,13 @@ export function composeScheduleCard(
   }
   if (opts.reason) card.summary = clipUnits(opts.reason, 280)
   if (eff.permissions === 'full' && change.op !== 'delete') card.warning = SCHEDULE_FULL_WARNING
+  else if (change.op === 'adopt' && approved?.tools && !approved.fields && opts.base) {
+    if (toolsDiff(approved.tools, opts.base.schedule).widened) card.warning = WIDENED_WARNING
+  } else if (change.op === 'adopt' && approved && !approved.tools && !approved.fields && opts.base) {
+    const cur = opts.base.schedule
+    if (cur.permissions === 'command' || (cur.permissions === 'restricted' && toolsCanAct(cur.allowed_tools)))
+      card.warning = TOOLS_UNKNOWN_WARNING
+  }
   if (opts.supersedes) card.supersedes = opts.supersedes
   card.payload_hash = payloadHash(bindingFrom(card))
   return card

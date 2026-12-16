@@ -1,9 +1,9 @@
 // Screen 5 of the wizard and the connection page: status line, Pause, Edit filters, Recent deliveries, Rotate secret,
 // Disconnect (spec 7.7).
 import { useId, useState } from 'react'
-import { Link } from 'react-router'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { Badge, Button, Dialog, DialogContent, DialogDescription, DialogTitle, Input } from '../../ui/index.ts'
+import { Link } from '../../ui/link.tsx'
 import { copyText, relativeTime, useNow } from '../cards/util.ts'
 import { type Conn, type Spec, statusWord, useConnections, useDeliveries } from './data.ts'
 import { filterLabel, IDENTITY_LINE, identityOf } from './slackBot.ts'

@@ -362,6 +362,40 @@ export const HELP_SECTIONS: Section[] = [
     ],
   },
   {
+    id: 'schedules',
+    title: 'Schedules: jobs that run on a timer',
+    blocks: [
+      {
+        kind: 'p',
+        text: 'A scheduled job is something your agent does on a timer, such as a morning summary. Jobs live on the [[Schedules]] tab. Press [[New]] there and pick one of the ways to make a job.',
+      },
+      {
+        kind: 'steps',
+        items: [
+          'Tell your agent: opens your agent’s thread with “Set up a scheduled job:” in the message box. Finish the sentence with what to do and when, then send it.',
+          '[[Fill in a form]]: you fill in the name, the time and what the job should do, and Talos shows you what it will save before it counts.',
+          '[[Heartbeat]]: a check that runs several times a day and wakes your agent only when something needs it. It is offered only when you have no Heartbeat yet and your computer supports it.',
+        ],
+      },
+      {
+        kind: 'p',
+        text: 'In the form, Runs in says who does the job. [[With my live agent]] hands it to your running agent, so the agent has to be running. [[In the background (no agent needed)]] runs it without your agent and with no one watching, so use it only for jobs you trust. A computer that cannot run background jobs yet offers only [[In a Talos thread]].',
+      },
+      {
+        kind: 'p',
+        text: 'Each job in the list has a switch. Turn it off to pause that one job and on to let it run again; a job that is off has its switch off, and turning it on asks you to approve the change. [[Pause all]] stops every job at once, after you confirm; the banner at the top then has a [[Resume]] button. Open a job and press [[Run now]] to run it straight away.',
+      },
+      {
+        kind: 'p',
+        text: 'A job that says on hold has had its instructions changed outside the app, for example by editing its file. It will not run, and Run now and Pause are off, until you look at the change. Press [[Review]] in the banner, or open the job and press [[Review change]]. Talos shows exactly what changed, and the job runs again once you approve it.',
+      },
+      {
+        kind: 'p',
+        text: 'If your agent says Talos does not manage this scheduler yet, the scheduler on your computer was set up before Talos took it over, so Talos refuses to change its jobs. The message names the step to take on that computer, outside the app. A Windows PC cannot take it over yet.',
+      },
+    ],
+  },
+  {
     id: 'keys',
     title: 'Keyboard shortcuts',
     blocks: [

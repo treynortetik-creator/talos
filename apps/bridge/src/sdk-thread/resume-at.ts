@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path'
 import { forkSession, getSessionMessages, type Options, type SessionStoreEntry } from '@anthropic-ai/claude-agent-sdk'
 import { writeFileAtomic } from '../fsutil.ts'
 import { findTranscript } from '../session-transcript.ts'
+import { newNonce } from '../worker-lifecycle/index.ts'
 import { childConfigDir } from './checks.ts'
 import type { SdkThreadPort } from './port.ts'
 import type { Rec } from './rec.ts'
@@ -330,7 +331,8 @@ export async function rewindStoredThread(
     thread,
     sessionId: source,
     resume: true,
-    nonce: port.nonce(rec.id),
+    // planned only to find the config folder, never launched: port.nonce() would replace a running session's proof
+    nonce: newNonce(),
     baseEnv: env,
     sdk: true,
   })

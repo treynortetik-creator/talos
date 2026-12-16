@@ -10,6 +10,7 @@ import { resetComposer } from '../composer/composerStore.ts'
 import { forgetNativeChoices } from '../pwa/nativeChoice.ts'
 import { clearRecent } from '../search/logic.ts'
 import { resetSearchEntries } from '../search/searchEntry.ts'
+import { RECENT_KEY } from '../thread-sessions/folders.ts'
 import { audioPlayer } from '../threads/audioPlayer.ts'
 import { useQuietLines } from '../threads/quietLines.ts'
 import { resetSpeak } from '../threads/speak.ts'
@@ -133,6 +134,10 @@ export async function clearLocalData(storage: Storage, opts: { keepUnsent?: bool
   // Typed searches and local thread notes live in localStorage, not the stores above.
   clearRecent()
   clearThreadDescriptions()
+  // Mac folder paths from the thread-session picker are the owner's private data too.
+  try {
+    ls()?.removeItem(RECENT_KEY)
+  } catch {}
   // An unfinished first run (agent-config/firstRun.ts, kept in localStorage since #954) belongs to this pairing, not the next one.
   try {
     ls()?.removeItem('talos.firstRun')

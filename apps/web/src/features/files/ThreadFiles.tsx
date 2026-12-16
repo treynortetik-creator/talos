@@ -2,9 +2,10 @@
 // files.put, FilesPane + FilesUpload). It sat under Memory until Memory became the Nyx setup screen (2026-11-27). Which
 // thread is open is in the URL (`?t=<thread id>`), so Back works; old `/memory?af=<id>` links are sent here.
 import { useEffect, useRef } from 'react'
-import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
+import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import { useTalos } from '../../lib/client.ts'
 import { IconBack } from '../../ui/icons.tsx'
+import { Link } from '../../ui/link.tsx'
 import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
 import { useMediaQuery } from '../settings/useMedia.ts'
 import { FilesPane } from './FilesPane.tsx'
