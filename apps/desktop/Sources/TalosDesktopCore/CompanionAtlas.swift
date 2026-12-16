@@ -16,9 +16,26 @@ public struct CompanionAtlas: Equatable, Sendable {
     /// The idle life: the base loops he plays whenever nothing else does (Idle's breathing, Needs you's rock), the look around, the
     /// beckon and the toe tap. Wider than the others (one clip per row, a cell per column).
     case talosLoops = "talos-loops"
+    /// The batch-1 acts, first sheet: the doze row (its two halves are also `fall-asleep` and `wake-up`), tinker-gear and read-scroll.
+    case talosActsA = "talos-acts-a"
+    /// The batch-1 acts, second sheet: water-plant, cheer, facepalm and peek.
+    case talosActsB = "talos-acts-b"
+    /// December's tree beat and the eye twinkle (`xmas-tree`, `xmas-eyes`). Only the Christmas folder has it.
+    case talosTree = "talos-tree"
     case ember
     case mini
     case miniEmber = "mini-ember"
+
+    /// Sheets that are decoded only while one of their clips plays (acts and tree, 47 MiB at 2x between them): the sprite drops
+    /// them when the next clip is on another sheet or the clip ends.
+    public var isTransient: Bool { self == .talosActsA || self == .talosActsB || self == .talosTree }
+
+    /// The sheet to drop when drawing moves from `previous` (the sheet of the clip that was on screen, nil for none) to `next`
+    /// (the sheet of what comes now, nil for a rest): the previous one if it is transient and not the one still needed.
+    public static func transientToDrop(previous: Sheet?, next: Sheet?) -> Sheet? {
+      guard let p = previous, p.isTransient, p != next else { return nil }
+      return p
+    }
 
     /// The grid of a manifest that has no `atlases` block (the frozen spec 9.1 shape, and the test fixtures: one ember pose).
     /// The real manifest states its grids in `atlases`, and `CompanionAtlas.grid(_:)` reads those first, so the art and the
@@ -27,6 +44,9 @@ public struct CompanionAtlas: Equatable, Sendable {
       switch self {
       case .talos, .talosExt, .talosLife: return 8
       case .talosLoops: return 20
+      case .talosActsA: return 32
+      case .talosActsB: return 24
+      case .talosTree: return 60
       case .ember, .miniEmber: return 1
       case .mini: return 4
       }
@@ -37,6 +57,9 @@ public struct CompanionAtlas: Equatable, Sendable {
       case .talosExt: return 3
       case .talosLife: return 6
       case .talosLoops: return 5
+      case .talosActsA: return 3
+      case .talosActsB: return 4
+      case .talosTree: return 2
       case .ember, .miniEmber, .mini: return 1
       }
     }
@@ -101,6 +124,10 @@ public struct CompanionAtlas: Equatable, Sendable {
     "idle", "running-right", "running-left", "waving", "jumping", "failed", "waiting", "running", "review", "talking", "statue",
     "landed", "sit", "nap", "stretch", "scratch", "stumble", "tinker", "sleep", "wake", "wake-low", "idle-loop", "idle-look", "needs-loop",
     "needs-beckon", "needs-tap", "sleep-loop",
+    // The batch-1 acts. `fall-asleep` and `wake-up` are known so they decode, but nothing plays them: the nap keeps `sleep`, `wake` and `sleep-loop`.
+    "doze", "fall-asleep", "wake-up", "tinker-gear", "read-scroll", "water-plant", "cheer", "facepalm", "peek",
+    // December's beats (the Christmas folder's `talos-tree` sheet); the plain manifest does not name them.
+    "xmas-tree", "xmas-eyes",
   ]
 
   /// The clip that plays on a rest for as long as nothing else does, when the art has it: Idle's breathing loop, Needs you's rock and

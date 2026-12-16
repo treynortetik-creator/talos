@@ -9,9 +9,10 @@ import TalosDesktopCore
 /// box without its Enter. A copy that comes back (`restoreOwed`) types what is still wanted, once, and drops what is not.
 ///
 /// The deadline rule, not the hub's own claim table: the claims are rows in the bridge's `history.sqlite`, whose schema and locking are
-/// the bridge's, and the wake file carries message ids the Mac never reads. Past the deadline the hub has given the message to main
+/// the bridge's, and the wake file carries message ids the Mac never reads. Past the deadline the hub has parked the message and asked the owner whether Main should take it
 /// (or will, within the tick that separates its clock from ours), and read_inbound's claim is atomic, so nothing is delivered twice
-/// either way; this only keeps the session from being woken for a message main already has.
+/// either way. The rule reads the wake's own time, never an id: a fresh wake the hub writes for an old unanswered message (once per
+/// recovery) is owed from its own time and typed; this only keeps the session from being woken for a pointer that ran out.
 ///
 /// The box tells the truth about the Enter: our own line, exactly and at normal intensity, in the box is ours (never an owner's draft,
 /// whether or not the flag survived); anything more than it is the owner's. An Enter is sent ONLY onto that: on one capture, with its
@@ -219,6 +220,7 @@ extension WorkerManager {
   }
 
   func dropOwed(_ id: String) {
+    endRefusalRun(id)
     rt[id]?.enterHold.reset()
     rt[id]?.pendingPointer = false
     rt[id]?.enterOwed = false
@@ -285,7 +287,7 @@ extension WorkerManager {
     var hold: PointerHold = neverSeen ? .unseen : draft ? .draft : box ? .none : .noBox
     defer { noteHeldPointer(id, hold) }
     if neverSeen {
-      // past the claim deadline the hub has given the message to main: dropped (the hub says the thread was busy, and Main answers).
+      // past the claim deadline the hub has parked the message and asked the owner whether Main should take it: dropped here (a fresh wake, once per recovery, is typed as any is).
       // Nothing is in the box to take out.
       guard t > (r.owed.until ?? 0) else { return true }
       hold = .none
@@ -337,7 +339,7 @@ extension WorkerManager {
     return true
   }
 
-  /// A restored pointer whose deadline passed while the app was away: the hub has given the message to main, so nothing is typed.
+  /// A restored pointer whose deadline passed while the app was away: the hub has parked the message for the owner's choice, so nothing is typed.
   /// Our own line alone in the box is taken out (the owner's box is theirs again); text that may include it is left alone and the
   /// thread is told; a pointer that never reached the box is just dropped.
   private func settleLate(

@@ -15,7 +15,7 @@ import { removedAfterDays, useMediaSrc } from '../threads/media.ts'
 import { parseDelimited } from '../threads/textFile.ts'
 import { CodeView } from './CodeView.tsx'
 import { type FilesUploader, UploadBar, useFilesUpload } from './FilesUpload.tsx'
-import { FILES_TEXT, type FilesBrowser, type Row } from './useFilesBrowser.ts'
+import { dirAt, FILES_TEXT, type FilesBrowser, type Row } from './useFilesBrowser.ts'
 
 const isMarkdown = (path: string) => /\.(md|markdown|mdx)$/i.test(path)
 const delimiter = (path: string) => (/\.tsv$/i.test(path) ? '\t' : /\.csv$/i.test(path) ? ',' : null)
@@ -101,7 +101,7 @@ function Tree({ b, layout, u }: { b: FilesBrowser; layout: 'pane' | 'sheet'; u: 
     else if (e.key === 'ArrowUp') focus(Math.max(0, i - 1))
     else if (e.key === 'Home') focus(0)
     else if (e.key === 'End') focus(rows.length - 1)
-    else if (e.key === 'ArrowRight' && r.kind === 'dir' && (!opened || b.dirs[r.path]?.state === 'error')) {
+    else if (e.key === 'ArrowRight' && r.kind === 'dir' && (!opened || dirAt(b.dirs, r.path)?.state === 'error')) {
       if (opened) b.reload(r.path)
       else b.toggle(r.path)
     } else if (e.key === 'ArrowLeft' && r.kind === 'dir' && opened && b.filter.trim() === '') b.toggle(r.path)
@@ -124,7 +124,7 @@ function Tree({ b, layout, u }: { b: FilesBrowser; layout: 'pane' | 'sheet'; u: 
         <div ref={list} role="tree" aria-label={FILES_TEXT.title}>
           {rows.map((r, i) => {
             const opened = r.kind === 'dir' && isExpanded(r, i)
-            const dir = b.dirs[r.path]
+            const dir = dirAt(b.dirs, r.path)
             return (
               <Fragment key={r.path}>
                 <div
@@ -340,7 +340,7 @@ function Breadcrumbs({ b, path }: { b: FilesBrowser; path: string }) {
       {parts.map((name, i) => {
         const dir = parts.slice(0, i).join('/')
         const here = parts.slice(0, i + 1).join('/')
-        const st = b.dirs[dir]
+        const st = dirAt(b.dirs, dir)
         const shown = openAt === i
         return (
           <span key={here} className="relative inline-flex items-center gap-1">

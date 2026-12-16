@@ -163,7 +163,9 @@ describe('R2-1: a thread in a switch hold keeps its message from Main', () => {
     expect(store.claimedBy('waiting')).toBeUndefined()
     holdFile(hh.home, Date.now() - 1)
     hh.bridge.router!.tick(() => {})
-    expect(store.claimedBy('waiting')).toBe('main')
+    // the hold is over and the session is gone: the message is parked for the owner to decide, no longer handed to main on its own
+    expect(store.claimedBy('waiting')).toBeUndefined()
+    expect(store.offer('waiting')).toBeDefined()
   })
 
   test('sdk -> cli during a long turn: M is never answered by Main, and the pane that starts claims it', async () => {

@@ -2,7 +2,7 @@
 // shapes checked against real `gh api` output for pulls, commit status, check-runs and notifications on 2026-11-04) and
 // refuses like `gh` does (a path it has no answer for is a 404 and exit 1; signed out is exit 4 with the login hint).
 import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test'
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, watch, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fakeClock, t, waitForPidToVanish } from '@talos-app/testkit'
 import type { RunNote } from '../../src/schedules/sidecar.ts'
@@ -43,6 +43,7 @@ beforeEach(() => {
   dir = tmpDir('hb-gh-')
 })
 afterEach(async () => {
+  jest.useRealTimers() // a test that died with fake timers on must not leave them on for the next one
   await h?.stop()
 })
 
@@ -484,18 +485,35 @@ describe('github', () => {
 
   test('a hanging gh is killed at the source timeout', async () => {
     await start({ ghBin: fakeGh({}, { hang: true }) })
-    const { promise: started, resolve: childStarted } = Promise.withResolvers<void>()
-    const watcher = watch(dir, () => {
-      if (calls().length > 0) childStarted()
-    })
     jest.useFakeTimers()
     try {
       const result = k.run(config([ghSource()]))
-      await started
-      jest.advanceTimersByTime(5000)
+      let settled = false
+      void result.then(
+        () => {
+          settled = true
+        },
+        () => {
+          settled = true
+        },
+      )
+      // The fake gh logs its call at spawn, but the source arms its 5 s timer a little later (after it has looked the process up),
+      // and nothing the fake writes is ordered after that. A fake advance made before the timer exists passes it by. So: wait for
+      // the spawn, then move fake time one second at a time until the run answers, each step after a real pause (fake timers also
+      // stop `setTimeout` and `Bun.sleep`). Polling the disk, not fs.watch: that event can arrive late or never on macOS.
+      const giveUp = performance.now() + 10_000
+      let advanced = 0
+      while (!settled) {
+        if (performance.now() > giveUp) throw new Error('the gh source never timed out')
+        await Bun.spawn(['sleep', '0.01']).exited
+        if (calls().length > 0 && advanced < 60_000) {
+          jest.advanceTimersByTime(1000)
+          advanced += 1000
+        }
+      }
+      expect(advanced).toBeGreaterThanOrEqual(5000) // not before its 5 s were up
       expect(sourceOf((await result).result, 'gh')?.error).toContain('no answer within 5 s')
     } finally {
-      watcher.close()
       jest.useRealTimers()
     }
   }, 15_000) // the 5 s source limit has to run out first: over bun's 5 s default

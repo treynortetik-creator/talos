@@ -10,8 +10,10 @@ Checks (each prints PASS or FAIL lines; any FAIL exits 1):
   border    nothing opaque within 3 px (2x) / 2 px (1x) of a cell edge
   feet      the sole line of every grounded frame is on the anchor row (airborne frames may only be higher)
   keyline   the cream outer line is at least 0.7 pt wide everywhere (1.4 px at 2x, 0.85 px at 1x; the stroke is 1.5 / 1.0 px)
-  palette   every opaque pixel is a mix of black, cream and the ember family (nothing else)
-  size      the files total under 4 MB
+  palette   every opaque pixel is a mix of black, cream, the ember family and the props' colours (nothing else; the Christmas set adds the hat and the tree)
+  acts      (batch 1) the two acts sheets' clips get the same border, feet and keyline checks; the cheer's hops and the doze's start are airborne cells,
+            peek may cross its cell's left edge only, and the tree (Christmas set) is out of the feet and keyline checks, never the border one
+  size      the files total under 6 MB (the acts sheets; was 4 MB)
   hop       Poke plays the first four `jumping` columns: 0 and 3 stand on the anchor row, 1 and 2 are in the air (a hop that lands)
   walk      running-right and running-left are separate renders: no column of one is the mirror of the other
   hold      waiting and failed hold: they do not loop and they end on the column the ember is registered to
@@ -44,16 +46,25 @@ CREAM = (0xF3, 0xE6, 0xCF)
 EMBER = [(0xFF, 0xB1, 0x5C), (0xEE, 0x90, 0x36), (0xF7, 0xA2, 0x3C), (0xE5, 0x84, 0x28), (0xC2, 0x60, 0x1E), (0x8A, 0x42, 0x16),
          (0xFF, 0xD3, 0x6B), (0xFF, 0xF0, 0xB8), (0xE2, 0x5A, 0x3C), (0xEB, 0xAA, 0x45), (0x8A, 0x54, 0x18),
          (0xFF, 0xFF, 0x8A), (0xFF, 0xFF, 0xE0)]      # hot ember: the same glow driven 2x brighter, which is what the ember layer is (it must step visibly)
-PALETTE = [BLACK, CREAM] + EMBER
-# The Christmas set (`atlas.py build --season christmas`, folder christmas/) adds the hat: its felt red (talos_build `holiday_red`).
+# the acts' props (talos_build, batch 1): the brass gear is BRONZE (already in EMBER); the copper watering can and its water, the parchment
+# scroll, the plant's leaves and stem line
+PROPS = [(0xB8, 0x67, 0x3A), (0x9C, 0xC9, 0xE8), (0xE6, 0xD3, 0xA8), (0x4F, 0x8F, 0x4A), (0x2E, 0x5A, 0x30)]
+PALETTE = [BLACK, CREAM] + EMBER + PROPS
+# The Christmas set (`atlas.py build --season christmas`, folder christmas/) adds the hat: its felt red (talos_build `holiday_red`), and the
+# tree beat's pieces: the tree green, the baubles' red, and the eye twinkle (red and green irises, and the lighter pair of the glow layer)
 HAT_RED = (0xAA, 0x34, 0x2B)
+XMAS = [(0xA8, 0x23, 0x2B), (0x2E, 0x6B, 0x45), (0xFF, 0x4A, 0x3A), (0x4B, 0xE0, 0x6A), (0xFF, 0xA0, 0x8C), (0xB4, 0xF5, 0xBE)]
 DRAWN_MIN = {'plain': 0.5, 'christmas': 0.45}  # the mini bust's share of opaque pixels; the hat is smaller than the crest it hides
 PALETTE_TOL = 26.0            # RGB distance to the nearest mix of two palette colours
 # the hop: frames in the air have the sole above the anchor (column 3 has landed). The walks: the near foot swings lifted in half the cells, so the
 # lowest sole is above the anchor row there (tools/atlas.py keeps the walks' shared window instead of re-anchoring on the lowest foot)
-AIRBORNE = {'jumping': {1, 2}, 'running-right': set(range(8)), 'running-left': set(range(8))}
+# The acts add the cheer's hops and the doze's wake-up start (talos_clips.ACTS_AIR). FIXED clips keep the one shared window in every cell: peek
+# leans in from outside the cell, the tree walks in depth, so neither has a sole on the anchor row (their border is still checked).
+import talos_clips as _TC  # noqa: E402
+AIRBORNE = {'jumping': {1, 2}, 'running-right': set(range(8)), 'running-left': set(range(8)), **{k: set(v) for k, v in _TC.ACTS_AIR.items()}}
+FIXED = set(_TC.ACTS_FIXED)
 MS_MIN, MS_MAX = 80, 4000
-BYTES_MAX = 4 * 1024 * 1024
+BYTES_MAX = 6 * 1024 * 1024        # 4 MiB before the acts sheets (the plain set is about 4.3 MB with it, the Christmas set about 4.9 MB with the tree)
 BORDER = {2: 3, 1: 3}
 BORDER_SPEC = 3
 EMBER_INSIDE_MIN = 0.97
@@ -145,7 +156,7 @@ def season_of(root):
 
 
 def season_palette(root):
-    return PALETTE + [HAT_RED] if season_of(root) == 'christmas' else PALETTE
+    return PALETTE + [HAT_RED] + XMAS if season_of(root) == 'christmas' else PALETTE
 
 
 def run(root, quiet=False, skip=()):
@@ -171,7 +182,7 @@ def run(root, quiet=False, skip=()):
             cw, ch = (at.get('cell') or m['cell'])[SCALE_KEY[sc]]
             r.check(a.shape[1] == gw * cw and a.shape[0] == gh * ch, 'grid %s %s' % (name, SCALE_KEY[sc]),
                     '%dx%d expected %dx%d' % (a.shape[1], a.shape[0], gw * cw, gh * ch))
-    r.check(total < BYTES_MAX, 'size under 4 MB', '%d bytes%s' % (total, '' if total < BYTES_MAX else
+    r.check(total < BYTES_MAX, 'size under 6 MB', '%d bytes%s' % (total, '' if total < BYTES_MAX else
             ' (install zopfli, `pip install --user zopfli`, and rebuild: tools/atlas.py then writes losslessly smaller PNGs)'))
     r.check(BORDER[2] == BORDER_SPEC and BORDER[1] == BORDER_SPEC, 'border: 3 px at both scales (no 1x waiver)')
     cw2, ch2 = m['cell']['2x']; cw1, ch1 = m['cell']['1x']
@@ -208,7 +219,12 @@ def run(root, quiet=False, skip=()):
                 cl = cell(a, col, c['row'], w, h)
                 al = cl[..., 3]
                 edge = np.concatenate([al[:b].ravel(), al[-b:].ravel(), al[:, :b].ravel(), al[:, -b:].ravel()])
-                r.check(not (edge > 0).any(), 'border %s %s #%d' % (cname, SCALE_KEY[sc], col))
+                if cname == 'peek':        # waiver: he leans in from the cell's left edge on purpose (the rest of him is out of sight)
+                    r.check(not (al[:, -b:] > 0).any() and not (al[:b] > 0).any(), 'border %s %s #%d: only the left edge is crossed (waiver)' % (cname, SCALE_KEY[sc], col))
+                else:
+                    r.check(not (edge > 0).any(), 'border %s %s #%d' % (cname, SCALE_KEY[sc], col))
+                if cname in FIXED:
+                    continue
                 ys = np.nonzero((al >= 128).any(axis=1))[0]
                 bottom = int(ys.max()) + 1 - STROKE_ROWS        # minus the outer stroke
                 grounded = col not in AIRBORNE.get(cname, set())

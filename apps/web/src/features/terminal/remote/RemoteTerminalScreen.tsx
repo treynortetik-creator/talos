@@ -22,6 +22,7 @@ import { useWorkersStatus } from '../../thread-sessions/store.ts'
 import { bufferedSink } from './buffered.ts'
 import type { InputState } from './input.ts'
 import { PhoneTyping } from './PhoneTyping.tsx'
+import { QuoteInChat } from './QuoteInChat.tsx'
 import { secondsLeft, TermSession, type TermView } from './session.ts'
 import { type Target, TermCards } from './TermCards.tsx'
 import { TermHeader } from './TermHeader.tsx'
@@ -76,6 +77,8 @@ export default function RemoteTerminalScreen() {
   const [view, setView] = useState<TermView>({ phase: 'idle' })
   const [input, setInput] = useState<InputState>({ waiting: 0, notSent: 0, maybe: 0, rateLimited: false })
   const [tooLong, setTooLong] = useState(false)
+  // the text the owner has selected in the terminal now (for "Quote in chat")
+  const [selected, setSelected] = useState('')
   // what the owner asked for on the last tap: the terminal is mounted for typing only when it was the type card
   const [asked, setAsked] = useState<'view' | 'type' | 'shell'>('view')
   const touch = useMemo(isTouch, [])
@@ -139,6 +142,7 @@ export default function RemoteTerminalScreen() {
         m = t
         mounted.current = t
         sink.attach(t.sink)
+        t.onSelection(setSelected)
         const width = boxRef.current?.clientWidth
         if (width) t.fitTo(width)
         if (typing && !touch) t.focus()
@@ -152,6 +156,7 @@ export default function RemoteTerminalScreen() {
       gone = true
       sink.detach()
       mounted.current = null
+      setSelected('')
       m?.dispose()
     }
   }, [watching, typing, touch, sink, session])
@@ -310,6 +315,7 @@ export default function RemoteTerminalScreen() {
       >
         <div ref={hostRef} data-testid="terminal-host" className="w-fit" />
       </section>
+      <QuoteInChat target={view.target} name={name} shell={shell} text={selected} />
       {typeView && (lost || tooLong) && (
         <p
           role="status"

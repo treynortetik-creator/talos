@@ -18,6 +18,7 @@ export type PickerItem = {
 }
 export type PickResult = { clearText: boolean; fillText?: string; note?: Outcome }
 
+const rowKey = (it: PickerItem) => `${it.cmd.source}:${it.cmd.name}`
 const SLASH = /^\/([^\s]*)$/
 
 export function useSlashPicker(text: string, threadId: string) {
@@ -29,13 +30,14 @@ export function useSlashPicker(text: string, threadId: string) {
   const own = ctl.ownSession(threadId)
   // an SDK thread's own session sends its own list (skills and custom commands in it); the rest of the own sessions keep the fixed one
   const threadInv = useStore(ctl.store, () => ctl.threadInventory(threadId))
-  const sdkMain = (useStore(ctl.store, (s) => sdkMainControls(s.state)) && !own) || threadInv !== undefined // its list is the session's own: skills are typed in
+  const mainControls = useStore(ctl.store, (s) => sdkMainControls(s.state)) && !own
   const commands = useMemo(
     () => (own ? threadInv?.commands : inventory?.commands) ?? fixedBuiltinCommands(),
     [inventory, own, threadInv],
   )
   const [dismissedFor, setDismissedFor] = useState<string | null>(null)
-  const [active, setActive] = useState(0)
+  // the highlighted row is kept by identity, so an inventory update that reorders or drops rows keeps it when it survives
+  const [activeKey, setActiveKey] = useState<string | null>(null)
   // Leaving the dismissed text ends the dismissal: a later, freshly typed query may open the list again.
   useEffect(() => {
     if (dismissedFor !== null && dismissedFor !== text) setDismissedFor(null)
@@ -52,11 +54,21 @@ export function useSlashPicker(text: string, threadId: string) {
     const order = new Map(GROUPS.map((g, i) => [g.source, i]))
     const listed =
       query === '' ? [...found].sort((a, b) => (order.get(a.source) ?? 9) - (order.get(b.source) ?? 9)) : found
-    return listed.map((cmd, i) => ({ cmd, id: `slash-opt-${i}`, ...commandBlock(cmd, modOnline, commands, sdkMain) }))
-  }, [open, commands, query, modOnline, sdkMain])
+    return listed.map((cmd, i) => ({
+      cmd,
+      id: `slash-opt-${i}`,
+      ...commandBlock(cmd, modOnline || (cmd.name === 'compact' && mainControls), commands),
+    }))
+  }, [open, commands, query, modOnline, mainControls])
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new query starts at the top
-  useEffect(() => setActive(0), [query])
+  useEffect(() => setActiveKey(null), [query])
+  // a highlight whose row is gone falls back to the top row
+  const active = Math.max(
+    0,
+    items.findIndex((it) => rowKey(it) === activeKey),
+  )
+  const setActive = useCallback((i: number) => setActiveKey(items[i] ? rowKey(items[i]) : null), [items])
 
   const pick = useCallback(
     async (item: PickerItem): Promise<PickResult> => {
@@ -82,11 +94,11 @@ export function useSlashPicker(text: string, threadId: string) {
       }
       if (items.length === 0) return false
       if (key === 'ArrowDown') {
-        setActive((a) => (a + 1) % items.length)
+        setActive((active + 1) % items.length)
         return true
       }
       if (key === 'ArrowUp') {
-        setActive((a) => (a - 1 + items.length) % items.length)
+        setActive((active - 1 + items.length) % items.length)
         return true
       }
       if (key === 'Enter') {
@@ -101,7 +113,7 @@ export function useSlashPicker(text: string, threadId: string) {
       }
       return false
     },
-    [open, items, active, text],
+    [open, items, active, text, setActive],
   )
 
   return { open, items, active, setActive, pick, onKey, query }

@@ -266,11 +266,15 @@ describe('D39 a message in flight when the session dies', () => {
       )
 
     test(
-      'a message that fell back to main is reported if main dies with it',
+      'a message main took (the owner tapped Have Main take it) is reported if main dies with it',
       async () => {
         h = await dedicated()
-        workers(h.home, true) // no fresh supervisor heartbeat: main takes it
-        await h.app.sendMessage('trip', 'anyone there?')
+        workers(h.home, true) // no fresh supervisor heartbeat: the message is parked for the owner
+        const sent = await h.app.sendMessage('trip', 'anyone there?')
+        const id = sent.client_msg_id as string
+        await waitFor(() => h?.bridge.router?.store.offer(id) !== undefined, 5000, 'parked for the owner')
+        expect(h.notes).toHaveLength(0)
+        await h.bridge.router?.offers.take([id]) // the owner taps Have Main take it
         await h.waitNotes(1)
         expect(h.notes[0]?.meta.routed).toBe('fallback')
         await restart(h)

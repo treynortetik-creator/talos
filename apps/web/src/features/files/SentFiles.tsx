@@ -86,7 +86,7 @@ export function SentFiles({ layout, onClose }: { layout: 'list' | 'table'; onClo
           </div>
         ) : (
           <p role="status" className="m-0 p-3 text-sm text-text-2">
-            {s.loading
+            {s.loading || s.pagesPending
               ? SENT_TEXT.loading
               : filtersOn(s.filters)
                 ? s.hasMore

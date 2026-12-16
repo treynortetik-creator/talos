@@ -121,6 +121,7 @@ struct StatusMenuContent: View {
       if offer == nil, let action = card.action, let title = card.button { Button(title) { model.perform(action) }.disabled(!model.configured) }
     } else if model.mainOnSdk {
       // the bridge runs Main: no pane to start or stop from here
+      if model.sdkStartOffered { Button(MacWords.startAgent) { model.startSdkMainFromMenu() } }
     } else if model.sessionIsUp {
       Button(MacWords.stopAgent) { model.stop() }.disabled(!model.configured || !model.supervisor.holdsSessionLock)
     } else {

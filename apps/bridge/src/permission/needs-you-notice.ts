@@ -34,10 +34,14 @@ export class NeedsYouNotices {
         {
           thread: threadRef(ctx, where),
           actions: [{ kind: 'open_terminal', thread: thread ?? 'main' }],
+          throwIfUnsent: true,
         },
       )
     } catch (e) {
       ctx.log.warn('needs-you notice not posted', { error: (e as Error).message })
+      // nothing was queued: give the reservation back so the next hook can try again (an in-flight post keeps it)
+      if (Number.isFinite(last)) ctx.store.kvSet(key, String(last))
+      else ctx.store.kvDelete(key)
       return 'failed'
     }
     return 'told'

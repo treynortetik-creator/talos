@@ -194,7 +194,8 @@ export class HubClient {
     if (signal?.aborted) throw new SendCancelledError()
     const queued = this.turnsOpen > 0
     if (!queued && this.connected) return op()
-    const now = this.o.hold?.now ?? Date.now
+    // the same monotonic basis as the hold itself (realHold), so queue time and hold time add up on one clock
+    const now = this.o.hold?.now ?? (() => performance.now())
     const queuedAt = now()
     const cap = holdCapMs(process.env, afterMs)
     const budget = cap - callHeldMs()

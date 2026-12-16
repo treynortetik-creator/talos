@@ -59,13 +59,18 @@ export type CardReminderDeps = {
 /**
  * When the reminder for a card that expires at `expires` is due. Normally one hour before. When the expiry itself is inside
  * the quiet window, the last stretch before it is quiet too, so the reminder is due shortly before that window began (found
- * by walking back minute by minute, at most a day). Never later than the normal time.
+ * by walking back minute by minute, at most a day). The same when the whole hour before the expiry is quiet (a window that ends
+ * exactly at the expiry). Never later than the normal time.
  */
 export function reminderDueAt(expires: number, cfg: AgentConfigT): number {
   const normal = expires - REMIND_LEAD_MS
-  const at = (t: number) => isQuiet(new Date(t), cfg.quiet_window, cfg.timezone)
-  if (!at(expires)) return normal
   const step = 60_000
+  const at = (t: number) => isQuiet(new Date(t), cfg.quiet_window, cfg.timezone)
+  // The normal time is fine when the owner is awake at it or at any moment before the card dies (a window that ends at
+  // the very instant of expiry leaves no such moment: the push would be held until the card is gone).
+  let awake = false
+  for (let t = normal; t < expires && !awake; t += step) awake = !at(t)
+  if (awake && !at(expires)) return normal
   for (let i = 1; i <= 24 * 60; i++) {
     const t = expires - i * step
     if (!at(t)) return Math.min(normal, t - BEFORE_QUIET_MS)
@@ -149,7 +154,9 @@ export class CardReminder {
       const expires = store.cardExpiresAt(card.id) ?? Date.parse(card.expires_at)
       const created = Date.parse(card.created_at)
       if (!Number.isFinite(expires) || !Number.isFinite(created)) continue
-      if (expires - created < REMIND_MIN_LIFETIME_MS) continue
+      // the lifetime is the card's own two stamps (both from the Mac's clock); `expires` is the relay-adjusted time and only schedules
+      const stamped = Date.parse(card.expires_at)
+      if ((Number.isFinite(stamped) ? stamped : expires) - created < REMIND_MIN_LIFETIME_MS) continue
       if (expires - now <= 0) continue
       const cacheKey = `${card.id}|${expires}|${cfgKey}`
       let due = this.dueCache.get(cacheKey)

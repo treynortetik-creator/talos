@@ -21,7 +21,6 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AUTO_CONTINUE_AT_LIMIT_DEFAULT, SPEC_HASH_PATTERN } from '@talos-app/protocol'
-import { trustedBridge } from '../../src/guards/os-sandbox-folder.ts'
 import { leadSettings } from '../../src/lead/settings.ts'
 import { mcpEntry } from '../../src/mcp-config.ts'
 import { onceTold } from '../../src/supervisor/launch-notes.ts'
@@ -53,6 +52,7 @@ import {
 } from '../../src/supervisor/workers-wiring.ts'
 import { grantToolRules, recordedWrite } from '../../src/tripwire.ts'
 import type { WorkerThread } from '../../src/worker-lifecycle/worker-types.ts'
+import { lockRecord } from '../lock-record.ts'
 import { cleanupReleases, sealedRelease } from './kit-release-fixture.ts'
 
 // The stand-in python3 files these tests build in temp folders are this user's own: the two trust rules (the system's folder
@@ -63,6 +63,9 @@ afterEach(() => Object.assign(PYTHON_RULES, savedPythonRules))
 
 // the sealed kit releases this file made: writable again and removed (kit-release-fixture.ts)
 afterAll(cleanupReleases)
+// the lock check below starts from the record of Talos's own bridge: with none (the clone sits in a temp folder) it skips
+const { record: bridgeRecord, reason: noRecord } = lockRecord()
+if (noRecord) console.warn(`skipping the lock re-check tests: ${noRecord}`)
 
 /** No managed settings: the ceiling never reads the machine's own (managedDir is required in production code). */
 const NO_MANAGED = join(tmpdir(), 'talos-test-no-managed-settings')
@@ -2141,7 +2144,8 @@ describe('the ceiling’s .claude.json is Main’s own, from the environment Mai
   })
 })
 
-describe('the extra lock’s check runs again right before the session starts', () => {
+// skip: with no record of Talos's bridge (the clone sits in a temp folder) there is nothing to build the entry from
+describe.skipIf(!!noRecord)('the extra lock’s check runs again right before the session starts', () => {
   function plan(osSandbox: boolean | 'kept_on', storedRules: unknown[] = []) {
     const root = tmp()
     const userHome = join(root, 'home')
@@ -2150,7 +2154,7 @@ describe('the extra lock’s check runs again right before the session starts', 
     const trip = join(userHome, 'trip')
     for (const d of [agentDir, talosHome, trip, join(userHome, '.claude')]) mkdirSync(d, { recursive: true })
     // the entry Talos writes (a locked start checks it, as the sandbox's folder check always has)
-    const trusted = trustedBridge() as { bun: string; bridgeDir: string }
+    const trusted = bridgeRecord as { bun: string; bridgeDir: string }
     writeFileSync(
       join(agentDir, '.mcp.json'),
       JSON.stringify({ mcpServers: { 'talos-app': mcpEntry(trusted.bridgeDir, talosHome, agentDir, trusted.bun) } }),

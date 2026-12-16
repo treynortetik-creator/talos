@@ -1,19 +1,22 @@
 // The bridge redeploys its relay itself when a new release appears: on by default once connected, at most once an hour, once per
 // release, backing off after a failure, never for a relay from main.
 import { describe, expect, test } from 'bun:test'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { RelayRedeployRequest } from '@talos-app/protocol'
 import { fakeClock } from '@talos-app/testkit'
 import { loadEnv } from '../../src/config.ts'
 import type { BridgeContext } from '../../src/context.ts'
+import { diskSync } from '../../src/fsutil.ts'
 import { noteRelay } from '../../src/relay/auto.ts'
+import { pinAppRelayHost } from '../../src/relay/files.ts'
 import { releaseFeedTestSeam } from '../../src/release-feed.ts'
 import {
   cli,
   connectProject,
   ENV_ID,
   FAKE_PROJECT_TOKEN,
+  fakeRelay,
   PROJECT_ID,
   RELAY_SERVICE_ID,
   toFake,
@@ -30,6 +33,7 @@ function setup(w: World, o: { mode?: 'live' | 'headless'; worker?: boolean } = {
   const clock = fakeClock('2026-11-20T10:00:00.000Z')
   const rows: string[] = []
   const logs: string[] = []
+  const infos: string[] = []
   const store = { kvGet: () => undefined, kvSet: () => {} }
   const ctx = {
     mode: o.mode ?? 'live',
@@ -37,7 +41,7 @@ function setup(w: World, o: { mode?: 'live' | 'headless'; worker?: boolean } = {
     env: loadEnv(w.env),
     clock,
     store,
-    log: { warn: (m: string) => logs.push(m), info: () => {}, error: () => {} },
+    log: { warn: (m: string) => logs.push(m), info: (m: string) => infos.push(m), error: () => {} },
   } as unknown as BridgeContext
   const tick = async () => {
     // this world's own fake Railway, handed in (never the process-wide seam a test before this one moves)
@@ -48,7 +52,7 @@ function setup(w: World, o: { mode?: 'live' | 'headless'; worker?: boolean } = {
     return rows.length
   }
   const later = (ms: number) => clock.set(clock.now() + ms)
-  return { clock, rows, logs, tick, later }
+  return { clock, rows, logs, infos, tick, later, ctx }
 }
 /** After a redeploy the fake relay takes the new release at its next look. */
 const movesOnRedeploy = (w: World, to = '0.1.8') => {
@@ -228,6 +232,16 @@ describe('auto-redeploy', () => {
   })
 })
 
+const appRecord = {
+  v: 1,
+  via: 'app',
+  project_id: PROJECT_ID,
+  environment_id: ENV_ID,
+  service_id: RELAY_SERVICE_ID,
+  relay_host: '127.0.0.1',
+  auto_update: true,
+}
+
 describe('auto-redeploy through the app', () => {
   const appFile = {
     v: 1,
@@ -235,6 +249,7 @@ describe('auto-redeploy through the app', () => {
     project_id: PROJECT_ID,
     environment_id: ENV_ID,
     service_id: RELAY_SERVICE_ID,
+    relay_host: '127.0.0.1',
     auto_update: true,
   }
   test("writes one request, never calls Railway, and tells the app's answer", async () => {
@@ -618,5 +633,301 @@ describe('following a claim that someone else is also writing', () => {
     await t.tick()
     expect(attemptOf(w)).toMatchObject({ state: 'failed', by: 'cli' })
     expect(attemptOf(w).failed_at).toBeDefined()
+  })
+
+  test('a different connected service can update to the same release', async () => {
+    const { OTHER_SERVICE_ID } = await import('./helpers.ts')
+    const w = world()
+    await connectProject(w)
+    movesOnRedeploy(w)
+    const t = setup(w)
+    await t.tick()
+    t.later(30_000)
+    await t.tick()
+    expect(t.rows.at(-1)).toBe('Your online relay is on 0.1.8.')
+    w.railway.domains[RELAY_SERVICE_ID] = []
+    w.railway.domains[OTHER_SERVICE_ID] = ['127.0.0.1']
+    w.relay.release = '0.1.6'
+    await connectProject(w)
+    t.later(2 * HOUR)
+    await t.tick()
+    expect(w.railway.redeploys().map((call) => call.variables.serviceId)).toEqual([RELAY_SERVICE_ID, OTHER_SERVICE_ID])
+  })
+})
+
+describe('a notice that could not be posted', () => {
+  test('a restart delivers the completion notice after a failed post', async () => {
+    const w = world()
+    await connectProject(w)
+    movesOnRedeploy(w)
+    const t = setup(w)
+    await t.tick()
+    t.later(30_000)
+    const ctx = {
+      mode: 'live',
+      env: loadEnv(w.env),
+      store: {},
+      clock: t.clock,
+      log: { warn() {} },
+    } as unknown as BridgeContext
+    let attempted = ''
+    await noteRelay(ctx, async (text) => {
+      attempted = text
+      throw new Error('notice store temporarily unavailable')
+    })
+    expect(attempted).toBe('Your online relay is on 0.1.8.')
+    const restarted = setup(w)
+    restarted.later(2 * HOUR)
+    await restarted.tick()
+    expect(restarted.rows).toContain(attempted)
+    // delivered once: a later look does not post it again, and it keeps one message id across tries
+    restarted.later(2 * HOUR)
+    await restarted.tick()
+    expect(restarted.rows.filter((r) => r === attempted)).toHaveLength(1)
+  })
+
+  test('a notice that keeps failing is retried on each poll with the same message id', async () => {
+    const w = world()
+    await connectProject(w)
+    movesOnRedeploy(w)
+    const t = setup(w)
+    await t.tick()
+    t.later(30_000)
+    const ctx = {
+      mode: 'live',
+      env: loadEnv(w.env),
+      store: {},
+      clock: t.clock,
+      log: { warn() {} },
+    } as unknown as BridgeContext
+    const ids: Array<string | undefined> = []
+    const failing = async (_text: string, id?: string) => {
+      ids.push(id)
+      throw new Error('down')
+    }
+    await noteRelay(ctx, failing)
+    await noteRelay(ctx, failing)
+    expect(ids).toHaveLength(2)
+    expect(ids[0]).toMatch(/^m_/)
+    expect(ids[1]).toBe(ids[0])
+  })
+})
+
+describe('auto-redeploy with a changed relay address', () => {
+  const PAUSED = 'Automatic relay updates are paused: the relay address changed. Run `talos-app relay connect` again.'
+  /** Points the install at another relay host (a second fake relay, behind) after the connection was made. */
+  const moveRelay = (w: World): string => {
+    const other = fakeRelay('0.1.6')
+    const url = other.url.replace('127.0.0.1', 'localhost')
+    w.env.TALOS_APP_RELAY_URL = url
+    return url
+  }
+  const sealed = (w: World, t: { rows: string[]; logs: string[] }) => {
+    const text = JSON.stringify([t.rows, t.logs, readFileSync(join(w.home, 'relay-auto.json'), 'utf8')])
+    expect(text).not.toContain(FAKE_PROJECT_TOKEN)
+    expect(text).not.toContain('localhost')
+    expect(text).not.toContain('127.0.0.1')
+  }
+  test('a connection that matched a domain: no redeploy, one notice, however many looks', async () => {
+    const w = world({ relayRelease: '0.1.6' })
+    await connectProject(w)
+    moveRelay(w)
+    const t = setup(w)
+    for (let i = 0; i < 4; i++) {
+      await t.tick()
+      t.later(2 * HOUR)
+    }
+    expect(w.railway.redeploys()).toHaveLength(0)
+    expect(t.rows).toEqual([PAUSED])
+    sealed(w, t)
+  })
+  test('a connection made from a pasted service ID (no domain) is guarded too', async () => {
+    const w = world({ relayRelease: '0.1.6', railway: { relayDomain: 'nothing.example.test' } })
+    const r = await cli(w, ['relay', 'connect'], { secret: FAKE_PROJECT_TOKEN, answers: [RELAY_SERVICE_ID, 'y'] })
+    expect(r.code, r.all).toBe(0)
+    const saved = JSON.parse(readFileSync(join(w.home, 'relay-connect.json'), 'utf8'))
+    expect(saved.domain).toBeUndefined()
+    expect(saved.relay_host).toBe('127.0.0.1')
+    moveRelay(w)
+    const t = setup(w)
+    await t.tick()
+    t.later(2 * HOUR)
+    await t.tick()
+    expect(w.railway.redeploys()).toHaveLength(0)
+    expect(t.rows).toEqual([PAUSED])
+    sealed(w, t)
+  })
+  test('a token record that names no host at all never redeploys', async () => {
+    const w = world({ relayRelease: '0.1.6' })
+    await connectProject(w)
+    const file = join(w.home, 'relay-connect.json')
+    const { relay_host: _a, domain: _b, ...bare } = JSON.parse(readFileSync(file, 'utf8'))
+    writeFileSync(file, JSON.stringify(bare), { mode: 0o600 })
+    const t = setup(w)
+    await t.tick()
+    expect(t.rows).toEqual([PAUSED])
+    expect(w.railway.redeploys()).toHaveLength(0)
+    expect(JSON.parse(readFileSync(file, 'utf8')).relay_host).toBeUndefined()
+  })
+  test('notices already waiting are still posted first while updates are paused', async () => {
+    const w = world({ relayRelease: '0.1.6' })
+    await connectProject(w)
+    writeFileSync(
+      join(w.home, 'relay-auto.json'),
+      JSON.stringify({ v: 1, pending: [{ id: 'm_earlier', text: 'Your online relay is on 0.1.8.' }] }),
+    )
+    moveRelay(w)
+    const t = setup(w)
+    await t.tick()
+    expect(t.rows).toEqual(['Your online relay is on 0.1.8.', PAUSED])
+    expect(w.railway.redeploys()).toHaveLength(0)
+  })
+  test('a paused notice that cannot be posted is kept and posted once, later', async () => {
+    const w = world({ relayRelease: '0.1.6' })
+    await connectProject(w)
+    moveRelay(w)
+    const t = setup(w)
+    let up = false
+    const posted: string[] = []
+    const ctxLike = t.ctx
+    const post = async (text: string) => {
+      if (!up) throw new Error('down')
+      posted.push(text)
+    }
+    const deps = { secrets: w.secrets, railway: { fetch: toFake(w.railway.url) } }
+    await noteRelay(ctxLike, post, deps)
+    up = true
+    t.later(2 * HOUR)
+    await noteRelay(ctxLike, post, deps)
+    t.later(2 * HOUR)
+    await noteRelay(ctxLike, post, deps)
+    expect(posted).toEqual([PAUSED])
+  })
+  test('the same address again clears the pause: a later mismatch is told again', async () => {
+    const w = world({ relayRelease: '0.1.6' })
+    await connectProject(w)
+    const good = w.env.TALOS_APP_RELAY_URL as string
+    moveRelay(w)
+    const t1 = setup(w)
+    await t1.tick()
+    expect(t1.rows).toEqual([PAUSED])
+    w.env.TALOS_APP_RELAY_URL = good
+    movesOnRedeploy(w)
+    const t2 = setup(w)
+    await t2.tick()
+    expect(w.railway.redeploys()).toHaveLength(1)
+    expect(readFileSync(join(w.home, 'relay-auto.json'), 'utf8')).not.toContain('paused')
+  })
+})
+
+describe('an app-made connection records its relay address once', () => {
+  const PAUSED = 'Automatic relay updates are paused: the relay address changed. Run `talos-app relay connect` again.'
+  const PINNED = 'relay: recorded the relay address for the app-made connection'
+  const { relay_host: _gone, ...bare } = appRecord
+  const file = (w: World) => join(w.home, 'relay-connect.json')
+  const putBare = (w: World) => writeFileSync(file(w), JSON.stringify(bare), { mode: 0o640 })
+  const request = (w: World) => join(w.home, 'relay-redeploy-request.json')
+
+  test('the first tick pins the host, keeps mode and every other field, logs one line, and may redeploy', async () => {
+    const w = world({ relayRelease: '0.1.6' })
+    putBare(w)
+    chmodSync(file(w), 0o640)
+    const t = setup(w)
+    await t.tick()
+    const saved = JSON.parse(readFileSync(file(w), 'utf8'))
+    expect(saved).toEqual({ ...bare, relay_host: '127.0.0.1' })
+    expect(statSync(file(w)).mode & 0o777).toBe(0o640)
+    expect(t.infos).toEqual([PINNED])
+    expect(JSON.stringify([t.infos, t.logs])).not.toContain('127.0.0.1')
+    expect(existsSync(request(w))).toBe(true)
+  })
+  test('after a host change the next tick is refused: no request, the paused notice', async () => {
+    const w = world({ relayRelease: '0.1.8' })
+    putBare(w)
+    const t = setup(w)
+    await t.tick()
+    expect(JSON.parse(readFileSync(file(w), 'utf8')).relay_host).toBe('127.0.0.1')
+    const other = fakeRelay('0.1.6')
+    w.env.TALOS_APP_RELAY_URL = other.url.replace('127.0.0.1', 'localhost')
+    const t2 = setup(w) // a new run of the bridge reads the changed address
+    await t2.tick()
+    expect(existsSync(request(w))).toBe(false)
+    expect(t2.rows).toEqual([PAUSED])
+    expect(w.railway.redeploys()).toHaveLength(0)
+    expect(JSON.parse(readFileSync(file(w), 'utf8')).relay_host).toBe('127.0.0.1')
+  })
+  test('a second tick with the same host neither rewrites the file nor logs again', async () => {
+    const w = world({ relayRelease: '0.1.8' })
+    putBare(w)
+    const t = setup(w)
+    await t.tick()
+    const before = { text: readFileSync(file(w), 'utf8'), ino: statSync(file(w)).ino }
+    t.later(2 * HOUR)
+    await t.tick()
+    expect(readFileSync(file(w), 'utf8')).toBe(before.text)
+    expect(statSync(file(w)).ino).toBe(before.ino)
+    expect(t.infos).toEqual([PINNED])
+  })
+  test('a pin that cannot be written refuses this run with no redeploy, and the next run pins', async () => {
+    const w = world({ relayRelease: '0.1.6' })
+    putBare(w)
+    const t = setup(w)
+    // only the pin's write fails (its temp file cannot be flushed); the state file and everything else stay writable
+    const real = diskSync.fsync
+    diskSync.fsync = () => {
+      throw new Error('disk refused')
+    }
+    try {
+      await t.tick()
+      expect(existsSync(request(w))).toBe(false)
+      expect(t.infos).toEqual([])
+      expect(t.rows).toEqual([])
+      // no notice is posted now or kept for later (the paused line would sit in the pending list of the state file)
+      expect(
+        existsSync(join(w.home, 'relay-auto.json')) ? readFileSync(join(w.home, 'relay-auto.json'), 'utf8') : '',
+      ).not.toContain('paused')
+      expect(JSON.parse(readFileSync(file(w), 'utf8')).relay_host).toBeUndefined()
+      expect(readdirSync(w.home).filter((n) => n.endsWith('.tmp'))).toEqual([])
+    } finally {
+      diskSync.fsync = real
+    }
+    await t.tick()
+    expect(JSON.parse(readFileSync(file(w), 'utf8')).relay_host).toBe('127.0.0.1')
+    expect(existsSync(request(w))).toBe(true)
+  })
+  test('a host that changes after the first read is caught by the re-read: no request, no redeploy', async () => {
+    const w = world({ relayRelease: '0.1.6' })
+    writeFileSync(file(w), JSON.stringify(appRecord), { mode: 0o600 })
+    // the owner reconnects to another address while the health check is out
+    w.relay.onHealth = () => {
+      w.relay.onHealth = undefined
+      writeFileSync(file(w), JSON.stringify({ ...appRecord, relay_host: 'other.example' }), { mode: 0o600 })
+    }
+    const t = setup(w)
+    await t.tick()
+    expect(existsSync(request(w))).toBe(false)
+    expect(w.railway.redeploys()).toHaveLength(0)
+  })
+  test('a connect that lands while the pin is being made is kept, and the next run pins', async () => {
+    const w = world({ relayRelease: '0.1.6' })
+    putBare(w)
+    const t = setup(w)
+    const land = { ...bare, project_id: 'proj-newer' }
+    const first = pinAppRelayHost(
+      w.home,
+      w.env.TALOS_APP_RELAY_URL,
+      () => {},
+      () => {
+        // the temp file is already written: this connect lands between that write and the rename
+        expect(readdirSync(w.home).filter((n) => n.endsWith('.tmp'))).toHaveLength(1)
+        writeFileSync(file(w), JSON.stringify(land), { mode: 0o600 })
+      },
+    )
+    expect(first).toBe('skipped')
+    expect(JSON.parse(readFileSync(file(w), 'utf8'))).toEqual(land)
+    expect(readdirSync(w.home).filter((n) => n.endsWith('.tmp'))).toEqual([])
+    expect(pinAppRelayHost(w.home, w.env.TALOS_APP_RELAY_URL, () => {})).toBe('pinned')
+    expect(JSON.parse(readFileSync(file(w), 'utf8'))).toEqual({ ...land, relay_host: '127.0.0.1' })
+    await t.tick()
   })
 })

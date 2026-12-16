@@ -1,9 +1,11 @@
 // Sub-threads on the live bridge: an owner message in a sub-thread without a lead of its own goes to its parent's lead; that
 // lead may answer there (reply, attach, card, status) and read every sub-thread under it, but never post in a sub-thread that
 // has a lead of its own, and its other locked tools stay on its own thread. Real hub over the FakeRelay; no real claude.
+
 import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { t } from '@talos-app/testkit'
 import type { BridgeContext } from '../src/context.ts'
 import { pgidOf } from '../src/hub/server.ts'
 import { callTool } from '../src/tools/index.ts'
@@ -107,34 +109,32 @@ describe('routing an owner message', () => {
 })
 
 describe('a message held for the parent lead', () => {
-  test('goes to main, with the notice in the sub-thread, once the sub-thread gets a lead of its own', async () => {
-    const hh = await hub()
-    const r = hh.bridge.router
-    await r?.route(owner('packing'))
-    expect(r?.store.unclaimed('trip').map((x) => x.message_id)).toEqual(['m_01JBF3V7Q8K2M4N6P8R0S2T401'])
-    hh.bridge.ctx.config.update((c) => ({
-      ...c,
-      threads: c.threads.map((t) =>
-        t.id === 'packing'
-          ? {
-              ...t,
-              session: 'dedicated' as const,
-              session_opts: { cwd: '/home/alex/trip/packing', model: 'inherit', idle_park_min: 30 },
-            }
-          : t,
-      ),
-    }))
-    hh.bridge.optionCTick()
-    await waitFor(() => hh.notes.some((n) => n.meta.routed === 'fallback' && n.meta.thread_id === 'packing'))
-    expect(r?.store.unclaimed('trip')).toEqual([])
-    await hh.relay.expectFrame(
-      'reply',
-      (f) => f.message.thread_id === 'packing' && /Main answered/.test(f.message.text ?? ''),
-      {
-        direction: 'from_bridge',
-      },
-    )
-  })
+  test(
+    "moves to the sub-thread's own lead, not to main, once the sub-thread gets a lead of its own",
+    async () => {
+      const hh = await hub()
+      const r = hh.bridge.router
+      await r?.route(owner('packing'))
+      expect(r?.store.unclaimed('trip').map((x) => x.message_id)).toEqual(['m_01JBF3V7Q8K2M4N6P8R0S2T401'])
+      hh.bridge.ctx.config.update((c) => ({
+        ...c,
+        threads: c.threads.map((t) =>
+          t.id === 'packing'
+            ? {
+                ...t,
+                session: 'dedicated' as const,
+                session_opts: { cwd: '/home/alex/trip/packing', model: 'inherit', idle_park_min: 30 },
+              }
+            : t,
+        ),
+      }))
+      hh.bridge.optionCTick()
+      await waitFor(() => r?.store.unclaimed('packing').length === 1, 4000, 'the message moved to the new lead')
+      expect(r?.store.unclaimed('trip')).toEqual([])
+      expect(hh.notes).toHaveLength(0) // it used to be handed to main here
+    },
+    t(30_000),
+  )
 })
 
 describe('what the review found', () => {
@@ -163,19 +163,25 @@ describe('what the review found', () => {
     expect(await hh.bridge.hub?.onOut('trip', status('general'))).toMatchObject({ ok: false, code: 'not_owner' })
   })
 
-  test('read_inbound leaves a message its lead no longer answers, and the next tick gives it to main', async () => {
-    const hh = await hub()
-    const r = hh.bridge.router
-    await r?.route(owner('packing'))
-    ownLead(hh, 'packing', {
-      session: 'dedicated',
-      session_opts: { cwd: '/home/alex/trip/packing', model: 'inherit', idle_park_min: 30 },
-    })
-    expect(readInbound(hh.bridge.ctx, 'trip').messages).toEqual([])
-    expect(r?.store.unclaimed('trip').map((x) => x.message_id)).toEqual(['m_01JBF3V7Q8K2M4N6P8R0S2T401'])
-    hh.bridge.optionCTick()
-    await waitFor(() => hh.notes.some((n) => n.meta.routed === 'fallback' && n.meta.thread_id === 'packing'))
-  })
+  test(
+    'read_inbound leaves a message its lead no longer answers, and the next tick moves it to the new lead',
+    async () => {
+      const hh = await hub()
+      const r = hh.bridge.router
+      await r?.route(owner('packing'))
+      ownLead(hh, 'packing', {
+        session: 'dedicated',
+        session_opts: { cwd: '/home/alex/trip/packing', model: 'inherit', idle_park_min: 30 },
+      })
+      expect(readInbound(hh.bridge.ctx, 'trip').messages).toEqual([])
+      expect(r?.store.unclaimed('trip').map((x) => x.message_id)).toEqual(['m_01JBF3V7Q8K2M4N6P8R0S2T401'])
+      hh.bridge.optionCTick()
+      await waitFor(() => r?.store.unclaimed('packing').length === 1, 4000, 'the message moved to the new lead')
+      expect(r?.store.unclaimed('trip')).toEqual([])
+      expect(hh.notes).toHaveLength(0) // it used to be handed to main here
+    },
+    t(30_000),
+  )
 
   test("a sub-thread's message counts as answered only by an answer in that sub-thread", async () => {
     const hh = await hub()

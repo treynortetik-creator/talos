@@ -910,6 +910,7 @@ export class MainSdkHost {
       this.d.saveFlag ? mainSettings(active, this.d, this.modelHost) : undefined,
       {
         keepToggle: (name, enabled) => setMcpOff(this.env?.TALOS_APP_HOME ?? this.home, name, !enabled),
+        home: this.env?.TALOS_APP_HOME ?? this.home,
         signIn: this.mcp.seat(),
       },
     )

@@ -184,11 +184,72 @@ class Mutated(unittest.TestCase):
         self.assertTrue(any('2x and 1x draw the same columns' in f for f in fails(self.dir)))
 
     def test_over_budget_fails(self):
-        # the size check adds up the listed files, so one incompressible PNG just over the 4 MB budget is enough
+        # the size check adds up the listed files, so one incompressible PNG that takes the total past the 6 MB budget is enough
         noise = (np.random.RandomState(1).rand(1100, 1100, 4) * 255).astype(np.uint8)
         noise[..., 3] = 255
         Image.fromarray(noise, 'RGBA').save(os.path.join(self.dir, 'ember-1x.png'))
-        self.assertTrue(any('size under 4 MB' in f for f in fails(self.dir)))
+        self.assertTrue(any('size under 6 MB' in f for f in fails(self.dir)))
+
+    # ---- the acts sheet (batch 1): the same checks as every other clip, with the waivers its clips are owed and no others
+    def acts_cell(self, name, k=0):
+        m = json.load(open(os.path.join(self.dir, 'companion.json')))
+        w, h = m['cell']['2x']
+        c = m['clips'][name]
+        return c['row'], c['frames'][k][0], w, h
+
+    def acts_file(self, name):
+        """the 2x file of the acts sheet (a or b) the clip is on"""
+        m = json.load(open(os.path.join(self.dir, 'companion.json')))
+        return '%s-2x.png' % m['clips'][name]['atlas']
+
+    def test_an_acts_cell_touching_the_border_fails(self):
+        row, col, w, h = self.acts_cell('cheer', 2)
+        self.image(self.acts_file('cheer'), lambda a: a.__setitem__((slice(row * h + 40, row * h + 80), slice(col * w, col * w + 1)), (243, 230, 207, 255)))
+        self.assertTrue(any(x.startswith('border cheer 2x #%d' % col) for x in fails(self.dir)))
+
+    def test_peek_may_cross_its_left_edge_only(self):
+        """he leans in from the cell's left edge on purpose (the rest of him is out of sight): the right edge and the top stay barred"""
+        row, col, w, h = self.acts_cell('peek', 6)
+        self.image(self.acts_file('peek'), lambda a: a.__setitem__((slice(row * h + 40, row * h + 80), slice((col + 1) * w - 1, (col + 1) * w)), (243, 230, 207, 255)))
+        self.assertTrue(any(x.startswith('border peek 2x #%d' % col) for x in fails(self.dir)))
+        self.image(self.acts_file('peek'), lambda a: a.__setitem__((slice(row * h, row * h + 1), slice(col * w + 60, col * w + 100)), (243, 230, 207, 255)))
+        self.assertTrue(any(x.startswith('border peek 2x #%d' % col) and 'left edge' in x for x in fails(self.dir)))
+
+    def test_a_standing_acts_clip_off_the_anchor_fails_but_peek_is_not_asked(self):
+        row, col, w, h = self.acts_cell('facepalm', 0)
+        def lift(a):
+            c = a[row * h:(row + 1) * h, col * w:(col + 1) * w].copy()
+            a[row * h:(row + 1) * h, col * w:(col + 1) * w] = 0
+            a[row * h:(row + 1) * h - 10, col * w:(col + 1) * w] = c[10:]
+        self.image(self.acts_file('facepalm'), lift)
+        self.assertTrue(any(x.startswith('feet facepalm 2x #%d' % col) for x in fails(self.dir)))
+        prow, pcol, _, _ = self.acts_cell('peek', 6)
+        def lift_peek(a):
+            c = a[prow * h:(prow + 1) * h, pcol * w:(pcol + 1) * w].copy()
+            a[prow * h:(prow + 1) * h, pcol * w:(pcol + 1) * w] = 0
+            a[prow * h:(prow + 1) * h - 6, pcol * w:(pcol + 1) * w] = c[6:]
+        self.image(self.acts_file('peek'), lift_peek)
+        self.assertFalse(any(x.startswith('feet peek') for x in fails(self.dir)))
+
+    def test_the_cheer_may_leave_the_ground_on_its_hops_only(self):
+        row, col, w, h = self.acts_cell('cheer', 0)          # the first cell stands: lifting it must fail, lifting a hop cell must not
+        def lift(a):
+            c = a[row * h:(row + 1) * h, col * w:(col + 1) * w].copy()
+            a[row * h:(row + 1) * h, col * w:(col + 1) * w] = 0
+            a[row * h:(row + 1) * h - 12, col * w:(col + 1) * w] = c[12:]
+        self.image(self.acts_file('cheer'), lift)
+        self.assertTrue(any(x.startswith('feet cheer 2x #%d' % col) for x in fails(self.dir)))
+        import talos_clips as T
+        self.assertTrue(T.ACTS_AIR['cheer'] and 0 not in T.ACTS_AIR['cheer'])
+
+    def test_a_blank_acts_cell_fails(self):
+        row, col, w, h = self.acts_cell('read-scroll', 5)
+        self.image(self.acts_file('read-scroll'), lambda a: a.__setitem__((slice(row * h, (row + 1) * h), slice(col * w, (col + 1) * w)), 0))
+        self.assertTrue(any(x.startswith('clip read-scroll 2x: every used column is drawn') for x in fails(self.dir)))
+
+    def test_an_acts_clip_that_leaves_its_grid_fails(self):
+        self.manifest(lambda m: m['clips']['water-plant']['frames'].append([99, 110]))
+        self.assertTrue(any('clip water-plant column 99 in grid' in f for f in fails(self.dir)))
 
     # ---- the ember layer (spec 3.2). The first cut was one idle-stance cell: four eyes on Working and Needs you, no visible step
     def ember_cell(self, name, fn, scale='2x'):
@@ -260,6 +321,58 @@ class Mutated(unittest.TestCase):
     def test_a_snapping_hammer_fails(self):
         self.manifest(lambda m: m['clips']['running']['frames'].__setitem__(4, [4, 120]))
         self.assertTrue(any(x.startswith('hammer: ') for x in fails(self.dir)))
+
+
+class ChristmasTree(unittest.TestCase):
+    """the tree sheet lives only in the Christmas folder; its cells are checked like every other clip's, with the one waiver a tree is owed"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix='atlas-xmas-test-')
+        self.dir = os.path.join(self.tmp, 'christmas')      # the checker knows the Christmas set by its folder name
+        shutil.copytree(os.path.join(COMMITTED, 'christmas'), self.dir)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def image(self, name, fn):
+        p = os.path.join(self.dir, name)
+        a = np.array(Image.open(p).convert('RGBA'))
+        fn(a)
+        Image.fromarray(a, 'RGBA').save(p)
+
+    def test_the_committed_christmas_set_passes(self):
+        self.assertEqual(fails(self.dir, skip=()), [])
+
+    def test_a_tree_cell_touching_the_border_fails(self):
+        self.image('talos-tree-2x.png', lambda a: a.__setitem__((slice(0, 208), slice(5 * 192, 5 * 192 + 1)), (243, 230, 207, 255)))
+        self.assertTrue(any(x.startswith('border xmas-tree 2x #5') for x in fails(self.dir)))
+        self.image('talos-tree-1x.png', lambda a: a.__setitem__((slice(103, 104), slice(10 * 96, 11 * 96)), (243, 230, 207, 255)))
+        self.assertTrue(any(x.startswith('border xmas-tree 1x #10') for x in fails(self.dir)))
+
+    def test_the_tree_walks_in_depth_so_it_is_out_of_the_feet_check_only(self):
+        def lift(a):
+            c = a[0:208, 20 * 192:21 * 192].copy()
+            a[0:208, 20 * 192:21 * 192] = 0
+            a[0:196, 20 * 192:21 * 192] = c[12:208]
+        self.image('talos-tree-2x.png', lift)
+        self.assertFalse(any('feet xmas-tree' in x for x in fails(self.dir)))
+
+    def test_a_blank_tree_cell_fails(self):
+        self.image('talos-tree-2x.png', lambda a: a.__setitem__((slice(0, 208), slice(30 * 192, 31 * 192)), 0))
+        self.assertTrue(any(x.startswith('clip xmas-tree 2x: every used column is drawn') for x in fails(self.dir)))
+
+    def test_the_eye_twinkle_stands_on_the_ground(self):
+        """xmas-eyes is a standing clip: it is not waived like the tree"""
+        def lift(a):
+            c = a[208:416, 0:192].copy()
+            a[208:416, 0:192] = 0
+            a[208:404, 0:192] = c[12:]
+        self.image('talos-tree-2x.png', lift)
+        self.assertTrue(any(x.startswith('feet xmas-eyes 2x #0') for x in fails(self.dir)))
+
+    def test_a_colour_that_is_not_the_tree_or_the_twinkle_fails_the_palette(self):
+        self.image('talos-tree-2x.png', lambda a: a.__setitem__((slice(100, 140), slice(100, 140)), (20, 60, 230, 255)))
+        self.assertTrue(any(x.startswith('palette talos-tree 2x') for x in fails(self.dir, skip=())))
 
 
 class Committed(unittest.TestCase):
@@ -336,7 +449,7 @@ class Antics(unittest.TestCase):
 
     def test_the_whole_art_stays_reasonably_small(self):
         total = sum(os.path.getsize(os.path.join(COMMITTED, f)) for f in os.listdir(COMMITTED))
-        self.assertLess(total, 4 * 1024 * 1024, total)      # was 3 MiB before the idle life loops (about 1.7 MB of real frames)
+        self.assertLess(total, 6 * 1024 * 1024, total)      # was 4 MiB before the acts sheets (the plain set is about 4.3 MB with them)
         for sc in ('2x', '1x'):
             self.assertLess(os.path.getsize(os.path.join(COMMITTED, 'talos-life-%s.png' % sc)), 700 * 1024)
 
@@ -372,7 +485,7 @@ class Antics(unittest.TestCase):
         import talos_clips as T
         os.environ['TALOS_DESKTOP'] = '1'
         shown = {k for k, (n, loop, fn, extra) in T.DESKTOP_CLIPS.items() for i in range(n) if 'zzz_a' in fn(i, n)}
-        self.assertEqual(shown, {'d_nap', 'd_sleep_loop'}, 'only the nap and the sleeping loop have Z letters')
+        self.assertEqual(shown, {'d_nap', 'd_sleep_loop', 'd_doze'}, 'only the nap, the sleeping loop and the doze (nodding off standing) have Z letters')
 
     def test_the_antic_clips_are_pure_poses_with_known_bones(self):
         import talos_clips as T
@@ -648,6 +761,118 @@ class CrestGuard(unittest.TestCase):
         finally:
             shutil.rmtree(work, ignore_errors=True)
             shutil.rmtree(out, ignore_errors=True)
+
+
+class Acts(unittest.TestCase):
+    """batch 1: the acts sheet in the plain set, and the season-only tree sheet in the Christmas set only"""
+    CLIPS = ('doze', 'fall-asleep', 'wake-up', 'tinker-gear', 'read-scroll', 'water-plant', 'cheer', 'facepalm', 'peek')
+    LENGTH = {'doze': 5400, 'tinker-gear': 2200, 'read-scroll': 2600, 'water-plant': 2640, 'cheer': 1280, 'facepalm': 1760, 'peek': 1760}
+
+    def setUp(self):
+        self.m = json.load(open(os.path.join(COMMITTED, 'companion.json')))
+        self.x = json.load(open(os.path.join(COMMITTED, 'christmas', 'companion.json')))
+
+    def test_every_acts_clip_is_on_the_acts_sheet_in_both_sets_and_plays_as_long_as_its_cells_say(self):
+        for m in (self.m, self.x):
+            self.assertEqual(m['atlases']['talos-acts-a']['grid'], [32, 3])
+            self.assertEqual(m['atlases']['talos-acts-b']['grid'], [24, 4])
+            self.assertNotIn('talos-acts', m['atlases'])
+            for name in self.CLIPS:
+                c = m['clips'][name]
+                self.assertIn(c['atlas'], ('talos-acts-a', 'talos-acts-b'), name)
+                self.assertFalse(c['loop'], name)
+                self.assertNotIn('ember', c, name)
+                self.assertTrue(all(80 <= ms <= 4000 for _, ms in c['frames']), name)
+            for name, ms in self.LENGTH.items():
+                self.assertEqual(sum(t for _, t in m['clips'][name]['frames']), ms, name)
+
+    def test_every_acts_clip_resolves_to_one_of_the_two_acts_sheets(self):
+        """each acts clip names an acts sheet that the manifest lists, whose files exist, whose grid holds its row and its columns, and every
+        acts sheet carries at least one clip (the doze row stays whole on sheet a, with both halves)"""
+        import talos_clips as T
+        sheets = ('talos-acts-a', 'talos-acts-b')
+        self.assertEqual(T.ACTS_ATLASES, sheets)
+        for root, m in ((COMMITTED, self.m), (os.path.join(COMMITTED, 'christmas'), self.x)):
+            used = set()
+            for name in self.CLIPS:
+                c = m['clips'][name]
+                self.assertIn(c['atlas'], sheets, name)
+                used.add(c['atlas'])
+                cols, rows = m['atlases'][c['atlas']]['grid']
+                self.assertLess(c['row'], rows, name)
+                self.assertLess(max(k for k, _ in c['frames']), cols, name)
+            self.assertEqual(used, set(sheets))
+            self.assertEqual(m['clips']['doze']['atlas'], 'talos-acts-a')
+            for a in sheets:
+                for sc in ('2x', '1x'):
+                    self.assertTrue(os.path.exists(os.path.join(root, m['atlases'][a]['files'][sc])), (a, sc))
+            self.assertFalse(os.path.exists(os.path.join(root, 'talos-acts-%s.png' % '2x')))
+            self.assertFalse(os.path.exists(os.path.join(root, 'talos-acts-%s.png' % '1x')))
+
+    def test_falling_asleep_and_waking_are_the_two_halves_of_the_doze_row(self):
+        for m in (self.m, self.x):
+            d, fa, wu = m['clips']['doze'], m['clips']['fall-asleep'], m['clips']['wake-up']
+            self.assertEqual({d['row'], fa['row'], wu['row']}, {0})
+            self.assertEqual(max(c for c, _ in fa['frames']), 15)
+            self.assertEqual(wu['frames'][0][0], 15)                    # the wake starts on the last cell of the fall, so the two join
+            self.assertEqual(max(c for c, _ in wu['frames']), 31)
+
+    def test_the_plain_set_has_no_tree_and_the_christmas_set_has_it_with_its_grid(self):
+        self.assertNotIn('talos-tree', self.m['atlases'])
+        self.assertNotIn('xmas-tree', self.m['clips'])
+        self.assertNotIn('xmas-eyes', self.m['clips'])
+        self.assertFalse(os.path.exists(os.path.join(COMMITTED, 'talos-tree-2x.png')))
+        self.assertEqual(self.x['atlases']['talos-tree']['grid'], [60, 2])
+        self.assertEqual(self.x['clips']['xmas-tree']['row'], 0)
+        self.assertEqual(self.x['clips']['xmas-eyes']['row'], 1)
+        self.assertEqual(sum(t for _, t in self.x['clips']['xmas-tree']['frames']), 5930)
+        self.assertEqual(sum(t for _, t in self.x['clips']['xmas-eyes']['frames']), 1390)
+        for sc in ('2x', '1x'):
+            self.assertTrue(os.path.exists(os.path.join(COMMITTED, 'christmas', self.x['atlases']['talos-tree']['files'][sc])))
+
+    def test_the_two_sets_differ_only_by_the_tree(self):
+        a, b = json.loads(json.dumps(self.x)), json.loads(json.dumps(self.m))
+        del a['atlases']['talos-tree'], a['clips']['xmas-tree'], a['clips']['xmas-eyes']
+        self.assertEqual(a, b)
+
+    def test_the_props_and_the_tree_are_hidden_unless_a_pose_asks_for_them(self):
+        """a clip that does not show a prop must not name its bone with a visible scale: every older clip renders as before"""
+        import talos_clips as T
+        os.environ['TALOS_DESKTOP'] = '1'
+        props = {'pgear', 'pcan', 'pdrops', 'pscroll', 'pplant', 'xtree', 'xstar'}
+        shown = {}
+        for k, (n, loop, fn, extra) in T.DESKTOP_CLIPS.items():
+            for i in range(n):
+                for b in props & set(fn(i, n)):
+                    if min(fn(i, n)[b].get('scale', (1, 1, 1))) > 0.01:
+                        shown.setdefault(k, set()).add(b)
+        self.assertEqual(shown, {'d_tinker_gear': {'pgear'}, 'd_read_scroll': {'pscroll'}, 'd_water_plant': {'pplant', 'pcan', 'pdrops'},
+                                 'd_xtree': {'xtree', 'xstar'}})
+
+    def test_the_acts_start_and_end_on_the_idle_stance_or_the_doze_does_not_pop(self):
+        """the idle stance is the base pose: each act's first cell (and last, but the doze's) is a pose that function reports as the base"""
+        import talos_clips as T
+        os.environ['TALOS_DESKTOP'] = '1'
+        base = T.base()
+        for k in ('d_tinker_gear', 'd_read_scroll', 'd_water_plant', 'd_cheer', 'd_facepalm', 'd_doze'):
+            n, loop, fn, extra = T.DESKTOP_CLIPS[k]
+            first, last = fn(0, n), fn(n - 1, n)
+            for pose in (first, last):
+                self.assertEqual(pose['arm_R'], base['arm_R'], k)
+                self.assertEqual(pose['arm_L'], base['arm_L'], k)
+                self.assertEqual(pose['root'], base['root'], k)
+
+    def test_the_christmas_tree_beat_starts_and_ends_on_the_base_stance_with_the_hat_on(self):
+        import talos_clips as T
+        os.environ['TALOS_DESKTOP'] = '1'
+        for k in ('d_xtree', 'd_xeyes'):
+            n, loop, fn, extra = T.DESKTOP_CLIPS[k]
+            for i in (0, n - 1):
+                p = fn(i, n)
+                self.assertEqual(p['root'], T.base()['root'], k)
+                self.assertEqual(p['arm_R'], T.base()['arm_R'], k)
+                self.assertGreater(min(p['santa_hat']['scale']), 0.5, k)
+                self.assertLess(max(p['crest']['scale']), 0.01, k)
 
 
 class SameArt(unittest.TestCase):

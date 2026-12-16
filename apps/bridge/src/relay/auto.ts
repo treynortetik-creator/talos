@@ -10,12 +10,26 @@
 //   - a failed release is not tried again by itself for 24 hours (`talos-app relay update` still can).
 // The rows are fixed sentences; the only variable text is a version that passed the strict X.Y.Z check and one of our own reasons.
 // The state is relay-auto.json (files.ts), so a restart neither repeats a request nor loses the attempt it was following.
+// A row that could not be posted is kept there too (with its message id) and posted at a later look, so a restart does not lose it.
 import type { RelayConnectFileT, SecretStore } from '@talos-app/protocol'
+import { newId } from '@talos-app/protocol'
 import { type BridgeContext, postSystemNotice } from '../context.ts'
 import { RelayHttp } from '../relay-http.ts'
 import { compareSemver, feedDeps, loadReleases, relayReleaseState } from '../release-feed.ts'
 import { openSecretStore } from '../secrets/store.ts'
-import { type Attempt, readConnection, readState, tokenAccountOf, writeState } from './files.ts'
+import {
+  type Attempt,
+  type AutoState,
+  addPending,
+  pinAppRelayHost,
+  RELAY_PAUSED_TEXT,
+  readConnection,
+  readState,
+  relayMatchesConnection,
+  removePending,
+  tokenAccountOf,
+  writeState,
+} from './files.ts'
 import type { RailwayOptions } from './railway.ts'
 import { appDetail, appFailureText, appResult, requestRedeploy } from './redeploy.ts'
 
@@ -27,14 +41,15 @@ const SEMVER = /^\d{1,6}\.\d{1,6}\.\d{1,6}$/
 
 /** `railway`: tests hand in their stand-in Railway here (relay/cli.ts RelayCliDeps), never the process-wide seam. */
 export type AutoDeps = { secrets?: SecretStore; railway?: RailwayOptions }
-type Post = (text: string) => Promise<unknown>
+/** `id`: the message id, the same on every try of one notice. */
+type Post = (text: string, id?: string) => Promise<unknown>
 
 const running = new WeakMap<object, Promise<unknown>>()
 
 /** One look. Calls on the same store run one after the other (the poll can overlap itself). Returns how many rows it posted. */
 export function noteRelay(
   ctx: BridgeContext,
-  post: Post = (t) => postSystemNotice(ctx, t, { silent: true }),
+  post: Post = (t, id) => postSystemNotice(ctx, t, { silent: true, throwIfUnsent: true, ...(id ? { id } : {}) }),
   deps: AutoDeps = {},
 ): Promise<number> {
   const prev = running.get(ctx.store) ?? Promise.resolve()
@@ -53,13 +68,30 @@ const noTrailingDot = (s: string): string => s.replace(/[.\s]+$/, '')
 async function look(ctx: BridgeContext, post: Post, deps: AutoDeps): Promise<number> {
   if (ctx.mode !== 'live' || ctx.worker) return 0
   const home = ctx.env.home
+  if (!readConnection(home) || !ctx.env.relayUrl) return 0
+  // an app-made connection without `relay_host` gets the configured one recorded first; when that cannot be written nothing is
+  // redeployed this run (the next look tries again)
+  const pin = pinAppRelayHost(home, ctx.env.relayUrl, (l) => ctx.log.info(l))
+  if (pin === 'failed') {
+    ctx.log.warn('relay: could not record the relay address, so automatic updates wait')
+    return 0
+  }
+  if (pin === 'skipped') return 0 // the file changed under the pin (a connect landed): nothing this run, the next look pins again
   const first = readConnection(home)
   const conn = first?.file
-  if (!conn || !ctx.env.relayUrl) return 0
+  if (!conn) return 0
+  const matches = relayMatchesConnection(conn, ctx.env.relayUrl)
+  const delivered = await flushPending(ctx, post, readState(home))
+  // a changed relay address (or a connection that records none) never redeploys: the owner is told once, then it stays quiet
+  if (!matches) return delivered + (await pausedNotice(ctx, post))
   const state = readState(home)
+  if (state.paused) {
+    const { paused: _was, ...rest } = state
+    writeState(home, rest)
+  }
   const now = ctx.clock.now()
   // an attempt already sent is followed to its end even if auto-update was turned off since (it only stops new ones)
-  if (state.attempt?.state === 'sent') return follow(ctx, conn, state.attempt, now, post)
+  if (state.attempt?.state === 'sent') return delivered + (await follow(ctx, conn, state.attempt, now, post))
   if (!conn.auto_update) return 0
   // looked within the hour (a clock that went back is not "within")
   if (state.checked_at !== undefined && now >= state.checked_at && now - state.checked_at < HOUR_MS) return 0
@@ -83,6 +115,8 @@ async function look(ctx: BridgeContext, post: Post, deps: AutoDeps): Promise<num
   const freshConn = readConnection(home)
   const fresh = freshConn?.file
   if (!fresh?.auto_update) return 0
+  // the request is built from this re-read file, so the address is checked against it, not only the first read
+  if (!relayMatchesConnection(fresh, ctx.env.relayUrl)) return 0
   // a manual update may have run while the checks above were out: its attempt is on disk now, so read it again before claiming
   const last = readState(home).attempt
   if (last?.state === 'sent') return 0
@@ -179,12 +213,47 @@ async function follow(
   return 0
 }
 
+/** A notice that failed to post is kept (relay-auto.json) and tried again at the next look, with the same message id. */
 async function tell(ctx: BridgeContext, post: Post, text: string): Promise<number> {
+  const id = newId('m')
   try {
-    await post(text)
+    await post(text, id)
     return 1
   } catch (e) {
     ctx.log.warn('relay update row not posted', { error: (e as Error).message })
+    try {
+      addPending(ctx.env.home, { id, text })
+    } catch {
+      // the state file cannot be written: the notice is lost, as it was before
+    }
     return 0
   }
+}
+
+/** Queues the "paused" notice once per mismatch (kept with its id like any notice) and posts it. Neither the token nor a host is in it. */
+async function pausedNotice(ctx: BridgeContext, post: Post): Promise<number> {
+  const home = ctx.env.home
+  if (readState(home).paused) return 0
+  try {
+    addPending(home, { id: newId('m'), text: RELAY_PAUSED_TEXT })
+    writeState(home, { ...readState(home), paused: true })
+  } catch {
+    return 0 // the state file cannot be written: nothing was queued, the next look tries again
+  }
+  return flushPending(ctx, post, readState(home))
+}
+
+async function flushPending(ctx: BridgeContext, post: Post, state: AutoState): Promise<number> {
+  let n = 0
+  for (const p of state.pending ?? []) {
+    try {
+      await post(p.text, p.id)
+      removePending(ctx.env.home, p.id)
+      n++
+    } catch (e) {
+      ctx.log.warn('relay update row still not posted', { error: (e as Error).message })
+      break // in order: a later notice does not pass an earlier one
+    }
+  }
+  return n
 }

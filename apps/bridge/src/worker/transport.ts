@@ -50,8 +50,11 @@ export class WorkerTransport implements Transport {
     for (let sends = 0; sends < HOLD_MAX_SENDS; sends++) {
       if (!this.hub.connected) await this.hub.ensureConnected() // a hello waiting out its backoff is made now
       const a = await this.hub.turn(() => this.hub.out(frame))
-      if (a.state === 'sent') return { state: 'acked' }
-      if (a.state === 'queued') return { state: 'queued' }
+      if (a.state === 'sent' || a.state === 'queued') {
+        // only a card the hub took counts as the worker's answer (WorkerStore.answeredIn); the row written above is the ownership record
+        if (frame.type === 'card.create') this.store.confirmCardRaiser(frame.card.id, this.now())
+        return { state: a.state === 'sent' ? 'acked' : 'queued' }
+      }
       if (a.code !== 'hub_down' && a.code !== 'hub_closed' && a.code !== 'timeout')
         throw new RelayRejectedError(a.code ?? 'refused', a.message ?? 'the hub refused it')
       this.log.warn('hub did not take a frame', { type: frame.type, code: a.code })

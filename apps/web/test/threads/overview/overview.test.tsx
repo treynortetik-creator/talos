@@ -1,6 +1,7 @@
 // The thread Overview page (header + tabs): what it shows from the store, where it is reached from, and that the fields that
 // moved into its tabs save through the same config.patch path as before.
 import { AgentConfig, type AgentConfigT, THREAD_SESSIONS_FEATURE, type ThreadT } from '@talos-app/protocol'
+import { t } from '@talos-app/testkit'
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router'
@@ -714,9 +715,14 @@ it('keeps the acknowledged notification selection after an older refusal', async
 })
 
 describe('saving a padded thread name', () => {
-  // skip: QUARANTINED 2026-12-14, read 'Trip' for 'Travel' at ~line 726 (the config read right after Save, before the save landed) once in a loaded gate run; FOLLOWUPS Q-OPR, issue #1563
-  it.skip('preserves a later rename after saving a padded name', async () => {
+  it('preserves a later rename after saving a padded name', async () => {
     const c = seed()
+    // Land the save late, as a loaded machine does, so a read without a wait sees the old name.
+    const realPatch = c.patchConfig.bind(c)
+    vi.spyOn(c, 'patchConfig').mockImplementationOnce(async (patch) => {
+      await new Promise((r) => setTimeout(r, t(100)))
+      return realPatch(patch)
+    })
     page(c, 'trip', 'settings')
     const name = screen.getByLabelText('Name')
     await userEvent.clear(name)
@@ -724,7 +730,7 @@ describe('saving a padded thread name', () => {
     const save = screen.getByRole('button', { name: 'Save' })
     await userEvent.click(save)
     const savedName = () => cfg(c).threads.find((t) => t.id === 'trip')?.name
-    expect(savedName()).toBe('Travel')
+    await waitFor(() => expect(savedName()).toBe('Travel'))
     await act(() =>
       c.patchConfig({
         threads: cfg(c).threads.map((t) =>

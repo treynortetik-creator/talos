@@ -86,3 +86,33 @@ it('does not save over a folder another tab saved: it shows the newer choice and
   expect((screen.getByRole('checkbox', { name: /^notes/ }) as HTMLInputElement).checked).toBe(true)
   expect((screen.getByRole('checkbox', { name: /^journal/ }) as HTMLInputElement).checked).toBe(true)
 })
+
+it('does not say Notes is off when clearing the picker leaves a nested root enabled', async () => {
+  const client = setup()
+  const folders = [{ name: 'notes', notes: 1 }]
+  vi.spyOn(client.memoryFolders!, 'list').mockResolvedValue({ chosen: ['notes'], folders, enabled: true } as never)
+  vi.spyOn(client.memoryFolders!, 'set').mockResolvedValue({ chosen: [], folders, enabled: true } as never)
+  renderWith(<MemoryFoldersSection readOnly={false} />, client)
+  fireEvent.click(await screen.findByRole('checkbox', { name: /^notes/ }))
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  expect(await screen.findByText(/^Saved\./)).toBeTruthy()
+  expect(screen.queryByText(/Notes is off/)).toBeNull()
+})
+
+it('keeps an unsaved folder choice when the Mac reconnects with the same listing', async () => {
+  const client = setup()
+  const list = vi.spyOn(client.memoryFolders!, 'list')
+  renderWith(<MemoryFoldersSection readOnly={false} />, client)
+  const notes = (await screen.findByText('notes')).closest('label')!.querySelector('input')!
+  fireEvent.click(notes)
+  expect(notes.checked).toBe(true)
+  const online = (value: boolean) =>
+    act(() => client.store.setState((s) => ({ presence: { ...s.presence, bridge_online: value } })))
+  online(false)
+  online(true)
+  expect(list).toHaveBeenCalledTimes(2)
+  await act(async () => {
+    await list.mock.results[1]!.value
+  })
+  expect(notes.checked).toBe(true)
+})

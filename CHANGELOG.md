@@ -1,5 +1,58 @@
 # Changelog
 
+## Messages a thread can't answer
+
+- Main no longer takes over a thread's message by itself when that thread's own agent does not answer. Your message waits, you get one card ("Have Main take it" or "Keep waiting"), and Main only gets it when you tap.
+- While anything is waiting, the thread shows a small line, "2 messages waiting · Have Main take it", so a waiting message is never lost. It goes when nothing is waiting. It needs a relay that lists `main-take/1`; an older relay or app shows no line and the card still works.
+
+## Relay
+
+- `talos-app relay disconnect` now says so and exits 1 when the connection file cannot be removed (for example a read-only Talos home), instead of reporting success.
+
+## Online relay updates
+
+- Connecting `talos-app relay connect` to a different relay service (another project, environment or service) now forgets what was tried for the old one, so the new relay is updated to the same release too (#567). Before, it inherited the old service's successful update and was skipped.
+- `talos-app relay update` and the automatic update no longer redeploy your saved Railway service when this install's relay address is another host than the one that service served: update says to run `talos-app relay connect` again (#572).
+- The relay-address check now also covers a connection made from a pasted service ID: `talos-app relay connect` records the relay host it was made for (`relay_host`), a connection that records none is refused until you connect again, a paused automatic update says so once in the thread and in `talos-app relay status`, and `relay connect` names any old attempt file it could not clear and exits 1.
+- A relay the Talos app set up now has its relay address recorded in the connection the first time Talos checks it (one log line, no address in it), so automatic updates keep working and the address check then holds; if the file cannot be written, nothing is redeployed that run and the next run tries again. A token connection that records no address still needs `talos-app relay connect` again.
+- `talos-app relay status` no longer says automatic updates are paused for a relay the Talos app set up before its address is recorded; it says the address is recorded at the next automatic check. Recording the address now checks for a connection made at the same moment right before it replaces the file, which narrows the window in which one landing at that instant could be overwritten (#1575).
+## Relay update notices
+
+- A "your online relay is on X" or "didn't update" line that could not be posted is now kept and posted at a later check, even after the bridge restarts (#570). Before, it was lost.
+## Questions from Claude
+
+- A decision card whose second option sat on the red kill button no longer happens: the card tool refuses a kill button that is not worded as a short plain cancel, and Main is told to offer a pick between options as reply choices instead, so your choice always reaches it (#1621).
+- The body of a decision card now shows lists and bold properly instead of raw `**` and `-` marks (#1621).
+
+- A typed answer to a question card now reaches Claude exactly as you typed it, with the spaces inside it kept (two spaces in a folder name no longer become one).
+## Diagrams in replies
+
+- A Mermaid diagram in your agent's reply now shows as a picture you can tap to enlarge, with a button to see or copy the code. A diagram that cannot be drawn stays as code.
+
+## Terminal
+
+- In the browser and iPhone terminal, select some output and tap "Quote in chat" to put it in that chat's draft as a labelled, removable quote (cut at 16,000 characters, colour codes and control characters removed). It goes out only when you press Send, and it is never saved to disk.
+## On a phone
+
+- When Delete on a message that failed to send does not go through, the message now shows "Couldn't delete. Try again." under its buttons, instead of nothing.
+- Pressing Back from a setup link to the plain `/enroll` address now brings the "Or type the link or code" field back, instead of leaving "Continue with passkey" on screen for a link that is gone.
+- Opening the phone menu, or any other side sheet, no longer logs a blocked inline style in the browser console; the page-scroll lock now uses a stylesheet the app's security policy allows (#852).
+- A very long attachment name on a card now wraps inside the card instead of running off the edge, and hovering it shows the full name.
+- A very long workspace path in Thread files now wraps inside the screen instead of making the page scroll sideways; the full path is still in its tooltip.
+- A long unbroken word in the Home search now wraps inside the screen in the "Nothing here matches" line instead of running off both edges.
+
+## Gmail
+
+- Gmail no longer shows your last inbox message again after the inbox has been quiet for more than a week, and mail that Gmail dates a few hours before it arrives is still picked up. If you already use Gmail with Talos, paste the updated script into your Apps Script project (your connection and settings are kept).
+
+## YouTube transcripts
+
+- The YouTube transcript helper now finds its package in the shared Talos venv even when your Python comes from another venv built on the same Python.
+
+## Apple Notes import
+
+- The Apple Notes importer no longer changes text you typed that looks like an HTML entity: a note saying `&amp;` or `&lt;` now imports as exactly that, not as `&` or `<`.
+
 ## Compaction
 
 - When a conversation is compacted, your agent now also keeps recent one-line dated lessons, this project's recent feedback memories and a root learnings file, and says how many older lessons did not fit.
@@ -13,6 +66,7 @@
 ## Add a tool
 
 - The Tools tab of the session panel has an "Add a tool" button. Paste a web address, or the command that starts a tool, give it a name, and your main agent can use it. Talos keeps the list in its own folder and never writes Claude's own settings. You can also pick tools you already set up in Claude (Talos only reads them, and you type any key or token again), remove a tool, and allow an added tool in a thread's tool list.
+- A tool added by a local address such as `http://127.0.0.1:8765/mcp` is now named from its address and port (`127-0-0-1-8765`) instead of the bare number "0".
 ## Put back the last good setup
 
 - On a standard install, “Put back the last good setup” now finds the `talos-app` command the installer put in `~/.local/bin`, even when that folder is not on your shell’s PATH. Before, the restore was skipped with “talos-app not found”. The phone notices about it use the same command.
@@ -38,6 +92,7 @@
 ## Session controls
 
 - Session controls now stay visible while the Mac is sending fresh updates, even when your device clock is a few minutes ahead. They also expire on time if your clock is behind.
+- A skill or plugin command picked from Main's `/` list (or typed with its arguments) now runs when Main is on the SDK, instead of being refused as "changed since the list was loaded" (#1739). A command that really went stale says the list updates by itself and to pick it again, instead of pointing at a Reload that does not exist.
 ## Voice settings
 
 - If Settings can’t load the voice controls from your Mac, you can now choose “Try again” without leaving the page (#1121).
@@ -50,6 +105,7 @@
 ## Slash command output
 
 - “Behind the curtain” now shows the output of local commands such as `/cost` in SDK threads.
+- A skill in the thread's `/` picker now says "Sends as message", the same words Settings uses for it, instead of "Typed into the session".
 ## Searching your messages
 
 - When you filter search to your own messages, you can still find the note you wrote when sharing a page. Words from the page itself only match when you search all messages.
@@ -74,6 +130,7 @@
 ## Voice on this Mac
 
 - If you remove your selected voice command, you can now switch back to your downloaded voice in Settings → Voice by choosing “Automatic” or “This Mac only”.
+- Choosing Remove while the voice is still setting up now stops the setup at once, instead of starting the next install steps first.
 
 ## Undo after a message changes folders
 
@@ -139,6 +196,7 @@
 - If you close a browser tab while a message is waiting to send, another open tab now sends it when you reconnect. You no longer need to reload the page.
 ## Thread files
 
+- After opening a thread folder from the Thread files list and tapping "All thread files", the browser Back button now goes to the screen you came from instead of showing the folder list a second time.
 - On a phone, pressing Back while previewing a file now returns you to the file list in the same thread folder.
 ## Read aloud
 
@@ -167,6 +225,7 @@
 - If you close a browser tab while a message is waiting to send, another open tab now sends it when you reconnect. You no longer need to reload the page.
 ## Thread files
 
+- After opening a thread folder from the Thread files list and tapping "All thread files", the browser Back button now goes to the screen you came from instead of showing the folder list a second time.
 - On a phone, pressing Back while previewing a file now returns you to the file list in the same thread folder.
 ## Read aloud
 
@@ -200,6 +259,10 @@
 - When the Talos Mac app is closed, a held agent start now says "waiting for the Talos app to open" instead of "the host seal is not intact", which read like a broken install. Nothing is wrong: the agent starts by itself a few seconds after the app opens. A real seal problem still shows the app's own reason.
 - Settings on the web and iPhone now groups everyday choices by task. Open Notifications & voice for quiet hours, or Account & devices to pair a phone. Manual setup and service controls are under Advanced.
 - In the new Settings, Set up my agent is on the Agent page, Quiet hours show their time zone with a link to change it, and the thread-name and message-text choices stay visible in the Mac window and iPhone app and say they apply to all your devices. An old Settings bookmark opens the group and panel its section moved to.
+
+## The Mac app says version 0.1.33
+
+- This release is 0.1.33. Main no longer takes over a thread's message by itself when that thread's agent does not answer: the message waits, and you choose "Have Main take it" or "Keep waiting" on a card, with a "messages waiting" line in the web thread. After "Quit Talos (stops your agent)" and reopening, the agent starts again when "Start my agent when Talos opens" is on (#1655); while you have stopped it, the thread says "Your agent is stopped" with a Start button instead of "Busy with another task", and the Mac menu offers Start. One failed process check no longer makes the background supervisor restart Main (#1747). The Mac menu bar keeps Settings…, Reload, Show Talos and Quick message after you open and close other windows (#1745). Choosing an option on a decision card no longer counts as killing the card (#1621). A schedule approval card no longer calls a restricted job "Read-only": it lists the job's tools and says first when any of them can do more than read (#1761). Your skills can be typed from the / list when Main runs in the background (#1739). Pane Main gets ready on a Mac without tmux 3.2 (#1577), a thread stuck on a refused key no longer blocks updates (#1588), and the supervisor log no longer repeats one line every second (#1586). Plus fixes across pairing, the relay, message delete and the Mac companion.
 
 ## The Mac app says version 0.1.32
 
@@ -310,6 +373,7 @@
 ## Text size in Appearance
 
 - Use the arrow keys to choose a text size in Settings → Appearance.
+- A text size or light/dark choice made in one browser tab now applies in your other open tabs too; before, the other tab showed the new choice as selected but kept drawing at the old size (#933).
 ## Pasting an image with a caption
 
 - Paste an image and its caption together, and both appear in your message.
@@ -582,6 +646,7 @@
 - Waking after the 24-hour delivery window now ends a queued peer message before another send.
 - If the old peer address refuses a queued message after a link changes, Talos tells you to resend it. The replacement link stays usable.
 - Approving a held message for a new peer address starts a fresh 24-hour delivery window.
+- A linked-agent inbox list that cannot be read for a moment no longer tells you the inbox was removed and then created again.
 ## Stopping and starting Main on the SDK
 
 - A model change waits for Main’s foreground turn to finish when a background task acknowledges completion.
@@ -3725,3 +3790,6 @@ Set `main.runtime` in `supervisor.json` to `sdk` to use the SDK, or `cli` for th
 - `@talos-app/integrations/catalog`: a browser-safe subpath, so the web build no longer stubs `node:*`.
 - `apps/relay/Dockerfile`, `railway.json`, `.dockerignore`, `.env.example`, `pnpm dev:all`.
 - Docs: `SETUP.md`, `SECURITY.md`, `deploy-railway.md`, `iphone-checklist.md`, README.
+## Sent Files
+
+- Searching Sent Files for a Greek name now finds a page whatever the sigma: a capital Σ, a final ς and a middle σ all match one another.

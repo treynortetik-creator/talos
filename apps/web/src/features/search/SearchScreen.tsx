@@ -98,12 +98,14 @@ function SearchEntry() {
         more && frozen.current ? frozen.current : filtersFor({ threadId, from, hasFile, range }, Date.now())
       if (!more) frozen.current = filters
       setStatus({ kind: 'loading' })
+      if (!more) setHits([]) // a fresh query must not keep the previous query's rows (and count) while pending
       const showCached = (rows: SearchHitT[], reason: CacheReason, shown = PAGE_SIZE) => {
         setHits(rows.slice(0, shown))
         setNextPage(shown < rows.length ? { kind: 'cached', rows, shown, reason } : null)
         setTotal(rows.length)
         setTotalIsEstimate(false)
         setStatus({ kind: 'done', cached: reason })
+        if (shown === PAGE_SIZE) setRecent(pushRecent(q))
       }
       const searchDevice = (reason: CacheReason) =>
         showCached(searchCached(client.store.getState().messages, q, filters, sort, Infinity), reason)

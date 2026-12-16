@@ -8,7 +8,7 @@ import {
   MEMORY_ROOTS_MAX,
   MEMORY_ROOTS_WORDING,
 } from '@talos-app/protocol'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { TalosClientError, useTalosClient } from '../../lib/client.ts'
 import type { MemoryFolders } from '../../lib/v2Client.ts'
 import { useFeature } from '../../lib/v2Client.ts'
@@ -41,6 +41,9 @@ export function MemoryFoldersSection({ readOnly }: SectionProps) {
   const [listError, setListError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const mf = client.memoryFolders
+  // the latest listing and ticks, readable from the refresh effect: a refresh keeps the owner's unsaved edits on top of it
+  const live = useRef<{ data: MemoryFolders | null; picked: Set<string> }>({ data: null, picked: new Set() })
+  live.current = { data, picked }
 
   // a tick only for a folder that is listed: one the Mac keeps but cannot show is never sent back
   const take = (d: MemoryFolders) => {
@@ -55,8 +58,16 @@ export function MemoryFoldersSection({ readOnly }: SectionProps) {
       (d) => {
         if (!alive) return
         setListError(null)
+        const { data: old, picked: mine } = live.current
+        const next = new Set(d.chosen.filter((n) => d.folders.some((f) => f.name === n)))
+        if (old) {
+          // pending edits = ticks that differ from the previous listing's choice; reapply them for folders still present
+          const was = new Set(old.chosen.filter((n) => old.folders.some((f) => f.name === n)))
+          for (const n of mine) if (!was.has(n) && d.folders.some((f) => f.name === n)) next.add(n)
+          for (const n of was) if (!mine.has(n)) next.delete(n)
+        }
         setData(d)
-        setPicked(new Set(d.chosen.filter((n) => d.folders.some((f) => f.name === n))))
+        setPicked(next)
       },
       (e) =>
         alive &&
@@ -101,7 +112,14 @@ export function MemoryFoldersSection({ readOnly }: SectionProps) {
         return
       }
       take(d)
-      setNote({ text: d.chosen.length ? MEMORY_ROOTS_WORDING.saved : MEMORY_ROOTS_WORDING.off, bad: false })
+      setNote({
+        text: d.chosen.length
+          ? MEMORY_ROOTS_WORDING.saved
+          : d.enabled
+            ? MEMORY_ROOTS_WORDING.nestedKept
+            : MEMORY_ROOTS_WORDING.off,
+        bad: false,
+      })
     } catch (e) {
       setNote({
         text:

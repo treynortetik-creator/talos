@@ -106,6 +106,16 @@ export function moreFiles(files: Array<{ path: string }>): string | undefined {
   return `(${rest.length} more ${rest.length === 1 ? 'file' : 'files'} beyond file_path_10: ${rest.map((f) => oneLine(f.path)).join(', ')})`
 }
 
+/**
+ * How many files `moreFiles` names in the text, kept in meta too (`more_files`), so a reader that rewrites the generated line
+ * (worker/inbox.ts) never has to guess which line is ours: the owner's own words may quote one.
+ */
+export const MORE_FILES_META = 'more_files'
+export function moreFilesMeta(files: Array<{ path: string }>): Record<string, string> {
+  // present whenever there are files (`0` when none overflow), so "no marker" can only mean a notification queued before it existed
+  return files.length > 0 ? { [MORE_FILES_META]: String(Math.max(0, files.length - 10)) } : {}
+}
+
 /** The agent reads this line: the frame's own time is when it was signed again, not when the owner wrote it. */
 const late = (writtenAt: string) =>
   `(The owner wrote this on ${writtenAt}; it was sent later, so treat it as older words.)`
@@ -168,6 +178,7 @@ export function textNotification(a: {
       written_at: a.writtenAt,
       ...(a.run ? { run: RUN_META_VALUE } : {}),
       ...fileMeta(files, { withName: a.shareContent === undefined }),
+      ...moreFilesMeta(files),
       ...(shared ? { share_source: 'page' } : {}),
       // shared material and none of the owner's own words (the rule of share-only.ts): not the owner speaking to the agent
       ...(shared && !a.text.trim() ? { share_only: 'true' } : {}),
@@ -245,6 +256,7 @@ export function shareItemNotification(a: {
       share_source: 'shortcut',
       shared_file: a.filedPath,
       ...fileMeta(files, { withName: false }), // the name is the sender's text: it rides inside the wrapper
+      ...moreFilesMeta(files),
     }),
   }
 }
@@ -264,7 +276,7 @@ const oneLine = (s: string) => s.replace(/[\r\n]+/g, ' ').replace(/"/g, "'")
 
 export function cardActionNotification(a: {
   thread: ThreadRef
-  card: { id: string; title: string; primary_label: string }
+  card: { id: string; title: string; primary_label: string; kill_label?: string }
   action: 'primary' | 'kill' | 'revise' | 'expired'
   ts: string
   edited?: boolean
@@ -280,7 +292,9 @@ export function cardActionNotification(a: {
   if (a.action === 'primary') {
     content = `${head} → PRIMARY (${oneLine(a.card.primary_label)}). Edited: ${a.edited ? 'yes' : 'no'}. Approved binding: ${a.payloadPath} (${a.payloadHash}). Do exactly what it says, nothing more, then call card_result.`
   } else if (a.action === 'kill') {
-    content = `${head} → KILL. Do not run it.`
+    // name the button that was tapped, so a kill button worded as an option (issue 1621) is visible to the agent, not silent
+    const tapped = a.card.kill_label ? ` (owner tapped "${oneLine(a.card.kill_label)}")` : ''
+    content = `${head} → KILL${tapped}. Do not run it.`
   } else if (a.action === 'revise') {
     content = `${head} → REVISE. Do not run it as drafted. Owner's note: ${a.note ?? '(none)'}`
   } else {
@@ -445,6 +459,7 @@ export function backlogNotification(a: {
       ...(a.items.every((i) => i.shared && !i.text.trim()) ? { share_only: 'true' } : {}),
       ...a.clock,
       ...fileMeta(a.files ?? [], { withName: false }), // a file from shared material has a stranger's name; each is named in its own line
+      ...moreFilesMeta(a.files ?? []),
     }),
   }
 }

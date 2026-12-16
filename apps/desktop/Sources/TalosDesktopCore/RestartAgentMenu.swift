@@ -12,6 +12,12 @@ public enum RestartAgentMenu {
     return !(sessionIsUp && !holdsSessionLock)
   }
 
+  /// #1655: the SDK menu's Start: shown whenever the helper's Main is stopped (the owner's Stop, a failed start), whatever the
+  /// "Start my agent when Talos opens" setting says (that one only decides what an open does on its own).
+  public static func offersStart(configured: Bool, onSdk: Bool, sdkMainRunning: Bool, helperStopped: Bool) -> Bool {
+    configured && onSdk && helperStopped && !sdkMainRunning
+  }
+
   /// Asked first when Main is in the middle of a turn: a restart ends it, and the helper's thread sessions restart with it.
   public static let busyWarning =
     "Your agent is working on something. Restarting it now stops that work, and any thread sessions that run in the background restart too."

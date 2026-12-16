@@ -37,6 +37,7 @@ extension WorkerManager {
         continue
       }
       closeNoticeRecord(id)
+      endRefusalRun(id)  // the run's closing line, before the thread's state goes
       rt[id] = nil
       absentSince[id] = nil
       dirty = true

@@ -28,6 +28,7 @@ export const MEMORY_ROOTS_WORDING = {
   unknown: "One of those folders isn't in your agent folder any more. Pick again.",
   saveFailed: "Your Mac couldn't save the folder choice.",
   saved: 'Saved. Notes show these folders now.',
+  nestedKept: 'Saved. None of these folders are picked now; a folder set up at your Mac stays on.',
   off: 'No folders picked, so Notes is off. Pick a folder to turn it back on.',
   broken:
     "Your Mac's memory settings file has a mistake in it. Fix it at your Mac (talos-app memory show says what), then pick here.",

@@ -1,10 +1,12 @@
 // Keeps this device's colours in step with the owner's config: the stock theme chosen on any device arrives here and is
-// applied. Renders nothing. Also repaints when the system light/dark switches, because a stock theme's tokens are inline.
+// applied. Also follows a text size or light/dark pick made in another tab. Renders nothing. Also repaints when the system light/dark switches, because a stock theme's tokens are inline.
 import { useEffect } from 'react'
 import { useTalos } from '../../lib/client.ts'
 import {
   applyTheme,
+  isAppearanceKey,
   isStockThemeApplied,
+  repaintFromStorage,
   setStockTheme,
   stockThemeFromConfig,
   stockThemeResetActive,
@@ -19,6 +21,15 @@ export function ThemeSync() {
     const on = () => applyTheme()
     mq.addEventListener?.('change', on)
     return () => mq.removeEventListener?.('change', on)
+  }, [])
+  // Text size, light/dark and code type live in localStorage, shared by every tab of this browser profile: a change made in
+  // another tab arrives as a storage event, and without this the root keeps the old size while the radio shows the new one.
+  useEffect(() => {
+    const on = (e: StorageEvent) => {
+      if (isAppearanceKey(e.key)) repaintFromStorage()
+    }
+    window.addEventListener('storage', on)
+    return () => window.removeEventListener('storage', on)
   }, [])
   useEffect(() => {
     if (!loaded) return

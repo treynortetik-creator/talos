@@ -330,7 +330,7 @@ extension WorkerManager {
     noteCopyModeHold(id, held: false)  // every caller has read the pane as in no mode, or has no pointer left to hold
   }
 
-  /// A pointer held back by copy mode (the owner scrolled the pane back): nothing can be typed, and the hub gives the message to main
+  /// A pointer held back by copy mode (the owner scrolled the pane back): nothing can be typed, and the hub parks the message and asks the owner
   /// at the pointer's deadline. Once that has passed (`late`), or after `draftNoticeAfter`, the thread shows as Needs you until the
   /// mode is left; it gets no line (Main says it took the message, the hub says the thread was busy). The draft and no-box holds are
   /// left as they are meanwhile: the pane was not read for them.
@@ -357,6 +357,7 @@ extension WorkerManager {
 
   /// Both holds forgotten: the worker's pane is gone (its notice state and the clocks start over with the next one).
   func resetHolds(_ id: String) {
+    endRefusalRun(id)
     rt[id]?.held.reset()
     if rt[id]?.owed.holdReason != nil {  // no pane, no hold on it: a new pane's hold is a new hold
       rt[id]?.owed.holdReason = nil

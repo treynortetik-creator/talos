@@ -5,6 +5,7 @@ import { isRuleAskCard } from './action-rule-asks.ts'
 import { type BridgeContext, threadRef } from './context.ts'
 import { cardUpdateFrame } from './frames-out.ts'
 import { cardActionNotification } from './notify.ts'
+import { isThreadOfferCard } from './router/thread-offers.ts'
 
 const MAX_TIMER_MS = 2 ** 31 - 1
 
@@ -68,13 +69,19 @@ export class CardExpiry {
       .catch((e) => ctx.log.warn('card.update not sent', { error: (e as Error).message }))
     if (row.binding.kind === 'permission') return // the agent never hears about a permission card
     if (row.actor === 'bridge' && isRuleAskCard(row.binding)) return // nor about an "Allow once" card: `approve` was answered
+    if (row.actor === 'bridge' && isThreadOfferCard(row.binding)) return // nor about a parked-message card: its messages stay parked, as after Keep waiting
     if (row.binding.kind === 'dialog') return ctx.dialogs?.onCardExpired(row) // nor about a dialog card: the owner gets the one thread line
     // MCP apps: the app hears `card_expired`; a bridge-run card never involved the agent
     if (row.binding.kind === 'app_action' && ctx.apps && (await ctx.apps.onCardExpired(row)) === 'quiet') return
     await ctx.emit(
       cardActionNotification({
         thread: threadRef(ctx, row.thread_id),
-        card: { id, title: row.binding.title, primary_label: row.binding.primary_label },
+        card: {
+          id,
+          title: row.binding.title,
+          primary_label: row.binding.primary_label,
+          kill_label: row.binding.kill_label,
+        },
         action: 'expired',
         ts: new Date(now).toISOString(),
       }),

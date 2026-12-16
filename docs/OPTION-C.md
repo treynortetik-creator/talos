@@ -139,12 +139,12 @@ Rules the reviews added:
 
 Routing table (as built):
 
-| Notification         | Thread shared | Dedicated, reachable                                           | Dedicated, not reachable                    |
-| -------------------- | ------------- | -------------------------------------------------------------- | ------------------------------------------- |
-| owner `text`, `file` | main          | worker (wake + `read_inbound`), main after 10 min / 3 min cold | main at once, `routed=fallback`, system row |
-| `card_action`        | main          | the worker that raised the card                                | main + system row                           |
-| `backlog`            | main          | main (not split yet; main can pass it on)                      | main                                        |
-| everything else      | main          | main                                                           | main                                        |
+| Notification         | Thread shared | Dedicated, reachable                                                                                                 | Dedicated, not reachable                                                        |
+| -------------------- | ------------- | -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| owner `text`, `file` | main          | worker (wake + `read_inbound`); not read after 10 min / 3 min cold: parked, the owner is offered "Have Main take it" | parked at once with the reason, same offer; Main only on a tap                  |
+| `card_action`        | main          | the worker that raised the card; not read: parked and offered the same way                                           | parked and offered; a tap older than 24 h is dropped, the card says nothing ran |
+| `backlog`            | main          | main (not split yet; main can pass it on)                                                                            | main                                                                            |
+| everything else      | main          | main                                                                                                                 | main                                                                            |
 
 "Not reachable" = supervisor heartbeat stale or `workers.json` unreadable, `workers_supported` false, the worker
 `failed` or `stopping`, or the governor paused and the worker not live.
@@ -226,14 +226,14 @@ Rules as built:
   the owner's own typing, a scrolled-back pane, the owner's draft in the box. Only time actually seen counts: looks further apart
   than 10 s are not one stretch, so a sleep or a stalled tick never passes the waits, and a clear look followed by a gap ends the run. After 60 s (`deafAfter.notice`)
   the thread gets ONE line: "The "<name>" thread has something on its screen Talos doesn't recognise, so Talos can't send it
-  messages right now. If it stays that way, your main agent answers your messages." (the name is the owner's config text, quoted,
+  messages right now. If it stays that way, your messages wait for it. You can have Main take them from the card." (the name is the owner's config text, quoted,
   never words of Talos's own; no place to go). After 10 min (`deafAfter.needsYou`) it is **Needs you** (`needs_you` in `workers.json`, `since` = when the refusals began, kind "something
   Talos does not type into", the same kind as before, now in `WORKER_NEEDS_YOU_KINDS`, with a `needsYouStep`): the phone's
   Needs-you item and the thread list read it from `workers.json` like any other. A screen that reads fine for under 10 s
   (`deafAfter.recover`) does not end the run. A restart, park or relaunch ends the run with its recovery said (a relaunch finds the run again from the open notice record). A thread that flaps is told once in `noticeDebounce`: its notice record is closed, not forgotten, on recovery, and a run whose notice was held back says nothing about clearing. When it clears, the flag goes by itself and the thread gets one line: "Talos can
   message the "<name>" thread again." and, from the bridge's tally `main-handled.json`, "Main handled 3 messages, 2 scheduled runs
   and 1 card tap while this thread couldn't be reached." What happens to each kind while it is deaf: an owner message is typed if the
-  hold clears before its claim deadline (the pointer is owed), else the hub gives it to main (one atomic claim, never both); a
+  hold clears before its claim deadline (the pointer is owed), else it is parked and the owner is offered "Have Main take it" (an owner message and a card tap; a scheduled run goes to main at once, one atomic claim, never both); a
   scheduled run does the same and main's run is marked "Ran in Main, not in <thread>" in the run history (`RunNote.ran_in_main_for`,
   shown ahead of the run's summary); a card tap goes to main the same way. Nothing already handled by main is delivered again.
   Counts: `deaf-threads.json` (the Mac writes it every 15 s while a thread is listed; `talos-app doctor` has a WARN row per thread
@@ -504,7 +504,7 @@ root, because `ready.workers_status` arrives once; a `ready` without it clears t
 master switch stays reachable when it's on, even on a Mac that sends no status, since switching off is never refused; the
 toggle uses `useThreadPatch` like every other thread edit; an unknown worker state reads "Unknown".
 
-Fallback rows ("Thread session didn't pick this up … Main answered.") are ordinary system messages and render as such.
+Fallback rows are ordinary system messages and render as such. An owner message or card tap is no longer handed to Main on its own: it is parked and the owner is offered a card (see "Why a message waits"). Only scheduled runs, fleet and hand-off tasks still read "Thread session didn't pick this up (…). Main answered."
 
 ## Hand-offs
 
@@ -1581,16 +1581,27 @@ thread that was only ever being started is not this case. The re-wake is the hub
 taken down (`idle`) when the message is claimed or Main takes it. Only the owner's own messages and card taps show it, never a
 scheduled run or a session's own wake timer:
 
-| What the entry says                               | Line while it waits                                | Row when Main takes it at the deadline                               |
-| ------------------------------------------------- | -------------------------------------------------- | -------------------------------------------------------------------- |
-| `needs_you` set                                   | none (the phone already says what it waits on)     | `<thread> was waiting for you, so the main agent answered.`          |
-| `pointer_hold` `typed_unseen`                     | `<thread> is waiting for you: not picked up`       | the same "was waiting for you" row                                   |
-| `pointer_hold` `draft`                            | `<thread> is waiting for you: unsent text`         | the same                                                             |
-| `pointer_hold` `scrolled`                         | `<thread> is waiting for you: scrolled back`       | the same                                                             |
-| `pointer_hold` `refused`                          | `<thread> can't take messages right now.`          | `<thread> couldn't take messages, so the main agent answered.`       |
-| `pointer_hold`, a reason this build does not know | `<thread> is waiting for you.`                     | the "was waiting for you" row                                        |
-| state `busy`, no hold                             | `<thread> is busy; it'll see this when it's free.` | `<thread> was busy, so the main agent answered.`                     |
-| anything else                                     | none                                               | the usual "Thread session didn't pick this up (...). Main answered." |
+| What the entry says                               | Line while it waits                                | The reason the offer card gives (it used to be the row Main wrote)       |
+| ------------------------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------ |
+| `needs_you` set                                   | none (the phone already says what it waits on)     | "it was waiting for you"                                                 |
+| `pointer_hold` `typed_unseen`                     | `<thread> is waiting for you: not picked up`       | the same                                                                 |
+| `pointer_hold` `draft`                            | `<thread> is waiting for you: unsent text`         | the same                                                                 |
+| `pointer_hold` `scrolled`                         | `<thread> is waiting for you: scrolled back`       | the same                                                                 |
+| `pointer_hold` `refused`                          | `<thread> can't take messages right now.`          | "it couldn't take messages"                                              |
+| `pointer_hold`, a reason this build does not know | `<thread> is waiting for you.`                     | the same as typed_unseen                                                 |
+| state `busy`, no hold                             | `<thread> is busy; it'll see this when it's free.` | "it was busy"                                                            |
+| anything else                                     | none                                               | "it didn't pick up your message in time" (or the failure in plain words) |
+
+**No automatic hand-over of an owner message (2026-12).** When the claim deadline passes, the session is gone, failed, switched off or
+refuses the message, the hub no longer gives an owner `text`/`file` message or a card tap to Main. It parks it: the route row stays
+unclaimed (the session can still read it, and a recovered session is woken once more, once per recovery), a `route_offers` row says why, and ONE
+card in the thread lists what is waiting: "<thread> can't answer right now (<why>)" with **Have Main take it** and **Keep waiting** (**Drop it**
+instead of Keep waiting where waiting can never work: switched off, or a file that could not be placed; and for a card tap). A new
+parked message makes a NEW card for the whole set and refuses the old one. A tap on Have Main take it is stamped first, then each message is claimed
+and given to Main in order with the line "Main is taking it, as you asked."; a bridge restart at any step finishes the hand-over once. A
+Keep waiting, or a card left 24 h, leaves the rows waiting without a card. A card tap parked for 24 h is settled and its card says nothing ran.
+Scheduled runs, fleet and hand-off tasks and wakes are unchanged: they still go to Main at the deadline. When a sub-thread gets a lead of its
+own, its waiting messages move to that lead instead of being parked.
 
 A status label is at most 80 UTF-16 units (`ThreadStatus.label`), so a long thread name is cut on a whole character and ends in an
 ellipsis; the words after it are never cut.

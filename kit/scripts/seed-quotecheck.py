@@ -73,7 +73,9 @@ INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
 # shorter than it, or an inch mark (55"), could not pair and the engine mis-paired every quote after
 # it in the file: 15 false MISSING on 27 ordinary notes. Match any pair on one line; the filters below
 # apply the minimums. A digit before the mark is an inch/second mark, not a quote.
-QUOTE_RE = re.compile(r'(?<!\d)["“]([^"“”\n]*?)["”]')
+# A single newline inside a quote is a Markdown soft line break and stays in the quote (fold() later
+# collapses it to a space); a blank line ends the paragraph, so a quote never spans paragraphs.
+QUOTE_RE = re.compile(r'(?<!\d)["“]((?:[^"“”\n]|\n(?![ \t]*\n))*?)["”]')
 
 # Looks like code, a path, a URL, or a placeholder rather than human speech.
 CODEY_RE = re.compile(

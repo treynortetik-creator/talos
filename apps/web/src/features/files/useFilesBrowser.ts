@@ -48,6 +48,10 @@ const say = (e: unknown): string =>
       ? e.message
       : FILES_WORDING.notReady
 
+/** A folder's listing state, only if it was really listed (a plain object also "has" `constructor`, `toString`, ...). */
+export const dirAt = (dirs: Record<string, DirState>, path: string): DirState | undefined =>
+  Object.hasOwn(dirs, path) ? dirs[path] : undefined
+
 const join = (dir: string, name: string) => (dir ? `${dir}/${name}` : name)
 
 /** The rows the tree shows: open folders' contents under them; with a filter, the matches in every folder listed so far. */
@@ -55,7 +59,7 @@ export function treeRows(dirs: Record<string, DirState>, open: ReadonlySet<strin
   const fold = (text: string) => text.normalize('NFC').toLowerCase()
   const f = fold(filter.trim())
   const walk = (dir: string, depth: number): Row[] => {
-    const d = dirs[dir]
+    const d = dirAt(dirs, dir)
     if (d?.state !== 'ok') return []
     const out: Row[] = []
     for (const e of d.listing.entries) {
@@ -130,7 +134,7 @@ export function useFilesBrowser(threadId: string) {
         else n.add(path)
         return n
       })
-      const d = dirs[path]
+      const d = dirAt(dirs, path)
       if (!d || d.state === 'error') void load(path)
     },
     [dirs, load],
@@ -142,7 +146,7 @@ export function useFilesBrowser(threadId: string) {
       const parts = path.split('/')
       const chain = parts.map((_, i) => parts.slice(0, i + 1).join('/'))
       setOpen((o) => new Set([...o, ...chain]))
-      for (const c of chain) if (dirs[c]?.state !== 'ok') void load(c)
+      for (const c of chain) if (dirAt(dirs, c)?.state !== 'ok') void load(c)
     },
     [dirs, load],
   )

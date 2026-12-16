@@ -9,7 +9,7 @@ import { bridgeIdentity } from '../bridge-identity.ts'
 import { paths } from '../config.ts'
 import { processStartTime } from '../proc-identity.ts'
 import { REPO_DIR, resolveVersion } from '../version.ts'
-import { holdsLock } from './lock.ts'
+import { lockNotLost } from './lock.ts'
 
 type Params = ConstructorParameters<typeof StdioClientTransport>[0]
 type Live = {
@@ -53,16 +53,22 @@ export class MainBridge {
   private streak = 0
   private waited = 0
   private readonly pace: { baseMs: number; maxMs: number; stableMs: number; giveUpAfter: number }
+  private readonly lockStartOf?: (pid: number) => string | null
   private readonly makeTransport: (p: Params) => StdioClientTransport
 
   constructor(
     private readonly build = () => resolveVersion(REPO_DIR).commit,
     private readonly startOf = processStartTime,
     private readonly audit: (event: string, fields?: Record<string, string>) => void = () => {},
-    opts: Partial<typeof BRIDGE_RESTART> & { makeTransport?: (p: Params) => StdioClientTransport } = {},
+    opts: Partial<typeof BRIDGE_RESTART> & {
+      makeTransport?: (p: Params) => StdioClientTransport
+      /** How the supervisor lock's start time is read (a test replaces `ps`); default: the real one. */
+      lockStartOf?: (pid: number) => string | null
+    } = {},
   ) {
     this.pace = { ...BRIDGE_RESTART, ...opts }
     this.makeTransport = opts.makeTransport ?? ((p) => new StdioClientTransport(p))
+    this.lockStartOf = opts.lockStartOf
   }
 
   owns(pid: number) {
@@ -155,7 +161,7 @@ export class MainBridge {
       const last = this.last
       // closed, replaced by an attach, or already relaunched while this waited its turn
       if (this.gen !== gen || !last || (this.live && !this.live.dead)) return
-      if (!holdsLock(last.home)) {
+      if (!lockNotLost(last.home, this.lockStartOf)) {
         this.last = undefined // another supervisor owns the home now: it hosts its own bridge
         return
       }
@@ -182,7 +188,7 @@ export class MainBridge {
   async attach(options: Options, home: string) {
     const entry = options.mcpServers?.['talos-app']
     // An explicit MCP file carries the owner's launch policy. It stays with the SDK.
-    if (!entry || !('command' in entry) || !holdsLock(home)) return this.close()
+    if (!entry || !('command' in entry) || !lockNotLost(home, this.lockStartOf)) return this.close()
     const env: Record<string, string> = {}
     for (const [key, value] of Object.entries(options.env ?? {})) if (value !== undefined) env[key] = value
     const params = {

@@ -4,6 +4,7 @@ import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
+import { STYLE_SINGLETON_ALIAS } from './vite.alias.ts'
 import { brandPlugin } from './vite.brand.ts'
 import { precacheFilter } from './vite.shell.ts'
 
@@ -24,6 +25,7 @@ const previewKeepsIdle = {
 }
 
 export default defineConfig({
+  resolve: { alias: STYLE_SINGLETON_ALIAS },
   plugins: [
     previewKeepsIdle,
     react(),

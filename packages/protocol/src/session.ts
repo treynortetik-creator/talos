@@ -14,6 +14,8 @@ export const SESSION_FEATURE = 'session/1'
 export const PERMISSION_FEATURE = 'permission/1'
 /** The bridge reads `session.control {action:'type_command'}`. An older bridge reads it as a forged frame, so the app sends it only when listed. */
 export const SESSION_TYPE_COMMAND_FEATURE = 'session-type-command/1'
+/** The bridge reads a `type_command` whose `source` is the listed row's own (a skill or plugin command), not only `builtin`. An older bridge refuses that frame, so the app sends it only when listed. */
+export const SESSION_TYPE_SKILL_FEATURE = 'session-type-skill/1'
 
 export const CONTROL_STALE_MS = 120_000
 /** A control stamped further in the future than this is stale too (a wrong phone clock must not stretch the window). */
@@ -487,7 +489,11 @@ export function planPaletteRun(pick: { source: string; name: string; args: strin
   const listed = ctx.inventory
     ? ctx.inventory.commands.find((c) => c.name === pick.name && c.source === pick.source)
     : pick.source === 'builtin' && isFixedBuiltin(pick.name)
-  if (!listed) return fail('command_changed', 'This command changed since the list was loaded. Reload it.')
+  if (!listed)
+    return fail(
+      'command_changed',
+      'That command is no longer in the list. The list updates by itself: pick it again in a moment.',
+    )
   const route = routeFor(pick)
   if (route === 'message') return { ok: true, kind: 'message', text: args ? `/${pick.name} ${args}` : `/${pick.name}` }
   if (pick.source !== 'builtin') return fail('command_not_allowed', 'This command can not be run from here.')
@@ -551,6 +557,11 @@ export type SessionControlCheckContext = {
   allowedModels: readonly string[]
   /** The last agents snapshot the bridge holds (live mod only). `agent_stop` is refused without it. */
   agents?: AgentsSnapshotT | undefined
+  /**
+   * True only when the typed line goes to an SDK session (Main's or a thread's own), which has its own guard for a skill.
+   * A tmux pane has none, so there a skill, plugin or other listed row is refused. Absent means false.
+   */
+  typesSkills?: boolean
 }
 
 const NEEDS: Record<Exclude<SessionControlActionT, 'type_command'>, SessionCapabilityT> = {
@@ -640,15 +651,31 @@ export function checkSessionControl(c: SessionControlCheckInput, ctx: SessionCon
 }
 
 /**
- * The check of a signed `type_command`: only a name in the CURRENT inventory's built-ins, args on one line. It needs no mod
- * (the whole point is a session the mod is not in), so it reads no mod state. The bridge's own limit checks (a running
- * session, a turn in progress) follow it.
+ * The check of a signed `type_command`: a (name, source) pair the CURRENT inventory lists, args on one line. A built-in keeps
+ * its old rules exactly (the list's built-ins, or the fixed set when there is no list). A skill, plugin or other listed row is
+ * typed only when the frame's source is that row's own source: a skill claimed as a built-in, or a built-in claimed as a
+ * plugin, finds no row and is refused. It needs no mod (the whole point is a session the mod is not in), so it reads no mod
+ * state. The bridge's own limit checks (a running session, a turn in progress) follow it.
  */
 function checkTyped(c: SessionControlCheckInput, ctx: SessionControlCheckContext): { ok: true } | Fail {
-  if (c.source !== 'builtin' || !c.command) return fail('command_not_allowed', 'Only built-in commands are typed.')
+  const source = CommandSource.safeParse(c.source)
+  if (!source.success || !c.command) return fail('command_not_allowed', 'That command can not be typed.')
   if (c.turn_id !== undefined || c.agent_id !== undefined) return fail('args_invalid', 'That does not take a turn.')
-  const plan = planPaletteRun({ source: 'builtin', name: c.command, args: c.args ?? '' }, { ...ctx, modOnline: false })
+  const rows = ctx.inventory?.commands.filter((r) => r.name === c.command) ?? []
+  // An app that predates typed skills calls every typed row a built-in; the bridge then has no such built-in to type.
+  if (source.data === 'builtin' && rows.length > 0 && !rows.some((r) => r.source === 'builtin'))
+    return fail('command_not_allowed', 'This app is out of date for this command. Update the app, or reload the page.')
+  if (source.data !== 'builtin' && ctx.typesSkills !== true)
+    return fail('command_not_allowed', 'Only built-in commands are typed.')
+  if (rows.some((r) => r.source === source.data && r.at_mac_only === true))
+    return fail('command_not_allowed', 'Run this at the Mac.')
+  const plan = planPaletteRun(
+    { source: source.data, name: c.command, args: c.args ?? '' },
+    { ...ctx, modOnline: false },
+  )
   if (!plan.ok) return plan
+  if (source.data !== 'builtin')
+    return plan.kind === 'message' ? { ok: true } : fail('command_not_allowed', 'That command can not be typed.')
   return plan.kind === 'control' && plan.action === 'type_command'
     ? { ok: true }
     : fail('command_not_allowed', 'Only built-in commands are typed.')

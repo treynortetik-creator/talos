@@ -16,6 +16,7 @@ import {
   MODEL_SWITCH_TIMEOUT_MS,
   type ModControlResultT,
   type ModControlT,
+  type SessionInventoryT,
 } from '@talos-app/protocol'
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
 import { sessionControlResultFrame } from '../frames-out.ts'
@@ -26,7 +27,7 @@ import { OWNER_STOP_LINE } from '../sdk-thread/owner-stop.ts'
 import { dispatchMainControl, mainControlResult } from './sdk-main-control.ts'
 import { MainInventoryFeed, typedCheckInventory } from './sdk-main-inventory.ts'
 import { sdkStop } from './sdk-stop.ts'
-import { ThreadInventoryFeed, typedThreadInventory } from './sdk-thread-inventory.ts'
+import { ThreadInventoryFeed } from './sdk-thread-inventory.ts'
 import { sdkLeadFor, threadGone, typeCommand } from './typed-command.ts'
 
 type Of<T extends Frame['type']> = Extract<Frame, { type: T }>
@@ -176,9 +177,15 @@ export class SessionControls {
     const inventory =
       f.action === 'type_command'
         ? ownSession
-          ? typedThreadInventory(threadList()) // an SDK thread's own list (skills too); any other own session keeps the fixed one
-          : (ctx.mod.snapshot().inventory ?? mainList())
+          ? threadList() // an SDK thread's own list, rows as they are (skills too); any other own session keeps the fixed one
+          : ctx.env?.mainSdk
+            ? (mainList() ?? builtinRowsOnly(ctx.mod.snapshot().inventory)) // SDK Main: its own list only; a mod list left from before lends built-ins, never a skill
+            : (ctx.mod.snapshot().inventory ?? mainList())
         : ctx.mod.liveInventory()
+    // Only an SDK session guards a typed skill itself: a tmux pane would type it blind
+    const typesSkills =
+      f.action === 'type_command' &&
+      (ownSession ? sdkLeadFor(ctx, f.thread_id) !== undefined : ctx.env?.mainSdk === true)
     const modelValues = inventory?.models.map((m) => m.value)
     const verdict = checkSessionControl(
       {
@@ -194,6 +201,7 @@ export class SessionControls {
         now: ctx.clock.now(),
         state: ctx.mod.liveState(),
         inventory,
+        ...(typesSkills ? { typesSkills } : {}),
         // docs/SUBAGENTS.md: `agent_stop` passes only for a live, stoppable row of this session's held snapshot
         ...(f.action === 'agent_stop' ? { agents: ctx.mod.liveAgents() } : {}),
         allowedModels: effectiveModelList(
@@ -394,4 +402,9 @@ export class SessionControls {
     }
     store.kvSet(INDEX_KEY, JSON.stringify(ids))
   }
+}
+
+/** A list reduced to its built-in rows: what a stale mod list may still say on SDK Main. Undefined stays undefined (the fixed built-ins stand in). */
+function builtinRowsOnly(inv: SessionInventoryT | undefined): SessionInventoryT | undefined {
+  return inv ? { ...inv, commands: inv.commands.filter((c) => c.source === 'builtin') } : undefined
 }

@@ -18,6 +18,9 @@ import { claudeIsReady, draftPresent } from './screen.ts'
  */
 export type MacMain = { paneGone: (ours?: (pid: number) => boolean) => Promise<boolean> }
 
+/** How often an owner-stopped Main is published again (the health beat reads main-state for 15 s). */
+const STOPPED_SAY_MS = 5_000
+
 export class MainRuntime {
   private readonly cli: PaneMain
   private readonly appPane?: AppPaneMain
@@ -234,6 +237,7 @@ export class MainRuntime {
         }
       }
       await this.active.tick()
+      this.saySoStopped()
       if (this.switching && this.active.status().phase === 'stopped') {
         this.switching = false
         this.active = this.desired()
@@ -242,6 +246,22 @@ export class MainRuntime {
         await this.active.start()
       }
     })
+  }
+  /** A stop the owner chose stands for hours: say it again every few seconds, so run/main-state (read only while under 15 s old) keeps telling the phone (#1655). */
+  private stoppedSaidAt = 0
+  private saySoStopped() {
+    // only the SDK host: its bridge stays connected after a stop and carries the beat; the app's stand-in has no bridge up
+    if (this.active !== this.sdk) return
+    const s = this.active.status()
+    if (s.phase !== 'stopped' || s.stopReason !== 'user') return
+    const at = this.d.wallMs()
+    if (at - this.stoppedSaidAt < STOPPED_SAY_MS) return
+    this.stoppedSaidAt = at
+    try {
+      this.d.publish(s)
+    } catch {
+      this.d.audit('publish_failed')
+    }
   }
   private async cliTurnIdle() {
     const rows = await this.d.host.visibleRows()

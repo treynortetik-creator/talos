@@ -15,7 +15,7 @@ import { workerReplyProblem } from '../src/hub/worker-fence.ts'
 import { nullLogger } from '../src/log.ts'
 import { readStatusFile } from '../src/status-file.ts'
 import { WORKER_BRIDGE_TOOLS } from '../src/tools/table.ts'
-import { advanceSteps, type Harness, pastClaimDeadline, sleep, startHarness, waitFor } from './helpers.ts'
+import { type Harness, pastClaimDeadline, sleep, startHarness, waitFor } from './helpers.ts'
 
 const NONCE = 'test-nonce-0123456789abcdef'
 let h: Harness | undefined
@@ -94,6 +94,27 @@ async function hub(opts: { clock?: ReturnType<typeof fakeClock> } = {}) {
   })
   await waitFor(() => existsSync(join(h?.home as string, 'run', 'hub.sock')))
   return h
+}
+
+/** The cards the bridge made to ask the owner "Have Main take it?" for a message nobody answered (instead of giving it to Main). */
+const offerCards = (hh: Harness) =>
+  hh.relay.frames
+    .filter((r) => r.direction === 'from_bridge' && r.frame.type === 'card.create')
+    .map(
+      (r) =>
+        (r.frame as { card: { id: string; payload_hash: string; title: string; body?: string; payload?: unknown } })
+          .card,
+    )
+    .filter((c) => typeof (c.payload as { thread_offer?: unknown } | undefined)?.thread_offer === 'object')
+const gotOffer = (hh: Harness, clock?: ReturnType<typeof fakeClock>) =>
+  clock
+    ? waitTicking(clock, () => offerCards(hh).length > 0)
+    : waitFor(() => offerCards(hh).length > 0, 4000, 'the offer card')
+/** The owner's tap on the newest offer card: `primary` is "Have Main take it". */
+async function tapOffer(hh: Harness, action: 'primary' | 'kill' = 'primary') {
+  const c = offerCards(hh).at(-1)
+  expect(c, 'an offer card to tap').toBeDefined()
+  await hh.app.resolveCard(c as { id: string }, action, (c as { payload_hash: string }).payload_hash)
 }
 
 async function startWorker(home: string, relayUrl: string, connect = true) {
@@ -432,31 +453,25 @@ describe('OC1: routing and read_inbound', () => {
     expect(hh.notes.every((n) => n.meta.routed === undefined)).toBe(true)
   })
 
-  test('stale heartbeat: immediate fallback to main, told once, with a system row', async () => {
+  test('stale heartbeat: nothing goes to main; the owner is offered Main at once, with one card', async () => {
     const hh = await hub()
     writeWorkers(hh.home, Date.now(), { trip: { state: 'live', pane_pid: myPgid() } }, { stale: true })
     await hh.app.sendMessage('trip', 'anyone there?')
-    await hh.waitNotes(1)
-    const n = hh.notes[0]
-    expect(n?.meta).toMatchObject({ thread_id: 'trip', routed: 'fallback', reason: 'worker_unavailable' })
-    await hh.relay.expectFrame(
-      'reply',
-      (f) => f.message.author === 'system' && /didn't pick this up/.test(f.message.text ?? ''),
-      { direction: 'from_bridge' },
-    )
+    await gotOffer(hh)
+    expect(hh.notes).toHaveLength(0)
     expect(existsSync(join(hh.home, 'workers', 'trip', 'wake'))).toBe(false)
   })
 
-  test('a torn workers.json falls back too', async () => {
+  test('a torn workers.json is offered to the owner too, not given to main', async () => {
     const hh = await hub()
     writeFileSync(join(hh.home, 'workers.json'), '{"v":1,"supervisor":{"pid":1,')
     await hh.app.sendMessage('trip', 'hello?')
-    await hh.waitNotes(1)
-    expect(hh.notes[0]?.meta.routed).toBe('fallback')
+    await gotOffer(hh)
+    expect(hh.notes).toHaveLength(0)
   })
 
   test(
-    'not claimed by the deadline: main is told once, and a late read_inbound gets "already handled by main"',
+    'not claimed by the deadline: parked and offered; once the owner has Main take it, Main is told once and a late read_inbound gets "already handled by main"',
     async () => {
       const clock = fakeClock(new Date().toISOString())
       const hh = await hub({ clock })
@@ -469,7 +484,11 @@ describe('OC1: routing and read_inbound', () => {
       const status = () => readStatusFile(join(hh.home, 'status.json'))
       expect(status()?.unseen_oldest_at).toBeNull()
       await pastClaimDeadline(clock, CLAIM_DEADLINE_MS + 1_000)
-      await hh.waitNotes(1)
+      await gotOffer(hh, clock)
+      expect(hh.notes).toHaveLength(0) // parked for the owner, not given to Main
+      expect(status()?.unseen_oldest_at).toBeNull()
+      await tapOffer(hh) // Have Main take it
+      await waitTicking(clock, () => hh.notes.length >= 1)
       expect(hh.notes[0]?.meta).toMatchObject({ routed: 'fallback', message_id: sent.client_msg_id })
       // ...until it falls back: then it is main's, and a main that never reads it is told apart
       await waitFor(() => status()?.unseen_oldest_at != null, 3000, 'unseen after the fallback')
@@ -497,32 +516,37 @@ describe('OC1: routing and read_inbound', () => {
     expect(hh.notes).toHaveLength(0)
   })
 
-  test('governor at 81 %: a parked thread falls back (usage_governor), a live worker still gets a wake; 95 % parks all', async () => {
-    const hh = await hub()
-    writeWorkers(hh.home, Date.now(), { trip: { state: 'live', pane_pid: myPgid() }, garden: { state: 'parked' } })
-    const at = new Date().toISOString()
-    let pct = 81
-    hh.bridge.ctx.mod.liveState = () => ({
-      session_id: 's',
-      source: 'mod',
-      capabilities: [],
-      rate_limits: [{ kind: 'five_hour', percent: pct }],
-      surfaces: [],
-      at,
-    })
-    await hh.app.sendMessage('garden', 'parked thread')
-    await hh.waitNotes(1)
-    expect(hh.notes[0]?.meta).toMatchObject({ thread_id: 'garden', routed: 'fallback', reason: 'usage_governor' })
-    await hh.app.sendMessage('trip', 'live thread')
-    await waitFor(() => existsSync(join(hh.home, 'workers', 'trip', 'wake')))
-    expect(hh.notes).toHaveLength(1)
-    pct = 96
-    hh.bridge.optionCTick()
-    // the governor's park goes to its own file: the pointer is still waiting beside it (BSUP-5)
-    expect(existsSync(join(hh.home, 'workers', 'trip', 'wake'))).toBe(true)
-    const wake = WakeFile.parse(JSON.parse(readFileSync(join(hh.home, 'workers', 'trip', 'control'), 'utf8')))
-    expect(wake).toMatchObject({ action: 'park', reason: 'governor' })
-  })
+  test(
+    'governor at 81 %: a parked thread is offered to the owner (usage_governor), a live worker still gets a wake; 95 % parks all',
+    async () => {
+      const hh = await hub()
+      writeWorkers(hh.home, Date.now(), { trip: { state: 'live', pane_pid: myPgid() }, garden: { state: 'parked' } })
+      const at = new Date().toISOString()
+      let pct = 81
+      hh.bridge.ctx.mod.liveState = () => ({
+        session_id: 's',
+        source: 'mod',
+        capabilities: [],
+        rate_limits: [{ kind: 'five_hour', percent: pct }],
+        surfaces: [],
+        at,
+      })
+      await hh.app.sendMessage('garden', 'parked thread')
+      await gotOffer(hh)
+      expect(hh.notes).toHaveLength(0) // offered to the owner, not given to main
+      expect(`${offerCards(hh)[0]?.title} ${offerCards(hh)[0]?.body}`).toContain('plan limits are close')
+      await hh.app.sendMessage('trip', 'live thread')
+      await waitFor(() => existsSync(join(hh.home, 'workers', 'trip', 'wake')))
+      expect(hh.notes).toHaveLength(0)
+      pct = 96
+      hh.bridge.optionCTick()
+      // the governor's park goes to its own file: the pointer is still waiting beside it (BSUP-5)
+      expect(existsSync(join(hh.home, 'workers', 'trip', 'wake'))).toBe(true)
+      const wake = WakeFile.parse(JSON.parse(readFileSync(join(hh.home, 'workers', 'trip', 'control'), 'utf8')))
+      expect(wake).toMatchObject({ action: 'park', reason: 'governor' })
+    },
+    t(30_000),
+  )
 
   test('no governor reading never blocks', async () => {
     const hh = await hub()
@@ -641,11 +665,16 @@ describe('OC1: routing and read_inbound', () => {
   }
 
   test(
-    'a worker never claims the approval and main cannot be told at the deadline: the card ends failed, the owner is told, nothing is sent later',
+    'a worker never claims the approval: the owner is offered Main; if main cannot be told when they tap it, the card ends failed, the owner is told, nothing is sent later',
     async () => {
       const clock = fakeClock(new Date().toISOString())
       const t = await heldTap('primary', clock)
       await pastClaimDeadline(clock, CLAIM_DEADLINE_MS + 1_000)
+      await gotOffer(t.hh, clock)
+      expect(t.failedUpdates()).toHaveLength(0) // nothing is decided for the owner at the deadline
+      expect(t.sentToMain).toHaveLength(0)
+      await tapOffer(t.hh) // Have Main take it, while main's channel is closed
+      await waitTicking(clock, () => t.failedUpdates().length > 0)
       const upd = await t.hh.relay.expectFrame('card.update', (f) => f.card_id === t.id && f.state === 'failed', {
         direction: 'from_bridge',
       })
@@ -664,11 +693,15 @@ describe('OC1: routing and read_inbound', () => {
     ['revise', "Your request for changes didn't reach your agent. Nothing was running."],
   ] as const)
     test(
-      `a ${action} held for a worker that main cannot be told about at the deadline: the owner is told, and it is not sent later`,
+      `a ${action} held for a worker is offered to the owner at the deadline; when main cannot be told at their tap, the owner is told, and it is not sent later`,
       async () => {
         const clock = fakeClock(new Date().toISOString())
         const t = await heldTap(action, clock)
         await pastClaimDeadline(clock, CLAIM_DEADLINE_MS + 1_000)
+        await gotOffer(t.hh, clock)
+        expect(t.notices().includes(said)).toBe(false) // not told "didn't reach" before the owner has chosen
+        expect(t.sentToMain).toHaveLength(0)
+        await tapOffer(t.hh) // Have Main take it, while main's channel is closed
         await waitFor(() => t.notices().includes(said), 5000, `the owner notice (${t.notices().join(' | ')})`)
         expect(t.hh.bridge.ctx.ledger.get(t.id)?.state).toBe('done') // nothing was running: not a failure
         expect(t.failedUpdates()).toHaveLength(0)
@@ -680,19 +713,27 @@ describe('OC1: routing and read_inbound', () => {
     )
 
   for (const action of ['primary', 'kill'] as const)
-    test(`a ${action} still held when the thread's own session is switched off, and main cannot be told: the owner hears it`, async () => {
-      const clock = fakeClock(new Date().toISOString())
-      const t = await heldTap(action, clock)
-      t.hh.bridge.ctx.config.update((c) => ({ ...c, dedicated: DedicatedConfig.parse({ enabled: false }) }))
-      t.hh.bridge.optionCTick()
-      if (action === 'primary') {
-        const upd = await t.hh.relay.expectFrame('card.update', (f) => f.card_id === t.id && f.state === 'failed', {
-          direction: 'from_bridge',
-        })
-        expect(upd.result).toMatchObject({ ok: false, ran: false })
-      } else await waitFor(() => t.notices().some((x) => x.includes("Kill didn't reach")), 5000, 'the owner notice')
-      expect(t.sentToMain).toHaveLength(0)
-    })
+    test(
+      `a ${action} still held when the thread's own session is switched off, and main cannot be told: the owner hears it`,
+      async () => {
+        const clock = fakeClock(new Date().toISOString())
+        const t = await heldTap(action, clock)
+        t.hh.bridge.ctx.config.update((c) => ({ ...c, dedicated: DedicatedConfig.parse({ enabled: false }) }))
+        t.hh.bridge.optionCTick()
+        await gotOffer(t.hh) // a switched-off thread: the owner is offered Main (or Drop it) instead
+        expect(t.sentToMain).toHaveLength(0)
+        await tapOffer(t.hh) // Have Main take it, while main's channel is closed
+        await waitTicking(clock, () => t.notices().length > 0 || t.failedUpdates().length > 0)
+        if (action === 'primary') {
+          const upd = await t.hh.relay.expectFrame('card.update', (f) => f.card_id === t.id && f.state === 'failed', {
+            direction: 'from_bridge',
+          })
+          expect(upd.result).toMatchObject({ ok: false, ran: false })
+        } else await waitFor(() => t.notices().some((x) => x.includes("Kill didn't reach")), 5000, 'the owner notice')
+        expect(t.sentToMain).toHaveLength(0)
+      },
+      t(30_000),
+    )
 })
 
 describe('OC1: thread.session.control and workers.status', () => {
@@ -907,20 +948,26 @@ describe('OC1: after a thread session is switched off', () => {
     expect(await hh.bridge.hub?.onOut('trip', update)).toMatchObject({ ok: true })
   })
 
-  test('a message still waiting goes to main at the next tick, once, with a system row', async () => {
-    const hh = await hub()
-    writeWorkers(hh.home, Date.now(), { trip: { state: 'live', pane_pid: myPgid() } })
-    await hh.app.sendMessage('trip', 'Find a hotel')
-    await waitFor(() => existsSync(join(hh.home, 'workers', 'trip', 'wake')))
-    expect(hh.notes).toHaveLength(0)
-    off(hh)
-    hh.bridge.optionCTick()
-    await hh.waitNotes(1)
-    expect(hh.notes[0]?.meta).toMatchObject({ routed: 'fallback', reason: 'worker_unavailable' })
-    hh.bridge.optionCTick()
-    await sleep(50)
-    expect(hh.notes).toHaveLength(1)
-  })
+  test(
+    'a message still waiting is parked at the next tick, once, and offered to the owner (Have Main take it or Drop it)',
+    async () => {
+      const hh = await hub()
+      writeWorkers(hh.home, Date.now(), { trip: { state: 'live', pane_pid: myPgid() } })
+      await hh.app.sendMessage('trip', 'Find a hotel')
+      await waitFor(() => existsSync(join(hh.home, 'workers', 'trip', 'wake')))
+      expect(hh.notes).toHaveLength(0)
+      off(hh)
+      hh.bridge.optionCTick()
+      await gotOffer(hh)
+      expect(hh.notes).toHaveLength(0)
+      expect(offerCards(hh)).toHaveLength(1)
+      hh.bridge.optionCTick()
+      await sleep(50)
+      expect(hh.notes).toHaveLength(0)
+      expect(offerCards(hh)).toHaveLength(1) // not a second card
+    },
+    t(30_000),
+  )
 })
 
 describe('OC1: card ownership', () => {

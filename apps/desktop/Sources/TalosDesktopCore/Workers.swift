@@ -737,7 +737,7 @@ public enum PointerTyper {
   public static let claimDeadline: Double = 600
   public static let claimDeadlineCold: Double = 180
   /// The longest any message waits for its claim: a hand-off from main to a lead (the bridge's `HANDOFF_CLAIM_MS`), which has no 10/3 min
-  /// deadline. A wake older than this names only messages the hub has given back to main.
+  /// deadline. A wake older than this names only messages the hub has parked for the owner's choice or given back to main.
   public static let longestClaim: Double = 900
 
   /// Type only at the normal prompt (no dialog on screen), only when Claude's input box is on the screen (`boxVisible`: a blank

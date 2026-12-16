@@ -35,11 +35,11 @@ struct CompanionAnticTests {
   }
 
   @Test func theShippedTableIsAtLeastTheSixAnticsAndTheOldFidget() {
-    #expect(Self.names == ["sit", "nap", "stretch", "scratch", "stumble", "tinker", "review", "idle-look", "needs-beckon", "needs-tap"])
+    #expect(Self.names == ["sit", "nap", "stretch", "scratch", "stumble", "tinker", "review", "idle-look", "needs-beckon", "needs-tap", "doze", "tinker-gear", "read-scroll", "water-plant", "cheer", "facepalm", "peek"])
   }
 
   @Test func theIdlePoolIsTheGentleShippedClipsWithNoNapAndNoStumble() {
-    #expect(Set(CompanionModel.idleAntics.keys) == ["sit", "stretch", "scratch", "tinker", "review", "waving", "idle-look"])
+    #expect(Set(CompanionModel.idleAntics.keys) == ["sit", "stretch", "scratch", "tinker", "review", "waving", "idle-look", "doze", "tinker-gear", "read-scroll", "water-plant", "cheer", "facepalm", "peek"])
     #expect(Set(CompanionModel.needsAntics.keys) == ["needs-beckon", "needs-tap"])
     #expect(CompanionEnv().antics == CompanionModel.idleAntics, "a rig that sets nothing plays the idle pool")
   }

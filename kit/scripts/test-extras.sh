@@ -222,6 +222,17 @@ out="$(Y "$SB/fakeyt" "NOCAPTIONS1")"; [ "$?" != 0 ] && <<<"$out" grep -q 'no tr
 out="$(Y "$SB/fakeyt" "https://example.com/not-youtube")"; [ "$?" = 2 ] && ok "yt-fetch: a URL with no video id is refused (exit 2)" || no "bad URL accepted" "$out"
 out="$(Y "" "dQw4w9WgXcQ")"; <<<"$out" grep -q -- '--install' && ok "yt-fetch: without the package it says to run --install (no traceback)" || no "missing package not explained" "$out"
 <<<"$out" grep -qi traceback && no "yt-fetch printed a traceback" || ok "yt-fetch: no traceback when the package is missing"
+# two venvs made from one Python (their bin/python links resolve to the same binary): the package lives only in the shared one
+SV="$XDG_DATA_HOME/talos/venv"; mkdir -p "$XDG_DATA_HOME/talos"
+if python3 -m venv --without-pip --symlinks "$SV" >/dev/null 2>&1 && python3 -m venv --without-pip --symlinks "$SB/outer" >/dev/null 2>&1; then
+  site="$("$SV/bin/python" -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"; cp -R "$SB/fakeyt/youtube_transcript_api" "$site/"
+  out="$( cd "$A" && PYTHONPATH= "$SB/outer/bin/python" scripts/yt-fetch.py dQw4w9WgXcQ 2>&1 )"; [ "$out" = "hello there general kenobi late" ] && ok "yt-fetch: a second venv on the same Python still finds the shared venv's package" || no "second venv did not reach the shared venv" "$out"
+else
+  ok "yt-fetch: (skipped: this Python cannot make a venv)"
+fi
+
+# the Apple Notes importer's unit tests (they build their own temp folders; nothing touches Notes)
+out="$(python3 -I "$KIT/scripts/tests/test_apple_notes_pull.py" 2>&1)"; [ "$?" = 0 ] && ok "apple-notes-pull: unit tests pass" || no "apple-notes-pull unit tests failed" "$(tail -5 <<<"$out")"
 
 export HOME="$REALHOME"
 echo "  extras: PASS $PASS FAIL $FAIL"

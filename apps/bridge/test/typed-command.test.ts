@@ -27,7 +27,7 @@ setDefaultTimeout(t(30_000))
 
 const AT = new Date().toISOString()
 const inventory = SessionInventory.parse({
-  commands: ['compact', 'clear', 'config', 'model', 'context', 'mcp'].map((name) => ({
+  commands: ['compact', 'clear', 'config', 'model', 'effort', 'context', 'mcp'].map((name) => ({
     name,
     description: name,
     source: 'builtin',
@@ -83,6 +83,8 @@ function fakePane(p: Pane, after: (typed: string) => string[]) {
 type Setup = {
   modBusy?: boolean
   noInventory?: boolean
+  /** Skill rows the mod's list carries besides the built-ins. */
+  skills?: { name: string; source: 'plugin' | 'user'; at_mac_only?: boolean }[]
   /** Main runs on the SDK: its host's home, and what it answers to each request (undefined: it never answers). */
   main?: { home: string; answer: (req: { text: string }) => { ok: boolean; text: string } | undefined }
 }
@@ -145,7 +147,20 @@ function setup(pane: PaneIO | undefined, o: Setup = {}) {
     mod: {
       liveState: () => (o.modBusy ? { busy: true } : undefined),
       liveInventory: () => undefined,
-      snapshot: () => ({ live: false, ...(o.noInventory ? {} : { inventory }) }),
+      snapshot: () => ({
+        live: false,
+        ...(o.noInventory
+          ? {}
+          : {
+              inventory: {
+                ...inventory,
+                commands: [
+                  ...inventory.commands,
+                  ...(o.skills ?? []).map((k) => ({ ...k, description: k.name, route: 'message' as const })),
+                ],
+              },
+            }),
+      }),
       enqueue: (c: ModControlT) => {
         enqueued.push(c)
         return true
@@ -376,6 +391,35 @@ describe('type_command: the bridge types a built-in into the live pane', () => {
     t.run({ command: 'context' })
     await waitFor(() => t.rows.length > 0, 4000, 'row')
     expect(reads).toBeLessThanOrEqual(SETTLE_POLLS + 1)
+  })
+})
+
+describe('type_command: a skill the mod lists is never typed into a tmux pane (#1739 review)', () => {
+  const skills = [
+    { name: 'deploy', source: 'plugin' as const },
+    { name: 'mac-only-skill', source: 'user' as const, at_mac_only: true },
+  ]
+  test.each([
+    ['deploy', 'plugin'],
+    ['mac-only-skill', 'user'],
+  ])('/%s on the CLI Main is refused and nothing is typed', async (command, source) => {
+    const pane = fakePane({ rows: ['> ', '? for shortcuts'] }, () => [])
+    const t = setup(pane.io, { skills })
+    const c = t.run({ command, source, args: 'prod' })
+    await waitFor(() => c.finished(), 4000, 'result')
+    expect(t.result(c.id)).toMatchObject({
+      ok: false,
+      code: 'command_not_allowed',
+      text: 'Only built-in commands are typed.',
+    })
+    expect(pane.writes).toEqual([])
+  })
+  test('a built-in is still typed on the CLI Main with the same list', async () => {
+    const pane = fakePane({ rows: ['> ', '? for shortcuts'] }, () => ['> /compact', 'Compacted conversation', '> '])
+    const t = setup(pane.io, { skills })
+    const c = t.run({ command: 'compact' })
+    await waitFor(() => c.finished(), 4000, 'result')
+    expect(pane.writes).toEqual(['/compact', '\r'])
   })
 })
 
@@ -688,6 +732,47 @@ describe('type_command on Main running on the SDK (#1469)', () => {
       expect(JSON.stringify(reply)).toContain(thread)
     },
   )
+
+  test.each([
+    ['/model', 'model', 'haiku'],
+    ['/effort', 'effort', 'low'],
+  ])(
+    "%s typed in a thread Main answers says it changes Main everywhere; in Main's own chat the host text is unchanged",
+    async (_n, command, args) => {
+      const host = `Set ${command} to ${args}. It stays set across restarts.`
+      for (const thread of ['loose', 'loose-sub', 'general']) {
+        const t = setup(panes().io, { main: { home: mainHome(), answer: () => ({ ok: true, text: host }) } })
+        const c = t.run({ thread_id: thread, command, args })
+        await waitFor(() => c.finished(), 4000, 'result')
+        const text = (t.result(c.id) as { text: string }).text
+        if (thread === 'general') expect(text).toBe(host)
+        else {
+          expect(text).toContain(host)
+          expect(text).toContain('answered by Main')
+          expect(text).toContain('everywhere')
+        }
+      }
+    },
+  )
+
+  test.each(['model', 'effort'])(
+    'a bare /%s in a thread Main answers gets no note (it changes nothing)',
+    async (command) => {
+      const t = setup(panes().io, {
+        main: { home: mainHome(), answer: () => ({ ok: true, text: 'Current: sonnet.' }) },
+      })
+      const c = t.run({ thread_id: 'loose', command })
+      await waitFor(() => c.finished(), 4000, 'result')
+      expect(t.result(c.id)).toMatchObject({ ok: true, text: 'Current: sonnet.' })
+    },
+  )
+
+  test('a refused /model in a thread Main answers gets no note (nothing changed)', async () => {
+    const t = setup(panes().io, { main: { home: mainHome(), answer: () => ({ ok: false, text: 'Pick a model.' }) } })
+    const c = t.run({ thread_id: 'loose', command: 'model', args: 'x y' })
+    await waitFor(() => c.finished(), 4000, 'result')
+    expect(t.result(c.id)).toMatchObject({ ok: false, text: 'Pick a model.' })
+  })
 
   test('a host refusal comes back as a refusal result (the owner keeps the text), with its own words', async () => {
     const t = setup(panes().io, {

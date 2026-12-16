@@ -7,8 +7,13 @@
 # Nyx pins Node >=26.13.0 (engines, engine-strict in apps/nyx/web), newer than the Node 24 Talos pins and a runner runs by default.
 # Where fnm is installed every nyx step runs under `fnm exec --using=$NYX_NODE` (default 26.13.0, which fnm must have installed);
 # elsewhere the node on PATH is used. Either way the job checks the version first and fails before any install when it is too old.
+# The hostile nightly's clock shift is taken out for nyx only (ci_hostile_noclock, in a subshell: the group's other jobs keep it):
+# Postgres's now() is not shifted, so tests that compare JavaScript dates with DB dates fail by exactly 30 days (issue #1570).
 nyx_exec() {
-  if command -v fnm > /dev/null 2>&1; then fnm exec --using="${NYX_NODE:-26.13.0}" "$@"; else "$@"; fi
+  (
+    [ "${CI_HOSTILE:-}" != 1 ] || ci_hostile_noclock
+    if command -v fnm > /dev/null 2>&1; then fnm exec --using="${NYX_NODE:-26.13.0}" "$@"; else "$@"; fi
+  )
 }
 
 job_nyx() {

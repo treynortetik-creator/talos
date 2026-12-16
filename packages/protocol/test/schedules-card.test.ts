@@ -3,11 +3,13 @@
 import { describe, expect, it } from 'vitest'
 import {
   bindingFrom,
+  CAN_ACT_WORDS,
   Card,
   type ComposeScheduleCardOpts,
   composeScheduleCard,
   lineDiff,
   payloadHash,
+  permissionWords,
   ScheduleCardPayload,
   type ScheduleChangeT,
   type ScheduleT,
@@ -95,7 +97,7 @@ describe('composeScheduleCard', () => {
     const row = (l: string) => card.destination.find((d) => d.label === l)?.value
     expect(row('Runs')).toBe('Weekdays at 7:30 AM')
     expect(row('Next')).toBe('2026-10-06T07:30:00-04:00')
-    expect(row('As')).toBe('Read-only: Read')
+    expect(row('As')).toBe('Only these tools: Read')
     expect(row('Where')).toBe('In the background')
     expect(row('Posts to')).toBe('General (default)')
     expect(row('Proposed by')).toBe('Talos')
@@ -225,5 +227,68 @@ describe('lineDiff', () => {
   })
   it('is empty when nothing changed', () => {
     expect(lineDiff('a\n', 'a\n')).toBe('')
+  })
+})
+
+describe('the permissions line never calls a job read-only (#1761)', () => {
+  const W = `${CAN_ACT_WORDS} `
+  it.each([
+    [['Read', 'Grep'], 'Only these tools: Read, Grep'],
+    [
+      ['Read(/{{TALOS_HOME}}/**)', 'Glob', 'LS', 'WebSearch', 'TodoWrite'],
+      'Only these tools: Read(/{{TALOS_HOME}}/**), Glob, LS, WebSearch, TodoWrite',
+    ],
+    [[], 'Only these tools: no tools'],
+    [['Read', 'Bash'], `${W}Only these tools: Read, Bash`],
+    [['Bash(git status)'], `${W}Only these tools: Bash(git status)`],
+    [['bash'], `${W}Only these tools: bash`],
+    [['Edit'], `${W}Only these tools: Edit`],
+    [['Write', 'Read'], `${W}Only these tools: Write, Read`],
+    [['mcp__gmail__send_email'], `${W}Only these tools: mcp__gmail__send_email`],
+    [['Task'], `${W}Only these tools: Task`],
+    [['WebFetch'], `${W}Only these tools: WebFetch`],
+    [['Skill'], `${W}Only these tools: Skill`],
+  ])('%j', (tools, want) => {
+    const got = permissionWords('restricted', tools)
+    expect(got).toBe(want)
+    expect(got).not.toMatch(/read-only/i)
+  })
+
+  it('the body shows whole tool lists, so a change past the clip is never hidden', () => {
+    const was = Array.from({ length: 40 }, (_, i) => `mcp__service${i}__do_something_long`)
+    const now = [...was.slice(0, 39), 'Bash']
+    expect(permissionWords('restricted', was)).toBe(permissionWords('restricted', now)) // the As row alone cannot tell
+    const cur = { ...base, permissions: 'restricted', allowed_tools: was } as ScheduleT
+    const up = composeScheduleCard(
+      update({ allowed_tools: now }),
+      preview,
+      null,
+      opts({ base: { schedule: cur, prompt: 'P\n', guard: null } }),
+    )
+    expect(up.body).toContain('Bash')
+    const disk = { ...cur, allowed_tools: now } as ScheduleT
+    const adopt = composeScheduleCard(
+      { op: 'adopt', id: base.id, content_hash: base.content_hash },
+      preview,
+      { prompt: 'P\n', guard: null, fields: { allowed_tools: was } },
+      opts({ base: { schedule: disk, prompt: 'P\n', guard: null } }),
+    )
+    expect(adopt.body).not.toContain('Settings: unchanged')
+    expect(adopt.body).toContain('Bash')
+  })
+
+  it('a long tool list is clipped under the card cap, warning first, and the card still parses', () => {
+    const tools = Array.from({ length: 40 }, (_, i) => `mcp__service${i}__do_something_long`)
+    expect(tools.join(', ').length).toBeGreaterThan(600)
+    const got = permissionWords('restricted', tools)
+    expect(got.length).toBeLessThanOrEqual(500)
+    expect(got.startsWith(CAN_ACT_WORDS)).toBe(true)
+    expect(got).toMatch(/… \d+ more$/)
+    const card = composeScheduleCard(create, preview, null, opts({ base: null }))
+    const withLong = {
+      ...card,
+      destination: card.destination.map((d) => (d.label === 'As' ? { ...d, value: got } : d)),
+    }
+    expect(Card.safeParse(withLong).success).toBe(true)
   })
 })

@@ -15,7 +15,7 @@ async function makeCard(): Promise<CardT> {
     kind: 'decision',
     title: 'Ship it?',
     primary_label: 'Ship',
-    kill_label: 'Hold',
+    kill_label: 'Kill ship',
     risk: 'low',
     origin: 'chat',
     body: 'Ready to go.',

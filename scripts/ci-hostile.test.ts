@@ -206,6 +206,50 @@ describe('ci_hostile_setup and ci_hostile_env: the conditions, said in the log a
   })
 })
 
+describe('the nyx job runs without the clock shift (issue #1570: Postgres now() is not shifted)', () => {
+  const NYX = join(here, 'ci-local', 'jobs-nyx.sh')
+  const dump =
+    "node -e 'console.log(JSON.stringify({tz: process.env.TZ, ms: process.env.TALOS_HOSTILE_CLOCK_MS ?? null, no: process.env.NODE_OPTIONS ?? null, bo: process.env.BUN_OPTIONS ?? null, d: Math.round((Date.now() - performance.timeOrigin - performance.now()) / 864e5)}))'"
+  const nyxRun = (extra: string, hostile = '1') =>
+    setupSh(
+      join(scratch(), 'c'),
+      // the group's shell exports the shift (ci_hostile_env); nyx_exec runs its command in a subshell; fnm is not on this PATH
+      `. "${NYX}"\nci_hostile_env\nCI_HOSTILE=${hostile}\nnyx_exec ${dump}\n${extra}`,
+      {
+        NODE_OPTIONS: '--max-old-space-size=4096',
+        BUN_OPTIONS: '--smol',
+        PATH: `${dirname(process.execPath)}:/usr/bin:/bin`,
+      },
+    )
+  const last = (r: ReturnType<typeof nyxRun>) => JSON.parse(r.stdout.trim().split('\n').pop() as string)
+
+  it('nyx_exec: no shift, the user options kept, TZ still changed; the same shell afterwards (other jobs) is still shifted', () => {
+    const r = nyxRun(`echo; ${dump}`)
+    expect(r.status, r.stderr).toBe(0)
+    const [nyx, after] = r.stdout
+      .trim()
+      .split('\n')
+      .filter((l) => l.startsWith('{'))
+      .map((l) => JSON.parse(l))
+    expect(nyx).toMatchObject({ ms: null, no: '--max-old-space-size=4096', bo: '--smol', d: 0 })
+    expect(nyx.tz).toMatch(/^Pacific\/(Kiritimati|Pago_Pago)$/)
+    expect(after).toMatchObject({ ms: String(SHIFT), d: 30 })
+    expect(after.no).toBe(`--max-old-space-size=4096 --require=${SHIM}`)
+  })
+
+  it('without CI_HOSTILE=1 nyx_exec leaves the environment alone', () => {
+    const r = nyxRun('', '0')
+    expect(last(r)).toMatchObject({ ms: String(SHIFT), d: 30 })
+  })
+
+  it('the conditions text names the nyx exception', () => {
+    const cache = join(scratch(), 'cache')
+    expect(setupSh(cache).status).toBe(0)
+    const cond = readFileSync(join(cache, 'hostile', 'abc1234.conditions'), 'utf8')
+    expect(cond).toMatch(/^clock exception: the nyx job runs WITHOUT the clock shift .*Postgres's now\(\).*#1570/m)
+  })
+})
+
 // ci_mutex's suites hold with hostile.sh sourced, as ci-local.sh runs it: the real locks.sh, heavy-lock.sh and cpu-burn.sh, with
 // sleeping burners. The burner asks heavy-lock.sh whether it runs inside the holder, so this is the real check.
 function mutexSh(cmd: string, opts: { name?: string; hostile?: boolean; env?: Record<string, string> } = {}) {
@@ -696,7 +740,7 @@ describe('ci-runner.yml: the hostile nightly by its own schedule, or by hand', (
 
   it('the green job is for a push of main only, so a hostile run never moves green', () => {
     const green = yml.split('\n  green:\n')[1]?.split('\n  close:\n')[0] as string
-    const cond = green.match(/^    if: \$\{\{ (.*) \}\}/m)?.[1] ?? ''
+    const cond = green.match(/^ {4}if: \$\{\{ (.*) \}\}/m)?.[1] ?? ''
     expect(cond).toBe(
       "!cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.ci.outputs.superseded != 'true'",
     )

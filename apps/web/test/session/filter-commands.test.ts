@@ -76,4 +76,10 @@ describe('how a command row runs', () => {
   it('a skill goes as a message', () => {
     expect(commandRun(c('release-notes', 'user'), false)).toMatchObject({ text: 'Sends as message' })
   })
+  it('a skill badge in the / picker reads the same as the Settings row', () => {
+    expect(commandBlock(c('release-notes', 'user'), false).badge).toBe(
+      commandRun(c('release-notes', 'user'), false).text,
+    )
+    expect(commandBlock(c('release-notes', 'user'), false).badge).toBe('Sends as message')
+  })
 })

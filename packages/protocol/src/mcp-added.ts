@@ -125,9 +125,21 @@ export function suggestMcpAddedName(input: string): string {
   let base = ''
   if (/^https?:\/\//i.test(text)) {
     try {
-      const labels = new URL(text).hostname.split('.')
-      // the name of the site is the label before the top-level one (mcp.linear.app is "linear")
-      base = labels.length >= 2 ? (labels[labels.length - 2] ?? '') : (labels[0] ?? '')
+      const url = new URL(text)
+      const host = url.hostname
+      const labels = host.split('.')
+      if (host.startsWith('[')) {
+        // an IPv6 address has no site name: "ip6-" and what is inside the brackets, then the port
+        base = `ip6-${host.slice(1, -1).replace(/^:+/, '').replace(/:+/g, '-')}${url.port ? `-${url.port}` : ''}`
+      } else if (/^\d+(\.\d+){3}$/.test(host)) {
+        // an IPv4 address has no site name either: all four parts, then the port (127.0.0.1:8765 is "127-0-0-1-8765")
+        base = `${host}${url.port ? `-${url.port}` : ''}`
+      } else {
+        // the name of the site is the label before the top-level one (mcp.linear.app is "linear")
+        base = labels.length >= 2 ? (labels[labels.length - 2] ?? '') : (labels[0] ?? '')
+        // a name that is only digits ("a.1.2" gives "1") is no name: use the whole host
+        if (/^\d+$/.test(base)) base = host
+      }
     } catch {
       base = ''
     }

@@ -433,10 +433,24 @@ bone('zzz_a', V((0, 0, 0)), V((0, 0, 0.1)))
 bone('zzz_b', V((0, 0, 0)), V((0, 0, 0.1)))
 bone('zzz_c', V((0, 0, 0)), V((0, 0, 0.1)))
 bone('hammer', ARM_SH['R'] + REST_ARM_DIR['R'] * (L_UP + L_FO + L_HA), ARM_SH['R'] + REST_ARM_DIR['R'] * (L_UP + L_FO + L_HA) + V((0, 0, 0.1)), 'hand_R')
+# batch-1 props: a gear in the left clamp, a scroll in front of the chest, a watering can in the right clamp (and its drops), a potted plant;
+# December: the little tree and its star. Added after every older bone; each is hidden unless a pose shows it.
+_hc = ARM_SH['R'] + REST_ARM_DIR['R'] * (L_UP + L_FO + L_HA)
+_hcL = ARM_SH['L'] + REST_ARM_DIR['L'] * (L_UP + L_FO + L_HA)
+bone('pgear', _hcL + REST_ARM_DIR['L'] * 0.34, _hcL + REST_ARM_DIR['L'] * 0.34 + V((0, 0, 0.1)), 'hand_L')   # spins about its own centre
+bone('pcan', _hc, _hc + V((0, 0, 0.1)), 'hand_R')
+bone('pdrops', _hc, _hc + V((0, 0, 0.1)), 'pcan')
+SCROLL_C = V((0.0, -1.15, 2.05))
+bone('pscroll', SCROLL_C, SCROLL_C + V((0, 0, 0.1)), 'torso')
+bone('pplant', V((0, 0, 0)), V((0, 0, 0.1)))
+bone('xtree', V((0, 0, 0)), V((0, 0, 0.1)))
+bone('xstar', V((0, 0, 0)), V((0, 0, 0.1)))
 bpy.ops.object.mode_set(mode='OBJECT')
 bpy.context.view_layer.update()
 for k in ('eye_glow', 'core_glow'):
     ARM[k] = 1.0
+for k in ('twinkle', 'twinkle_hue'):
+    ARM[k] = 0.0
 
 # ================================================================ MODEL
 # --- head ------------------------------------------------------------------
@@ -714,6 +728,91 @@ for _nm, _size in (('zzz_a', 0.96), ('zzz_b', 0.66), ('zzz_c', 0.96)):
     _zo = finish(_nm, bm_poly_extrude(_z_outline(_size), 0.16), [M_BLACK], hull=0.034, smooth=False)
     place(_zo, Vector((0, 0, 0)), Z_ROT); part(_zo, _nm)
 
+# ================================================================ BATCH 1 PROPS (hidden unless a pose shows them). Added after the Z's so no
+# earlier part's ID changes: the clips already shipped render exactly as before.
+XMAS_RED = '#A8232B'; TREE_GREEN = '#2E6B45'; TWINKLE_RED = '#FF4A3A'; TWINKLE_GREEN = '#4BE06A'
+_vn = TO_CAM_M.normalized()
+# a brass gear held at the tip of his left clamp, face to the camera
+_gp = []
+for k in range(10 * 4):
+    a = math.tau * k / 40; rr_ = 0.30 if (k % 4) in (0, 1) else 0.23
+    _gp.append((rr_ * math.cos(a), rr_ * math.sin(a)))
+bm = bmesh.new(); vs = [bm.verts.new((x, y, 0.0)) for x, y in _gp]; f = bm.faces.new(vs)
+ext = bmesh.ops.extrude_face_region(bm, geom=[f]); bmesh.ops.translate(bm, verts=[g for g in ext['geom'] if isinstance(g, bmesh.types.BMVert)], vec=(0, 0, 0.07))
+bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+PGEAR_C = _hcL + REST_ARM_DIR['L'] * 0.34
+o = finish('pgear', bm, [mat_flat('pgear', BRONZE)], hull=0.03, smooth=False); place(o, PGEAR_C, frame_z(_vn)); part(o, 'pgear')
+o = finish('pgear_hub', bm_cyl(0.09, 0.0, 0.10, seg=24), [M_BLACK], hull=0.025); place(o, PGEAR_C, frame_z(_vn)); part(o, 'pgear')
+# watering can: hangs below the right clamp, the spout points to his right (screen left)
+M_COPPER = mat_flat('copper', '#B8673A', lines=[{'n': (0, 0, 1), 'd': 0.0, 'w': 0.02}])
+CAN_C = _hc + V((0, 0, -0.42))
+o = finish('pcan_body', bm_cyl(0.26, -0.20, 0.20, seg=40), [M_COPPER]); place(o, CAN_C); part(o, 'pcan')
+tube('pcan_handle', [_hc + V((0.20, 0, -0.24)), _hc + V((0.08, 0, 0.02)), _hc + V((-0.08, 0, 0.02)), _hc + V((-0.20, 0, -0.24))], 0.045, M_BLACK, 'pcan', hull=0.025)
+SPOUT_TIP = CAN_C + V((-0.62, 0, 0.26))
+tube('pcan_spout', [CAN_C + V((-0.20, 0, -0.08)), CAN_C + V((-0.42, 0, 0.08)), SPOUT_TIP], 0.05, M_COPPER, 'pcan', hull=0.025)
+M_WATER = mat_flat('water', '#9CC9E8')
+for k in range(4):
+    o = finish(f'pdrop{k}', bm_ellipsoid((0.05, 0.05, 0.075), 12, 8), [M_WATER], hull=0.0)
+    place(o, SPOUT_TIP + V((-0.06 * k, 0, -0.16 - 0.17 * k))); part(o, 'pdrops')
+# scroll: a parchment sheet with ink lines between two rollers, in front of his chest, face to the camera
+M_PARCH = mat_flat('parchment', '#E6D3A8', lines=[{'n': (0, 1, 0), 'd': d_, 'w': 0.018, 'clip': [((1, 0, 0), -0.36, 1), ((1, 0, 0), 0.36, -1)]} for d_ in (0.18, 0.06, -0.06, -0.18)], line_hex=BLACK)
+_sr = frame_z(_vn, V((0, 0, 1)))
+bm = bmesh.new(); bmesh.ops.create_cube(bm, size=1.0)
+for v in bm.verts:
+    v.co = Vector((v.co.x * 1.02, v.co.y * 0.62, v.co.z * 0.02))
+o = finish('pscroll_sheet', bm, [M_PARCH], hull=0.03, smooth=False); place(o, SCROLL_C, _sr); part(o, 'pscroll')
+for sx in (-1, 1):
+    q = SCROLL_C + _sr @ V((sx * 0.53, 0, 0.03))
+    o = finish(f'pscroll_roll{sx}', bm_cyl(0.075, -0.40, 0.40, seg=20), [M_BRONZE], hull=0.03); place(o, q, frame_z(_sr @ V((0, 1, 0)))); part(o, 'pscroll')
+# potted plant (world-placed, base at the origin)
+M_POT = mat_flat('tree_pot', BLACK, lines=[{'n': (0, 0, 1), 'd': 0.20, 'w': 0.02}])
+M_LEAF = mat_flat('leaf', '#4F8F4A', lines=[{'n': (1, 0, 0), 'd': 0.0, 'w': 0.012}], line_hex='#2E5A30')
+o = finish('pplant_pot', bm_cyl(0.20, 0.0, 0.30, seg=32, r1=0.26), [M_POT]); place(o, V((0, 0, 0))); part(o, 'pplant')
+tube('pplant_stem', [V((0, 0, 0.28)), V((0.02, 0, 0.55)), V((-0.02, 0, 0.75))], 0.025, M_LEAF, 'pplant', hull=0.02)
+for k, (ang, h, ln) in enumerate(((-55, 0.52, 0.30), (50, 0.62, 0.28), (-20, 0.78, 0.24), (25, 0.80, 0.22))):
+    bm = bm_ellipsoid((0.07, 0.035, ln / 2), 16, 8)
+    for v in bm.verts:
+        v.co.z += ln / 2
+    o = finish(f'pplant_leaf{k}', bm, [M_LEAF], hull=0.022); place(o, V((0, 0, h)), Matrix.Rotation(math.radians(ang), 3, Vector((0, 1, 0)))); part(o, 'pplant')
+
+# December: the little tree (world-placed, base at the origin) and its star
+M_TREE = mat_flat('tree', TREE_GREEN)
+o = finish('tree_pot', bm_cyl(0.26, 0.0, 0.26, seg=40, r1=0.30), [M_POT]); place(o, Vector((0, 0, 0))); part(o, 'xtree')
+for k, (rr_, z0, z1) in enumerate(((0.58, 0.22, 0.98), (0.45, 0.72, 1.36), (0.32, 1.12, 1.70))):
+    o = finish(f'tree_tier{k}', bm_cyl(rr_, z0, z1, seg=48, r1=0.0), [M_TREE]); place(o, Vector((0, 0, 0))); part(o, 'xtree')
+for k, (h, az, col) in enumerate(((0.40, -60, ICHOR), (0.55, 30, XMAS_RED), (0.95, -20, XMAS_RED), (1.05, 50, ICHOR), (1.40, -40, ICHOR), (0.45, 140, ICHOR))):
+    tiers = ((0.58, 0.22, 0.98), (0.45, 0.72, 1.36), (0.32, 1.12, 1.70)); rr_, z0, z1 = next(t for t in tiers if t[1] <= h <= t[2])
+    rad = rr_ * (1 - (h - z0) / (z1 - z0)) + 0.02; a = math.radians(az)
+    q = Vector((rad * math.sin(a), -rad * math.cos(a), h))
+    o = finish(f'tree_ball{k}', bm_ellipsoid((0.065, 0.065, 0.065), 16, 8), [M_ICHOR if col == ICHOR else mat_flat('ball_red', col)], hull=0.0)
+    place(o, q); part(o, 'xtree')
+_st = []
+for k in range(10):
+    a = math.radians(90 + 36 * k); rr_ = 0.24 if k % 2 == 0 else 0.105
+    _st.append((rr_ * math.cos(a), rr_ * math.sin(a)))
+o = finish('xstar', bm_poly_extrude(_st, 0.08), [mat_flat('star', GEAR, glow='core_glow')], hull=0.03, smooth=False)
+place(o, Vector((0, 0, 0)), Z_ROT); part(o, 'xstar')
+GLOW_MATS.add('star')
+
+# eye twinkle: armature props `twinkle` (0 = his amber, 1 = full tint) and `twinkle_hue` (0 = red, 1 = green) tint the irises. At 0 the mix
+# returns his own colour untouched, so every clip that does not set them renders as before.
+def add_twinkle(m, red, green):
+    N, L = m.node_tree.nodes, m.node_tree.links
+    em = next(n for n in N if n.type == 'EMISSION'); src = em.inputs['Color'].links[0].from_socket if em.inputs['Color'].links else None
+    hue = N.new('ShaderNodeMix'); hue.data_type = 'RGBA'; hue.inputs[6].default_value = hexlin(red); hue.inputs[7].default_value = hexlin(green)
+    vh = N.new('ShaderNodeValue'); DRIVEN.append((vh, 'twinkle_hue')); L.new(vh.outputs[0], hue.inputs[0])
+    mx = N.new('ShaderNodeMix'); mx.data_type = 'RGBA'
+    if src is not None:
+        L.new(src, mx.inputs[6])
+    else:
+        mx.inputs[6].default_value = em.inputs['Color'].default_value
+    L.new(hue.outputs[2], mx.inputs[7])
+    vt = N.new('ShaderNodeValue'); DRIVEN.append((vt, 'twinkle')); L.new(vt.outputs[0], mx.inputs[0])
+    L.new(mx.outputs[2], em.inputs['Color'])
+for _nm in ('iris_R', 'iris_L'):
+    add_twinkle(bpy.data.materials[_nm], TWINKLE_RED, TWINKLE_GREEN)
+add_twinkle(bpy.data.materials['iris_lite'], '#FFA08C', '#B4F5BE')
+
 # ---------------------------------------------------------------- parent every part to its bone (rest pose)
 bpy.context.view_layer.update()
 for ob, bn in PARTS:
@@ -794,13 +893,15 @@ def ik2(A, W, L1, L2, pole):
     W2 = A + u * dist
     return E, W2
 
-FK = ['root', 'pelvis', 'torso', 'chest', 'gear', 'neck', 'head', 'crest', 'santa_hat', 'eye_R', 'eye_L', 'face_n', 'face_h', 'face_w', 'sweat', 'zzz_a', 'zzz_b', 'zzz_c']
+FK = ['root', 'pelvis', 'torso', 'chest', 'gear', 'neck', 'head', 'crest', 'santa_hat', 'eye_R', 'eye_L', 'face_n', 'face_h', 'face_w', 'sweat', 'zzz_a', 'zzz_b', 'zzz_c',
+      'xtree', 'xstar', 'pscroll', 'pplant']
+HIDDEN_BY_DEFAULT = ('zzz', 'santa_hat', 'present', 'xtree', 'xstar', 'pgear', 'pcan', 'pdrops', 'pscroll', 'pplant')
 ZZZ_HIDDEN = {'scale': (1e-4, 1e-4, 1e-4)}      # a pose that does not mention a Z has none: every older clip renders as before
 
 def solve(pose):
     T = {}
     def fk(name):
-        r = REST[name]; ch = pose.get(name, ZZZ_HIDDEN if (name.startswith('zzz') or name in ('santa_hat', 'present')) else {})
+        r = REST[name]; ch = pose.get(name, ZZZ_HIDDEN if name.startswith(HIDDEN_BY_DEFAULT) else {})
         Tp = T[r['parent']] if r['parent'] else Matrix.Identity(4)
         rot = eul(ch['rot']) if 'rot' in ch else None
         T[name] = Tp @ T_about(r['head'], rot, eye_lid_scale(name, ch.get('scale')), ch.get('loc'))
@@ -823,6 +924,12 @@ def solve(pose):
     fk('present')
     hch = pose.get('hammer', {})
     T['hammer'] = T['hand_R'] @ T_about(REST['hammer']['head'], None, hch.get('scale'))
+    for nm, hand in (('pgear', 'hand_L'), ('pcan', 'hand_R')):
+        c = pose.get(nm, ZZZ_HIDDEN)
+        r_ = Matrix.Rotation(math.radians(c['spin']), 3, TO_CAM_M) if 'spin' in c else None
+        T[nm] = T[hand] @ T_about(REST[nm]['head'], r_, c.get('scale'))
+    c = pose.get('pdrops', ZZZ_HIDDEN)
+    T['pdrops'] = T['pcan'] @ T_about(REST['pdrops']['head'], None, c.get('scale'))
     # legs: IK in the root frame
     for s in ('R', 'L'):
         lg = pose['leg_' + s]; Tr = T['root']; Tpel = T['pelvis']
@@ -852,7 +959,7 @@ def apply_pose(pose, frame=None):
         if frame is not None:
             for ch in ('location', 'rotation_quaternion', 'scale'):
                 pb.keyframe_insert(ch, frame=frame)
-    for k, v in pose.get('props', {}).items():
+    for k, v in dict({'twinkle': 0.0, 'twinkle_hue': 0.0}, **pose.get('props', {})).items():
         ARM[k] = float(v)
         if frame is not None:
             ARM.keyframe_insert(f'["{k}"]', frame=frame)

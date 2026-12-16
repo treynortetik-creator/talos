@@ -4,6 +4,7 @@
 // does not list (the CLI answers it in its own words). Only a sign-out is refused. Nothing is dropped without an answer.
 // The command list is the SDK's own (`supportedCommands()`, else the names the init message gave), never a list kept here.
 import { typedCommandLine } from '@talos-app/protocol'
+import { startingOf, withOffServers } from '../mcp-off-list.ts'
 import { writeThreadNeeds } from '../session/mcp-signin-needs.ts'
 import { isSlashCommand, resolveMessageDispatch, type ThreadProjection } from './command-policy.ts'
 import { CONTEXT_ASK_MS } from './context-meter.ts'
@@ -38,7 +39,10 @@ export interface SlashSeat {
   /** The session's MCP servers, asked and changed through the SDK's own calls; absent when the session cannot be asked. */
   mcp?: {
     status(): Promise<SdkMcpInfo[]>
-    toggle(name: string, enabled: boolean): Promise<void>
+    /** `'later'`: the server is on in Talos's list but the session never started it, so it starts at the next restart. */
+    toggle(name: string, enabled: boolean): Promise<'later' | undefined>
+    /** Why a server is not the SDK's to change: off (denied at launch) or switched on and waiting for the restart; absent when the SDK runs it. */
+    held(name: string): Promise<'off' | 'later' | undefined>
     reconnect(name: string): Promise<void>
     clearAuth(name: string): Promise<void>
     /** Signing in to a server that needs it; absent where no card can be raised (a thread's runner) or the session cannot be asked. */
@@ -71,6 +75,9 @@ export const SLASH_WORDS = {
   mcpNoServer: (name: string) => `The session has no MCP server called ${name}.`,
   mcpOff: (name: string) => `${name} is off now.`,
   mcpOn: (name: string) => `${name} is on now.`,
+  mcpOnLater: (name: string) => `${name} is on. It starts the next time the session restarts.`,
+  mcpHeldOff: (name: string) => `${name} is off.`,
+  mcpHeldLater: (name: string) => `${name} starts after the session restarts.`,
   mcpFailed: (name: string) => `Couldn't change ${name}. Try again.`,
   mcpUsage: (verb: string) => `Say which server: /mcp ${verb} <name>.`,
   mcpReconnected: (name: string) => `${name} is reconnecting.`,
@@ -102,6 +109,11 @@ async function answerMcp(seat: SlashSeat, args: string, owner: boolean): Promise
     const name = rest.join(' ')
     if (!name) return { ok: false, text: SLASH_WORDS.mcpUsage(verb) }
     if (!servers.some((m) => m.name === name)) return { ok: false, text: SLASH_WORDS.mcpNoServer(name) }
+    if (verb === 'reconnect' || verb === 'sign-out') {
+      const held = await mcp.held(name)
+      if (held)
+        return { ok: false, text: held === 'off' ? SLASH_WORDS.mcpHeldOff(name) : SLASH_WORDS.mcpHeldLater(name) }
+    }
     if (verb === 'reconnect') {
       await mcp.reconnect(name)
       return { ok: true, text: SLASH_WORDS.mcpReconnected(name) }
@@ -110,8 +122,11 @@ async function answerMcp(seat: SlashSeat, args: string, owner: boolean): Promise
       await mcp.clearAuth(name)
       return { ok: true, text: SLASH_WORDS.mcpSignedOut(name) }
     }
-    await mcp.toggle(name, on)
-    return { ok: true, text: on ? SLASH_WORDS.mcpOn(name) : SLASH_WORDS.mcpOff(name) }
+    const later = await mcp.toggle(name, on)
+    return {
+      ok: true,
+      text: !on ? SLASH_WORDS.mcpOff(name) : later ? SLASH_WORDS.mcpOnLater(name) : SLASH_WORDS.mcpOn(name),
+    }
   } catch {
     return { ok: false, text: verb === '' ? SLASH_WORDS.notRunning : SLASH_WORDS.mcpFailed(rest.join(' ')) }
   }
@@ -332,7 +347,9 @@ export function slashSeat(
         : null
       return {
         status: async () => {
-          const list = await within(q.mcpServerStatus!())
+          const sdkList = await within(q.mcpServerStatus!())
+          // the servers switched off are denied at launch, so the SDK does not report them: they are listed from Talos's own record
+          const list = withOffServers(sdkList, extra.home, startingOf(q))
           try {
             if (extra.home && rec?.id)
               writeThreadNeeds(
@@ -345,7 +362,18 @@ export function slashSeat(
           }
           return list
         },
+        held: async (name: string) => {
+          if ((await within(q.mcpServerStatus!())).some((m) => m.name === name)) return undefined
+          return startingOf(q).has(name) ? ('later' as const) : ('off' as const)
+        },
         toggle: async (name: string, enabled: boolean) => {
+          // a server denied at launch is not the SDK's to toggle (it never started it): only Talos's list changes, and it starts at the next restart
+          if (!(await within(q.mcpServerStatus!())).some((m) => m.name === name)) {
+            extra.keepToggle?.(name, enabled)
+            if (enabled) startingOf(q).add(name)
+            else startingOf(q).delete(name)
+            return enabled ? ('later' as const) : undefined
+          }
           await within(q.toggleMcpServer!(name, enabled))
           extra.keepToggle?.(name, enabled)
         },

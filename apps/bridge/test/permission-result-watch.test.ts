@@ -101,6 +101,18 @@ describe('ResultWatch: an exact id, a top-level user record, appended bytes', ()
     expect(new ResultWatch(path, ID).poll()).toBe(true)
   })
 
+  test('reads the result when the transcript is replaced between polls', async () => {
+    const { renameSync } = await import('node:fs')
+    const f = transcriptIn(tmp('rw-'))
+    writeFileSync(f, result(OTHER))
+    const w = new ResultWatch(f, ID)
+    expect(w.poll()).toBe(false)
+    const replacement = join(dirname(f), 'replacement.jsonl')
+    writeFileSync(replacement, result(ID) + use(OTHER))
+    renameSync(replacement, f)
+    expect(w.poll()).toBe(true)
+  })
+
   test('the result for the id is found; another id, an assistant record, and other record kinds are not', () => {
     const f = transcriptIn(tmp('rw-'))
     writeFileSync(f, use(ID))

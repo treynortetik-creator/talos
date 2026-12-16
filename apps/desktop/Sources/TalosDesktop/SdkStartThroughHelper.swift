@@ -19,12 +19,25 @@ extension SupervisorController {
     return ok
   }
 
+  /// #1655: the menu's Start is shown while SDK Main is stopped (the helper's phase says so and no host runs).
+  var sdkStartOffered: Bool {
+    RestartAgentMenu.offersStart(
+      configured: configured, onSdk: mainOnSdkNow, sdkMainRunning: sdkMainRunningNow, helperStopped: sdkHelperStoppedNow)
+  }
+
+  /// The menu's Start: the owner's own press, so the start runs as the owner at a terminal and lifts the owner's Stop.
+  func startSdkMainFromMenu() {
+    guard prepareToStart() else { return }
+    startSdkMainThroughHelper(asOwner: true)
+  }
+
   /// Sends `talos-app supervise start` when Main runs on the SDK. A start that cannot be sent says so (`notice`), never silence.
-  func startSdkMainThroughHelper() {
+  func startSdkMainThroughHelper(asOwner: Bool = false, finished: (@MainActor () -> Void)? = nil) {
     sdkStartRefusal = nil
-    guard mainOnSdkNow else { return }
+    guard mainOnSdkNow else { return finished?() ?? () }
     let cfg = supervisor.currentConfig()
-    SuperviseAgentHost.shared.askToStartSdkMain(config: cfg, home: Self.talosHome(cfg: cfg, env: launchEnv)) { [weak self] ok, note in
+    SuperviseAgentHost.shared.askToStartSdkMain(config: cfg, home: Self.talosHome(cfg: cfg, env: launchEnv), asOwner: asOwner) { [weak self] ok, note in
+      defer { finished?() }
       guard !ok, let self else { return }
       // the helper refuses the app's start while the owner's Stop stands: that is not a failed send (the stop marker says so)
       let marker = FileManager.default.contents(atPath: self.workersHome + "/" + SdkMainStop.stopMarkerFile)

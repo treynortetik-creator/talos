@@ -44,6 +44,23 @@ struct WorkerPointerDeadlineTests {
     #expect(r.allEvents.contains { if case .started = $0 { return true }; return false }, "\(r.why("trip"))")
   }
 
+  /// The park-and-offer change: a message nobody claimed is parked for the owner, not given to Main, and the bridge writes a fresh wake
+  /// for it (the same old message id, a new `at`) once the session is free again. The Mac never reads ids, only the wake's `at`, so
+  /// that wake is typed even though the id's first pointer ran out long ago.
+  @Test func aFreshWakeForAnOldUnansweredMessageIsTyped() throws {
+    let clock = JumpClock()
+    let r = try rig(clock)
+    defer { r.teardown() }
+    let old = ["m_01JBF3V7Q8K2M4N6P8R0S2T499"]
+    try r.wake("trip", ids: old, at: clock.wallMs() / 1000)
+    #expect(ticks(r, 15) { r.typedLines.count == 1 }, "\(r.why("trip"))")
+    clock.advance(PointerTyper.longestClaim + 120)  // the message's own claim window is long over: parked, not taken by Main
+    r.mgr.tickOnce()
+    try r.wake("trip", ids: old, at: clock.wallMs() / 1000)
+    #expect(ticks(r, 15) { r.typedLines.count == 2 }, "a re-wake for a parked message was dropped: \(r.typedLines) \(r.why("trip"))")
+    #expect(r.typedLines == [line, line])
+  }
+
   @Test func anEnterThatTimedOutButLandedIsNotFollowedByASecondLine() throws {
     let clock = JumpClock()
     var shim = ""

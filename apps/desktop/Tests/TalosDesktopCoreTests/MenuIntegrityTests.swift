@@ -68,7 +68,7 @@ struct MenuIntegrityTests {
   func repairs(passes: Int, check: ([[String]], [[String]]) -> Bool, budgeted: Bool, start: [[String]]? = nil) -> (installs: Int, settledAt: Int?) {
     var current = start ?? want
     var installs = 0
-    var budget = MenuRepairBudget()
+    var budget = MenuRepairBudget(limit: 3, window: 60)
     let t0 = Date(timeIntervalSince1970: 1_000)
     for pass in 0..<passes {
       if check(current, want) { return (installs, pass) }
@@ -105,7 +105,7 @@ struct MenuRepairBudgetTests {
   let t0 = Date(timeIntervalSince1970: 5_000_000)
 
   @Test func threeInAMinuteThenStopWithOneLogLine() {
-    var b = MenuRepairBudget()
+    var b = MenuRepairBudget(limit: 3, window: 60)
     #expect(b.request(at: t0) == .go)
     #expect(b.request(at: t0 + 1) == .go)
     #expect(b.request(at: t0 + 2) == .go)
@@ -115,16 +115,36 @@ struct MenuRepairBudgetTests {
   }
 
   @Test func repairsResumeOnceTheWindowPasses() {
-    var b = MenuRepairBudget()
+    var b = MenuRepairBudget(limit: 3, window: 60)
     for i in 0..<3 { _ = b.request(at: t0 + Double(i)) }
     #expect(b.request(at: t0 + 10) == .stopAndLog)
-    #expect(b.request(at: t0 + 61) == .go, "the first stamp aged out")
+    #expect(b.request(at: t0 + 61) == .stop, "the refused burst doubled the window to 120")
+    #expect(b.request(at: t0 + 121) == .go, "the first stamp aged out of the doubled window")
   }
 
   @Test func aClockThatJumpsBackDoesNotLockRepairsOut() {
-    var b = MenuRepairBudget()
+    var b = MenuRepairBudget(limit: 3, window: 60)
     for i in 0..<3 { _ = b.request(at: t0 + 3600 + Double(i)) }
     #expect(b.request(at: t0) == .go, "the stamps are in the future now; they are dropped")
+  }
+}
+
+@Suite("The shipped reinstall budget is a loop breaker, not a quota")
+struct MenuRepairShippedBudgetTests {
+  let t0 = Date(timeIntervalSince1970: 9_000_000)
+
+  /// Opening and closing Settings, About and Quick compose: a swap every half second for ten seconds (#1745).
+  @Test func aBusyWindowSessionIsNeverRefused() {
+    var b = MenuRepairBudget()
+    for i in 0..<20 { #expect(b.request(at: t0 + Double(i) * 0.5) == .go, "swap \(i + 1) was refused") }
+  }
+
+  @Test func aRunawayLoopIsStoppedAndWaitsAtMostTwentySeconds() {
+    var b = MenuRepairBudget()
+    var go = 0
+    for i in 0..<200 where b.request(at: t0 + Double(i) * 0.05) == .go { go += 1 }  // 20 a second for ten seconds
+    #expect(go <= 21, "the loop is cut off")
+    #expect(b.waitUntilAllowed(at: t0 + 9.95) <= 20, "the first refused burst doubles the window to 20")
   }
 }
 
@@ -133,12 +153,144 @@ struct MenuRepairWaitTests {
   let t0 = Date(timeIntervalSince1970: 7_000_000)
 
   @Test func theWaitIsUntilTheOldestInstallAgesOut() {
-    var b = MenuRepairBudget()
+    var b = MenuRepairBudget(limit: 3, window: 60)
     #expect(b.waitUntilAllowed(at: t0) == 0)
     for i in 0..<3 { _ = b.request(at: t0 + Double(i) * 10) }
     #expect(b.request(at: t0 + 25) != .go)
     let wait = b.waitUntilAllowed(at: t0 + 25)
-    #expect(wait == 35, "the first install was at t0 and ages out at t0+60")
+    #expect(wait == 95, "the refusal doubled the window to 120; the first install was at t0 and ages out at t0+120")
     #expect(b.request(at: t0 + 25 + wait) == .go, "the retry scheduled for then is allowed")
+  }
+}
+
+/// A clock and a timer that only move when the test says so.
+@MainActor
+final class FakeMenuWorld {
+  var now = Date(timeIntervalSince1970: 11_000_000)
+  var timers: [(due: Date, run: @MainActor () -> Void)] = []
+  var intact = true
+  var fights = false
+  var installs = 0
+  var refusals: [(limit: Int, window: TimeInterval)] = []
+  var scheduler: MenuRepairScheduler!
+
+  init(budget: MenuRepairBudget) {
+    scheduler = MenuRepairScheduler(
+      budget: budget, clock: { [unowned self] in now },
+      later: { [unowned self] delay, run in timers.append((now.addingTimeInterval(delay), run)) },
+      isIntact: { [unowned self] in intact },
+      install: { [unowned self] in
+        installs += 1
+        intact = true
+        if fights { swap() }
+      },
+      refused: { [unowned self] l, w in refusals.append((l, w)) })
+  }
+
+  /// SwiftUI replaces the menu and a notification asks for a repair.
+  func swap() { intact = false; scheduler.repairSoon() }
+
+  func advance(_ seconds: TimeInterval) {
+    let target = now.addingTimeInterval(seconds)
+    while let next = timers.filter({ $0.due <= target }).min(by: { $0.due < $1.due }) {
+      timers.removeAll { $0.due == next.due }
+      now = max(now, next.due)
+      next.run()
+    }
+    now = target
+  }
+}
+
+@MainActor
+@Suite("Repairs are scheduled, refused, retried and backed off")
+struct MenuRepairSchedulerTests {
+  @Test func aReplacedMenuIsRepairedAfterTheShortDelayAndAHealthyOneIsLeftAlone() {
+    let w = FakeMenuWorld(budget: MenuRepairBudget(limit: 2, window: 10))
+    w.scheduler.repairSoon()
+    w.advance(1)
+    #expect(w.installs == 0, "nothing was wrong")
+    w.swap()
+    w.advance(0.01)
+    #expect(w.installs == 0, "not before the short delay: SwiftUI is still rewriting")
+    w.advance(0.1)
+    #expect(w.installs == 1)
+  }
+
+  @Test func manyNotificationsMakeOneCheck() {
+    let w = FakeMenuWorld(budget: MenuRepairBudget(limit: 2, window: 10))
+    for _ in 0..<10 { w.swap() }
+    #expect(w.timers.count == 1)
+  }
+
+  @Test func aRefusalSchedulesExactlyOneCheckAndThatCheckReinstalls() {
+    let w = FakeMenuWorld(budget: MenuRepairBudget(limit: 2, window: 10))
+    for _ in 0..<3 { w.swap(); w.advance(0.1) }
+    #expect(w.installs == 2, "the third swap in a burst is refused")
+    #expect(w.refusals.count == 1)
+    #expect(w.timers.count == 1, "one check is waiting for the oldest install to age out")
+    for _ in 0..<5 { w.swap() }  // more notifications while refused
+    #expect(w.timers.count == 1, "still one")
+    w.advance(5)
+    #expect(w.installs == 2 && !w.intact, "not yet allowed")
+    w.advance(30)
+    #expect(w.installs == 3 && w.intact, "the retry put the menu right with no further notification")
+  }
+
+  @Test func aFightBacksOffAndAQuietWindowResetsIt() {
+    let w = FakeMenuWorld(budget: MenuRepairBudget())
+    w.fights = true  // another menu owner swaps it back after every install
+    w.swap()
+    w.advance(600)
+    #expect(w.installs < 120, "a flat 20 in 10 s would be about 1200 here; got \(w.installs)")
+    #expect(w.refusals.count >= 3)
+    #expect(w.refusals.map(\.window) == w.refusals.map(\.window).sorted(), "the window only grows during a fight")
+    #expect(w.refusals.last!.window > 40 && w.refusals.last!.window <= 300, "it grew, and is capped")
+    // The fight stops. One full window with no refusal and the budget is back to the first burst.
+    w.fights = false
+    w.advance(700)
+    w.swap()
+    w.advance(0.1)
+    #expect(w.scheduler.budget.window == 10)
+  }
+}
+
+@Suite("The refused-burst back-off")
+struct MenuRepairBackoffTests {
+  let t0 = Date(timeIntervalSince1970: 12_000_000)
+
+  @Test func eachRefusedBurstDoublesTheWindowUpToTheCap() {
+    var b = MenuRepairBudget(limit: 2, window: 10, maxWindow: 50)
+    #expect(b.window == 10)
+    _ = b.request(at: t0); _ = b.request(at: t0 + 1)
+    #expect(b.request(at: t0 + 2) == .stopAndLog)
+    #expect(b.window == 20)
+    #expect(b.request(at: t0 + 3) == .stop, "the same burst does not double it again")
+    #expect(b.window == 20)
+    #expect(b.request(at: t0 + 20) == .go, "the oldest install aged out of the doubled window")
+    #expect(b.request(at: t0 + 20.5) == .stopAndLog)
+    #expect(b.window == 40)
+    var widest: TimeInterval = 0
+    for i in 0..<20_000 {
+      _ = b.request(at: t0 + 21 + Double(i) * 0.05)
+      widest = max(widest, b.window)
+    }
+    #expect(widest == 50, "capped at maxWindow")
+  }
+
+  @Test func aFullWindowWithoutRefusalResetsTheBackoff() {
+    var b = MenuRepairBudget(limit: 2, window: 10)
+    _ = b.request(at: t0); _ = b.request(at: t0 + 1)
+    _ = b.request(at: t0 + 2)
+    #expect(b.window == 20)
+    #expect(b.request(at: t0 + 2 + 100) == .go)
+    #expect(b.window == 10)
+  }
+
+  @Test func theShippedBudgetStopsAFightToAFewFlickersAMinute() {
+    var b = MenuRepairBudget()
+    var goes = 0
+    // A fight: a swap every 0.05 s for ten minutes.
+    for i in 0..<12_000 where b.request(at: t0 + Double(i) * 0.05) == .go { goes += 1 }
+    #expect(goes < 120, "was about 1200 with a flat 20 in 10 s; got \(goes)")
   }
 }

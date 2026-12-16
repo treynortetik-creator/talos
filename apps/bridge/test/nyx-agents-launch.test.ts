@@ -1,7 +1,7 @@
 // What a launch gets for an agent the owner approved for Nyx: the `talos-nyx` entry in Main's locked file, Main's extra config with the
 // lock off, a thread's list plan, and the two read tools pre-allowed. An agent that is not approved gets none of it and has the tools
 // denied; no list or proposal can add the entry. Throwaway trees only; nothing is started.
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, test as bunTest, describe, expect } from 'bun:test'
 import {
   chmodSync,
   existsSync,
@@ -16,12 +16,17 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { alwaysAllowRules } from '../src/always-rules.ts'
 import { mainLaunchArgs } from '../src/guards/main-launch.ts'
-import { trustedBridge } from '../src/guards/os-sandbox-folder.ts'
 import { mcpLauncherPath } from '../src/guards/os-sandbox-mcp.ts'
 import { mcpEntry } from '../src/mcp-config.ts'
 import { NYX_ALLOW, NYX_DENY, NYX_SERVER, nyxEntry } from '../src/nyx-agents/entry.ts'
 import { setApproved } from '../src/nyx-agents/files.ts'
 import { planWorkerMcp } from '../src/supervisor/worker-mcp.ts'
+import { lockRecord } from './lock-record.ts'
+
+// the entry is built from the record of Talos's own bridge: with none (the clone sits in a temp folder) these tests skip, and say why
+const { record: bridgeRecord, reason: noRecord } = lockRecord()
+if (noRecord) console.warn(`skipping the Nyx launch tests: ${noRecord}`)
+const test = (...a: Parameters<typeof bunTest>) => (noRecord ? bunTest.skip : bunTest)(...a)
 
 const dirs: string[] = []
 afterEach(() => {
@@ -53,7 +58,7 @@ function tree(lock: boolean) {
     memory: { nyx_url: 'https://nyx.example.com/' },
   })
   put(join(w.talosHome, 'guards', 'settings.json'), { permissions: { deny: [] } })
-  const b = trustedBridge() as { bun: string; bridgeDir: string }
+  const b = bridgeRecord as { bun: string; bridgeDir: string }
   put(join(w.agent, '.mcp.json'), { mcpServers: { 'talos-app': mcpEntry(b.bridgeDir, w.talosHome, w.agent, b.bun) } })
   return w
 }
@@ -161,7 +166,7 @@ describe('the entry itself is not built from a place a session could change', ()
   test('a bun in temp, or a helper in a writable folder, gives no entry even for an approved agent; a safe place gives one', () => {
     const w = tree(false)
     setApproved(w.talosHome, 'trip', 1)
-    const b = trustedBridge() as { bun: string; bridgeDir: string }
+    const b = bridgeRecord as { bun: string; bridgeDir: string }
     const base = { talosHome: w.talosHome, agent: 'trip' }
     expect(nyxEntry({ ...base, trusted: b, writable: [] })).toBeDefined()
     expect(nyxEntry({ ...base, trusted: { ...b, bunInTemp: true }, writable: [] })).toBeUndefined()

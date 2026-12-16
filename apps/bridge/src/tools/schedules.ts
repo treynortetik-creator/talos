@@ -94,7 +94,8 @@ export const schedulePropose: ToolRecord = {
       permissions: {
         type: 'string',
         enum: ['full', 'restricted'],
-        description: 'Default full. Restricted jobs are headless and read-only.',
+        description:
+          'Default full. Restricted jobs run headless with only allowed_tools; any tool beyond Read, Grep, Glob, LS, WebSearch and TodoWrite (Bash, Edit, Write, MCP tools) can still change things.',
       },
       allowed_tools: { type: 'array', items: { type: 'string' } },
       model: { type: 'string' },

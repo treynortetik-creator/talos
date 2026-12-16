@@ -1,7 +1,8 @@
 // The hub's routing table (docs/OPTION-C.md "Routing"). Every channel notification the live bridge would push into the
 // main session passes through `route()`. For a thread that has its own session, an owner message (or a card action on a
 // card that thread's worker raised) is held in history.sqlite instead, a wake file names it for the supervisor, and the
-// worker fetches it with `read_inbound`. If nobody claims it in time, the hub claims it for main and main answers, with a
+// worker fetches it with `read_inbound`. If nobody claims it in time, an OWNER message is parked and offered (thread-offers.ts: one
+// card, "Have Main take it"), never given to main by itself; a schedule run or fleet job is claimed for main at the deadline, with a
 // system row saying so. A message is never pushed to both: main is told only after the hub's own claim succeeds.
 import {
   AGENTS_MD_WORDING,
@@ -14,23 +15,17 @@ import {
   supervisorFresh,
   THREAD_SESSIONS_FEATURE,
   threadSessionMode,
-  WAKE_STATUS_MAX,
   WORKER_LIVE_STATES,
-  type WorkerEntryT,
-  type WorkerStatusItemT,
   type WorkersFileT,
   type WorkersStatusT,
 } from '@talos-app/protocol'
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
 import type { Notification } from '../notify.ts'
-import { effectiveRuntime } from '../sdk-thread/default-runtime.ts'
 import { BridgeStopping, isStopping } from '../stopping.ts'
 import { noteHandOver, pointBefore, waitForRestore, workerFolder } from '../undo/route-point.ts'
-import { BRIDGE_COMMIT } from '../version.ts'
 import { dropWake, keepWake, recheckWake } from '../wake-me/drop.ts'
-import { pendingOf } from '../wake-me/service.ts'
 import { WakeMeStore } from '../wake-me/store.ts'
-import { syncWaitLines } from '../worker/busy-line.ts'
+import { deadlineWhy, syncWaitLines } from '../worker/busy-line.ts'
 import { WorkersReader, writeControl } from '../worker/files.ts'
 import {
   cleanHandoffText,
@@ -44,31 +39,24 @@ import {
 import { placeFilesInInbox } from '../worker/inbox.ts'
 import { type RouteRow, SupersededByMain, WorkerStore } from '../worker/store.ts'
 import { settleWorkingRows, startRow } from '../worker/working-row.ts'
-import { deafStatus, noteMainHandled } from './deaf.ts'
+import { noteMainHandled } from './deaf.ts'
 import { fleetFallbackLine, postFallbackNotice } from './fallback-notice.ts'
 import { type GovernorReading, governorNow } from './governor.ts'
 import { tellOldSupervisor } from './old-supervisor-notice.ts'
-import { unansweredLine, wireQuiet } from './quiet-wiring.ts'
+import { wireQuiet } from './quiet-wiring.ts'
 import { type Decision, HubLiveNotes, reachThread } from './reach.ts'
-import { failureReason, REASON_TEXT, runEnded, wakeDropReason } from './reasons.ts'
+import { failureReason, REASON_TEXT, wakeDropReason } from './reasons.ts'
 import { GoneWatch } from './rewake.ts'
-import { mainNeedsYou, workerStatusItem } from './status-line.ts'
 import { switchStep } from './switch-hold.ts'
-import {
-  type InterruptedList,
-  OFFER_MAX_MESSAGES,
-  offerable,
-  readInterrupted,
-  turnEndedSince,
-  UpdateResendCards,
-} from './update-resend.ts'
+import { codeReason, errorCodeOf, type OfferReason } from './thread-offer-words.ts'
+import { parkable, ThreadOffers, WORKER_KINDS } from './thread-offers.ts'
+import { UnansweredReport } from './unanswered-report.ts'
+import { UpdateResendCards } from './update-resend.ts'
 import { writeThreadWake } from './wake-file.ts'
 import { safeClaudeDir, WorkerContextFeed } from './worker-context.ts'
+import { workersStatus } from './workers-status.ts'
 
 export type Emit = (n: Notification) => Promise<void>
-
-/** Owner notification kinds a worker can take. Hooks, digests, shares and backlog stay with main. */
-const WORKER_KINDS = new Set(['text', 'file'])
 
 export type { Decision }
 
@@ -87,6 +75,8 @@ export class ThreadRouter {
   private readonly gone = new GoneWatch(this.reach.bind(this), this.wake.bind(this), (thread) => this.switching(thread))
   readonly store: WorkerStore
   readonly workers: WorkersReader
+  /** Messages the thread's session did not take, parked for the owner (thread-offers.ts). */
+  readonly offers: ThreadOffers
   /** Messages whose deadline waited for a switch hold (router/switch-hold.ts). */
   private readonly switchSeen = new Map<string, 'held' | 'graced'>()
   readonly handoffs: HandoffLedger
@@ -112,15 +102,13 @@ export class ThreadRouter {
   private readonly hubLive = new HubLiveNotes()
   private readonly contextFeed: WorkerContextFeed
   readonly sessionErrors: ReturnType<typeof wireQuiet>
+  private readonly unanswered: UnansweredReport
   /** Each thread's session as last seen (id, start time, pane), so a session that started since is noticed once. */
   private readonly sessionsSeen = new Map<string, string>()
   private readonly workerFeatures: (thread: string) => readonly string[] | undefined
   private readonly onCardUndelivered: (cardId: string, told?: false | 'unknown') => void
   /** When this router began (the bridge's clock): the Mac's update marker is accepted only if it was written before. Tests move it. */
   startedAt: number
-  /** The accepted update marker (read once, then the file is gone), and the reason last logged for a refusal. */
-  private interrupted: InterruptedList | null = null
-  private markerSaid = ''
 
   constructor(
     readonly ctx: BridgeContext,
@@ -152,6 +140,29 @@ export class ThreadRouter {
     this.store = opts.store ?? new WorkerStore(ctx.store.db)
     this.workers = opts.workers ?? new WorkersReader(ctx.paths.home)
     this.handoffs = new HandoffLedger(ctx.store.db)
+    this.unanswered = new UnansweredReport(ctx, this.store, this.onCardUndelivered, () => this.startedAt)
+    this.offers = ctx.threadOffers = new ThreadOffers(ctx, {
+      store: this.store,
+      shownIn: (n, lead) => this.shownIn(n, lead),
+      claimForMain: (id) => this.claimLate(id),
+      handOver: (row, reason, notice) =>
+        this.fallbackLate(
+          row.notification,
+          row.thread_id,
+          errorCodeOf(reason),
+          row.message_id,
+          false,
+          notice ? 'notice' : 'quiet',
+        ),
+      redeliver: (row, seen) => this.redeliver(row, seen),
+      cardUndelivered: (id) => this.onCardUndelivered(id),
+      reach: (thread) => this.reach(thread),
+      switching: (thread) => this.switching(thread),
+      wake: (thread) => this.wake(thread, 'message'),
+      place: (n, thread) => this.place(n, thread),
+      forget: (id) => this.forget(id),
+      syncLines: () => this.syncLines(),
+    })
     this.wakes = new WakeMeStore(ctx.store.db)
     this.contextFeed = new WorkerContextFeed({
       talosHome: ctx.paths.home,
@@ -355,26 +366,24 @@ export class ThreadRouter {
     if (supersedes !== undefined && this.store.claimedBy(supersedes) === 'main') throw new SupersededByMain() // main answered the original while this waited
     // an owner message's undo point is taken of the folder its turn runs in, right before each hand-over
     if (d.to === 'main') {
-      // a replay of a routed message (dedicated sessions were turned off since): the route's claim decides, as for any late hand-over
+      // a replay of a routed message (dedicated sessions were turned off since): an owner message stays where it is (the next look parks it
+      // and offers it); anything else is decided by the route's claim, as for any late hand-over
       if (messageId && this.store.route(messageId) !== undefined)
-        return this.mainLate(n, messageId, n.meta.thread_id ?? '')
+        return parkable(n) ? this.replaySeen(n, messageId) : this.mainLate(n, messageId, n.meta.thread_id ?? '')
       await pointBefore(this.ctx, n, 'main')
       return this.mainEmit(n)
     }
     if (d.to === 'fallback')
-      return keepWake(this, n, d.thread, () => this.routeFallback(n, d.thread, d.reason, messageId))
-    // the thread's session reads files from its own inbox only: copy them there, or let main have the whole message
+      return keepWake(this, n, d.thread, () =>
+        this.routeFallback(n, d.thread, d.reason, messageId, undefined, supersedes),
+      )
+    // the thread's session reads files from its own inbox only: copy them there, or park the message (its card says why)
     let held = n
     try {
-      held = placeFilesInInbox(n, {
-        root: this.ctx.paths.inbox,
-        mediaDir: this.ctx.paths.media,
-        thread: d.thread,
-        now: this.ctx.clock.now(),
-      })
+      held = this.place(n, d.thread)
     } catch (e) {
       this.ctx.log.warn('files not placed in the thread inbox', { thread: d.thread, error: (e as Error).message })
-      return this.routeFallback(n, d.thread, 'worker_unavailable', messageId)
+      return this.routeFallback(n, d.thread, 'worker_unavailable', messageId, 'files', supersedes)
     }
     await pointBefore(this.ctx, n, { worker: workerFolder(this.ctx, this.workers.read(), d.thread) })
     this.ctx.seen.routerOwns(messageId)
@@ -388,11 +397,14 @@ export class ThreadRouter {
       cold: d.cold,
     }
     // A route still waiting on this thread means a worker start is already under way: only the first cold message starts it
-    const startsWorker = d.cold && this.store.unclaimed(d.thread).length === 0
-    // the same id routed before: never hold it twice. Main runs it now: its point is taken only when the one recorded
-    // is of another folder (main may already have run it, and a point of its folder now could hold that turn's edits)
-    if (!this.store.addRoute(row, supersedes))
-      return n.meta.kind === 'wake' ? undefined : this.mainLate(held, messageId, d.thread) // a wake already held for its own session stays there
+    const startsWorker = d.cold && this.store.waiting(d.thread).length === 0
+    // the same id routed before: never hold it twice. An owner message stays as it is (the replayed frame is done). Anything else goes to Main
+    // now: its point is taken only when the one recorded is of another folder (main may already have run it, and a point of its folder now
+    // could hold that turn's edits)
+    if (!this.store.addRoute(row, supersedes)) {
+      if (n.meta.kind === 'wake') return undefined // a wake already held for its own session stays there
+      return parkable(n) ? this.replaySeen(n, messageId) : this.mainLate(held, messageId, d.thread)
+    }
     this.wake(d.thread, n.meta.kind === 'card_action' ? 'card_action' : 'message')
     if (d.cold) {
       // shown where the owner is waiting: the message's own thread (a sub-thread answered by its parent's lead included)
@@ -407,6 +419,36 @@ export class ThreadRouter {
     }
     this.arm(row)
     this.syncLines()
+  }
+
+  /** The files of a message copied into the thread's inbox (throws when they cannot be). */
+  private place(n: Notification, thread: string): Notification {
+    return placeFilesInInbox(n, {
+      root: this.ctx.paths.inbox,
+      mediaDir: this.ctx.paths.media,
+      thread,
+      now: this.ctx.clock.now(),
+    })
+  }
+
+  /** A routed message's deadline timer and switch-hold memory go (it was parked, claimed or moved). */
+  private forget(id: string): void {
+    const t = this.timers.get(id)
+    if (t !== undefined) this.ctx.clock.clearTimeout(t)
+    this.timers.delete(id)
+    this.switchSeen.delete(id)
+  }
+
+  /**
+   * An owner message routed before is seen again (a replayed frame): the frame is done and nothing is handed to anyone. Its row stays as it is:
+   * waiting for its deadline, parked for the owner, or claimed. Only a waiting row with no timer (a start that missed it) is armed again.
+   */
+  private replaySeen(n: Notification, messageId: string) {
+    const row = this.store.route(messageId)
+    if (!row) return
+    if (this.store.claimedBy(messageId) !== undefined) return this.notHandedOver(messageId, row.thread_id)
+    if (!this.timers.has(messageId) && !this.store.offer(messageId)) this.arm(row)
+    this.ctx.log.info('routed message seen again, left as it is', { thread: row.thread_id, kind: n.meta.kind })
   }
 
   /**
@@ -460,10 +502,15 @@ export class ThreadRouter {
       this.ctx.clock.now(),
     )
     if (step.kind !== 'fall') return this.arm(row, step.ms)
-    if (!this.claimLate(row.message_id)) return // the worker got it
     const entry = this.workers.read()?.threads[row.thread_id]
+    // an owner message is parked and offered, never given to Main by itself (thread-offers.ts); a worker that claimed it meanwhile wins
+    if (parkable(row.notification)) {
+      this.offers.park(row, entry?.state === 'failed' ? codeReason(failureReason(entry)) : deadlineWhy(entry))
+      return
+    }
+    if (!this.claimLate(row.message_id)) return // the worker got it
     const reason: ErrorCodeT = entry?.state === 'failed' ? failureReason(entry) : 'worker_unavailable'
-    await this.fallbackLate(row.notification, row.thread_id, reason, row.message_id, false, entry)
+    await this.fallbackLate(row.notification, row.thread_id, reason, row.message_id)
   }
 
   /**
@@ -532,7 +579,18 @@ export class ThreadRouter {
    * route rows only), so main's claim is taken AFTER the emit returns, and a stop or crash mid-emit leaves nothing: the relay
    * replays the frame and it is routed again (a duplicate only when main had it).
    */
-  private async routeFallback(n: Notification, lead: string, reason: ErrorCodeT, messageId: string) {
+  private async routeFallback(
+    n: Notification,
+    lead: string,
+    reason: ErrorCodeT,
+    messageId: string,
+    why?: OfferReason,
+    supersedes?: string,
+  ) {
+    // an owner message the thread cannot take now is stored as a route (unclaimed) and parked for the owner: Main is not told
+    // (an older build's leftover, a main claim with no route row and no emit, is still emitted below: its frame was never done)
+    if (messageId && parkable(n) && !(this.store.claimedBy(messageId) === 'main' && !this.store.route(messageId)))
+      return this.parkNew(n, lead, reason, messageId, why, supersedes)
     if (messageId && this.store.route(messageId)) {
       if (!this.claimLate(messageId)) return this.notHandedOver(messageId, lead)
       await this.pointBeforeLate(n, messageId)
@@ -557,6 +615,44 @@ export class ThreadRouter {
   }
 
   /**
+   * A message that arrives for a thread that cannot take it now (`why`: not the reason code but a plain kind, e.g. its files): a route row is
+   * added (unclaimed, no deadline to wait for) and the message is parked, in two synchronous steps. A stop between them leaves a due row, which
+   * the next start parks. Its files go to the thread's inbox now when they can; when they cannot the row is held back from `read_inbound` until a
+   * later try places them.
+   */
+  private parkNew(
+    n: Notification,
+    lead: string,
+    reason: ErrorCodeT,
+    messageId: string,
+    why?: OfferReason,
+    supersedes?: string,
+  ) {
+    if (this.store.route(messageId)) return this.replaySeen(n, messageId)
+    this.ctx.seen.routerOwns(messageId)
+    let held = n
+    let files = false
+    try {
+      held = this.place(n, lead)
+    } catch (e) {
+      files = true
+      this.ctx.log.warn('files not placed in the thread inbox', { thread: lead, error: (e as Error).message })
+    }
+    const now = this.ctx.clock.now()
+    const row: RouteRow = {
+      message_id: messageId,
+      thread_id: lead,
+      notification: held,
+      woke_at: now,
+      deadline_at: now,
+      cold: false,
+      ...(files ? { held_files: true } : {}),
+    }
+    if (!this.store.addRoute(row, supersedes)) return this.replaySeen(n, messageId) // (a Retry copy retires its original in the same step)
+    this.offers.park(row, files && why === undefined ? 'files' : (why ?? codeReason(reason)))
+  }
+
+  /**
    * A fallback with nobody waiting on the write (a deadline or a switch-off, not the caller's own emit). The caller of
    * `route` hears a failed write and ends the card itself; here nobody does, so a card decision that main cannot be
    * told about ends the card and tells the owner. Anything else is logged by the caller.
@@ -571,14 +667,14 @@ export class ThreadRouter {
     reason: ErrorCodeT,
     claimed: string,
     again = false,
-    entry?: WorkerEntryT,
+    asked?: 'notice' | 'quiet',
   ) {
     try {
       // main runs it now, in its own folder: that point replaces the one taken of the worker's
       await waitForRestore(this.ctx, 'main')
       await pointBefore(this.ctx, n, 'main', { replace: again ? 'elsewhere' : true })
       this.claiming.delete(claimed) // the hand-over begins: the claim stays
-      await this.fallback(n, thread, reason, () => this.endMainHandover(claimed), entry)
+      await this.fallback(n, thread, reason, () => this.endMainHandover(claimed), asked)
     } catch (e) {
       if (isStopping(e)) throw e // not delivered, and no failure to tell the owner of: `close()` gave the claim back
       this.claiming.delete(claimed) // a failure of its own: the claim is as it always was
@@ -608,7 +704,7 @@ export class ThreadRouter {
     lead: string,
     reason: ErrorCodeT,
     delivered?: () => void,
-    entry?: WorkerEntryT,
+    asked?: 'notice' | 'quiet',
   ) {
     const { ctx } = this
     // the message's own thread: a sub-thread's message held for its parent's lead is still that sub-thread's
@@ -630,12 +726,16 @@ export class ThreadRouter {
     })
     delivered?.()
     noteMainHandled(ctx, n, lead, thread) // what Main took of this thread's own session (deaf.ts)
-    await postFallbackNotice(ctx, n, thread, reason, entry, fleetWait)
+    await postFallbackNotice(ctx, thread, reason, fleetWait, asked)
   }
 
-  /** A session that died while a message waited (failed, stopping, supervisor gone): Main takes it now, as at the deadline. */
+  /** A session that died while a message waited (failed, stopping, supervisor gone): an owner message is parked and offered; anything else goes to Main now, as at the deadline. */
   private releaseGone() {
     for (const [row, reason] of this.gone.rows(this.ctx, this.store, this.workers.read())) {
+      if (parkable(row.notification)) {
+        this.offers.park(row, codeReason(reason))
+        continue
+      }
       if (!this.claimLate(row.message_id)) continue
       void this.fallbackLate(row.notification, row.thread_id, reason, row.message_id).catch((e) => {
         if (!isStopping(e)) this.ctx.log.error('dead-session fallback failed', { error: (e as Error).message })
@@ -644,10 +744,31 @@ export class ThreadRouter {
   }
 
   private syncLines() {
-    syncWaitLines(this.ctx, this.store.allUnclaimed(), this.workers.read()?.threads, (n, lead) => this.shownIn(n, lead))
+    syncWaitLines(this.ctx, this.store.allWaiting(), this.workers.read()?.threads, (n, lead) => this.shownIn(n, lead))
   }
 
-  /** A thread switched off with messages still waiting: they are main's now, at once. */
+  /**
+   * A message waiting for a thread that has no session of its own now (switched off, or a sub-thread whose lead changed). Moved to the new lead
+   * when it has one; else parked with the reason "switched off" (waiting can never work: the card offers Drop it). Nothing goes to Main by itself.
+   */
+  private switchedOff(row: RouteRow) {
+    const { ctx } = this
+    const kind = row.notification.meta.kind
+    const msgThread = row.notification.meta.thread_id
+    const lead = msgThread && kind !== 'card_action' ? leadThreadFor(ctx.config.config, msgThread) : undefined
+    if (lead && lead !== row.thread_id) {
+      const now = ctx.clock.now()
+      const deadline = now + CLAIM_DEADLINE_COLD_MS
+      this.forget(row.message_id)
+      if (!this.store.rekey(row.message_id, lead, now, deadline, true)) return
+      this.arm({ ...row, thread_id: lead, woke_at: now, deadline_at: deadline, cold: true })
+      this.wake(lead, 'message')
+      return
+    }
+    if (!this.offers.park(row, 'switched_off')) this.store.setOfferReason(row.message_id, 'switched_off')
+  }
+
+  /** A thread switched off with messages still waiting: an owner message is parked and offered (or moved to its new lead); the rest go to Main at once. */
   private releaseSwitchedOff() {
     const { ctx } = this
     for (const row of this.store.allUnclaimed()) {
@@ -673,6 +794,10 @@ export class ThreadRouter {
         )
         continue
       }
+      if (parkable(row.notification)) {
+        this.switchedOff(row)
+        continue
+      }
       if (!this.claimLate(row.message_id)) continue
       void this.fallbackLate(row.notification, row.thread_id, 'worker_unavailable', row.message_id).catch((e) => {
         if (!isStopping(e)) ctx.log.error('switch-off fallback failed', { error: (e as Error).message })
@@ -681,169 +806,55 @@ export class ThreadRouter {
   }
 
   /**
-   * A worker that ends between `read_inbound` and its answer. The phone has shown 'seen' and the deadline stood down, so
-   * without this the owner gets a read receipt and then silence. One row per thread, whatever the number of messages.
-   * Kept in SQL, so a hub restart neither loses nor repeats it. Only called on a fresh workers.json: an unknown supervisor
-   * proves nothing about the worker.
-   */
-  private reportUnanswered(file: WorkersFileT, now: number) {
-    const { ctx } = this
-    const settled: string[] = []
-    const report = new Map<string, string[]>()
-    const marker = this.markerNow()
-    const cut = new Map<string, string[]>()
-    const jobs = new Map<string, string[]>()
-    const unfinished: string[] = []
-    for (const c of this.store.openClaims()) {
-      if (c.kind === 'card_action') {
-        // An approval the worker read is owed a result: keep the claim open until its run has ended, then end the card as
-        // "may have run". Any other tap (or an approval already finished) has nothing left to wait for.
-        const card = this.ctx.ledger.get(c.message_id)
-        if (card?.state === 'resolved' && card.resolution?.action === 'primary') {
-          const e = file.threads[c.thread_id]
-          if (!e || !runEnded(e, c.at)) continue
-          unfinished.push(c.message_id)
-        }
-        settled.push(c.message_id)
-        continue
-      }
-      // a wake the session read is done with: it asks for no answer, so a session parking after it is not "unanswered"
-      if (c.kind === 'wake') {
-        settled.push(c.message_id)
-        continue
-      }
-      // a turn the Mac's Update now cut off (it named this thread before the swap) is OFFERED again, whether or not the agent had already
-      // answered: Talos cannot tell what else it did. Never sent by itself (update-resend.ts).
-      if ((c.kind === 'text' || c.kind === 'file') && marker?.threads.has(c.thread_id)) {
-        const e = file.threads[c.thread_id]
-        if (
-          e &&
-          runEnded(e, c.at) &&
-          c.at <= marker.at &&
-          !turnEndedSince(ctx, c.thread_id, c.at) &&
-          !turnEndedSince(ctx, c.message_thread, c.at) &&
-          offerable(this.store.route(c.message_id)?.notification)
-        ) {
-          settled.push(c.message_id) // the offer replaces the plain notice; the claim is done either way
-          cut.set(c.message_thread, [...(cut.get(c.message_thread) ?? []), c.message_id])
-          continue
-        }
-      }
-      if (this.store.answeredIn(c.thread_id, c.message_thread, c.at)) {
-        settled.push(c.message_id)
-        continue
-      }
-      const e = file.threads[c.thread_id]
-      if (!e || !runEnded(e, c.at)) continue
-      if (c.kind === 'schedule_run') {
-        jobs.set(c.thread_id, [...(jobs.get(c.thread_id) ?? []), c.message_id])
-        continue
-      }
-      // said where the owner sent it: a sub-thread's message answered by its parent's lead gets the notice in the sub-thread
-      report.set(c.message_thread, [...(report.get(c.message_thread) ?? []), c.message_id])
-    }
-    // end the cards first: a crash between the two leaves the claim open, and the next tick tries again
-    for (const id of unfinished) this.onCardUndelivered(id, 'unknown')
-    this.store.settleClaims(settled, now)
-    for (const [thread, ids] of cut) this.offerAgain(thread, ids, marker as InterruptedList)
-    // a scheduled run the session took and never reported on: say so (the run list shows it as it stands), never "send it again"
-    for (const [thread, ids] of jobs) {
-      this.store.settleClaims(ids, now)
-      postSystemNotice(
-        ctx,
-        "This thread's session stopped before it finished a scheduled job. Open Schedules to see how the run ended.",
-        { thread: threadRef(ctx, thread) },
-      ).catch((e) => ctx.log.warn('unfinished job notice not posted', { error: (e as Error).message }))
-    }
-    for (const [thread, ids] of report) {
-      this.store.settleClaims(ids, now)
-      postSystemNotice(ctx, unansweredLine(ctx, this.store, thread, ids), { thread: threadRef(ctx, thread) }).catch(
-        (e) => ctx.log.warn('unanswered notice not posted', { error: (e as Error).message }),
-      )
-    }
-  }
-
-  /** The update marker once it is accepted (it is deleted by that read); null while none is. A refusal is logged once per reason. */
-  private markerNow(): InterruptedList | null {
-    if (this.interrupted) return this.interrupted
-    const r = readInterrupted(this.ctx.paths.updateInterrupted, {
-      now: this.ctx.clock.now(),
-      startedAt: this.startedAt,
-      commit: BRIDGE_COMMIT,
-    })
-    if (r.list) this.interrupted = r.list
-    else if (r.why !== 'absent' && r.why !== this.markerSaid) {
-      this.markerSaid = r.why
-      this.ctx.log.warn('update marker not used', { why: r.why })
-    }
-    return this.interrupted
-  }
-
-  /** One offer for a thread's cut turn (once per thread per update). If it cannot be shown, the plain words are posted: never silent. */
-  private offerAgain(thread: string, all: string[], marker: InterruptedList) {
-    let ids = all
-    const { ctx } = this
-    const key = `update_offer:${thread}:${marker.at}`
-    if (ctx.store.kvGet(key) !== undefined) return
-    ctx.store.kvSet(key, String(ctx.clock.now()))
-    const plain = () =>
-      postSystemNotice(ctx, "This thread's session stopped before it answered. Send the message again to carry on.", {
-        thread: threadRef(ctx, thread),
-      }).catch((e) => ctx.log.warn('unanswered notice not posted', { error: (e as Error).message }))
-    // the newest few ride on the card; any older ones get the plain words, never silence
-    if (ids.length > OFFER_MAX_MESSAGES) {
-      void plain()
-      ids = ids.slice(-OFFER_MAX_MESSAGES)
-    }
-    ctx.updateResend
-      ?.offer({ thread, name: threadRef(ctx, thread).name, ids })
-      .then((ok) => (ok ? undefined : plain()))
-      .catch((e) => {
-        ctx.log.warn('update resend offer failed', { error: (e as Error).message })
-        return plain()
-      })
-  }
-
-  /**
-   * After a (re)start: re-arm every unclaimed route (ones past their deadline fall back now), and finish every hand-over to main
+   * After a (re)start: re-arm every waiting route (ones past their deadline are parked now, or fall back for a schedule run or a fleet job), and finish every hand-over to main
    * that a stop cut short (a `main_handover` row, see `fallbackLate`; an old database has none). The original reason is not
    * stored: 'worker_unavailable'. A card decision is never repeated to main after a restart: its card ends once, as an unknown outcome. A repeat
    * that fails for a reason of its own is given up after REDELIVER_ATTEMPTS starts, with an error in the log.
    */
   resume(): void {
     this.store.dropStaleMainHandovers() // before re-arming: an unclaimed route is the deadline path's, not a repeat's
-    for (const row of this.store.allUnclaimed()) if (!this.timers.has(row.message_id)) this.arm(row)
+    // a parked message has no timer: it waits for the owner. A waiting one past its deadline is parked now (not sent to Main)
+    for (const row of this.store.allWaiting()) if (!this.timers.has(row.message_id)) this.arm(row)
+    void this.offers.reconcile() // the cards of what is parked, and a take the stop cut short
     if (this.ctx.closing) return
-    for (const row of this.store.pendingMainHandovers()) {
-      const id = row.message_id
-      const { kind, card_id: cardId } = row.notification.meta
-      if (this.redelivering.has(id)) continue
-      if (kind === 'card_action' || kind === 'handoff') {
-        // the card first: a crash between the two repeats the end (a card already ended ignores it), never loses it
-        if (kind === 'card_action' && cardId) this.onCardUndelivered(cardId, 'unknown')
-        this.endMainHandover(id)
-        continue
-      }
-      this.redelivering.add(id)
-      void this.fallbackLate(row.notification, row.thread_id, 'worker_unavailable', id, true)
-        .catch((e) => {
-          if (isStopping(e)) return
-          let failed = REDELIVER_ATTEMPTS
-          try {
-            failed = this.store.failMainHandover(id)
-          } catch {}
-          this.ctx.log.error('main redelivery failed', { error: (e as Error).message, attempts: failed })
-          if (failed >= REDELIVER_ATTEMPTS) {
-            this.endMainHandover(id) // given up: never again
-            postSystemNotice(
-              this.ctx,
-              'A message could not be handed to the main session. Send it again to carry on.',
-              { thread: threadRef(this.ctx, this.shownIn(row.notification, row.thread_id)) },
-            ).catch((err) => this.ctx.log.warn('hand-over notice not posted', { error: (err as Error).message }))
-          }
-        })
-        .finally(() => this.redelivering.delete(id))
+    const noticed = new Set<number>() // one "as you asked" per take, however many of its messages are repeated
+    for (const row of this.store.pendingMainHandovers()) this.redeliver(row, noticed)
+  }
+
+  /**
+   * Repeats the hand-over of one message whose `main_handover` row is left: at a start after a stop, and at the thread offers' next look after
+   * a take whose hand-over failed. One repeat at a time per message; a repeat that fails is counted and given up after REDELIVER_ATTEMPTS.
+   */
+  redeliver(row: RouteRow, seen: Set<number>): boolean {
+    const id = row.message_id
+    const { kind, card_id: cardId } = row.notification.meta
+    if (this.redelivering.has(id)) return false
+    if (kind === 'card_action' || kind === 'handoff') {
+      // the card first: a crash between the two repeats the end (a card already ended ignores it), never loses it
+      if (kind === 'card_action' && cardId) this.onCardUndelivered(cardId, 'unknown')
+      this.endMainHandover(id)
+      return false
     }
+    // the notice is worked out only for a row that is repeated: a skipped one must not use up the take's "as you asked"
+    const asked = this.offers.redeliveryNotice(id, seen)
+    this.redelivering.add(id)
+    void this.fallbackLate(row.notification, row.thread_id, 'worker_unavailable', id, true, asked)
+      .catch((e) => {
+        if (isStopping(e)) return
+        let failed = REDELIVER_ATTEMPTS
+        try {
+          failed = this.store.failMainHandover(id)
+        } catch {}
+        this.ctx.log.error('main redelivery failed', { error: (e as Error).message, attempts: failed })
+        if (failed >= REDELIVER_ATTEMPTS) {
+          this.endMainHandover(id) // given up: never again
+          postSystemNotice(this.ctx, 'A message could not be handed to the main session. Send it again to carry on.', {
+            thread: threadRef(this.ctx, this.shownIn(row.notification, row.thread_id)),
+          }).catch((err) => this.ctx.log.warn('hand-over notice not posted', { error: (err as Error).message }))
+        }
+      })
+      .finally(() => this.redelivering.delete(id))
+    return true
   }
 
   /** Called from the bridge's poll: governor park-all, workers.status and each worker's context (`sendState`). */
@@ -858,10 +869,12 @@ export class ThreadRouter {
     tellOldSupervisor(ctx, file, this.oldSupervisorTold)
     this.releaseSwitchedOff()
     this.releaseGone()
+    this.offers.rewake(file)
+    void this.offers.reconcile()
     this.syncLines()
     // a held wake waits for a session that is not running and says nothing about a turn (as in undo/busy.ts)
     settleWorkingRows(ctx, file, now, (thread) =>
-      this.store.unclaimed(thread).some((r) => r.notification.meta.kind !== 'wake'),
+      this.store.waiting(thread).some((r) => r.notification.meta.kind !== 'wake'),
     )
     for (const lead of this.handoffs.openLeads())
       if (threadSessionMode(ctx.config.config, lead) !== 'dedicated') this.handoffs.closeLead(lead)
@@ -869,7 +882,7 @@ export class ThreadRouter {
     void this.deliverHandoffs().catch((e) => ctx.log.warn('hand-offs not delivered', { error: (e as Error).message }))
     if (file && supervisorFresh(file, now)) {
       ctx.peers?.blockInterruptedTasks(file)
-      this.reportUnanswered(file, now)
+      this.unanswered.reportUnanswered(file, now)
     }
     if (g.state === 'park_all' && file && supervisorFresh(file, now)) {
       for (const [id, e] of Object.entries(file.threads)) {
@@ -941,45 +954,7 @@ export class ThreadRouter {
     this.contextFeed.reset()
   }
   status(file: WorkersFileT | null, g: GovernorReading, now: number): WorkersStatusT {
-    const fresh = supervisorFresh(file, now)
-    const cfg = this.ctx.config.config
-    const threads: WorkerStatusItemT[] = []
-    const deaf = fresh ? deafStatus(this.ctx.paths.home, now) : undefined // threads Talos cannot type into (deaf.ts)
-    for (const t of cfg.threads) {
-      if (threadSessionMode(cfg, t.id) !== 'dedicated') continue
-      const e = file?.threads[t.id]
-      const item = workerStatusItem(t.id, effectiveRuntime(cfg, t, this.ctx.config.sdkDefault), e, now)
-      Object.assign(item, deaf?.get(t.id))
-      const w = pendingOf(this.wakes, t.id)
-      if (w.total > 0) Object.assign(item, { wakes: w.wakes, wakes_total: w.total })
-      threads.push(item)
-    }
-    // main's own wakes, and those of any lane that is not a dedicated thread now (it went back to main, which runs them)
-    const mainWakes = this.mainWakes(cfg)
-    // Main's own wait (a prompt at the Mac), for the app and the relay's once-per-wait push
-    const mainWait = mainNeedsYou(this.ctx.paths.home, now)
-    return {
-      supported: fresh && file?.supervisor.workers_supported === true,
-      supervisor_online: fresh,
-      threads: threads.slice(0, 40),
-      governor: g.resets_at ? { state: g.state, resets_at: g.resets_at } : { state: g.state },
-      at: new Date(now).toISOString(),
-      ...(mainWait ? { main_needs_you: mainWait } : {}),
-      ...(mainWakes.total > 0 ? { main_wakes: mainWakes.wakes, main_wakes_total: mainWakes.total } : {}),
-    }
-  }
-  private mainWakes(cfg: typeof this.ctx.config.config): ReturnType<typeof pendingOf> {
-    const lanes = new Set(this.wakes.allOpen().map((r) => r.lane))
-    const all: ReturnType<typeof pendingOf> = { wakes: [], total: 0 }
-    for (const lane of lanes) {
-      if (lane !== 'main' && threadSessionMode(cfg, lane) === 'dedicated') continue
-      const p = pendingOf(this.wakes, lane)
-      all.wakes.push(...p.wakes)
-      all.total += p.total
-    }
-    all.wakes.sort((a, b) => a.at.localeCompare(b.at))
-    all.wakes = all.wakes.slice(0, WAKE_STATUS_MAX)
-    return all
+    return workersStatus({ ctx: this.ctx, wakes: this.wakes, offers: this.offers }, file, g, now)
   }
   close(): void {
     for (const t of this.timers.values()) this.ctx.clock.clearTimeout(t)

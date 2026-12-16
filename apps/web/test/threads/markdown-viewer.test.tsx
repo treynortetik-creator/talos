@@ -358,4 +358,19 @@ describe('reference links in a large file', () => {
     expect(first.textContent).toBe(splitDoc(large(`[guide]: ${guide}`)).chunks[0]?.text)
     expect(first.textContent).not.toContain(guide)
   })
+  it('focuses the selected heading after an underlined heading of the same level', async () => {
+    await show('Preface\n=======\n\n# Setup\n\n# Install\n\n# Finish')
+    fireEvent.click(screen.getByRole('button', { name: 'Contents' }))
+    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Setup' }))
+    expect(document.activeElement?.textContent).toBe('Setup')
+  })
+  it('splitDoc lists underlined headings in order, not a rule after a blank line', () => {
+    const { headings } = splitDoc('Preface\n=======\n\n# Setup\n\nSub\n---\n\n---\n\n# End')
+    expect(headings.map((h) => [h.level, h.text])).toEqual([
+      [1, 'Preface'],
+      [1, 'Setup'],
+      [2, 'Sub'],
+      [1, 'End'],
+    ])
+  })
 })

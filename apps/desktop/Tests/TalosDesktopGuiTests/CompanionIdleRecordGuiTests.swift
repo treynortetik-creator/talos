@@ -9,7 +9,7 @@ import Testing
 /// the real reducer on the real clock for `TALOS_IDLE_RECORD` seconds, so a screen recording shows what he does while he waits
 /// (his base loop, and a new clip every 3 to 10 seconds). Off unless that variable is set. It touches no defaults, no session and
 /// no other window: the window is its own.
-///   TALOS_IDLE_RECORD=25 TALOS_IDLE_STATE=idle|needs TALOS_IDLE_ORIGIN=80,120 TALOS_GUI_TESTS=1 apps/desktop/scripts/test.sh --filter CompanionIdleRecordGuiTests
+///   TALOS_IDLE_RECORD=25 TALOS_IDLE_STATE=idle|needs TALOS_IDLE_SET=plain|christmas TALOS_IDLE_ORIGIN=80,120 TALOS_GUI_TESTS=1 apps/desktop/scripts/test.sh --filter CompanionIdleRecordGuiTests
 /// The window is 240 x 240 pt on a dark ground with the figure in the middle; capture it with `screencapture -v -R`.
 @MainActor
 @Suite("Companion idle recording rig", .serialized, .guiExclusive, .enabled(if: ProcessInfo.processInfo.environment["TALOS_IDLE_RECORD"] != nil))
@@ -21,7 +21,10 @@ struct CompanionIdleRecordGuiTests {
     let origin = (env["TALOS_IDLE_ORIGIN"] ?? "80,120").split(separator: ",").compactMap { Double($0) }
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.accessory)
-    guard case .success(let atlas) = LoadedAtlas.load(directory: CompanionRenderGuiTests.art, scale: 2, mini: false) else {
+    // TALOS_IDLE_SET=christmas plays December's set (the hat, and the tree beat and eye twinkle in the pool).
+    let art = env["TALOS_IDLE_SET"] == "christmas"
+      ? CompanionRenderGuiTests.art.appendingPathComponent("christmas", isDirectory: true) : CompanionRenderGuiTests.art
+    guard case .success(let atlas) = LoadedAtlas.load(directory: art, scale: 2, mini: false) else {
       throw CompanionRenderGuiTests.Failure("real art did not load")
     }
     let size = CompanionPlacement.size(mini: false)
@@ -41,7 +44,7 @@ struct CompanionIdleRecordGuiTests {
     inputs.needs = needs ? 1 : 0
     var e = CompanionEnv()
     e.secondsSinceInput = 1
-    e.antics = atlas.manifest.antics(among: CompanionModel.idleAntics.keys)
+    e.antics = atlas.manifest.antics(among: Array(CompanionModel.idleAntics.keys) + Array(CompanionModel.seasonalAntics.keys))
     e.needsClips = atlas.manifest.antics(among: CompanionModel.needsAntics.keys)
     let t0 = ProcessInfo.processInfo.systemUptime
     var log: [String] = []

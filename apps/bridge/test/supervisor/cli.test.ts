@@ -649,6 +649,85 @@ describe('supervise restart-thread and attach', () => {
     t(20_000),
   )
   it(
+    "#1655: `stop --quit` is the app's quit-stop: it marks the owner's marker `owner-quit`, an agent's stop never does, and an owner's earlier plain Stop is kept",
+    async () => {
+      const w = world()
+      expect(takeLock(w.home)).toBe(true)
+      const control = join(w.home, SUPERVISOR_FILES.control)
+      const asked = async (args: string[], claudecode: boolean): Promise<string> => {
+        const was = process.env.CLAUDECODE
+        if (claudecode) process.env.CLAUDECODE = '1'
+        else delete process.env.CLAUDECODE
+        let word = ''
+        const took = setTimeout(() => {
+          word = readFileSync(control, 'utf8').trim()
+          rmSync(control, { force: true })
+          if (word === 'stop-quit') writeFileSync(join(w.home, SUPERVISOR_FILES.stopped), stopMarkerText(word)) // a helper that knows the word
+        }, 400)
+        try {
+          const c = io()
+          ;(c.io as { isTerminal?: boolean }).isTerminal = true
+          expect(await cmdSupervise(w.env, args, c.io)).toBe(0)
+        } finally {
+          clearTimeout(took)
+          if (was === undefined) delete process.env.CLAUDECODE
+          else process.env.CLAUDECODE = was
+        }
+        return word
+      }
+      expect(await asked(['stop', '--quit'], false)).toBe('stop-quit')
+      expect(await asked(['stop', '--quit'], true)).toBe('stop-session') // an agent cannot ask for the owner's mark
+      expect(await asked(['stop'], false)).toBe('stop')
+      const marker = join(w.home, SUPERVISOR_FILES.stopped)
+      expect(stopMarkerText('stop-quit')).toContain('stopped-by: owner-quit')
+      writeFileSync(marker, stopMarkerText('stop-quit'))
+      expect(stopMarkerKind(w.home)).toBe('owner') // still the owner's Stop: a terminal start refuses it
+      // an agent's stop never turns it into anything else, and a plain Stop the owner made first is not marked as the quit's
+      expect(stopMarkerAfter(w.home, 'stop-session')).toBeUndefined()
+      writeFileSync(marker, stopMarkerText('stop'))
+      expect(stopMarkerAfter(w.home, 'stop-quit')).toBeUndefined()
+      writeFileSync(marker, stopMarkerText('stop-terminal'))
+      expect(stopMarkerAfter(w.home, 'stop-quit')).toContain('stopped-by: owner-quit')
+      rmSync(marker)
+      expect(stopMarkerAfter(w.home, 'stop-quit')).toContain('stopped-by: owner-quit')
+      releaseLock(w.home)
+    },
+    t(20_000),
+  )
+  it(
+    '#1655 R2-1: an older helper that refuses stop-quit leaves no marker, so the quit falls back to a plain Stop and Main ends stopped',
+    async () => {
+      const w = world()
+      expect(takeLock(w.home)).toBe(true)
+      const control = join(w.home, SUPERVISOR_FILES.control)
+      const marker = join(w.home, SUPERVISOR_FILES.stopped)
+      const words: string[] = []
+      // the old helper: takes any word off the file, acts only on the ones it knows (stop-quit is "control_refused")
+      const old = setInterval(() => {
+        if (!existsSync(control)) return
+        const word = readFileSync(control, 'utf8').trim()
+        rmSync(control, { force: true })
+        words.push(word)
+        if (word === 'stop') writeFileSync(marker, stopMarkerText('stop'))
+      }, 50)
+      const was = process.env.CLAUDECODE
+      delete process.env.CLAUDECODE
+      try {
+        const c = io()
+        ;(c.io as { isTerminal?: boolean }).isTerminal = true
+        expect(await cmdSupervise(w.env, ['stop', '--quit'], c.io)).toBe(0)
+      } finally {
+        clearInterval(old)
+        if (was !== undefined) process.env.CLAUDECODE = was
+      }
+      expect(words).toEqual(['stop-quit', 'stop'])
+      expect(stopMarkerKind(w.home)).toBe('owner')
+      expect(readFileSync(marker, 'utf8')).not.toContain('owner-quit') // a plain Stop: stands, not lifted at the next open
+      releaseLock(w.home)
+    },
+    t(30_000),
+  )
+  it(
     "stop then start by the same kind of caller works; the owner's Stop (and a marker from before this change) still refuses a terminal start",
     async () => {
       const w = world()

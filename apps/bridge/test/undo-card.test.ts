@@ -61,7 +61,11 @@ const thread = (id: string, name: string, extra: Record<string, unknown> = {}) =
   ...extra,
 })
 
-async function setup(o: { features?: string[]; dedicated?: boolean; mainIsRepo?: boolean } = {}) {
+/**
+ * `taken`: the owner asked Main to take the message the thread's session could not (a dedicated thread with no session running parks an owner
+ * message and offers it; nothing reaches Main until the owner taps). Without it the message stays parked and has no point of its own.
+ */
+async function setup(o: { features?: string[]; dedicated?: boolean; mainIsRepo?: boolean; taken?: boolean } = {}) {
   const r = repo()
   h = await startHarness({
     relay: { relayFeatures: o.features ?? ['schedules/1', UNDO_FEATURE] },
@@ -84,9 +88,13 @@ async function setup(o: { features?: string[]; dedicated?: boolean; mainIsRepo?:
   if (!o.dedicated) await h.waitNotes(1)
   const id = sent.client_msg_id as string
   if (o.dedicated) await waitFor(() => h?.bridge.ctx.store.getMessage(id) !== undefined, 4000, 'the message row')
-  // the router's own point for this message first: this one, recorded after it, is the one the test works with
   const pts = new UndoPoints(h.bridge.ctx.store.db)
-  await waitFor(() => pts.get(id) !== undefined, 8000, "the router's point")
+  if (o.dedicated) {
+    await waitFor(() => h?.bridge.router?.store.offer(id) !== undefined, 8000, 'the message to be parked')
+    if (o.taken) await h.bridge.router?.offers.take([id])
+  }
+  // the router's own point for this message first: this one, recorded after it, is the one the test works with (a parked message has none)
+  if (!o.dedicated || o.taken) await waitFor(() => pts.get(id) !== undefined, 8000, "the router's point")
   const s = await snapshotFolder({ folder: r, thread: where, turn: id, undoDir: join(h.home, 'undo') })
   pts.record({ message_id: id, thread_id: where, turn: id, snapshot: s, at: 1 }, { replace: true })
   // the turn: an edit, a new file, an ignored file changed
@@ -403,7 +411,7 @@ describe('the undo card', () => {
     })
 
   test("a dedicated thread's message that fell back to main: main's state decides, and main busy means no card", async () => {
-    const { hh, r, id } = await setup({ dedicated: true, mainIsRepo: true })
+    const { hh, r, id } = await setup({ dedicated: true, mainIsRepo: true, taken: true })
     workers(hh, 'failed', join(r, 'elsewhere')) // the worker could not take it: main ran the turn in its own folder
     modBusy(hh)
     const res = await hh.bridge.ctx.undoCards?.propose(id)
@@ -471,7 +479,7 @@ describe('the undo card', () => {
     const { hh, r, id } = await setup({ dedicated: true })
     workers(hh, 'live', r)
     await hh.app.sendMessage('trip', 'another one, routed and waiting')
-    await waitFor(() => (hh.bridge.router?.store.unclaimed('trip').length ?? 0) > 0, 4000, 'the route')
+    await waitFor(() => (hh.bridge.router?.store.waiting('trip').length ?? 0) > 0, 4000, 'the route')
     const res = await hh.bridge.ctx.undoCards?.propose(id)
     expect(res?.ok === false && res.why).toContain('Stop the session first')
   })
@@ -488,7 +496,7 @@ describe('the undo card', () => {
   test(
     "an undo of main's folder holds main's next messages on their lane, whichever thread the card is in",
     async () => {
-      const { hh, r, id } = await setup({ dedicated: true, mainIsRepo: true })
+      const { hh, r, id } = await setup({ dedicated: true, mainIsRepo: true, taken: true })
       workers(hh, 'failed', join(r, 'elsewhere'))
       modIdle(hh)
       scheduleRunning(hh, 'headless', 'not_due')

@@ -15,20 +15,6 @@ export const THREAD_INVENTORY_POLL_MS = 5_000
 /** The most threads whose list goes out. */
 export const THREAD_INVENTORY_MAX_THREADS = 40
 
-/**
- * The list a typed command of an SDK thread is judged against. Every name the thread's session lists is a command it types into its own
- * stream, so each row is read as a built-in here (the same rule as Main's, sdk-main-inventory.ts). A name the session does not list
- * still fails, and a sign-out is refused later by the runner whatever the list says.
- */
-export function typedThreadInventory(inv: SessionInventoryT | undefined): SessionInventoryT | undefined {
-  return (
-    inv && {
-      ...inv,
-      commands: inv.commands.map((c) => ({ ...c, source: 'builtin' as const, route: 'local_only' as const })),
-    }
-  )
-}
-
 export class ThreadInventoryFeed {
   private features: readonly string[] = []
   private readonly sent = new Map<string, { key: string; at: number }>()

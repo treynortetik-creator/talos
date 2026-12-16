@@ -33,10 +33,8 @@ public final class Supervisor: @unchecked Sendable {
   /// none while every cooperative thread in it is blocked (the note in SwiftTermPtyHost.swift), so no poll ran although `q` did.
   let pollQ: DispatchQueue
   var timer: DispatchSourceTimer?  // set and cleared on `q` only
-  /// The shapes of unknown status parts already in the audit this run (SupervisorKeyGuard.swift).
-  var unknownShapesSeen = Set<String>()
-  /// The shapes of refused status parts already in the audit this run (SupervisorKeyGuard.swift).
-  var refusedShapesSeen = Set<String>()
+  /// What the key guard has said this run (SupervisorKeyGuard.swift).
+  var keyGuardState = KeyGuardState()
   /// Held while the tick runs and Main is live (SupervisorNapGuard.swift); tests swap it before `startTicking`.
   public var napGuard: NapGuard = ProcessActivityNapGuard(reason: "Talos supervises the agent session")
 
@@ -425,6 +423,7 @@ public final class Supervisor: @unchecked Sendable {
   }
 
   func startColdLocked() {
+    endRefusalRun()  // Main's restart ends a refusal run, so a refusal after it is said afresh
     switch phase {
     case .starting, .running, .cleaningUp, .waitingToRestart, .stopping:
       // a start waiting for tmux keeps waiting; pressing Start says so (the status) and never drops it

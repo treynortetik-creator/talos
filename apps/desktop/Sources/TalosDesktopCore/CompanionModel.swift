@@ -184,12 +184,31 @@ public struct CompanionModel {
   public static let shippedAntics: [String: TimeInterval] = [
     "sit": 7.02, "nap": 15.62, "stretch": 3.88, "scratch": 4.41, "stumble": 2.16, "tinker": 4.15, "review": 2.0, "idle-look": 5.0,
     "needs-beckon": 3.0, "needs-tap": 3.0,
+    "doze": 5.4, "tinker-gear": 2.2, "read-scroll": 2.6, "water-plant": 2.64, "cheer": 1.28, "facepalm": 1.76, "peek": 1.76,
   ]
   /// What he does between blinks while idle and awake: the gentle clips only. No nap (he sleeps only when Asleep) and no stumble.
   /// `waving` is a small hello to nobody and `review` is him looking around. The default for `CompanionEnv.antics`; a test pins the
   /// lengths to the real manifest.
   public static let idleAntics: [String: TimeInterval] = [
     "sit": 7.02, "stretch": 3.88, "scratch": 4.41, "tinker": 4.15, "review": 2.0, "waving": 1.14, "idle-look": 5.0,
+    "doze": 5.4, "tinker-gear": 2.2, "read-scroll": 2.6, "water-plant": 2.64, "cheer": 1.28, "facepalm": 1.76, "peek": 1.76,
+  ]
+  /// A season's beat in the idle pool: how long it plays, how often it comes up against a normal antic (a share of one, so 0.4 is two
+  /// in five of a normal antic's turns), and the least time between two of them. The pool has it only when the art on screen has the
+  /// clip (the Christmas folder's manifest does, the plain one does not). A test pins the length to the manifest.
+  public struct SeasonalAntic: Equatable, Sendable {
+    public var seconds: TimeInterval
+    public var weight: Double
+    public var cooldown: TimeInterval
+    public init(seconds: TimeInterval, weight: Double, cooldown: TimeInterval) {
+      self.seconds = seconds
+      self.weight = weight
+      self.cooldown = cooldown
+    }
+  }
+  public static let seasonalAntics: [String: SeasonalAntic] = [
+    "xmas-tree": SeasonalAntic(seconds: 5.93, weight: 0.4, cooldown: 150),
+    "xmas-eyes": SeasonalAntic(seconds: 1.39, weight: 0.5, cooldown: 90),
   ]
   /// What he rotates through while he waits for you (Needs you): a beckon and a toe tap. Their stance is the waiting pose, so each starts
   /// and ends on his base Needs-you loop with no pop.
@@ -210,7 +229,7 @@ public struct CompanionModel {
   /// getting-up from a seat); a later one plays `wake`, from the lying cell.
   public static let napEdge: TimeInterval = 1.41
   /// Whether the sprite view cuts this clip when the model says an antic must stop: every clip the idle pool can play.
-  public static func isAntic(_ clip: String) -> Bool { shippedAntics[clip] != nil || idleAntics[clip] != nil || needsAntics[clip] != nil }
+  public static func isAntic(_ clip: String) -> Bool { shippedAntics[clip] != nil || idleAntics[clip] != nil || needsAntics[clip] != nil || seasonalAntics[clip] != nil }
   /// No antic starts if it would still be playing this close to Asleep.
   public static let anticMargin: TimeInterval = 2
   public static let roundsGrace: TimeInterval = 90
@@ -256,6 +275,8 @@ public struct CompanionModel {
   /// The next wander, kept like `anticAt`: the wait began at `from` and is due at `from + gap * away factor`.
   private var wanderAt: (from: TimeInterval, gap: Double)?
   private var lastAntic: String?
+  /// When each seasonal beat last started (its cool-down runs from there).
+  private var seasonalPlayedAt: [String: TimeInterval] = [:]
   private var anticStopSeq = 0
   /// The last owner activity the antic clock has seen: any new one starts the wait over, so he never fidgets the moment you leave.
   private var anticSeenAt: TimeInterval = -.infinity
@@ -313,6 +334,7 @@ public struct CompanionModel {
     public var roundsSlots: [Date] = []
     public var morningDay: String?
     public var collectedExtra = 0
+    public var seasonalPlayedAt: [String: TimeInterval] = [:]
     public init() {}
   }
 
@@ -323,6 +345,7 @@ public struct CompanionModel {
     c.roundsSlots = roundsSlots
     c.morningDay = morningDay
     c.collectedExtra = collectedExtra
+    c.seasonalPlayedAt = seasonalPlayedAt
     return c
   }
 
@@ -333,6 +356,7 @@ public struct CompanionModel {
     roundsSlots = carry.roundsSlots
     morningDay = carry.morningDay
     collectedExtra = carry.collectedExtra
+    seasonalPlayedAt = carry.seasonalPlayedAt
   }
 
   // MARK: events
@@ -600,12 +624,28 @@ public struct CompanionModel {
 
   /// A random antic from what the art has, never the one just played (unless it is the only one). Sorted first, so the same dice
   /// give the same pick.
-  private mutating func pickAntic(from pool: [String: TimeInterval]) -> (name: String, seconds: TimeInterval)? {
-    let all = pool.keys.sorted()
+  private mutating func pickAntic(from pool: [String: TimeInterval], mono: TimeInterval) -> (name: String, seconds: TimeInterval)? {
+    // A seasonal beat is out of the pool while it cools down from its last play.
+    let all = pool.keys.sorted().filter { n in
+      guard let s = Self.seasonalAntics[n], let at = seasonalPlayedAt[n] else { return true }
+      return mono - at >= s.cooldown
+    }
     var names = all.filter { $0 != lastAntic }
     if names.isEmpty { names = all }
     guard !names.isEmpty else { return nil }
-    let k = min(names.count - 1, max(0, Int(random(0...Double(names.count)))))
+    // One roll along the weights (a normal antic is 1, a seasonal beat its own share). With equal weights this is the plain pick.
+    func weight(_ n: String) -> Double { Self.seasonalAntics[n]?.weight ?? 1 }
+    let total = names.reduce(0) { $0 + weight($1) }
+    let roll = max(0, min(random(0...total), total))
+    var run = 0.0
+    var k = names.count - 1
+    for (i, n) in names.enumerated() {
+      run += weight(n)
+      if roll < run {
+        k = i
+        break
+      }
+    }
     return (names[k], pool[names[k]] ?? 0)
   }
 
@@ -769,11 +809,12 @@ public struct CompanionModel {
       if anticAt == nil { anticAt = (mono, random(Self.anticGap)) }
       if let a = anticAt, anticRun == nil, anim == nil, !dragging, !env.bubbleOpen, !env.anticHold, mono >= talkUntil, mono >= anticFreeAt,
         mono >= a.from + a.gap * Self.awayFactor(env.secondsSinceInput),
-        let pick = pickAntic(from: restPool), waiting || mono + pick.seconds + Self.anticMargin <= lastActivity + Self.asleepAfter
+        let pick = pickAntic(from: restPool, mono: mono), waiting || mono + pick.seconds + Self.anticMargin <= lastActivity + Self.asleepAfter
       {
         anim = CompanionAnimation(clip: pick.name, seq: nextSeq())
         anticRun = (pick.name, mono, mono + pick.seconds)
         lastAntic = pick.name
+        if Self.seasonalAntics[pick.name] != nil { seasonalPlayedAt[pick.name] = mono }
         anticAt = (mono, random(Self.anticGap))
         anticFreeAt = mono + pick.seconds + Self.restBreath
       }

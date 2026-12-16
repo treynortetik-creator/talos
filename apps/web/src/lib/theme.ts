@@ -141,6 +141,16 @@ export function setTextSize(size: TextSize) {
   for (const s of subs) s()
 }
 
+/** localStorage keys that hold a device appearance setting (null, from a clear, counts too). */
+const APPEARANCE_KEYS = new Set([KEY, SIZE_KEY, 'talos-code-font', 'talos-code-size', 'talos-stock-theme'])
+export const isAppearanceKey = (key: string | null) => key === null || APPEARANCE_KEYS.has(key)
+
+/** Another tab changed an appearance key: paint this tab's root from storage and tell the controls reading it. */
+export function repaintFromStorage() {
+  applyTheme()
+  for (const s of subs) s()
+}
+
 export function useTextSize(): TextSize {
   return useSyncExternalStore(
     (cb) => {

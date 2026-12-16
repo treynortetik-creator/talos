@@ -131,8 +131,19 @@ final class AppMenu: NSObject, NSMenuItemValidation {
     return MenuIntegrity.holds(Self.signature(NSApp.mainMenu), want)
   }
   private var expected: [[String]]?
-  private var repairScheduled = false
-  private var budget = MenuRepairBudget()
+  private var mainMenuWatch: NSKeyValueObservation?
+  /// Decides when to look, when to reinstall and when to wait; the rules live in Core so they are tested without AppKit.
+  private lazy var scheduler = MenuRepairScheduler(
+    clock: { Date() },
+    later: { delay, run in
+      let t = Timer(timeInterval: delay, repeats: false) { _ in MainActor.assumeIsolated { run() } }
+      RunLoop.main.add(t, forMode: .common)
+    },
+    isIntact: { [weak self] in self?.isInstalledIntact ?? true },
+    install: { [weak self] in self?.install() },
+    refused: { limit, window in
+      Self.log.error("top menu was rebuilt \(limit) times in \(Int(window)) s; leaving it alone until that passes")
+    })
   private static let log = Logger(subsystem: "app.talos.desktop", category: "menu")
 
   /// Makes this the app's menu. Called at launch and again whenever SwiftUI or another window changed it. A menu whose items
@@ -146,29 +157,15 @@ final class AppMenu: NSObject, NSMenuItemValidation {
     if let help = NSApp.mainMenu?.items.first(where: { $0.title == AppMenuSpec.helpMenu.title })?.submenu { NSApp.helpMenu = help }
   }
 
-  /// A repair from a notification, limited to a few per minute. Whatever disagrees about the menu, it can only cost a few
-  /// rebuilds, and the owner's log says so once.
-  func reinstallWithinBudget(now: Date = Date()) {
-    switch budget.request(at: now) {
-    case .go: install()
-    case .stopAndLog:
-      Self.log.error("top menu was rebuilt \(self.budget.limit) times in \(Int(self.budget.window)) s; leaving it alone until that passes")
-      retryWhenAllowed(now: now)
-    case .stop: retryWhenAllowed(now: now)
-    }
-  }
-
-  /// A refused repair is not dropped: one more check is scheduled for when the oldest install ages out, so a real replacement
-  /// that lands inside the window waits a little instead of staying wrong until some later notification. `repairSoon` keeps
-  /// it to one pending check.
-  private func retryWhenAllowed(now: Date) {
-    repairSoon(after: budget.waitUntilAllowed(at: now) + 0.1)
-  }
-
-  /// Keeps the menu in place for the life of the app: on activation, on a window becoming key, and whenever a menu's items
-  /// change (SwiftUI rewrites them after the first activation).
+  /// Keeps the menu in place for the life of the app: on activation, on a window becoming key, whenever a menu's items change
+  /// (SwiftUI rewrites them after the first activation), and whenever `NSApp.mainMenu` itself is assigned a new menu, which
+  /// posts none of those (SwiftUI does that when a window closes and nothing becomes key). Repairs are limited by
+  /// `MenuRepairBudget`: a burst of twenty in ten seconds is allowed, and a fight that keeps refusing backs off to a few a minute.
   func keepInstalled() {
     guard observers.isEmpty else { return }
+    mainMenuWatch = NSApp.observe(\.mainMenu, options: [.new]) { [weak self] _, _ in
+      MainActor.assumeIsolated { self?.repairSoon() }
+    }
     let nc = NotificationCenter.default
     for name in [
       NSApplication.didBecomeActiveNotification, NSWindow.didBecomeKeyNotification, NSMenu.didAddItemNotification,
@@ -182,18 +179,7 @@ final class AppMenu: NSObject, NSMenuItemValidation {
   }
 
   /// One check a moment later, however many notifications arrived: SwiftUI finishes its rewrite before we look.
-  func repairSoon(after delay: TimeInterval = 0.05) {
-    guard !repairScheduled else { return }
-    repairScheduled = true
-    let t = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
-      MainActor.assumeIsolated {
-        guard let self else { return }
-        self.repairScheduled = false
-        if !self.isInstalledIntact { self.reinstallWithinBudget() }
-      }
-    }
-    RunLoop.main.add(t, forMode: .common)
-  }
+  func repairSoon(after delay: TimeInterval = 0.05) { scheduler.repairSoon(after: delay) }
 
   // MARK: acting
 

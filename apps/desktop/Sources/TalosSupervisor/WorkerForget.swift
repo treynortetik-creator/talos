@@ -19,6 +19,7 @@ extension WorkerManager {
         continue
       }
       guard w - since >= Self.forgetAfter else { continue }
+      endRefusalRun(id)  // the run's closing line, before the thread's state goes
       rt[id] = nil
       absentSince[id] = nil
       dirty = true

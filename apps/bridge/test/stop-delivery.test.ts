@@ -795,44 +795,42 @@ describe('a bridge that is stopping hands nothing over', () => {
   )
 
   test(
-    "a message the router falls back to main, caught by stop while it waits for main's point, gives its claim back: the restart routes it to the worker once",
+    "a message the thread cannot answer is parked for the owner at once, never held for main's point: a stop changes nothing, and the restart leaves it for the worker once",
     async () => {
-      // A message with no route row is claimed for main only AFTER main has it (nothing can claim it meanwhile: a worker reads route
-      // rows only). A claim that stood from before the emit, with no route row behind it, would make the restart's route
-      // unreadable by the worker and consumed all the same.
+      // It used to be handed to main (after main's undo point) when the thread could not answer, and a stop in that wait had to give the
+      // claim back. Now nothing is handed to main by itself: the message is stored as a route with an offer, the frame is consumed, and a
+      // restart finds the row waiting (the session can still read it once it is back).
       const clock = fakeClock(new Date().toISOString())
-      const stop = slowStop()
-      const { hh, main, worker } = await setup({ clock, stopDelay: stop.delay })
-      writeWorkers(hh.home, clock.now(), worker, 'stopping') // not reachable: the message falls back to main
+      const { hh, main, worker } = await setup({ clock })
+      writeWorkers(hh.home, clock.now(), worker, 'stopping') // not reachable
       const sent = await hh.app.sendMessage('trip', 'for a session that is going down')
       const id = sent.client_msg_id as string
-      await untilHeld(clock)
-      expect(hh.bridge.router?.store.claimedBy(id)).toBeUndefined() // not claimed before main has it
-      const stopping = hh.bridge.stop()
-      clock.advance(UNDO_HOLD_MS + 1000)
-      await settled(hh)
-      expectUntouched(hh, sent)
-      stop.finish()
-      await stopping
+      const start = Date.now()
+      while (hh.bridge.router?.store.offer(id) === undefined) {
+        if (Date.now() - start > 8000) throw new Error('the message was never parked')
+        clock.advance(10)
+        await sleep(20)
+      }
+      await waitFor(() => acksFor(hh, sent.id, 'consumed').length === 1, 4000, 'the consumed ack')
+      expect(gates).toHaveLength(0) // main's point was never waited for
+      expect(hh.bridge.router?.store.claimedBy(id)).toBeUndefined()
+      expect(hh.notes).toHaveLength(0)
+      await hh.bridge.stop()
       writeWorkers(hh.home, Date.now(), worker, 'live') // the session is back when the restart replays it
       const next = await restart(hh, main)
       await waitFor(() => (next.b.router?.store.unclaimed('trip').length ?? 0) === 1, 8000, 'the route of the restart')
-      await waitFor(() => acksFor(hh, sent.id, 'consumed').length === 1, 4000, 'the consumed ack of the restart')
+      expect(next.b.router?.store.claimedBy(id)).toBeUndefined()
       expect(next.notes).toHaveLength(0)
       expect(hh.notes).toHaveLength(0)
     },
-    HARNESS_START_MS + t(40_000), // its waits add up to 36 s (each at its x3), plus the harness start
+    HARNESS_START_MS + t(40_000),
   )
 
   test(
-    "park: a route whose fallback was waiting for main's point when main stopped is given back, and the restart falls back to main once",
+    "park: a route whose deadline passed after its session parked is parked for the owner (not held for main's point); a stop and a restart keep it waiting, and main is never told",
     async () => {
-      // A message routed to a thread session that was then parked is claimed by main at the route's deadline and handed to main
-      // after main's undo point. Stop began in that wait: the claim had been taken, the hand-over refused. The claim goes back,
-      // or `resume` would never fall the message back (it only re-arms unclaimed routes) and the owner would be left with silence.
       const clock = fakeClock(new Date().toISOString())
-      const stop = slowStop()
-      const { hh, main, worker } = await setup({ clock, stopDelay: stop.delay })
+      const { hh, main, worker } = await setup({ clock })
       const sent = await hh.app.sendMessage('trip', 'for a session that parks')
       const id = sent.client_msg_id as string
       const start = Date.now()
@@ -842,32 +840,25 @@ describe('a bridge that is stopping hands nothing over', () => {
         await sleep(20)
       }
       writeWorkers(hh.home, clock.now(), worker, 'parked') // the supervisor parked the session before it read anything
-      // the supervisor is alive all the while (its heartbeat is renewed each step): a stale one would hand the message to main sooner
+      // the supervisor is alive all the while (its heartbeat is renewed each step): a stale one would park the message sooner
       for (let left = CLAIM_DEADLINE_MS + 1_000; left > 0; left -= 10_000) {
         await advanceSteps(clock, Math.min(10_000, left), 10_000)
         writeWorkers(hh.home, clock.now(), worker, 'parked')
       }
-      await waitFor(() => gates.length === 1, 4000, "main's point for the fallback to be held")
-      expect(hh.bridge.router?.store.claimedBy(id)).toBe('main')
-      const stopping = hh.bridge.stop()
-      expect(hh.bridge.router?.store.claimedBy(id)).toBeUndefined() // given back before stop() first yields
-      clock.advance(UNDO_HOLD_MS + 1000)
-      await settled(hh)
-      expect(hh.notes).toHaveLength(0)
+      await waitFor(() => hh.bridge.router?.store.offer(id) !== undefined, 4000, 'the message parked at its deadline')
+      expect(gates).toHaveLength(0) // main's point is not waited for
       expect(hh.bridge.router?.store.claimedBy(id)).toBeUndefined()
-      stop.finish()
-      await stopping
+      expect(hh.notes).toHaveLength(0)
+      await hh.bridge.stop()
       const { b, notes } = await restart(hh, main, clock)
-      const t0 = Date.now()
-      while (!notes.some((x) => x.meta.message_id === id)) {
-        if (Date.now() - t0 > 20_000) throw new Error('the restart never fell the message back')
-        clock.advance(50) // the re-armed deadline is a timer on this clock
-        await sleep(20)
+      await waitFor(() => b.router?.store.offer(id) !== undefined, 4000, 'the offer is still there after the restart')
+      for (let i = 0; i < 40; i++) {
+        clock.advance(50) // the restart's own timers and looks run on this clock
+        await sleep(10)
       }
       await b.inbound?.idle()
-      expect(notes.filter((x) => x.meta.message_id === id)).toHaveLength(1)
-      expect(notes.find((x) => x.meta.message_id === id)?.meta).toMatchObject({ routed: 'fallback' })
-      expect(b.router?.store.claimedBy(id)).toBe('main')
+      expect(notes.filter((x) => x.meta.message_id === id)).toHaveLength(0)
+      expect(b.router?.store.claimedBy(id)).toBeUndefined()
       expect(hh.notes).toHaveLength(0)
     },
     HARNESS_START_MS + t(30_000),

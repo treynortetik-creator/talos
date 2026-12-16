@@ -11,21 +11,21 @@ const APPS = 'APPS TEXT'
 
 describe('what the agent is told', () => {
   const cases: Array<[string, Parameters<typeof agentInstructions>[0], string]> = [
-    ['main', { worker: false, trust: false }, '9cb987ff3283f30aeb6218623f0217f37df3a9e6d0cfc13489fef4daab037307'],
+    ['main', { worker: false, trust: false }, 'e4cacf4768bb6fdfe97b0d31a7fb56c37dd3c43ca846b0e6e2b8f5f0560ea165'],
     [
       'main with apps',
       { worker: false, trust: false, appInstructions: APPS },
-      'dfa465a18e798aa56e1b5e0cbd297310f56fc630bde593135fb053cd4e9a34dd',
+      'a6d0fc7e10eeef66edf24969b349b7d593e1ba1aa26d54e5f33f17e5a3aad338',
     ],
     [
       'main with trust',
       { worker: false, trust: true },
-      '242824bb08fdc38bc246eaccf63d8800bbc2bf6aff1d0f2989e371b7e29949ed',
+      'd2c237c53d64445800bb4e71d30f6e013c57eb1c5b3ba56fc4c4fdf2a282add8',
     ],
     [
       'main with trust and apps',
       { worker: false, trust: true, appInstructions: APPS },
-      '12ea1cd0d7dcaf21ca05667503988a255763debd7c66f8ab938710414b9d954f',
+      '175bd7ad7f47c7f26958b96c40f924723b50b4e43c1db67b5558426aec25c415',
     ],
     [
       'main with the self-map',
@@ -34,13 +34,13 @@ describe('what the agent is told', () => {
         trust: false,
         self: { bridgeDir: '/home/alex/talos-app', commit: 'abc1234', relayVersion: '9f8e7d6' },
       },
-      '0d4e030574d9ff86db92473c467dfcbbb9de98d177ea93c8a1fe1d942affb07e',
+      'e7cce5a2373934a2b644b3e47f32a41cbed9dd4acab135fcb5562f52a4f3d978',
     ],
-    ['worker', { worker: true, trust: false }, 'c8b4e7c00c70964e767dfcf135be6dd00f8d930c24fe808cbf7f2aef53eb903b'],
+    ['worker', { worker: true, trust: false }, '27838b8db6586d8acd04647880cb272104451c1078a56a50340a4b1a644dec6a'],
     [
       'worker, trust and apps (neither reaches it)',
       { worker: true, trust: true, appInstructions: APPS },
-      'c8b4e7c00c70964e767dfcf135be6dd00f8d930c24fe808cbf7f2aef53eb903b',
+      '27838b8db6586d8acd04647880cb272104451c1078a56a50340a4b1a644dec6a',
     ],
   ]
   for (const [name, opts, hash] of cases)

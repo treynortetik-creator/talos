@@ -81,6 +81,16 @@ function writeWorkers(home: string, state: string, extra: Record<string, unknown
   writeFileSync(join(home, 'workers', 'trip', 'nonce'), NONCE)
 }
 
+/** The cards that offer the owner "Have Main take it" for an owner message nobody could answer (it is no longer given to main on its own). */
+const offerCards = (hh: Harness) =>
+  hh.relay.frames.filter(
+    (r) =>
+      r.direction === 'from_bridge' &&
+      r.frame.type === 'card.create' &&
+      typeof (r.frame.card.payload as { thread_offer?: unknown } | undefined)?.thread_offer === 'object',
+  )
+const gotOffer = (hh: Harness) => waitFor(() => offerCards(hh).length > 0, 4000, 'the offer card')
+
 async function connectWorker(hh: Harness): Promise<Bridge> {
   const w = await Bridge.create({
     env: loadEnv({
@@ -227,45 +237,45 @@ describe('a verified session is connected but the supervisor says it is going aw
     ['a stop for the idle limit', { stopped_why: 'idle' }, {}],
   ]
   for (const [name, extra, o] of going)
-    test(`stopping: ${name} is main's, the session is not woken or restarted`, async () => {
+    test(`stopping: ${name} is offered to the owner (not given to main), the session is not woken or restarted`, async () => {
       const hh = await hub()
       writeWorkers(hh.home, 'live')
       await connectWorker(hh)
       writeWorkers(hh.home, 'stopping', extra, o)
       await hh.app.sendMessage('trip', 'Find a hotel')
-      await hh.waitNotes(1)
-      expect(hh.notes[0]?.meta).toMatchObject({ routed: 'fallback', reason: 'worker_unavailable' })
+      await gotOffer(hh)
+      expect(hh.notes).toHaveLength(0)
       expect(existsSync(wakePath(hh))).toBe(false)
       expect(hubLiveLines()).toBe(0)
     })
 
-  test('failed (any reason) with a session connected is main as before', async () => {
+  test('failed (any reason) with a session connected is offered to the owner, not given to main', async () => {
     const hh = await hub()
     writeWorkers(hh.home, 'live')
     await connectWorker(hh)
     writeWorkers(hh.home, 'failed', { error: { code: 'start_failed', at: new Date().toISOString() } })
     await hh.app.sendMessage('trip', 'Find a hotel')
-    await hh.waitNotes(1)
-    expect(hh.notes[0]?.meta).toMatchObject({ routed: 'fallback' })
+    await gotOffer(hh)
+    expect(hh.notes).toHaveLength(0)
     expect(hubLiveLines()).toBe(0)
   })
 
-  test('a stale supervisor heartbeat with a session connected is main as before', async () => {
+  test('a stale supervisor heartbeat with a session connected is offered to the owner, not given to main', async () => {
     const hh = await hub()
     writeWorkers(hh.home, 'live')
     await connectWorker(hh)
     writeWorkers(hh.home, 'live', {}, { stale: true })
     await hh.app.sendMessage('trip', 'Find a hotel')
-    await hh.waitNotes(1)
-    expect(hh.notes[0]?.meta).toMatchObject({ routed: 'fallback', reason: 'worker_unavailable' })
+    await gotOffer(hh)
+    expect(hh.notes).toHaveLength(0)
   })
 
-  test('no session connected: a set-aside entry still falls back to main', async () => {
+  test('no session connected: a set-aside entry is still offered to the owner, not given to main', async () => {
     const hh = await hub()
     writeWorkers(hh.home, 'live', {}, { aside: true })
     await hh.app.sendMessage('trip', 'Find a hotel')
-    await hh.waitNotes(1)
-    expect(hh.notes[0]?.meta).toMatchObject({ routed: 'fallback' })
+    await gotOffer(hh)
+    expect(hh.notes).toHaveLength(0)
   })
 
   test('a scheduled job whose session is failed runs in main, as before', async () => {
@@ -305,9 +315,9 @@ describe('a verified hello', () => {
     expect(router.decide(owner).to).toBe('worker') // the hello dropped it: a crash is not a stop the owner asked for
   })
 
-  // The second-death rule: one wake for a session that died with the message waiting, main at the second death, even when every
+  // The second-death rule: one wake for a session that died with the message waiting, the owner is offered the message (parked, not sent to main) at the second death, even when every
   // resumed session says hello again (a hello must not give the message a new life).
-  test('a session that dies four times, saying hello each time, wakes once; main has the message at the second death', async () => {
+  test('a session that dies four times, saying hello each time, wakes once; the owner is offered the message at the second death', async () => {
     const clock = fakeClock(new Date().toISOString())
     const hh = await hub(clock)
     const set = (state: string, extra: Record<string, unknown> = {}) =>
@@ -344,7 +354,9 @@ describe('a verified hello', () => {
       await waitFor(() => !hh.bridge.hub?.connectedThreads().includes('trip'), 3000, 'the connection to close')
       if (existsSync(wakePath(hh))) unlinkSync(wakePath(hh))
     }
-    expect(seen).toEqual(['1:wake=true main=0', '2:wake=false main=1', '3:wake=false main=1', '4:wake=false main=1'])
+    // the second death parks it for the owner (main=0: nothing is given to main on its own); no further wake for the same recovery
+    expect(seen).toEqual(['1:wake=true main=0', '2:wake=false main=0', '3:wake=false main=0', '4:wake=false main=0'])
+    expect(offerCards(hh)).toHaveLength(1)
   })
 
   test('a busy session is not woken again every minute', async () => {

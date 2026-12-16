@@ -42,10 +42,13 @@ export function useOpenSent(files: SentFileT[]) {
   const probed = useRef(new Set<string>())
   const live = useRef(true)
   const inflight = useRef(new Map<string, Promise<Restore>>()) // one restore per media ID; every row naming it shares the result
+  const waits = useRef(new Set<() => void>()) // pending fromMac waits, ended when the list closes
   useEffect(() => {
     live.current = true // set here too: StrictMode runs the cleanup once and mounts again
+    const pending = waits.current
     return () => {
       live.current = false
+      for (const cancel of [...pending]) cancel()
     }
   }, [])
   const setState = useCallback((key: string, s: OpenState | null) => {
@@ -71,6 +74,7 @@ export function useOpenSent(files: SentFileT[]) {
           clearTimeout(t)
           off()
           offErr()
+          waits.current.delete(cancel)
           resolve(ok)
         }
         const off = client.onFrame('media.ready', (m) => m.media_id === f.file.media_id && end('ok'))
@@ -81,6 +85,8 @@ export function useOpenSent(files: SentFileT[]) {
             end((e as { code?: unknown }).code === 'media_removed' ? 'removed' : 'failed'),
         )
         const t = setTimeout(() => end('failed'), fetchTimeoutFor(f.file.size))
+        const cancel = () => end('failed')
+        waits.current.add(cancel)
         c.fetchMedia(f.file.media_id)
       }).finally(() => inflight.current.delete(f.file.media_id))
       inflight.current.set(f.file.media_id, p)
@@ -95,6 +101,7 @@ export function useOpenSent(files: SentFileT[]) {
       const key = rowKey(f)
       setState(key, 'fetching')
       const r = await fromMac(f)
+      if (!live.current) return false // the list closed while waiting: no follow-up check
       if (r === 'removed') {
         setState(key, 'removed')
         return false

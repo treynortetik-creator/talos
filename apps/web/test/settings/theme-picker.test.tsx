@@ -210,4 +210,16 @@ describe('theme picker', () => {
     )
     expect((screen.getByRole('radio', { name: 'Paper' }) as HTMLButtonElement).disabled).toBe(true)
   })
+
+  it('keeps a synced Hearth theme when a pending local Paper pick is refused', async () => {
+    const client = mount()
+    const pending = Promise.withResolvers<void>()
+    vi.spyOn(client, 'patchConfig').mockReturnValueOnce(pending.promise)
+    await userEvent.click(screen.getByRole('radio', { name: 'Paper' }))
+    act(() => client.store.setState((s) => ({ config: s.config && { ...s.config, theme: 'hearth' } })))
+    expect(accent()).toBe(hearth.light['--accent'])
+    await act(async () => pending.reject(new Error('Config conflict')))
+    expect(client.store.getState().config?.theme).toBe('hearth')
+    expect(screen.getByRole('radio', { name: 'Hearth' }).getAttribute('aria-checked')).toBe('true')
+  })
 })

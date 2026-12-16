@@ -602,7 +602,7 @@ describe('a real bridge behind the fake relay', () => {
     const hello = h.relay.frames.find((r) => r.direction === 'from_bridge' && r.frame.type === 'hello')?.frame as {
       client: { features: string[] }
     }
-    // attest/1 is last of the always-on features; the optional terminal view and typing (term-view/1, term-type/1, term-shell/1, session-type-command/1) and Voice on this Mac follow it, after everything else
+    // attest/1 is last of the always-on features; the optional terminal view and typing (term-view/1, term-type/1, term-shell/1, session-type-command/1, session-type-skill/1) and Voice on this Mac follow it, after everything else
     expect(
       hello.client.features
         .filter(
@@ -613,6 +613,7 @@ describe('a real bridge behind the fake relay', () => {
               'term-type/1',
               'term-shell/1',
               'session-type-command/1',
+              'session-type-skill/1',
               'voice-local/1',
             ].includes(f),
         )

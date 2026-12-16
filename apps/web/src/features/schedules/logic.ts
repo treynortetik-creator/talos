@@ -8,7 +8,13 @@ import type {
   ScheduleSnapshotT,
   ScheduleT,
 } from '@talos-app/protocol'
-import { dateOfRunKey, runsInSession, safeLine, type WorkerStatusItemT } from '@talos-app/protocol'
+import {
+  permissionWords as cardPermissionWords,
+  dateOfRunKey,
+  runsInSession,
+  safeLine,
+  type WorkerStatusItemT,
+} from '@talos-app/protocol'
 import { dayForm } from '../../lib/format.ts'
 import { COPY, FAILED_DOT_WINDOW_MS } from './constants.ts'
 
@@ -419,7 +425,8 @@ export function permissionWords(s: Pick<ScheduleT, 'permissions' | 'allowed_tool
   if (s.permissions === 'full')
     return s.runner === 'headless' ? 'Full permissions, nobody watching' : 'As your live agent (its permissions)'
   if (s.permissions === 'command') return 'Runs a command (read-only here)'
-  return `Only these tools: ${s.allowed_tools.length ? s.allowed_tools.join(', ') : 'no tools'}`
+  // the same words as the approval card (#1761): the page and the card never disagree about what a job can do
+  return cardPermissionWords('restricted', s.allowed_tools, Number.POSITIVE_INFINITY)
 }
 
 // ---- health banner ----------------------------------------------------------------------------------------------

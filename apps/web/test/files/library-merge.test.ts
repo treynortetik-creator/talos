@@ -71,4 +71,19 @@ describe('the filters', () => {
     expect(pageMatches(p, s({ threadId: 'general' }), NOW)).toBe(false)
     expect(pageMatches(page('Old', 24 * 9), s({ range: 'week' }), NOW)).toBe(false)
   })
+
+  it('a page title matches in any letter case, and the three Greek sigmas match one another', () => {
+    const word = page('κόσμος', 3)
+    for (const q of ['Σ', 'ΚΌΣΜΟΣ', 'κόσμοσ', 'κόσμος', 'ς']) expect(pageMatches(word, s({ name: q }), NOW)).toBe(true)
+    expect(pageMatches(page('ΚΌΣΜΟΣ', 3), s({ name: 'κόσμος' }), NOW)).toBe(true)
+    expect(pageMatches(word, s({ name: 'κόσμα' }), NOW)).toBe(false)
+  })
+
+  it('other scripts fold as before: Latin case, and the Turkish dotted and dotless i stay apart', () => {
+    expect(pageMatches(page('Émile Plan', 3), s({ name: 'ÉMILE' }), NOW)).toBe(true)
+    expect(pageMatches(page('Istanbul', 3), s({ name: 'istanbul' }), NOW)).toBe(true)
+    expect(pageMatches(page('ışık', 3), s({ name: 'isik' }), NOW)).toBe(false)
+    expect(pageMatches(page('İzmir', 3), s({ name: 'izmir' }), NOW)).toBe(false)
+    expect(pageMatches(page('İzmir', 3), s({ name: 'İZM' }), NOW)).toBe(true)
+  })
 })

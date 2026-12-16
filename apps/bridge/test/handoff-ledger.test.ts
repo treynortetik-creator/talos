@@ -7,7 +7,7 @@ import { existsSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { t } from '@talos-app/testkit'
-import { HANDOFF_DAILY_LIMIT, HandoffLedger, type HandoffRow } from '../src/worker/handoff.ts'
+import { HANDOFF_DAILY_LIMIT, HandoffLedger, type HandoffRow, localDayBounds } from '../src/worker/handoff.ts'
 import { waitFor } from './helpers.ts'
 
 const ZONE = 'Etc/GMT+5' // UTC-5 all year: local midnight is 05:00Z
@@ -290,4 +290,88 @@ describe('two processes asking for the last slot', () => {
     },
     t(30_000),
   ) // a hang cap: three processes start, then race (longer on a slow machine: TALOS_TEST_TIME_FACTOR)
+})
+
+describe('job numbers outlive the pruned history', () => {
+  test('a delayed repeat answer cannot close a new job after pruning', () => {
+    const ledger = new HandoffLedger(new Database(':memory:'))
+    const first = row({ dir: 'to_lead', at: 1000 })
+    const reply = row({ dir: 'to_main', type: 'RESULT', num: 1, at: 2000 })
+    expect(ledger.record(first).ok).toBe(true)
+    expect(ledger.record(reply).ok).toBe(true)
+    for (const item of [first, reply]) expect(ledger.markDelivered(item.id, item.at)).toBe(true)
+    const later = 16 * 24 * 3600_000
+    ledger.prune(later)
+    expect(ledger.record(row({ dir: 'to_lead', at: later })).ok).toBe(true)
+    const repeat = ledger.record(row({ type: 'RESULT', num: 1, at: later + 1 }))
+    expect({ accepted: repeat.ok, open: ledger.openLeads() }).toEqual({ accepted: false, open: ['trip'] })
+  })
+
+  test('the new job after pruning gets the next number, and its own answer still closes it', () => {
+    const ledger = new HandoffLedger(new Database(':memory:'))
+    const first = row({ dir: 'to_lead', at: 1000 })
+    expect(ledger.record(first).ok).toBe(true)
+    expect(ledger.record(row({ type: 'RESULT', num: 1, at: 2000 })).ok).toBe(true)
+    for (const item of ledger.undelivered()) ledger.markDelivered(item.id, 3000)
+    const later = 16 * 24 * 3600_000
+    ledger.prune(later)
+    const next = ledger.record(row({ dir: 'to_lead', at: later }))
+    expect(next.ok && next.row.num).toBe(2)
+    expect(ledger.record(row({ type: 'RESULT', num: 2, at: later + 1 })).ok).toBe(true)
+    expect(ledger.openLeads()).toEqual([])
+  })
+
+  test('a database from before the counter continues after its highest number', () => {
+    const db = new Database(':memory:')
+    const old = new HandoffLedger(db)
+    expect(old.record(row({ dir: 'to_lead', at: 1000 })).ok).toBe(true)
+    expect(old.record(row({ dir: 'to_lead', at: 1001 })).ok).toBe(true)
+    db.exec('DROP TABLE handoff_jobs')
+    const upgraded = new HandoffLedger(db)
+    const next = upgraded.record(row({ dir: 'to_lead', at: 1002 }))
+    expect(next.ok && next.row.num).toBe(3)
+  })
+})
+
+describe('the daily count across a clock change', () => {
+  const NY = 'America/New_York'
+
+  test('the first hour of the fall-back day counts toward the hand-off warning', () => {
+    const ledger = new HandoffLedger(new Database(':memory:'))
+    const options = { timezone: NY }
+    const early = Date.parse('2026-11-01T00:30:00-04:00')
+    for (let i = 0; i < HANDOFF_DAILY_LIMIT; i++) expect(ledger.record(row({ at: early + i }), options).ok).toBe(true)
+    const lunch = ledger.record(row({ at: Date.parse('2026-11-01T12:00:00-05:00') }), options)
+    expect(lunch.ok).toBe(true)
+    expect(lunch.ok ? (lunch.warn ?? '') : 'refused').toContain('hand-off 21 today')
+  })
+
+  test('the first hour of the spring-forward day counts too', () => {
+    const ledger = new HandoffLedger(new Database(':memory:'))
+    const options = { timezone: NY }
+    const early = Date.parse('2026-03-08T00:30:00-05:00')
+    for (let i = 0; i < HANDOFF_DAILY_LIMIT; i++) expect(ledger.record(row({ at: early + i }), options).ok).toBe(true)
+    const evening = ledger.record(row({ at: Date.parse('2026-03-08T20:00:00-04:00') }), options)
+    expect(evening.ok ? (evening.warn ?? '') : 'refused').toContain('hand-off 21 today')
+  })
+
+  test('local midnights are exact on a 25 hour day, a 23 hour day and an ordinary one', () => {
+    const hour = 3600_000
+    const fall = localDayBounds(Date.parse('2026-11-01T12:00:00-05:00'), NY)
+    expect(fall.start).toBe(Date.parse('2026-11-01T00:00:00-04:00'))
+    expect(fall.next).toBe(Date.parse('2026-11-02T00:00:00-05:00'))
+    expect(fall.next - fall.start).toBe(25 * hour)
+    const spring = localDayBounds(Date.parse('2026-03-08T20:00:00-04:00'), NY)
+    expect(spring.start).toBe(Date.parse('2026-03-08T00:00:00-05:00'))
+    expect(spring.next).toBe(Date.parse('2026-03-09T00:00:00-04:00'))
+    expect(spring.next - spring.start).toBe(23 * hour)
+    const plain = localDayBounds(Date.parse('2026-06-10T15:20:30.500-04:00'), NY)
+    expect(plain.start).toBe(Date.parse('2026-06-10T00:00:00-04:00'))
+    expect(plain.next).toBe(Date.parse('2026-06-11T00:00:00-04:00'))
+  })
+
+  test('a zone that does not exist reads as UTC', () => {
+    const b = localDayBounds(Date.parse('2026-06-10T15:20:30Z'), 'Not/AZone')
+    expect(b).toEqual({ start: Date.parse('2026-06-10T00:00:00Z'), next: Date.parse('2026-06-11T00:00:00Z') })
+  })
 })

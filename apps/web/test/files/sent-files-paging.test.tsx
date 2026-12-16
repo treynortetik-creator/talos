@@ -318,3 +318,70 @@ it('does not offer a restore retry after the Mac confirms permanent removal', as
     vi.unstubAllGlobals()
   }
 })
+
+it('waits for published pages before announcing an empty Library', async () => {
+  const pages = await import('../../src/features/pages/pagesData.ts')
+  const gate = Promise.withResolvers<Awaited<ReturnType<typeof pages.fetchAllPages>>>()
+  const fetchPages = vi.spyOn(pages, 'fetchAllPages').mockReturnValue(gate.promise)
+  try {
+    const { wrapper, calls } = withSent([page([], null)])
+    render(<SentFiles layout="list" />, { wrapper })
+    await act(async () => {})
+    expect(calls).toEqual([null])
+    expect(fetchPages).toHaveBeenCalled()
+    const premature = screen.queryByText(/hasn't sent you any pages or files yet/)?.textContent
+    const at = new Date().toISOString()
+    const hash = 'a'.repeat(64)
+    await act(async () =>
+      gate.resolve([
+        {
+          id: 'pg_01JBF3V7Q8K2M4N6P8R0S20001',
+          title: 'Project notes',
+          thread_id: 'general',
+          created_at: at,
+          updated_at: at,
+          current: hash,
+          versions: [{ hash, bytes: 20, at }],
+          share: null,
+        },
+      ]),
+    )
+    expect(await screen.findByRole('button', { name: /Project notes/ })).toBeTruthy()
+    expect(premature).toBeUndefined()
+  } finally {
+    await act(async () => gate.resolve([]))
+    fetchPages.mockRestore()
+  }
+})
+
+it('stops checking restored media when the file list closes', async () => {
+  const { client, wrapper } = withSent([])
+  const f = { ...file(1), created_at: new Date(Date.now() - 10 * 86400000).toISOString() }
+  const request = vi.fn()
+  Object.assign(client, { fetchMedia: request })
+  const head = vi.fn().mockResolvedValue({ ok: false, status: 410 })
+  vi.stubGlobal('fetch', head)
+  try {
+    const rows = [f]
+    const hook = renderHook(() => useOpenSent(rows), { wrapper })
+    await waitFor(() => expect(request).toHaveBeenCalledWith(f.file.media_id))
+    expect(head).toHaveBeenCalledTimes(1)
+    hook.unmount()
+    await act(async () => client.emit('media.ready', { media_id: f.file.media_id } as never))
+    expect(head).toHaveBeenCalledTimes(1)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it('stops scanning older history after Library unmounts', async () => {
+  const { client, wrapper } = withSent([])
+  const pending = Promise.withResolvers<FilesSentPage>()
+  const sent = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue(page([], null))
+  client.files.sent = sent
+  const hook = renderHook(() => useSentFiles(), { wrapper })
+  expect(sent).toHaveBeenCalledTimes(1)
+  hook.unmount()
+  await act(async () => pending.resolve(page([], 'older')))
+  expect(sent).toHaveBeenCalledTimes(1)
+})

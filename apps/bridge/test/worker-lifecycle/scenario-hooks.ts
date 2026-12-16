@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { PYTHON_RULES } from '../../src/supervisor/worker-hook.ts'
 import { cleanupReleases } from '../supervisor/kit-release-fixture.ts'
 import { cleanupHomes } from './harness.ts'
-import { checkTraces, flushTraces } from './trace.ts'
+import { checkTraces, discardTraces, flushTraces } from './trace.ts'
 
 /** No managed settings: the ceiling never reads the machine's own (managedDir is required in production code). */
 export const NO_MANAGED = join(tmpdir(), 'talos-test-no-managed-settings')
@@ -24,7 +24,10 @@ export function useScenarioHooks(): void {
   afterEach(() => Object.assign(PYTHON_RULES, savedPythonRules))
   // the sealed kit releases this file made: writable again and removed (kit-release-fixture.ts)
   afterAll(cleanupReleases)
-  // every scenario's effects are compared with its golden trace (trace.ts), made from the old engine before it moved
+  // every scenario's effects are compared with its golden trace (trace.ts), made from the old engine before it moved. A recorder
+  // made before the scenario started is not the scenario's: another file's harness that never discarded its own (bun runs every
+  // file in one process) would otherwise turn this scenario's one lifecycle into two, and its golden name into "#1".
+  beforeEach(discardTraces)
   afterEach(checkTraces)
   afterEach(cleanupHomes)
   afterAll(flushTraces)

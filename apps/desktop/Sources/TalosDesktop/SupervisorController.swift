@@ -214,6 +214,8 @@ final class SupervisorController: ObservableObject {
       workers?.startTicking()
       startAutoUpdater()
       startSuperviseAgent()
+      let relaunch = RelaunchWatchdog.isRelaunch(CommandLine.arguments)
+      Task { @MainActor [weak self] in await self?.startSdkMainAfterQuitStop(relaunch: relaunch) }
     }
     if let line = tmuxFallbackLine, notice.isEmpty { notice = line }
     // A tap on a banner opens the pane before any menu button has attached a model to it.

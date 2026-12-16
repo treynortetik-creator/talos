@@ -234,8 +234,8 @@ export class FakeApp {
   /** Signs and sends a `thread.session.control` (docs/OPTION-C.md): park, resume, restart or fresh. */
   async sendThreadSessionControl(
     thread_id: string,
-    action: 'park' | 'resume' | 'restart' | 'fresh' | 'cancel_wake',
-    extra: { wake_id?: string } = {},
+    action: 'park' | 'resume' | 'restart' | 'fresh' | 'cancel_wake' | 'main_take',
+    extra: { wake_id?: string; ids_hash?: string } = {},
   ) {
     const f = await this.sign({
       ...mkFrame('thread.session.control'),
@@ -243,6 +243,7 @@ export class FakeApp {
       thread_id,
       action,
       ...(extra.wake_id !== undefined ? { wake_id: extra.wake_id } : {}),
+      ...(extra.ids_hash !== undefined ? { ids_hash: extra.ids_hash } : {}),
     })
     this.send(f)
     return f

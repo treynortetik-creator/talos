@@ -4,6 +4,7 @@ import {
   isWebAddress,
   MCP_ADDED_MAX,
   McpAddedCandidate,
+  McpAddedName,
   McpAddedRequestFrame,
   McpAddedResultFrame,
   McpAddedServer,
@@ -180,6 +181,33 @@ describe('suggestMcpAddedName', () => {
     expect(suggestMcpAddedName('npx -y @example/mcp-server-files')).toBe('files')
     expect(suggestMcpAddedName('')).toBe('')
     expect(suggestMcpAddedName('talos-app')).toBe('')
+  })
+  it('names an IP address from the whole address and port, never a bare number (#1583)', () => {
+    expect(suggestMcpAddedName('http://127.0.0.1:8765/mcp')).toBe('127-0-0-1-8765')
+    expect(suggestMcpAddedName('http://127.0.0.1:8765/mcp/')).toBe('127-0-0-1-8765')
+    expect(suggestMcpAddedName('http://127.0.0.1/mcp')).toBe('127-0-0-1')
+    expect(suggestMcpAddedName('https://10.1.2.3:9000')).toBe('10-1-2-3-9000')
+    expect(suggestMcpAddedName('http://[::1]:8765/mcp')).toBe('ip6-1-8765')
+  })
+  it('keeps a plain host, with or without a port or a trailing slash, named by its site', () => {
+    expect(suggestMcpAddedName('http://localhost:8765/mcp')).toBe('localhost')
+    expect(suggestMcpAddedName('https://mcp.notes-example.test/')).toBe('notes-example')
+    expect(suggestMcpAddedName('https://tools.example.test:8443/mcp/')).toBe('example')
+  })
+  it('never returns a name that is only digits, and every suggestion passes the name rules', () => {
+    for (const url of [
+      'http://127.0.0.1:8765/mcp',
+      'http://1.2.3.4',
+      'http://[::1]/x',
+      'http://[2001:db8::7]:80/x',
+      'https://12.example',
+      'https://mcp.7.test',
+      'http://0x7f.1/',
+    ]) {
+      const n = suggestMcpAddedName(url)
+      expect(n, url).not.toMatch(/^\d+$/)
+      expect(McpAddedName.safeParse(n).success, url).toBe(true)
+    }
   })
 })
 

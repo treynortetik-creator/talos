@@ -120,7 +120,7 @@ export function workerActivity(ctx: BridgeContext, lead: string, handOverIsMains
     return { state: 'busy', why: `${STOP_FIRST}: the thread's session is ${entry.state}.` }
   // a message routed to it and not picked up yet: its turn is about to start. (A held wake is not that: it waits for a session that
   // is not running, and says nothing about a turn.)
-  if (new WorkerStore(ctx.store.db).unclaimed(lead).some((r) => r.notification.meta.kind !== 'wake'))
+  if (new WorkerStore(ctx.store.db).waiting(lead).some((r) => r.notification.meta.kind !== 'wake'))
     return { state: 'busy', why: `${STOP_FIRST}: a message is waiting for the thread's session.` }
   return { state: 'idle' }
 }

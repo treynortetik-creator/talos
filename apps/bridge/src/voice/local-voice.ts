@@ -297,6 +297,7 @@ export class LocalVoice {
     }
     mkdirSync(this.p('home'), { recursive: true })
     const run = async (argv: string[], timeoutMs: number, what: string) => {
+      signal?.throwIfAborted() // a Remove while an earlier step ran: start nothing more
       const r = await this.deps.run(argv, { env, timeoutMs })
       if (!r.ok)
         throw new InstallError(`${what} did not finish${r.stderr ? ` (${r.stderr.slice(0, 120)})` : ''}. Try again.`)

@@ -282,7 +282,7 @@ describe('cards', () => {
     const a = await makeCard()
     await h.app.resolveCard(a, 'kill', a.payload_hash)
     await h.waitNotes(1)
-    expect(h.notes[0]?.content).toContain('→ KILL. Do not run it.')
+    expect(h.notes[0]?.content).toContain('→ KILL (owner tapped "Kill draft"). Do not run it.')
     expect(h.notes[0]?.meta.payload_path).toBeUndefined()
     expect(existsSync(join(h.home, 'approved', `${a.id}.json`))).toBe(false)
     const b = await makeCard()

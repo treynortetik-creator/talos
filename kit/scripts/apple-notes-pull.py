@@ -63,7 +63,6 @@ not try. The count is reported so a silent gap never looks like an empty folder.
 
 import argparse
 import hashlib
-import html
 import os
 import re
 import subprocess
@@ -144,7 +143,6 @@ class _Text(HTMLParser):
 
     def text(self) -> str:
         s = "".join(self.parts)
-        s = html.unescape(s)
         s = s.replace(" ", " ")
         s = re.sub(r"[ \t]+", " ", s)
         s = re.sub(r"\n\s*\n\s*\n+", "\n\n", s)

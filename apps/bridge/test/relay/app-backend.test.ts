@@ -14,6 +14,7 @@ const appFile = {
   project_id: PROJECT_ID,
   environment_id: ENV_ID,
   service_id: RELAY_SERVICE_ID,
+  relay_host: '127.0.0.1',
   auto_update: true,
 }
 const REQ = (h: string) => join(h, 'relay-redeploy-request.json')
@@ -143,4 +144,19 @@ describe('relay update through the app', () => {
     expect(health.release).toBe('0.1.8')
     expect(result.code, result.err).toBe(0)
   })
+})
+
+test('disconnect reports a file removal failure', async () => {
+  const { chmodSync } = await import('node:fs')
+  const w = world()
+  setUp(w)
+  chmodSync(w.home, 0o500)
+  try {
+    const result = await cli(w, ['relay', 'disconnect'])
+    expect(result.code === 0 && existsSync(join(w.home, 'relay-connect.json'))).toBe(false)
+    expect(result.code).toBe(1)
+    expect(result.err).toContain('incomplete')
+  } finally {
+    chmodSync(w.home, 0o700)
+  }
 })

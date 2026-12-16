@@ -356,6 +356,18 @@ describe('the real kit hook', () => {
       stderr: 'pipe',
     })
 
+  test('the real hook preserves spaces inside the owner\u2019s typed answer', async () => {
+    const x = await start()
+    const proc = run(x.home, asked(Q1))
+    await eventually(() => expect(questionCards(x)).toHaveLength(1))
+    const [card] = questionCards(x) as [CardT]
+    const text = 'Use the folder "Project  Notes"'
+    await x.app.resolveCard(card, 'primary', card.payload_hash, { choice: 2, text })
+    expect(await proc.exited).toBe(0)
+    const out = JSON.parse(await new Response(proc.stdout).text())
+    expect(out.hookSpecificOutput.decision.updatedInput.answers[Q1.question]).toBe(text)
+  })
+
   test('a phone answer: the hook prints allow with the SAME questions and the answers, and nothing else', async () => {
     const x = await start()
     const proc = run(x.home, asked(Q1, Q2))
@@ -413,7 +425,7 @@ describe('the real kit hook', () => {
       { env: { PATH: process.env.PATH ?? '' } },
     )
     const lines = new TextDecoder().decode(py.stdout).trim().split('\n')
-    expect(lines).toEqual(["{'Which colour?': 'Blue x'}", '{}', '{}'])
+    expect(lines).toEqual(["{'Which colour?': 'Blue  x'}", '{}', '{}'])
     proc.kill()
   })
 })

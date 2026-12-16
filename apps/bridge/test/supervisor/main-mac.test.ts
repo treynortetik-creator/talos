@@ -341,6 +341,48 @@ it('#1555: an owner stop that holds an SDK Main off reads as stopped by the owne
   await main.stop()
 })
 
+it('#1655: an SDK Main the owner stopped says so again before run/main-state goes stale; the closed-bridge stand-in writes none', async () => {
+  const w = world('sdk')
+  const wiring = firstStartWiring(w.home, w.userHome, () => {}, {
+    readConfig: readSupervisorConfig,
+    configPath: join(w.home, 'config.json'),
+    statusPath: join(w.home, 'status-of-main.json'),
+    writePrivate: (p, t) => writeFileSync(p, t),
+  })
+  w.deps.publish = (s) => {
+    w.published.push(s)
+    wiring.publish(s)
+  }
+  const stateFile = join(w.home, 'run', 'main-state')
+  const main = w.runtime()
+  await main.attachOrStart(true)
+  expect(w.sdk.children).toHaveLength(1)
+  await main.stop() // the owner's Stop: the host's bridge stays connected, with no session, so the beat can carry "stopped"
+  expect(readFileSync(stateFile, 'utf8')).toBe('main=stopped\n')
+  // the bridge's health beat reads the file only while it is under 15 s old: a stop that stands for minutes must keep saying it
+  const before = w.published.length
+  for (let i = 0; i < 4; i++) await w.advance(main, 6)
+  expect(w.published.length).toBeGreaterThanOrEqual(before + 2)
+  expect(w.published.length).toBeLessThanOrEqual(before + 6) // every few seconds, not every tick
+  expect(readFileSync(stateFile, 'utf8')).toBe('main=stopped\n')
+  // a supervisor that starts with the owner's Stop standing only has the app's stand-in: no bridge is up, no beat could carry it,
+  // so no line is written for it (the app's own menu offers Start there)
+  const held = world('sdk')
+  const standIn = held.runtime()
+  await standIn.attachOrStart(false)
+  for (let i = 0; i < 3; i++) await held.advance(standIn, 6)
+  expect(standIn.status().phase).toBe('stopped')
+  expect(existsSync(join(held.home, 'run', 'main-state'))).toBe(false)
+  const wiring2 = firstStartWiring(held.home, held.userHome, () => {}, {
+    readConfig: readSupervisorConfig,
+    configPath: join(held.home, 'config.json'),
+    statusPath: join(held.home, 'status-of-main.json'),
+    writePrivate: (p, t) => writeFileSync(p, t),
+  })
+  wiring2.publish(standIn.status())
+  expect(existsSync(join(held.home, 'run', 'main-state'))).toBe(false)
+})
+
 it('sdk to cli waits for the turn to end, stops quietly, and the app’s pane gets the same session id back', async () => {
   const w = world('sdk')
   const main = w.runtime()

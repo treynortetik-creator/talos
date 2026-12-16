@@ -1,6 +1,6 @@
 // `/enroll#code` (spec 8.2, 5.3). Two halves: passkey, then the device key bound to the code. The code lives in the URL
 // fragment only. On iOS outside the Home Screen app the code is NOT consumed: the page offers [Copy setup link].
-import { useEffect, useRef, useState } from 'react'
+import { type RefObject, useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import {
@@ -50,6 +50,34 @@ async function markPaired(client: SocketClient) {
   if (useSession.getState().me?.first_run) markFirstRun()
 }
 
+type FollowRefs = {
+  ios: boolean
+  installed: boolean
+  run: RefObject<number>
+  codeNow: RefObject<string | null>
+  stepNow: RefObject<Step>
+  homeTimer: RefObject<ReturnType<typeof setTimeout> | undefined>
+  show: (code: string | null, step: Step) => void
+}
+
+// Only the address fragment changes, so the page is not reloaded. A new link is followed and whatever the old code was doing
+// is dropped. Back to the bare address before pairing started brings the entry form back; a pairing that is already running
+// or waiting for the Mac's answer is left alone.
+function useFollowSetupLink({ ios, installed, run, codeNow, stepNow, homeTimer, show }: FollowRefs) {
+  useEffect(() => {
+    const onHash = () => {
+      const c = parseSetupLink(location.hash)
+      if (!c && codeNow.current && stepNow.current.kind === 'ready') return show(null, { kind: 'paste' })
+      if (!c || c === codeNow.current) return
+      run.current++
+      clearTimeout(homeTimer.current) // the redirect belongs to the pairing that scheduled it, not to this new link
+      show(c, ios && !installed ? { kind: 'ios-install' } : { kind: 'ready' })
+    }
+    addEventListener('hashchange', onHash)
+    return () => removeEventListener('hashchange', onHash)
+  }, [ios, installed, run, codeNow, stepNow, homeTimer, show])
+}
+
 export function EnrollPage() {
   const nav = useNavigate()
   const client = useTalosClient() as Partial<SocketClient> & ReturnType<typeof useTalosClient>
@@ -73,25 +101,19 @@ export function EnrollPage() {
   const run = useRef(0) // which attempt is current: a new code makes an older attempt's answer stale
   const codeNow = useRef(code)
   codeNow.current = code
+  const stepNow = useRef(step)
+  stepNow.current = step
   const homeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined) // the success screen's redirect Home
 
-  // A new code can arrive while this page is open (the Mac's "Make a new code", or Start again): only the address fragment changes,
-  // so the page is not reloaded. Follow it, and drop whatever the old code was doing.
-  useEffect(() => {
-    const onHash = () => {
-      const c = parseSetupLink(location.hash)
-      if (!c || c === codeNow.current) return
-      run.current++
-      clearTimeout(homeTimer.current) // the redirect belongs to the pairing that scheduled it, not to this new link
-      setCode(c)
-      setPasted('')
-      setCopied(false) // the clipboard still holds the previous link
-      setCopyFailed(false)
-      setStep(ios && !installed ? { kind: 'ios-install' } : { kind: 'ready' })
-    }
-    addEventListener('hashchange', onHash)
-    return () => removeEventListener('hashchange', onHash)
-  }, [ios, installed])
+  // A new code can arrive while this page is open (the Mac's "Make a new code", or Start again), or Back can drop the link.
+  const show = useCallback((c: string | null, next: Step) => {
+    setCode(c)
+    setPasted('')
+    setCopied(false) // the clipboard still holds the previous link
+    setCopyFailed(false)
+    setStep(next)
+  }, [])
+  useFollowSetupLink({ ios, installed, run, codeNow, stepNow, homeTimer, show })
   useEffect(() => () => clearTimeout(homeTimer.current), [])
 
   usePendingConfirm(step, code, client.start)

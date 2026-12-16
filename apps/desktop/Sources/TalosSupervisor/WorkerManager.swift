@@ -225,6 +225,7 @@ public final class WorkerManager: @unchecked Sendable {
     var held = NoticeState()
     var noBox = NoBoxHold()
     var copyHold = CopyModeHold()
+    var refusalLog = RefusalLog()  // the key guard's refusals, said once per change (RefusalLog.swift)
     var deaf = DeafState()  // the deaf-thread alarm: the pane shows a screen Talos does not type into (WorkerDeaf.swift)
     /// A pointer typed and never seen in the input box (`WorkerNotice.unseenKind`): since when, and its one notice.
     var unseenHold = NoBoxHold()

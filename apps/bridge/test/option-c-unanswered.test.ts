@@ -169,6 +169,60 @@ describe('a worker that ends after claiming', () => {
     expect(rows(hub)).toHaveLength(1)
   })
 
+  test('a refused card does not settle the owner message as answered', async () => {
+    const { hub } = await claimed()
+    const w = worker as Bridge
+    const client = w.hubClient!
+    const out = client.out.bind(client)
+    client.out = async (frame, ms) =>
+      frame.type === 'card.create'
+        ? { t: 'ack', frame_id: frame.id, state: 'refused', code: 'not_sent', message: 'card was not sent' }
+        : out(frame, ms)
+    const result = await w.callTool('card', {
+      thread_id: 'trip',
+      kind: 'decision',
+      title: 'Choose a date',
+      primary_label: 'Choose',
+      kill_label: 'Cancel',
+      risk: 'low',
+      origin: 'chat',
+      destination: [],
+    })
+    expect(result.isError).toBe(true)
+    expect(result.content[0]?.text).toContain('card was not sent')
+    writeWorkers(hub.home, { state: 'parked' })
+    await untilSettled(hub)
+    await ticks(hub)
+    expect(rows(hub)).toHaveLength(1)
+  })
+
+  test('a card the hub sent whose ack was lost still settles the owner message as answered', async () => {
+    const { hub } = await claimed()
+    const w = worker as Bridge
+    const client = w.hubClient!
+    const out = client.out.bind(client)
+    client.out = async (frame, ms) => {
+      if (frame.type !== 'card.create') return out(frame, ms)
+      await out(frame, ms) // the hub takes and sends the card; only its answer back is lost
+      return { t: 'ack', frame_id: frame.id, state: 'refused', code: 'timeout', message: 'no answer' }
+    }
+    const result = await w.callTool('card', {
+      thread_id: 'trip',
+      kind: 'decision',
+      title: 'Choose a date',
+      primary_label: 'Choose',
+      kill_label: 'Cancel',
+      risk: 'low',
+      origin: 'chat',
+      destination: [],
+    })
+    expect(result.isError).toBe(true)
+    writeWorkers(hub.home, { state: 'parked' })
+    await untilSettled(hub)
+    await ticks(hub)
+    expect(rows(hub)).toHaveLength(0)
+  })
+
   test('a run that was parked or failed leaves one row, however many messages and ticks', async () => {
     const { hub } = await claimed(3)
     writeWorkers(hub.home, { state: 'parked', restarts: [new Date().toISOString()] })

@@ -12,6 +12,11 @@ No Google API keys, no OAuth consent screen, no third party.
 The script trades the claim code for the signing secret on its first run. The code works once and expires after 30
 minutes, so the pasted text never holds a live secret. If the claim fails, make a fresh script in the app.
 
+## Update the script
+
+A fix to the script reaches you only when you paste the updated script into your Apps Script project (your connection and
+settings are kept). The Gmail work connection uses the same script, so paste it there too.
+
 ## What it sends
 
 Every 5 minutes: new messages matching the search (default `in:inbox category:primary`), with a 300 character preview.

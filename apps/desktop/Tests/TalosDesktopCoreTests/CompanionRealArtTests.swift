@@ -30,7 +30,7 @@ struct CompanionRealArtTests {
     let a = try CompanionAtlas.decode(data).get()
     #expect(a.grids[.ember] == .init(columns: 11, rows: 1), "the real manifest states the ember grid")
     #expect(a.grids[.miniEmber] == .init(columns: 4, rows: 1))
-    for s in CompanionAtlas.Sheet.allCases {
+    for s in CompanionAtlas.Sheet.allCases where s != .talosTree {  // the tree sheet is the Christmas folder's alone (CompanionArtShippedTests)
       for scale in [1, 2] {
         let url = Self.dir.appendingPathComponent(s.fileName(scale: scale))
         let src = try #require(CGImageSourceCreateWithURL(url as CFURL, nil), "\(url.lastPathComponent) is missing or unreadable")
@@ -46,13 +46,13 @@ struct CompanionRealArtTests {
     let a = try CompanionAtlas.decode(data).get()
     #expect(a.rejected.isEmpty, "rejected clips: \(a.rejected)")
     // `sleep-loop` is optional art: until it ships the nap keeps its still (pinned by the sleep-loop test below).
-    for name in CompanionAtlas.knownClips where name != "sleep-loop" || a.clip(name) != nil {
+    for name in CompanionAtlas.knownClips where (name != "sleep-loop" && name != "xmas-tree" && name != "xmas-eyes") || a.clip(name) != nil {
       let clip = try #require(a.clip(name), "\(name)")
       if name == "statue" {
         #expect(clip.ember == nil, "the statue has no glow")
         continue
       }
-      if clip.sheet == .talosLife || clip.sheet == .talosLoops {
+      if [.talosLife, .talosLoops, .talosActsA, .talosActsB, .talosTree].contains(clip.sheet) {
         // The antics carry their own glow in the body (it breathes with the pose), so no ember layer sits over them.
         #expect(clip.ember == nil && a.emberRect(for: clip, col: clip.still) == nil, "\(name): no ember layer over an antic")
         continue
@@ -323,7 +323,7 @@ struct CompanionRealArtTests {
       return
     }
     // Only review and waving are left of the idle pool: a bundle without the sheet never has the rest picked.
-    #expect(Set(a.manifest.antics(among: CompanionModel.idleAntics.keys).keys) == ["review", "waving", "idle-look"], "the look around is on the loops sheet, which this bundle still has")
+    #expect(Set(a.manifest.antics(among: CompanionModel.idleAntics.keys).keys) == ["review", "waving", "idle-look", "doze", "tinker-gear", "read-scroll", "water-plant", "cheer", "facepalm", "peek"], "the acts are on their own sheets and the look around is on the loops sheet, which this bundle still has")
     #expect(a.manifest.clip("nap") == nil)
   }
 

@@ -1,7 +1,7 @@
 // With the extra lock on, Main and every thread start with `--strict-mcp-config` and an MCP file Talos writes itself (guards/os-sandbox-mcp.ts,
 // supervisor/locked-mcp.ts): the owner's servers, each one checked, in a place a session can neither read nor write. With the lock off nothing
 // changes. Throwaway trees and fake programs; nothing is started. Fictional servers and fake secrets only.
-import { afterAll, afterEach, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, test as bunTest, describe, expect } from 'bun:test'
 import {
   chmodSync,
   existsSync,
@@ -25,7 +25,6 @@ import {
   osSandboxPreflight,
   osSandboxSettings,
 } from '../src/guards/os-sandbox.ts'
-import { trustedBridge } from '../src/guards/os-sandbox-folder.ts'
 import { configuredFolders, foldMcpFlags, mcpLauncherPath } from '../src/guards/os-sandbox-mcp.ts'
 import { launcherText, MCP_CWD } from '../src/guards/os-sandbox-mcp-harden.ts'
 import { HOME_WRITE_DENIED } from '../src/guards/rules.ts'
@@ -33,9 +32,17 @@ import { mcpEntry } from '../src/mcp-config.ts'
 import { sayLaunch } from '../src/supervisor/launch-notes.ts'
 import { foldsCase } from '../src/supervisor/worker-policy.ts'
 import { workerPlanner } from '../src/supervisor/workers-wiring.ts'
+import { lockRecord } from './lock-record.ts'
 import { cleanupReleases, sealedRelease } from './supervisor/kit-release-fixture.ts'
 
 afterAll(cleanupReleases)
+// every test here starts from the record of Talos's own bridge: with none (the clone sits in a temp folder) they all skip, and say why
+const { record: bridgeRecord, reason: noRecord } = lockRecord()
+if (noRecord) console.warn(`skipping the lock tests: ${noRecord}`)
+const test = Object.assign((...a: Parameters<typeof bunTest>) => (noRecord ? bunTest.skip : bunTest)(...a), {
+  // skip: with no record of the bridge every lock test skips (see above); otherwise the caller's condition decides
+  skipIf: (skip: boolean) => (noRecord ? bunTest.skip : bunTest.skipIf(skip)),
+})
 // the fence refuses a case-folding temp folder (a Mac's): thread plans run where the temp folder is case-exact, as worker-mcp.test.ts's do
 const onCaseExactTmp = test.skipIf(foldsCase(realpathSync(tmpdir()))) // skip: a Mac's temp folder folds case and the fence refuses it
 
@@ -97,7 +104,7 @@ function world(
   put(join(w.talosHome, 'config.json'), o.lock === false ? '{}' : '{"os_sandbox":true}')
   // the guards, which the lock needs for Main (they carry the deny on the lock's own files)
   if (o.lock !== false) put(join(w.talosHome, 'guards', 'settings.json'), { permissions: { deny: [] } })
-  const b = trustedBridge() as { bun: string; bridgeDir: string }
+  const b = bridgeRecord as { bun: string; bridgeDir: string }
   put(join(w.agent, '.mcp.json'), {
     mcpServers: { 'talos-app': mcpEntry(b.bridgeDir, w.talosHome, w.agent, b.bun), ...(o.project ?? {}) },
   })
@@ -217,7 +224,7 @@ describe('Main with the lock on', () => {
     mkdirSync(join(repo, '.git', 'worktrees', 'wt'), { recursive: true })
     put(join(repo, '.git', 'worktrees', 'wt', 'commondir'), '../..\n')
     put(join(wt, '.git'), `gitdir: ${join(repo, '.git', 'worktrees', 'wt')}\n`)
-    const b = trustedBridge() as { bun: string; bridgeDir: string }
+    const b = bridgeRecord as { bun: string; bridgeDir: string }
     put(join(wt, '.mcp.json'), { mcpServers: { 'talos-app': mcpEntry(b.bridgeDir, w.talosHome, wt, b.bun) } })
     put(join(w.userHome, '.claude.json'), { projects: { [repo]: { mcpServers: { fromrepo: npx() } } } })
     const r = mainLaunchArgs(['--x'], w.talosHome, {

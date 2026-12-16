@@ -114,6 +114,8 @@ struct KeyGuardIntegrationTests {
     #expect(!pane().contains("\u{276F}\u{00A0}Talos"), "nothing typed into the box")
     #expect(log.all.count == 1, "once: \(log.all)")
     #expect(completeLines(audit).contains { $0.contains("key_refused thread=trip intent=box-empty why=row_under_box") }, "\(completeLines(audit))")
+    // issue 1586: seconds of ticks on the same screen are one line, not one per tick
+    #expect(completeLines(audit).filter { $0.contains("key_refused thread=trip intent=box-empty") }.count == 1, "\(completeLines(audit))")
     #expect(completeLines(audit).contains { $0.contains("deaf_thread thread=trip step=notice") }, "\(completeLines(audit))")
 
     // Main handled two messages and a scheduled run for this thread meanwhile (the bridge's tally); another thread's do not count

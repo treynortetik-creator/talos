@@ -51,6 +51,9 @@ export const RelayConnectFile = z
     workspace_id: RailwayId.optional(),
     /** The relay's public host, as a bare hostname. */
     domain: Hostname.optional(),
+    /** The relay host (from this install's relay address) the connection was made for, whether or not a service domain matched it.
+     *  A redeploy happens only while the configured relay host is still this one. The Talos app must write it too (via "app"). */
+    relay_host: Hostname.optional(),
     service_name: PlainName.optional(),
     environment_name: PlainName.optional(),
     /** Redeploy the relay when a new release appears (`talos-app relay auto on|off`). */

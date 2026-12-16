@@ -24,6 +24,9 @@ export function onThreadSessionControl(
   if (ctx.session.hasResult(f.control_id)) ctx.session.resend(f.control_id)
   else if (f.action === 'rewind') {
     return rewindChat(ctx, f, workers).finally(finish)
+  } else if (f.action === 'main_take') {
+    // recorded at once (the take is accepted when it is stamped); Main's hand-overs go on in the background
+    ctx.session.recordResult(f.control_id, signedBeforeReset(ctx.store, f.ts) ? RESET_REFUSAL : mainTake(ctx, f))
   } else if (f.action === 'cancel_wake') {
     if (signedBeforeReset(ctx.store, f.ts)) ctx.session.recordResult(f.control_id, RESET_REFUSAL)
     else {
@@ -64,6 +67,27 @@ async function cancelWake(ctx: BridgeContext, f: Of<'thread.session.control'>) {
     })
   } finally {
     cancelling.delete(f.control_id)
+  }
+}
+
+/**
+ * The owner's tap on a thread's "N messages waiting · Have Main take it" line. The same take as the card's primary button (thread-offers.ts),
+ * for the list whose hash the owner saw; refused in plain words when the list changed. The answer is "accepted, Main is taking N" as soon as the
+ * take is stamped (nothing awaits Main), so a replay of the frame (or of the control) is answered from the stored result and never takes again;
+ * the hand-overs, which can be slow, run on after it and a stop in the middle is finished by the next start.
+ */
+function mainTake(ctx: BridgeContext, f: Of<'thread.session.control'>): { ok: boolean; text: string } {
+  if (!ctx.threadOffers)
+    return { ok: false, text: 'Waiting messages are not kept on this bridge, so nothing was handed to Main.' }
+  try {
+    const { ok, text } = ctx.threadOffers.takeFromLine(f.thread_id, f.ids_hash ?? '')
+    return { ok, text }
+  } catch (e) {
+    ctx.log.warn('waiting line take failed', { error: (e as Error).message })
+    return {
+      ok: false,
+      text: 'Talos could not hand the waiting messages to Main. Check the thread before trying again.',
+    }
   }
 }
 

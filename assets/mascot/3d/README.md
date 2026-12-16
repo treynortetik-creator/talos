@@ -111,6 +111,9 @@ Needs the same tools as the web build (Blender 5.x, numpy, Pillow, scipy). `TALO
 |---|---|---|---|
 | `talos-2x.png`, `talos-1x.png` | 8x9 | 192x208, 96x104 | `idle`, `running-right`, `running-left`, `waving`, `jumping`, `failed`, `waiting`, `running`, `review` |
 | `talos-ext-2x.png`, `-1x` | 8x3 | same | `talking`, `statue`, `landed` |
+| `talos-acts-a-2x.png`, `-1x` | 32x3 | same | the acts, first half (see below): the doze, the gear, the scroll. In both sets |
+| `talos-acts-b-2x.png`, `-1x` | 24x4 | same | the acts, second half: the watering can, cheer, facepalm, peek. In both sets |
+| `talos-tree-2x.png`, `-1x` | 60x2 | same | **the Christmas set only** (`christmas/`): the tree beat and the eye twinkle |
 | `ember-2x.png`, `-1x` | 11x1 | same | eye and core glow alone, for the stepped opacity layer: one cell per clip that can hold still, cut from that clip's `still` pose (see below). **Amends the 1x1 row of spec 9.1** |
 | `mini-2x.png`, `-1x` | 4x1 | 88, 44 | tondo busts: pleased, worried, waiting, statue (gear hidden, part lines 2.4x heavier, clipped to a circle with a cream ring) |
 | `mini-ember-2x.png`, `-1x` | 4x1 | 88, 44 | the bust's eye and core glow, in the column of its state (`pleased`, `worried`, `waiting`; the statue's column is empty). **Amends the 1x1 row of spec 9.1** |
@@ -160,6 +163,44 @@ the files are plain `optimize=True` PNGs and the plain set goes over the limits 
 `running-right` / `running-left`: 8 art cells (one leg cycle) played twice, 16 frames of 83 ms, the window moving 48 pt/s, so a planted foot slides back
 8 px per cell at 2x (`talos_clips.c_walk`). Both walks keep the shared window (`AIRBORNE` in `atlas.py` and `check_atlas.py`). `sleep-loop` (loops sheet,
 row 5): 20 cells of 360 ms, two breaths, Z's on three props; cell 0 is the settle's last cell. `tools/preview_walk_sleep.py` makes before/after GIFs.
+
+## Acts (the `talos-acts-a` and `talos-acts-b` sheets) and December's tree (the `talos-tree` sheet)
+
+Ported from the batch-1 art (commit 0596a206b, 2026-12-01, never landed) onto the planted-foot walk and the folder-per-season layout. The cells are not
+doubled and the walks, the border and the look are main's. The new clips are pose functions in `talos_clips.py` and the props are new rigid parts in
+`talos_build.py` (added after every older part, so no older part's ID changes; each is hidden unless a pose shows it).
+
+| clip | cells | plays | what he does |
+|---|---|---|---|
+| `doze` (sheet a, row 0) | 32 | 5.4 s | one row, both halves: he yawns, nods off standing up (head down, eyes shut and dim, Z's), then wakes with a start, a hop and a head shake |
+| `fall-asleep`, `wake-up` | cells 0-15, 15-31 of the doze row | 1.65 s + 0.4 s hold, 2.7 s | the two halves on their own: the wake starts on the cell the fall ends on |
+| `tinker-gear` (a, row 1) | 20 | 2.2 s | takes a brass gear out in his left clamp, spins it, taps it twice, nods, puts it away |
+| `read-scroll` (a, row 2) | 20 | 2.6 s | unrolls a scroll in front of his chest, reads (the eyes scan), nods, rolls it up |
+| `water-plant` (b, row 0) | 24 | 2.64 s | a potted plant by his right foot; he tips a watering can over it and the plant perks up |
+| `cheer` (b, row 1) | 16 | 1.28 s | both clamps up, two hops, the beaming face |
+| `facepalm` (b, row 2) | 16 | 1.76 s | his right clamp over his eyes, a slow head shake, a sweat drop |
+| `peek` (b, row 3) | 16 | 1.76 s | leans in from the screen-left edge of his cell (the rest of him out of sight), looks at you, blinks, smiles, leans out |
+| `xmas-tree` (Christmas set, `talos-tree` row 0) | 60 | 5.93 s | pulls a little tree from behind his back, plants it, walks round it with both claws held in, steps up behind it and puts the star on, walks home |
+| `xmas-eyes` (Christmas set, `talos-tree` row 1) | 12 | 1.39 s | the idle stance, the eyes twinkle amber, red, green, red, green, amber |
+
+The Christmas set has the hat on every one of them (`santa()`, the crest hidden), the same as every other clip there. The tree sheet exists only in
+`christmas/` and its two clips only in that folder's `companion.json`; the plain manifest does not name them.
+
+```bash
+python3 assets/mascot/3d/tools/atlas.py build --only acts            # writes talos-acts-{a,b}-{1x,2x}.png (no manifest) in about 3 min on a GPU
+python3 assets/mascot/3d/tools/atlas.py build --only acts --season christmas --out apps/desktop/Resources/companion
+python3 assets/mascot/3d/tools/atlas.py build --only tree --season christmas --out apps/desktop/Resources/companion
+```
+
+Windows: `BLENDER` may point at a small wrapper that runs `blender.exe` and turns `/home/...` arguments into `\\wsl$\...` paths (and lists the
+`TALOS_*` switches in `WSLENV`); nothing else in the tools is platform-specific. The rendered bytes can differ from a Mac's by GPU noise, so a
+sheet is committed from one machine and compared with `same_art`, never byte for byte across machines.
+
+`peek` and the tree keep the one shared window in every cell (`ACTS_FIXED` in `talos_clips.py`): peek leaves its cell on
+purpose and the tree walks in depth, so neither has a sole on the anchor row. The cheer's hops and the doze's wake-up start are airborne cells
+(`ACTS_AIR`), like the jump's. `check_atlas.py` carries the same waivers: peek may cross its cell's left edge, and the tree is out of the feet
+and keyline checks, never the border one. One acts sheet would be 34 MiB decoded at 2x, over the 19 MiB cap every sheet is held to, so the clips are on two: sheet a (32 wide, the doze row is both
+halves) and sheet b (24 wide) are 14.6 MiB each at 2x. The cells are the same ones, only laid out in two grids.
 
 ## Idle antics (the desktop companion's `talos-life` sheet)
 

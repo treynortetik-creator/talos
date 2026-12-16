@@ -367,4 +367,35 @@ describe('reply with voice_text and a slow TTS command', () => {
     g.finish(g.audio())
     await Promise.all([first, second])
   })
+
+  test('a missing attachment leaves no voice upload behind after reply fails', async () => {
+    h = await startHarness({ env: ttsOk })
+    const ctx = h.bridge.ctx
+    const dir = tempHome('voice-files-')
+    const path = join(dir, 'spoken.mp3')
+    writeFileSync(path, 'sample audio')
+    const ready = Promise.withResolvers<TtsResult>()
+    ctx.speak!.synthesizeForReply = () => ready.promise
+    const upload = ctx.media.upload.bind(ctx.media)
+    const uploads: ReturnType<typeof upload>[] = []
+    ctx.media.upload = (...args) => {
+      const result = upload(...args)
+      uploads.push(result)
+      return result
+    }
+    const result = await h.bridge.callTool('reply', {
+      thread_id: 'general',
+      text: 'Full reply',
+      voice_text: 'Spoken reply',
+      files: [join(dir, 'missing.txt')],
+    })
+    expect(result.isError).toBe(true)
+    ready.resolve({ ok: true, path, mime: 'audio/mpeg', ext: 'mp3' })
+    await ready.promise
+    await Promise.all(uploads)
+    expect({ replies: h.relay.rec.of('reply', 'from_bridge').length, media: h.relay.media.size }).toEqual({
+      replies: 0,
+      media: 0,
+    })
+  })
 })

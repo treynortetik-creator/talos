@@ -1,5 +1,6 @@
 // scripts/live-fence.sh against a fake HOME with launchctl and pgrep stubs on PATH. Nothing here runs the real launchctl or
 // touches the real Talos install.
+
 import { spawn, spawnSync } from 'node:child_process'
 import {
   chmodSync,
@@ -16,6 +17,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
+import { timeFactor } from '../packages/testkit/src/time-factor.ts'
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), 'live-fence.sh')
 const RT = dirname(process.execPath) // where node is: the fence reads desktop.json with bun or node, never python
@@ -78,7 +80,7 @@ describe('live-fence.sh', () => {
 
   it('TALOS_LIVE_FENCE_NO_LOCK=1 (ci-local runs steps at once) lets two runs share a worktree', async () => {
     const r = rig({ loaded: true })
-    const first = spawn('bash', [SCRIPT, '--', 'sleep', '2'], {
+    const first = spawn('bash', [SCRIPT, '--', 'sleep', '60'], {
       cwd: r.wt,
       env: {
         PATH: `${r.bin}:${RT}:/usr/bin:/bin`,
@@ -182,12 +184,15 @@ describe('live-fence.sh', () => {
 
   it('refuses a second run in the same worktree', async () => {
     const r = rig({ loaded: true })
-    const first = spawn('bash', [SCRIPT, '--', 'sleep', '2'], {
+    const first = spawn('bash', [SCRIPT, '--', 'sleep', '60'], {
       cwd: r.wt,
       env: { PATH: `${r.bin}:${RT}:/usr/bin:/bin`, HOME: r.home, TALOS_LIVE_CLONE: join(r.root, 'none') },
     })
-    for (let i = 0; i < 100 && !existsSync(join(r.wt, '.git/live-fence.lock/pid')); i++)
+    // The script snapshots the install (node, pgrep, launchctl) before it takes the lock: under a full gate that takes seconds.
+    const until = Date.now() + 20_000 * timeFactor()
+    while (Date.now() < until && !existsSync(join(r.wt, '.git/live-fence.lock/pid')))
       await new Promise((ok) => setTimeout(ok, 50))
+    expect(existsSync(join(r.wt, '.git/live-fence.lock/pid'))).toBe(true)
     const second = r.run(['true'])
     expect(second.status).toBe(66)
     expect(second.stderr).toContain('already going in this worktree')

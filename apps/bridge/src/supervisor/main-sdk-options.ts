@@ -50,14 +50,18 @@ export function mainSdkOptions(
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!
     if (
-      a === '--remote-control' ||
       a.startsWith('--remote-control=') ||
       a.startsWith('--rc=') ||
       a.startsWith('--dangerously-load-development-channels=') ||
       a.startsWith('--channels=')
     )
       continue
-    if (a === '--rc' || a === '--dangerously-load-development-channels' || a === '--channels') {
+    if (
+      a === '--remote-control' ||
+      a === '--rc' ||
+      a === '--dangerously-load-development-channels' ||
+      a === '--channels'
+    ) {
       while (args[i + 1] && !args[i + 1]!.startsWith('-')) i++
       continue
     }
@@ -72,6 +76,7 @@ export function mainSdkOptions(
     }
     if (['--model=', '--effort=', '--setting-sources='].some((flag) => a.startsWith(flag))) continue
     if (a.startsWith('--settings=')) argv.push('--settings', a.slice(11))
+    else if (a.startsWith('--mcp-config=')) argv.push(`--mcp-config=${resolve(cfg.agentDir, a.slice(13))}`)
     else argv.push(a)
   }
   argv.push(`--setting-sources=${sources.join(',')}`, resume ? '--resume' : '--session-id', id)

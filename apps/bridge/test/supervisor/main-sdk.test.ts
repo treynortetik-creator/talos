@@ -35,6 +35,7 @@ import {
   mainSwitchPending,
   raiseMainWake,
 } from '../../src/main-wake.ts'
+import { readMcpOff, setMcpOff } from '../../src/mcp-off.ts'
 import { UsagePool } from '../../src/router/usage-pool.ts'
 import { sdkDesktopPath } from '../../src/sdk-thread/default-runtime.ts'
 import { TerminalFlip } from '../../src/sdk-thread/terminal-flip.ts'
@@ -461,6 +462,23 @@ it('leaves an explicit MCP config with the SDK even when the supervisor holds th
     w.host.halt()
     await w.host.idle()
     releaseLock(w.home)
+  }
+})
+
+it('both spellings of a relative MCP config start Main', async () => {
+  for (const args of [['--mcp-config', 'servers.json'], ['--mcp-config=servers.json']]) {
+    const w = world()
+    writeJsonAtomic(join(w.home, 'servers.json'), {
+      mcpServers: { 'talos-app': { command: 'owner-bridge' } },
+    })
+    w.cfg.args.push(...args)
+    w.save()
+    try {
+      await w.host.start()
+      expect(w.host.status().phase, args.join(' ')).toBe('running')
+    } finally {
+      await w.host.stop()
+    }
   }
 })
 
@@ -2665,6 +2683,35 @@ it('writes the SDK tool-server list for the app at start and after a /mcp comman
   await w.host.stop({ quiet: true })
 })
 
+// A server the owner switched off is denied at the next launch, so the SDK stops reporting it. It must still be listed (as off) and be
+// switchable back on, and Main's own list file must say so.
+it('keeps a switched-off server listed as off after a restart, and /mcp enable turns it back on', async () => {
+  const w = world(true, {
+    mcp: [{ name: 'notes', status: 'connected', scope: 'user', tools: [{ name: 'a' }] }],
+    commands: [{ name: 'compact' }],
+  })
+  setMcpOff(w.home, 'files', true)
+  await w.host.attachOrStart(true)
+  const child = w.sdk.last()
+  child.init()
+  await flush()
+  await flush()
+  expect(readMainMcpServers(w.home, w.id)).toEqual([
+    { name: 'notes', status: 'connected', scope: 'user', tools: 1 },
+    { name: 'files', status: 'disabled' },
+  ])
+  expect((await mainCommand(w, '/mcp')).text).toBe('notes: connected\nfiles: disabled')
+  expect((await mainCommand(w, '/mcp enable files')).ok).toBe(true)
+  expect(readMcpOff(w.home)).toEqual([])
+  expect(child.toggles).toEqual([]) // the SDK never started it, so there is nothing to toggle
+  await flush()
+  expect(readMainMcpServers(w.home, w.id)).toEqual([
+    { name: 'notes', status: 'connected', scope: 'user', tools: 1 },
+    { name: 'files', status: 'pending' },
+  ])
+  await w.host.stop({ quiet: true })
+})
+
 it('types an SDK command into idle Main as a turn, and tells a busy Main to wait', async () => {
   const w = world(true, { commands: [{ name: 'compact' }] })
   await w.host.attachOrStart(true)
@@ -3341,4 +3388,16 @@ it('Main with an explicit MCP file is never set live (its talos-app comes from t
   await w.advance(1)
   expect(child.mcpSets).toHaveLength(0)
   await w.host.stop({ quiet: true })
+})
+
+it('named Remote Control does not prevent SDK startup', async () => {
+  const w = world()
+  w.cfg.args.push('--remote-control', 'workstation')
+  w.save()
+  try {
+    await w.host.start()
+    expect(w.host.status().phase).toBe('running')
+  } finally {
+    await w.host.stop()
+  }
 })

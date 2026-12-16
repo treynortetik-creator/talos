@@ -251,6 +251,8 @@ public enum BoxFrame {
   struct RowReading {
     var kind: RowKind
     var unknown: [String]
+    /// The row carried the auto-updater's notice (`withoutUpdateNotice`); at most one row under the box may.
+    var notice = false
   }
 
   /// How one row reads: accepted, or refused (with, when it was refused for a part's shape or an unseen mode head, that shape).
@@ -264,6 +266,26 @@ public enum BoxFrame {
   /// that text, the last part of a row that has other parts before it. Anywhere else (not last, twice, on a row of its own, with a letter or a
   /// word after it) it is no known part, and `unknownPart` never takes a part that starts with it. box-frame.ts, the same.
   static let remoteMarker = "/rc"
+
+  /// The auto-updater's notice Claude Code draws on a status row (issue 1586's real capture: `✔ Update installed · Restart to update`, older builds
+  /// `… to apply`): a part `✔ Update installed` (or `✓`) with, straight after it, `Restart to update` or `Restart to apply`, or as the LAST part of the
+  /// row that one cut at the pane's edge (`Restart t…`: at least `Restart t`, then `…`). Only the pair is known, once on a row: either part alone,
+  /// a second pair, or other words give no known part. Returns `ps` without the pair, and whether there was one.
+  static func withoutUpdateNotice(_ ps: [String]) -> (parts: [String], notice: Bool) {
+    guard let i = ps.firstIndex(where: { matches(updateInstalled, jsTrim($0)) }), i + 1 < ps.count else { return (ps, false) }
+    let next = jsTrim(ps[i + 1])
+    var ok = restartWords.contains(next)
+    if !ok, i + 1 == ps.count - 1, next.hasSuffix("…") {
+      let head = String(next.dropLast())
+      ok = head.count >= 9 && restartWords.contains { $0.hasPrefix(head) && $0 != head }
+    }
+    guard ok else { return (ps, false) }
+    var out = ps
+    out.removeSubrange(i...(i + 1))
+    return (out, true)
+  }
+  static let updateInstalled = try! NSRegularExpression(pattern: #"^[✔✓] Update installed\z"#)
+  static let restartWords = ["Restart to update", "Restart to apply"]
 
   /// `ps` without a last part that is the Remote Control marker (`remoteMarker`), when other parts come before it.
   static func withoutRemoteMarker(_ ps: [String]) -> [String] {
@@ -281,13 +303,15 @@ public enum BoxFrame {
     if hasHiddenScalars(raw) { return .refused(shape: nil) }
     let c = digitsAsN(raw)
     if c.isEmpty { return .row(RowReading(kind: .claude, unknown: [])) }
-    let ps = withoutRemoteMarker(parts(raw))
-    if claudeParts(ps) { return .row(RowReading(kind: .claude, unknown: [])) }
+    let (ps, notice) = withoutUpdateNotice(withoutRemoteMarker(parts(raw)))
+    // the notice alone on its row
+    if ps.isEmpty { return .row(RowReading(kind: .claude, unknown: [], notice: notice)) }
+    if claudeParts(ps) { return .row(RowReading(kind: .claude, unknown: [], notice: notice)) }
     let first = jsTrim(ps[0])
     let current = matches(talosStatusLine, first)
     let ours = current || matches(oldRecorderRow, first)
     let rest = Array(ps.dropFirst())
-    if ours && claudeParts(rest) { return .row(RowReading(kind: .recorder, unknown: [])) }
+    if ours && claudeParts(rest) { return .row(RowReading(kind: .recorder, unknown: [], notice: notice)) }
     // only a mode head seen in the captures, or Talos's current row, opens unknown parts. A mode head of the general mode-part shape
     // that is not one of them: the row reads exactly (refused), and the head's shape is audited
     let head = matches(modeHead, first)
@@ -305,7 +329,7 @@ public enum BoxFrame {
       unknown.append(jsTrim(p))
     }
     guard unknown.count <= unknownPartsPerRow else { return .refused(shape: nil) }
-    return .row(RowReading(kind: current ? .recorder : .claude, unknown: unknown))
+    return .row(RowReading(kind: current ? .recorder : .claude, unknown: unknown, notice: notice))
   }
 
   static func readRow(_ row: String) -> RowReading? {
@@ -349,6 +373,7 @@ public enum BoxFrame {
     guard bottomRule + 1 < rows.count else { return nil }
     var talosRows = 0
     var unknownRows = 0
+    var notices = 0
     // the agents panel as one block (`panelRow`): `⏺ main` (none yet), its agent rows, "↓ N more" last
     var open = false, done = false, agents = 0
     func refuse(_ i: Int, panelRelated: Bool) -> (row: String, panel: String?) {
@@ -380,6 +405,11 @@ public enum BoxFrame {
       if DialogMatcher.isFrameRule(rows[i]) { return (String(rows[i].trimmingCharacters(in: .whitespaces).prefix(20)), nil) }
       guard let read = readRow(rows[i]) else { return refuse(i, panelRelated: inBlock) }
       let kind = read.kind
+      // the auto-updater's notice is one row under the box at most
+      if read.notice {
+        notices += 1
+        if notices > 1 { return (DialogMatcher.clean(rows[i]), nil) }
+      }
       // parts Talos does not know: on one row under the box at most
       if !read.unknown.isEmpty {
         unknownRows += 1

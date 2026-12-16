@@ -26,6 +26,7 @@ import { ThreadSearchPanel, threadSearchMemo } from '../search/ThreadSearchPanel
 import { useMediaQuery } from '../settings/useMedia.ts'
 import { SessionPill } from '../thread-sessions/SessionStatus.tsx'
 import { rowShowsSession, useSessionWords } from '../thread-sessions/useSessionWords.ts'
+import { WaitingLine } from '../thread-sessions/WaitingLine.tsx'
 import { ArchivedBanner } from './ArchivedBanner.tsx'
 import { Banners } from './Banners.tsx'
 import { ItemSheet } from './ItemSheet.tsx'
@@ -226,6 +227,7 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
             footer={<WorkingLine threadId={threadId} />}
           />
         )}
+        <WaitingLine threadId={threadId} />
         <StoppedStrip threadId={threadId} />
         <WorkingRow threadId={threadId} />
         <Composer threadId={threadId} placeholder={isInbox ? 'Ask about your inbox' : `Message ${agent}`} />

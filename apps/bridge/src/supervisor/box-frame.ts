@@ -186,7 +186,28 @@ const REMOTE_MARKER = '/rc'
 const withoutRemoteMarker = (parts: string[]): string[] =>
   parts.length >= 2 && parts[parts.length - 1] === REMOTE_MARKER ? parts.slice(0, -1) : parts
 
-type RowKind = { kind: 'claude' | 'recorder'; unknown: string[] } | { kind: null; refused?: string }
+/**
+ * The auto-updater's notice Claude Code draws on a status row (issue 1586's real capture: `✔ Update installed · Restart to update`, older
+ * builds `… to apply`): a part `✔ Update installed` (or `✓`) with, straight after it, `Restart to update` or `Restart to apply`, or as the
+ * LAST part of the row that one cut at the pane's edge (`Restart t…`: at least `Restart t`, then `…`). Only the pair is known, once on a
+ * row: either part alone, a second pair or other words give no known part. Returns the parts without the pair, and whether there was one.
+ * BoxFrame.swift `withoutUpdateNotice`, the same.
+ */
+const UPDATE_INSTALLED = /^[✔✓] Update installed$/
+const RESTART_WORDS = ['Restart to update', 'Restart to apply']
+function withoutUpdateNotice(parts: string[]): { parts: string[]; notice: boolean } {
+  const i = parts.findIndex((p) => UPDATE_INSTALLED.test(p))
+  const next = parts[i + 1]
+  if (i < 0 || next === undefined) return { parts, notice: false }
+  let ok = RESTART_WORDS.includes(next)
+  if (!ok && i + 1 === parts.length - 1 && next.endsWith('…')) {
+    const head = next.slice(0, -1)
+    ok = [...head].length >= 9 && RESTART_WORDS.some((w) => w !== head && w.startsWith(head))
+  }
+  return ok ? { parts: [...parts.slice(0, i), ...parts.slice(i + 2)], notice: true } : { parts, notice: false }
+}
+
+type RowKind = { kind: 'claude' | 'recorder'; unknown: string[]; notice?: boolean } | { kind: null; refused?: string }
 /**
  * Claude Code's own status row (or blank), the usage recorder's row (its first part; Claude's parts may follow), or neither (with
  * the refused part's shape when the row was open to unknown parts and one failed the shape).
@@ -196,7 +217,9 @@ function rowKind(row: string): RowKind {
   if (HIDDEN.test(raw.replace(/\t/g, ' '))) return { kind: null }
   const c = raw.replace(/\d+/g, 'N')
   if (c === '') return { kind: 'claude', unknown: [] }
-  const parts = withoutRemoteMarker(raw.split(/\s{2,}| · /).map((p) => p.trim()))
+  const { parts, notice } = withoutUpdateNotice(withoutRemoteMarker(raw.split(/\s{2,}| · /).map((p) => p.trim())))
+  // the notice alone on its row
+  if (parts.length === 0) return { kind: 'claude', unknown: [], notice }
   const head = parts[0] as string
   const known = (p: string, i: number) =>
     STATUS_PARTS.some((r) => r.test(p.replace(/\d+/g, 'N'))) || (i === parts.length - 1 && cutPart(p))
@@ -224,7 +247,7 @@ function rowKind(row: string): RowKind {
     unknown.push(p)
   }
   if (unknown.length > UNKNOWN_PER_ROW) return { kind: null }
-  return { kind: recorder || old ? 'recorder' : 'claude', unknown }
+  return { kind: recorder || old ? 'recorder' : 'claude', unknown, notice }
 }
 
 /**
@@ -239,6 +262,7 @@ export function strangeRowUnder(
 ): string | null {
   let recorder = 0
   let open = 0
+  let notices = 0
   // the agents panel as one block (`panelRow`): `⏺ main` (none yet), its agent rows, "↓ N more" last
   let inPanel = false
   let panelDone = false
@@ -278,6 +302,8 @@ export function strangeRowUnder(
       if (k.refused) notes?.refused.push(k.refused)
       return refuse(r, inBlock)
     }
+    // the auto-updater's notice is one row under the box at most
+    if (k.notice && ++notices > 1) return clean(r)
     if (k.kind === 'recorder' && ++recorder > 1) return clean(r)
     if (k.unknown.length > 0) {
       if (++open > 1) return clean(r)

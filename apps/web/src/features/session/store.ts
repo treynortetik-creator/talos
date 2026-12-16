@@ -5,6 +5,7 @@ import {
   type AgentConfigT,
   type AgentsSnapshotT,
   agentsForSession,
+  type CommandSourceT,
   canStopAgent,
   checkSdkMainTurnControl,
   checkSessionControl,
@@ -18,6 +19,7 @@ import {
   newUlid,
   planPaletteRun,
   SESSION_TYPE_COMMAND_FEATURE,
+  SESSION_TYPE_SKILL_FEATURE,
   type SessionInventoryT,
   SessionState,
   type SessionStateT,
@@ -44,8 +46,9 @@ import {
   phaseOf,
   SLOW_CONTROL_TIMEOUT_MS,
   sdkMainControls,
+  skillSourceOf,
   threadListOf,
-  typedCommandList,
+  typedListFor,
   typedPick,
   typedPlan,
 } from './logic.ts'
@@ -86,7 +89,8 @@ export type ControlFields =
   | { action: 'compact'; args?: string }
   | { action: 'clear' }
   | { action: 'command'; command: string; args?: string }
-  | { action: 'type_command'; command: string; args?: string }
+  /** `source`: the listed row's own (a skill or plugin command); absent is the built-in (and the older bridge's only reading). */
+  | { action: 'type_command'; command: string; args?: string; source?: CommandSourceT }
   | { action: 'agent_stop'; agent_id: string }
 
 export function buildControlFrame(threadId: string, controlId: string, f: ControlFields): Record<string, unknown> {
@@ -97,7 +101,8 @@ export function buildControlFrame(threadId: string, controlId: string, f: Contro
     action: f.action,
     ...(f.action === 'stop' ? { turn_id: f.turn_id } : {}),
     ...(f.action === 'agent_stop' ? { agent_id: f.agent_id } : {}),
-    ...(f.action === 'command' || f.action === 'type_command' ? { command: f.command, source: 'builtin' } : {}),
+    ...(f.action === 'command' ? { command: f.command, source: 'builtin' } : {}),
+    ...(f.action === 'type_command' ? { command: f.command, source: f.source ?? 'builtin' } : {}),
     ...('args' in f && f.args !== undefined ? { args: f.args } : {}),
   }
 }
@@ -183,6 +188,22 @@ function checkWorkerStop(
   if (!w.busy || !w.turn_id || turnId !== w.turn_id)
     return { ok: false, code: 'turn_mismatch', message: 'That turn already ended. Nothing was stopped.' } as const
   return { ok: true } as const
+}
+
+type PrecheckContext = Parameters<typeof checkSessionControl>[1]
+/** The phone's own look at a control before it is sent. A typed skill passes it: only an SDK session is offered one, and the bridge judges which session it is. */
+function precheck(f: ControlFields, ctx: PrecheckContext): ReturnType<typeof checkSessionControl> {
+  return checkSessionControl(
+    {
+      action: f.action,
+      ts: new Date(ctx.now).toISOString(),
+      ...(f.action === 'stop' ? { turn_id: f.turn_id } : {}),
+      ...(f.action === 'command' ? { command: f.command, source: 'builtin' } : {}),
+      ...(f.action === 'type_command' ? { command: f.command, source: f.source ?? 'builtin' } : {}),
+      ...('args' in f && f.args !== undefined ? { args: f.args } : {}),
+    },
+    f.action === 'type_command' ? { ...ctx, typesSkills: true } : ctx,
+  )
 }
 
 export function createSessionController(client: TalosClient, opts: ControllerOptions = {}): SessionController {
@@ -290,18 +311,12 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
                 !!s.state?.busy,
                 s.state?.turn_id,
               )
-            : checkSessionControl(
-                {
-                  action: f.action,
-                  ts: new Date(now()).toISOString(),
-                  ...(f.action === 'stop' ? { turn_id: f.turn_id } : {}),
-                  ...(f.action === 'command' || f.action === 'type_command'
-                    ? { command: f.command, source: 'builtin' }
-                    : {}),
-                  ...('args' in f && f.args !== undefined ? { args: f.args } : {}),
-                },
-                { now: now(), state: s.state, inventory: listFor(threadId, f.action), allowedModels: allowedModels() },
-              )
+            : precheck(f, {
+                now: now(),
+                state: s.state,
+                inventory: listFor(threadId, f),
+                allowedModels: allowedModels(),
+              })
     if (!pre.ok) return local(pre.message, pre.code)
     const send_ = client.sendOwnerFrame
     if (!send_) return local('This version of the app can’t control your agent.')
@@ -353,8 +368,8 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
   const inventoryFor = (t: string) => (ownSession(t) ? threadInventory(t) : store.getState().inventory)
   // a skill is typed into the session's own stream: SDK Main's, or the thread's own SDK session's
   const typesIntoSession = (t: string) => onSdkMain(t) || threadInventory(t) !== undefined
-  const listFor = (t: string, action: string) =>
-    action === 'type_command' && typesIntoSession(t) ? typedCommandList(inventoryFor(t)) : inventoryFor(t)
+  const listFor = (t: string, f: { action: string; source?: string }) =>
+    typedListFor(inventoryFor(t), f, typesIntoSession(t))
 
   async function runPalette(threadId: string, pick: { source: string; name: string; args: string }): Promise<Outcome> {
     const s = store.getState()
@@ -365,12 +380,12 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
       modOnline: (s.modOnline || (pick.name === 'compact' && sdkMainControls(s.state))) && !ownSession(threadId),
     })
     if (!plan.ok) return local(plan.message, plan.code)
-    if (plan.kind === 'message' && typesIntoSession(threadId)) plan = typedPlan(pick) // a skill on an SDK session is typed in, not inbox text
+    const listed = (f: string) => client.store.getState().presence.features?.includes(f) === true
+    const skillSource = plan.kind === 'message' && typesIntoSession(threadId) ? skillSourceOf(pick) : undefined
+    if (plan.kind === 'message' && typesIntoSession(threadId)) plan = typedPlan(pick) // typed in, not inbox text
     // an older bridge reads type_command as a forged frame: sent only when the Mac lists it
-    if (plan.kind === 'control' && plan.action === 'type_command') {
-      const listed = client.store.getState().presence.features?.includes(SESSION_TYPE_COMMAND_FEATURE) === true
-      if (!listed) return local(NEEDS_UPDATE_TEXT)
-    }
+    if (plan.kind === 'control' && plan.action === 'type_command' && !listed(SESSION_TYPE_COMMAND_FEATURE))
+      return local(NEEDS_UPDATE_TEXT)
     if (plan.kind === 'message') {
       try {
         const res = await client.sendMessage({ threadId, text: plan.text })
@@ -383,12 +398,14 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
     if (plan.action === 'compact')
       return send(label, threadId, plan.args ? { action: 'compact', args: plan.args } : { action: 'compact' })
     if (plan.action === 'clear') return send(label, threadId, { action: 'clear' })
+    const withSource =
+      plan.action === 'type_command' && listed(SESSION_TYPE_SKILL_FEATURE) ? { source: skillSource } : {}
     return send(
       label,
       threadId,
       plan.args
-        ? { action: plan.action, command: plan.command, args: plan.args }
-        : { action: plan.action, command: plan.command },
+        ? { action: plan.action, command: plan.command, args: plan.args, ...withSource }
+        : { action: plan.action, command: plan.command, ...withSource },
     )
   }
 

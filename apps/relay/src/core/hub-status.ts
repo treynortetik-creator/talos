@@ -1,6 +1,7 @@
 // The `queued` and `working` status rows the relay derives itself: the 30 s "busy with another task" timer after the Mac
 // takes a message, and the sweeps that put stale rows back to idle. Hub (hub.ts) owns one of these and forwards to it.
 import { threadSessionMode } from '@talos-app/protocol'
+import { bridgeMainPresence } from './features.ts'
 import { type HubDeps, QUEUED_AFTER_MS } from './hub-types.ts'
 import { mkFrame } from './util.ts'
 
@@ -29,7 +30,8 @@ export class StatusTimers {
     this.dropTimer(msgId)
     const handle = this.d.clock.setTimeout(() => {
       this.queuedTimers.delete(msgId)
-      if (!this.deps.bridgeOnline()) return
+      // the bridge's beat says Main is stopped (presence.main): nothing will read the message, and "busy" would be false (#1655)
+      if (!this.deps.bridgeOnline() || bridgeMainPresence(this.d.store).main === 'stopped') return
       const got = this.d.store.getMeta(msgId).receipt
       if (got === 'seen' || got === 'not_delivered') return
       const status = {

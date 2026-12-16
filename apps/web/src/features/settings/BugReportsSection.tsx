@@ -89,7 +89,9 @@ export function BugReportsSection({ readOnly }: SectionProps) {
     setBusy(true)
     try {
       await client.patchConfig({ bug_webhook_url: value === null ? null : value.trim() })
-      setUrl('')
+      // only the draft that was sent; a newer address typed while the save was pending stays
+      if (value !== null) setUrl((cur) => (cur.trim() === value.trim() ? '' : cur))
+      else setUrl('')
       setNote({ ok: true, text: value === null ? BUG_SETTINGS_TEXT.turnedOff : BUG_SETTINGS_TEXT.saved })
     } catch (e) {
       setNote({ ok: false, text: connectionRefusal(e) ?? friendlyPatchError(e) })

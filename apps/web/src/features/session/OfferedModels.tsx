@@ -2,7 +2,7 @@
 // Mac refuses a `/model` value outside it). Add and remove save at once. The list is read from the store at the click, so
 // two quick edits never write over each other from a stale copy.
 import { MAX_SESSION_MODELS, ModelValue } from '@talos-app/protocol'
-import { useId, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { Button, Input } from '../../ui/index.ts'
 import { friendlyPatchError } from '../threads/manage/useThreadPatch.ts'
@@ -17,6 +17,7 @@ export function OfferedModels({ readOnly }: { readOnly: boolean }) {
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const id = useId()
+  const typed = useRef('')
 
   const save = async (change: (latest: string[]) => string[] | string) => {
     setErr(null)
@@ -43,7 +44,11 @@ export function OfferedModels({ readOnly }: { readOnly: boolean }) {
       if (latest.length >= MAX_SESSION_MODELS) return `You can offer at most ${MAX_SESSION_MODELS} models.`
       return [...latest, v]
     })
-    if (ok) setText('')
+    // clear only if the field still holds what was submitted; a newer edit made while saving stays
+    if (ok && typed.current.trim() === v) {
+      typed.current = ''
+      setText('')
+    }
   }
   return (
     <div className="flex flex-col gap-2" data-testid="offered-models">
@@ -88,6 +93,7 @@ export function OfferedModels({ readOnly }: { readOnly: boolean }) {
           maxLength={80}
           onChange={(e) => {
             setErr(null)
+            typed.current = e.target.value
             setText(e.target.value)
           }}
         />

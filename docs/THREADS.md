@@ -157,9 +157,9 @@ cards and the bridge's own tools).
   `effectiveSessionOpts` may show the parent's folder; the Mac's decision is the one that counts.
 - **Who answers.** An owner message (or file) in a sub-thread goes to the sub-thread's own lead when it has one,
   else to its parent's lead when the parent has one, else to the main session (`leadThreadFor`). A parent lead that is not
-  reachable falls back to main as usual, with the notice in the sub-thread. A sub-thread's scheduled jobs run in its own
-  session only; without one, main runs them. A message waiting for the parent's lead goes to main at once if the sub-thread
-  gets a lead of its own, loses its parent or is archived.
+  reachable parks the message and offers "Have Main take it" in the sub-thread. A sub-thread's scheduled jobs run in its own
+  session only; without one, main runs them. A message waiting for the parent's lead moves to the sub-thread's own lead if it
+  gets one; if the sub-thread loses its parent or is archived it is parked for the owner's choice.
 - **Where a lead may post and read.** A parent's lead may answer in the sub-threads it answers (`reply`, `attach`, `card`,
   `set_status`; `leadPostThreads`) and read every sub-thread under it (`read_thread`; `leadReadThreads`). Its other
   thread-locked tools (settings and schedule proposals, hand-offs) stay on its own thread. A sub-thread with its own lead is

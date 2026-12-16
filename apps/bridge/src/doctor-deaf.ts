@@ -1,5 +1,5 @@
 // talos-app doctor's rows for the deaf-thread alarm (deaf-thread.ts): a thread whose session shows something Talos does not
-// recognise cannot be typed into, so its messages, scheduled runs and card taps wait for it and, if it stays that way, go to Main at their deadline. A warning, never a failure (the
+// recognise cannot be typed into, so its messages, scheduled runs and card taps wait for it and, if it stays that way, are parked at their deadline for the owner to give to Main or keep waiting (a scheduled run still goes to Main). A warning, never a failure (the
 // doctor exits 0 for a warning, as for the others), so a job that runs the doctor can catch it.
 import { DEAF_NOTICE_AFTER_S } from '@talos-app/protocol'
 import type { Check } from './doctor-checks.ts'
@@ -12,6 +12,6 @@ export function deafThreadChecks(home: string, nowMs: number = Date.now()): Chec
     .map((d) => ({
       level: 'warn' as const,
       name: `thread ${d.thread}`,
-      detail: `Talos can't type into this thread's session: ${d.minutes} min, ${d.refusals_1h} refused ${d.refusals_1h === 1 ? 'key' : 'keys'} in the last hour. If it stays that way, Main answers its messages and scheduled runs. Look at what its screen shows.`,
+      detail: `Talos can't type into this thread's session: ${d.minutes} min, ${d.refusals_1h} refused ${d.refusals_1h === 1 ? 'key' : 'keys'} in the last hour. If it stays that way, its messages wait and you are asked whether Main should take them (scheduled runs go to Main). Look at what its screen shows.`,
     }))
 }

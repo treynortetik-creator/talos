@@ -107,6 +107,23 @@ struct DeafThreadTests {
     #expect(MacWords.forbiddenWords(in: line).isEmpty, "\(line)")
   }
 
+  /// Main no longer picks up a deaf thread's messages by itself: every line that names the alarm says the message waits and the owner
+  /// can have Main take it (the bridge's card: "Have Main take it"), and none still promises that Main answers.
+  @Test func noLineForADeafThreadPromisesThatMainAnswers() {
+    var entry = WorkersFile.Entry(threadId: "trip", cwd: "/home/alex/trip")
+    entry.state = "live"
+    let lines = [
+      WorkerNotice.deafLine(name: "Delphi", id: "delphi"),
+      ThreadNotices.waitingLine(name: "Trip", prompt: WorkerNotice.refusedKind),
+      SessionSwitcher.threadDetail(entry, waiting: WorkerNotice.refusedKind),
+    ]
+    for line in lines {
+      #expect(!line.lowercased().contains("answers your messages"), "\(line)")
+      #expect(line.contains("wait") && line.contains("have Main take"), "\(line)")
+      #expect(MacWords.forbiddenWords(in: line).isEmpty, "\(line)")
+    }
+  }
+
   // MARK: the clock
 
   @Test func theNoticeComesOnceAtTheWaitAndNeedsYouOnceAtTheLongWait() {
@@ -250,7 +267,7 @@ struct DeafThreadTests {
   /// The words the owner asked for, with the name quoted, and nothing that sends the owner to a terminal or uses an engineer's word.
   @Test func theNoticeSaysWhatIsWrongAndWhereTheMessagesGo() {
     let line = WorkerNotice.deafLine(name: "Delphi", id: "delphi")
-    #expect(line == "The \"Delphi\" thread has something on its screen Talos doesn't recognise, so Talos can't send it messages right now. If it stays that way, your main agent answers your messages.")
+    #expect(line == "The \"Delphi\" thread has something on its screen Talos doesn't recognise, so Talos can't send it messages right now. If it stays that way, your messages wait for it. You can have Main take them from the card.")
     #expect(plain(line))
     for bad in ["Terminals", "Terminal", "pane", "tmux", "Open ", "attach", "Esc", "session"] { #expect(!line.contains(bad), "\(bad)") }
   }

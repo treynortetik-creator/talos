@@ -211,3 +211,28 @@ describe('ordering, media and handshake', () => {
     expect(backoffMs(0, () => 0)).toBe(800)
   })
 })
+
+describe('the KILL notice names the button the owner tapped (issue 1621)', () => {
+  const base = {
+    thread: { id: 'general', name: 'General' },
+    ts: '2026-10-28T00:00:00.000Z',
+    payloadPath: '/p',
+    payloadHash: 'sha256:x',
+  }
+  test('a kill says which label was tapped, so an option on the kill button is visible to Main', () => {
+    const n = cardActionNotification({
+      ...base,
+      card: { id: 'c_x', title: 'Pick', primary_label: 'Approve PR', kill_label: 'Reject "PR"\nnow' },
+      action: 'kill',
+    })
+    expect(n.content).toContain(`→ KILL (owner tapped "Reject 'PR' now"). Do not run it.`)
+  })
+  test('a primary tap is worded as before', () => {
+    const n = cardActionNotification({
+      ...base,
+      card: { id: 'c_x', title: 'Pick', primary_label: 'Approve PR', kill_label: 'Kill it' },
+      action: 'primary',
+    })
+    expect(n.content).toContain('→ PRIMARY (Approve PR).')
+  })
+})

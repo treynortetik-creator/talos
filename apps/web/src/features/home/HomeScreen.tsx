@@ -259,7 +259,7 @@ function HomeScreenInner({ navigate }: { navigate: NavigateFunction }) {
   const noMatch = q !== '' && model.groups.every((g) => visible(g.rows).length === 0)
   const searchAll = (
     <div className="flex flex-col items-center gap-2 py-8 text-center" data-testid="home-no-match">
-      <p className="m-0 text-text-2">Nothing here matches “{query.trim()}”.</p>
+      <p className="m-0 max-w-full text-text-2 [overflow-wrap:anywhere]">Nothing here matches “{query.trim()}”.</p>
       <a
         href={`/search?q=${encodeURIComponent(query.trim())}`}
         className="inline-flex min-h-11 items-center text-accent-text underline"

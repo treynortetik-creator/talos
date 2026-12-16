@@ -42,6 +42,8 @@ export class ResultWatch {
   private offset = -1
   private skipPartial = false
   private carry = Buffer.alloc(0)
+  /** The device and inode last read: a file replaced at the same path (an atomic rename) is a new file from the start. */
+  private identity = ''
 
   constructor(
     private readonly path: string,
@@ -67,8 +69,11 @@ export class ResultWatch {
     try {
       const st = fstatSync(fd)
       if (!st.isFile()) return false // a pipe or anything else is not read
-      if (this.offset < 0 || st.size < this.offset) {
-        // the first look, or the file was cut shorter: start near the end, and the first line there is a piece of one
+      const identity = `${st.dev}:${st.ino}`
+      const replaced = this.identity !== '' && this.identity !== identity
+      this.identity = identity
+      if (this.offset < 0 || st.size < this.offset || replaced) {
+        // the first look, or the file was cut shorter or replaced: start near the end, and the first line there is a piece of one
         // (the byte before the window is read too: when it is a newline, the first line is whole and the skip drops only that newline)
         this.offset = Math.max(0, st.size - LOOKBACK)
         this.skipPartial = this.offset > 0

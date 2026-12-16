@@ -1,6 +1,6 @@
 // The owed pointer (P3d3; the Mac's WorkerOwedPointer.swift and PointerTyper): typing WORKER_POINTER_TEXT into a thread's session
 // so it calls read_inbound for the message the hub woke it for. Owed until the hub's claim deadline, counted from the wake; past
-// it the hub has given the message to Main, so nothing is typed. The box tells the truth about the Enter: Enter goes ONLY onto a
+// it the hub has parked the message and asked the owner whether Main should take it, so nothing is typed (a re-wake writes a fresh wake, and a fresh pointer is owed from it). The box tells the truth about the Enter: Enter goes ONLY onto a
 // capture, with its colours, taken right before the send, that shows exactly our line at normal intensity. Our line nobody read is
 // removed with Backspace only while no tmux client is attached (nobody can then type into the pane, so a Backspace can only delete
 // our own characters), at most WORKER_POINTER.late_clears times; any other leftover is held and the thread told.
@@ -33,7 +33,7 @@ export type OwedState = {
   unseenSince: number | null
   /**
    * An Enter that may have answered a prompt (enter-check.ts): the pointer stays owed but is never sent again, held and said
-   * once, until it drops at its deadline (Main has the message).
+   * once, until it drops at its deadline (the owner has been offered Main for the message).
    */
   enterUncertain?: boolean
   /** Past its deadline, and the box holds something that may include our line: held, not cleared. */

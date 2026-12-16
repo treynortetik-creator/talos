@@ -33,6 +33,10 @@ export type Heading = { level: number; text: string; index: number; chunk: numbe
 const FENCE = /^ {0,3}(`{3,}|~{3,})/
 const HEADING = /^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*\r?$/
 
+const SETEXT = /^ {0,3}(=+|-+)[ \t]*\r?$/
+/** A line that can be the text of an underlined heading: plain paragraph text, not a block of another kind. */
+const PARA = /^ {0,3}[^\s>#`~*+\-=|<\d].*\S/
+
 /** Plain text of a heading line: inline markers and link syntax removed, enough for an outline label. */
 const label = (s: string) =>
   s
@@ -53,6 +57,7 @@ export function splitDoc(src: string, chunkBytes = CHUNK_BYTES): { chunks: Chunk
   let size = 0
   let fence: string | null = null
   let start = 0
+  let prev = ''
   const flush = () => {
     chunks.push({ text: buf.join('\n'), firstHeading: start })
     buf = []
@@ -68,14 +73,12 @@ export function splitDoc(src: string, chunkBytes = CHUNK_BYTES): { chunks: Chunk
         fence = null
     } else if (fence === null) {
       const h = HEADING.exec(line)
-      if (h)
-        headings.push({
-          level: (h[1] as string).length,
-          text: label(h[2] as string),
-          index: headings.length,
-          chunk: chunks.length,
-        })
+      const u = h ? null : SETEXT.exec(line)
+      const level = h ? (h[1] as string).length : u && PARA.test(prev) ? ((u[1] as string)[0] === '=' ? 1 : 2) : 0
+      if (level)
+        headings.push({ level, text: label(h ? (h[2] as string) : prev), index: headings.length, chunk: chunks.length })
     }
+    prev = fence === null && !f ? line : ''
     buf.push(line)
     size += line.length + 1
     if (!whole && fence === null && size >= chunkBytes && line.trim() === '') flush()

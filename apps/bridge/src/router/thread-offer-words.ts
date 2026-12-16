@@ -1,0 +1,104 @@
+// Everything the owner reads about a message a thread's own session did not take (router/thread-offers.ts), in ONE place. The words
+// are PROVISIONAL (the owner may change them): change them here and nowhere else. Nothing from a message is put in a line here except
+// through the card's own fields, which show the owner's own first words.
+import type { ErrorCodeT } from '@talos-app/protocol'
+import { clipUnits } from '@talos-app/protocol'
+import { REASON_TEXT } from './reasons.ts'
+
+/** The buttons. A card for a thread that can never answer (switched off, an attachment it cannot be given) offers Drop it instead of Keep waiting. */
+export const BUTTONS = { take: 'Have Main take it', keep: 'Keep waiting', drop: 'Drop it' } as const
+
+/**
+ * Why the thread did not answer, as the offer stores it: `deadline` (and its three variants for a session that was alive), `switched_off`,
+ * `files`, or `code:<ErrorCodeT>` (the router's own reason for a session that failed, is gone, or would not be started).
+ */
+export type OfferReason =
+  | 'deadline'
+  | 'deadline_busy'
+  | 'deadline_waiting'
+  | 'deadline_refused'
+  | 'switched_off'
+  | 'files'
+  | `code:${string}`
+
+export const codeReason = (code: ErrorCodeT): OfferReason => `code:${code}`
+
+/** The router's reason code behind a stored reason (what Main's note says), `worker_unavailable` when it was not one. */
+export function errorCodeOf(reason: string): ErrorCodeT {
+  return reason.startsWith('code:') ? (reason.slice(5) as ErrorCodeT) : 'worker_unavailable'
+}
+
+/** A reason after which waiting can never work: the card offers Drop it, not Keep waiting. */
+export const waitingCannotWork = (reason: string): boolean => reason === 'switched_off' || reason === 'files'
+
+/** The plain reason, finishing "<thread> can't answer right now (…)". */
+export function reasonWords(reason: string): string {
+  switch (reason) {
+    case 'deadline':
+      return "it didn't pick up your message in time"
+    case 'deadline_busy':
+      return 'it was busy'
+    case 'deadline_waiting':
+      return 'it was waiting for you'
+    case 'deadline_refused':
+      return "it couldn't take messages"
+    case 'switched_off':
+      return 'this thread is switched off'
+    case 'files':
+      return "your attachment couldn't be given to it"
+    default: {
+      const code = errorCodeOf(reason)
+      if (code === 'worker_unavailable') return "its session isn't running"
+      if (code === 'usage_governor') return 'plan limits are close'
+      return REASON_TEXT[code] ?? "its session didn't take it"
+    }
+  }
+}
+
+export const title = (name: string, reason: string, cardTap: boolean): string =>
+  clipUnits(`${name} can't ${cardTap ? 'take your answer' : 'answer'} right now (${reasonWords(reason)})`, 120)
+
+export const SUMMARY = (n: number, cardTap: boolean): string =>
+  cardTap ? 'Your answer on a card is waiting.' : n === 1 ? 'Your message is waiting.' : `${n} messages are waiting.`
+
+export const BODY = {
+  message: (name: string, n: number, canWait: boolean): string =>
+    `${n === 1 ? 'Your message is' : `Your ${n} messages are`} waiting in ${name}. Main can take ${n === 1 ? 'it' : 'them'} instead.${canWait ? ' Or keep waiting for the thread.' : ''}`,
+  cardTap: (name: string): string =>
+    `Your answer on a card is waiting for ${name}. Main can be told what you chose, or you can drop it.`,
+} as const
+
+/** What the card says after a tap. */
+export const RESULT = {
+  taking: (n: number): string => (n === 1 ? 'Main is taking it.' : `Main is taking ${n} messages.`),
+  answered: (name: string): string => `Answered by ${name}.`,
+  /** Some were answered by the thread first and some went to Main. */
+  mixed: (taken: number, name: string): string =>
+    `Main is taking ${taken === 1 ? 'one' : taken}. The thread (${name}) answered the rest.`,
+  keep: (name: string): string => `Waiting for ${name}.`,
+  dropped: 'Dropped.',
+  /** Keep waiting or Drop it on messages whose take (from the thread's line) had already begun. */
+  alreadyTaking: (n: number): string => (n === 1 ? 'Main is already taking it.' : 'Main is already taking them.'),
+  /** The hand-over to Main failed; Talos tries again by itself. */
+  notYet: (n: number): string =>
+    n === 1
+      ? 'Talos could not hand it to Main yet. It will try again.'
+      : `Talos could not hand ${n} messages to Main yet. It will try again.`,
+  gone: 'It is no longer waiting.',
+  /** A tap on the thread's line named a list that is not the waiting list any more. */
+  listChanged: 'The list of waiting messages changed. Look at it again, then try again.',
+  failed: (why: string): string => `Talos could not do that: ${why}.`,
+  notFromHere: 'Open the card in the app to answer it.',
+  tooOld: 'It waited a day, so it was dropped. Nothing ran.',
+} as const
+
+/** The system row after the owner asked Main to take it (replaces "didn't pick this up, Main answered"). */
+export const TAKEN_NOTICE = 'Main is taking it, as you asked.'
+
+/** The system row when handing waiting messages to Main failed (said once; Talos tries again by itself). */
+export const handOverFailed = (n: number): string =>
+  `Talos could not hand the waiting ${n === 1 ? 'message' : `${n} messages`} to Main. It will try again.`
+
+/** The plain line when the card cannot be shown: never silent. */
+export const plainLine = (name: string, reason: string): string =>
+  `${name} can't answer right now (${reasonWords(reason)}). Your message is waiting.`

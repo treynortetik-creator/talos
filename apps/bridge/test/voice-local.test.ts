@@ -364,3 +364,31 @@ test.skipIf(process.getuid?.() === 0 || process.platform === 'win32')(
     }
   },
 )
+
+test('Remove during Python setup starts no further install commands', async () => {
+  const original = mkDeps().deps.run
+  const entered = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const stages: string[] = []
+  const { v } = mk({
+    async fetchFile(url, dest, options) {
+      options.signal?.throwIfAborted()
+      return mkDeps().deps.fetchFile(url, dest, options)
+    },
+    async run(argv, options) {
+      stages.push(argv[1]!)
+      if (argv[1] === 'python') {
+        entered.resolve()
+        await release.promise
+      }
+      return original(argv, options)
+    },
+  })
+  const installing = v.install()
+  await entered.promise
+  const removing = v.remove()
+  release.resolve()
+  await Promise.all([installing, removing])
+  expect(v.status().phase).toBe('not_installed')
+  expect(stages).toEqual(['python'])
+})

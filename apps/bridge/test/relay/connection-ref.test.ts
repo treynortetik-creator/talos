@@ -74,6 +74,7 @@ function seedOld(w: World, token = FAKE_PROJECT_TOKEN): void {
     project_id: PROJECT_ID,
     environment_id: ENV_ID,
     service_id: RELAY_SERVICE_ID,
+    relay_host: '127.0.0.1', // the address check needs one; this test is about the token ref
     auto_update: true,
     connected_at: 1,
   })
@@ -220,6 +221,153 @@ describe('a ref per connect', () => {
     expect(end.token).toBe(FAKE_PROJECT_TOKEN)
     expect(refItems(w)).toEqual([`relay:${winner}`])
     expect(w.secrets.data.get(item(w, 'relay'))).toBe(FAKE_PROJECT_TOKEN)
+  })
+  test('a mirror write that lands after another connect named a new ref is redone from that ref (#1560)', async () => {
+    const w = world()
+    // This connect has read its ref and its token; before its set of the fixed item lands, another connect finishes whole
+    // (new ref in the file, its token in its item) and the stale set then lands last.
+    let injected = false
+    const set = w.secrets.set.bind(w.secrets)
+    w.secrets.set = async (service, account, value) => {
+      if (account === 'relay' && !injected) {
+        injected = true
+        swapConnection(w)
+      }
+      await set(service, account, value)
+    }
+    const r = await cli(w, ['relay', 'connect'], { secret: FAKE_PROJECT_TOKEN, answers: ['y'] })
+    expect(r.code, r.all).toBe(0)
+    expect(injected).toBe(true)
+    expect(pair(w).ref).toBe(REF_SWAP)
+    expect(w.secrets.data.get(item(w, 'relay'))).toBe(FAKE_ACCOUNT_TOKEN)
+  })
+  test('three overlapping connects: the mirror ends on the token of the ref the file names last (#1560)', async () => {
+    const w = world()
+    const REF_C = 'thirdRef0123456789abcdef'
+    let sets = 0
+    const set = w.secrets.set.bind(w.secrets)
+    w.secrets.set = async (service, account, value) => {
+      if (account === 'relay') {
+        sets++
+        if (sets === 1) swapConnection(w)
+        if (sets === 2) {
+          // a third connect (a project token) finishes while the redo is writing
+          const f = JSON.parse(readFileSync(file(w.home), 'utf8')) as Record<string, unknown>
+          w.secrets.data.set(item(w, `relay:${REF_C}`), FAKE_PROJECT_TOKEN)
+          writeOwnFile(file(w.home), { ...f, kind: 'project', credential_ref: REF_C })
+        }
+      }
+      await set(service, account, value)
+    }
+    const r = await cli(w, ['relay', 'connect'], { secret: FAKE_PROJECT_TOKEN, answers: ['y'] })
+    expect(r.code, r.all).toBe(0)
+    expect(pair(w).ref).toBe(REF_C)
+    expect(w.secrets.data.get(item(w, 'relay'))).toBe(FAKE_PROJECT_TOKEN)
+  })
+  test('a disconnect that finishes between the mirror read and its write leaves no fixed item behind (#1560)', async () => {
+    const w = world()
+    let injected = false
+    const set = w.secrets.set.bind(w.secrets)
+    w.secrets.set = async (service, account, value) => {
+      if (account === 'relay' && !injected) {
+        injected = true
+        expect((await cli(w, ['relay', 'disconnect'])).code).toBe(0)
+      }
+      await set(service, account, value)
+    }
+    const r = await cli(w, ['relay', 'connect'], { secret: FAKE_PROJECT_TOKEN, answers: ['y'] })
+    expect(injected).toBe(true)
+    expect(existsSync(file(w.home))).toBe(false)
+    expect(w.secrets.data.has(item(w, 'relay'))).toBe(false)
+    expect(r.all).toContain('disconnected while this ran')
+  })
+  test('a redo whose new ref has no item yet settles on the next ref the file names (#1560)', async () => {
+    const w = world()
+    const REF_C = 'thirdRef0123456789abcdef'
+    let sets = 0
+    const set = w.secrets.set.bind(w.secrets)
+    w.secrets.set = async (service, account, value) => {
+      if (account === 'relay') {
+        sets++
+        if (sets === 1) {
+          // the file names a ref whose item is gone (cleaned by another connect) ...
+          const f = JSON.parse(readFileSync(file(w.home), 'utf8')) as Record<string, unknown>
+          writeOwnFile(file(w.home), { ...f, credential_ref: REF_X })
+        }
+      }
+      await set(service, account, value)
+    }
+    const get = w.secrets.get.bind(w.secrets)
+    w.secrets.get = async (service, account) => {
+      // ... and by the time the redo reads it, a later connect has named another ref
+      if (account === `relay:${REF_X}`) {
+        const f = JSON.parse(readFileSync(file(w.home), 'utf8')) as Record<string, unknown>
+        w.secrets.data.set(item(w, `relay:${REF_C}`), FAKE_ACCOUNT_TOKEN)
+        writeOwnFile(file(w.home), { ...f, kind: 'account', credential_ref: REF_C })
+      }
+      return get(service, account)
+    }
+    const r = await cli(w, ['relay', 'connect'], { secret: FAKE_PROJECT_TOKEN, answers: ['y'] })
+    expect(r.code, r.all).toBe(0)
+    expect(w.secrets.data.get(item(w, 'relay'))).toBe(FAKE_ACCOUNT_TOKEN)
+  })
+  test('a mirror write landing between disconnect’s item delete and its file removal leaves no fixed item (#1560)', async () => {
+    const w = world()
+    await connectProject(w)
+    let injected = false
+    const del = w.secrets.delete.bind(w.secrets)
+    w.secrets.delete = async (service, account) => {
+      await del(service, account)
+      if (account === 'relay' && !injected) {
+        injected = true
+        // a connect's mirror set lands now: the file is still there
+        w.secrets.data.set(item(w, 'relay'), FAKE_ACCOUNT_TOKEN)
+      }
+    }
+    const r = await cli(w, ['relay', 'disconnect'])
+    expect(r.code, r.all).toBe(0)
+    expect(injected).toBe(true)
+    expect(existsSync(file(w.home))).toBe(false)
+    expect(w.secrets.data.has(item(w, 'relay'))).toBe(false)
+  })
+  test('a fixed item that cannot be removed after a disconnect won the race is named, with a non-zero exit (#1560)', async () => {
+    const w = world()
+    let off = false
+    const set = w.secrets.set.bind(w.secrets)
+    w.secrets.set = async (service, account, value) => {
+      if (account === 'relay' && !off) {
+        off = true
+        expect((await cli(w, ['relay', 'disconnect'])).code).toBe(0)
+        const del = w.secrets.delete.bind(w.secrets)
+        w.secrets.delete = async (s2, a2) => {
+          if (a2 === 'relay') throw new Error('keychain locked')
+          await del(s2, a2)
+        }
+      }
+      await set(service, account, value)
+    }
+    const r = await cli(w, ['relay', 'connect'], { secret: FAKE_PROJECT_TOKEN, answers: ['y'] })
+    expect(r.code, r.all).toBe(1)
+    expect(r.all).toContain('Remove the item "relay"')
+    expect(r.all).not.toContain('not affected')
+    expect(r.all).not.toContain(FAKE_PROJECT_TOKEN)
+  })
+  test('the file settling on a ref whose item is gone removes the fixed item, with a note (#1560)', async () => {
+    const w = world()
+    let injected = false
+    const set = w.secrets.set.bind(w.secrets)
+    w.secrets.set = async (service, account, value) => {
+      await set(service, account, value)
+      if (account === 'relay' && !injected) {
+        injected = true
+        const f = JSON.parse(readFileSync(file(w.home), 'utf8')) as Record<string, unknown>
+        writeOwnFile(file(w.home), { ...f, credential_ref: REF_X })
+      }
+    }
+    const r = await cli(w, ['relay', 'connect'], { secret: FAKE_PROJECT_TOKEN, answers: ['y'] })
+    expect(r.code, r.all).toBe(0)
+    expect(r.all).toContain('not stored')
+    expect(w.secrets.data.has(item(w, 'relay'))).toBe(false)
   })
   test('the cleanup re-reads the file before each delete: an item the file names by then is kept', async () => {
     const w = world()

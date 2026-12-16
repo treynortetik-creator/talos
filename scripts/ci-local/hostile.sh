@@ -6,6 +6,8 @@
 #
 #   ci_hostile_setup <cache> <sha7>  before the slot's temp folder is made: picks the conditions, sets CI_TMP_BASE, says them
 #   ci_hostile_env                   in each job's shell: exports the clock shift and the time zone to everything the job runs
+#   ci_hostile_noclock               in a subshell, for the nyx job's commands: takes the clock shift back out (the zone stays), because
+#                                    Postgres's now() is not shifted and every JS-date-against-DB-date test would be 30 days off
 #   ci_hostile_with_load <locks> <cmd...>  ci_mutex's suites hold: <cmd> with a CPU burner beside it (scripts/cpu-burn.sh, half
 #                                    the cores, at most 600 s, under the group time limit), stopped and checked when <cmd> ends
 CI_HOSTILE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -29,6 +31,7 @@ ci_hostile_setup() {
   {
     if [ "$CI_HOSTILE_CLOCK_MS" != 0 ]; then
       echo "clock: +30 days for JavaScript (Date.now and new Date, through NODE_OPTIONS=--require and BUN_OPTIONS=--preload of scripts/ci-local/hostile-clock.cjs); not shifted: timers, performance.now, Swift, the shell's date, file times, bun's worker threads"
+      echo "clock exception: the nyx job runs WITHOUT the clock shift (its tests compare JavaScript dates with Postgres's now(), which is not shifted: 30 days off, issue #1570); its time zone is still changed"
     else
       echo "clock: NOT shifted (the preload's path has a space: $shim)"
     fi
@@ -45,6 +48,20 @@ ci_hostile_env() {
   local shim="$CI_HOSTILE_DIR/hostile-clock.cjs"
   export TALOS_HOSTILE_CLOCK_MS="$CI_HOSTILE_CLOCK_MS"
   export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--require=$shim" BUN_OPTIONS="${BUN_OPTIONS:+$BUN_OPTIONS }--preload=$shim"
+}
+
+# For the nyx job (jobs-nyx.sh nyx_exec): call it in a subshell, so the jobs that follow in the group keep the shift. Removes the
+# shim from both preload variables and the shift itself; TZ is left alone.
+ci_hostile_noclock() {
+  local shim="$CI_HOSTILE_DIR/hostile-clock.cjs"
+  unset TALOS_HOSTILE_CLOCK_MS
+  NODE_OPTIONS="${NODE_OPTIONS:-}" BUN_OPTIONS="${BUN_OPTIONS:-}" # set -u: either may be unset (no shift was exported)
+  NODE_OPTIONS="${NODE_OPTIONS//"--require=$shim"/}" BUN_OPTIONS="${BUN_OPTIONS//"--preload=$shim"/}" # quoted: the path is text, not a pattern
+  NODE_OPTIONS="$(printf '%s' "$NODE_OPTIONS" | tr -s ' ' | sed 's/^ //; s/ $//')" # squeeze the spaces the removal left
+  BUN_OPTIONS="$(printf '%s' "$BUN_OPTIONS" | tr -s ' ' | sed 's/^ //; s/ $//')"
+  [ -n "$NODE_OPTIONS" ] || unset NODE_OPTIONS
+  [ -n "$BUN_OPTIONS" ] || unset BUN_OPTIONS
+  return 0
 }
 
 # The burner is scripts/cpu-burn.sh (the one sanctioned load), started inside this hold: it asks heavy-lock.sh whether it runs

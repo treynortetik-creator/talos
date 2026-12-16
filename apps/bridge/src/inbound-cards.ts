@@ -32,6 +32,7 @@ import { isPeerAddressCard } from './peer/address-ask.ts'
 import { isPermissionModeCard } from './permission-mode.ts'
 import { isPluginAddCard } from './plugins/agent-plugins.ts'
 import { isSessionErrorCard } from './router/session-error-cards.ts'
+import { isThreadOfferCard } from './router/thread-offers.ts'
 import { isUpdateResendCard } from './router/update-resend.ts'
 import { isScreenAllowCard } from './screen-consent.ts'
 
@@ -102,6 +103,8 @@ export const cardsFrames = {
     // a permission-mode change is allowed from the card in the app only: its Allow is the owner's signed card.resolve
     if (row && isUpdateResendCard(row.binding))
       return deny('open_in_app', 'This card is answered in the app, not from a notification.', 'update_resend_card')
+    if (row && isThreadOfferCard(row.binding))
+      return deny('open_in_app', 'This card is answered in the app, not from a notification.', 'thread_offer_card')
     if (row && isSessionErrorCard(row.binding))
       return deny('open_in_app', 'This card is answered in the app, not from a notification.', 'session_error_card')
     if (row && isPeerAddressCard(row.binding))
@@ -344,6 +347,15 @@ export const cardsFrames = {
       )
       this.closeDecided(f.card_id, nowMs, out.resolution)
       return this.done(it)
+    } else if (row.actor === 'bridge' && isThreadOfferCard(row.binding)) {
+      // "<thread> can't answer right now": the BRIDGE hands the parked message to Main (or keeps it waiting, or drops it), only on the owner's own
+      // signed tap in the app (router/thread-offers.ts). The agent is never told about the card.
+      this.fire(cardUpdateFrame(nowMs, { card_id: f.card_id, state: 'resolved', resolution: out.resolution }))
+      await (ctx.threadOffers?.onResolved(row, f.action, it.frame.type) ?? Promise.resolve()).catch((e) =>
+        ctx.log.warn('thread offer card not applied', { card: f.card_id, error: (e as Error).message }),
+      )
+      this.closeDecided(f.card_id, nowMs, out.resolution)
+      return this.done(it)
     } else if (row.actor === 'bridge' && isPeerAddressCard(row.binding)) {
       // "<agent> has a new address": the BRIDGE sends the waiting messages to the new address, only on the owner's own signed tap in
       // the app (peer/address-ask.ts). The agent is never told about the card.
@@ -453,7 +465,12 @@ export const cardsFrames = {
       await ctx.emit(
         cardActionNotification({
           thread: threadRef(ctx, row.thread_id),
-          card: { id: row.id, title: row.binding.title, primary_label: row.binding.primary_label },
+          card: {
+            id: row.id,
+            title: row.binding.title,
+            primary_label: row.binding.primary_label,
+            kill_label: row.binding.kill_label,
+          },
           action: res.action,
           ts: res.at,
           edited: res.edited,

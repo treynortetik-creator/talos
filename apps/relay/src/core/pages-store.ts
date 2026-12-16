@@ -107,6 +107,11 @@ export function publishPage(d: Deps, q: PagePublishQueryT, html: Uint8Array, cap
     if (!p || p.thread_id !== q.thread_id) return { kind: 'not_found' }
     const kept = versionRows(d.db, p.page_id)
     if (kept.some((v) => v.hash === hash)) {
+      // the file behind a kept version can be gone or cut short: the bytes in hand are the same ones, so they replace it
+      if (!readVersion(d, p.page_id, hash)) {
+        mkdirSync(dirOf(d.dataDir, p.page_id), { recursive: true, mode: 0o700 })
+        writeAtomic(fileOf(d.dataDir, p.page_id, hash), d.crypto.encrypt(html, aad(p.page_id, hash)))
+      }
       d.db
         .prepare('update core_pages set current_hash = ?, title = ?, updated_at = ? where page_id = ?')
         .run(hash, q.title, now, p.page_id)

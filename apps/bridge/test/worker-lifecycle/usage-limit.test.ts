@@ -45,8 +45,8 @@ describe('a usage limit never starts a session, and an owner’s stop at a limit
     // a new reader here must be read for "does it start a session?" before it is added to this list
     expect(found).toEqual([
       'router/governor.ts',
-      'router/router.ts',
       'router/status-line.ts',
+      'router/workers-status.ts', // the status the app reads: the governor's reset moment, shown; it starts nothing
       'supervisor/limit-wait.ts', // the park skip: the reset the wait notice names, kept to bound the skip; it ends nothing and starts nothing
       'supervisor/main-request.ts',
       'supervisor/main.ts', // Main's own needs_you; a usage menu there only HOLDS Main's hang restart (main.ts)

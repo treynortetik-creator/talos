@@ -132,6 +132,20 @@ const opts = (x: { sdk: { last(): { options: unknown } } }) => x.sdk.last().opti
 const call = () => ({ signal: new AbortController().signal, requestId: 'req-1' })
 
 describe('AskUserQuestion on an SDK thread', () => {
+  it('keeps each SDK answer keyed by the question in updatedInput', async () => {
+    const first = 'Which colour?'
+    const second = 'Which colour? '
+    const input = { questions: [first, second].map((question) => ({ ...QUESTION.questions[0]!, question })) }
+    const x = await open([[], [{ ask: { tool: 'AskUserQuestion', input } }]])
+    await until(() => x.lines.length === 1)
+    reply(x, { decision: 'answer', answers: { '0': 'Red', '1': 'Blue' } })
+    await until(() => x.sdk.last().asks.length === 1)
+    expect(x.sdk.last().asks[0]?.result).toMatchObject({
+      behavior: 'allow',
+      updatedInput: { questions: input.questions, answers: { [first]: 'Red', [second]: 'Blue' } },
+    })
+  })
+
   const ASK = [[], [{ ask: { tool: 'AskUserQuestion', input: QUESTION } }]]
   it("the owner's answer becomes the tool's answers", async () => {
     const x = await open(ASK)

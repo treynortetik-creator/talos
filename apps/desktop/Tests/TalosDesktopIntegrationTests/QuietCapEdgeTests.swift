@@ -68,4 +68,40 @@ struct QuietCapEdgeTests {
     #expect(r.audit().contains("why=main running"), "\(r.audit())")
     #expect(!r.audit().contains("why= ") && !r.audit().contains("why=\n"), "never an empty reason:\n\(r.audit())")
   }
+
+  /// #1588: a version whose wait gives up again and again (the next check fetches it, the wait runs out) is told to the owner once, with
+  /// the reason in plain words; two give-ups are not yet that, and the line is not repeated by a fourth.
+  @Test func aVersionHeldThreeTimesInARowIsToldOnceInPlainWords() throws {
+    let r = try Rig()
+    r.busy.set(["thread trip busy"])
+    let u = try Self.ready(r)
+    func held() -> [String] { r.posts.get().filter { $0.contains("has not installed") } }
+    func oneRound() {
+      Self.advance(r, u, AutoUpdate.quietCap + 100)  // the wait runs out
+      Self.advance(r, u, AutoUpdate.checkEvery)  // the next check fetches it again
+    }
+    oneRound()
+    oneRound()
+    #expect(r.audit().components(separatedBy: "gave_up_waiting").count - 1 == 2, "control: two give-ups so far\n\(r.audit())")
+    #expect(held().isEmpty, "two give-ups are not yet told: \(held())")
+    oneRound()
+    #expect(held().count == 1, "the third is told: \(r.posts.get())")
+    #expect(held().first == AutoUpdate.heldLine("1.5.0", clause: "your agent is busy", thread: "trip"), "\(held())")
+    oneRound()
+    #expect(held().count == 1, "once, not at every give-up: \(held())")
+  }
+
+  @Test func aVersionThatGoesQuietAfterTwoGiveUpsInstallsWithoutAHeldLine() throws {
+    let r = try Rig()
+    r.busy.set(["thread trip busy"])
+    let u = try Self.ready(r)
+    for _ in 0..<2 {
+      Self.advance(r, u, AutoUpdate.quietCap + 100)
+      Self.advance(r, u, AutoUpdate.checkEvery)
+    }
+    r.busy.set([])  // it goes quiet and the update goes ahead
+    Self.settle(r, u, 14)
+    #expect(r.spawns.get().count == 1, "control: it installed once quiet: \(u.status)")
+    #expect(r.posts.get().filter { $0.contains("has not installed") }.isEmpty)
+  }
 }

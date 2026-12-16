@@ -30,7 +30,7 @@ type State = {
 export type ThreadSessionsController = {
   readonly store: StoreApi<State>
   start(): () => void
-  /** The target is a timer ID for cancel_wake or a message ID for rewind. */
+  /** The target is a timer ID for cancel_wake, a message ID for rewind, or the waiting list's hash for main_take. */
   control(threadId: string, action: ThreadSessionActionT, targetId?: string): Promise<ControlOutcome>
 }
 
@@ -85,7 +85,13 @@ export function createThreadSessionsController(client: TalosClient): ThreadSessi
           control_id: id,
           thread_id: threadId,
           action,
-          ...(targetId === undefined ? {} : action === 'rewind' ? { message_id: targetId } : { wake_id: targetId }),
+          ...(targetId === undefined
+            ? {}
+            : action === 'rewind'
+              ? { message_id: targetId }
+              : action === 'main_take'
+                ? { ids_hash: targetId }
+                : { wake_id: targetId }),
         })
       } catch (e) {
         settle(id, {

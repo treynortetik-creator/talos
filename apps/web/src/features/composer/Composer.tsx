@@ -11,8 +11,9 @@ import { SlashPicker, useSlashPicker } from '../session/SlashPicker.tsx'
 import { useSessionController } from '../session/store.ts'
 import { ChipList, useChipUpkeep } from './ComposerChips.tsx'
 import { ErrorLine, NoteLine, ReplyBar, TooLongBar } from './ComposerNotices.tsx'
+import { QuoteList } from './ComposerQuotes.tsx'
 import { ComposerToolbar } from './ComposerToolbar.tsx'
-import { type Chip, EMPTY_CHIPS, useComposerStore } from './composerStore.ts'
+import { type Chip, EMPTY_CHIPS, EMPTY_QUOTES, useComposerStore } from './composerStore.ts'
 import { useChipRefs } from './useChipRefs.ts'
 import { useComposerAttachments } from './useComposerAttachments.ts'
 import { useComposerDraft } from './useComposerDraft.ts'
@@ -33,6 +34,10 @@ export function Composer({ threadId, placeholder }: { threadId: string; placehol
     (next: Chip[] | ((cur: Chip[]) => Chip[])) => storeSetChips(threadId, next),
     [storeSetChips, threadId],
   )
+  const quotes = useComposerStore((s) => ownValue(s.quotes, threadId)) ?? EMPTY_QUOTES
+  const removeQuote = useComposerStore((s) => s.removeQuote)
+  const setLastBox = useComposerStore((s) => s.setLastBox)
+  useEffect(() => setLastBox(threadId), [setLastBox, threadId])
   const replyTarget = useComposerStore((s) => ownValue(s.replyTo, threadId))
   const setReplyTo = useComposerStore((s) => s.setReplyTo)
   const [error, setError] = useState<string | null>(null)
@@ -55,6 +60,7 @@ export function Composer({ threadId, placeholder }: { threadId: string; placehol
     text,
     taRef,
     chips,
+    quotes,
     setChips,
     replyTarget,
     setReplyTo,
@@ -114,6 +120,7 @@ export function Composer({ threadId, placeholder }: { threadId: string; placehol
         {tooLong && (
           <TooLongBar length={text.length} uploading={uploading} onSendAsFile={() => void att.sendAsFile()} />
         )}
+        {quotes.length > 0 && <QuoteList quotes={quotes} onRemove={(id) => removeQuote(threadId, id)} />}
         {replyTarget && <ReplyBar target={replyTarget} onCancel={() => setReplyTo(threadId, undefined)} />}
         {chips.length > 0 && (
           <ChipList

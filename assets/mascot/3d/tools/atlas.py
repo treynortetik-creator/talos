@@ -67,9 +67,31 @@ LIFE_ATLAS = 'talos-life'                 # the idle antics: their own sheet, so
 LIFE_CLIPS = ['d_idle'] + [r[3] for r in TC.ATLAS_ROWS if r[1] == LIFE_ATLAS]     # d_idle gives the window origin
 LOOPS_ATLAS = TC.LOOPS_ATLAS             # the idle life loops: their own sheet, LOOP_COLS wide, so the other sheets (and their bytes) stay as they were
 LOOPS_CLIPS = ['d_idle'] + [r[3] for r in TC.ATLAS_ROWS if r[1] == LOOPS_ATLAS]
+ACTS_ATLASES = TC.ACTS_ATLASES           # batch 1: the doze, the prop antics and the reactions, on two sheets (a is 32 wide: the doze row is both halves)
+TREE_ATLAS = TC.TREE_ATLAS               # December only: the tree beat and the eye twinkle; only the Christmas set carries this sheet
+SEASON = None                            # 'christmas' while building the Christmas set (set by main(); the Blender process reads the env instead)
+ACTS_CLIPS = ['d_idle'] + [r[3] for r in TC.ATLAS_ROWS if r[1] in ACTS_ATLASES]
+TREE_CLIPS = ['d_idle'] + [r[3] for r in TC.SEASON_ROWS]
 ATLAS_ROWS_N = {'talos': 9, 'talos-ext': 3, LIFE_ATLAS: 1 + max(r[2] for r in TC.ATLAS_ROWS if r[1] == LIFE_ATLAS),
-                LOOPS_ATLAS: 1 + max(r[2] for r in TC.ATLAS_ROWS if r[1] == LOOPS_ATLAS)}
-ATLAS_COLS = {'talos': COLS, 'talos-ext': COLS, LIFE_ATLAS: COLS, LOOPS_ATLAS: TC.LOOP_COLS}
+                LOOPS_ATLAS: 1 + max(r[2] for r in TC.ATLAS_ROWS if r[1] == LOOPS_ATLAS),
+                **{a: 1 + max(r[2] for r in TC.ATLAS_ROWS if r[1] == a) for a in ACTS_ATLASES}}
+ATLAS_COLS = {'talos': COLS, 'talos-ext': COLS, LIFE_ATLAS: COLS, LOOPS_ATLAS: TC.LOOP_COLS,
+              **{a: max(r[4] for r in TC.ATLAS_ROWS if r[1] == a) for a in ACTS_ATLASES}}
+SEASON_ATLAS_ROWS_N = {TREE_ATLAS: 1 + max(r[2] for r in TC.SEASON_ROWS)}
+SEASON_ATLAS_COLS = {TREE_ATLAS: max(r[4] for r in TC.SEASON_ROWS)}
+
+
+def atlas_rows():
+    """every row this build packs: the normal rows, plus the December rows (the tree sheet) in the Christmas set"""
+    return list(TC.ATLAS_ROWS) + (list(TC.SEASON_ROWS) if SEASON == 'christmas' else [])
+
+
+def atlas_dims():
+    """(rows, columns) of every sheet of this build, by sheet name"""
+    rows, cols = dict(ATLAS_ROWS_N), dict(ATLAS_COLS)
+    if SEASON == 'christmas':
+        rows.update(SEASON_ATLAS_ROWS_N); cols.update(SEASON_ATLAS_COLS)
+    return rows, cols
 BUST_CLIPS = ['d_bust', 'd_bust_ember']
 CREST_PARTS = {'crest', 'crest_holder'}   # the part names whose pixels the mini ring must never cut
 # the Christmas set hides the crest under the hat (talos_clips.santa): there the hat is what the ring must not cut
@@ -82,7 +104,11 @@ CORE_PARTS = {'core'}                     # the orange core of the badge: the mi
 # The walks keep the shared window for every cell: the gait is authored with its own ground (planted feet on the idle sole row), and the near foot
 # lifts, so "lowest foot on the anchor row" would drop the whole figure by the lift on those cells. The sleeping loop keeps the window of its
 # own lowest cell (see hold_y0), so the 2 px rise of each breath survives and cell 0 stands within a row of the settle's last cell.
-AIRBORNE = {'jumping': {1, 2}, 'running-right': set(range(8)), 'running-left': set(range(8))}
+WALKS = ('running-right', 'running-left')
+AIRBORNE = {'jumping': {1, 2}, 'running-right': set(range(8)), 'running-left': set(range(8)), **TC.ACTS_AIR}     # + the cheer's hops and the doze's start
+# the acts: the cheer and the wake-up hop (their airborne cells keep the shared window, like the jump's); peek leaves the cell on purpose and
+# the tree walks in depth, so those two keep the one shared window in every cell
+FIXED = TC.ACTS_FIXED
 HOLD_ANCHOR = {'sleep-loop'}
 
 
@@ -189,6 +215,8 @@ def frame_y0(name, c, full, y0, sc, fy0s):
     """top of the cell window for cell c of clip `name` (fy0s holds the ones already placed; fy0s[(name, 'shift')] the walks' lift)"""
     if c in AIRBORNE.get(name, set()):
         return y0 + fy0s.get((name, 'shift'), 0)
+    if name in FIXED or not (full[..., 3] >= 128).any():
+        return y0
     if name in HOLD_ANCHOR:
         return fy0s[(name, 'hold')]
     return sole_row(full) - ANCHOR[sc][1]
@@ -226,7 +254,7 @@ def cells_for(names, work, cell2=CELL2_RENDER):
         fy0s = {}
         for n in names:
             cells = []
-            if n in AIRBORNE and n != 'jumping':
+            if n in WALKS:
                 fy0s[(n, 'shift')] = walk_shift(frames_of(fdir, rows[n][3]), y0, sc)
             if n in HOLD_ANCHOR:
                 fy0s[(n, 'hold')] = hold_y0(frames_of(fdir, rows[n][3]), sc)
@@ -242,9 +270,14 @@ def build_main(work, out, cell2, only=None):
     """only='life' / 'loops': render just the antics sheet / the idle life loops (d_idle for the window, then those clips) and write only
     that sheet: a preview in a minute instead of the full build"""
     cells = {2: cell2, 1: cell2 // 2}
-    only_atlas = {'life': LIFE_ATLAS, 'loops': LOOPS_ATLAS}.get(only)
-    clips_ = {'life': LIFE_CLIPS, 'loops': LOOPS_CLIPS}.get(only, MAIN_CLIPS)
-    rows_ = [r for r in TC.ATLAS_ROWS if only_atlas is None or r[1] == only_atlas]
+    only_atlas = {'life': {LIFE_ATLAS}, 'loops': {LOOPS_ATLAS}, 'acts': set(ACTS_ATLASES), 'tree': {TREE_ATLAS}}.get(only)
+    if only == 'tree' and SEASON != 'christmas':
+        raise SystemExit('--only tree needs --season christmas: the tree sheet exists only in the Christmas set')
+    clips_ = {'life': LIFE_CLIPS, 'loops': LOOPS_CLIPS, 'acts': ACTS_CLIPS, 'tree': TREE_CLIPS}.get(only)
+    if clips_ is None:
+        clips_ = MAIN_CLIPS + ([r[3] for r in TC.SEASON_ROWS] if SEASON == 'christmas' else [])
+    rows_ = [r for r in atlas_rows() if only_atlas is None or r[1] in only_atlas]
+    dims_rows, dims_cols = atlas_dims()
     sheets = {}
     infos = {}
     for sc in (2, 1):
@@ -256,13 +289,13 @@ def build_main(work, out, cell2, only=None):
         ref = load(frames_of(fdir, 'd_idle')[0])
         x0, y0 = window_origin(meta, ref, sc)
         infos[sc] = {'cell': cells[sc], 'window': [x0, y0]}
-        for atlas, rows_n in ATLAS_ROWS_N.items():
-            if only_atlas is None or atlas == only_atlas:
-                sheets[(atlas, sc)] = np.zeros((rows_n * h, ATLAS_COLS[atlas] * w, 4), np.uint8)
+        for atlas, rows_n in dims_rows.items():
+            if only_atlas is None or atlas in only_atlas:
+                sheets[(atlas, sc)] = np.zeros((rows_n * h, dims_cols[atlas] * w, 4), np.uint8)
         fy0s = {}
         for name, atlas, row, clip, ncols, loop, still, seq in rows_:
             fl = frames_of(fdir, clip)
-            if name in AIRBORNE and name != 'jumping':
+            if name in WALKS:
                 fy0s[(name, 'shift')] = walk_shift(fl, y0, sc)
             if name in HOLD_ANCHOR:
                 fy0s[(name, 'hold')] = hold_y0(fl, sc)
@@ -416,7 +449,7 @@ def build_mini(work, out, cell2):
 
 def manifest():
     clips = {}
-    for name, atlas, row, clip, ncols, loop, still, seq in TC.ATLAS_ROWS:
+    for name, atlas, row, clip, ncols, loop, still, seq in atlas_rows():
         clips[name] = {'atlas': atlas, 'row': row, 'frames': [[c, ms] for c, ms in seq], 'loop': loop, 'still': still}
         if name in TC.EMBER_ROWS:
             # the ember layer may sit on this clip only while the displayed column is one of `cols`; `cell` is its column in the ember atlas
@@ -434,6 +467,9 @@ def manifest():
             'talos-ext': {'grid': [COLS, 3], 'files': {'2x': 'talos-ext-2x.png', '1x': 'talos-ext-1x.png'}},
             LIFE_ATLAS: {'grid': [COLS, ATLAS_ROWS_N[LIFE_ATLAS]], 'files': {'2x': 'talos-life-2x.png', '1x': 'talos-life-1x.png'}},
             LOOPS_ATLAS: {'grid': [TC.LOOP_COLS, ATLAS_ROWS_N[LOOPS_ATLAS]], 'files': {'2x': 'talos-loops-2x.png', '1x': 'talos-loops-1x.png'}},
+            **{a: {'grid': [ATLAS_COLS[a], ATLAS_ROWS_N[a]], 'files': {'2x': '%s-2x.png' % a, '1x': '%s-1x.png' % a}} for a in ACTS_ATLASES},
+            **({TREE_ATLAS: {'grid': [SEASON_ATLAS_COLS[TREE_ATLAS], SEASON_ATLAS_ROWS_N[TREE_ATLAS]],
+                             'files': {'2x': 'talos-tree-2x.png', '1x': 'talos-tree-1x.png'}}} if SEASON == 'christmas' else {}),
             'ember': {'grid': [len(TC.EMBER_ROWS), 1], 'files': {'2x': 'ember-2x.png', '1x': 'ember-1x.png'}},
             'mini': {'grid': [4, 1], 'cell': {'2x': [MINI[2], MINI[2]], '1x': [MINI[1], MINI[1]]},
                      'states': list(TC.MINI_STATES), 'files': {'2x': 'mini-2x.png', '1x': 'mini-1x.png'}},
@@ -541,12 +577,14 @@ def cmd_sheet(src, out, scale=2):
 
 
 def main():
+    global SEASON
     ap = argparse.ArgumentParser()
     sp = ap.add_subparsers(dest='cmd', required=True)
     sp.add_parser('measure')
     b = sp.add_parser('build'); b.add_argument('--out', default=DEFAULT_OUT); b.add_argument('--cell2', type=int, default=CELL2_RENDER)
     b.add_argument('--keep', default=None, help='keep renders in this dir')
-    b.add_argument('--only', default=None, choices=['life', 'loops'], help='render only the antics sheet or the idle life loops (a preview; writes that sheet and no manifest)')
+    b.add_argument('--only', default=None, choices=['life', 'loops', 'acts', 'tree'],
+                   help='render only the antics sheet, the idle life loops, the acts sheet or (with --season christmas) the tree sheet (a preview; writes that sheet and no manifest)')
     b.add_argument('--season', default=None, choices=['christmas'], help='the seasonal set: every clip with the hat on, written to <out>/christmas')
     s = sp.add_parser('sheet'); s.add_argument('dir'); s.add_argument('out'); s.add_argument('--scale', type=int, default=2)
     a = ap.parse_args()
@@ -556,6 +594,7 @@ def main():
         if a.cell2 % 2:
             raise SystemExit('--cell2 must be even (the 1x pass is exactly half)')
         if a.season:
+            SEASON = a.season
             os.environ['TALOS_COMPANION_SEASON'] = a.season  # read by talos_clips in the Blender process (render_pass copies os.environ)
         cmd_build(os.path.join(a.out, a.season) if a.season else a.out, a.cell2, a.keep, a.only)
     elif a.cmd == 'sheet':

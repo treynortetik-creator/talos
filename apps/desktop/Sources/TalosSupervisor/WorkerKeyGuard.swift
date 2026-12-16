@@ -15,13 +15,26 @@ extension WorkerManager {
     let rows = paneRows(id)
     guard let why = KeyGuard.refusal(rows, intent: intent) else {
       noteUnknownStatusParts(rows, thread: id)
+      endRefusalRun(id)
       return (nil, rows)
     }
     // the reason's code only: the row under the box that was not a status row is screen text, which the log never holds
-    audit("key_refused thread=\(id) intent=\(intent.name) why=\(why.why)")
+    // said once per change (RefusalLog): the same refusal tick after tick is counted, and told when it ends
+    for say in rt[id]?.refusalLog.refused(["thread": id, "intent": intent.name, "why": why.why]) ?? [] { auditRefusal(say) }
     if why.why == "row_under_box" { noteRefusedStatusParts(rows, thread: id) }
     countDeafRefusal(id, why: why.why)  // the deaf-thread alarm's hourly count (WorkerDeaf.swift)
     return (why, rows)
+  }
+
+  /// The episode of refusals for this thread is over (a key went, the pointer settled, the pane went, the thread left): the run's closing line.
+  func endRefusalRun(_ id: String) {
+    for say in rt[id]?.refusalLog.allowed() ?? [] { auditRefusal(say) }
+  }
+
+  /// One refusal line, its fields in the order the log has always had them.
+  func auditRefusal(_ say: RefusalLog.Say) {
+    let kv = ["thread", "intent", "why", "count", "still"].compactMap { k in say.fields[k].map { "\(k)=\($0)" } }.joined(separator: " ")
+    audit("\(say.event) \(kv)")
   }
 
   /// A key went with status parts Talos does not know under the box: each new shape once per run of the supervisor, as its shape only

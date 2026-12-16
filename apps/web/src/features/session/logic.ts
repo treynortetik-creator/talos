@@ -2,6 +2,7 @@
 // routes, grammars and model rules come from @talos-app/protocol.
 import {
   type AgentConfigT,
+  type CommandSourceT,
   fixedBuiltinCommands,
   type InventoryCommandT,
   isShadowedBuiltin,
@@ -161,6 +162,24 @@ export function typedCommandList(inv: SessionInventoryT | undefined): SessionInv
 }
 
 /**
+ * The list a signed `type_command` is pre-checked on. A typed skill carries its row's own source and is judged on the real list.
+ * A built-in (or a skill for a bridge that does not list SESSION_TYPE_SKILL_FEATURE, which reads every typed name as one) is
+ * judged on the list read as built-ins.
+ */
+export function typedListFor(
+  inv: SessionInventoryT | undefined,
+  f: { action: string; source?: string },
+  typesIntoSession: boolean,
+): SessionInventoryT | undefined {
+  return f.action === 'type_command' && f.source === undefined && typesIntoSession ? typedCommandList(inv) : inv
+}
+
+/** The source a picked skill's frame names: its row's own, never `builtin` (a built-in's frame needs none). */
+export function skillSourceOf(pick: { source: string }): CommandSourceT | undefined {
+  return pick.source === 'builtin' ? undefined : (pick.source as CommandSourceT)
+}
+
+/**
  * The `/` list of the SDK session that answers `threadId` (the thread's own, or its parent's), or undefined: none was sent for it, or the
  * lead is no longer an SDK thread (`isSdk` says so), whatever list an earlier connection left behind.
  */
@@ -214,12 +233,10 @@ export function commandRun(
   cmd: InventoryCommandT,
   modOnline: boolean,
   all: readonly InventoryCommandT[] = [],
-  /** SDK Main: a skill or plugin command is typed into the session, not sent as a message. */
-  typedIntoSession = false,
 ): { text: string; tone: 'ok' | 'neutral'; warning: string } {
   if (cmd.source !== 'builtin')
     return {
-      text: cmd.at_mac_only ? COMMAND_WORDS.macOnly : typedIntoSession ? COMMAND_WORDS.typed : COMMAND_WORDS.message,
+      text: cmd.at_mac_only ? COMMAND_WORDS.macOnly : COMMAND_WORDS.message,
       tone: 'neutral',
       warning: '',
     }
@@ -237,9 +254,8 @@ export function commandBlock(
   cmd: InventoryCommandT,
   modOnline: boolean,
   all: readonly InventoryCommandT[] = [],
-  typedIntoSession = false,
 ): { disabled: boolean; reason: string; badge: string; warning: string } {
-  const r = commandRun(cmd, modOnline, all, typedIntoSession)
+  const r = commandRun(cmd, modOnline, all)
   const blocked = cmd.source !== 'builtin' && cmd.at_mac_only === true
   return { disabled: blocked, reason: blocked ? 'At the Mac only' : '', badge: r.text, warning: r.warning }
 }

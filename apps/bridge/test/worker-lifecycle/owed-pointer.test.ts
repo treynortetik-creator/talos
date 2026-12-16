@@ -91,6 +91,18 @@ describe('owing a pointer', () => {
     expect(owe(a, { cold: false, nowMs: NOW + 5000, wakeAtMs: NOW + 5000 }).until).toBe(NOW + 5000 + CLAIM_DEADLINE_MS)
     expect(owe(a, { cold: false, nowMs: NOW + 5000, wakeAtMs: NOW - 60_000 }).until).toBe(a.until) // an older wake: never earlier
   })
+  it('a re-wake after the claim deadline passed (the message was parked for the owner, not given to Main) owes a fresh pointer', () => {
+    const late = NOW + CLAIM_DEADLINE_MS + 60_000
+    const first = owe(NOTHING_OWED, { cold: false, nowMs: NOW, wakeAtMs: NOW })
+    // still held past its deadline, our line left in the box: the new wake clears that and moves the deadline out
+    const left = { ...first, leftover: true, clears: 1 }
+    const again = owe(left, { cold: false, nowMs: late, wakeAtMs: late })
+    expect(again.until).toBe(late + CLAIM_DEADLINE_MS)
+    expect(again.leftover).toBe(false)
+    // dropped at its deadline (nothing owed any more): the new wake owes again from the new wake's time
+    const fresh = owe(NOTHING_OWED, { cold: false, nowMs: late, wakeAtMs: late })
+    expect(fresh).toEqual({ ...NOTHING_OWED, pending: true, until: late + CLAIM_DEADLINE_MS })
+  })
   it('a new wake starts a fresh pointer after an Enter that may have answered a prompt; no wake keeps the hold (Fable R2-1)', () => {
     const held = { ...owe(NOTHING_OWED, { cold: false, nowMs: NOW, wakeAtMs: NOW }), enterUncertain: true }
     expect(owe(held, { cold: false, nowMs: NOW + 5000, wakeAtMs: null })).toBe(held)

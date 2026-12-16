@@ -488,3 +488,18 @@ describe('the page routes with the web app served by the same relay', () => {
     expect(await (await fetch(`${relay.httpBase}/threads/x`)).text()).toContain('spa')
   })
 })
+
+it('republishing identical HTML restores an unreadable version', async () => {
+  const { r, dev } = await world()
+  const body = html(1)
+  const first = await publish(r, body)
+  expect(first.status).toBe(201)
+  const { page_id, version } = await first.json()
+  writeFileSync(join(r.dir, 'pages', page_id, `${version}.bin`), Buffer.alloc(0))
+  const frame = () => get(r, `/p/${page_id}/frame`, owner(dev))
+  expect((await frame()).status).toBe(404)
+  expect((await publish(r, body, { page_id })).ok).toBe(true)
+  const repaired = await frame()
+  expect(repaired.status).toBe(200)
+  expect(await repaired.text()).toBe(withScript(body))
+})

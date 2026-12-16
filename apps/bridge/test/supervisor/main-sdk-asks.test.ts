@@ -478,6 +478,26 @@ describe("Main's questions", () => {
     expect(JSON.stringify(got.updatedInput?.answers)).toContain('Blue')
   })
 
+  // issue 1621: coverage of the EXISTING AskUserQuestion path (not a fix): a two-option question hands Main the option tapped, whichever it is.
+  // The fix itself is the card tool's refusal (card-kill-label.test.ts); these pin the path the refusal steers a pick to.
+  for (const [choice, text] of [
+    [0, 'bluefern'],
+    [1, 'mosslight'],
+  ] as const) {
+    test(`existing path: a two-option AskUserQuestion gives Main the text of the option tapped: ${text}`, async () => {
+      const w = await world()
+      const q = 'Which project name for the garden app?'
+      const input = { questions: [{ question: q, options: [{ label: 'bluefern' }, { label: 'mosslight' }] }] }
+      const p = ask(w.opts.canUseTool, 'AskUserQuestion', input)
+      await eventually(() => expect(dialogCards(w.x)).toHaveLength(1))
+      const card = dialogCards(w.x)[0] as CardT
+      await w.x.app.resolveCard(card, 'primary', card.payload_hash, { choice })
+      const got = (await p.answer) as { behavior: string; updatedInput?: { answers?: Record<string, string> } }
+      expect(got.behavior).toBe('allow')
+      expect(got.updatedInput?.answers).toEqual({ [q]: text })
+    })
+  }
+
   test('resume_return asks the owner, and the choice goes back to the CLI', async () => {
     const w = await world()
     const ac = new AbortController()

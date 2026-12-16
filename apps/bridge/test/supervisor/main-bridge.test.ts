@@ -9,6 +9,7 @@ import { sleep, t, waitFor } from '@talos-app/testkit'
 import { paths } from '../../src/config.ts'
 import { newStoredKey, writeKeyFile } from '../../src/keys.ts'
 import { mcpEntry } from '../../src/mcp-config.ts'
+import { processStartTime } from '../../src/proc-identity.ts'
 import { releaseLock, takeLock } from '../../src/supervisor/lock.ts'
 import { MainBridge } from '../../src/supervisor/main-bridge.ts'
 import { readBridgePid } from '../../src/supervisor/takeover.ts'
@@ -106,7 +107,7 @@ test(
 type Params = ConstructorParameters<typeof StdioClientTransport>[0]
 async function hosted(
   audit: (e: string, f?: Record<string, string>) => void,
-  extra: { makeTransport?: (p: Params) => StdioClientTransport } = {},
+  extra: { makeTransport?: (p: Params) => StdioClientTransport; lockStartOf?: (pid: number) => string | null } = {},
 ) {
   const phone = await startHarness({ startBridge: false })
   const { home } = phone
@@ -144,6 +145,26 @@ test(
       await h.bridge.close()
       await sleep(t(300)) // timing-ok: negative window: a closed bridge must not come back (base delay is 20 ms)
       expect(events.filter((e) => e.startsWith('main_bridge_restarted'))).toHaveLength(1)
+    } finally {
+      await h.stop()
+    }
+  },
+  t(45_000),
+)
+
+test(
+  '#1747: a failed ps on the supervisor’s own pid is not "another supervisor owns the home": the killed bridge is still relaunched',
+  async () => {
+    const events: string[] = []
+    const h = await hosted((e, f) => events.push(`${e}:${f?.why ?? ''}`), {
+      lockStartOf: (pid) => (pid === process.pid ? null : processStartTime(pid)),
+    })
+    try {
+      await h.bridge.attach(h.options, h.home)
+      const first = h.holder()!
+      process.kill(first.pid, 'SIGKILL')
+      await waitFor(() => h.holder() !== undefined && h.holder()!.pid !== first.pid, 15_000, 'a new bridge')
+      await waitFor(() => events.some((e) => e.startsWith('main_bridge_restarted')), 5000, 'the audit line')
     } finally {
       await h.stop()
     }

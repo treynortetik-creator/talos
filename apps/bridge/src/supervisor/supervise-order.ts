@@ -15,12 +15,12 @@ const bounded = (p: Promise<unknown>, ms: number): Promise<unknown> =>
 
 /** Lock re-check, then Main, then the lifecycle. Null when the lock was lost (nothing was built, so nothing is left to detach). */
 export async function startInOrder<L>(a: {
-  holdsLock(): boolean
+  holdsLock(): boolean | Promise<boolean>
   lockLost(): void
   attachMain(): Promise<void>
   makeLifecycle(): L
 }): Promise<{ lifecycle: L } | null> {
-  if (!a.holdsLock()) {
+  if (!(await a.holdsLock())) {
     a.lockLost()
     return null
   }

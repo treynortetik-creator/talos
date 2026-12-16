@@ -325,6 +325,55 @@ describe('gmail tick (the rendered script, run in a vm)', () => {
     expect(left.some((x) => x[0] === cursor - 120)).toBe(true)
   })
 
+  it('a quiet inbox moves the cursor on, so a seen message is never sent again after the relay forgets it', () => {
+    const start = Date.now()
+    const g = makeGas({
+      script,
+      props: props(),
+      main: [thread(1, { date: new Date(start), subject: 'One message' })],
+    })
+    let seen = 0
+    // a fake clock: the script's own Date.now, moved on, with the trigger firing at each stop; returns the ids sent then
+    const tickAt = (now: number) => {
+      g.run(`Date.now = () => ${now}`)
+      g.tick()
+      const fresh = post(g).slice(seen)
+      seen += fresh.length
+      return fresh.flatMap((p) =>
+        (JSON.parse(p.body) as { items: Array<{ message_id: string }> }).items.map((i) => i.message_id),
+      )
+    }
+    expect(tickAt(start)).toEqual(['m1'])
+    // while the inbox is quiet the cursor stays inside the relay's memory, so a copy sent again then is dropped by the relay
+    const day = 86_400_000
+    for (let d = 1; d <= 12; d++) {
+      const first = tickAt(start + d * day)
+      const next = tickAt(start + d * day + 300_000)
+      // from day 7 on (the relay has forgotten the id) nothing may come back
+      if (d >= 7) expect([first, next]).toEqual([[], []])
+    }
+  })
+
+  it('mail dated 2 hours before it arrives is still read after a quiet stretch', () => {
+    const start = Date.now()
+    const main = [thread(1, { date: new Date(start), subject: 'First' })]
+    const g = makeGas({ script, props: props(), main })
+    const tickAt = (now: number) => {
+      g.run(`Date.now = () => ${now}`)
+      g.tick()
+    }
+    tickAt(start)
+    const hour = 3_600_000
+    for (let h = 1; h <= 5; h++) tickAt(start + h * hour)
+    // it arrives now, but Gmail dates it 2 hours back
+    main.push(thread(2, { date: new Date(start + 3 * hour), subject: 'Late dated' }))
+    tickAt(start + 5 * hour + 300_000)
+    const sent = post(g).flatMap((p) =>
+      (JSON.parse(p.body) as { items: Array<{ message_id: string }> }).items.map((i) => i.message_id),
+    )
+    expect(sent).toContain('m2')
+  })
+
   it('a failed chunk leaves the cursor where it was and stops sending', () => {
     const g = makeGas({
       script,

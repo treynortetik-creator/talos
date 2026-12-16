@@ -116,6 +116,15 @@ describe('session frames (C2.5)', () => {
       SessionControlFrame.safeParse({ ...ok, action: 'command', command: 'context', source: 'builtin' }).success,
     ).toBe(true)
     expect(SessionControlFrame.safeParse({ ...ok, action: 'command', command: 'context' }).success).toBe(false) // R3
+    // type_command carries the listed row's own source; the mod-run command stays built-in only
+    const typedFrame = { ...ok, action: 'type_command', command: 'deploy' }
+    for (const source of ['builtin', 'plugin', 'user', 'mcp'])
+      expect(SessionControlFrame.safeParse({ ...typedFrame, source }).success).toBe(true)
+    expect(SessionControlFrame.safeParse({ ...typedFrame, source: 'elsewhere' }).success).toBe(false)
+    expect(SessionControlFrame.safeParse({ ...typedFrame }).success).toBe(false)
+    expect(
+      SessionControlFrame.safeParse({ ...ok, action: 'command', command: 'deploy', source: 'plugin' }).success,
+    ).toBe(false)
     expect(
       SessionControlFrame.safeParse({ ...ok, action: 'command', command: 'context', source: 'user' }).success,
     ).toBe(false)

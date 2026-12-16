@@ -1,10 +1,8 @@
 // Option C: an opt-in dedicated Claude Code session per thread (docs/OPTION-C.md). WP-OC0 owns this file: the thread
 // switch, the global `dedicated` settings, the supervisor's `workers.json`, the wake file, the local hub socket lines
 // and the constants every side has to agree on. Nothing here starts a process; the bridge and the desktop supervisor
-// read it. No thread has its own session until the owner turns that thread's switch on. The master switch (`dedicated.enabled`)
-// is on for a config that never wrote one (the owner, 2026-11-19: "they can't even go look at it"), and is written the first time
-// a thread is turned on (`writeSwitchOnFirstUse`): until then routing, and the Mac app, read it as off, and no thread is on its
-// own session (`clearUnswitchedSessions`), so nothing starts that the owner did not turn on.
+// read it. No thread has its own session until the owner turns that thread's switch on. The master switch (`dedicated.enabled`) is on for a config that never wrote one (the owner, 2026-11-19: "they can't even go look at it"), and is written the first time
+// a thread is turned on (`writeSwitchOnFirstUse`): until then routing, and the Mac app, read it as off, and no thread is on its own session (`clearUnswitchedSessions`), so nothing starts that the owner did not turn on.
 import { z } from 'zod'
 import { CompactWindowRead, CompactWindowStrict } from './compact-window.ts'
 import { NEEDS_YOU_ACCOUNT_SWITCH, TABS_WANTED_FILE, WorkerDialog } from './dialog-files.ts'
@@ -12,6 +10,7 @@ import { HubPermAck, HubPermOver, HubPermSdk, HubPermToolUse } from './hub-perm-
 import { IsoTs, ThreadId } from './ids.ts'
 import { ThreadPluginList } from './plugin-name.ts'
 import { SpecHash } from './spec-hash.ts'
+import { StatusWaiting } from './status-waiting.ts'
 import { clipUnits } from './untrusted.ts'
 import { PendingWakes } from './wake-me.ts'
 import { WorkerLimitWait } from './worker-limit-wait.ts'
@@ -455,7 +454,7 @@ const NEEDS_YOU_STEPS: Record<string, (place: string) => string> = {
   [NEEDS_YOU_USAGE_LIMIT]: (place) =>
     `press Esc in its pane ${place}, then /model <another model> (Talos presses nothing there: one option spends usage credits)`,
   [NEEDS_YOU_UNTYPEABLE]: (place) =>
-    `look at what its screen shows ${place}; if it stays that way, your main agent answers your messages to this thread`,
+    `look at what its screen shows ${place}; if it stays that way, your messages wait for it, and you can ask Main to take them`,
 }
 /**
  * What the owner does for a `needs_you.kind`, for the kinds that must never read as "answer it"; undefined for any other kind, one
@@ -959,6 +958,7 @@ export const WorkerStatusItem = z.object({
   /** The session's own pending `wake_me` timers, soonest first (at most WAKE_STATUS_MAX), and how many there are in all. */
   wakes: PendingWakes.optional().catch(undefined),
   wakes_total: z.number().int().min(0).max(10_000).optional().catch(undefined),
+  waiting: StatusWaiting.optional().catch(undefined), // parked for the owner's choice; an older page strips it, an older bridge sends none
 })
 export type WorkerStatusItemT = z.infer<typeof WorkerStatusItem>
 

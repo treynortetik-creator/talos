@@ -26,7 +26,7 @@ struct CompanionAtlasTests {
     #expect(a.cell == CGSize(width: 96, height: 104))
     #expect(a.anchor == CGPoint(x: 96, y: 200))
     // The fixture is the spec 9.1 art: the twelve original names. The antics sheet came later, and an older bundle simply lacks it.
-    let original = CompanionAtlas.knownClips.filter { !["sit", "nap", "stretch", "scratch", "stumble", "tinker", "sleep", "wake", "wake-low", "idle-loop", "idle-look", "needs-loop", "needs-beckon", "needs-tap", "sleep-loop"].contains($0) }
+    let original = CompanionAtlas.knownClips.filter { !["sit", "nap", "stretch", "scratch", "stumble", "tinker", "sleep", "wake", "wake-low", "idle-loop", "idle-look", "needs-loop", "needs-beckon", "needs-tap", "sleep-loop", "doze", "fall-asleep", "wake-up", "tinker-gear", "read-scroll", "water-plant", "cheer", "facepalm", "peek", "xmas-tree", "xmas-eyes"].contains($0) }
     #expect(Set(a.clips.keys) == Set(original))
     #expect(a.rejected.isEmpty)
     #expect(a.clip("waving")?.frames.map(\.ms) == [140, 120, 120, 200])
@@ -42,7 +42,7 @@ struct CompanionAtlasTests {
     for name in ["idle", "waving", "waiting", "failed", "running", "jumping", "review", "talking", "statue", "landed", "running-left", "running-right"] {
       #expect(a.clip(name) != nil, "missing clip \(name)")
     }
-    for s in CompanionAtlas.Sheet.allCases {
+    for s in CompanionAtlas.Sheet.allCases where s != .talosTree {  // the tree sheet is the Christmas folder's alone
       for scale in [1, 2] {
         #expect(FileManager.default.fileExists(atPath: companionResourcesDir + "/" + s.fileName(scale: scale)), "\(s.fileName(scale: scale))")
       }

@@ -34,6 +34,7 @@ export function useSearchHits(text: string, opts: { threadId?: string; limit?: n
   const client = useTalosClient()
   const feature = useFeature('search/1')
   const macOnline = useTalos((s) => s.presence.bridge_online)
+  const socketOnline = useTalos((s) => s.connection === 'online')
   const cached = useTalos((s) => s.messages)
   const [state, setState] = useState<SearchHitsState>({ kind: 'idle' })
   const gen = useRef(0)
@@ -45,7 +46,7 @@ export function useSearchHits(text: string, opts: { threadId?: string; limit?: n
   const previous = remoteQuery.current
   const hasRemote = previous?.q === q && previous.threadId === threadId && previous.limit === limit
   // Keep the current remote pages and cursor during a disconnect. Queries started offline still refresh on reconnect.
-  const offline = (!macOnline || feature === 'needs_mac') && !hasRemote
+  const offline = (!socketOnline || !macOnline || feature === 'needs_mac') && !hasRemote
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `client` and the refs are stable; only the query and the Mac start a search
   useEffect(() => {
@@ -58,8 +59,10 @@ export function useSearchHits(text: string, opts: { threadId?: string; limit?: n
     setState({ kind: 'loading' })
     const filters = filtersFor({ threadId, from: 'any', hasFile: false, range: 'any' }, Date.now())
     const local = (reason?: SearchFallbackError['reason']) => {
-      const hits = searchCached(cachedRef.current, q, filters, 'relevance', limit)
-      return { kind: 'done', hits, total: hits.length, offline: true, ...(reason ? { reason } : {}) } as const
+      // count every cached match, then show one page of them
+      const all = searchCached(cachedRef.current, q, filters, 'relevance', Number.POSITIVE_INFINITY)
+      const hits = all.slice(0, limit)
+      return { kind: 'done', hits, total: all.length, offline: true, ...(reason ? { reason } : {}) } as const
     }
     const t = setTimeout(async () => {
       try {

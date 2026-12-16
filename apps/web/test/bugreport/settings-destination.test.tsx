@@ -1,6 +1,6 @@
 // Settings > Bug reports says what the relay really does with a report: its own answer (GET /api/bug-reports/destination)
 // wins over the synced config, which cannot know the relay's environment (the signing secret, a team inbox set at deploy).
-import { cleanup, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { BugReportsSection } from '../../src/features/settings/BugReportsSection.tsx'
 import { renderWith, setup } from '../cards/helpers.tsx'
@@ -47,4 +47,18 @@ describe('Settings > Bug reports, the state line', () => {
     expect(state()).not.toContain('nowhere else')
     expect(state()).toMatch(/could not be verified/)
   })
+})
+
+it('keeps a newer webhook address typed while an earlier save is pending', async () => {
+  const client = setup()
+  const pending = Promise.withResolvers<void>()
+  vi.spyOn(client, 'patchConfig').mockReturnValueOnce(pending.promise)
+  renderWith(<BugReportsSection readOnly={false} />, client)
+  const field = screen.getByRole('textbox') as HTMLInputElement
+  fireEvent.change(field, { target: { value: 'https://hooks.example.com/one' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save address' }))
+  expect(client.patchConfig).toHaveBeenCalledWith({ bug_webhook_url: 'https://hooks.example.com/one' })
+  fireEvent.change(field, { target: { value: 'https://hooks.example.com/two' } })
+  await act(async () => pending.resolve())
+  expect(field.value).toBe('https://hooks.example.com/two')
 })

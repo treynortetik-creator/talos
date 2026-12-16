@@ -715,4 +715,31 @@ describe('what the files say about Main (mainVerdict)', () => {
     )
     expect(out).toEqual({ back: true, heldMs: 0 })
   })
+
+  test('a wall clock correction does not extend the hub wait budget', async () => {
+    const { spyOn } = await import('bun:test')
+    const { realHold } = await import('../src/worker/hub-hold.ts')
+    let elapsed = 0
+    // the wall clock steps back one minute after the first second; the monotonic clock only moves with the simulated sleep
+    const wall = spyOn(Date, 'now').mockImplementation(() => 100_000 + elapsed - (elapsed >= 1000 ? 60_000 : 0))
+    const monotonic = spyOn(performance, 'now').mockImplementation(() => elapsed)
+    try {
+      const result = await holdForHub(
+        { connected: false },
+        {
+          ...realHold(() => 'restarting'),
+          capMs: 3_000,
+          note: () => {},
+          sleep: async (ms) => {
+            elapsed += ms
+          },
+        },
+      )
+      expect(result.back).toBe(false)
+      expect(elapsed).toBe(3_000)
+    } finally {
+      wall.mockRestore()
+      monotonic.mockRestore()
+    }
+  })
 })

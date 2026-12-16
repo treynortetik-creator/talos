@@ -45,6 +45,8 @@ export function useSentFiles() {
   // the org pages: one look when the Library opens, and again on a reconnect (a publish may have landed meanwhile)
   const [pages, setPages] = useState<PageInfoT[]>([])
   const [pagesFailed, setPagesFailed] = useState(false)
+  // the first look at the pages has not answered yet: an empty Library is not announced until it has
+  const [pagesSettled, setPagesSettled] = useState(false)
   const readySeq = useTalos((s) => s.readySeq ?? 0)
   // biome-ignore lint/correctness/useExhaustiveDependencies: readySeq is the trigger
   useEffect(() => {
@@ -54,8 +56,13 @@ export function useSentFiles() {
         if (!alive) return
         setPages(p)
         setPagesFailed(false)
+        setPagesSettled(true)
       },
-      () => alive && setPagesFailed(true),
+      () => {
+        if (!alive) return
+        setPagesFailed(true)
+        setPagesSettled(true)
+      },
     )
     return () => {
       alive = false
@@ -126,6 +133,10 @@ export function useSentFiles() {
     setFiles([])
     setNext(null)
     void ask(null)
+    // Library closing ends the scan: bumping gen drops the answer still in flight, so it asks for no older page
+    return () => {
+      gen.current++
+    }
   }, [feature, ask, readySeq])
 
   // why there is no list: an older Mac (says so), or a Mac that is away
@@ -158,6 +169,8 @@ export function useSentFiles() {
       return rows
     })(),
     pagesFailed,
+    /** Pages are in this view (Everything or Pages) and the first request for them is still out. */
+    pagesPending: !pagesSettled && filters.kind !== 'files',
     more: next ? () => void ask(next) : null,
     hasMore: next !== null,
     days,

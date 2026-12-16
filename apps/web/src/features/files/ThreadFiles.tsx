@@ -26,6 +26,9 @@ const row =
 
 export function ThreadFilesScreen() {
   const [sp] = useSearchParams()
+  const navigate = useNavigate()
+  // Set by the folder list's own links: the list is then the entry just before this one, so Back goes there, not to a copy of it.
+  const fromList = (useLocation().state as { fromFolderList?: boolean } | null)?.fromFolderList === true
   const on = useThreadFilesOn()
   const known = useFeaturesKnown()
   const t = sp.get('t')
@@ -44,10 +47,16 @@ export function ThreadFilesScreen() {
         </p>
       ) : t ? (
         <>
-          {/* replace: the browser's Back after this goes where the list was opened from, not into the folder again */}
+          {/* From the list: step back to it. Any other way in (a direct folder link): replace this entry with the list, so
+              the browser's Back after this goes where the list was opened from, not into the folder again. */}
           <Link
             to="/files"
             replace
+            onClick={(e) => {
+              if (!fromList) return
+              e.preventDefault()
+              void navigate(-1)
+            }}
             className="mx-2 mt-1 inline-flex min-h-11 items-center gap-1 self-start rounded-button px-2 text-sm text-accent-text"
           >
             <IconBack width={18} height={18} aria-hidden="true" />
@@ -75,7 +84,12 @@ function ThreadFolderList() {
         <ul className="m-0 list-none p-0">
           {threads.map((x) => (
             <li key={x.id}>
-              <Link to={threadFilesPath(x.id)} className={row} data-testid={`thread-folder-${x.id}`}>
+              <Link
+                to={threadFilesPath(x.id)}
+                state={{ fromFolderList: true }}
+                className={row}
+                data-testid={`thread-folder-${x.id}`}
+              >
                 <ThreadIcon id={x.id} icon={x.icon} color={x.color} size={20} />
                 <span className="min-w-0 flex-1 truncate">{THREAD_FILES_TEXT.folder(x.name)}</span>
               </Link>
@@ -135,7 +149,12 @@ function ThreadFolder({ threadId, cite, line }: { threadId: string; cite: string
       </h2>
       <p className="m-0 px-2 text-sm text-text-2">
         {b.subtitle}
-        {b.root ? <span title={b.root}> · {shortRoot(b.root)}</span> : null}
+        {b.root ? (
+          <span title={b.root} className="[overflow-wrap:anywhere]">
+            {' '}
+            · {shortRoot(b.root)}
+          </span>
+        ) : null}
       </p>
       <FilesPane b={b} layout={wide ? 'pane' : 'sheet'} line={cite && b.viewing?.path === cite ? line : undefined} />
     </div>

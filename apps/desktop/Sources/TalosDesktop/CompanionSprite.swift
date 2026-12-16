@@ -74,6 +74,8 @@ final class CompanionSpriteView: NSView {
   var isLoopingRest: Bool { restLooping }
   private var playingUntilCleared = false
   private(set) var playingClip: String?
+  /// The sheet of the clip on screen: an acts or tree sheet is dropped from the atlas when the next clip is on another sheet or the clip ends.
+  private var playingSheet: CompanionAtlas.Sheet?
   private(set) var playingSeq = 0
   private(set) var emberMode: EmberMode = .resting
   /// Animations currently attached to the layers: zero when everything is removed.
@@ -163,6 +165,7 @@ final class CompanionSpriteView: NSView {
 
   func setAtlas(_ a: LoadedAtlas?, mini: Bool) {
     atlas = a
+    playingSheet = nil
     self.mini = mini
     spriteLayer.removeAllAnimations()
     emberLayer.removeAllAnimations()
@@ -198,6 +201,7 @@ final class CompanionSpriteView: NSView {
     playingUntilCleared = false
     restAnimated = false
     restLooping = false
+    if let atlas { dropTransient(next: nil, in: atlas) }
   }
 
   func release() {
@@ -310,12 +314,21 @@ final class CompanionSpriteView: NSView {
     }
   }
 
+  /// Gives back the acts or tree sheet of the clip that was on screen, unless `next` is that sheet. The layer holds its own
+  /// reference to what it shows, so call this after the layer has the new picture.
+  private func dropTransient(next: CompanionAtlas.Sheet?, in atlas: LoadedAtlas) {
+    if let d = CompanionAtlas.Sheet.transientToDrop(previous: playingSheet, next: next) { atlas.drop(d) }
+    playingSheet = next
+  }
+
   private func rectFor(_ clip: CompanionAtlas.Clip, col: Int, in atlas: LoadedAtlas) -> CGRect {
     atlas.manifest.contentsRect(sheet: clip.sheet, col: col, row: clip.row)
   }
 
   /// The still pose for a rest, with the ember beside it.
   private func showRest(_ rest: CompanionRest, atlas: LoadedAtlas, animated: Bool, state: CompanionState) {
+    // After the rest is on the layer (the deferred drop runs when this returns), the clip's transient sheet is given back.
+    defer { dropTransient(next: nil, in: atlas) }
     currentRest = rest
     playingClip = nil
     playingUntilCleared = false
@@ -384,6 +397,7 @@ final class CompanionSpriteView: NSView {
     // The model value is the rest frame, so a removed animation lands on the right pose (spec 3.2).
     let restClip = Self.restClip(rest, atlas: atlas)
     spriteLayer.contents = img
+    dropTransient(next: clip.sheet, in: atlas)
     // Ember runs only while no clip is playing: one mover.
     // The ember sheet is one pose, and a clip turns, hops and waves: the glow would sit at the front-facing eye on a figure
     // looking sideways. It comes back with the rest pose.

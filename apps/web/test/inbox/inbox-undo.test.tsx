@@ -265,6 +265,15 @@ describe('Done view (real mode: GET /api/inbox?state=done)', () => {
     expect((await screen.findByTestId('done-truncated')).textContent).toContain('200 newest')
   })
 
+  it('does not claim nothing was finished when the only done row was unreadable', async () => {
+    vi.stubGlobal('fetch', async () => Response.json({ items: [], counts: { priority: 0, other: 0 }, unreadable: 1 }))
+    renderWith(<InboxScreen />, setup())
+    await userEvent.click(screen.getByRole('tab', { name: 'Done' }))
+    await waitFor(() => expect(screen.queryByText('Loading…')).toBeNull())
+    expect(screen.queryByTestId('done-empty')?.textContent).toBeUndefined()
+    expect(screen.getByTestId('done-unreadable').textContent).toContain('1 item could not be read')
+  })
+
   it('shows no cut notice for a complete list', async () => {
     vi.stubGlobal('fetch', async () => Response.json(feed([doneItem])))
     renderWith(<InboxScreen />, setup())

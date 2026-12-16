@@ -1,0 +1,83 @@
+// The thread-session picture the bridge sends the app every tick (`workers.status`): one item per thread with its own session, plus any
+// thread that has messages parked for the owner (so a parked message stays findable after the thread was switched off), and Main's own
+// wait and wake_me timers. Pure reading: nothing here writes.
+import {
+  supervisorFresh,
+  threadSessionMode,
+  WAKE_STATUS_MAX,
+  type WorkerStatusItemT,
+  type WorkersFileT,
+  type WorkersStatusT,
+} from '@talos-app/protocol'
+import type { BridgeContext } from '../context.ts'
+import { effectiveRuntime } from '../sdk-thread/default-runtime.ts'
+import { pendingOf } from '../wake-me/service.ts'
+import type { WakeMeStore } from '../wake-me/store.ts'
+import { deafStatus } from './deaf.ts'
+import type { GovernorReading } from './governor.ts'
+import { mainNeedsYou, workerStatusItem } from './status-line.ts'
+import type { ThreadOffers } from './thread-offers.ts'
+
+type Deps = { ctx: BridgeContext; wakes: WakeMeStore; offers: ThreadOffers }
+
+export function workersStatus(d: Deps, file: WorkersFileT | null, g: GovernorReading, now: number): WorkersStatusT {
+  const { ctx } = d
+  const fresh = supervisorFresh(file, now)
+  const cfg = ctx.config.config
+  const threads: WorkerStatusItemT[] = []
+  const deaf = fresh ? deafStatus(ctx.paths.home, now) : undefined // threads Talos cannot type into (deaf.ts)
+  const parked = d.offers.waitingLists() // messages waiting for the owner's choice, by thread (thread-offers.ts)
+  for (const t of cfg.threads) {
+    // a thread switched off since still lists what is parked for it, so that stays findable (and takeable)
+    if (threadSessionMode(cfg, t.id) !== 'dedicated' && !parked.has(t.id)) continue
+    const e = file?.threads[t.id]
+    const item = workerStatusItem(t.id, effectiveRuntime(cfg, t, ctx.config.sdkDefault), e, now)
+    Object.assign(item, deaf?.get(t.id))
+    const wl = parked.get(t.id)
+    if (wl) item.waiting = { count: wl.count, ids_hash: wl.ids_hash, oldest_at: wl.oldest_at }
+    const w = pendingOf(d.wakes, t.id)
+    if (w.total > 0) Object.assign(item, { wakes: w.wakes, wakes_total: w.total })
+    threads.push(item)
+  }
+  // main's own wakes, and those of any lane that is not a dedicated thread now (it went back to main, which runs them)
+  const mainWakes = mainWakesOf(d.wakes, cfg)
+  // Main's own wait (a prompt at the Mac), for the app and the relay's once-per-wait push
+  const mainWait = mainNeedsYou(ctx.paths.home, now)
+  return {
+    supported: fresh && file?.supervisor.workers_supported === true,
+    supervisor_online: fresh,
+    threads: capThreads(threads),
+    governor: g.resets_at ? { state: g.state, resets_at: g.resets_at } : { state: g.state },
+    at: new Date(now).toISOString(),
+    ...(mainWait ? { main_needs_you: mainWait } : {}),
+    ...(mainWakes.total > 0 ? { main_wakes: mainWakes.wakes, main_wakes_total: mainWakes.total } : {}),
+  }
+}
+
+/** The picture holds at most this many threads (the frame's own limit). */
+export const STATUS_THREADS_MAX = 40
+
+/**
+ * The first STATUS_THREADS_MAX threads, in order, except that a thread with messages waiting for the owner is never the one cut off: the
+ * line is the only way to find them. (Only if more than STATUS_THREADS_MAX threads wait is one of those left out.)
+ */
+export function capThreads(items: WorkerStatusItemT[]): WorkerStatusItemT[] {
+  if (items.length <= STATUS_THREADS_MAX) return items
+  const keep = new Set(items.filter((i) => i.waiting).slice(0, STATUS_THREADS_MAX))
+  for (const i of items) if (keep.size < STATUS_THREADS_MAX) keep.add(i)
+  return items.filter((i) => keep.has(i))
+}
+
+function mainWakesOf(wakes: WakeMeStore, cfg: BridgeContext['config']['config']): ReturnType<typeof pendingOf> {
+  const lanes = new Set(wakes.allOpen().map((r) => r.lane))
+  const all: ReturnType<typeof pendingOf> = { wakes: [], total: 0 }
+  for (const lane of lanes) {
+    if (lane !== 'main' && threadSessionMode(cfg, lane) === 'dedicated') continue
+    const p = pendingOf(wakes, lane)
+    all.wakes.push(...p.wakes)
+    all.total += p.total
+  }
+  all.wakes.sort((a, b) => a.at.localeCompare(b.at))
+  all.wakes = all.wakes.slice(0, WAKE_STATUS_MAX)
+  return all
+}

@@ -14,6 +14,8 @@ import {
   sdkCompactBoundary,
   sdkResult,
 } from '@talos-app/testkit'
+import { setMcpOff } from '../../src/mcp-off.ts'
+import { startingOf, withOffServers } from '../../src/mcp-off-list.ts'
 import { CONTEXT_ASK_MS } from '../../src/sdk-thread/context-meter.ts'
 import type { SdkQueryFn, SdkThreadPort, StoredSdk } from '../../src/sdk-thread/port.ts'
 import { SdkThreadRunner } from '../../src/sdk-thread/runner.ts'
@@ -332,6 +334,90 @@ describe('/mcp on an SDK thread (#1469)', () => {
     await r.runner.slash('trip', '/mcp reconnect files')
     await r.runner.slash('trip', '/mcp enable files')
     expect(list()).toEqual(['echo-test'])
+  })
+})
+
+describe('/mcp after a restart, with a server switched off (mcp-off.json)', () => {
+  // The restart denies the server (deniedMcpServers), so the SDK no longer reports it: only Talos's own mcp-off list remembers it.
+  const LIVE = [{ name: 'echo-test', status: 'connected' }]
+  const offList = (home: string) =>
+    (JSON.parse(readFileSync(join(home, 'mcp-off.json'), 'utf8')) as { mcp_off: string[] }).mcp_off
+
+  it('lists the off server as disabled next to the live ones', async () => {
+    const r = mk({ mcp: LIVE })
+    setMcpOff(r.home, 'files', true)
+    await idle(r)
+    expect(await r.runner.slash('trip', '/mcp')).toEqual({ ok: true, text: 'echo-test: connected\nfiles: disabled' })
+  })
+
+  it('/mcp enable <name> finds it, takes it off the list, and does not ask the SDK to toggle a server it never started', async () => {
+    const r = mk({ mcp: LIVE })
+    setMcpOff(r.home, 'files', true)
+    const child = await idle(r)
+    expect((await r.runner.slash('trip', '/mcp enable files')).ok).toBe(true)
+    expect(offList(r.home)).toEqual([])
+    expect(child.toggles).toEqual([])
+    // not started yet: still listed (as starting), not gone until the restart
+    expect(await r.runner.slash('trip', '/mcp')).toEqual({ ok: true, text: 'echo-test: connected\nfiles: pending' })
+    // the restart is a new query: it has its own (empty) set, and the SDK reports the server itself
+    const q = r.sdk.last()
+    expect(withOffServers([...LIVE, { name: 'files', status: 'connected' }], r.home, startingOf(q))).toEqual([
+      ...LIVE,
+      { name: 'files', status: 'connected' },
+    ])
+    expect(startingOf(q).size).toBe(0)
+  })
+
+  it('enable (later) then disable: the name is off again in mcp-off.json and the SDK is never called', async () => {
+    const r = mk({ mcp: LIVE })
+    setMcpOff(r.home, 'files', true)
+    const child = await idle(r)
+    await r.runner.slash('trip', '/mcp enable files')
+    expect(offList(r.home)).toEqual([])
+    expect(await r.runner.slash('trip', '/mcp disable files')).toEqual({ ok: true, text: 'files is off now.' })
+    expect(offList(r.home)).toEqual(['files'])
+    expect(child.toggles).toEqual([])
+    expect(await r.runner.slash('trip', '/mcp')).toEqual({ ok: true, text: 'echo-test: connected\nfiles: disabled' })
+    // disable on a row that only shows as off just keeps it off
+    expect((await r.runner.slash('trip', '/mcp disable files')).ok).toBe(true)
+    expect(child.toggles).toEqual([])
+  })
+
+  it('reconnect and sign-out on an off or starting row get a fixed line and never reach the SDK', async () => {
+    const r = mk({ mcp: LIVE })
+    setMcpOff(r.home, 'files', true)
+    const child = await idle(r)
+    expect(await r.runner.slash('trip', '/mcp reconnect files')).toEqual({
+      ok: false,
+      text: SLASH_WORDS.mcpHeldOff('files'),
+    })
+    await r.runner.slash('trip', '/mcp enable files')
+    expect(await r.runner.slash('trip', '/mcp sign-out files')).toEqual({
+      ok: false,
+      text: SLASH_WORDS.mcpHeldLater('files'),
+    })
+    expect(child.reconnects).toEqual([])
+    expect(child.clearAuths).toEqual([])
+  })
+
+  it('one session restarting does not drop another session’s starting row', () => {
+    const r = { home: '' }
+    const main = {}
+    const thread = {}
+    startingOf(main).add('files')
+    // the thread restarts: its own query reports files and its own set is separate
+    expect(
+      withOffServers([{ name: 'files', status: 'connected' }], r.home || undefined, startingOf(thread)),
+    ).toHaveLength(1)
+    expect(startingOf(main).has('files')).toBe(true)
+    expect(startingOf(thread).size).toBe(0)
+  })
+
+  it('a name that is neither live nor off is still refused', async () => {
+    const r = mk({ mcp: LIVE })
+    setMcpOff(r.home, 'files', true)
+    await idle(r)
+    expect((await r.runner.slash('trip', '/mcp enable nope')).ok).toBe(false)
   })
 })
 

@@ -2,6 +2,7 @@
 // sessions did the work; the app and the governor read main's only. Real bridge over the FakeRelay, workers.json as the Mac's
 // supervisor writes it, each worker's usage file as its status line writes it (the recorder's format), main's mod state set
 // on the link. No real claude.
+
 import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -13,6 +14,7 @@ import {
   WakeFile,
   workerUsagePath,
 } from '@talos-app/protocol'
+import { t } from '@talos-app/testkit'
 import { pgidOf } from '../src/hub/server.ts'
 import { type Harness, startHarness, waitFor } from './helpers.ts'
 
@@ -148,29 +150,44 @@ describe('the app is shown the newest reading of any session', () => {
 })
 
 describe('the governor acts on the newest reading, on every path that starts or parks a thread session', () => {
-  test('a worker at 96%: the poll parks the live ones, a message to a parked thread falls back, and a resume is refused', async () => {
-    const hh = await hub([THREAD_SESSIONS_FEATURE, USAGE_AS_OF_FEATURE])
-    mainIdle(hh) // main still says 27%: before, nothing would have stopped
-    writeWorkers(hh.home, {
-      trip: { state: 'live', pane_pid: pgidOf(process.pid) as number },
-      garden: { state: 'parked' },
-    })
-    writeUsage(hh.home, 'trip', 96)
-    hh.bridge.optionCTick()
-    expect(existsSync(join(hh.home, 'workers', 'trip', 'wake'))).toBe(false) // the governor's park never writes a wake
-    const wake = WakeFile.parse(JSON.parse(readFileSync(join(hh.home, 'workers', 'trip', 'control'), 'utf8')))
-    expect(wake).toMatchObject({ action: 'park', reason: 'governor' })
-    // routing: an owner message to the parked thread is answered by main, with the reason
-    await hh.app.sendMessage('garden', 'wake up')
-    await hh.waitNotes(1)
-    expect(hh.notes[0]?.meta).toMatchObject({ thread_id: 'garden', routed: 'fallback', reason: 'usage_governor' })
-    // the app's resume button (thread.session.control)
-    const f = await hh.app.sendThreadSessionControl('garden', 'resume')
-    const res = await hh.relay.expectFrame('session.control.result', (x) => x.control_id === f.control_id, {
-      direction: 'from_bridge',
-    })
-    expect(res).toMatchObject({ ok: false, code: 'usage_governor' })
-  })
+  test(
+    'a worker at 96%: the poll parks the live ones, a message to a parked thread is offered to the owner, and a resume is refused',
+    async () => {
+      const hh = await hub([THREAD_SESSIONS_FEATURE, USAGE_AS_OF_FEATURE])
+      mainIdle(hh) // main still says 27%: before, nothing would have stopped
+      writeWorkers(hh.home, {
+        trip: { state: 'live', pane_pid: pgidOf(process.pid) as number },
+        garden: { state: 'parked' },
+      })
+      writeUsage(hh.home, 'trip', 96)
+      hh.bridge.optionCTick()
+      expect(existsSync(join(hh.home, 'workers', 'trip', 'wake'))).toBe(false) // the governor's park never writes a wake
+      const wake = WakeFile.parse(JSON.parse(readFileSync(join(hh.home, 'workers', 'trip', 'control'), 'utf8')))
+      expect(wake).toMatchObject({ action: 'park', reason: 'governor' })
+      // routing: an owner message to the parked thread is parked and offered to the owner, with the reason (never given to main by itself)
+      await hh.app.sendMessage('garden', 'wake up')
+      await waitFor(
+        () =>
+          hh.relay.frames.some(
+            (r) =>
+              r.direction === 'from_bridge' &&
+              r.frame.type === 'card.create' &&
+              typeof (r.frame.card.payload as { thread_offer?: unknown } | undefined)?.thread_offer === 'object' &&
+              `${r.frame.card.title} ${r.frame.card.body ?? ''}`.includes('plan limits are close'),
+          ),
+        4000,
+        'the offer card with the governor as its reason',
+      )
+      expect(hh.notes).toHaveLength(0)
+      // the app's resume button (thread.session.control)
+      const f = await hh.app.sendThreadSessionControl('garden', 'resume')
+      const res = await hh.relay.expectFrame('session.control.result', (x) => x.control_id === f.control_id, {
+        direction: 'from_bridge',
+      })
+      expect(res).toMatchObject({ ok: false, code: 'usage_governor' })
+    },
+    t(30_000),
+  )
 
   test('the same 96% reading 31 minutes old stops nothing (unknown, as no reading does)', async () => {
     const hh = await hub([THREAD_SESSIONS_FEATURE])

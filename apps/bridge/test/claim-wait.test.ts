@@ -125,17 +125,6 @@ async function moveTo(clock: ReturnType<typeof fakeClock>, at: number, beat = tr
   }
 }
 
-/** waitNotes that nudges the fake clock, so the inbound settle window can end. */
-const gotNotes = (hh: Harness, clock: ReturnType<typeof fakeClock>, n: number) =>
-  waitFor(
-    () => {
-      clock.advance(50)
-      return hh.notes.length >= n
-    },
-    4000,
-    `${n} notifications (have ${hh.notes.length})`,
-  )
-
 const waitForWake = (hh: Harness, clock: ReturnType<typeof fakeClock>) =>
   waitFor(() => {
     clock.advance(50)
@@ -175,6 +164,26 @@ const systemRows = (hh: Harness) =>
     .filter((m) => m.author === 'system')
     .map((m) => m.text ?? '')
 
+/** The offer cards the bridge made ("<thread> can't answer right now ..."): what an owner message that was not picked up now gets instead of going to Main. */
+const offerCards = (hh: Harness) =>
+  hh.relay.frames
+    .filter((r) => r.direction === 'from_bridge' && r.frame.type === 'card.create')
+    .map((r) => (r.frame as { card: { id: string; title: string; body?: string; payload?: unknown } }).card)
+    .filter((c) => typeof (c.payload as { thread_offer?: unknown } | undefined)?.thread_offer === 'object')
+    // a durable frame is sent again until it is acknowledged: one card is one id
+    .filter((c, i, all) => all.findIndex((o) => o.id === c.id) === i)
+const offerText = (hh: Harness) => offerCards(hh).map((c) => `${c.title} ${c.body ?? ''}`)
+/** waitNotes' counterpart: waits (nudging the fake clock) for the offer card, which is where Main's old fallback row went. */
+const gotOffer = (hh: Harness, clock: ReturnType<typeof fakeClock>, n = 1) =>
+  waitFor(
+    () => {
+      clock.advance(50)
+      return offerCards(hh).length >= n
+    },
+    4000,
+    `${n} offer card(s) (have ${offerCards(hh).length})`,
+  )
+
 async function readInbound(w: Bridge) {
   return JSON.parse((await w.callTool('read_inbound', {})).content[0]?.text ?? '{}')
 }
@@ -191,10 +200,11 @@ describe('a session that is alive gets ten minutes', () => {
       await sleep(100) // timing-ok: a negative check, nothing may arrive; the hub reacts in-process
       expect(hh.notes).toHaveLength(0)
       await moveTo(clock, t0 + 10 * MIN)
-      await gotNotes(hh, clock, 1)
-      expect(hh.notes[0]?.meta).toMatchObject({ routed: 'fallback' })
+      await gotOffer(hh, clock)
+      expect(hh.notes).toHaveLength(0) // parked for the owner, not given to Main
       await advanceSteps(clock, 2 * MIN, 30_000)
-      expect(hh.notes).toHaveLength(1)
+      expect(hh.notes).toHaveLength(0)
+      expect(offerCards(hh)).toHaveLength(1)
     })
 
   test('mid-turn at 2 minutes is still the session’s: the old 90 s and 120 s marks pass without a hand-over', async () => {
@@ -221,24 +231,24 @@ describe('a session being started for the message gets three minutes', () => {
       await sleep(100) // timing-ok: a negative check, nothing may arrive; the hub reacts in-process
       expect(hh.notes).toHaveLength(0)
       await moveTo(clock, t0 + 3 * MIN)
-      await gotNotes(hh, clock, 1)
-      expect(hh.notes[0]?.meta).toMatchObject({ routed: 'fallback' })
+      await gotOffer(hh, clock)
+      expect(hh.notes).toHaveLength(0)
     })
 })
 
-describe('no session at all: main takes it at once', () => {
+describe('no session at all: the owner is offered Main at once', () => {
   for (const state of ['failed', 'stopping'])
     test(state, async () => {
       const clock = fakeClock(new Date().toISOString())
       const hh = await hub(clock, state)
       await hh.app.sendMessage('trip', 'Book it')
-      await gotNotes(hh, clock, 1)
-      expect(hh.notes[0]?.meta).toMatchObject({ routed: 'fallback' })
+      await gotOffer(hh, clock)
+      expect(hh.notes).toHaveLength(0)
       expect(existsSync(join(hh.home, 'workers', 'trip', 'wake'))).toBe(false)
     })
 })
 
-describe('a session that dies while a message waits: main takes it then, not at the deadline', () => {
+describe('a session that dies while a message waits: the owner is offered Main then, not at the deadline', () => {
   for (const dead of ['failed', 'stopping'])
     test(`busy, then ${dead} at 1 minute: main has it by 2 minutes; nothing says "was busy"`, async () => {
       const clock = fakeClock(new Date().toISOString())
@@ -251,11 +261,12 @@ describe('a session that dies while a message waits: main takes it then, not at 
       expect(hh.notes).toHaveLength(0)
       setEntry(dead) // the heartbeat stays fresh: only the session died
       await moveTo(clock, t0 + 2 * MIN)
-      await gotNotes(hh, clock, 1)
-      expect(hh.notes[0]?.meta).toMatchObject({ routed: 'fallback', reason: 'worker_unavailable' })
-      expect(systemRows(hh).some((x) => x.includes('was busy'))).toBe(false)
+      await gotOffer(hh, clock)
+      expect(hh.notes).toHaveLength(0)
+      expect(offerText(hh).some((x) => x.includes('busy'))).toBe(false)
       await moveTo(clock, t0 + 11 * MIN)
-      expect(hh.notes).toHaveLength(1) // never twice
+      expect(hh.notes).toHaveLength(0)
+      expect(offerCards(hh)).toHaveLength(1) // never twice
     })
 
   test('the supervisor gone: a heartbeat only just stale is a restart (grace); 45 s stale is gone', async () => {
@@ -271,8 +282,8 @@ describe('a session that dies while a message waits: main takes it then, not at 
     await sleep(100) // timing-ok: a negative check, nothing may arrive; the hub reacts in-process
     expect(hh.notes).toHaveLength(0)
     await moveTo(clock, clock.now() + 30_000, false) // now 55 s since the last heartbeat
-    await gotNotes(hh, clock, 1)
-    expect(hh.notes[0]?.meta).toMatchObject({ routed: 'fallback' })
+    await gotOffer(hh, clock)
+    expect(hh.notes).toHaveLength(0)
     expect(clock.now() - t0).toBeLessThan(10 * MIN)
   })
 })
@@ -294,19 +305,19 @@ describe('never both', () => {
     expect(hh.notes).toHaveLength(0)
   })
 
-  test('main took it at 10 minutes: the session does not get it too', async () => {
+  test('parked at 10 minutes: Main does not get it; a session that comes back still reads it, and Main never has it', async () => {
     const clock = fakeClock(new Date().toISOString())
     const hh = await hub(clock, 'busy')
     const t0 = clock.now()
     const sent = await hh.app.sendMessage('trip', 'Book it')
     await waitForWake(hh, clock)
     await moveTo(clock, t0 + 10 * MIN)
-    await gotNotes(hh, clock, 1)
+    await gotOffer(hh, clock)
     const w = await startWorker(hh)
     const r = await readInbound(w)
-    expect(r.messages).toHaveLength(0)
-    expect(r.already_handled_by_main).toEqual([sent.client_msg_id])
-    expect(hh.notes).toHaveLength(1)
+    expect(r.messages.map((m: { meta: { message_id: string } }) => m.meta.message_id)).toEqual([sent.client_msg_id])
+    expect(r.already_handled_by_main ?? []).toEqual([])
+    expect(hh.notes).toHaveLength(0)
   })
 })
 
@@ -354,7 +365,7 @@ describe('the phone is not silent while a message waits for a session that is al
   )
 
   test(
-    'busy: when main takes it at the deadline the line goes idle, and ONE row says "was busy, so the main agent answered."',
+    'busy: at the deadline the line goes idle, and ONE offer card says it was busy; Main is not given the message',
     async () => {
       const clock = fakeClock(new Date().toISOString())
       const hh = await hub(clock, 'busy')
@@ -363,12 +374,12 @@ describe('the phone is not silent while a message waits for a session that is al
       await waitForWake(hh, clock)
       await waitFor(() => statuses(hh).some((s) => s.label === BUSY_LINE), 4000, 'the busy line')
       await moveTo(clock, t0 + 10 * MIN)
-      await gotNotes(hh, clock, 1)
-      await waitStatus(hh, clock, (f) => f?.state === 'idle', 'idle after Main took it')
-      await waitFor(() => systemRows(hh).includes('Trip was busy, so the main agent answered.'), 4000, 'the row')
-      expect(
-        systemRows(hh).filter((x) => x.includes('Main answered') || x.includes('main agent answered')),
-      ).toHaveLength(1)
+      await gotOffer(hh, clock)
+      await waitStatus(hh, clock, (f) => f?.state === 'idle', 'idle after it was parked')
+      expect(offerText(hh)).toHaveLength(1)
+      expect(offerText(hh)[0]).toContain('it was busy')
+      expect(hh.notes).toHaveLength(0)
+      expect(systemRows(hh).filter((x) => x.includes('main agent answered'))).toHaveLength(0)
     },
     t(60_000),
   )
@@ -383,15 +394,15 @@ describe('the phone is not silent while a message waits for a session that is al
   })
 
   const HOLDS = [
-    ['typed_unseen', 'Trip is waiting for you: not picked up', 'Trip was waiting for you, so the main agent answered.'],
-    ['draft', 'Trip is waiting for you: unsent text', 'Trip was waiting for you, so the main agent answered.'],
-    ['scrolled', 'Trip is waiting for you: scrolled back', 'Trip was waiting for you, so the main agent answered.'],
-    ['refused', "Trip can't take messages right now.", "Trip couldn't take messages, so the main agent answered."],
-    ['tea_break', 'Trip is waiting for you.', 'Trip was waiting for you, so the main agent answered.'],
+    ['typed_unseen', 'Trip is waiting for you: not picked up', 'it was waiting for you'],
+    ['draft', 'Trip is waiting for you: unsent text', 'it was waiting for you'],
+    ['scrolled', 'Trip is waiting for you: scrolled back', 'it was waiting for you'],
+    ['refused', "Trip can't take messages right now.", "it couldn't take messages"],
+    ['tea_break', 'Trip is waiting for you.', 'it was waiting for you'],
   ] as const
-  for (const [reason, line, row] of HOLDS)
+  for (const [reason, line, why] of HOLDS)
     test(
-      `pointer_hold ${reason}: the line while it waits (even on a live session), the row when main takes it`,
+      `pointer_hold ${reason}: the line while it waits (even on a live session), the card's reason at the deadline`,
       async () => {
         const clock = fakeClock(new Date().toISOString())
         const hh = await hub(clock, 'live', { pointer_hold: { reason, since: at } })
@@ -401,8 +412,9 @@ describe('the phone is not silent while a message waits for a session that is al
         await waitFor(() => statuses(hh).some((s) => s.label === line), 4000, `the line "${line}"`)
         expect(statuses(hh).some((s) => s.label === BUSY_LINE)).toBe(false) // not "busy"
         await moveTo(clock, t0 + 10 * MIN)
-        await gotNotes(hh, clock, 1)
-        await waitFor(() => systemRows(hh).includes(row), 4000, `the row "${row}"`)
+        await gotOffer(hh, clock)
+        expect(hh.notes).toHaveLength(0) // the owner decides; Main is not given it
+        expect(offerText(hh)[0]).toContain(why)
         await waitStatus(hh, clock, (f) => f?.state === 'idle', 'idle')
         expect(systemRows(hh).some((x) => x.includes('probably gone to the main session'))).toBe(false)
       },
@@ -498,9 +510,9 @@ describe('the line is for the owner’s own messages only', () => {
     })
 })
 
-describe('a card tap held for a session that does not claim it goes to main at the deadline, as the design says', () => {
+describe('a card tap held for a session that does not claim it is parked at the deadline and offered to the owner', () => {
   test(
-    'with main reachable: nothing before 10 minutes; at the deadline main gets it as a fallback, once',
+    'nothing before 10 minutes; at the deadline the owner is offered Main (with Drop it), and nothing reaches Main by itself',
     async () => {
       const clock = fakeClock(new Date().toISOString())
       const hh = await hub(clock, 'busy')
@@ -529,10 +541,11 @@ describe('a card tap held for a session that does not claim it goes to main at t
       await moveTo(clock, t0 + 10 * MIN - 1_000)
       expect(sentToMain).toHaveLength(0)
       await moveTo(clock, t0 + 10 * MIN + 1_000)
-      await waitFor(() => sentToMain.length > 0, 4000, 'the tap at Main')
-      expect(sentToMain[0]?.meta).toMatchObject({ kind: 'card_action', routed: 'fallback', card_id: created.card.id })
+      await gotOffer(hh, clock)
+      expect(offerText(hh)[0]).toContain('your answer')
       await advanceSteps(clock, 2 * MIN, 30_000)
-      expect(sentToMain).toHaveLength(1)
+      expect(sentToMain).toHaveLength(0)
+      expect(offerText(hh)).toHaveLength(1)
     },
     t(60_000),
   )
@@ -591,7 +604,7 @@ describe('a session that dies after its pointer was typed and before it read the
     expect(hh.notes).toHaveLength(0)
   })
 
-  test('the second death goes to main at once, with the usual line; no third wake', async () => {
+  test('the second death is offered to the owner at once (not given to main); no third wake', async () => {
     const { clock, hh, t0 } = await died('parked', { stopped_why: 'crash' })
     await waitForWake(hh, clock)
     unlinkSync(wakePath(hh))
@@ -599,21 +612,21 @@ describe('a session that dies after its pointer was typed and before it read the
     await moveTo(clock, t0 + 2 * MIN)
     setEntry('parked', { stopped_why: 'crash' }) // and it died again before reading
     await moveTo(clock, t0 + 4 * MIN)
-    await gotNotes(hh, clock, 1)
-    expect(hh.notes[0]?.meta).toMatchObject({ routed: 'fallback', reason: 'worker_unavailable' })
+    await gotOffer(hh, clock)
+    expect(hh.notes).toHaveLength(0)
     expect(existsSync(wakePath(hh))).toBe(false)
-    expect(systemRows(hh).some((x) => x.includes("Thread session didn't pick this up"))).toBe(true)
+    expect(systemRows(hh).some((x) => x.includes("Thread session didn't pick this up"))).toBe(false) // the card says it now
     await moveTo(clock, t0 + 12 * MIN)
-    expect(hh.notes).toHaveLength(1) // never twice
+    expect(hh.notes).toHaveLength(0)
+    expect(offerCards(hh)).toHaveLength(1) // one card, not one per look
   })
 
-  test('parked by the owner (stopped_why owner): not restarted, main has it at once with the usual line', async () => {
+  test('parked by the owner (stopped_why owner): not restarted, and the owner is offered Main at once', async () => {
     const { clock, hh, t0 } = await died('parked', { stopped_why: 'owner' })
     await moveTo(clock, t0 + 2 * MIN)
-    await gotNotes(hh, clock, 1)
-    expect(hh.notes[0]?.meta).toMatchObject({ routed: 'fallback', reason: 'worker_unavailable' })
+    await gotOffer(hh, clock)
+    expect(hh.notes).toHaveLength(0)
     expect(existsSync(wakePath(hh)), 'a session the owner stopped was woken').toBe(false)
-    expect(systemRows(hh).some((x) => x.includes("Thread session didn't pick this up"))).toBe(true)
   })
 
   test('a session that was only ever asked to start (parked, never seen live) is not woken again', async () => {
@@ -710,8 +723,8 @@ describe('a message routed to a warm session counts as seen live from the start 
   })
 })
 
-describe('a parked session the hub would not start goes to main with that reason, not a re-wake (R2-1)', () => {
-  test('unavailable entry: main answers; and a thread that is merely parked is woken', async () => {
+describe('a parked session the hub would not start is offered to the owner with that reason, not a re-wake (R2-1)', () => {
+  test('unavailable entry: the owner is offered Main, no re-wake; and a thread that is merely parked is woken', async () => {
     const clock = fakeClock(new Date().toISOString())
     const hh = await hub(clock, 'busy')
     const t0 = clock.now()
@@ -723,8 +736,8 @@ describe('a parked session the hub would not start goes to main with that reason
     // the supervisor says it set this entry aside: the hub could not start it, so a re-wake would sit there unread
     top = { unreadable_threads: { trip: { at: new Date(clock.now()).toISOString() } } }
     await moveTo(clock, t0 + 3 * MIN)
-    await gotNotes(hh, clock, 1)
-    expect(hh.notes[0]?.meta).toMatchObject({ routed: 'fallback', reason: 'worker_unavailable' })
+    await gotOffer(hh, clock)
+    expect(hh.notes).toHaveLength(0)
     expect(existsSync(wakePath(hh)), 'a re-wake for a session the hub cannot start').toBe(false)
   })
 })
@@ -760,9 +773,12 @@ test(
       ...c,
       threads: c.threads.map((th) => (th.id === 'trip' ? { ...th, session: 'shared' as const } : th)),
     }))
-    await moveTo(clock, clock.now() + 4 * MIN)
-    expect(hh.notes.some((n) => n.content.includes('Book it'))).toBe(true)
+    // the thread has no session to wait for any more: its start row is cleared and the owner is offered Main (or Drop it)
+    await moveTo(clock, clock.now() + 30_000) // well inside the 3 minutes: the switch-off is what parks it, not the deadline
     expect(lastStatus(hh)?.state).toBe('idle')
+    await gotOffer(hh, clock)
+    expect(hh.notes).toHaveLength(0)
+    expect(offerText(hh)[0]).toContain('switched off')
   },
   t(30_000),
 )

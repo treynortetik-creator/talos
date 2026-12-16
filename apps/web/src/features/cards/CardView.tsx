@@ -55,6 +55,7 @@ import type { CardViewProps } from '../contracts.ts'
 import { dateTimeLabel } from '../schedules/logic.ts'
 import { answeredSaid, choiceSaid } from './announceAnswer.ts'
 import { armToken, spendArm, takeArm, useArmedCard } from './arm.tsx'
+import { CardMarkdown } from './CardMarkdown.tsx'
 import { MenuItem, OverflowMenu } from './CardOverflowMenu.tsx'
 import { DialogCard } from './DialogCard.tsx'
 import {
@@ -757,15 +758,26 @@ function CardView({
             />
           ) : (
             <>
-              <p
-                data-testid="card-body"
-                className={cn(
-                  'whitespace-pre-wrap break-words text-md text-text',
-                  !showAll && longBody && 'line-clamp-6',
-                )}
-              >
-                {revealHidden(body)}
-              </p>
+              {card.body_format === 'markdown' ? (
+                // the app's own sanitising renderer (no raw HTML, links leave only through the platform); hidden characters
+                // are turned into visible tokens first, like every other line of a card
+                <div
+                  data-testid="card-body"
+                  className={cn('break-words text-md text-text', !showAll && longBody && 'max-h-36 overflow-hidden')}
+                >
+                  <CardMarkdown text={body} />
+                </div>
+              ) : (
+                <p
+                  data-testid="card-body"
+                  className={cn(
+                    'whitespace-pre-wrap break-words text-md text-text',
+                    !showAll && longBody && 'line-clamp-6',
+                  )}
+                >
+                  {revealHidden(body)}
+                </p>
+              )}
               {longBody ? (
                 <button
                   type="button"
@@ -785,10 +797,13 @@ function CardView({
           {card.attachments.map((a) => (
             <li
               key={a.media_id}
-              className="inline-flex items-center gap-1.5 rounded-pill border border-line px-2.5 py-1 text-xs text-text-2"
+              className="inline-flex max-w-full items-center gap-1.5 rounded-pill border border-line px-2.5 py-1 text-xs text-text-2"
             >
-              <IconClip width={14} height={14} /> {revealHidden(a.name)}{' '}
-              <span className="font-mono">{sizeLabel(a.size)}</span>
+              <IconClip width={14} height={14} className="shrink-0" />
+              <span className="min-w-0 [overflow-wrap:anywhere]" title={revealHidden(a.name)}>
+                {revealHidden(a.name)}
+              </span>
+              <span className="shrink-0 font-mono">{sizeLabel(a.size)}</span>
             </li>
           ))}
         </ul>

@@ -535,7 +535,12 @@ export class ConfigProposals {
       void ctx.emit(
         cardActionNotification({
           thread: threadRef(ctx, row.thread_id),
-          card: { id: cardId, title: row.binding.title, primary_label: row.binding.primary_label },
+          card: {
+            id: cardId,
+            title: row.binding.title,
+            primary_label: row.binding.primary_label,
+            kill_label: row.binding.kill_label,
+          },
           action,
           ts: new Date(ctx.clock.now()).toISOString(),
           note,

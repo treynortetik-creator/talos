@@ -76,7 +76,8 @@ export function readInbound(ctx: BridgeContext, thread: string, activeMode?: Fle
       })
       .immediate()
   }
-  const pending: Array<{ message_id: string; notification: Notification }> = store.unclaimed(thread)
+  const pending: Array<{ message_id: string; notification: Notification; held_files?: boolean }> =
+    store.unclaimed(thread)
   for (const note of fleet?.waitingTasks(thread, now) ?? []) {
     pending.push({ message_id: note.meta.message_id as string, notification: note })
   }
@@ -92,6 +93,8 @@ export function readInbound(ctx: BridgeContext, thread: string, activeMode?: Fle
       meta.kind === 'fleet' ||
       !meta.thread_id
     if (!own && leadThreadFor(ctx.config.config, meta.thread_id as string) !== thread) continue
+    // a message whose files could not be copied into this inbox yet is not read: the next recovery places them (router/thread-offers.ts)
+    if (row.held_files) continue
     if (meta.kind === 'fleet' && meta.fleet_type === 'TASK') {
       if (!takeTask(row.notification)) continue
     } else if (!store.claim(row.message_id, `worker:${thread}`, now)) continue

@@ -647,20 +647,37 @@ class FileTriggers(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         return [l.split("|") for l in r.stdout.splitlines() if l]
 
+    def fire_claimed(self):
+        """fire(), then claim every hit the way the tick does, so the next fire() starts from a finished claim."""
+        hits = self.fire()
+        for hit in hits:
+            r = self.e.run([sys.executable, CLI, "claim-event", hit[0], hit[1]])
+            self.assertEqual(r.stdout.strip(), "CLAIMED", r.stderr)
+        return hits
+
+    def test_unclaimed_file_is_offered_after_scheduler_restart(self):
+        self.assertEqual(self.fire(), [])
+        make_old(os.path.join(self.watch, "new.txt"))
+        first = self.fire()
+        self.assertEqual(len(first), 1)
+        # The parent tick exits after collecting hits, before calling claim-event.
+        # fire() starts a new CLI process against the same Chronos home.
+        self.assertEqual([hit[1] for hit in self.fire()], [first[0][1]])
+
     def test_same_size_replacement_with_a_distinct_mtime_fires(self):
         path = make_old(os.path.join(self.watch, "invoice.txt"), "old")
         first = 1700000000100000000
         second = first + 400000000
         os.utime(path, ns=(first, first))
-        self.assertEqual(self.fire(), [])
+        self.assertEqual(self.fire_claimed(), [])
         with open(path, "w") as stream:
             stream.write("new")
         os.utime(path, ns=(second, second))
         self.assertEqual(os.stat(path).st_mtime_ns, second)
-        events = self.fire()
+        events = self.fire_claimed()
         self.assertEqual(len(events), 1)
         os.utime(path, ns=(second + 1, second + 1))
-        again = self.fire()
+        again = self.fire_claimed()
         self.assertEqual(len(again), 1)
         self.assertNotEqual(events[0][1], again[0][1])
 
@@ -668,22 +685,22 @@ class FileTriggers(unittest.TestCase):
         path = make_old(os.path.join(self.watch, "invoice.txt"), "old")
         first = 1700000000100000000
         os.utime(path, ns=(first, first))
-        self.fire()
+        self.fire_claimed()
         state = TR.load_state(self.e.cfg, "watcher")
         trigger = next(iter(state["triggers"].values()))
         trigger["files"][path] = [first // 10**9, 3]
         TR.save_state(self.e.cfg, "watcher", state)
-        self.assertEqual(self.fire(), [])
+        self.assertEqual(self.fire_claimed(), [])
         os.utime(path, ns=(first + 1, first + 1))
-        self.assertEqual(len(self.fire()), 1)
-        self.assertEqual(self.fire(), [])
+        self.assertEqual(len(self.fire_claimed()), 1)
+        self.assertEqual(self.fire_claimed(), [])
 
     def test_transient_stat_failure_keeps_the_saved_file_baseline(self):
         from unittest.mock import patch
         import contextlib
         import io
         path = make_old(os.path.join(self.watch, "invoice.txt"), "old")
-        self.assertEqual(self.fire(), [])
+        self.assertEqual(self.fire_claimed(), [])
         real_stat = os.stat
 
         def stat_with_failure(name, *args, **kwargs):
@@ -700,23 +717,25 @@ class FileTriggers(unittest.TestCase):
         self.assertEqual(len(events), 1)
         with open(events[0].split("|")[2]) as stream:
             self.assertIn("other.txt", stream.read())
+        claim = self.e.run([sys.executable, CLI, "claim-event"] + events[0].split("|")[:2])
+        self.assertEqual(claim.stdout.strip(), "CLAIMED", claim.stderr)
         self.assertFalse(check["ok"])
         self.assertIn("temporarily inaccessible", check["error"])
         saved = next(iter(TR.load_state(self.e.cfg, "watcher")["triggers"].values()))
         self.assertIn("temporarily inaccessible", saved["last_error"])
-        self.assertEqual(self.fire(), [], "an unchanged file replayed after its metadata became readable")
+        self.assertEqual(self.fire_claimed(), [], "an unchanged file replayed after its metadata became readable")
         before = os.stat(path).st_mtime_ns
         with open(path, "w") as stream:
             stream.write("new")
         os.utime(path, ns=(before + 100_000_000, before + 100_000_000))
-        self.assertEqual(len(self.fire()), 1)
-        self.assertEqual(self.fire(), [])
+        self.assertEqual(len(self.fire_claimed()), 1)
+        self.assertEqual(self.fire_claimed(), [])
 
     def test_first_check_is_a_baseline_then_new_files_fire_once(self):
         make_old(os.path.join(self.watch, "already-here.txt"))
-        self.assertEqual(self.fire(), [])                                    # baseline: existing files never replay
+        self.assertEqual(self.fire_claimed(), [])                                    # baseline: existing files never replay
         make_old(os.path.join(self.watch, "new.txt"), "hello")
-        hits = self.fire()
+        hits = self.fire_claimed()
         self.assertEqual(len(hits), 1)
         jid, ehash, evfile, ty = hits[0]
         self.assertEqual((jid, ty), ("watcher", "file"))
@@ -725,24 +744,24 @@ class FileTriggers(unittest.TestCase):
         txt = open(evfile).read()
         self.assertIn("name: new.txt", txt)
         self.assertIn("UNTRUSTED EVENT DATA (begin", txt)
-        self.assertEqual(self.fire(), [])                                    # already seen
+        self.assertEqual(self.fire_claimed(), [])                                    # already seen
 
     def test_a_file_still_being_written_waits_until_it_settles(self):
-        self.fire()
+        self.fire_claimed()
         p = os.path.join(self.watch, "growing.txt")
         open(p, "w").write("partial")                                        # mtime = now
-        self.assertEqual(self.fire(), [])
+        self.assertEqual(self.fire_claimed(), [])
         t = time.time() - 120
         os.utime(p, (t, t))
-        self.assertEqual(len(self.fire()), 1)
+        self.assertEqual(len(self.fire_claimed()), 1)
 
     def test_modified_file_fires_again_and_glob_filters(self):
-        self.fire()
+        self.fire_claimed()
         make_old(os.path.join(self.watch, "ignore.pdf"))
         p = make_old(os.path.join(self.watch, "a.txt"), "v1")
-        self.assertEqual(len(self.fire()), 1)
+        self.assertEqual(len(self.fire_claimed()), 1)
         make_old(p, "version two is longer")
-        self.assertEqual(len(self.fire()), 1)
+        self.assertEqual(len(self.fire_claimed()), 1)
 
     def test_paused_disabled_and_pause_all_jobs_do_not_fire(self):
         self.fire()
@@ -764,7 +783,11 @@ class FileTriggers(unittest.TestCase):
             w = os.path.join(e.tmp, "w")
             os.makedirs(w)
             e.set_jobs([event_job("capped", [{"type": "file", "path": w, "glob": "*.txt"}])])
-            run = lambda: [l for l in e.run([sys.executable, CLI, "triggers"]).stdout.splitlines() if l]
+            def run():
+                hits = [l for l in e.run([sys.executable, CLI, "triggers"]).stdout.splitlines() if l]
+                for h in hits:       # claimed like the tick does, so a finished event is not offered again
+                    e.run([sys.executable, CLI, "claim-event"] + h.split("|")[:2])
+                return hits
             run()
             for n in range(4):
                 make_old(os.path.join(w, "f%d.txt" % n))
@@ -817,6 +840,22 @@ class GmailGithubTriggers(unittest.TestCase):
         r = self.e.run([sys.executable, CLI, "triggers"])
         self.assertEqual(r.returncode, 0, r.stderr)
         return [l.split("|") for l in r.stdout.splitlines() if l], r.stderr
+
+    def test_invalid_adapter_reply_leaves_other_triggers_running(self):
+        watch = os.path.join(self.e.tmp, "watch")
+        os.mkdir(watch)
+        self.set_cfg(gmail_command=self.adapter)
+        self.e.set_jobs([event_job("mixed", [
+            {"type": "gmail", "query": "is:unread"},
+            {"type": "file", "path": watch, "glob": "*.txt"},
+        ])])
+        self.mails()
+        self.assertEqual(self.fire()[0], [])
+        make_old(os.path.join(watch, "invoice.txt"))
+        with open(self.mail, "w") as stream:
+            json.dump({"emails": None}, stream)
+        hits, log = self.fire()
+        self.assertEqual([hit[3] for hit in hits], ["file"], log)
 
     def test_gmail_without_an_adapter_degrades_cleanly_and_other_triggers_still_work(self):
         watch = os.path.join(self.e.tmp, "w")

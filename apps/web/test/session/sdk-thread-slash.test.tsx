@@ -104,12 +104,12 @@ const controls = (c: ReturnType<typeof setup>) => c.sent.filter((f) => f.type ==
 const messages = (c: ReturnType<typeof setup>) => c.sent.filter((f) => f.type === 'message')
 
 describe('the / picker in an SDK thread', () => {
-  it('lists the thread’s own skill, and says it is typed into the session', async () => {
+  it('lists the thread’s own skill, and says it sends as a message', async () => {
     const { emit } = mount()
     await emit(THREAD_LIST)
     await userEvent.type(box(), '/trip')
     const opt = (await screen.findByText('/trip-skill')).closest('[role=option]') as HTMLElement
-    expect(opt.textContent).toContain('Typed into the session')
+    expect(opt.textContent).toContain('Sends as message')
   })
 
   it('never shows Main’s list in the thread', async () => {
@@ -130,7 +130,7 @@ describe('the / picker in an SDK thread', () => {
       thread_id: 'trip',
       action: 'type_command',
       command: 'trip-skill',
-      source: 'builtin',
+      source: 'user',
     })
     expect(messages(client)).toHaveLength(0)
   })

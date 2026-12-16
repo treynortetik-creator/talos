@@ -260,17 +260,42 @@ struct CompanionWanderTests {
 
 @Suite("Companion wander: quiet hours are not a clamp")
 struct CompanionWanderQuietTests {
-  @Test func aWanderIsDueInTheQuietWindowAsItIsByDay() {
-    func firstDue(quiet: Bool) -> Bool {
-      var r = Rig(random: { $0.lowerBound })
-      r.inputs.quiet = quiet
-      r.env.secondsSinceInput = 1
-      r.tick()
-      var due = false
-      for _ in 0..<(900 / 5) where r.tick(5).wanderDue { due = true }
-      return due
+  /// Dice that are neither always the lowest nor always the highest: a fixed spread over each range.
+  final class Dice {
+    var n = 0
+    func roll(_ r: ClosedRange<Double>) -> Double {
+      n += 1
+      return r.lowerBound + Double((n * 37) % 101) / 100 * (r.upperBound - r.lowerBound)
     }
-    #expect(firstDue(quiet: false), "setup: by day a wander comes")
-    #expect(firstDue(quiet: true), "and in quiet hours too")
+  }
+
+  /// Asks the model the way the controller does: at the model's own next deadline, and at least every 2 s (the periodic recompute).
+  /// The antics are the real pool (`CompanionEnv.antics` as it ships), not an emptied one. True when a wander comes due in 15 minutes.
+  func wanderComes(quiet: Bool, random: @escaping (ClosedRange<Double>) -> Double) -> Bool {
+    var r = Rig(random: random)
+    r.inputs.quiet = quiet
+    r.env.secondsSinceInput = 1
+    var o = r.tick()
+    let end = r.mono + 900
+    while r.mono < end {
+      let next = min(o.nextDeadline ?? .infinity, r.mono + 2)
+      o = r.tick(max(0.001, next - r.mono))
+      if o.wanderDue { return true }
+    }
+    return false
+  }
+
+  @Test func aWanderIsDueInTheQuietWindowAsItIsByDay() {
+    for quiet in [false, true] {
+      let dice = Dice()
+      #expect(wanderComes(quiet: quiet, random: dice.roll), "quiet \(quiet): a wander comes with the real antic pool")
+    }
+  }
+
+  @Test func theWanderComesEvenWhenEveryGapIsTheShortestPossible() {
+    // The shortest gap every time keeps an antic starting as soon as its 2 s breath is over. The end of each antic is a deadline the model
+    // names, so the controller asks right then, and the wander is due in that breath: it is not starved by the bigger pool.
+    #expect(wanderComes(quiet: false, random: { $0.lowerBound }), "shortest gaps, by day")
+    #expect(wanderComes(quiet: true, random: { $0.lowerBound }), "shortest gaps, in quiet hours")
   }
 }

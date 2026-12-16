@@ -20,6 +20,7 @@ import { HealthLink, useHealthBannerInfo } from '../health/HealthBanner.tsx'
 import { useRelayLimits } from '../health/limits.ts'
 import { macMessage, presenceMacState } from '../health/rows.ts'
 import { type BannerEntry, BannerLine } from './BannerLine.tsx'
+import { StartAgentButton } from './StartAgentButton.tsx'
 
 function Countdown({ at }: { at: number | null }) {
   const [now, setNow] = useState(Date.now())
@@ -105,6 +106,15 @@ export function Banners() {
   }
   if (connection === 'online' && presence.bridge_online && presence.main === 'signin' && words.signin) {
     entries.push({ key: 'signin', testId: 'signin-banner', icon: 'worried', cause: words.signin })
+  }
+  if (connection === 'online' && presence.bridge_online && presence.main === 'stopped') {
+    entries.push({
+      key: 'stopped',
+      testId: 'stopped-banner',
+      icon: 'clock',
+      cause: 'Your agent is stopped.',
+      action: <StartAgentButton />,
+    })
   }
   if (connection === 'online' && presence.bridge_online && presence.superseded) {
     entries.push({

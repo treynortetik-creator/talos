@@ -21,6 +21,7 @@ import { CARD_EXPIRY_S, MAX_PENDING_CARDS } from '../heartbeat/cards.ts'
 import { WAKE_ENDED_TEXT } from '../heartbeat/prompt.ts'
 import { assertFrameFits, type DurableResult, RelayRejectedError } from '../transport.ts'
 import { mintRisk } from '../trust.ts'
+import { killLabelProblem } from './card-kill-label.ts'
 import { ALWAYS_LOAD, fail, needStr, ok, postThreadArg, str, ToolError, threadProps } from './common.ts'
 import { OWN_THREAD, type ToolRecord, WORKER_NO_THREAD } from './define.ts'
 import { snapshotUnanswered, uploadAll } from './send.ts'
@@ -39,10 +40,10 @@ export const card: ToolRecord = {
   group: 'core',
   headless: true,
   ...OWN_THREAD,
-  instructions: `Anything that sends, posts, pays or deletes on the owner's behalf goes through \`card\` first; act only on a \`card_action\` with action PRIMARY, exactly as approved, then call \`card_result\`. When the owner always allows that kind (email, message, deploy, publish, purchase), \`card\` answers "approved without a card" at once: go ahead, the owner was told.`,
+  instructions: `Anything that sends, posts, pays or deletes on the owner's behalf goes through \`card\` first; act only on a \`card_action\` with action PRIMARY, exactly as approved, then call \`card_result\`. When the owner always allows that kind (email, message, deploy, publish, purchase), \`card\` answers "approved without a card" at once: go ahead, the owner was told. A card is not for choosing between options: offer them as \`reply\` \`choices\` (or AskUserQuestion where you have it), and never put an option on the kill button.`,
   told: ['main', 'worker'],
   description:
-    "Ask the owner to approve something before you do it. Anything that sends, posts, pays or deletes on the owner's behalf goes through a card first; act only on a card_action with action PRIMARY, exactly as approved, then call card_result. If the owner always allows that kind (email, message, deploy, publish, purchase), it returns 'approved without a card' at once instead of a pending card: do it now; the owner sees a line in the thread.",
+    "Ask the owner to approve something before you do it. Anything that sends, posts, pays or deletes on the owner's behalf goes through a card first; act only on a card_action with action PRIMARY, exactly as approved, then call card_result. If the owner always allows that kind (email, message, deploy, publish, purchase), it returns 'approved without a card' at once instead of a pending card: do it now; the owner sees a line in the thread. A card has two buttons, approve and kill: it is not for choosing between options. To let the owner pick one of two or more options, put them in reply choices (or use AskUserQuestion where you have it); never put an option on the kill button.",
   inputSchema: {
     type: 'object',
     properties: {
@@ -50,7 +51,11 @@ export const card: ToolRecord = {
       kind: { type: 'string', enum: [...AGENT_CARD_KINDS] },
       title: { type: 'string', description: 'Up to 120 characters.' },
       primary_label: { type: 'string', description: 'The approve button, e.g. "Send", "Deploy to prod", "Pay $40".' },
-      kill_label: { type: 'string', description: 'The kill button; must name the target, e.g. "Kill draft".' },
+      kill_label: {
+        type: 'string',
+        description:
+          'The kill button: a plain cancel of at most three words with no comma, starting with Kill, Cancel, Dismiss, Stop, Abort, No or Not now, and naming the target, e.g. "Kill draft". Never an option the owner might pick: anything else is refused.',
+      },
       risk: {
         type: 'string',
         enum: ['low', 'high'],
@@ -73,7 +78,12 @@ export const card: ToolRecord = {
         description: 'Required unless kind is decision or generic.',
       },
       body: { type: 'string' },
-      body_format: { type: 'string', enum: ['markdown', 'plain'] },
+      body_format: {
+        type: 'string',
+        enum: ['markdown', 'plain'],
+        description:
+          'Default markdown for a decision card, plain for the rest (a generic, message or email body is shown and sent as typed).',
+      },
       fields: {
         type: 'array',
         items: {
@@ -114,6 +124,10 @@ export const card: ToolRecord = {
       // kind:'permission' cards come only from Claude Code's own permission prompts (docs/CLAUDE-CODE.md C3.2). An
       // allowlist, so a kind added to Card later is refused here until someone decides the agent may mint it.
       if (!isAgentCardKind(args.kind)) throw new ToolError(`kind must be one of ${AGENT_CARD_KINDS.join(', ')}`)
+      // The kill button is a kill, never one of the owner's options (issue 1621). Only the agent's tool checks this: cards the bridge
+      // makes itself ("Keep current", "Not now") do not pass through here.
+      const killProblem = killLabelProblem(args.kill_label)
+      if (killProblem !== null) throw new ToolError(killProblem)
       const threadId = postThreadArg(ctx, args)
       // before the first await (the heartbeat lookup, the uploads): a message the owner sends meanwhile is not answered by this card
       const answeredIds = snapshotUnanswered(ctx, threadId)
@@ -186,7 +200,9 @@ export const card: ToolRecord = {
         kind: args.kind,
         title: args.title,
         destination: args.destination ?? [],
-        body_format: args.body_format ?? 'plain',
+        // a decision card's body is only read. A generic card approves deletes and pushes (`rm build/*.o` must not lose its globs to
+        // italics) and a message or email body is what gets sent, so those stay as typed.
+        body_format: args.body_format ?? (args.kind === 'decision' ? 'markdown' : 'plain'),
         // the bridge's own lines come first, so what the agent may run is the first thing the owner reads
         fields:
           cliFieldsOut.length && (args.fields === undefined || Array.isArray(args.fields))

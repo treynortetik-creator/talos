@@ -182,4 +182,19 @@ describe('the Files browser belongs to one thread', () => {
     await act(() => seen.b?.more())
     expect(text(seen.b)).not.toBe('AABB')
   })
+
+  it('opens a top-level folder named constructor', async () => {
+    const files = fakeFiles()
+    files.list = async (threadId, path) => ({
+      threadId,
+      path,
+      root: '/project',
+      more: 0,
+      entries: path ? [{ name: 'notes.txt', kind: 'file' }] : [{ name: 'constructor', kind: 'dir' }],
+    })
+    const { seen } = mount(files, 'general')
+    await waitFor(() => expect(seen.b?.rows.map((r) => r.path)).toEqual(['constructor']))
+    await act(async () => seen.b?.toggle('constructor'))
+    expect(seen.b?.rows.map((r) => r.path)).toContain('constructor/notes.txt')
+  })
 })

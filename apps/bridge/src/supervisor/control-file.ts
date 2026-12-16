@@ -23,6 +23,8 @@ export const CONTROL_WORDS = [
   'stop',
   'stop-session',
   'stop-terminal',
+  /** The Mac app's "Quit and stop": the owner's Stop, marked so the next open may lift it (#1655). */
+  'stop-quit',
 ] as const
 export function stoppedAfter(home: string, requestedAt: number): boolean {
   const marker = readSmallFile(join(home, SUPERVISOR_FILES.stopped), 256)

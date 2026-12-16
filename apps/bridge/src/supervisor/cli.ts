@@ -30,7 +30,7 @@ import { findTranscript } from '../session-transcript.ts'
 import { bridgeLiveness, readStatusFile } from '../status-file.ts'
 import { writeControl } from '../worker/files.ts'
 import { CONTROL_WORDS, queueControl, stoppedAfter } from './control-file.ts'
-import { holdsLock, lockHolder, releaseLock, SUPERVISOR_FILES, takeLock } from './lock.ts'
+import { holdsLock, lockHeldAtStart, lockHolder, lockWatch, releaseLock, SUPERVISOR_FILES, takeLock } from './lock.ts'
 import { ENV_MARKER, LoginEnvCache, loginShellEnvAsync, parseLoginEnv } from './login-env.ts'
 
 export { parseLoginEnv, resolveOnPath, testSocket }
@@ -391,7 +391,9 @@ export async function cmdSupervise(env: BridgeEnv, args: string[], io: CliIO): P
       )
       return 1
     }
-    const stopWord = process.env.CLAUDECODE ? 'stop-session' : agentVars ? 'stop-terminal' : 'stop'
+    const plainStop = process.env.CLAUDECODE ? 'stop-session' : agentVars ? 'stop-terminal' : 'stop'
+    // `--quit` (the app's quit-stop) marks the owner's Stop; a session's or a thread's stop never takes it
+    const stopWord = plainStop === 'stop' && args.includes('--quit') ? 'stop-quit' : plainStop
     // Preserve the scope of a start authorized while no owner Stop stood until the supervisor takes it.
     const startWord = agentStart && !ownerStopped ? 'start-agent' : 'start'
     const ask = sub === 'stop' ? stopWord : args.includes('--anyway') ? (`${startWord}-anyway` as const) : startWord
@@ -401,19 +403,29 @@ export async function cmdSupervise(env: BridgeEnv, args: string[], io: CliIO): P
       return 1
     }
     const control = join(home, SUPERVISOR_FILES.control)
-    let timedOut = false
-    const queued = await queueControl(home, ask, requestedAt, async () => {
-      for (let i = 0; i < CONTROL_TAKE_WAIT_MS / 250 && existsSync(control); i++) await io.sleep(250)
-      if (existsSync(control)) {
-        rmSync(control, { force: true })
-        timedOut = true
-      }
-    })
-    if (!queued) {
+    const send = async (word: typeof ask) => {
+      let timedOut = false
+      const queued = await queueControl(home, word, requestedAt, async () => {
+        for (let i = 0; i < CONTROL_TAKE_WAIT_MS / 250 && existsSync(control); i++) await io.sleep(250)
+        if (existsSync(control)) {
+          rmSync(control, { force: true })
+          timedOut = true
+        }
+      })
+      return queued ? (timedOut ? 'timed_out' : 'taken') : 'busy'
+    }
+    let sent = await send(ask)
+    // An older running helper refuses a word it does not know (it renames the file away, so "taken" above is not proof): the quit's stop
+    // must leave a marker, or Main would run on unattended after "Quit and stop". No marker in a few seconds: the plain Stop (#1655).
+    if (sent === 'taken' && ask === 'stop-quit') {
+      for (let i = 0; i < 12 && stopMarkerKind(home) === 'none'; i++) await io.sleep(250)
+      if (stopMarkerKind(home) === 'none') sent = await send('stop')
+    }
+    if (sent === 'busy') {
       io.err('talos-app: another supervisor request is pending. Try again.')
       return 1
     }
-    if (timedOut) {
+    if (sent === 'timed_out') {
       io.err(
         `talos-app: the supervisor did not take the request in ${CONTROL_TAKE_WAIT_MS / 1000} s (see: talos-app supervise status)`,
       )
@@ -748,7 +760,7 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
   // the owner's stop holds across restarts and reboots, until their start; the lock is read back right before Main is touched (a takeover race settles here)
   const pollControl = mainControlPoll(home, main, audit)
   const started = await startInOrder({
-    holdsLock: () => holdsLock(home),
+    holdsLock: () => lockHeldAtStart(home, io.lockStartOf, io.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)))),
     lockLost: () => {
       audit('lock_lost')
       io.err('talos-app supervise: another supervisor took over')
@@ -810,12 +822,12 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
     releaseLock(home)
     done()
   }
+  const lockLost = lockWatch(home, io.lockStartOf, audit)
   const timer = setInterval(async () => {
     if (stopping) return
     try {
-      if (!holdsLock(home)) {
-        // another supervisor took the lock: two must never restart or signal one Main
-        audit('lock_lost')
+      if (lockLost()) {
+        audit('lock_lost') // proven, or five failed probes in a row (lock.ts): two must never restart or signal one Main
         await quit('lock lost')
         return
       }
@@ -857,6 +869,7 @@ export { CONTROL_WORDS }
  * agent wrote it is read as the owner's (the safe side: a terminal can't clear it).
  */
 export function stopMarkerText(word: string, now: Date = new Date()): string {
+  if (word === 'stop-quit') return `${now.toISOString()}\nstopped-by: owner-quit\n`
   const who = word === 'stop-session' ? 'session' : word === 'stop-terminal' ? 'terminal' : null
   return who === null ? `${now.toISOString()}\n` : `${now.toISOString()}\nstopped-by: agent ${who}\n`
 }
@@ -911,7 +924,7 @@ export async function applyControl(
   main: Pick<MainRuntime, 'stop' | 'start'>,
 ): Promise<void> {
   const stoppedFlag = join(home, SUPERVISOR_FILES.stopped)
-  if (ask === 'stop' || ask === 'stop-session' || ask === 'stop-terminal') {
+  if (ask === 'stop' || ask === 'stop-quit' || ask === 'stop-session' || ask === 'stop-terminal') {
     const text = stopMarkerAfter(home, ask)
     if (text !== undefined) writePrivate(stoppedFlag, text)
     await main.stop()

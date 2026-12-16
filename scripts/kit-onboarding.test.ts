@@ -432,3 +432,45 @@ describe('onboarding-state record with an oversized answer', () => {
     }
   })
 })
+
+describe('onboarding-state record with a progress file above the read limit', () => {
+  it('keeps the file and the wave instead of overwriting it', () => {
+    const project = join(base, 'big-progress')
+    mkdirSync(project, { recursive: true })
+    const run = (args: string[], input?: string) =>
+      spawnSync('python3', [join(ROOT, 'kit/scripts/onboarding-state.py'), ...args], {
+        input,
+        encoding: 'utf8',
+        env: { PATH: process.env.PATH ?? '', HOME: base, CLAUDE_PROJECT_DIR: project },
+      })
+    expect(run(['start']).status).toBe(0)
+    const file = join(project, 'wiki/_onboarding-progress.md')
+    const marker = 'Previously confirmed answer'
+    writeFileSync(file, `${readFileSync(file, 'utf8')}${marker}\n${'x'.repeat(1 << 20)}`)
+    const before = readFileSync(file, 'utf8')
+    const r = run(['record', '--wave', '1'], 'Current answer\n')
+    expect(readFileSync(file, 'utf8')).toBe(before)
+    expect(r.status).not.toBe(0)
+    expect(r.stderr).toMatch(/1 MiB|limit/)
+    expect(JSON.parse(run(['status']).stdout).wave).toBe(1)
+  })
+})
+
+describe('onboarding-state record replay after completion', () => {
+  it('keeps a completed interview done when an earlier wave is replayed', () => {
+    const project = join(base, 'replay-done')
+    mkdirSync(project, { recursive: true })
+    const run = (args: string[]) =>
+      spawnSync('python3', [join(ROOT, 'kit/scripts/onboarding-state.py'), ...args], {
+        input: 'Confirmed\n',
+        encoding: 'utf8',
+        env: { PATH: process.env.PATH ?? '', HOME: base, CLAUDE_PROJECT_DIR: project },
+      })
+    run(['start'])
+    for (let wave = 1; wave <= 8; wave++) run(['record', '--wave', String(wave)])
+    expect(JSON.parse(run(['status']).stdout).state).toBe('done')
+    run(['record', '--wave', '1'])
+    const state = JSON.parse(run(['status']).stdout)
+    expect([state.state, state.wave]).toEqual(['done', 8])
+  })
+})

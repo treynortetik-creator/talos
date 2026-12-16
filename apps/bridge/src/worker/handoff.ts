@@ -40,6 +40,12 @@ CREATE TABLE IF NOT EXISTS handoffs (
   source_message_id TEXT
 );
 CREATE INDEX IF NOT EXISTS handoffs_lead ON handoffs(lead, dir, at);
+-- The last job number given to each lead. Kept apart from the rows because prune() removes finished jobs: a number taken from
+-- the rows alone would be given out a second time, and a late repeat answer for the old job would close the new one.
+CREATE TABLE IF NOT EXISTS handoff_jobs (
+  lead TEXT PRIMARY KEY,
+  last INTEGER NOT NULL
+);
 `
 
 export type HandoffRow = {
@@ -86,31 +92,50 @@ export function cleanHandoffText(text: string): string {
     .trim()
 }
 
-/** Seconds since local midnight in `zone` at `ms` (a bad zone reads as UTC). */
-function secondsIntoLocalDay(ms: number, zone: string): number {
-  let parts: Intl.DateTimeFormatPart[]
+/** A function that turns an instant into a number that is the same for every instant of one local calendar day, and grows with the day. */
+function localDayKeyOf(zone: string): (ms: number) => number {
+  let fmt: Intl.DateTimeFormat
   try {
-    parts = new Intl.DateTimeFormat('en-GB', {
-      timeZone: zone,
-      hourCycle: 'h23',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-    }).formatToParts(new Date(ms))
+    fmt = new Intl.DateTimeFormat('en-GB', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' })
   } catch {
-    return secondsIntoLocalDay(ms, 'UTC')
+    return localDayKeyOf('UTC') // a bad zone reads as UTC
   }
-  const n = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? 0)
-  return n('hour') * 3600 + n('minute') * 60 + n('second')
+  return (ms) => {
+    const parts = fmt.formatToParts(new Date(ms))
+    const n = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? 0)
+    return n('year') * 10_000 + n('month') * 100 + n('day')
+  }
 }
 
-/** The last local midnight at or before `ms`, and the next one, in `zone`. */
+/**
+ * The last local midnight at or before `ms`, and the next one, in `zone`. Each midnight is found by the zone's own rules at that
+ * boundary (a search for the instant the local date changes), never from the time of day at `ms`: a clock change between
+ * midnight and `ms` moves the offset, and the day is then 23 or 25 hours long.
+ */
 export function localDayBounds(ms: number, zone: string): { start: number; next: number } {
-  const start = ms - secondsIntoLocalDay(ms, zone) * 1000 - (((ms % 1000) + 1000) % 1000)
-  let next = start + DAY_MS
-  const off = secondsIntoLocalDay(next, zone) // a 23 or 25 hour day: land on midnight itself
-  if (off !== 0) next += (off > 43_200 ? 86_400 - off : -off) * 1000
-  return { start, next }
+  const key = localDayKeyOf(zone)
+  const today = key(ms)
+  // the date changes on a whole second, and no day is longer than 26 hours or has a change in the offset larger than that
+  const reach = 26 * 3600
+  const sec = Math.floor(ms / 1000)
+  // first second of today: the smallest second in (sec - reach, sec] whose date is today
+  let lo = sec - reach // a day before: not today
+  let hi = sec // today
+  while (hi - lo > 1) {
+    const mid = lo + Math.floor((hi - lo) / 2)
+    if (key(mid * 1000) === today) hi = mid
+    else lo = mid
+  }
+  const start = hi * 1000
+  // first second after today: the smallest second in (sec, sec + reach] whose date is not today
+  lo = sec // today
+  hi = sec + reach // a later day
+  while (hi - lo > 1) {
+    const mid = lo + Math.floor((hi - lo) / 2)
+    if (key(mid * 1000) === today) lo = mid
+    else hi = mid
+  }
+  return { start, next: hi * 1000 }
 }
 
 /** The first `n` words of `text`, with an ellipsis when there are more. */
@@ -204,6 +229,11 @@ export class HandoffLedger {
     if (!cols.some((c) => c.name === 'source')) db.exec('ALTER TABLE handoffs ADD COLUMN source TEXT')
     if (!cols.some((c) => c.name === 'source_message_id'))
       db.exec('ALTER TABLE handoffs ADD COLUMN source_message_id TEXT')
+    // a ledger from before the counter: continue after the highest number its rows still hold (an existing counter is kept)
+    db.exec(
+      `INSERT OR IGNORE INTO handoff_jobs(lead, last)
+       SELECT lead, MAX(num) FROM handoffs WHERE dir = 'to_lead' AND num IS NOT NULL GROUP BY lead`,
+    )
   }
 
   /**
@@ -252,10 +282,21 @@ export class HandoffLedger {
               why: `That lead already has ${HANDOFF_OPEN_TASKS} open TASKs: ${list}. Wait for a RESULT or BLOCK before handing it another, or ask the owner.`,
             }
           }
+          // the counter, never the retained rows alone (a pruned job's number must not come back); the rows still lift it
+          // past a number an older bridge wrote without updating the counter
           const top = this.db
-            .query('SELECT COALESCE(MAX(num), 0) AS n FROM handoffs WHERE lead = ? AND dir = ?')
-            .get(r.lead, 'to_lead') as { n: number }
-          row = { ...r, num: top.n + 1 }
+            .query(
+              `SELECT MAX(COALESCE((SELECT last FROM handoff_jobs WHERE lead = ?1), 0),
+                          COALESCE((SELECT MAX(num) FROM handoffs WHERE lead = ?1 AND dir = 'to_lead'), 0)) AS n`,
+            )
+            .get(r.lead) as { n: number }
+          const num = top.n + 1
+          this.db
+            .query(
+              'INSERT INTO handoff_jobs(lead, last) VALUES (?, ?) ON CONFLICT(lead) DO UPDATE SET last = excluded.last',
+            )
+            .run(r.lead, num)
+          row = { ...r, num }
         } else if (r.dir === 'to_main' && r.type !== 'TASK') {
           const target = (
             r.num !== undefined

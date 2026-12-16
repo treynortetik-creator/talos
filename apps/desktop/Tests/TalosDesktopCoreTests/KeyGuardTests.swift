@@ -412,6 +412,23 @@ struct KeyGuardTests {
     #expect(KeyGuard.refusal(plain, intent: .box(.empty))?.why == "box_not_empty")
   }
 
+  /// Issue 1586, the real pane of a thread that stayed deaf: Talos's own status row carrying Claude Code's "✔ Update installed · Restart to update"
+  /// notice, the footer, then the agents panel with token counts, under a titled box. The row with the notice was the one refused (`row_under_box`).
+  @Test func theUpdateNoticeOnTalosRowAndTheAgentsPanelOfIssue1586TakeKeys() throws {
+    let ansi = try Self.capture("real-1586-agents-tray/bottom.txt")
+    let plain = TmuxCommands.parseCapture(
+      try String(contentsOf: Self.fixtures.appendingPathComponent("real-1586-agents-tray/bottom.txt"), encoding: .utf8))
+    #expect(ansi.contains { $0.contains("\u{1B}[") }, "control: the escaped copy is the one read")
+    #expect(plain.contains { $0.contains("Update installed · Restart to update") }, "control: the notice is on the pane")
+    for (name, rows) in [("with escapes", ansi), ("plain", plain)] {
+      #expect(KeyGuard.refusal(rows, intent: .box(.empty))?.why != "row_under_box", "\(name)")
+      #expect(DeafWatch.look(rows) == .clear || name == "plain", "\(name)")
+    }
+    #expect(KeyGuard.refusal(ansi, intent: .box(.empty)) == nil)
+    // anything else under the panel still refuses
+    #expect(KeyGuard.refusal(ansi + ["  Approve this action?"], intent: .box(.empty))?.why == "row_under_box")
+  }
+
   /// A labelled rule is a rule: 10 or more rule characters, a space, any title, a space and 1-3 rule characters. Nothing looser is.
   @Test func aLabelledRuleIsARuleAndNothingLooserIs() {
     let r = String(repeating: "─", count: 40)
@@ -461,7 +478,7 @@ struct KeyGuardTests {
   /// or format character refused whole. Every vector both ways, and each refused one also refused for the Enter (`box-ours`).
   @Test func unknownStatusPartsAreAllowedOnlyAsTheSharedTableSays() throws {
     let v = try Self.vectors().status_row_vectors.vectors
-    #expect(v.count == 122)
+    #expect(v.count == 163)
     for t in v {
       let rows = ["⏺ Done.", Self.rule, "❯ ", Self.rule] + t.rows
       #expect(KeyGuard.allows(rows, intent: .box(.empty)) == t.box_empty, "\(t.name)")

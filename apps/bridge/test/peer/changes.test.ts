@@ -2,7 +2,7 @@
 // approved device is revoked: whoever did it (the agent, a terminal, a hand edit). Fixed templates; a name or label is the only
 // thing that is not ours, and it is a validated name or the label as stored with its odd characters taken out.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { rmSync } from 'node:fs'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { HistoryStore } from '../../src/history-store.ts'
 import { notePeerChanges } from '../../src/peer/changes.ts'
@@ -138,6 +138,24 @@ describe('each change is told once', () => {
     await a.note()
     expect(m.posted).toEqual(['Device revoked: Phone']) // seen again, and now it really is gone
     a.down()
+  })
+
+  test('restoring the same inbox file produces no removal or creation notice', async () => {
+    const m = machine()
+    addInboundPeer(m.home, { name: 'work', conn_id: 'cn_fakefakefakefakefake0' })
+    const file = join(m.home, 'peers-inbound.json')
+    const original = readFileSync(file)
+    const a = m.up()
+    try {
+      await a.note()
+      writeFileSync(file, '{')
+      await a.note()
+      writeFileSync(file, original)
+      await a.note()
+      expect(m.posted).toEqual([])
+    } finally {
+      a.down()
+    }
   })
 })
 

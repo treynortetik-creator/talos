@@ -11,7 +11,8 @@ export type LibraryRow =
   | { kind: 'file'; key: string; at: string; f: SentFileT }
   | { kind: 'page'; key: string; at: string; page: PageInfoT }
 
-const fold = (s: string) => s.normalize('NFKD').toLowerCase()
+// the three Greek sigmas (σ, final ς, capital Σ) are one letter to a search, as in the Mac's files.sent name filter
+const fold = (s: string) => s.normalize('NFKD').toLowerCase().replaceAll('ς', 'σ')
 // the Mac's own folding of a file name (apps/bridge/src/files/sent.ts), so both sides agree on a match
 const foldName = (s: string) => s.normalize('NFKC').toLowerCase().replaceAll('ς', 'σ')
 

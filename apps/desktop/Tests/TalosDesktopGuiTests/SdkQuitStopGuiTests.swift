@@ -21,7 +21,7 @@ struct SdkQuitStopGuiTests {
     var list: [[String]] { lock.withLock { all } }
   }
 
-  static let stopCall = ["/home/alex/bin/talos-app", "supervise", "stop"]
+  static let stopCall = ["/home/alex/bin/talos-app", "supervise", "stop", "--quit"]
 
   func model(sdk: Bool, live: String?, calls: Calls, status: Int32 = 0) throws -> SupervisorController {
     cannotTakeTheKeyboard()
@@ -111,5 +111,127 @@ struct SdkQuitStopGuiTests {
     hooks.stop()
     #expect(await waitFor { calls.list.contains(Self.stopCall) })
     #expect(await waitFor { hooks.isStopped() }, "a failed ask must not hold the quit until the limit")
+  }
+
+  // MARK: #1655 quit, reopen, start
+
+  static let startCall = ["/home/alex/bin/talos-app", "supervise", "start"]
+  nonisolated static let quitMarker = "2026-12-15T01:11:00.000Z\nstopped-by: owner-quit\n"
+
+  /// The helper as it behaves: a taken `stop --quit` writes the owner-quit marker; a start (run as the owner, under a pty) is recorded and,
+  /// when `lifts`, removes the marker.
+  func helper(_ m: SupervisorController, calls: Calls, ptyStarts: Calls, lifts: Bool = true) {
+    let marker = m.workersHome + "/" + SdkMainStop.stopMarkerFile
+    try? FileManager.default.removeItem(atPath: marker)
+    let plain: SuperviseAgentRunner.Run = { argv, _, _ in
+      calls.add(argv)
+      if argv.last == "--quit" { try? Data(Self.quitMarker.utf8).write(to: URL(fileURLWithPath: marker)) }
+      return RunResult(status: 0, stdout: Data(), stderr: Data(), timedOut: false)
+    }
+    SuperviseAgentHost.shared.run = plain
+    SuperviseAgentHost.shared.ownerRun = { argv, env, t in
+      ptyStarts.add(argv)
+      if lifts { try? FileManager.default.removeItem(atPath: marker) }
+      return plain(argv, env, t)
+    }
+  }
+
+  func quitAndStop(_ m: SupervisorController, calls: Calls) async throws {
+    m.installQuitHooks()
+    QuitCoordinator.shared.stopRequested = true
+    try #require(QuitCoordinator.shared.hooks).stop()
+    #expect(await waitFor { calls.list.contains(Self.stopCall) })
+    #expect(await waitFor { SuperviseAgentHost.shared.sdkStopAsked })
+  }
+
+  @Test func afterQuitAndStopTheNextOpenStartsSdkMainAsTheOwner() async throws {
+    let calls = Calls(), pty = Calls()
+    let m = try model(sdk: true, live: nil, calls: calls)
+    defer { QuitCoordinator.shared.resetForTests(); SuperviseAgentHost.shared.resetForTests() }
+    helper(m, calls: calls, ptyStarts: pty)
+    try await quitAndStop(m, calls: calls)
+    // the app opens again with the quit's marker standing: it asks for the start as the owner (under a pty, which lifts the owner's Stop)
+    await m.startSdkMainAfterQuitStop(relaunch: false, poll: 0.01, wait: 1)
+    #expect(pty.list.filter { $0 == Self.startCall }.count == 1, "reopen did not start SDK Main once: \(calls.list)")
+    // the marker is gone: a second open asks nothing more
+    await m.startSdkMainAfterQuitStop(relaunch: false, poll: 0.01, wait: 1)
+    #expect(pty.list.count == 1)
+  }
+
+  @Test func aStartTheHelperDidNotTakeIsSentAgainAndTheMarkerIsTheMemory() async throws {
+    let calls = Calls(), pty = Calls()
+    let m = try model(sdk: true, live: nil, calls: calls)
+    defer { QuitCoordinator.shared.resetForTests(); SuperviseAgentHost.shared.resetForTests() }
+    helper(m, calls: calls, ptyStarts: pty, lifts: false)  // a helper reloading: the request is dropped and the marker stands
+    try await quitAndStop(m, calls: calls)
+    await m.startSdkMainAfterQuitStop(relaunch: false, tries: 3, poll: 0.01, wait: 0.05)
+    #expect(pty.list.count == 3, "a start that left the marker standing was not sent again: \(pty.list.count)")
+  }
+
+  /// Peak of runs going at once, for the sequential-tries test.
+  final class Overlap: @unchecked Sendable {
+    private let lock = NSLock()
+    private var now = 0, peak = 0
+    func enter() { lock.withLock { now += 1; peak = max(peak, now) } }
+    func leave() { lock.withLock { now -= 1 } }
+    var maxSeen: Int { lock.withLock { peak } }
+  }
+
+  @Test func theLiftsTriesNeverOverlapASendStillRunning() async throws {
+    let calls = Calls(), pty = Calls(), overlap = Overlap()
+    let m = try model(sdk: true, live: nil, calls: calls)
+    defer { QuitCoordinator.shared.resetForTests(); SuperviseAgentHost.shared.resetForTests() }
+    helper(m, calls: calls, ptyStarts: pty, lifts: false)
+    let plain = SuperviseAgentHost.shared.ownerRun
+    SuperviseAgentHost.shared.ownerRun = { argv, env, t in
+      overlap.enter()
+      defer { overlap.leave() }
+      Thread.sleep(forTimeInterval: 0.3)  // timing-ok: a start that takes longer than the lift's wait
+      return plain(argv, env, t)
+    }
+    try await quitAndStop(m, calls: calls)
+    await m.startSdkMainAfterQuitStop(relaunch: false, tries: 3, poll: 0.01, wait: 0.05)
+    #expect(pty.list.count == 3)
+    #expect(overlap.maxSeen == 1, "a try began while the earlier send was still running")
+  }
+
+  @Test func aPlainQuitLeavesNothingToLiftAtTheNextOpen() async throws {
+    let calls = Calls(), pty = Calls()
+    let m = try model(sdk: true, live: nil, calls: calls)
+    defer { QuitCoordinator.shared.resetForTests(); SuperviseAgentHost.shared.resetForTests() }
+    helper(m, calls: calls, ptyStarts: pty)
+    m.installQuitHooks()
+    try #require(QuitCoordinator.shared.hooks).stop()
+    try? await Task.sleep(nanoseconds: 300_000_000)  // timing-ok: a window in which no call may come
+    await m.startSdkMainAfterQuitStop(relaunch: false, poll: 0.01, wait: 0.05)
+    #expect(pty.list.isEmpty && !calls.list.contains(Self.startCall))
+  }
+
+  @Test func theOwnersPlainStopStandsAcrossTheOpen() async throws {
+    let calls = Calls(), pty = Calls()
+    let m = try model(sdk: true, live: nil, calls: calls)
+    defer { QuitCoordinator.shared.resetForTests(); SuperviseAgentHost.shared.resetForTests() }
+    helper(m, calls: calls, ptyStarts: pty)
+    try Data("2026-12-16T09:00:00.000Z\n".utf8).write(to: URL(fileURLWithPath: m.workersHome + "/" + SdkMainStop.stopMarkerFile))
+    await m.startSdkMainAfterQuitStop(relaunch: false, poll: 0.01, wait: 0.05)
+    #expect(pty.list.isEmpty)
+  }
+
+  @Test func theMenusStartAsksTheHelperAsTheOwnerWhateverTheOpenSettingSays() async throws {
+    let calls = Calls(), pty = Calls()
+    let m = try model(sdk: true, live: nil, calls: calls)
+    defer { QuitCoordinator.shared.resetForTests(); SuperviseAgentHost.shared.resetForTests() }
+    helper(m, calls: calls, ptyStarts: pty)
+    let status = m.workersHome + "/" + SdkMainStop.statusFile
+    try FileManager.default.createDirectory(atPath: m.workersHome, withIntermediateDirectories: true)
+    try Data(#"{"phase":"stopped","stopReason":"user"}"#.utf8).write(to: URL(fileURLWithPath: status))
+    defer { try? FileManager.default.removeItem(atPath: status) }
+    m.configured = true
+    #expect(m.sdkStartOffered, "Main is stopped: the menu offers Start")
+    var cfg = m.supervisor.currentConfig()
+    cfg.startSessionOnLaunch = false
+    m.supervisor.updateConfig(cfg)
+    m.startSdkMainFromMenu()
+    #expect(await waitFor { pty.list.contains(Self.startCall) }, "the menu's Start sent nothing: \(calls.list)")
   }
 }

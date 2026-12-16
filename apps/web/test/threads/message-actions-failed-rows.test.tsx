@@ -63,6 +63,20 @@ describe('D5 failed rows', () => {
   }
   const owner = (over: Partial<MessageT> = {}) => msg({ author: 'owner', text: 'my long words', ...over })
 
+  it('a Delete that is refused says so, and the next tap clears the line and deletes', async () => {
+    const client = failedClient()
+    client.discardMessage.mockRejectedValueOnce(new Error('Transaction aborted'))
+    const meta = createMetaStore()
+    const m = owner()
+    meta.setState({ failed: { [m.id]: 'retry' } })
+    mount(m, client, meta)
+    fireEvent.click(screen.getByTestId('send-failed-delete'))
+    expect((await screen.findByRole('alert')).textContent).toBe("Couldn't delete. Try again.")
+    fireEvent.click(screen.getByTestId('send-failed-delete'))
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    expect(client.discardMessage).toHaveBeenCalledTimes(2)
+  })
+
   it('a retryable failure offers Retry, Edit and Delete', () => {
     const meta = createMetaStore()
     const m = owner()

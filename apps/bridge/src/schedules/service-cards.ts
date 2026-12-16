@@ -252,7 +252,12 @@ export function onCardResolved(
       void this.ctx.emit(
         cardActionNotification({
           thread: threadRef(this.ctx, row.thread_id),
-          card: { id: cardId, title: row.binding.title, primary_label: row.binding.primary_label },
+          card: {
+            id: cardId,
+            title: row.binding.title,
+            primary_label: row.binding.primary_label,
+            kill_label: row.binding.kill_label,
+          },
           action,
           ts: this.iso(),
           note,

@@ -668,6 +668,24 @@ describe('Models offered', () => {
     await waitFor(() => expect(cfg(client).session_models).toEqual(['opus', 'x1']))
   })
 
+  it('keeps the next model name typed while Add is saving', async () => {
+    const client = setup()
+    const patch = client.patchConfig.bind(client)
+    const gate = Promise.withResolvers<void>()
+    vi.spyOn(client, 'patchConfig').mockImplementation(async (change) => {
+      await gate.promise
+      await patch(change)
+    })
+    renderWith(<OfferedModels readOnly={false} />, client)
+    const field = screen.getByLabelText('Add a model') as HTMLInputElement
+    await userEvent.type(field, 'first-model{Enter}')
+    await userEvent.clear(field)
+    await userEvent.type(field, 'second-model')
+    await act(async () => gate.resolve())
+    await waitFor(() => expect(cfg(client).session_models).toContain('first-model'))
+    expect(field.value).toBe('second-model')
+  })
+
   it('keeps at least one, and at most 12', async () => {
     const client = setup()
     client.store.setState((s) => (s.config ? { ...s, config: { ...s.config, session_models: ['opus'] } } : s))

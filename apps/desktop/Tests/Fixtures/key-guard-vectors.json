@@ -186,7 +186,8 @@
     "real-2.1.329/bash-permission-2.txt": [],
     "real-2.1.329/agents-panel-finished.txt": ["box-empty"],
     "real-2.1.332-remote-control/bottom.txt": ["box-empty"],
-    "real-2.1.340-named-session/bottom.txt": ["box-empty"]
+    "real-2.1.340-named-session/bottom.txt": ["box-empty"],
+    "real-1586-agents-tray/bottom.txt": ["box-empty"]
   },
   "usage_limit": {
     "usage-limit": {
@@ -730,6 +731,180 @@
         "box_empty": true
       },
       {
+        "name": "issue 1586: the agents panel, the update notice and the footer under an empty box",
+        "rows": [
+          "  ⏵⏵ bypass permissions on (shift+tab to cycle) · ↓ to manage",
+          "  ⏺ main",
+          "  ◯ general-purpose  Reading synthetic report files  1m 9s · ↓ 2.1k tokens",
+          "  ✔ Update installed · Restart to apply"
+        ],
+        "box_empty": true
+      },
+      {
+        "name": "issue 1586: the update notice cut at the pane's edge, between the box and the panel",
+        "rows": [
+          "  ✔ Update installed · Restart t…",
+          "  ⏺ main",
+          "  ◯ general-purpose  Reading synthetic report files  1m 9s · ↓ …"
+        ],
+        "box_empty": true
+      },
+      {
+        "name": "issue 1586: the update notice on the footer row",
+        "rows": ["  ⏵⏵ bypass permissions on (shift+tab to cycle) · ✔ Update installed · Restart to apply"],
+        "box_empty": true
+      },
+      {
+        "name": "issue 1586: an unknown row under the panel and the update notice is still refused",
+        "rows": [
+          "  ⏺ main",
+          "  ◯ general-purpose  task  1m 9s",
+          "  ✔ Update installed · Restart to apply",
+          "  Approve this action?"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 1586: the update notice with other words after it",
+        "rows": ["  ✔ Update installed · Restart to apply now"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 1586: a lone restart part is no update notice with a wrong first part",
+        "rows": ["  Update installed · Restart to apply"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 1586 composite of the handoff's pane: panel with a cut agent row, the update line, then the footer",
+        "rows": [
+          "  ⏺ main",
+          "  ◯ general-purpose  Reading synthetic report files  1m 9s · ↓ …",
+          "  ✔ Update installed · Restart t…",
+          "  ⏵⏵ bypass permissions on (shift+tab to cycle) · ↓ to manage"
+        ],
+        "box_empty": true
+      },
+      {
+        "name": "issue 1586: the cut agent row alone under the panel",
+        "rows": ["  ⏺ main", "  ◯ general-purpose  Reading synthetic report files  1m 9s · ↓ …"],
+        "box_empty": true
+      },
+      {
+        "name": "issue 1586: the cut update line alone",
+        "rows": ["  ✔ Update installed · Restart t…"],
+        "box_empty": true
+      },
+      {
+        "name": "issue 1586: the footer with the permissions mode then ↓ to manage",
+        "rows": ["  ⏵⏵ bypass permissions on (shift+tab to cycle) · ↓ to manage"],
+        "box_empty": true
+      },
+      {
+        "name": "issue 1586: voice mode on in the footer before ↓ to manage",
+        "rows": ["  ⏵⏵ bypass permissions on (shift+tab to cycle) · voice mode on · ↓ to manage"],
+        "box_empty": true
+      },
+      {
+        "name": "issue 1586: voice mode on in the footer after ↓ to manage",
+        "rows": ["  ⏵⏵ bypass permissions on (shift+tab to cycle) · ↓ to manage · voice mode on"],
+        "box_empty": true
+      },
+      {
+        "name": "issue 1586: voice mode on at the right edge of the footer after two spaces",
+        "rows": ["  ⏵⏵ bypass permissions on (shift+tab to cycle) · ↓ to manage    voice mode on"],
+        "box_empty": true
+      },
+      {
+        "name": "issue 1586 (no capture: refused): voice mode on as a row of its own, under the footer",
+        "rows": ["  ⏵⏵ bypass permissions on (shift+tab to cycle) · ↓ to manage", "  voice mode on"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 1586 (no capture: refused): voice mode on as a row of its own, before the panel and the update line",
+        "rows": [
+          "  voice mode on",
+          "  ⏺ main",
+          "  ◯ general-purpose  Reading synthetic report files  1m 9s · ↓ …",
+          "  ✔ Update installed · Restart t…",
+          "  ⏵⏵ bypass permissions on (shift+tab to cycle) · ↓ to manage"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 1586 (no capture: refused): the hold-to-speak hint as a row of its own",
+        "rows": ["  hold space to speak"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 1586: voice mode on with a word after it",
+        "rows": ["  voice mode on now"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 1586: voice mode on next to an answer word on its own row",
+        "rows": ["  voice mode on · yes"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 1586: an unknown row after the whole composite",
+        "rows": [
+          "  ⏺ main",
+          "  ◯ general-purpose  Reading synthetic report files  1m 9s · ↓ …",
+          "  ✔ Update installed · Restart t…",
+          "  ⏵⏵ bypass permissions on (shift+tab to cycle) · ↓ to manage",
+          "  Approve this action?"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 1586 real pane: Talos's row carrying the update notice (Restart to update), the footer, the panel with token counts",
+        "rows": [
+          "  Talos: Opus 5.5                                                                                                    ✔ Update installed · Restart to update",
+          "  ⏵⏵ bypass permissions on (shift+tab to cycle) · ↓ to manage",
+          "",
+          "  ⏺ main",
+          "  ◯ general-purpose  Reading sample notes                                                                                                      2m 26s · ↓ 126.9k tokens",
+          "  ◯ general-purpose  Checking sample items                                                                                                      2m 16s · ↓ 80.2k tokens"
+        ],
+        "box_empty": true
+      },
+      {
+        "name": "issue 1586: Talos's row with the update notice alone",
+        "rows": [
+          "  Talos: Opus 5.5                                                                                                    ✔ Update installed · Restart to update"
+        ],
+        "box_empty": true
+      },
+      {
+        "name": "issue 1586: Talos's row with the update notice cut at the edge",
+        "rows": [
+          "  Talos: Opus 5.5                                                                                                    ✔ Update installed · Restart t…"
+        ],
+        "box_empty": true
+      },
+      {
+        "name": "issue 1586: an agent row with a token count part",
+        "rows": [
+          "  ⏺ main",
+          "  ◯ general-purpose  Reading sample notes                                                                                                      2m 26s · ↓ 126.9k tokens"
+        ],
+        "box_empty": true
+      },
+      {
+        "name": "issue 1586: Talos's row with the update notice and a word it does not know after it",
+        "rows": [
+          "  Talos: Opus 5.5                                                                                                    ✔ Update installed · Restart to update · Approve? y/n"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 1586: Talos's row with the update notice and different restart words",
+        "rows": [
+          "  Talos: Opus 5.5                                                                                                    ✔ Update installed · Restart to delete"
+        ],
+        "box_empty": false
+      },
+      {
         "name": "a lone agent row",
         "rows": ["  ◯ talos-builder  Waiting for fam.out test results                4h 12m 9s · ↓ 360.1k tokens"],
         "box_empty": false
@@ -926,6 +1101,89 @@
         "name": "the marker after a row that is no status row",
         "rows": ["  Approve this?                    /rc"],
         "box_empty": false
+      },
+      {
+        "name": "issue 1586: Restart to update alone on a row",
+        "rows": ["  Restart to update"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 1586: Restart to apply alone on a row",
+        "rows": ["  Restart to apply"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 1586: Restart to update alone after the footer's mode",
+        "rows": ["  ⏵⏵ bypass permissions on · Restart to update"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 1586: Update installed alone, no restart part",
+        "rows": ["  ✔ Update installed"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 1586: the restart part before the installed part",
+        "rows": ["  Restart to update · ✔ Update installed"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 1586: the notice twice on one row",
+        "rows": ["  ✔ Update installed · Restart to update · ✔ Update installed · Restart to update"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 1586: the restart part twice after the installed part",
+        "rows": ["  ✔ Update installed · Restart to update · Restart to update"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 1586: the notice on two rows",
+        "rows": [
+          "  ✔ Update installed · Restart to update",
+          "  ⏵⏵ bypass permissions on · ✔ Update installed · Restart to update"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 1586: the cut form Re… refuses",
+        "rows": ["  ✔ Update installed · Re…"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 1586: the cut form Res… refuses",
+        "rows": ["  ✔ Update installed · Res…"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 1586: the cut form Restart… refuses",
+        "rows": ["  ✔ Update installed · Restart…"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 1586: the cut form Restart t… is the shortest allowed",
+        "rows": ["  ✔ Update installed · Restart t…"],
+        "box_empty": true
+      },
+      {
+        "name": "issue 1586: the cut form Restart to apply… is no cut",
+        "rows": ["  ✔ Update installed · Restart to apply…"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 1586: the cut form not last",
+        "rows": ["  ✔ Update installed · Restart t… · ↓ to manage"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 1586: the cut form with other words",
+        "rows": ["  ✔ Update installed · Restart t… now"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 1586: the notice with a mode head and the artifact part",
+        "rows": ["  ⏵⏵ bypass permissions on (shift+tab to cycle) · ⧉ canvas · ✔ Update installed · Restart to update"],
+        "box_empty": true
       }
     ]
   },

@@ -157,10 +157,12 @@ function tick() {
     }
     // the newest mail first, then the remembered gaps, until the run's pages are used
     let left = gaps // what is still unread when this run ends
+    let caughtUp = false // the newest stretch was read to its end
     const addInbox = () => {
       left = []
       const newGap = addRange(cursor - 120, null, 0, true, gaps.length ? TALOS.GAP_PAGES : 0) // 2-minute overlap; the relay dedups on message_id
       if (newGap) left.push(newGap)
+      caughtUp = !newGap
       gaps.forEach((g) => {
         const rest = pagesLeft > 0 ? addRange(g[0], g[1], g[2], false, 0) : g
         if (rest) left.push(rest)
@@ -181,6 +183,10 @@ function tick() {
     // the label first (RELAY-9): the relay keeps the first copy of a message, so the full one must come before any preview
     if (TALOS.FORWARD_LABEL) addLabel('label:"' + TALOS.FORWARD_LABEL + '"')
     addInbox()
+    // Without this a quiet inbox keeps its cursor at the newest message, the 2-minute overlap keeps finding it, and once the
+    // relay forgets its id (DEDUP_DAYS) it is sent again. The cursor moves on only to a day inside the relay's memory, so
+    // mail that Gmail dates well before it arrives is still read, and a message that is read again is dropped by the relay.
+    const nextCursor = () => (caughtUp ? Math.max(max, Math.floor(Date.now() / 1000) - (TALOS.DEDUP_DAYS - 1) * 86400) : max)
     const saveFwd = () => {
       if (seeding || Array.from(visibleFwd).some((id) => !sentFwd.has(id))) {
         const recent = Array.from(sentFwd).filter((id) => !visibleFwd.has(id)).slice(-TALOS.FWD_KEEP)
@@ -211,6 +217,7 @@ function tick() {
         }
       : null
     if (!items.length && !skipped) {
+      p.setProperty('TALOS_CURSOR', String(nextCursor()))
       saveFwd()
       return
     }
@@ -230,7 +237,7 @@ function tick() {
         return
       }
     }
-    p.setProperty('TALOS_CURSOR', String(max)) // only after every chunk landed
+    p.setProperty('TALOS_CURSOR', String(nextCursor())) // only after every chunk landed
     saveFwd()
   } finally {
     lock.releaseLock()

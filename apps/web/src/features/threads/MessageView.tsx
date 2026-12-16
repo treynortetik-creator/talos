@@ -37,6 +37,7 @@ function FailedActions({ m }: { m: MessageT }) {
   const parent = useTalos((s) =>
     m.reply_to ? ownValue(s.messages, m.thread_id)?.find((x) => x.id === m.reply_to) : undefined,
   )
+  const [deleteFailed, setDeleteFailed] = useState(false)
   if (!('discardMessage' in client)) return null
   const discard = () => (client as SocketClient).discardMessage(m.id)
   const edit = async () => {
@@ -68,26 +69,37 @@ function FailedActions({ m }: { m: MessageT }) {
     ])
   }
   return (
-    <span className="ml-auto flex justify-end gap-1">
-      {/* A voice note has no words to take back: its recording is gone once it fails for good, so only Delete is honest. */}
-      {m.kind !== 'voice_note' && (
+    <span className="ml-auto flex flex-col items-end">
+      <span className="flex justify-end gap-1">
+        {/* A voice note has no words to take back: its recording is gone once it fails for good, so only Delete is honest. */}
+        {m.kind !== 'voice_note' && (
+          <button
+            type="button"
+            data-testid="send-failed-edit"
+            onClick={() => void edit()}
+            className="min-h-11 rounded-pill px-3 text-sm text-text underline"
+          >
+            Edit
+          </button>
+        )}
         <button
           type="button"
-          data-testid="send-failed-edit"
-          onClick={() => void edit()}
-          className="min-h-11 rounded-pill px-3 text-sm text-text underline"
+          data-testid="send-failed-delete"
+          onClick={() => {
+            setDeleteFailed(false)
+            // A refused delete leaves the row failed, so Delete can be tapped again; the line says it did not go.
+            discard().catch(() => setDeleteFailed(true))
+          }}
+          className="min-h-11 rounded-pill px-3 text-sm text-danger underline"
         >
-          Edit
+          Delete
         </button>
+      </span>
+      {deleteFailed && (
+        <span role="alert" className="text-sm text-danger">
+          Couldn't delete. Try again.
+        </span>
       )}
-      <button
-        type="button"
-        data-testid="send-failed-delete"
-        onClick={() => void discard().catch(() => {})} // a refused delete leaves the row failed; Delete can be tapped again
-        className="min-h-11 rounded-pill px-3 text-sm text-danger underline"
-      >
-        Delete
-      </button>
     </span>
   )
 }
@@ -528,7 +540,7 @@ function Body({ m, onOpenImage }: { m: MessageT; onOpenImage: (a: AttachmentRefT
     <>
       {m.text ? (
         m.format === 'markdown' ? (
-          <Markdown text={m.text} run={runContextOf(m)} onOpenFile={openFile} />
+          <Markdown text={m.text} run={runContextOf(m)} onOpenFile={openFile} diagrams={m.author !== 'owner'} />
         ) : (
           <p className="m-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{m.text}</p>
         )

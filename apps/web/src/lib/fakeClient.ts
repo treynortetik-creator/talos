@@ -46,6 +46,7 @@ import {
   type RouteRes,
   resolveThreadsPatch,
   SESSION_TYPE_COMMAND_FEATURE,
+  SESSION_TYPE_SKILL_FEATURE,
   SETTINGS_LOCK_FEATURE,
   sessionFieldsIssue,
   shownWebhookHost,
@@ -172,6 +173,7 @@ export function seedState(): ClientState {
         'heartbeat/1',
         'session/1',
         SESSION_TYPE_COMMAND_FEATURE, // the fake Mac types a built-in into its session
+        SESSION_TYPE_SKILL_FEATURE, // and a skill, under its own source
         'driving/1',
         'search/1',
         'memory/1',

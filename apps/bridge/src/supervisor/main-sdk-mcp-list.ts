@@ -3,6 +3,7 @@
 // Apart from main-sdk-mcp.ts, which keeps only the servers that need a sign-in.
 import { mcpServersFromSdk } from '@talos-app/protocol'
 import { realClock } from '../clock.ts'
+import { startingOf, withOffServers } from '../mcp-off-list.ts'
 import type { SdkQuery } from '../sdk-thread/port.ts'
 import { bounded } from '../sdk-thread/runner-util.ts'
 import { writeMainMcpServers } from '../session/main-mcp-servers.ts'
@@ -41,7 +42,9 @@ export class MainMcpList {
     this.reading = true
     this.readAt = this.d.wallMs()
     try {
-      const servers = mcpServersFromSdk(await bounded(realClock, active.mcpServerStatus(), 10_000))
+      const servers = mcpServersFromSdk(
+        withOffServers(await bounded(realClock, active.mcpServerStatus(), 10_000), this.d.home(), startingOf(active)),
+      )
       if (this.d.current() !== active || this.d.session() !== session) return
       this.pending = servers.some((x) => x.status === 'pending')
       writeMainMcpServers(this.d.home(), session, this.d.wallMs(), servers)

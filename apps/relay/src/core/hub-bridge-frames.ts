@@ -311,6 +311,8 @@ export const bridgeFrames = {
       // a repeat, or a `delivered` after `seen`, never takes a message this relay holds back
       if (!known) store.setReceipt(frame.message_id, frame.state)
       if (frame.state === 'seen') this.clearQueuedTimer(frame.message_id)
+      // a `delivered` after `seen` is not passed on either: an app that already shows Seen would step back to Delivered
+      if (known && before === 'seen' && frame.state === 'delivered') return
       this.fanOut(undo ? raw : plain)
       return
     }

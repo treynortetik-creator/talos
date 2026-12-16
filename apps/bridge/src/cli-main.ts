@@ -86,6 +86,8 @@ export type CliIO = {
   emit?(line: string): void
   /** Asks for a secret on the terminal without echoing it (`peer add`). Absent: `prompt`. */
   readSecret?(question: string): Promise<string>
+  /** `supervise`: how a process's start time is read for the lock check (a test replaces `ps`). */
+  lockStartOf?(pid: number): string | null
 }
 
 const BRIDGE_DIR = resolve(dirname(import.meta.path), '..')

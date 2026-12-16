@@ -1,6 +1,7 @@
 // A dedicated thread's session reads the owner's files from `workers/<thread>/inbox/`, never from media/ (one flat folder
 // for every thread). The hub copies each file there as it routes the message; `read_inbound` returns the copy's path.
 // Nothing is written through a link, files are 0600 in a 0700 folder, and old or too many copies are removed.
+
 import { afterEach, describe, expect, test } from 'bun:test'
 import {
   chmodSync,
@@ -20,6 +21,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { t } from '@talos-app/testkit'
 import { Bridge } from '../src/bridge.ts'
 import { loadEnv } from '../src/config.ts'
 import { pgidOf } from '../src/hub/server.ts'
@@ -159,12 +161,96 @@ describe('copyToInbox: the unit', () => {
     const s = setup()
     const line = `(2 more files beyond file_path_10: ${join(s.media, 'md_a.png')}, ${join(s.media, 'md_b.png')})`
     const n = placeFilesInInbox(
-      { content: `look\n${line}`, meta: { thread_id: 'trip', file_path: join(s.media, 'md_one.png') } },
+      {
+        content: `look\n${line}`,
+        meta: { thread_id: 'trip', file_path: join(s.media, 'md_one.png'), more_files: '2' },
+      },
       { root: s.root, mediaDir: s.media, thread: 'trip', now: Date.now() },
     )
     expect(n.content).not.toContain(s.media)
     expect(n.content).toMatch(/2 more files .*left out/)
     expect(n.content.startsWith('look\n')).toBe(true)
+  })
+
+  test('a notification queued before the count existed (ten paths, no count) still gets the left-out line', () => {
+    const s = setup()
+    const line = `(1 more file beyond file_path_10: ${join(s.media, 'md_a.png')})`
+    const n = placeFilesInInbox(
+      {
+        content: `look\n${line}`,
+        meta: { thread_id: 'trip', file_path: join(s.media, 'md_one.png'), file_path_10: join(s.media, 'md_one.png') },
+      },
+      { root: s.root, mediaDir: s.media, thread: 'trip', now: Date.now() },
+    )
+    expect(n.content).toMatch(/1 more files .*left out/)
+    expect(n.content).not.toContain(s.media)
+  })
+
+  test('a one-file message preserves an owner quotation of an overflow notice', async () => {
+    const { textNotification } = await import('../src/notify.ts')
+    const base = tmp('inbox-quote-')
+    const mediaDir = join(base, 'media')
+    mkdirSync(mediaDir)
+    const path = join(mediaDir, 'notes.txt')
+    writeFileSync(path, 'notes')
+    const text = 'What does "(1 more file beyond file_path_10: example.txt)" mean?'
+    const note = textNotification({
+      thread: { id: 'trip', name: 'Trip' },
+      messageId: 'm_example',
+      ts: '2026-11-01T12:00:00Z',
+      text,
+      files: [{ path, name: 'notes.txt', mime: 'text/plain' }],
+    })
+    expect(note.content).toBe(text)
+    const placed = placeFilesInInbox(note, { root: join(base, 'inbox'), thread: 'trip', mediaDir, now: Date.now() })
+    expect(placed.content).toBe(text)
+  })
+
+  test('with twelve files the owner quotation stays and only the generated line is rewritten', async () => {
+    const { textNotification } = await import('../src/notify.ts')
+    const base = tmp('inbox-quote12-')
+    const mediaDir = join(base, 'media')
+    mkdirSync(mediaDir)
+    const files = Array.from({ length: 12 }, (_, i) => {
+      const path = join(mediaDir, `f${i}.txt`)
+      writeFileSync(path, `f${i}`)
+      return { path, name: `f${i}.txt`, mime: 'text/plain' }
+    })
+    const quoted = '(2 more files beyond file_path_10: example.txt)'
+    const note = textNotification({
+      thread: { id: 'trip', name: 'Trip' },
+      messageId: 'm_example',
+      ts: '2026-11-01T12:00:00Z',
+      text: `What is ${quoted}?`,
+      files,
+    })
+    const placed = placeFilesInInbox(note, { root: join(base, 'inbox'), thread: 'trip', mediaDir, now: Date.now() })
+    expect(placed.content).toContain(`What is ${quoted}?`)
+    expect(placed.content).toMatch(/\n\(2 more files were left out: a thread session is given ten files at most\)$/)
+    expect(placed.content).not.toContain(mediaDir)
+  })
+
+  test('with exactly ten files nothing overflows and the owner quotation stays', async () => {
+    const { textNotification } = await import('../src/notify.ts')
+    const base = tmp('inbox-quote10-')
+    const mediaDir = join(base, 'media')
+    mkdirSync(mediaDir)
+    const files = Array.from({ length: 10 }, (_, i) => {
+      const path = join(mediaDir, `f${i}.txt`)
+      writeFileSync(path, `f${i}`)
+      return { path, name: `f${i}.txt`, mime: 'text/plain' }
+    })
+    const text = 'What does "(3 more files beyond file_path_10: example.txt)" mean?'
+    const note = textNotification({
+      thread: { id: 'trip', name: 'Trip' },
+      messageId: 'm_example',
+      ts: '2026-11-01T12:00:00Z',
+      text,
+      files,
+    })
+    const placed = placeFilesInInbox(note, { root: join(base, 'inbox'), thread: 'trip', mediaDir, now: Date.now() })
+    expect(placed.content).toBe(text)
+    expect(note.meta.more_files).toBe('0') // a new notification with files always says how many overflowed
   })
 
   describe('a folder swapped for a link between the check and the act', () => {
@@ -442,17 +528,27 @@ describe('a file sent to a dedicated thread', () => {
     expect(mode(inboxRoot)).toBe(0o700)
     expect(r.messages[0].meta.file_name).toBe('notes.txt')
   })
-  test('the inbox root is a link: nothing is copied through it and main answers the whole message', async () => {
-    const hh = await hub()
-    const target = tmp('ib-target-')
-    symlinkSync(target, inboxRoot)
-    await hh.app.sendMessage('trip', 'the notes', { attachments: [await upload(hh, 'quarterly numbers')] })
-    await hh.waitNotes(1)
-    expect(hh.notes[0]?.meta).toMatchObject({ thread_id: 'trip', routed: 'fallback', reason: 'worker_unavailable' })
-    expect(hh.notes[0]?.meta.file_path?.startsWith(join(hh.home, 'media'))).toBe(true)
-    expect(readdirSync(target)).toEqual([])
-    expect(existsSync(join(hh.home, 'workers', 'trip', 'wake'))).toBe(false)
-  })
+  test(
+    'the inbox root is a link: nothing is copied through it, and the message waits for the owner instead of going to main',
+    async () => {
+      const hh = await hub()
+      const target = tmp('ib-target-')
+      symlinkSync(target, inboxRoot)
+      await hh.app.sendMessage('trip', 'the notes', { attachments: [await upload(hh, 'quarterly numbers')] })
+      const offer = () =>
+        hh.relay.frames.filter(
+          (f) =>
+            f.direction === 'from_bridge' &&
+            f.frame.type === 'card.create' &&
+            typeof (f.frame.card.payload as { thread_offer?: unknown } | undefined)?.thread_offer === 'object',
+        )
+      await waitFor(() => offer().length === 1)
+      expect(hh.notes).toHaveLength(0) // it used to go to main here; now the owner is asked
+      expect(readdirSync(target)).toEqual([])
+      expect(existsSync(join(hh.home, 'workers', 'trip', 'wake'))).toBe(false)
+    },
+    t(30_000),
+  )
   test('a shared thread keeps the media path, and no inbox is made for it', async () => {
     const hh = await hub()
     await hh.app.sendMessage('shared_one', 'the notes', { attachments: [await upload(hh, 'mine')] })

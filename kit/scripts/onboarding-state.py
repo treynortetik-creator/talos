@@ -122,10 +122,13 @@ def cmd_record(wave, answers):
     d = need_state()
     ensure_progress()
     raw = read_bytes(PROGRESS, 1 << 20)
-    text = raw.decode("utf-8") if raw is not None else ""
+    if raw is None:
+        sys.exit("the progress file is unreadable or larger than 1 MiB; nothing recorded and the wave is unchanged. Trim %s and record again" % PROGRESS)
+    text = raw.decode("utf-8")
     header = "### Wave %d — done" % wave
     live = re.sub(r"<!--.*?-->", "", text, flags=re.S)  # the template's example answers sit in a comment
-    if re.search(r"^%s\b" % re.escape(header), live, re.M):
+    replayed = bool(re.search(r"^%s\b" % re.escape(header), live, re.M))
+    if replayed:
         print("wave %d already recorded; kept the first answers" % wave)
     else:
         if not answers.strip():
@@ -134,6 +137,9 @@ def cmd_record(wave, answers):
             text = text.replace("*(nothing captured yet)*\n", "", 1)
         text = mark_row(text, wave).rstrip("\n") + "\n\n%s %s\n%s\n" % (header, datetime.date.today().isoformat(), answers.strip())
         atomic_write(PROGRESS, text)
+    if replayed and d["state"] == "done":
+        print("setup is already done; wave %d was already recorded" % wave)
+        return
     if d["state"] == "in_progress" and d["wave"] > wave:
         print("state already past wave %d" % wave)
         return

@@ -29,7 +29,7 @@ import {
 } from 'node:fs'
 import { basename, join, resolve, sep } from 'node:path'
 import { ThreadId } from '@talos-app/protocol'
-import type { Notification } from '../notify.ts'
+import { MORE_FILES_META, type Notification } from '../notify.ts'
 import { realFileSync } from '../real-file.ts'
 import { openResolvedNoFollow } from '../safe-open.ts'
 
@@ -267,6 +267,25 @@ export function copyToInbox(o: { root: string; mediaDir: string; thread: string;
 }
 
 /**
+ * The content with the generated overflow line (notify.ts `moreFiles`) rewritten for a thread session. Only a notification whose
+ * meta says it has overflow is touched, and only the LAST such line (the generated one is added after the owner's words), so an
+ * owner who quotes the line in their own text is never rewritten. A new notification with files always carries the count (`0`
+ * when nothing overflowed, so exactly ten files leave the text alone). Only one queued before `more_files` existed has
+ * `file_path_10` and no count: it still gets the old treatment.
+ */
+function leftOutLine(n: Notification): string {
+  const counted = n.meta[MORE_FILES_META] !== undefined
+  if (counted && n.meta[MORE_FILES_META] === '0') return n.content
+  if (!counted && n.meta.file_path_10 === undefined) return n.content
+  const all = [...n.content.matchAll(new RegExp(MORE_FILES.source, 'g'))]
+  const last = all[all.length - 1]
+  if (!last || last.index === undefined) return n.content
+  if (counted && last[1] !== n.meta[MORE_FILES_META]) return n.content
+  const text = `(${last[1]} more files were left out: a thread session is given ten files at most)`
+  return n.content.slice(0, last.index) + text + n.content.slice(last.index + last[0].length)
+}
+
+/**
  * The same notification with every file path replaced by its copy in the thread's inbox. `file_path`, `file_path_2` ... are
  * read from meta (an owner message carries at most ten files); a line that names more files by their media path is replaced
  * by one that says they were left out. Throws `InboxError` when any file cannot be placed, so the caller can hand the whole
@@ -289,10 +308,7 @@ export function placeFilesInInbox(
     }
     meta[k] = copy
   }
-  const content = n.content.replace(
-    MORE_FILES,
-    (_m, count: string) => `(${count} more files were left out: a thread session is given ten files at most)`,
-  )
+  const content = leftOutLine(n)
   pruneInbox(o.root, o.thread, o.now)
   return { content, meta }
 }

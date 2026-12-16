@@ -1,8 +1,9 @@
 // Linked agents: the connections THIS install made on its own relay (`talos-app peer create`), kept by the CLI and read by the
 // bridge to tell which `peer.message` frames belong to a connection that still exists. A small 0600 file in the Talos home, not
 // the bridge's database: the CLI writes it without the bridge running, and a `peer remove` takes effect on the next frame.
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { readJsonFile, writeJsonAtomic } from '../fsutil.ts'
+import { writeJsonAtomic } from '../fsutil.ts'
 
 export const PEERS_INBOUND_FILE = 'peers-inbound.json'
 /**
@@ -34,8 +35,22 @@ export type InboundPeer = { name: string; conn_id: string; secret_file?: SecretF
 const file = (home: string): string => join(home, PEERS_INBOUND_FILE)
 
 export function readInboundPeers(home: string): InboundPeer[] {
-  const raw = readJsonFile<{ v?: unknown; peers?: unknown }>(file(home))
-  if (raw?.v !== 1 || !Array.isArray(raw.peers)) return []
+  return readInboundPeersChecked(home) ?? []
+}
+
+/**
+ * Like readInboundPeers, but `undefined` when the file is there and cannot be read as an inbox list now (half-written, bad JSON, wrong
+ * shape): that is "unknown", not "no inboxes". A file that does not exist is a confirmed empty list.
+ */
+export function readInboundPeersChecked(home: string): InboundPeer[] | undefined {
+  if (!existsSync(file(home))) return []
+  let raw: { v?: unknown; peers?: unknown } | undefined
+  try {
+    raw = JSON.parse(readFileSync(file(home), 'utf8')) as { v?: unknown; peers?: unknown }
+  } catch {
+    return undefined
+  }
+  if (raw?.v !== 1 || !Array.isArray(raw.peers)) return undefined
   return raw.peers
     .filter(
       (p): p is InboundPeer =>

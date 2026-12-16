@@ -43,14 +43,16 @@ export function userInputQuestions(input: unknown): SdkQuestionT[] {
   const result: SdkQuestionT[] = []
   for (const [index, record] of questions.entries()) {
     if (!isRecord(record)) continue
-    const question = typeof record.question === 'string' ? record.question.trim() : ''
+    const raw = typeof record.question === 'string' ? record.question : ''
+    const question = raw.trim()
     if (question.length === 0) continue
     const header =
       typeof record.header === 'string' && record.header.trim().length > 0
         ? record.header.trim()
         : `Question ${index + 1}`
     result.push({
-      id: clipUnits(question, SdkQuestion.shape.id.maxLength ?? questionTextMax),
+      // the answer is keyed by the question exactly as the agent wrote it: two that differ only by spaces stay two
+      id: clipUnits(raw, SdkQuestion.shape.id.maxLength ?? questionTextMax),
       header: clipUnits(header, SdkQuestion.shape.header.maxLength ?? questionTextMax),
       question: clipUnits(question, questionTextMax),
       options: userInputOptions(record.options),

@@ -49,7 +49,7 @@ export function typingRows(
             id: `typing:${i.thread_id}`,
             label: nameOf(i.thread_id),
             tone: 'warn',
-            detail: `Talos can't send it messages · ${i.deaf.minutes} min · ${i.deaf.refusals_1h} ${i.deaf.refusals_1h === 1 ? 'try' : 'tries'} refused this hour. If it stays that way, your main agent answers its messages.`,
+            detail: `Talos can't send it messages · ${i.deaf.minutes} min · ${i.deaf.refusals_1h} ${i.deaf.refusals_1h === 1 ? 'try' : 'tries'} refused this hour. If it stays that way, its messages wait, and you can ask Main to take them.`,
           },
         ]
       : [],

@@ -221,6 +221,8 @@ public final class AutoUpdater: @unchecked Sendable {
   var forcedOwner: String?
   var forcedThreads = ForcedThreads()
   var draftWatch = DraftWatch()
+  /// The wait for quiet gave up this many times in a row for this version (`gaveUpWaiting`).
+  var gaveUpRun: (version: String, count: Int)?
   /// The reasons last logged while an Update now waits: logged again only when they change.
   var forcedWhySaid: String?
   /// Looks for an Update now when the updater's own timer is not running (Talos not set up, or its timer never started): without it the
@@ -494,11 +496,7 @@ public final class AutoUpdater: @unchecked Sendable {
         if first, !why.isEmpty { audit("waiting", ["version": ready.manifest.version, "why": why.joined(separator: "; ")]) }
         phase = .waiting(ready, wait, notBefore: notBefore)
       case .gaveUp:
-        audit("gave_up_waiting", ["version": ready.manifest.version, "why": why.isEmpty ? UpdateWaitReason.notQuiet.logToken : why.joined(separator: "; ")])
-        draftWatch = DraftWatch()
-        dropDownload(ready)
-        // the download is gone, so the window must stop offering to install it (a failure line already shown stays)
-        if status.pendingVersion != nil { setStatus(.idle) }
+        gaveUpWaiting(ready, why: why)
         phase = .idle(next: nextCheck(hooks.awake()))  // from now: the wait is longer than an interval, so not from the check
       }
     case .notice(let ready, let until, let owner):
@@ -600,7 +598,7 @@ public final class AutoUpdater: @unchecked Sendable {
     phase = .waiting(ready, QuietWait(since: ready.readyAt), notBefore: hooks.awake() + options.postponeFor)
   }
 
-  private func dropDownload(_ r: Ready) {
+  func dropDownload(_ r: Ready) {
     try? FileManager.default.removeItem(atPath: (r.zip as NSString).deletingLastPathComponent)
   }
 

@@ -3,6 +3,7 @@ import { announceCopy } from '../../lib/announceCopy.ts'
 import { getMathVersion, type MdImages, renderMarkdown, subscribeMath } from '../../lib/markdown.ts'
 import { getPlatform } from '../../lib/platform.ts'
 import { getWrapDefault } from '../../lib/wrapPref.ts'
+import { MermaidBlocks } from './MermaidBlocks.tsx'
 import { markdownPieces, renderPieces } from './markdownPieces.ts'
 import { type RunContext, useRunSlots } from './RunButton.tsx'
 
@@ -12,12 +13,15 @@ export function Markdown({
   run,
   images,
   onOpenFile,
+  diagrams,
 }: {
   text: string
   run?: RunContext
   images?: MdImages
   /** A reply's relative file link ("src/a.ts:12") opens here, with the cited line. Without it such a link is plain text. */
   onOpenFile?: (path: string, line?: number) => void
+  /** An agent reply draws its Mermaid fences as diagrams; the code stays one tap away. */
+  diagrams?: boolean
 }) {
   // Temml loads the first time a formula appears; the version bump draws the formulas once it is there.
   const math = useSyncExternalStore(subscribeMath, getMathVersion)
@@ -138,6 +142,7 @@ export function Markdown({
           ),
         )}
       </div>
+      {diagrams && html.includes('language-mermaid') && <MermaidBlocks box={box} html={html} />}
       {runSlots}
     </>
   )

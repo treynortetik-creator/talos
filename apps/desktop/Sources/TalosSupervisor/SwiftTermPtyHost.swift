@@ -102,10 +102,18 @@ public final class SwiftTermPtyHost: PtyHost, LocalProcessDelegate, TerminalDele
     }
   }
 
+  /// A cell nothing was written to reads back as NUL, not as a space. The CLI places words with cursor-column moves (CSI n G) rather than
+  /// spaces, so every gap on its dialogs is such a cell: "Yes,\0I\0trust" matched no phrase (issue 1577).
+  /// tmux's capture gives spaces for the same screen, so the rows are made the same here. The empty cell after a wide character (CJK, emoji) is
+  /// not a gap: it is skipped first, so a folder named in Chinese reads as it is written, not with a space after each character.
+  static func blanksAsSpaces(_ row: String) -> String {
+    row.contains("\0") ? row.replacingOccurrences(of: "\0", with: " ") : row
+  }
+
   public func visibleRows() -> [String]? {
     guard let t = lock.withLock({ terminal }) else { return nil }
     var out: [String] = t.terminalLock.withLock {
-      (0..<t.rows).map { t.getLine(row: $0)?.translateToString(trimRight: true) ?? "" }
+      (0..<t.rows).map { Self.blanksAsSpaces(t.getLine(row: $0)?.translateToString(trimRight: true, skipNullCellsFollowingWide: true) ?? "") }
     }
     while let last = out.last, last.trimmingCharacters(in: .whitespaces).isEmpty { out.removeLast() }
     return out
@@ -130,7 +138,8 @@ public final class SwiftTermPtyHost: PtyHost, LocalProcessDelegate, TerminalDele
             row += "\u{1B}[0m" + (d ? "\u{1B}[2m" : "") + (i ? "\u{1B}[7m" : "")
             (dim, inverse) = (d, i)
           }
-          row.append(cell.getCharacter())
+          let ch = cell.getCharacter()
+          row.append(ch == "\0" ? " " : ch)
         }
         if dim || inverse { row += "\u{1B}[0m" }
         return row

@@ -121,6 +121,14 @@ public enum AutoUpdate {
   public static func pausedLine(_ version: String, old: String) -> String {
     "Talos \(oneLine(version)) didn\u{2019}t start properly on this Mac, so updates to it are paused for a week. Still on \(oneLine(old))."
   }
+  /// The wait for quiet gave up `heldTellAfter` times in a row for one version: said once, so a held update is never silent.
+  public static let heldTellAfter = 3
+  /// `thread`: the display name of a thread that held it, when one did.
+  public static func heldLine(_ version: String, clause: String, thread: String? = nil) -> String {
+    let head = "Talos \(oneLine(version)) has been ready for hours but has not installed"
+    guard let thread else { return head + ": \(oneLine(clause)). It installs by itself once your agent is quiet." }
+    return head + ": the thread \u{201C}\(oneLine(thread))\u{201D} never goes quiet. If it is stuck (Talos can\u{2019}t type into it), restart that thread and the update goes in."
+  }
   public static func triedLine(_ version: String, old: String) -> String {
     "Talos couldn\u{2019}t update to \(oneLine(version)) a short while ago. It tries again within a day. Still on \(oneLine(old))."
   }

@@ -7,7 +7,19 @@
 //   relay-redeploy-result.json    (via "app") what the Mac app answers
 // Every write is atomic and 0600, and refused when the file is a symlink; every read refuses to follow one.
 import { randomBytes } from 'node:crypto'
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync } from 'node:fs'
+import {
+  chmodSync,
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import {
   RELAY_CONNECT_FILE,
@@ -20,7 +32,7 @@ import {
   RelayRedeployResult,
   type SecretStore,
 } from '@talos-app/protocol'
-import { removeFile, writeJsonAtomic } from '../fsutil.ts'
+import { diskSync, fileMode, removeFile, writeJsonAtomic } from '../fsutil.ts'
 import { homeScopedStore } from '../secrets/home-scope.ts'
 
 /** The key store item of the Railway token. A keychain is shared by every Talos home, so the store is always wrapped by
@@ -43,13 +55,13 @@ export const resultPath = (home: string): string => join(home, RELAY_REDEPLOY_RE
 
 const MAX_FILE_BYTES = 64 * 1024
 
-/** The file's JSON, or undefined when it is missing, too big, not JSON or a symlink. */
-function readNoFollow(path: string): unknown {
+/** The file's text, or undefined when it is missing, too big or a symlink. */
+function readTextNoFollow(path: string): string | undefined {
   let fd: number | undefined
   try {
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW)
     if (fstatSync(fd).size > MAX_FILE_BYTES) return undefined
-    return JSON.parse(readFileSync(fd, 'utf8'))
+    return readFileSync(fd, 'utf8')
   } catch {
     return undefined
   } finally {
@@ -57,14 +69,25 @@ function readNoFollow(path: string): unknown {
   }
 }
 
+/** The file's JSON, or undefined when it is missing, too big, not JSON or a symlink. */
+function readNoFollow(path: string): unknown {
+  const text = readTextNoFollow(path)
+  if (text === undefined) return undefined
+  try {
+    return JSON.parse(text)
+  } catch {
+    return undefined
+  }
+}
+
 /** Writes `value` as a 0600 file, refusing when something that is a symlink is already there. */
-export function writeOwnFile(path: string, value: unknown): void {
+export function writeOwnFile(path: string, value: unknown, mode = 0o600): void {
   try {
     if (lstatSync(path).isSymbolicLink()) throw new Error(`${path} is a symlink, so nothing is written there.`)
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
   }
-  writeJsonAtomic(path, value, 0o600)
+  writeJsonAtomic(path, value, mode)
 }
 
 export type Connection = { file: RelayConnectFileT; raw: Record<string, unknown> }
@@ -72,7 +95,10 @@ export type Connection = { file: RelayConnectFileT; raw: Record<string, unknown>
 /** The connection, or undefined when there is none (or the file is unreadable: then nothing is redeployed). A `credential_ref` that is
  *  there but not of the shape connect writes makes the file unreadable too, so a reader never guesses another item for it. */
 export function readConnection(home: string): Connection | undefined {
-  const raw = readNoFollow(connectPath(home))
+  return parseConnection(readNoFollow(connectPath(home)))
+}
+
+function parseConnection(raw: unknown): Connection | undefined {
   const parsed = RelayConnectFile.safeParse(raw)
   if (!parsed.success) return undefined
   const ref = (raw as Record<string, unknown>).credential_ref
@@ -136,6 +162,123 @@ export function listRefs(home: string): RefMark[] {
   return out
 }
 
+/** True only when the configured relay address is the host this connection was made for (`relay_host`, or `domain` in a file from
+ *  before that field). A record that names neither has nothing to compare, so it does NOT match: a redeploy for another address
+ *  would hit the wrong relay, and a missing comparison must refuse. */
+export function relayMatchesConnection(conn: RelayConnectFileT, relayUrl: string): boolean {
+  const expected = conn.relay_host ?? conn.domain
+  if (!expected) return false
+  try {
+    return new URL(relayUrl).hostname.toLowerCase() === expected.toLowerCase()
+  } catch {
+    return false
+  }
+}
+
+/** The lower-case host of a relay address, or undefined when there is none or it does not parse. */
+export const relayHostOf = (url: string | undefined): string | undefined => {
+  try {
+    return url ? new URL(url).hostname.toLowerCase() : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** The relay host a pin may record: the configured address's host, only when the connection file may carry it (the same Hostname
+ *  rule as the file's schema). Undefined for no address, one that does not parse, and a host the file would refuse (a trailing dot,
+ *  an underscore, an IPv6 address). The pin and `relay status` both ask this, so status never promises a pin that cannot be made. */
+export function pinnableRelayHost(relayUrl: string | undefined): string | undefined {
+  const host = relayHostOf(relayUrl)
+  return host && RelayConnectFile.safeParse({ ...PIN_PROBE, relay_host: host }).success ? host : undefined
+}
+const PIN_PROBE = {
+  v: 1,
+  via: 'app',
+  project_id: 'probe-project',
+  environment_id: 'probe-environment',
+  service_id: 'probe-service',
+  auto_update: false,
+}
+
+/** What is said, once, when an app-made connection gets its relay address recorded (never the address itself). */
+export const PINNED_LINE = 'relay: recorded the relay address for the app-made connection'
+
+/** The Talos app writes its connection (`via: "app"`) without `relay_host`. The first read that needs the host check records the
+ *  configured relay host in the file, once; from then on the host guard holds as for any other connection. A token connection that
+ *  names no host is never pinned (it is refused until a reconnect), and neither is one with no valid configured host.
+ *  "done": nothing to do (or nothing that may be done: the guard decides); "pinned": the file was rewritten; "failed": it could not be;
+ *  "skipped": the file changed while the pin was being made (a connect landed), so nothing was replaced and the next run tries again.
+ *  The new copy is written to a temp file first; only then is the file read again and its raw bytes compared with the first read,
+ *  immediately before the rename. That narrows the window in which a connect landing at the same moment could be overwritten to the
+ *  gap between that compare and the rename; closing it needs one lock taken by both (docs/FOLLOWUPS.md).
+ *  `afterTemp` is a test seam: it runs once the temp file is written, before the compare. */
+export function pinAppRelayHost(
+  home: string,
+  relayUrl: string | undefined,
+  say: (line: string) => void,
+  afterTemp?: () => void,
+): 'done' | 'pinned' | 'failed' | 'skipped' {
+  const host = pinnableRelayHost(relayUrl)
+  const path = connectPath(home)
+  const text = readTextNoFollow(path)
+  let json: unknown
+  try {
+    json = text === undefined ? undefined : JSON.parse(text)
+  } catch {
+    json = undefined
+  }
+  const cur = parseConnection(json)
+  if (!host || !text || !cur || cur.file.via !== 'app' || cur.file.relay_host || cur.file.domain) return 'done'
+  const mode = fileMode(path) ?? 0o600
+  const tmp = join(home, `.${Math.random().toString(36).slice(2)}.tmp`)
+  try {
+    try {
+      const fd = openSync(tmp, 'wx', mode)
+      try {
+        const bytes = Buffer.from(`${JSON.stringify({ ...cur.raw, relay_host: host }, null, 2)}\n`)
+        for (let done = 0; done < bytes.length; ) {
+          const n = diskSync.write(fd, bytes, done)
+          if (!(n > 0)) throw new Error(`short write: ${done} of ${bytes.length} bytes written`)
+          done += n
+        }
+        diskSync.fsync(fd)
+      } finally {
+        closeSync(fd)
+      }
+      chmodSync(tmp, mode)
+      afterTemp?.()
+      // read again right before the rename: a connect that landed since the first read is never replaced by this older copy
+      if (readTextNoFollow(path) !== text) {
+        removeFile(tmp)
+        return 'skipped'
+      }
+      renameSync(tmp, path)
+    } catch (e) {
+      removeFile(tmp)
+      throw e
+    }
+  } catch {
+    return 'failed'
+  }
+  say(PINNED_LINE)
+  return 'pinned'
+}
+
+/** What is said when the host guard refuses (never the host itself). */
+export const RELAY_PAUSED_TEXT =
+  'Automatic relay updates are paused: the relay address changed. Run `talos-app relay connect` again.'
+
+/** True when any file is at the connection path (a connected home, an old-format file included). */
+export function connectFileExists(home: string): boolean {
+  try {
+    lstatSync(connectPath(home))
+    return true
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return false
+    throw e
+  }
+}
+
 /** True when a file is there that is not a readable connection (so "not connected" is not said about it). */
 export function connectionFileBroken(home: string): boolean {
   try {
@@ -146,11 +289,48 @@ export function connectionFileBroken(home: string): boolean {
   return readConnection(home) === undefined
 }
 
-export const writeConnection = (home: string, value: RelayConnectFileT | Record<string, unknown>): void =>
-  writeOwnFile(connectPath(home), value)
+export const writeConnection = (
+  home: string,
+  value: RelayConnectFileT | Record<string, unknown>,
+  mode?: number,
+): void => writeOwnFile(connectPath(home), value, mode)
 
-export const removeConnectionFiles = (home: string): void => {
-  for (const p of [connectPath(home), statePath(home), requestPath(home), resultPath(home)]) removeFile(p)
+/** Removes the four files; a missing one counts as removed. Returns the paths that could not be removed. */
+export const removeConnectionFiles = (home: string): string[] => {
+  const failed: string[] = []
+  for (const p of [connectPath(home), statePath(home), requestPath(home), resultPath(home)]) {
+    try {
+      unlinkSync(p)
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') failed.push(p)
+    }
+  }
+  return failed
+}
+
+/** A connection to a different project, environment or service is a different relay: what was tried for the old one is forgotten.
+ *  Returns the paths that could not be removed (a missing file counts as removed). */
+export function forgetAttemptsIfTargetChanged(
+  home: string,
+  before: RelayConnectFileT | undefined,
+  after: RelayConnectFileT,
+): string[] {
+  if (
+    before &&
+    before.project_id === after.project_id &&
+    before.environment_id === after.environment_id &&
+    before.service_id === after.service_id
+  )
+    return []
+  const failed: string[] = []
+  for (const p of [statePath(home), requestPath(home), resultPath(home)]) {
+    try {
+      unlinkSync(p)
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') failed.push(p)
+    }
+  }
+  return failed
 }
 
 // ---- what the bridge is following -------------------------------------------------------------------------------------------------
@@ -173,7 +353,11 @@ export type Attempt = {
   /** The last time a look at the relay was made for it (the bridge looks at most every 20 s). */
   polled_at?: number
 }
-export type AutoState = { v: 1; checked_at?: number; attempt?: Attempt }
+/** A notice the bridge could not post yet: kept with its message id so a later try is the same message, never a second one. */
+export type PendingNotice = { id: string; text: string }
+const MAX_PENDING = 5
+/** `paused`: the "updates are paused" notice for the current host mismatch is already queued (cleared when the host matches again). */
+export type AutoState = { v: 1; checked_at?: number; attempt?: Attempt; pending?: PendingNotice[]; paused?: true }
 
 const SEMVER_X = /^\d{1,6}\.\d{1,6}\.\d{1,6}$/
 
@@ -181,6 +365,17 @@ export function readState(home: string): AutoState {
   const s = readNoFollow(statePath(home)) as Partial<AutoState> | undefined
   const out: AutoState = { v: 1 }
   if (typeof s?.checked_at === 'number') out.checked_at = s.checked_at
+  if (s?.paused === true) out.paused = true
+  if (Array.isArray(s?.pending)) {
+    const pending = (s.pending as Array<Partial<PendingNotice> | null>)
+      .filter(
+        (n): n is PendingNotice =>
+          typeof n?.id === 'string' && n.id.length <= 64 && typeof n.text === 'string' && n.text.length <= 400,
+      )
+      .map((n) => ({ id: n.id, text: n.text }))
+      .slice(-MAX_PENDING)
+    if (pending.length) out.pending = pending
+  }
   const a = s?.attempt as Partial<Attempt> | undefined
   if (
     a &&
@@ -205,7 +400,23 @@ export function readState(home: string): AutoState {
     }
   return out
 }
-export const writeState = (home: string, s: AutoState): void => writeOwnFile(statePath(home), s)
+/** A write that does not name `pending` keeps the notices already waiting (the many state writes of an attempt must not drop them). */
+export function writeState(home: string, s: AutoState): void {
+  const pending = 'pending' in s ? s.pending : readState(home).pending
+  const { pending: _own, ...rest } = s
+  writeOwnFile(statePath(home), pending?.length ? { ...rest, pending } : rest)
+}
+
+export function addPending(home: string, n: PendingNotice): void {
+  const cur = readState(home)
+  writeState(home, { ...cur, pending: [...(cur.pending ?? []), n].slice(-MAX_PENDING) })
+}
+
+export function removePending(home: string, id: string): void {
+  const cur = readState(home)
+  const pending = (cur.pending ?? []).filter((n) => n.id !== id)
+  writeState(home, { ...cur, pending })
+}
 
 // ---- the app's two files ----------------------------------------------------------------------------------------------------------
 

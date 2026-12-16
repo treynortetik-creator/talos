@@ -179,7 +179,7 @@ python3 "$H" "$F" downgrade; rm -f "$F/.index/.last-index-ok"
 out="$(HARNESS_FAIL_ALTER=1 IDX)"; d="$(DUMP)"
 { [ "$(val RC "$out")" = 2 ] && [ "$(val HASHCOL "$d")" = 0 ] && [ "$(val VEC "$d")" = 5 ] && [ ! -e "$F/.index/.last-index-ok" ] && ! <<<"$out" grep -q Traceback; } \
   && ok "a failed upgrade is refused (rc 2, no traceback); the column add is rolled back with the rest, no ok stamp" || no "failed upgrade" "$out $d"
-{ <<<"$out" grep -qF "$F/.index/memory.db" && <<<"$out" grep -qi 'delete' && ! <<<"$out" grep -q -- '--full'; } \
+{ { <<<"$out" grep -qF "$F/.index/memory.db" || <<<"$out" grep -qF "$(cd "$F" && pwd -P)/.index/memory.db"; } && <<<"$out" grep -qi 'delete' && ! <<<"$out" grep -q -- '--full'; } \
   && ok "the failure names the index file, says to delete it and run again, and does not suggest --full" || no "failure remedy" "$out"
 [ ! -e "$F/.index/.mem_index.lock.d" ] && ok "a failed upgrade still releases the lock" || no "lock left behind"
 

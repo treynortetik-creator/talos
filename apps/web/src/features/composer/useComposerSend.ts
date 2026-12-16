@@ -21,6 +21,7 @@ import type { useSessionController } from '../session/store.ts'
 import type { ReplyTarget } from './composerStore.ts'
 import { type Chip, composerResets, saveDraft, useComposerStore } from './composerStore.ts'
 import { dropKept, holdWords } from './fileWords.ts'
+import { composeWithQuotes, type TerminalQuote } from './terminalQuote.ts'
 import { removeToSendWords } from './uploadError.ts'
 
 export type Note = { kind: 'ok' | 'pending' | 'error'; text: string }
@@ -32,6 +33,8 @@ export function useComposerSend(o: {
   text: string
   taRef: RefObject<HTMLTextAreaElement | null>
   chips: Chip[]
+  /** Terminal output quoted into this thread's draft: it goes out after the typed words. */
+  quotes: TerminalQuote[]
   setChips: (next: Chip[] | ((cur: Chip[]) => Chip[])) => void
   replyTarget: ReplyTarget | undefined
   setReplyTo: (threadId: string, target: ReplyTarget | undefined) => void
@@ -51,6 +54,7 @@ export function useComposerSend(o: {
     text,
     taRef,
     chips,
+    quotes,
     setChips,
     replyTarget,
     setReplyTo,
@@ -74,7 +78,7 @@ export function useComposerSend(o: {
   const uploading = chips.some((c) => c.state === 'uploading')
   // the trimmed text, as send() counts it: a full-length message with a trailing newline still goes as a message
   const tooLong = text.trim().length > MAX_MESSAGE_CHARS
-  const canSend = (text.trim().length > 0 || ready.length > 0) && !uploading
+  const canSend = (text.trim().length > 0 || ready.length > 0 || quotes.length > 0) && !uploading
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: refs and state setters are stable; the list is kept as it was
   const send = useCallback(async () => {
@@ -92,7 +96,7 @@ export function useComposerSend(o: {
       })
       return
     }
-    if (!(sentText.trim().length > 0 || ready.length > 0)) return
+    if (!(sentText.trim().length > 0 || ready.length > 0 || quotes.length > 0)) return
     // Over the protocol's cap: nothing is cleared or queued (a retry could never work). The box offers "Send as a text file".
     if (sentText.trim().length > MAX_MESSAGE_CHARS) return
     // Whatever put the files there (a retry, files taken back with Edit): a message over the limit is never queued.
@@ -101,9 +105,15 @@ export function useComposerSend(o: {
       return
     }
     const attachments = ready.map((c) => c.ref as AttachmentRefT)
-    const body = sentText.trim()
+    const composed = composeWithQuotes(sentText, quotes)
+    if (!composed.ok) {
+      setError(composed.message)
+      return
+    }
+    const body = composed.text
+    const sentQuotes = quotes
     // CC-C3: /compact, /clear, /model x ... typed out run as session controls when the mod's list knows them.
-    const typed = ready.length === 0 ? session.typed(threadId, body) : null
+    const typed = ready.length === 0 && sentQuotes.length === 0 ? session.typed(threadId, body) : null
     if (typed) {
       emptyBox()
       setText('')
@@ -121,6 +131,7 @@ export function useComposerSend(o: {
     emptyBox()
     setText('')
     setChips(left)
+    if (sentQuotes.length > 0) useComposerStore.getState().clearQuotes(threadId)
     if (left.length > 0) {
       leftNote.current = true
       setNote({
@@ -165,6 +176,7 @@ export function useComposerSend(o: {
         // The owner left the thread while this was in flight: this box is gone. The words wait in the store for the
         // thread's box to take, with the failure line (see the effect that takes them).
         setChips((cur) => [...ready, ...cur.filter((c) => !ready.some((s) => s.key === c.key))])
+        useComposerStore.getState().addQuotes(threadId, sentQuotes)
         useComposerStore.getState().addSendFailure(threadId, sentText, message)
         return
       }
@@ -173,6 +185,7 @@ export function useComposerSend(o: {
       setText((cur) => (cur.trim() ? `${sentText}\n\n${cur}` : sentText))
       // Chips attached while the send was in flight stay too.
       setChips((cur) => [...ready, ...cur.filter((c) => !ready.some((s) => s.key === c.key))])
+      useComposerStore.getState().addQuotes(threadId, sentQuotes)
       setError(message)
     } finally {
       release()
@@ -183,6 +196,7 @@ export function useComposerSend(o: {
     uploading,
     text,
     chips,
+    quotes,
     storage,
     threadId,
     client,

@@ -1,9 +1,9 @@
-import type { ErrorCodeT, WorkerEntryT } from '@talos-app/protocol'
+import type { ErrorCodeT } from '@talos-app/protocol'
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
 import type { Notification } from '../notify.ts'
 import { FLEET_HANDOVER_WINDOW } from '../peer/ledger.ts'
-import { deadlineLine, ownersOwn } from '../worker/busy-line.ts'
 import { REASON_TEXT } from './reasons.ts'
+import { TAKEN_NOTICE } from './thread-offer-words.ts'
 
 export function fleetFallbackLine(n: Notification): string | undefined {
   return n.meta.kind === 'fleet' && n.meta.fleet_type === 'TASK'
@@ -11,20 +11,25 @@ export function fleetFallbackLine(n: Notification): string | undefined {
     : undefined
 }
 
+/**
+ * The system row after Main is given a message the thread's session did not take. `asked`: the owner chose it on the card, so the row says
+ * so ('notice'), or says nothing because another message of the same tap already did ('quiet'). Without it (a schedule run or a fleet job,
+ * which still go to Main at their deadline), the row names the reason.
+ */
 export async function postFallbackNotice(
   ctx: BridgeContext,
-  n: Notification,
   thread: string,
   reason: ErrorCodeT,
-  entry: WorkerEntryT | undefined,
   fleetWait: string | undefined,
+  asked?: 'notice' | 'quiet',
 ) {
+  if (asked === 'quiet') return
   try {
-    // the deadline of a live session says what it was doing (busy, waiting for the owner); any other reason keeps its usual row
-    const said = entry && ownersOwn(n) ? deadlineLine(threadRef(ctx, thread).name, entry) : null
     await postSystemNotice(
       ctx,
-      fleetWait ?? said ?? `Thread session didn't pick this up (${REASON_TEXT[reason] ?? reason}). Main answered.`,
+      asked === 'notice'
+        ? TAKEN_NOTICE
+        : (fleetWait ?? `Thread session didn't pick this up (${REASON_TEXT[reason] ?? reason}). Main answered.`),
       { thread: threadRef(ctx, thread) },
     )
   } catch (e) {

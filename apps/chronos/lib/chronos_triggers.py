@@ -377,6 +377,8 @@ def eval_gmail(cfg, t, ts, now):
         raise TriggerError("the Gmail adapter did not return JSON (exit %d): %s" % (rc, one_line(err or out, 120)))
     if not isinstance(data, dict) or "emails" not in data:
         raise TriggerError("the Gmail adapter reply had no `emails` key: %s" % one_line(out, 120))
+    if not isinstance(data["emails"], list):
+        raise TriggerError("the Gmail adapter reply's `emails` is not a list: %s" % one_line(out, 120))
     emails = [e for e in data["emails"] if isinstance(e, dict) and e.get("id")]
     seen = ts.get("seen")
     ts2 = dict(ts)
@@ -518,6 +520,25 @@ def consume_webhook(cfg, jid, ehash):
                 os.remove(os.path.join(d, n))
             except OSError:
                 pass
+
+
+def forget_pending(cfg, jid, ehash):
+    """A file event whose claim finished (CLAIMED or ALREADY_DONE) is no longer offered again after a restart."""
+    for _ in range(40):
+        with JobLock(cfg, jid) as got:
+            if not got:
+                time.sleep(0.05)
+                continue
+            st = load_state(cfg, jid)
+            changed = False
+            for ts in st["triggers"].values():
+                pend = ts.get("pending") if isinstance(ts, dict) else None
+                if isinstance(pend, dict) and ehash in pend:
+                    del pend[ehash]
+                    changed = True
+            if changed:
+                save_state(cfg, jid, st)
+            return
 
 
 def cap_file_backlog(events, ts2):
@@ -664,6 +685,12 @@ def tick(cfg, dry=False):
                         events, total = cap_file_backlog(events, ts2)
                         if total:
                             notices.append("%d files arrived while this job was on hold; the newest %d will run. The rest were skipped." % (total, FILE_BACKLOG_CAP))
+                    if t["type"] == "file":
+                        # events offered but not claimed yet are offered again on the next pass, even from a fresh process
+                        pend = {h: p for h, p in (ts.get("pending") or {}).items() if isinstance(p, dict)} if isinstance(ts.get("pending"), dict) else {}
+                        fresh = {ev["hash"] for ev in events}
+                        events = events + [dict(p, _mark=("none",)) for h, p in pend.items() if h not in fresh]
+                        ts2["pending"] = pend
                     ts2.update(last_poll=now, last_error=info.get("error"))
                     if ts2["last_error"]:
                         ts2["last_error_at"] = now
@@ -690,6 +717,10 @@ def tick(cfg, dry=False):
                         with open(ef, "w", encoding="utf-8") as fh:
                             fh.write(event_file_text(jid, ev))
                         os.chmod(ef, 0o600)
+                        if t["type"] == "file":
+                            ts2["pending"][ev["hash"]] = {k: v for k, v in ev.items() if k != "_mark"}
+                            while len(ts2["pending"]) > FILE_BACKLOG_CAP:
+                                del ts2["pending"][next(iter(ts2["pending"]))]
                         apply_mark(ts2, ev["_mark"], commit=False)     # a webhook's queue file goes only once the event is claimed (consume_webhook)
                         if not repeat:
                             fires.append(now)

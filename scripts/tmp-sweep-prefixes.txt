@@ -134,6 +134,7 @@ talos-nostate-
 !au-cfg-
 !box-
 !clr-
+!companion-acts-
 !companion-art-
 !companion-corrupt-
 !companion-empty-
@@ -146,6 +147,7 @@ talos-nostate-
 !companion-old-
 !companion-rejected-
 !companion-vanish-
+!companion-xmas-broken-
 !complete-lines-
 !cu-
 !dlg-
@@ -224,6 +226,8 @@ talos-onerun-
 talos-deaf-park-
 talos-deaf-flap1-
 talos-deaf-flap2-
+talos-deafhold-
+talos-deafheld-
 talos-deaf-deb1-
 talos-deaf-deb2-
 talos-deaf-switch-

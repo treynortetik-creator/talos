@@ -744,3 +744,32 @@ it('muting a thread overnight omits its waiting card from the morning push', asy
   expect(readQuietHeld(r.runtime.store).cards).toEqual([])
   expect(summaries(r).map((s) => s.payload.notification.body)).toEqual([])
 })
+
+it('reminds a two-hour card when the Mac clock is five minutes fast', async () => {
+  const c = fakeClock(utc5('09:00'))
+  const r = await relayOn(c)
+  const skew = 5 * 60_000
+  const b = await kit(r).bridge({ autoReply: false, clockOffsetMs: skew }).connect()
+  await applyConfig(r, b)
+  const start = c.now()
+  const made = await card(r, b, c, 2 * HOUR, {
+    created_at: new Date(start + skew).toISOString(),
+    expires_at: new Date(start + skew + 2 * HOUR).toISOString(),
+  })
+  expect(r.runtime.store.cardExpiresAt(made.id)).toBe(start + 2 * HOUR)
+  await gone(r, b)
+  await advance(c, 2 * HOUR, 5 * 60_000)
+  expect(reminders(r).map((p) => p.payload.talos.card_id)).toEqual([made.id])
+})
+
+it('reminds a card before quiet hours when it expires exactly at wake-up', async () => {
+  const c = fakeClock(utc5('21:30'))
+  const r = await relayOn(c)
+  const b = await bridgeFor(r)
+  await applyConfig(r, b)
+  const life = 8 * HOUR + 30 * 60_000
+  const made = await card(r, b, c, life)
+  await gone(r, b)
+  await advance(c, life + 60_000, 5 * 60_000)
+  expect(reminders(r).map((p) => p.payload.talos.card_id)).toEqual([made.id])
+})

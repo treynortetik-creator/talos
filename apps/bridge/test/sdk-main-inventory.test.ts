@@ -23,7 +23,9 @@ const T0 = Date.parse('2026-12-14T12:00:00.000Z')
 const EPOCH = '11111111-2222-3333-4444-555555555555'
 const THREADS = [{ id: 'general', name: 'general', kind: 'chat' }]
 
-function world(o: { mode?: 'live' | 'headless'; mainSdk?: boolean } = {}) {
+function world(
+  o: { mode?: 'live' | 'headless'; mainSdk?: boolean; staleMod?: ReturnType<typeof inventoryFromSdkCommands> } = {},
+) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'talos-maininv-')))
   homes.push(home)
   let now = T0
@@ -82,7 +84,7 @@ function world(o: { mode?: 'live' | 'headless'; mainSdk?: boolean } = {}) {
     mod: {
       liveState: () => undefined,
       liveInventory: () => undefined,
-      snapshot: () => ({ live: false }),
+      snapshot: () => ({ live: false, ...(o.staleMod ? { inventory: o.staleMod } : {}) }),
       enqueue: () => true,
     },
   } as never
@@ -186,7 +188,7 @@ describe('Main’s list reaches the app', () => {
 })
 
 describe('a typed skill on SDK Main', () => {
-  const control = (w: ReturnType<typeof world>, command: string, args?: string) => {
+  const control = (w: ReturnType<typeof world>, command: string, args?: string, source = 'user') => {
     const id = newUlid()
     const results: Record<string, unknown>[] = []
     new SessionControls(w.ctx).onControl(
@@ -195,7 +197,7 @@ describe('a typed skill on SDK Main', () => {
         control_id: id,
         thread_id: 'general',
         action: 'type_command',
-        source: 'builtin',
+        source,
         command,
         ...(args ? { args } : {}),
         ts: new Date(T0).toISOString(),
@@ -219,6 +221,84 @@ describe('a typed skill on SDK Main', () => {
     await settle(w, id)
     expect(w.requests).toContain('/mine-this the report')
     expect(resultOf(w, id)).toBeDefined()
+  })
+
+  test('a plugin command is handed to Main as its slash line under its plugin source', async () => {
+    const w = world()
+    w.live()
+    w.list(['story-forge:logic-check'])
+    const { id } = control(w, 'story-forge:logic-check', 'chapter two', 'plugin')
+    await settle(w, id)
+    expect(w.requests).toContain('/story-forge:logic-check chapter two')
+    expect(resultOf(w, id)).toBeDefined() // the host here never answers; what matters is what it was asked
+  })
+
+  test('a leftover mod list that lacks the skill does not outrank the SDK list on SDK Main', async () => {
+    const stale = inventoryFromSdkCommands([{ name: 'old-skill' }], new Date(T0).toISOString())
+    const w = world({ staleMod: stale })
+    w.live()
+    w.list(['story-forge:logic-check'])
+    const { id } = control(w, 'story-forge:logic-check', 'chapter two', 'plugin')
+    await settle(w, id)
+    expect(w.requests).toContain('/story-forge:logic-check chapter two')
+    expect(resultOf(w, id)).toMatchObject({ code: 'worker_unavailable' }) // reached the host (it never answers here), not command_changed
+  })
+
+  test('a skill is typed only under its listed source: claimed as a built-in, or as a plugin, it is refused', async () => {
+    const w = world()
+    w.live()
+    w.list(['mine-this'])
+    for (const source of ['builtin', 'plugin']) {
+      const { id } = control(w, 'mine-this', 'x', source)
+      await settle(w, id)
+      // a built-in claim for a skill is an app from before typed skills: told so, not "the list changed"
+      expect(resultOf(w, id)).toMatchObject(
+        source === 'builtin' ? { ok: false, code: 'command_not_allowed' } : { ok: false, code: 'command_changed' },
+      )
+    }
+    expect(w.requests).toEqual([])
+  })
+
+  test('a built-in the session lists is still typed as a built-in, and not under another source', async () => {
+    const w = world()
+    w.live()
+    w.list(['mine-this'])
+    const ok = control(w, 'context', undefined, 'builtin')
+    await settle(w, ok.id)
+    expect(w.requests).toContain('/context')
+    const bad = control(w, 'context', undefined, 'plugin')
+    await settle(w, bad.id)
+    expect(resultOf(w, bad.id)).toMatchObject({ ok: false, code: 'command_changed' })
+  })
+
+  test('a skill the SDK list marks at_mac_only is refused on SDK Main and nothing reaches Main', async () => {
+    const w = world()
+    w.live()
+    const inv = inventoryFromSdkCommands([{ name: 'mine-this' }, { name: 'other' }], new Date(T0).toISOString())
+    writeMainInventory(w.home, EPOCH, {
+      ...inv,
+      commands: inv.commands.map((c) => (c.name === 'mine-this' ? { ...c, at_mac_only: true } : c)),
+    })
+    const { id } = control(w, 'mine-this', 'x')
+    await settle(w, id)
+    expect(resultOf(w, id)).toMatchObject({ ok: false, code: 'command_not_allowed', text: 'Run this at the Mac.' })
+    expect(w.requests).toEqual([])
+    const ok = control(w, 'other', 'x')
+    await settle(w, ok.id)
+    expect(w.requests).toContain('/other x')
+  })
+
+  test('with no SDK list, a skill in a leftover mod list is refused and a built-in still passes', async () => {
+    const stale = inventoryFromSdkCommands([{ name: 'old-skill' }], new Date(T0).toISOString())
+    const w = world({ staleMod: stale })
+    w.live() // no w.list(): Main has written no inventory
+    const bad = control(w, 'old-skill', 'x')
+    await settle(w, bad.id)
+    expect(resultOf(w, bad.id)).toMatchObject({ ok: false, code: 'command_changed' })
+    expect(w.requests).toEqual([])
+    const ok = control(w, 'context', undefined, 'builtin')
+    await settle(w, ok.id)
+    expect(w.requests).toContain('/context')
   })
 
   test('a name the session does not list is refused and nothing reaches Main', async () => {

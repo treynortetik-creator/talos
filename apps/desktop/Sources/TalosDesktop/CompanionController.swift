@@ -573,7 +573,8 @@ final class CompanionController: NSObject, ObservableObject {
     // No antic under the tray, the compose box, the controls, the right-click menu or a pointer resting on him: any of them means the owner is there.
     e.anticHold = trayIsShowing || host.composeIsVisible() || controlsPanel?.isVisible == true || hovering || contextMenuOpen
     // Only the antics the art on screen has; no art, no antics.
-    e.antics = atlas?.manifest.antics(among: CompanionModel.idleAntics.keys) ?? [:]
+    // A season's beat (December's tree and eye twinkle) is in the pool only when the art on screen has its clip.
+    e.antics = atlas?.manifest.antics(among: Array(CompanionModel.idleAntics.keys) + Array(CompanionModel.seasonalAntics.keys)) ?? [:]
     e.needsClips = atlas?.manifest.antics(among: CompanionModel.needsAntics.keys) ?? [:]
     envAdjust?(&e)
     return e

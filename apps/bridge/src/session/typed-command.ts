@@ -33,6 +33,7 @@ export const TYPED_WORDS = {
   notRunning: "The session isn't running; start it first.",
   threadGone: 'That thread is gone or archived, so nothing was typed.',
   busy: 'A turn is running in the session. Send this again when the turn ends.',
+  mainEverywhere: 'This thread is answered by Main, so this changes Main everywhere, for every thread it answers.',
   typeFailed: "Couldn't type into the session.",
   tooLong: 'That command is too long to send.',
   signInElsewhere: 'Sign in to a server from its Sign in card or the Tools tab.',
@@ -229,7 +230,15 @@ async function sendToSdkMain(
 ): Promise<TypedOutcome> {
   const line = typedCommandLine(f.command, f.args)
   if (line.length > WAKE_COMMAND_MAX) return { result: { ok: false, code: 'args_invalid', text: TYPED_WORDS.tooLong } }
-  const answer = await askMainCommand(ctx, line)
+  const asked = await askMainCommand(ctx, line)
+  // a thread Main answers has no session of its own: /model and /effort change Main's saved settings for every thread, so the answer says so
+  // (only a command with a value sets one: a bare `/model` or `/effort` is the CLI's own read-out and changes nothing, slash.ts)
+  const changesMain =
+    asked.ok &&
+    (f.command === 'model' || f.command === 'effort') &&
+    (f.args ?? '').trim() !== '' &&
+    f.thread_id !== ctx.config.config.default_thread
+  const answer = changesMain ? { ...asked, text: `${asked.text} ${TYPED_WORDS.mainEverywhere}` } : asked
   return {
     result: { ok: answer.ok, ...(answer.ok ? {} : { code: answer.code ?? 'worker_unavailable' }), text: answer.text },
     after: async () => {

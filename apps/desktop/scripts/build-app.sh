@@ -141,9 +141,11 @@ cp scripts/auto-update-apply.sh "$APP/Contents/Resources/auto-update-apply.sh"
 COMPANION_SRC="${TALOS_COMPANION_SRC:-Resources/companion}"
 # christmas/ is the same set with the hat on (assets/mascot/3d/tools/atlas.py build --season christmas); the app uses it Dec 1-26.
 COMPANION_FILES="companion.json christmas/companion.json"
-for sheet in talos talos-ext talos-life talos-loops ember mini mini-ember; do
+for sheet in talos talos-ext talos-life talos-loops talos-acts-a talos-acts-b ember mini mini-ember; do
   for scale in 1x 2x; do COMPANION_FILES="$COMPANION_FILES $sheet-$scale.png christmas/$sheet-$scale.png"; done
 done
+# The tree beat's sheet exists only in the christmas set (the plain manifest does not name it).
+for scale in 1x 2x; do COMPANION_FILES="$COMPANION_FILES christmas/talos-tree-$scale.png"; done
 for f in $COMPANION_FILES; do
   if [ ! -s "$COMPANION_SRC/$f" ]; then
     echo "build-app: $COMPANION_SRC/$f is missing or empty; the companion would ship without its art" >&2

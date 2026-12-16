@@ -395,6 +395,8 @@ export type BridgeContext = {
   turnPush?: import('./router/turn-push.ts').TurnPush
   /** The card for a thread session that stopped on an API error or a refusal (router/session-error-cards.ts): the live main bridge only. */
   sessionErrors?: import('./router/session-error-cards.ts').SessionErrorCards
+  /** Messages a thread's own session did not take, parked for the owner with one card per set (router/thread-offers.ts): the live main bridge only. */
+  threadOffers?: import('./router/thread-offers.ts').ThreadOffers
   /** Linked agents (peer/address-ask.ts): the ask that holds waiting messages when an agent's address changes. Live main bridge only. */
   peerAddressAsk?: import('./peer/address-ask.ts').PeerAddressAsk
   /** A message's undo point on its receipt and history rows (undo/marks.ts): the live main bridge only. */

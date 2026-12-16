@@ -79,7 +79,9 @@ def main(argv):
         import youtube_transcript_api  # noqa: F401
     except ImportError:
         py = venv_python()
-        if os.path.exists(py) and os.path.realpath(py) != os.path.realpath(sys.executable) and not os.environ.get("TALOS_YT_REEXEC"):
+        # compare environments, not interpreter binaries: two venvs made from one Python share a binary
+        shared = os.path.realpath(os.path.dirname(os.path.dirname(py)))
+        if os.path.exists(py) and shared != os.path.realpath(sys.prefix) and not os.environ.get("TALOS_YT_REEXEC"):
             env = dict(os.environ, TALOS_YT_REEXEC="1")
             return subprocess.run([py, os.path.abspath(__file__)] + argv, env=env).returncode
         print("yt-fetch: the youtube-transcript-api package is not installed. Run:  python3 scripts/yt-fetch.py --install", file=sys.stderr)

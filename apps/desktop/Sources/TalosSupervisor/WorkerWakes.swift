@@ -90,8 +90,8 @@ extension WorkerManager {
     case "pointer":
       if state == "failed" { return }  // main answers; [Start fresh] or the settings sheet clears it
       let cold = state != "live" && state != "busy"
-      // a wake that waited longer than any message waits for its claim (the app was closed): the hub has given every message it names
-      // back to main, so nothing starts. Not the 600/180 s deadline: a hand-off waits 15 minutes, and the wake does not say which it holds.
+      // a wake that waited longer than any message waits for its claim (the app was closed): the hub has parked every message it names
+      // for the owner's choice (never to Main by itself), so nothing starts; a fresh wake for the same ids is typed. Not the 600/180 s deadline: a hand-off waits 15 minutes, and the wake does not say which it holds.
       if let at = wakeAt, t - at > PointerTyper.longestClaim { return }
       oweFromWake(id, cold: cold, now: t, wakeAt: wakeAt)
       if resting { requestStart(id, s, resume: resume, settings, t) }

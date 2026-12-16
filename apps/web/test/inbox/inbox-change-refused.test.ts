@@ -5,6 +5,8 @@
 import { newId } from '@talos-app/protocol'
 import { FakeRelay, mkFrame, waitFor } from '@talos-app/testkit'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { fetchDone, restoreInboxItem } from '../../src/features/inbox/done.ts'
+import { createHttp } from '../../src/lib/http.ts'
 import { createSocketClient, type SocketClient } from '../../src/lib/socketClient.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
 import { scriptedSockets } from '../helpers/scripted-socket.ts'
@@ -68,6 +70,23 @@ describe('an inbox change the relay refuses', () => {
     await settle()
     // The relay still holds the item as new. The app must not go on showing it as done.
     expect(item()?.state).toBe('new')
+  })
+
+  it('rolls back a refused restore of an item fetched only from Done', async () => {
+    const id = await oneItem({ state: 'done' })
+    const relayRow = item()!
+    const http = createHttp(async () => Response.json({ items: [relayRow], counts: { priority: 0, other: 0 } }))
+    client.store.setState({ inbox: [] })
+    const [done] = (await fetchDone(client, http)).items
+    relay.inboxError = 'bad_frame'
+    const refused = new Promise<void>((resolve) => {
+      client.onFrame('error', (frame) => {
+        if (frame.code === 'bad_frame') resolve()
+      })
+    })
+    await restoreInboxItem(client, done!, { http, pollMs: 0 })
+    await refused
+    expect(client.store.getState().inbox.find((i) => i.id === id)?.state).toBe('done')
   })
 
   it('a refused snooze takes its time back off the row too', async () => {

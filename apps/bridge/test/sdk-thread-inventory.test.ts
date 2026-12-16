@@ -102,7 +102,7 @@ function world() {
   const advance = (ms: number) => {
     now += ms
   }
-  const run = (thread: string, command: string, args?: string) => {
+  const run = (thread: string, command: string, args?: string, source = 'user') => {
     const id = newUlid()
     controls.onControl(
       {
@@ -110,7 +110,7 @@ function world() {
         control_id: id,
         thread_id: thread,
         action: 'type_command',
-        source: 'builtin',
+        source,
         command,
         ...(args ? { args } : {}),
         ts: new Date(now).toISOString(),
@@ -196,7 +196,7 @@ describe('without the feature nothing new is sent, and the old behaviour holds',
 
   test('a built-in still passes on the fixed list', async () => {
     const w = world()
-    const id = w.run('work', 'compact')
+    const id = w.run('work', 'compact', undefined, 'builtin')
     await new Promise((r) => setTimeout(r, 20))
     expect(w.result(id)).toMatchObject({ ok: true })
     expect(wakeOf(w.home, 'work')?.text).toBe('/compact')

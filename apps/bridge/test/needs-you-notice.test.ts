@@ -81,6 +81,31 @@ const everything = (x: Harness) =>
   JSON.stringify(x.relay.frames.map((f) => f.raw)) + JSON.stringify(noticesIn(x, general(x)))
 
 describe('the Notification hook through the hub', () => {
+  test('retries a waiting notice after the outbox recovers', async () => {
+    const x = await start()
+    const { store, needsYou } = x.bridge.ctx
+    const add = store.outboxAdd.bind(store)
+    let failures = 0
+    let first: string | undefined
+    try {
+      store.outboxAdd = ((...args: Parameters<typeof add>) => {
+        if (args[1] !== 'reply') return add(...args)
+        failures++
+        throw new Error('disk full')
+      }) as typeof store.outboxAdd
+      first = await needsYou!.tell('ask', 'trip')
+    } finally {
+      store.outboxAdd = add
+    }
+    const retry = await needsYou!.tell('ask', 'trip')
+    expect(failures).toBe(1)
+    const notices = x.relay.frames.filter(
+      ({ direction, frame }) =>
+        direction === 'from_bridge' && frame.type === 'reply' && frame.message.text === NEEDS_YOU_NOTICE.ask('Trip'),
+    )
+    expect([first, retry, notices.length]).toEqual(['failed', 'told', 1])
+  })
+
   test('an elicitation dialog in Main: ONE fixed sentence in the main thread with an Open terminal action; nothing of the notification’s own text goes anywhere', async () => {
     const x = await start()
     const r = await runHook(x, 'elicitation_dialog')

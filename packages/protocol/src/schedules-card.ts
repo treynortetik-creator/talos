@@ -198,9 +198,36 @@ function memoryBody(
   if (!inSession) lines.push(...needsChronosLine(chronosMemory))
   return lines
 }
-export function permissionWords(p: ScheduleT['permissions'], tools: readonly string[]): string {
+/**
+ * Tools a restricted job may hold that only read (#1761). The list is an allow-list: any other tool (Bash, Edit, Write, an MCP
+ * service, Task, WebFetch...) can do more than read, so the card says so first. Compared by base name (before "("), any case.
+ */
+const READ_ONLY_TOOLS = new Set(['read', 'grep', 'glob', 'ls', 'websearch', 'todowrite'])
+export const CAN_ACT_WORDS = 'Can do more than read (run commands, change files or use connected services).'
+const toolBase = (t: string) => (t.trim().split('(')[0] ?? '').trim().toLowerCase()
+/** True when any of a restricted job's tools can do more than read. */
+export function toolsCanAct(tools: readonly string[]): boolean {
+  return tools.some((t) => !READ_ONLY_TOOLS.has(toolBase(t)))
+}
+
+/**
+ * The "As" words. A restricted job lists its real tools, the warning first, clipped to `max` characters with "… N more" so the
+ * card stays under the 500-character destination cap; the full list is in the card's bound payload (change, preview).
+ */
+export function permissionWords(p: ScheduleT['permissions'], tools: readonly string[], max = 500): string {
   if (p === 'full') return 'Full permissions, nobody watching'
-  if (p === 'restricted') return `Read-only: ${tools.length ? tools.join(', ') : 'no tools'}`
+  if (p === 'restricted') {
+    const head = `${toolsCanAct(tools) ? `${CAN_ACT_WORDS} ` : ''}Only these tools: `
+    if (!tools.length) return `${head}no tools`
+    const all = `${head}${tools.join(', ')}`
+    if (all.length <= max) return all
+    for (let n = tools.length - 1; n >= 0; n--) {
+      const rest = tools.length - n
+      const text = `${head}${tools.slice(0, n).join(', ')}${n ? ' ' : ''}… ${rest} more`
+      if (text.length <= max) return text
+    }
+    return `${head}… ${tools.length} more`.slice(0, max)
+  }
   return 'A command (edited on the Mac)'
 }
 
@@ -477,7 +504,12 @@ function changeLines(
   if (s.permissions !== undefined || s.allowed_tools !== undefined) {
     const p = s.permissions ?? cur?.permissions ?? 'full'
     const t = s.allowed_tools ?? cur?.allowed_tools ?? []
-    row('As', cur ? permissionWords(cur.permissions, cur.allowed_tools) : undefined, permissionWords(p, t))
+    // the body shows the whole lists: a clipped pair could read the same and hide the change (only the As row is capped)
+    row(
+      'As',
+      cur ? permissionWords(cur.permissions, cur.allowed_tools, Infinity) : undefined,
+      permissionWords(p, t, Infinity),
+    )
   }
   if (s.model !== undefined) row('Model', cur ? (cur.model ?? 'default') : undefined, s.model ?? 'default')
   if (s.notify !== undefined) row('Notify', cur?.notify, s.notify)
@@ -536,7 +568,7 @@ function settingsLines(
 function fieldWords(k: (typeof ADOPT_FIELDS)[number], s: Pick<ScheduleT, (typeof ADOPT_FIELDS)[number]>): string {
   if (k === 'model') return s.model ?? 'default'
   if (k === 'runner') return runnerWords(s.runner)
-  if (k === 'permissions' || k === 'allowed_tools') return permissionWords(s.permissions, s.allowed_tools)
+  if (k === 'permissions' || k === 'allowed_tools') return permissionWords(s.permissions, s.allowed_tools, Infinity) // unclipped: compared
   return s.kind
 }
 const FIELD_LABEL = { kind: 'Kind', runner: 'Runs', permissions: 'As', allowed_tools: 'As', model: 'Model' } as const

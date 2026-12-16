@@ -55,6 +55,7 @@ import {
   SESSION_THREAD_COMMANDS_FEATURE,
   SESSION_TURN_THREAD_FEATURE,
   SESSION_TYPE_COMMAND_FEATURE,
+  SESSION_TYPE_SKILL_FEATURE,
   SETTINGS_LOCK_FEATURE,
   SPEAK_FEATURE,
   SUBTHREADS_FEATURE,
@@ -217,7 +218,7 @@ export function bridgeFeatures(svc: {
     // last: an older page goes without it. Only while the Mac app's run channel is connected
     ...(svc.paneRun?.available ? [RUN_PANE_FEATURE] : []),
     // reads `session.control {action:'type_command'}`; before the terminal view, whose features the tests pin last
-    ...(svc.panes ? [SESSION_TYPE_COMMAND_FEATURE] : []),
+    ...(svc.panes ? [SESSION_TYPE_COMMAND_FEATURE, SESSION_TYPE_SKILL_FEATURE] : []),
     // after everything else: a page that reads only the first 20 goes without it, as it goes without the view
     ...(svc.term?.available ? [TERM_VIEW_FEATURE] : []),
     // typing into the pane (piece 2): only when the Mac can write keys; it follows the view, so an older page goes without it too

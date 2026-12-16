@@ -15,15 +15,7 @@ import { pgidOf } from '../src/hub/server.ts'
 import { nullLogger } from '../src/log.ts'
 import type { Notification } from '../src/notify.ts'
 import { allowsStart, governor } from '../src/router/governor.ts'
-import {
-  advanceSteps,
-  HARNESS_START_MS,
-  type Harness,
-  pastClaimDeadline,
-  sleep,
-  startHarness,
-  waitFor,
-} from './helpers.ts'
+import { HARNESS_START_MS, type Harness, pastClaimDeadline, sleep, startHarness, waitFor } from './helpers.ts'
 
 // the waits of one test (the harness start, the hub, a card, the owner's answer) add up past bun's 5 s default
 setDefaultTimeout(t(30_000))
@@ -330,7 +322,7 @@ describe('PR65 review: routing and claims', () => {
   )
 
   test(
-    'holds: a deadline routed before a live-bridge restart is re-armed; main is told once, with fallback meta and a system row',
+    'holds: a deadline routed before a live-bridge restart is re-armed; the owner is offered Main (nothing goes to it by itself); once they tap, main is told once, with fallback meta and a system row',
     async () => {
       const clock = fakeClock(new Date().toISOString())
       const hh = await hub({ clock })
@@ -357,7 +349,19 @@ describe('PR65 review: routing and claims', () => {
       extra.start()
       writeWorkers(hh.home, clock.now(), { trip: { state: 'live', pane_pid: myPgid() } })
       await pastClaimDeadline(clock, CLAIM_DEADLINE_MS + 1_000)
-      await waitFor(() => notes.some((n) => n.meta.message_id === sent.client_msg_id))
+      const offer = () =>
+        hh.relay.frames
+          .filter((r) => r.direction === 'from_bridge' && r.frame.type === 'card.create')
+          .map((r) => (r.frame as { card: { id: string; payload_hash: string; payload?: unknown } }).card)
+          .filter((c) => typeof (c.payload as { thread_offer?: unknown } | undefined)?.thread_offer === 'object')
+      await waitTicking(clock, () => offer().length === 1)
+      expect(notes.filter((n) => n.meta.message_id === sent.client_msg_id)).toHaveLength(0)
+      await pastClaimDeadline(clock, CLAIM_DEADLINE_MS)
+      expect(offer()).toHaveLength(1) // re-armed once: one card, nothing for main yet
+      expect(notes.filter((n) => n.meta.message_id === sent.client_msg_id)).toHaveLength(0)
+      const card = offer()[0] as { id: string; payload_hash: string }
+      await hh.app.resolveCard(card, 'primary', card.payload_hash) // Have Main take it
+      await waitTicking(clock, () => notes.some((n) => n.meta.message_id === sent.client_msg_id))
       await pastClaimDeadline(clock, CLAIM_DEADLINE_MS)
       const mine = notes.filter((n) => n.meta.message_id === sent.client_msg_id)
       expect(mine).toHaveLength(1)
@@ -365,7 +369,9 @@ describe('PR65 review: routing and claims', () => {
       await hh.relay.expectFrame(
         'reply',
         (f) =>
-          f.message.author === 'system' && f.message.thread_id === 'trip' && /Main answered/.test(f.message.text ?? ''),
+          f.message.author === 'system' &&
+          f.message.thread_id === 'trip' &&
+          /Main is taking it/.test(f.message.text ?? ''),
         { direction: 'from_bridge' },
       )
       // stop the replaced bridge cleanly in afterEach

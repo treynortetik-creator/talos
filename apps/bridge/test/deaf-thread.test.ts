@@ -208,7 +208,7 @@ function liveWorker(hh: Harness) {
 }
 
 describe('typing works again: nothing lost, nothing delivered twice', () => {
-  test('a message past its deadline went to Main (and is counted once); one still inside it goes to the thread; neither comes twice', async () => {
+  test('a message past its deadline is parked, and once the owner has Main take it, Main has it (counted once); one still inside it goes to the thread; neither comes twice', async () => {
     const hh = await hub()
     liveWorker(hh)
     const store = workerStoreOf(hh.bridge.ctx)
@@ -225,7 +225,10 @@ describe('typing works again: nothing lost, nothing delivered twice', () => {
       cold: false,
     })
     r.resume()
-    await waitFor(() => got.length === 1, 4000, 'Main took the late one')
+    await waitFor(() => store.offer('m-old') !== undefined, 4000, 'the late one was parked for the owner')
+    expect(got).toHaveLength(0) // not given to Main on its own
+    await r.offers.take(['m-old']) // the owner's tap: Have Main take it
+    expect(got).toHaveLength(1)
     expect(got[0]?.meta).toMatchObject({ message_id: 'm-old', routed: 'fallback' })
     // B: typing recovered, a new message is routed to the thread's own session
     await r.route(owner('m-new'))
@@ -261,7 +264,9 @@ describe('typing works again: nothing lost, nothing delivered twice', () => {
       cold: false,
     })
     r.resume()
-    await waitFor(() => got.length === 1, 4000, 'Main took it')
+    await waitFor(() => store.offer('m-sub') !== undefined, 4000, 'it was parked for the owner')
+    await r.offers.take(['m-sub']) // the owner's tap
+    expect(got).toHaveLength(1)
     expect(mainHandledSince(hh.home, 'trip', 0).message).toBe(1)
     expect(mainHandledSince(hh.home, 'trip_sub', 0).message).toBe(0)
     r.close()
@@ -279,7 +284,7 @@ describe('typing works again: nothing lost, nothing delivered twice', () => {
     const item = r.status(file, { state: 'open' } as never, now).threads[0]
     expect(item?.needs_you?.kind).toBe(NEEDS_YOU_UNTYPEABLE) // a known kind: named, not "a prompt"
     expect(item?.needs_you?.since).toBe(raw.threads.trip.needs_you.since)
-    expect(item?.needs_you?.step).toContain('your main agent')
+    expect(item?.needs_you?.step).toContain('ask Main to take them')
     r.close()
   })
 

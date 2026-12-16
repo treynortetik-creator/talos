@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'node:url'
 import { configDefaults, defineConfig } from 'vitest/config'
+import { STYLE_SINGLETON_ALIAS, scrollLockModuleEntries } from './apps/web/vite.alias.ts'
 
 // TALOS_TEST_TIME_FACTOR (scripts/gate.sh: 3 on a machine with 4 cores or fewer; default 1) scales every project's test and hook
 // budget: a slow machine runs the same tests, it only needs longer for each (packages/testkit/src/time-factor.ts)
@@ -75,7 +76,15 @@ export default defineConfig({
         },
       },
       {
+        resolve: {
+          alias: [
+            { find: /^react-style-singleton$/, replacement: STYLE_SINGLETON_ALIAS['react-style-singleton'] },
+            ...scrollLockModuleEntries(),
+          ],
+        },
         test: {
+          // the scroll-lock packages are bundled, not loaded from node_modules, so the alias reaches them as it does in the build
+          server: { deps: { inline: [/react-remove-scroll/, /@radix-ui\/react-(dialog|popover)/] } },
           name: 'web',
           root: 'apps/web',
           testTimeout: TEST_MS,

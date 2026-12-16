@@ -1,5 +1,5 @@
 // What the owner is told while a message waits for a thread session that is alive, and when Main takes it: the thread's own
-// session gets CLAIM_DEADLINE_MS before Main answers for it, so the phone says why it waits meanwhile. Busy wording only for a
+// session gets CLAIM_DEADLINE_MS before the owner is offered Main for it, so the phone says why it waits meanwhile. Busy wording only for a
 // live busy session; a hold the supervisor wrote (`pointer_hold` in workers.json) shows its own reason; `needs_you`, when set,
 // wins over a hold (the phone already says what the session waits on). The line is a `status` frame in the thread, picked again
 // on every hub tick and taken down with `idle` once nothing waits there. In memory only (a status frame is ephemeral).
@@ -46,11 +46,16 @@ export function waitingLine(name: string, e: WorkerEntryT): string | null {
   return e.state === 'busy' ? clippedLabel(name, " is busy; it'll see this when it's free.") : null
 }
 
-/** The system row when Main takes the message at the deadline. Null: the session is not alive-and-held, so the usual row. */
-export function deadlineLine(name: string, e: WorkerEntryT): string | null {
-  if (e.pointer_hold?.reason === 'refused') return `${name} couldn't take messages, so the main agent answered.`
-  if (e.pointer_hold || e.needs_you) return `${name} was waiting for you, so the main agent answered.`
-  return e.state === 'busy' ? `${name} was busy, so the main agent answered.` : null
+/**
+ * Why a message's claim deadline passed with a session that was alive, as the offer card's reason kind (router/thread-offer-words.ts): the
+ * message is parked and offered to the owner, never given to Main by itself. The plain `deadline` is a session that said nothing of why.
+ */
+export function deadlineWhy(
+  e: WorkerEntryT | undefined,
+): 'deadline' | 'deadline_busy' | 'deadline_waiting' | 'deadline_refused' {
+  if (e?.pointer_hold?.reason === 'refused') return 'deadline_refused'
+  if (e?.pointer_hold || e?.needs_you) return 'deadline_waiting'
+  return e?.state === 'busy' ? 'deadline_busy' : 'deadline'
 }
 
 /**

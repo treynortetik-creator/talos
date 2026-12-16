@@ -13,6 +13,9 @@ public enum SuperviseAgent {
   /// `talos-app supervise stop`: the owner's own Stop, written to the helper's control file; the helper stops Main and keeps it stopped
   /// (its stop marker, `supervisor-stopped`) until a start. On the SDK this is the only way for the app to stop Main: no pane runs.
   public static let stopArguments = ["supervise", "stop"]
+  /// The same Stop for "Quit and stop": `--quit` has the helper write `stopped-by: owner-quit` in its stop marker, so the next open may lift that
+  /// marker (QuitStopMemory, #1655). An agent's stop never takes the flag.
+  public static let quitStopArguments = ["supervise", "stop", "--quit"]
   /// `talos-app supervise start`: the owner's own Start, written to the helper's control file (the word `start`). The helper starts Main
   /// again and clears its stop marker. On the SDK it is how the app's Start again reaches Main: no pane runs for the app to start (#1432).
   public static let startArguments = ["supervise", "start"]

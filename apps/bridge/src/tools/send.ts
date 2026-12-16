@@ -57,7 +57,8 @@ export function senderFor(ctx: Pick<BridgeContext, 'config'>, thread: string) {
   }
 }
 
-export async function uploadAll(ctx: BridgeContext, paths: string[]): Promise<AttachmentRefT[]> {
+/** Throws a ToolError when the list is too long or a path cannot be uploaded; uploads nothing. */
+function checkAll(ctx: BridgeContext, paths: string[]): void {
   if (paths.length > MAX_FILES) throw new ToolError(`at most ${MAX_FILES} files per message`)
   // validate everything first so a bad third path does not leave two orphan uploads
   for (const p of paths) {
@@ -67,6 +68,10 @@ export async function uploadAll(ctx: BridgeContext, paths: string[]): Promise<At
       throw new ToolError((e as Error).message)
     }
   }
+}
+
+export async function uploadAll(ctx: BridgeContext, paths: string[]): Promise<AttachmentRefT[]> {
+  checkAll(ctx, paths)
   const out: AttachmentRefT[] = []
   for (const p of paths) out.push(await ctx.media.upload(p, { sender: workerOpts(ctx) }))
   return out
@@ -230,11 +235,14 @@ export const reply: ToolRecord = {
       const spoken = wantVoice ? (spokenText(text, voiceText) ?? DETAILS_IN_THREAD) : ''
       // Outside driving mode the audio is made while the files are read, and waited for a limited time: a hanging TTS command
       // must not hold the text. Past the wait the text goes out alone and the audio follows as its own message.
+      // the files are checked first: a reply that is refused for them must not leave audio made and uploaded
+      const files = filesFrom(args.files)
+      checkAll(ctx, files)
       const voiceP = wantVoice && !driving ? voiceAttachment(ctx, spoken) : null
       const cutoff = voiceP ? replyCutoff(ctx) : null
       let attachments: AttachmentRefT[]
       try {
-        attachments = await uploadAll(ctx, filesFrom(args.files))
+        attachments = await uploadAll(ctx, files)
       } catch (e) {
         cutoff?.cancel()
         throw e

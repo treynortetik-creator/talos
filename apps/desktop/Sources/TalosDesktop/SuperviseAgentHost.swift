@@ -51,7 +51,15 @@ final class SuperviseAgentHost: ObservableObject {
 
   /// One install (it kickstarts a loaded helper with no process); the launch asks once, and the poll asks again for a dead helper.
   private func ask(config: DesktopConfig, home: String) {
-    Task { [weak self] in _ = await self?.install(config: config, home: home) }
+    launchAsk = Task { [weak self] in _ = await self?.install(config: config, home: home) }
+  }
+
+  /// The launch's install ask, so a start that follows it waits for it (#1655): a plist reload restarts the helper, and its new supervisor
+  /// drops a control request that was waiting.
+  private var launchAsk: Task<Void, Never>?
+  func whenInstalled() async {
+    await launchAsk?.value
+    _ = await installInFlight?.value
   }
 
   /// #1393: the install, asked and taken in. Returns the problem it left ("" when it went through). One install at a time (R1-2): the
@@ -119,7 +127,7 @@ final class SuperviseAgentHost: ObservableObject {
       var ok = false
       if let r = resolve(config) {
         let out = SuperviseAgentRunner.run(
-          arguments: SuperviseAgent.stopArguments, command: r.command, env: r.env, home: home, timeout: 30, via: run)
+          arguments: SuperviseAgent.quitStopArguments, command: r.command, env: r.env, home: home, timeout: 30, via: run)
         ok = out.ok
         if !ok { DesktopLog.setup("background helper: the stop was not taken: \(out.note)") }
       } else {
@@ -134,11 +142,11 @@ final class SuperviseAgentHost: ObservableObject {
 
   /// Sends `talos-app supervise start` for `home` (the same word the terminal command writes), off the main thread; `done` hears whether it
   /// went through, on the main actor. Only an owner's press asks this, never the poll above (#1432).
-  func askToStartSdkMain(config: DesktopConfig, home rawHome: String, done: @escaping @MainActor (_ ok: Bool, _ note: String) -> Void) {
+  func askToStartSdkMain(config: DesktopConfig, home rawHome: String, asOwner: Bool = false, done: @escaping @MainActor (_ ok: Bool, _ note: String) -> Void) {
     let home = SuperviseAgent.expandedHome(rawHome, userHome: userHome)
     // #1487: a fresh proof of the owner's own press runs the start under a pty (the CLI then takes it for the owner at a terminal);
     // without one it runs as it always did, with no tty. The proof is spent here, on the main actor, by this one start.
-    let press = takeOwnerPress()
+    let press = takeOwnerPress() || asOwner
     let run = press ? ownerRun : run, resolve = resolve
     let gap = startRetryGap, attempts = startRetryAttempts
     Task.detached {
@@ -178,6 +186,7 @@ final class SuperviseAgentHost: ObservableObject {
     tracker = SuperviseAgent.RestartTracker()
     sdkStopOutstanding = false
     sdkStopAsked = false
+    launchAsk = nil
     ownerPress = nil
     pressClock = { ProcessInfo.processInfo.systemUptime }
   }
@@ -255,6 +264,28 @@ extension SupervisorController {
     guard QuitPlan.stopsSdkMain(stopRequested: QuitCoordinator.shared.stopRequested, onSdk: mainOnSdkNow) else { return }
     let cfg = supervisor.currentConfig()
     SuperviseAgentHost.shared.askToStopSdkMain(config: cfg, home: Self.talosHome(cfg: cfg, env: launchEnv))
+  }
+
+  /// #1655: at launch, starts SDK Main again when the marker holding it off says the app's own "Quit and stop" wrote it and "Start my agent
+  /// when Talos opens" is on; any other Stop stands. It runs after the helper's install ask (a reload would drop the request), and counts as
+  /// done only when the marker is gone: a start the helper did not take is sent again (3 tries). The marker is the whole memory.
+  func startSdkMainAfterQuitStop(relaunch: Bool, tries: Int = 3, poll: Double = 0.5, wait: Double = 12) async {
+    await SuperviseAgentHost.shared.whenInstalled()
+    let cfg = supervisor.currentConfig()
+    let marker = SuperviseAgent.expandedHome(Self.talosHome(cfg: cfg, env: launchEnv), userHome: NSHomeDirectory()) + "/" + SdkMainStop.stopMarkerFile
+    for _ in 0..<max(1, tries) {
+      guard QuitStopMemory.liftsOnLaunch(
+        marker: FileManager.default.contents(atPath: marker), startOnOpen: cfg.startSessionOnLaunch, relaunch: relaunch, onSdk: mainOnSdkNow)
+      else { return }
+      // one send at a time: the next try starts only when this one has answered (its retries for a helper not yet up take a while)
+      await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in startSdkMainThroughHelper(asOwner: true) { done.resume() } }
+      var left = wait
+      while left > 0, FileManager.default.fileExists(atPath: marker) {
+        try? await Task.sleep(nanoseconds: UInt64(poll * 1_000_000_000))
+        left -= poll
+      }
+      if !FileManager.default.fileExists(atPath: marker) { return }
+    }
   }
 
   /// The stop sent to the helper is still being taken, or was taken and SDK Main's host still names a live process.

@@ -2,7 +2,7 @@
 // fake sources (small scripts) and real processes. The agent side is a spy: a heartbeat run must not reach it unless a wake is
 // called for, so "zero notifications" is the bridge's own emit, which `h.notes` records.
 import { afterEach, beforeEach, describe, expect, jest, setDefaultTimeout, test } from 'bun:test'
-import { existsSync, mkdirSync, readFileSync, realpathSync, watch, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fakeClock, t } from '@talos-app/testkit'
 import {
@@ -285,20 +285,36 @@ describe('wake and cap', () => {
   )
 })
 
-/** The source's input file is created after the runner starts the subprocess and arms its timeout. */
+/**
+ * Runs the config under fake timers and moves them past `ms` once the source holds its input. Two things the first version got
+ * wrong, each hung the rest of the file (fake timers left on, every later timer never fired):
+ *  - It waited on an fs.watch event. That event can arrive late or never (seen on macOS with the file already written), and
+ *    nothing looked again. This polls the disk instead, waiting on a short real child (fake timers also stop `setTimeout`
+ *    and `Bun.sleep`), and gives up after 10 s so the `finally` below always runs.
+ *  - It took the file's EXISTENCE as "the runner armed the source's timeout". The script's `cat > hang.stdin` creates it at
+ *    spawn, before the runner has looked the process up and armed the timer (then a fake advance passes the timer by and it
+ *    is armed too late to ever fire). The runner arms the timer, then writes the request to the source's stdin: the file
+ *    has that request in it only from then on.
+ */
 async function runPastDeadline(cfg: Parameters<Kit['run']>[0], ms: number) {
-  const { promise: started, resolve: sourceStarted } = Promise.withResolvers<void>()
-  const watcher = watch(dir, () => {
-    if (existsSync(join(dir, 'hang.stdin'))) sourceStarted()
-  })
+  const delivered = () => {
+    try {
+      return readFileSync(join(dir, 'hang.stdin'), 'utf8') !== ''
+    } catch {
+      return false
+    }
+  }
   jest.useFakeTimers()
   try {
     const result = k.run(cfg)
-    await started
+    const giveUp = performance.now() + 10_000
+    while (!delivered()) {
+      if (performance.now() > giveUp) throw new Error('the source never received its input')
+      await Bun.spawn(['sleep', '0.01']).exited // real time: setTimeout and Bun.sleep are faked just above
+    }
     jest.advanceTimersByTime(ms)
     return await result
   } finally {
-    watcher.close()
     jest.useRealTimers()
   }
 }

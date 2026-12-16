@@ -41,7 +41,7 @@ export type SessionWordsInput = {
 export const LONG_TURN_MS = 2 * 60 * 60_000
 
 const USAGE_LIMIT = 'usage limit'
-/** The deaf-thread alarm's kind (protocol NEEDS_YOU_UNTYPEABLE): Talos cannot type into the session, so its messages go to Main. */
+/** The deaf-thread alarm's kind (protocol NEEDS_YOU_UNTYPEABLE): Talos cannot type into the session, so its messages wait, and the owner can have Main take them. */
 const UNTYPEABLE = 'something Talos does not type into'
 const RUNNING = new Set<WorkerStatusItemT['state']>(['starting', 'live', 'busy'])
 
@@ -104,7 +104,7 @@ function live(i: SessionWordsInput, item: WorkerStatusItemT): SessionWords {
     return {
       tone: 'needs',
       short: "Needs you · Talos can't send it messages",
-      long: `${sinceWords(at(n.since))}something on its screen is one Talos doesn't recognise, so Talos can't send it messages. If it stays that way, your main agent answers your messages.`,
+      long: `${sinceWords(at(n.since))}something on its screen is one Talos doesn't recognise, so Talos can't send it messages. If it stays that way, your messages wait for it, and you can ask Main to take them.`,
       ...(n.step ? { step: n.step } : {}),
     }
   }

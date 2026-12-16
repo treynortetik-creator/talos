@@ -59,5 +59,13 @@ class ReimportTest(unittest.TestCase):
             self.assertEqual(len(list(Path(tmp).glob("*.txt"))), 2)
 
 
+class EntityTextTest(unittest.TestCase):
+    def test_literal_entity_text_is_unescaped_once(self):
+        notes = load()
+        # The user typed "&amp;" and "&lt;b&gt;", so the HTML escapes them once.
+        body = "<div>Use &amp;amp; and &amp;lt;b&amp;gt; in HTML &amp; XML</div>"
+        self.assertEqual(notes.html_to_text(body), "Use &amp; and &lt;b&gt; in HTML & XML")
+
+
 if __name__ == "__main__":
     unittest.main()

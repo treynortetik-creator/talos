@@ -9,6 +9,7 @@ import {
   type BugReportDestinationT,
   type FilesSentFiltersT,
   HEALTH_FEATURE,
+  MAIN_TAKE_FEATURE,
   type McpAddedCandidateT,
   type McpAddedRowT,
   type McpAddedServerT,
@@ -336,7 +337,13 @@ export interface BugReportClient {
 export type FeatureState = 'on' | 'needs_mac' | 'off'
 
 /** Features the relay itself provides: usable with the Mac offline (undo/1 is the relay's: its item also needs the message's undo point). */
-export const RELAY_FEATURES: readonly string[] = [HEALTH_FEATURE, SHARE_FEATURE, UNDO_FEATURE, REWIND_FEATURE]
+export const RELAY_FEATURES: readonly string[] = [
+  HEALTH_FEATURE,
+  SHARE_FEATURE,
+  UNDO_FEATURE,
+  REWIND_FEATURE,
+  MAIN_TAKE_FEATURE,
+]
 
 /**
  * Relay features ('health/1', 'share/1'): 'on' when the relay lists them, whatever the bridge does.

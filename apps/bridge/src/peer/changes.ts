@@ -11,7 +11,7 @@
 import { createHash } from 'node:crypto'
 import { PeerName } from '@talos-app/protocol'
 import { type BridgeContext, postSystemNotice } from '../context.ts'
-import { readInboundPeers } from './records.ts'
+import { readInboundPeersChecked } from './records.ts'
 
 const KEY = 'peer_changes_seen'
 type PeerSeen = { name: string; host: string; urlh?: string; cap: number; legacy?: true; via?: true }
@@ -56,7 +56,8 @@ const byName = <T extends { name: string }>(xs: T[]): T[] =>
   )
 
 function read(ctx: BridgeContext, before: Seen | undefined): Seen {
-  const inbound = readInboundPeers(ctx.env.home)
+  const checked = readInboundPeersChecked(ctx.env.home)
+  const inbound = checked ?? []
   // a one-paste link that finished: its rows are "Linked with <name>" (one per side), not "Linked peer added" and "Peer inbox created"
   // a link this install showed a code for, still open: the inbox row waits for "Linked with"
   const waiting = (name: string): boolean => {
@@ -86,15 +87,19 @@ function read(ctx: BridgeContext, before: Seen | undefined): Seen {
         ...via(p.name),
       })),
     ),
-    inbox: byName(
-      inbound.map((p) => ({
-        name: p.name,
-        conn_id: p.conn_id,
-        ...via(p.name),
-        ...(waiting(p.name) ? { waiting: true as const } : {}),
-        ...(p.secret_file?.kind === 'rotate' ? { rotated: p.secret_file.at } : {}),
-      })),
-    ),
+    // an inbox file that cannot be read now is unknown, not gone: the last readable list stands until a read succeeds
+    inbox:
+      checked === undefined
+        ? (before?.inbox ?? [])
+        : byName(
+            inbound.map((p) => ({
+              name: p.name,
+              conn_id: p.conn_id,
+              ...via(p.name),
+              ...(waiting(p.name) ? { waiting: true as const } : {}),
+              ...(p.secret_file?.kind === 'rotate' ? { rotated: p.secret_file.at } : {}),
+            })),
+          ),
     devices,
   }
 }

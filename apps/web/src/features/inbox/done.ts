@@ -20,10 +20,11 @@ const isFake = () => import.meta.env.VITE_FAKE === '1'
 export async function fetchDone(
   client: TalosClient,
   http: Http = defaultHttp,
-): Promise<{ items: InboxItemT[]; truncated: boolean }> {
-  if (isFake()) return { items: client.store.getState().inbox.filter((i) => i.state === 'done'), truncated: false }
+): Promise<{ items: InboxItemT[]; truncated: boolean; unreadable: number }> {
+  if (isFake())
+    return { items: client.store.getState().inbox.filter((i) => i.state === 'done'), truncated: false, unreadable: 0 }
   const res = routes.inboxList.res.parse(await http.get(`${routes.inboxList.path}?state=done`))
-  return { items: res.items, truncated: res.truncated === true }
+  return { items: res.items, truncated: res.truncated === true, unreadable: res.unreadable ?? 0 }
 }
 export const fetchDoneItems = async (client: TalosClient, http?: Http): Promise<InboxItemT[]> =>
   (await fetchDone(client, http)).items
@@ -45,10 +46,9 @@ export async function restoreInboxItem(
   opts: { http?: Http; pollMs?: number; tries?: number; to?: 'new' | 'read' | 'snoozed' } = {},
 ): Promise<void> {
   const to = opts.to ?? 'read'
-  const { snooze_until: _wake, ...rest } = item
-  const back: InboxItemT = to === 'snoozed' ? { ...item, state: to } : { ...rest, state: to }
+  // Seeded with the state it had (not the target): updateInbox notes that state for a refusal's rollback, then applies the change.
   client.store.setState((s) => ({
-    inbox: s.inbox.some((i) => i.id === item.id) ? s.inbox : [back, ...s.inbox],
+    inbox: s.inbox.some((i) => i.id === item.id) ? s.inbox : [item, ...s.inbox],
   }))
   await client.updateInbox(
     item.id,

@@ -246,9 +246,11 @@ function OutcomeLine({ outcome, waiting }: { outcome: Outcome | undefined; waiti
 
 // ---- controls -----------------------------------------------------------------------------------------------------
 
-function isCurrentModel(value: string, state: SessionStateT): boolean {
+// One selected value for the whole group: the exact ID wins; a recognized alias only counts when no exact ID is offered.
+function currentModelValue(offered: readonly string[], state: SessionStateT): string | undefined {
   const id = state.model?.id ?? ''
-  return value !== 'default' && id.includes(value)
+  if (offered.includes(id) && id !== 'default') return id
+  return offered.find((v) => v !== 'default' && id.includes(v))
 }
 
 function Controls({
@@ -272,6 +274,7 @@ function Controls({
   if (!efforts.includes('auto')) efforts.push('auto')
   const favorites = useFavoriteModels()
   const models = favoritesFirst(ctl.allowedModels(), favorites)
+  const currentModel = currentModelValue(models, state)
   const label = (v: string) => inventory?.models.find((m) => m.value === v)?.label ?? titleCase(v)
   const note = (v: string) => inventory?.models.find((m) => m.value === v)?.note
   const notes = modelSwitchNotes('default')
@@ -351,7 +354,7 @@ function Controls({
               <div role="radiogroup" aria-label="Model" className="flex flex-col gap-1">
                 {models.map((v) => {
                   const credits = modelSwitchNotes(v).credits
-                  const current = isCurrentModel(v, state)
+                  const current = v === currentModel
                   return (
                     <div key={v}>
                       <div className="flex items-stretch">

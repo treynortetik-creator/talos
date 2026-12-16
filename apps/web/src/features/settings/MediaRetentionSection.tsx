@@ -56,7 +56,7 @@ export function MediaRetentionSection({ readOnly }: SectionProps) {
   }
   // keeping longer (or forever) removes nothing more: no question. A shorter time asks first.
   const choose = (v: number | null) => {
-    if (v === current) return
+    if (v === current || readOnly) return
     if (v !== null && (current === null || v < current)) setAsking(v)
     else void apply(v)
   }
@@ -99,7 +99,7 @@ export function MediaRetentionSection({ readOnly }: SectionProps) {
           {note}
         </p>
       )}
-      <Dialog open={asking !== null} onOpenChange={(o) => !o && setAsking(null)}>
+      <Dialog open={asking !== null && !readOnly} onOpenChange={(o) => !o && setAsking(null)}>
         <DialogContent
           onCloseAutoFocus={(e) => {
             // the select opens this dialog without being its trigger, so Radix has nowhere to return focus
@@ -118,7 +118,8 @@ export function MediaRetentionSection({ readOnly }: SectionProps) {
               onClick={() => {
                 const v = asking
                 setAsking(null)
-                if (v !== null) void apply(v)
+                // Storage may have turned read-only while this was open: check again before writing
+                if (v !== null && !readOnly) void apply(v)
               }}
             >
               Remove older files

@@ -159,6 +159,7 @@ def main(argv):
     elif cmd == "claim-event" and len(args) >= 2:
         res = C.claim_event(cfg, args[0], args[1])
         if res in ("CLAIMED", "ALREADY_DONE"):
+            TR.forget_pending(cfg, args[0], args[1])        # a file event stays pending (offered again after a restart) until now
             TR.consume_webhook(cfg, args[0], args[1])       # a webhook delivery leaves the queue only now, so a held or busy one is not lost
         print(res)
         return 0 if res == "CLAIMED" else 1

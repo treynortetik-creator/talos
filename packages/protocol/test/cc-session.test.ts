@@ -415,7 +415,9 @@ describe('the fixed list of built-ins stands in when no inventory has arrived', 
 })
 
 describe('checkSessionControl: type_command (no mod needed)', () => {
-  const noMod = { now: NOW, state: undefined, inventory, allowedModels: DEFAULT_SESSION_MODELS }
+  // an SDK session guards a typed skill itself, so only it is told to type one; the pane context is `noMod` as it is
+  const pane = { now: NOW, state: undefined, inventory, allowedModels: DEFAULT_SESSION_MODELS }
+  const noMod = { ...pane, typesSkills: true }
   const typed = (over: Record<string, unknown> = {}) =>
     control({ action: 'type_command', turn_id: undefined, command: 'compact', source: 'builtin', ...over })
   it('passes with no mod state at all, for a built-in in the inventory', () => {
@@ -428,6 +430,98 @@ describe('checkSessionControl: type_command (no mod needed)', () => {
     expect(checkSessionControl(typed({ command: 'rm' }), noMod)).toMatchObject({ ok: false, code: 'command_changed' })
     expect(checkSessionControl(typed({ command: 'code-review' }), noMod)).toMatchObject({ ok: false })
     expect(checkSessionControl(typed({ source: undefined }), noMod)).toMatchObject({ ok: false })
+  })
+  it('types a listed plugin, user or mcp row under its own source, with args on one line', () => {
+    expect(checkSessionControl(typed({ command: 'deploy', source: 'plugin', args: 'prod' }), noMod)).toEqual({
+      ok: true,
+    })
+    expect(checkSessionControl(typed({ command: 'code-review', source: 'user' }), noMod)).toEqual({ ok: true })
+    expect(checkSessionControl(typed({ command: 'standup', source: 'mcp' }), noMod)).toEqual({ ok: true })
+    expect(checkSessionControl(typed({ command: 'deploy', source: 'plugin', args: 'a\nb' }), noMod)).toMatchObject({
+      ok: false,
+      code: 'args_invalid',
+    })
+  })
+  it('refuses an unlisted name under any source, and a source that is not the listed row’s, both ways', () => {
+    for (const source of ['plugin', 'user', 'mcp', 'builtin'])
+      expect(checkSessionControl(typed({ command: 'not-listed', source }), noMod)).toMatchObject({
+        ok: false,
+        code: 'command_changed',
+      })
+    // a skill claimed as a built-in, or as another kind of row
+    expect(checkSessionControl(typed({ command: 'deploy', source: 'builtin' }), noMod)).toMatchObject({ ok: false })
+    expect(checkSessionControl(typed({ command: 'deploy', source: 'user' }), noMod)).toMatchObject({ ok: false })
+    // a built-in claimed as a plugin or user row
+    expect(checkSessionControl(typed({ command: 'compact', source: 'plugin' }), noMod)).toMatchObject({ ok: false })
+    expect(checkSessionControl(typed({ command: 'compact', source: 'user' }), noMod)).toMatchObject({ ok: false })
+    // no list at all: only a fixed built-in stands in, never a skill
+    const none = { ...noMod, inventory: undefined }
+    expect(checkSessionControl(typed({ command: 'deploy', source: 'plugin' }), none)).toMatchObject({ ok: false })
+    expect(checkSessionControl(typed({ source: 'nonsense' }), noMod)).toMatchObject({ ok: false })
+  })
+  it('a session that is not an SDK one (a tmux pane) types built-ins only: a listed skill is refused', () => {
+    for (const [command, source] of [
+      ['deploy', 'plugin'],
+      ['code-review', 'user'],
+      ['standup', 'mcp'],
+    ])
+      expect(checkSessionControl(typed({ command, source, args: 'prod' }), pane)).toMatchObject({
+        ok: false,
+        code: 'command_not_allowed',
+        message: 'Only built-in commands are typed.',
+      })
+    expect(
+      checkSessionControl(typed({ command: 'deploy', source: 'plugin' }), { ...pane, typesSkills: false }),
+    ).toMatchObject({
+      ok: false,
+    })
+    expect(checkSessionControl(typed(), pane)).toEqual({ ok: true })
+    expect(checkSessionControl(typed({ command: 'permissions', args: 'x' }), pane)).toEqual({ ok: true })
+  })
+  it('a listed row marked at_mac_only is refused even where skills are typed', () => {
+    const marked = {
+      ...noMod,
+      inventory: {
+        ...inventory,
+        commands: inventory.commands.map((c) => (c.name === 'deploy' ? { ...c, at_mac_only: true } : c)),
+      },
+    }
+    expect(checkSessionControl(typed({ command: 'deploy', source: 'plugin' }), marked)).toMatchObject({
+      ok: false,
+      code: 'command_not_allowed',
+      message: 'Run this at the Mac.',
+    })
+    expect(checkSessionControl(typed({ command: 'code-review', source: 'user' }), marked)).toEqual({ ok: true })
+  })
+  it('an app that calls a listed skill a built-in is told it is out of date, not that the list changed', () => {
+    const old = checkSessionControl(typed({ command: 'deploy', source: 'builtin' }), noMod)
+    expect(old).toMatchObject({
+      ok: false,
+      code: 'command_not_allowed',
+      message: 'This app is out of date for this command. Update the app, or reload the page.',
+    })
+    // a name that is a built-in AND a skill (the skill shadows it) is still a legitimate built-in claim
+    const both = {
+      ...noMod,
+      inventory: {
+        ...inventory,
+        commands: [
+          ...inventory.commands,
+          { name: 'compact', description: 'x', source: 'user' as const, route: 'message' as const },
+        ],
+      },
+    }
+    expect(checkSessionControl(typed({ command: 'compact' }), both)).toEqual({ ok: true })
+    // a name nobody lists is still command_changed
+    expect(checkSessionControl(typed({ command: 'nope', source: 'builtin' }), noMod)).toMatchObject({
+      code: 'command_changed',
+    })
+  })
+  it('the mod-run command action stays built-in only: a listed skill is not run as one', () => {
+    const live = { now: NOW, state, inventory, allowedModels: DEFAULT_SESSION_MODELS }
+    const cmd = (over: Record<string, unknown>) => control({ action: 'command', turn_id: undefined, ...over })
+    expect(checkSessionControl(cmd({ command: 'deploy', source: 'plugin' }), live)).toMatchObject({ ok: false })
+    expect(checkSessionControl(cmd({ command: 'context', source: 'builtin' }), live)).toEqual({ ok: true })
   })
   it('refuses arguments over one line or 500 characters, and a turn or an agent', () => {
     for (const args of ['a\nb', 'x'.repeat(501)])

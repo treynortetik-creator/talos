@@ -210,4 +210,21 @@ extension AutoUpdater {
       return false
     }
   }
+
+  /// The automatic wait for quiet ended at its cap: the log says so, the download goes, the window stops offering it. A version held this
+  /// many times in a row (the next cycle fetches it again and waits again) is told to the owner once, with what held it (#1588).
+  func gaveUpWaiting(_ ready: Ready, why: [String]) {
+    let version = ready.manifest.version
+    audit("gave_up_waiting", ["version": version, "why": why.isEmpty ? UpdateWaitReason.notQuiet.logToken : why.joined(separator: "; ")])
+    draftWatch = DraftWatch()
+    dropDownload(ready)
+    // the download is gone, so the window must stop offering to install it (a failure line already shown stays)
+    if status.pendingVersion != nil { setStatus(.idle) }
+    let count = (gaveUpRun?.version == version ? gaveUpRun?.count ?? 0 : 0) + 1
+    gaveUpRun = (version, count)
+    guard count == AutoUpdate.heldTellAfter else { return }
+    audit("held_told", ["version": version, "times": String(count)])
+    let thread = why.lazy.compactMap { UpdateWaitReason(logToken: $0).threadId }.first.map(hooks.threadName)
+    hooks.post(AutoUpdate.heldLine(version, clause: UpdateWaitReason.words(for: why).clause, thread: thread))
+  }
 }

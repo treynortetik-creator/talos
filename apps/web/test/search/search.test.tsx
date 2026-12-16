@@ -158,6 +158,16 @@ describe('search screen on the captured frames', () => {
     expect(replay.asked).toEqual([expect.objectContaining({ q: 'release' })])
   })
 
+  it('removes release hits while the replacement query is in flight', async () => {
+    const { replay } = mountSearch()
+    await type('release')
+    await screen.findAllByTestId('hit-row')
+    const pending = vi.spyOn(replay, 'search').mockImplementationOnce(() => new Promise(() => {}))
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'orchard' } })
+    await waitFor(() => expect(pending).toHaveBeenCalledOnce())
+    expect(screen.queryAllByTestId('hit-row')).toHaveLength(0)
+  })
+
   it('no match: says so; a bad query is an alert, not a crash', async () => {
     mountSearch()
     await type('zzzzzz')
@@ -221,6 +231,15 @@ describe('search screen on the captured frames', () => {
     expect(await screen.findByTestId('hit-row')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Browser Back' }))
     expect(screen.getByTestId('where').textContent).toBe('/search')
+  })
+
+  it('offers a completed cached search in Recent after clearing the box', async () => {
+    const { client } = mountSearch({ offline: true })
+    await client.sendMessage({ threadId: 'general', text: 'orchard meeting' })
+    await type('orchard')
+    await screen.findAllByTestId('hit-row')
+    await userEvent.click(screen.getByRole('button', { name: 'Clear search' }))
+    expect(screen.queryByRole('button', { name: 'orchard' })).toBeTruthy()
   })
 
   it('remembers the last queries on this device', async () => {
@@ -660,4 +679,66 @@ it('thread search explains a timeout with the Mac online', async () => {
   await waitFor(() => expect(screen.getByTestId('thread-search-status').textContent).toContain('on this device'))
   expect(request).toHaveBeenCalledOnce()
   expect(screen.getByTestId('thread-search-status').textContent).toMatch(/timed out|didn.t answer|timeout/i)
+})
+
+it('refreshes thread search after the socket reconnects with Mac presence unchanged', async () => {
+  const { ThreadSearchPanel } = await import('../../src/features/search/ThreadSearchPanel.tsx')
+  const { SearchFallbackError } = await import('../../src/lib/client.ts')
+  const client = createFakeClient()
+  const request = vi
+    .spyOn(client.search, 'search')
+    .mockRejectedValueOnce(new SearchFallbackError('socket_offline', 'Connection lost'))
+  vi.useFakeTimers()
+  render(
+    <ClientProvider client={client}>
+      <MemoryRouter>
+        <ThreadSearchPanel threadId="general" threadName="General" onClose={() => {}} />
+      </MemoryRouter>
+    </ClientProvider>,
+  )
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'orchard' } })
+  await act(() => vi.advanceTimersByTimeAsync(DEBOUNCE_MS))
+  expect(screen.getByTestId('thread-search-status').textContent).toContain('on this device')
+  act(() => client.store.setState({ connection: 'offline' }))
+  act(() => client.store.setState({ connection: 'online' }))
+  expect(client.store.getState().presence.bridge_online).toBe(true)
+  await act(() => vi.advanceTimersByTimeAsync(DEBOUNCE_MS))
+  expect(request).toHaveBeenCalledTimes(2)
+})
+
+it('counts all cached thread matches when only fifty rows fit on the page', async () => {
+  const { ThreadSearchPanel } = await import('../../src/features/search/ThreadSearchPanel.tsx')
+  const client = createFakeClient({ macOffline: true })
+  const base = pageOf('06-context', 1).messages[0]!
+  const rows = Array.from({ length: 51 }, () => ({ ...base, id: newId('m'), text: 'orchard' }))
+  client.store.setState({ messages: { [base.thread_id]: rows } })
+  render(
+    <ClientProvider client={client}>
+      <MemoryRouter>
+        <ThreadSearchPanel threadId={base.thread_id} threadName="General" onClose={() => {}} />
+      </MemoryRouter>
+    </ClientProvider>,
+  )
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'orchard' } })
+  expect(await screen.findAllByTestId('hit-row')).toHaveLength(50)
+  expect(screen.getByTestId('thread-search-status').textContent).toContain('51 matches')
+})
+
+it('includes the matched word in a cached snippet after decomposed accents', () => {
+  const base = pageOf('06-context', 1).messages[0]!
+  const text = 'é'.repeat(220) + ' orchard'
+  const filters = { thread_ids: [], from: 'any' as const, has_file: null, after: null, before: null }
+  const hits = searchCached({ general: [{ ...base, text }] }, 'orchard', filters, 'newest')
+  expect(hits).toHaveLength(1)
+  expect(hits[0]?.snippet).toContain('orchard')
+})
+
+it('orders cached hits by instant across UTC offsets', () => {
+  const base = pageOf('06-context', 1).messages[0]!
+  const earlier = { ...base, id: newId('m'), text: 'orchard', created_at: '2026-01-02T00:15:00+02:00' }
+  const later = { ...earlier, id: newId('m'), created_at: '2026-01-01T23:00:00Z' }
+  const filters = { thread_ids: [], from: 'any' as const, has_file: null, after: null, before: null }
+  expect(Date.parse(earlier.created_at)).toBeLessThan(Date.parse(later.created_at))
+  const hits = searchCached({ general: [earlier, later] }, 'orchard', filters, 'newest')
+  expect(hits.map((h) => h.created_at)).toEqual([later.created_at, earlier.created_at])
 })

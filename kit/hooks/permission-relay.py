@@ -140,13 +140,13 @@ Watcher = C.Watcher if C else _NoWatch     # the transcript watcher lives in _ta
 
 
 def answers_of(raw, tool_input):
-    """{question text: answer} from the bridge's `answers` ({"0": ..., "1": ...}: by the question's POSITION in this input, the bridge's permission/question.ts): only positions THIS input has, each answer one clipped line."""
+    """{question text: answer} from the bridge's `answers` ({"0": ..., "1": ...}: by the question's POSITION in this input, the bridge's permission/question.ts): only positions THIS input has, each answer one clipped line (its spaces kept)."""
     qs = tool_input.get("questions") if isinstance(tool_input, dict) else None
     out = {}
     if isinstance(raw, dict) and isinstance(qs, list):
         for k, v in raw.items():
             if isinstance(k, str) and k.isdigit() and int(k) < len(qs) and isinstance(qs[int(k)], dict) and isinstance(qs[int(k)].get("question"), str) and isinstance(v, str) and v.strip():
-                out[qs[int(k)]["question"]] = " ".join(v.split())[:500]
+                out[qs[int(k)]["question"]] = " ".join(v.strip().splitlines())[:500]   # line breaks become one space each; spaces inside the answer stay as typed
     return out
 
 

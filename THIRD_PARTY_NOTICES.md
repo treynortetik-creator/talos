@@ -476,12 +476,10 @@ copyright line are kept once; every package's own copyright line is listed with 
 - `@simplewebauthn/browser` 14.0.0: Copyright (c) 2020 Matthew Miller
 - `aria-hidden` 1.2.6: Copyright (c) 2017 Anton Korzunov
 - `clsx` 2.1.1: Copyright (c) Luke Edwards <luke.edwards05@gmail.com> (lukeed.com)
-- `get-nonce` 1.0.1: Copyright (c) 2020 Anton Korzunov
 - `react` 19.3.1: Copyright (c) Meta Platforms, Inc. and affiliates.
 - `react-dom` 19.3.1: Copyright (c) Meta Platforms, Inc. and affiliates.
 - `react-remove-scroll` 2.7.2: Copyright (c) 2017 Anton Korzunov
 - `react-router` 8.5.1: Copyright (c) React Training LLC 2015-2019; Copyright (c) Remix Software Inc. 2020-2021; Copyright (c) Shopify Inc. 2022-2023
-- `react-style-singleton` 2.2.3: Copyright (c) 2017 Anton Korzunov
 - `scheduler` 0.28.0: Copyright (c) Meta Platforms, Inc. and affiliates.
 - `tailwind-merge` 3.7.0: Copyright (c) 2021 Dany Castillo
 - `tailwindcss` 4.3.3: Copyright (c) Tailwind Labs, Inc.
@@ -1307,6 +1305,53 @@ IN THE SOFTWARE.
 
 ### Licence text 11 (MIT)
 
+- `pele` 1.8.0: Copyright (c) 2026 kepano; Copyright (c) 2026 Lucide Icons and Contributors
+
+```text
+MIT License
+
+Copyright (c) 2026 kepano
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---
+
+The reset icon of the zoom controls is "rotate-ccw" from Lucide v1.14.0
+(https://lucide.dev), under the ISC License:
+
+Copyright (c) 2026 Lucide Icons and Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+```
+
+### Licence text 12 (MIT)
+
 - `temml` 0.14.0: Copyright (c) 2020 Ron Kok
 - `ulid` 3.0.2: Copyright (c) 2017 Alizain Feerasta
 
@@ -1334,7 +1379,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Licence text 12 (MIT)
+### Licence text 13 (MIT)
 
 - `three` 0.187.0: Copyright © 2010-2026 three.js authors
 
@@ -1362,7 +1407,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### Licence text 13 (0BSD)
+### Licence text 14 (0BSD)
 
 - `tslib` 2.8.1: Copyright (c) Microsoft Corporation.
 
@@ -1914,6 +1959,8 @@ Public License instead of this License.
 | `apps/bridge/src/sdk-thread/command-inventory.ts`                   | github.com/pingdotgg/t3code `apps/server/src/provider/ClaudeProvider.ts` (parseClaudeInitializationCommands, dedupeSlashCommands, nonEmptyProbeString) @ `9abb72871`                                                    | MIT, Copyright (c) 2026 T3 Tools Inc.       |
 | `apps/bridge/src/mcp-off.ts`                                        | github.com/pingdotgg/t3code `apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts` (claudeToolSwitchSettings: denied servers in the flag settings) @ `9abb72871`                                                  | MIT, Copyright (c) 2026 T3 Tools Inc.       |
 | `apps/bridge/src/sdk-thread/mcp-signin.ts`                          | github.com/pingdotgg/t3code `apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts` (mcpSignIn: start, complete, reconnect) and `packages/shared/src/oauthCallback.ts` (the paste rules) @ `9abb72871`             | MIT, Copyright (c) 2026 T3 Tools Inc.       |
+| `apps/web/src/features/threads/MermaidBlocks.tsx`                   | github.com/pingdotgg/t3code `apps/web/src/components/chat/MarkdownMermaidCodeBlock.tsx`, `MermaidDiagram.tsx` (diagram with code toggle, expand, copy) @ `9abb7287`                                                     | MIT, Copyright (c) 2026 T3 Tools Inc.       |
+| `apps/web/src/features/threads/mermaidImage.ts`                     | github.com/pingdotgg/t3code `apps/web/src/components/chat/MermaidDiagram.tsx` (pele options, DOMPurify SVG sanitising) @ `9abb7287`                                                                                     | MIT, Copyright (c) 2026 T3 Tools Inc.       |
 
 A file taken or ported from T3 Code keeps T3's wording. Its first lines carry a header naming the T3 file and commit (`Ported from t3code <path>, commit <sha8>`; `Adapted from` and `Taken from` count too), and it has a row in this table. `scripts/third-party-notices.test.ts` checks that every such header has its row.
 

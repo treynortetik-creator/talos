@@ -10,6 +10,7 @@ import { hostFrom } from '../../lib/hostWords.ts'
 import { MAX_UPLOAD_BYTES } from '../../lib/socketClient.ts'
 import type { Storage } from '../../lib/storage.ts'
 import { forgetHeld } from './fileWords.ts'
+import { quoteKey, type TerminalQuote } from './terminalQuote.ts'
 import { tooBigNote, uploadFailureNote } from './uploadError.ts'
 
 /** One attachment waiting to be sent. Kept per thread, outside the component, so a thread switch loses nothing. */
@@ -58,6 +59,15 @@ type State = {
   takeNotice(threadId: string): string | undefined
   replyTo: Record<string, ReplyTarget | undefined>
   setReplyTo(threadId: string, target: ReplyTarget | undefined, opts?: { focus?: boolean }): void
+  /** Terminal output the owner chose to quote, waiting in a thread's draft. In memory only; goes out inside the message on Send. */
+  quotes: Record<string, TerminalQuote[]>
+  addQuote(threadId: string, quote: TerminalQuote): void
+  addQuotes(threadId: string, quotes: TerminalQuote[]): void
+  removeQuote(threadId: string, id: string): void
+  clearQuotes(threadId: string): void
+  /** The thread whose box was last open: Main's terminal quotes go there. */
+  lastBox: string | null
+  setLastBox(threadId: string): void
   replyFocus: Record<string, boolean | undefined>
   takeReplyFocus(threadId: string): boolean
 }
@@ -124,6 +134,30 @@ export const useComposerStore = create<State>((set, get) => ({
       replyFocus: { ...s.replyFocus, [threadId]: target && opts?.focus },
     }))
   },
+  quotes: {},
+  addQuote(threadId, quote) {
+    get().addQuotes(threadId, [quote])
+  },
+  addQuotes(threadId, quotes) {
+    set((s) => {
+      const cur = ownValue(s.quotes, threadId) ?? []
+      const seen = new Set(cur.map(quoteKey))
+      const add = quotes.filter((q) => !seen.has(quoteKey(q)) && seen.add(quoteKey(q)))
+      return add.length === 0 ? s : { quotes: { ...s.quotes, [threadId]: [...cur, ...add] } }
+    })
+  },
+  removeQuote(threadId, id) {
+    set((s) => ({
+      quotes: { ...s.quotes, [threadId]: (ownValue(s.quotes, threadId) ?? []).filter((q) => q.id !== id) },
+    }))
+  },
+  clearQuotes(threadId) {
+    set((s) => ({ quotes: { ...s.quotes, [threadId]: [] } }))
+  },
+  lastBox: null,
+  setLastBox(threadId) {
+    if (get().lastBox !== threadId) set({ lastBox: threadId })
+  },
   replyFocus: {},
   takeReplyFocus(threadId) {
     const focus = ownValue(get().replyFocus, threadId) === true
@@ -178,6 +212,7 @@ export async function saveDraft(storage: Storage, threadId: string, text: string
 }
 
 export const EMPTY_CHIPS: Chip[] = []
+export const EMPTY_QUOTES: TerminalQuote[] = []
 
 const aborts = new Map<string, AbortController>()
 

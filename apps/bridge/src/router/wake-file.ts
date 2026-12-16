@@ -11,7 +11,16 @@ export function writeThreadWake(
   reason: 'message' | 'card_action',
   fleetIds: string[] = [],
 ) {
-  const ids = [...new Set([...store.unclaimed(thread).map((r) => r.message_id), ...fleetIds])].slice(-50)
+  // a message whose files are not in the thread's inbox yet is not named: its session could not read it (router/thread-offers.ts)
+  const ids = [
+    ...new Set([
+      ...store
+        .unclaimed(thread)
+        .filter((r) => !r.held_files)
+        .map((r) => r.message_id),
+      ...fleetIds,
+    ]),
+  ].slice(-50)
   if (!ids.length) return
   try {
     writeWake(

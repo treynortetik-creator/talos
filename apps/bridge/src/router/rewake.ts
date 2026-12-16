@@ -1,6 +1,6 @@
 // A session that dies after its pointer was typed and before `read_inbound` ends as `parked` and nobody starts it again: an
 // unclaimed owner message would wait the whole claim deadline in silence. Once per message the hub writes its wake again, so the
-// supervisor resumes the session and types the pointer; a second death, or a session the owner stopped, goes to main at once.
+// supervisor resumes the session and types the pointer; a second death, or a session the owner stopped, is parked for the owner ("Have Main take it") at once.
 import { type ErrorCodeT, supervisorFresh, type WorkersFileT } from '@talos-app/protocol'
 import type { BridgeContext } from '../context.ts'
 import { isKeptWake } from '../wake-me/drop.ts'
@@ -39,14 +39,14 @@ export function rewakeDead(
       continue
     }
     if (e.state !== 'parked' && e.state !== 'off') continue
-    // a session the hub would not start now (unavailable, the supervisor's entry set aside): main answers with that reason, no re-wake.
+    // a session the hub would not start now (unavailable, the supervisor's entry set aside): the owner is offered Main with that reason (the message is parked), no re-wake.
     // A paused governor is not a dead session: the message waits for its deadline, as in goneRows.
     const d = reach(row.thread_id)
     if (d.to === 'fallback') {
       if (d.reason && d.reason !== 'usage_governor') toMain.push([row, d.reason])
       continue
     }
-    // stopped by the owner after it was live for this message: not started again, main answers now (a thread the owner stopped
+    // stopped by the owner after it was live for this message: not started again, the message is parked for the owner now (a thread the owner stopped
     // BEFORE the message is the ordinary cold start, which is not this)
     if (e.stopped_why === 'owner') {
       if (store.wasSeenLive(row.message_id)) toMain.push([row, 'worker_unavailable'])
@@ -87,7 +87,7 @@ export class GoneWatch {
     const stale = !!file && !supervisorFresh(file, now)
     const seenBefore = stale && this.staleBeat === file?.supervisor.heartbeat_at
     this.staleBeat = stale ? (file?.supervisor.heartbeat_at ?? null) : null
-    const waiting = store.allUnclaimed().filter((row) => !this.switching(row.thread_id))
+    const waiting = store.allWaiting().filter((row) => !this.switching(row.thread_id))
     // a wake held for its own session is not a dead session's message: it is kept until the session can read it (wake-me/drop.ts)
     const heldWakes = new Set(waiting.filter((r) => isKeptWake(ctx, r)).map((r) => r.message_id))
     return [

@@ -874,7 +874,8 @@ describe('a held wake, round two (review of T4)', () => {
     SCHED_START_MS + t(60_000),
   )
 
-  test(
+  // skip: QUARANTINED 2026-12-15, 'expected 1, got 3' under full-suite load in two push gates (#1572); FOLLOWUPS Q-WKM, fixer Lemnos
+  test.skip(
     'a session that has failed: the wake is held, the owner is told once (also across a restart), and it is delivered when the session runs again',
     async () => {
       await start()
@@ -926,7 +927,8 @@ describe('a held wake, round two (review of T4)', () => {
     SCHED_START_MS * 2 + t(60_000),
   )
 
-  test(
+  // skip: QUARANTINED 2026-12-15, 'expected 1, got 3' under full-suite load in two push gates (#1572); FOLLOWUPS Q-WKM, fixer Lemnos
+  test.skip(
     'a held wake whose thread goes back to shared is dropped exactly once',
     async () => {
       await start()

@@ -77,6 +77,26 @@ describe('relay connect with a project token', () => {
     expect(r.out).toContain('relay service: worker, environment production')
     expect(JSON.parse(readFileSync(file(w.home), 'utf8')).service_id).toBe(OTHER_SERVICE_ID)
   })
+  test('the relay host is stored whether or not a domain matched', async () => {
+    const w = world()
+    await cli(w, ['relay', 'connect'], { secret: FAKE_PROJECT_TOKEN, answers: ['y'] })
+    expect(JSON.parse(readFileSync(file(w.home), 'utf8'))).toMatchObject({
+      domain: '127.0.0.1',
+      relay_host: '127.0.0.1',
+    })
+  })
+  test('a connect to another service that cannot clear the old attempt files says which, and exits non-zero', async () => {
+    const w = world({ railway: { relayDomain: 'nothing.example.test' } })
+    const first = await cli(w, ['relay', 'connect'], { secret: FAKE_PROJECT_TOKEN, answers: [RELAY_SERVICE_ID, 'y'] })
+    expect(first.code, first.all).toBe(0)
+    mkdirSync(join(w.home, 'relay-auto.json')) // unlink cannot remove a folder: stands for a file the OS refuses to remove
+    const r = await cli(w, ['relay', 'connect'], { secret: FAKE_PROJECT_TOKEN, answers: [OTHER_SERVICE_ID, 'y'] })
+    expect(r.code).toBe(1)
+    expect(r.err).toContain('relay-auto.json')
+    expect(r.err).toContain('incomplete')
+    expect(r.out).not.toContain('Connected:')
+    expect(JSON.parse(readFileSync(file(w.home), 'utf8')).service_id).toBe(OTHER_SERVICE_ID)
+  })
   test('a service id that is not an id, or not in this project, stores nothing', async () => {
     const w = world({ railway: { relayDomain: 'nothing.example.test' } })
     for (const bad of ['not an id!', 'aaaaaaaa-0000-4000-8000-000000000000']) {

@@ -65,6 +65,8 @@ export interface MountedTerminal {
   revealCursor(box: HTMLElement): void
   /** Makes the pane's columns fit `width` px by choosing the font size (9 to 14 px); narrower still, the box scrolls sideways. */
   fitTo(width: number): void
+  /** Calls `cb` with the selected text each time the owner's selection changes ('' when it is cleared). */
+  onSelection(cb: (text: string) => void): void
   dispose(): void
 }
 
@@ -191,6 +193,7 @@ export async function mountTerminal(
     },
     applicationCursorKeys: () => term.modes.applicationCursorKeysMode,
     focus: () => term.focus(),
+    onSelection: (cb) => void term.onSelectionChange(() => cb(term.getSelection())),
     revealCursor(box) {
       const rowsEl = host.querySelector('.xterm-rows') as HTMLElement | null
       const top = rowsEl ? rowsEl.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop : 0

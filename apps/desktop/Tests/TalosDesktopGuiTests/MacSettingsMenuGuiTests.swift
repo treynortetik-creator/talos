@@ -134,6 +134,52 @@ struct TopMenuGuiTests {
     #expect(am.isInstalledIntact, "the change notification brought the menu back")
   }
 
+  /// Issue #1745: opening and closing Settings, About and Quick compose made SwiftUI swap the menu a dozen times in a few
+  /// seconds; a quota of three repairs a minute then left the stock menus on screen. Every swap must be put right.
+  @Test func aDozenSwapsInARowAreEachPutRightWithinAFewTenthsOfASecond() {
+    _ = NSApplication.shared
+    let am = menu(Rec())
+    let before = NSApp.mainMenu
+    defer { NSApp.mainMenu = before }
+    am.install()
+    am.keepInstalled()
+    for round in 1...12 {
+      let stock = NSMenu(title: "Main")  // SwiftUI's own menu: a new object with its own items
+      for t in ["Talos", "Edit", "View", "Window", "Help"] {
+        let host = NSMenuItem(title: t, action: nil, keyEquivalent: "")
+        host.submenu = NSMenu(title: t)
+        stock.addItem(host)
+      }
+      NSApp.mainMenu = stock
+      RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+      #expect(am.isInstalledIntact, "swap \(round) was not put right")
+    }
+    #expect(NSApp.mainMenu?.performKeyEquivalent(with: cmd(",")) == true)
+  }
+
+  /// SwiftUI can assign a whole prebuilt menu when a window closes and nothing becomes key: no item is added or removed on the
+  /// live menu, so only watching `NSApp.mainMenu` itself sees it.
+  @Test func aWholeNewMenuAssignedToTheAppIsRepairedWithNoOtherNotification() {
+    _ = NSApplication.shared
+    let am = menu(Rec())
+    let before = NSApp.mainMenu
+    defer { NSApp.mainMenu = before }
+    am.install()
+    am.keepInstalled()
+    let stock = NSMenu(title: "Main")  // built ahead, and let any item notification it caused settle
+    for t in ["Talos", "Edit", "View", "Window", "Help"] {
+      let host = NSMenuItem(title: t, action: nil, keyEquivalent: "")
+      host.submenu = NSMenu(title: t)
+      stock.addItem(host)
+    }
+    RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+    NSApp.mainMenu = stock
+    #expect(!am.isInstalledIntact)
+    RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+    #expect(am.isInstalledIntact, "assigning the menu was noticed")
+    #expect(NSApp.mainMenu?.performKeyEquivalent(with: cmd(",")) == true)
+  }
+
   @Test func aSilentRewriteIsRepairedWhenTheAppBecomesActive() {
     _ = NSApplication.shared
     let am = menu(Rec())

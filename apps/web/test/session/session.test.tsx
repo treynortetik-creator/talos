@@ -751,3 +751,54 @@ it('submits a highlighted compact once while Enter is held', async () => {
     })
   expect(frames.map((f) => f.action)).toEqual(['compact'])
 })
+
+it('keeps a keyboard selection when inventory shrinks under the open picker', async () => {
+  const client = mount({}, () => <Composer threadId="general" />)
+  await userEvent.type(screen.getByLabelText('Message'), '/comp')
+  await screen.findByText('/autocompact')
+  await userEvent.keyboard('{ArrowDown}')
+  const inv = client.session.inventory()!
+  client.session.setInventory({ ...inv, commands: inv.commands.filter((c) => c.name === 'compact') })
+  await waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(1))
+  await userEvent.keyboard('{Enter}')
+  await waitFor(() => expect(sentControls(client).map((f) => f.action)).toEqual(['compact']))
+})
+
+it('labels SDK Main compact as the direct control that Enter sends', async () => {
+  const client = mount({}, () => <Composer threadId="general" />)
+  const box = screen.getByLabelText('Message')
+  await userEvent.type(box, '/compa')
+  await screen.findByText('/compact')
+  const { act } = await import('@testing-library/react')
+  await act(async () =>
+    client.emit('session.state', {
+      state: {
+        scope: 'main',
+        session_id: 'sdk-main',
+        source: 'hooks',
+        busy: false,
+        capabilities: ['compact'],
+        rate_limits: [],
+        surfaces: [],
+        at: new Date().toISOString(),
+      },
+    }),
+  )
+  const row = screen.getByText('/compact').closest('[role=option]')!
+  const shown = row.textContent
+  await userEvent.keyboard('{Enter}')
+  await waitFor(() => expect(sentControls(client)[0]).toMatchObject({ action: 'compact' }))
+  expect(shown).toContain('Runs here')
+})
+
+it('checks only the exact current model when its alias is also offered', async () => {
+  const client = mount()
+  await screen.findByTestId('session-controls')
+  client.store.setState((s) => ({
+    config: { ...s.config!, session_models: ['opus', 'claude-opus-5-5'] },
+  }))
+  await userEvent.click(screen.getByRole('button', { name: /^Model/ }))
+  const group = screen.getByRole('radiogroup', { name: 'Model' })
+  const checked = within(group).getAllByRole('radio', { checked: true })
+  expect(checked.map((row) => row.textContent)).toEqual(['Claude-opus-5-5Current'])
+})

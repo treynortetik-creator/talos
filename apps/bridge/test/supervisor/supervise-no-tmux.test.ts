@@ -26,6 +26,7 @@ import { NO_PANE_LINE, NO_TMUX_LINE, NoPaneHost } from '../../src/supervisor/no-
 import { systemIdentity } from '../../src/supervisor/proc.ts'
 import { workerPortFor } from '../../src/supervisor/worker-port-wiring.ts'
 import { cleanupHomes, setup } from '../worker-lifecycle/harness.ts'
+import { discardTraces } from '../worker-lifecycle/trace.ts'
 import { cleanFakeMainHosts, FakeHost } from './fake-main-host.ts'
 
 const roots: string[] = []
@@ -52,6 +53,7 @@ afterEach(() => {
   ] as const)
     for (const l of process.listeners(name)) if (!was.includes(l)) process.removeListener(name, l as never)
   cleanFakeMainHosts()
+  discardTraces() // this file has no goldens: the harness's recorders are dropped, not left for the next file
   cleanupHomes()
   for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true })
 })

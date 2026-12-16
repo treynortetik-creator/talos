@@ -2,7 +2,7 @@
 // folder (/files?t=<id>). A Mac that does not list folders (no files/1) is offered none of them.
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { createMemoryRouter, MemoryRouter, RouterProvider, useLocation } from 'react-router'
+import { createMemoryRouter, MemoryRouter, RouterProvider, useLocation, useNavigate } from 'react-router'
 import { afterEach, describe, expect, it, onTestFinished } from 'vitest'
 import { ThreadFilesScreen } from '../../src/features/files/ThreadFiles.tsx'
 import { PhoneChrome } from '../../src/features/phone/PhoneChrome.tsx'
@@ -21,6 +21,15 @@ afterEach(() => {
 function Where() {
   const l = useLocation()
   return <p data-testid="where">{l.pathname + l.search}</p>
+}
+
+function Back() {
+  const navigate = useNavigate()
+  return (
+    <button type="button" onClick={() => navigate(-1)}>
+      Browser Back
+    </button>
+  )
 }
 
 /** The fake Mac with files/1 taken out of its hello. */
@@ -210,5 +219,23 @@ describe('Thread files entry points', () => {
     fireEvent.click(screen.getByRole('button', { name: 'All files' }))
     expect(await screen.findByRole('button', { name: 'Upload a file to this folder' })).toBeTruthy()
     expect(target).toBeTruthy()
+  })
+
+  it('returns to the previous screen on Back after leaving a folder via All thread files', async () => {
+    render(
+      <ClientProvider client={setup()}>
+        <MemoryRouter initialEntries={['/t/general', '/files']} initialIndex={1}>
+          <ThreadFilesScreen />
+          <Where />
+          <Back />
+        </MemoryRouter>
+      </ClientProvider>,
+    )
+    fireEvent.click(await screen.findByRole('link', { name: 'General folder' }))
+    expect(screen.getByTestId('where').textContent).toBe('/files?t=general')
+    fireEvent.click(screen.getByRole('link', { name: 'All thread files' }))
+    expect(screen.getByTestId('where').textContent).toBe('/files')
+    await userEvent.click(screen.getByRole('button', { name: 'Browser Back' }))
+    expect(screen.getByTestId('where').textContent).toBe('/t/general')
   })
 })

@@ -952,6 +952,8 @@ export class HubServer {
     }
     try {
       const r = await ctx.transport.sendDurable(out)
+      // the worker's own confirm needs the ack back, which can be lost after the card went out: the hub confirms what it took
+      if (out.type === 'card.create') this.o.store.confirmCardRaiser(out.card.id, ctx.clock.now())
       owed?.accepted()
       return { ok: true, state: r.state === 'acked' ? 'sent' : 'queued' }
     } catch (e) {

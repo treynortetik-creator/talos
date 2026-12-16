@@ -85,6 +85,7 @@ def parse(path: Path) -> dict:
         open_q = len([l for l in qm.group(1).splitlines() if l.strip().startswith(("-", "*"))])
     return {
         "slug": path.stem,
+        "key": slug(path.stem),
         "path": str(path),
         "title": meta.get("title", path.stem),
         "type": meta.get("type", "").lower(),
@@ -133,20 +134,20 @@ def main() -> int:
 
     notes = [parse(p) for p in sorted(wiki.rglob("*.md"))
              if p.stem not in SKIP and "examples" not in p.parts and not p.stem.startswith("_lint")]
-    by_slug = {n["slug"]: n for n in notes}
+    by_slug = {n["key"]: n for n in notes}
 
     indeg: dict[str, int] = defaultdict(int)
     for n in notes:
         for tgt in n["links"]:
-            if tgt != n["slug"]:
+            if tgt != n["key"]:
                 indeg[tgt] += 1
 
-    hits = staging_hits({n["slug"]: n["title"] for n in notes}, Path(a.staging))
+    hits = staging_hits({n["key"]: n["title"] for n in notes}, Path(a.staging))
 
     rows = []
     # Dangling targets first: referenced by name, no file at all.
     for tgt, deg in indeg.items():
-        if tgt not in by_slug and tgt not in {k.lower() for k in SKIP}:
+        if tgt not in by_slug and tgt not in {slug(k) for k in SKIP}:
             rows.append({"slug": tgt, "title": tgt.replace("-", " "), "type": "dangling",
                          "indeg": deg, "words": 0, "sources": hits.get(tgt, 0), "open_q": 0,
                          "score": round(3.0 * deg, 2),
@@ -154,7 +155,7 @@ def main() -> int:
     for n in notes:
         if n["type"] and n["type"] not in DIVEABLE:
             continue
-        deg, words = indeg.get(n["slug"], 0), n["words"]
+        deg, words = indeg.get(n["key"], 0), n["words"]
         if deg == 0 and n["open_q"] == 0:
             continue  # orphan with nothing asked -- lint's problem, not the crawler's
         # Coverage deficit: how many notes depend on this per word we actually wrote.
@@ -162,16 +163,16 @@ def main() -> int:
         # 114-word one, which is backwards -- the fat note is COVERED. A ratio asks
         # "is what we know proportional to how much the graph leans on it."
         deficit = deg / max(words, 25)
-        score = deficit * 100 + hits.get(n["slug"], 0) * 1.5 + n["open_q"] * 1.0
+        score = deficit * 100 + hits.get(n["key"], 0) * 1.5 + n["open_q"] * 1.0
         if n["status"] == "stub":
             score += 2.0
         why = [f"{deg} inbound", f"{words}w"]
-        if hits.get(n["slug"], 0) >= 2:
-            why.append(f"{hits[n['slug']]} sources")
+        if hits.get(n["key"], 0) >= 2:
+            why.append(f"{hits[n['key']]} sources")
         if n["open_q"]:
             why.append(f"{n['open_q']} open q")
         rows.append({**{k: n[k] for k in ("slug", "title", "type")},
-                     "indeg": deg, "words": words, "sources": hits.get(n["slug"], 0),
+                     "indeg": deg, "words": words, "sources": hits.get(n["key"], 0),
                      "open_q": n["open_q"], "score": round(score, 2), "why": ", ".join(why)})
 
     rows.sort(key=lambda r: (-r["score"], r["slug"]))

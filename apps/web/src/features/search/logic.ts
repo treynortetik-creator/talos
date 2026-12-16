@@ -126,23 +126,36 @@ export function searchCached(
       if (picked) rows.push({ m, text: picked[0], where: picked[1] })
     }
   }
-  rows.sort((a, b) => b.m.created_at.localeCompare(a.m.created_at))
+  rows.sort((a, b) => Date.parse(b.m.created_at) - Date.parse(a.m.created_at))
   void sort // offline there is no relevance score: newest first either way
   return rows.slice(0, limit).map(({ m, text, where }) => {
-    const folded = foldForSearch(text)
+    // Fold per code point, remembering where each folded char came from, so a position found in the (shorter, accent-
+    // stripped) folded text maps back to a UTF-16 offset in the original message.
+    let folded = ''
+    const origAt: number[] = []
+    for (let i = 0; i < text.length; ) {
+      const cp = text.codePointAt(i) ?? 0
+      const ch = String.fromCodePoint(cp)
+      const f = foldForSearch(ch)
+      for (let k = 0; k < f.length; k++) origAt.push(i)
+      folded += f
+      i += ch.length
+    }
+    origAt.push(text.length)
     const first = Math.max(0, Math.min(...terms.map((t) => folded.indexOf(t)).filter((i) => i >= 0)))
-    const start = Math.max(0, first - 60)
+    const start = Math.max(0, (origAt[first] ?? 0) - 60)
     const snippet = `${start > 0 ? '…' : ''}${text.slice(start, start + 240).replace(/\s/g, ' ')}`
     const lead = start > 0 ? 1 : 0
     const marks: Array<[number, number]> = []
-    if (folded.length === text.length) {
-      for (const t of terms) {
-        for (
-          let at = folded.indexOf(t, start);
-          at >= 0 && at < start + 240 && marks.length < 20;
-          at = folded.indexOf(t, at + t.length)
-        )
-          marks.push([at - start + lead, at - start + lead + t.length])
+    for (const t of terms) {
+      for (
+        let at = folded.indexOf(t);
+        at >= 0 && (origAt[at] ?? 0) < start + 240 && marks.length < 20;
+        at = folded.indexOf(t, at + t.length)
+      ) {
+        const s0 = origAt[at] ?? 0
+        const e0 = origAt[at + t.length] ?? text.length
+        if (s0 >= start && e0 <= start + 240) marks.push([s0 - start + lead, e0 - start + lead])
       }
     }
     return {

@@ -25,6 +25,11 @@ describe('the name', () => {
     d = { ...d, name: 'my-files', nameEdited: true }
     expect(withField(d, { command: 'npx -y other-server' }).name).toBe('my-files')
   })
+  it('names a local address from its host and port, and it is a name the sheet accepts (#1583)', () => {
+    const d = withField(emptyDraft(), { address: 'http://127.0.0.1:8765/mcp' })
+    expect(d.name).toBe('127-0-0-1-8765')
+    expect(draftProblem(d, new Set())?.field).not.toBe('name')
+  })
 })
 
 describe('what stops an add', () => {

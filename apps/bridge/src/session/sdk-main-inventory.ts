@@ -40,20 +40,13 @@ export function readMainInventory(home: string, epoch: string | undefined): Sess
 }
 
 /**
- * The list a typed command is judged against on SDK Main. The app sends a typed command as `type_command` with the source
- * `builtin` (its control frame has no other), and the protocol's check lets a typed command through only when the list holds it
- * as a built-in. Every name Main's session lists is a command it types into its own stream, so each row is read as a built-in here.
- * Nothing else is loosened: a name the session does not list still fails.
+ * The list a typed command is judged against on SDK Main: the session's own list as it is, each row with its real source. A
+ * typed command is checked on (name, source), so a skill is typed only as the skill the list shows, and a name the session does
+ * not list fails.
  */
 export function typedCheckInventory(ctx: BridgeContext): SessionInventoryT | undefined {
   const now = ctx.clock.now()
-  const inv = readMainInventory(ctx.paths.home, sdkMainState(ctx.paths.home, now)?.epoch)
-  return (
-    inv && {
-      ...inv,
-      commands: inv.commands.map((c) => ({ ...c, source: 'builtin' as const, route: 'local_only' as const })),
-    }
-  )
+  return readMainInventory(ctx.paths.home, sdkMainState(ctx.paths.home, now)?.epoch)
 }
 
 /** Sends Main's list to the app when it changed, and again on a beat. Run from the bridge's poll; never throws. */

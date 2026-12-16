@@ -89,4 +89,21 @@ describe('the Storage section', () => {
     release()
     await waitFor(() => expect(select.disabled).toBe(false))
   })
+
+  it('prevents a shorter retention patch if Storage becomes read-only during confirmation', async () => {
+    const client = createFakeClient()
+    const patch = vi.spyOn(client, 'patchConfig')
+    const storage = (readOnly: boolean) => (
+      <ClientProvider client={client}>
+        <MediaRetentionSection readOnly={readOnly} />
+      </ClientProvider>
+    )
+    const view = render(storage(false))
+    await userEvent.selectOptions(screen.getByLabelText('Keep message attachments on this Mac'), '30')
+    expect(screen.getByRole('button', { name: 'Remove older files' })).toBeTruthy()
+    view.rerender(storage(true))
+    const confirm = screen.queryByRole('button', { name: 'Remove older files' })
+    if (confirm) await userEvent.click(confirm)
+    expect(patch).not.toHaveBeenCalled()
+  })
 })

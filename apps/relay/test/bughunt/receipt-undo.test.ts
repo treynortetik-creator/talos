@@ -121,3 +121,22 @@ it('the same point again after seen never takes the receipt back', async () => {
   expect(relay.runtime.store.getMeta(id)).toMatchObject({ receipt: 'seen', undo: { state: 'ready' } })
   await b.close()
 })
+
+it('keeps the live receipt at Seen when an earlier delivery mark is repeated', async () => {
+  const { relay, a, b, id } = await sentAndTaken()
+  try {
+    const delivered = { type: 'receipt', message_id: id, state: 'delivered', undo: { state: 'ready' } } as const
+    b.send(delivered)
+    b.send({ type: 'receipt', message_id: id, state: 'seen' })
+    await a.expectFrame('receipt', (f) => f.message_id === id && f.state === 'seen')
+    b.send(delivered)
+    await b.sync()
+    a.send({ type: 'ping', nonce: 'after-repeat' })
+    await a.expectFrame('pong', (f) => f.nonce === 'after-repeat')
+    const receipts = a.rec.of('receipt', 'in').filter((f) => f.message_id === id)
+    expect(relay.runtime.store.getMeta(id).receipt).toBe('seen')
+    expect(receipts.at(-1)?.state).toBe('seen')
+  } finally {
+    await b.close()
+  }
+})

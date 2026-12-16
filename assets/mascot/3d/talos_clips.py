@@ -1167,6 +1167,482 @@ DESKTOP_CLIPS = {
 }
 
 
+# ================================================================ batch 1 (2026-12-01), ported on the planted-foot walk and the folder-per-season layout.
+# The new clips are on two sheets, `talos-acts-a` and `talos-acts-b`: the doze (falling asleep standing, waking with a start), three prop antics
+# (a gear, a scroll, a watering can) and the reactions (cheer, facepalm, peek). One sheet would decode to 34 MiB at 2x; the app's cap is 19 MiB per
+# sheet, so the doze, the gear and the scroll share sheet a (32 wide, 3 rows) and the can and the reactions share sheet b (24 wide, 4 rows). December adds the season-only sheet `talos-tree` (the tree beat and the eye
+# twinkle), which only the Christmas set carries. Nothing above this block is touched: every clip shipped renders as before.
+ACTS_A = 'talos-acts-a'
+ACTS_B = 'talos-acts-b'
+ACTS_ATLASES = (ACTS_A, ACTS_B)
+TREE_ATLAS = 'talos-tree'
+
+
+def _clamp_to_wrist(clamp, hand):
+    h = math.sqrt(sum(c * c for c in hand)); hn = tuple(c / h for c in hand)
+    return tuple(c - 0.40 * q for c, q in zip(clamp, hn))
+
+
+def _rz(v, deg):
+    a = math.radians(deg); c, s_ = math.cos(a), math.sin(a)
+    return (v[0] * c - v[1] * s_, v[0] * s_ + v[1] * c, v[2])
+
+
+TWINKLE_KEYS = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]   # (twinkle, hue) at amber, red, green, red, green, amber
+
+
+def twinkle(p, t):
+    """t 0..1 through amber -> red -> green -> red -> green -> amber; each colour holds, then switches fast"""
+    if t <= 0 or t >= 1:
+        return p
+    x = t * 5; k = min(4, int(x)); f = x - k
+    f = smooth((f - 0.65) / 0.35)
+    (a0, h0), (a1, h1) = TWINKLE_KEYS[k], TWINKLE_KEYS[k + 1]
+    p['props']['twinkle'] = lerp(a0, a1, f); p['props']['twinkle_hue'] = lerp(h0, h1, f)
+    p['props']['eye_glow'] = p['props'].get('eye_glow', 1.0) * (1 + 0.15 * math.sin(math.pi * t))
+    return p
+
+
+def tree_gait(p, ph, stride=0.34, lift=0.20, swing=0.30, bob=0.045, splay=0.55):
+    for side, off in (('R', 0.0), ('L', 0.5)):
+        ref = LEG_R_REF if side == 'R' else LEG_L_REF
+        u = (ph + off) % 1.0
+        if u < 0.5:
+            s_ = u / 0.5
+            y = stride / 2 - stride * smooth(s_)
+            z = lift * math.sin(math.pi * s_)
+            pitch = 16.0 * math.sin(TAU * s_)
+        else:
+            s_ = (u - 0.5) / 0.5
+            y = -stride / 2 + stride * s_
+            z = 0.0; pitch = 0.0
+        p['leg_' + side] = dict(ref, ankle=add(ref['ankle'], (0, y, z)), pitch=pitch, yaw=ref['yaw'] * splay)
+    # body: lowest at each heel strike (ph 0 and 0.5), highest as the legs pass; the weight shifts over the planted foot
+    up = bob * (0.5 - 0.5 * math.cos(2 * TAU * ph))
+    sway = 0.05 * math.sin(TAU * ph + math.pi / 2)
+    p['root']['loc'] = add(p['root']['loc'], (sway, 0, up))
+    for k in ('leg_R', 'leg_L'):
+        p[k] = dict(p[k], ankle=add(p[k]['ankle'], (-sway, 0, -up)))
+    tw = math.sin(TAU * ph)
+    p['pelvis']['rot'] = (0, 2.0 * math.cos(TAU * ph), 6.0 * tw)
+    p['torso']['rot'] = (4.0, -1.5 * math.cos(TAU * ph), -9.0 * tw)
+    p['head']['rot'] = add(HEAD_REF, (1.2 * math.cos(2 * TAU * ph), 0, 3.0 * tw))
+    p['crest']['rot'] = (3.5 * math.sin(2 * TAU * ph - 1.2), 0, 0)
+    a = math.cos(TAU * ph)          # +1: his right arm back (his right foot is forward at ph 0.5)
+    p['arm_R'] = dict(ARM_R_DOWN, wrist=add(ARM_R_DOWN['wrist'], (0.04, swing * a, 0.10 + 0.08 * abs(a))), hand=(-0.10, 0.45 * a, -1.0))
+    p['arm_L'] = dict(ARM_L_DOWN, wrist=add(ARM_L_DOWN['wrist'], (-0.04, -swing * a, 0.10 + 0.08 * abs(a))), hand=(0.10, -0.45 * a, -1.0))
+    p['gear']['rot'] = (0, -360.0 * ph, 0)
+    p['props']['core_glow'] = 1.05 + 0.08 * math.sin(2 * TAU * ph)
+    return p
+
+
+def _tl(i, n):
+    return i / max(1, n - 1)
+
+
+def doze_pose(p, k=1.0, zz=0.0):
+    """standing asleep by k: head down, slump, eyes shut and dim, arms hanging; zz (0..1) floats the Z's up"""
+    plant(p, 0.07 * k)
+    p['torso']['rot'] = (6.0 * k, 0, 0)
+    p['head']['rot'] = add(HEAD_REF, (14.0 * k, 0, -4.0 * k))
+    p['crest']['rot'] = (8.0 * k, 0, 0)
+    for s_, ref, dn in (('R', ARM_R_REF, ARM_R_DOWN), ('L', ARM_L_REF, ARM_L_DOWN)):
+        p['arm_' + s_] = {c: lerp(p['arm_' + s_][c], dn[c], k) for c in ('wrist', 'pole', 'hand', 'spin')}
+    eyes_blink(p, min(1.0, 1.15 * k))
+    p['props']['eye_glow'] = lerp(1.0, 0.22, k); p['props']['core_glow'] = lerp(1.0, 0.35, k)
+    if zz > 0:
+        p['zzz_a'] = {'scale': (0.75,) * 3, 'loc': (0.95 + 0.25 * zz, 0, 4.55 + 0.45 * zz)}
+        if zz > 0.4:
+            z2 = (zz - 0.4) / 0.6
+            p['zzz_b'] = {'scale': (0.7,) * 3, 'loc': (1.45 + 0.2 * z2, 0, 4.95 + 0.35 * z2)}
+    return p
+
+
+def c_fall_asleep(i, n=16):
+    """idle -> a big yawn -> nods off standing up, eyes shut and dim, Z's"""
+    t = _tl(i, n); p = base()
+    y = bump(t, 0.02, 0.42)
+    tR = {'wrist': (-1.62, -0.25, 3.25), 'pole': (-0.8, 0.3, -1.0), 'hand': (-0.3, -0.05, 1.0), 'spin': 0.0}
+    tL = {'wrist': (1.62, -0.25, 3.15), 'pole': (0.8, 0.3, -1.0), 'hand': (0.3, -0.05, 1.0), 'spin': 0.0}
+    arms_to(p, tR, tL, 0.75 * y)
+    p['head']['rot'] = add(HEAD_REF, (-12.0 * y, 0, 0)); p['torso']['rot'] = (-5.0 * y, 0, 0)
+    eyes_blink(p, smooth(y * 2))
+    if y > 0.6:
+        p['face_n']['scale'] = (1.0, 1.0, 1.6)
+    k = seg(t, 0.40, 0.85)
+    if k > 0:
+        doze_pose(p, k, seg(t, 0.70, 1.0))
+        if t < 0.62:      # one catch: the head drops, jerks up a little, then goes
+            p['head']['rot'] = add(p['head']['rot'], (-6.0 * bump(t, 0.50, 0.62), 0, 0))
+    return p
+
+
+def c_wake_up(i, n=16):
+    """dozing -> a start (eyes pop, a little hop, the Z's gone) -> shakes his head -> the idle stance"""
+    t = _tl(i, n); p = base()
+    if t < 0.15:
+        return doze_pose(p, 1.0, 1.0)
+    pop = bump(t, 0.15, 0.45)
+    air = max(0.0, math.sin(math.pi * (t - 0.18) / 0.2)) if 0.18 <= t <= 0.38 else 0.0
+    settle = seg(t, 0.15, 0.30)
+    doze_pose(p, 1.0 - settle)
+    p['root']['loc'] = add(p['root']['loc'], (0, 0, 0.32 * air))
+    for k in ('leg_R', 'leg_L'):
+        p[k] = dict(p[k], ankle=add(p[k]['ankle'], (0, 0, 0.12 * air)), pitch=-10 * air)
+    out = pop * (1 - seg(t, 0.45, 0.70))
+    p['arm_R'] = {c: lerp(p['arm_R'][c], v, out) for c, v in {'wrist': (-1.95, -0.3, 2.75), 'pole': (-0.6, 0.3, -1.0), 'hand': (-0.8, -0.2, 0.5), 'spin': 0.0}.items()}
+    p['arm_L'] = {c: lerp(p['arm_L'][c], v, out) for c, v in {'wrist': (1.95, -0.3, 2.55), 'pole': (0.6, 0.3, -1.0), 'hand': (0.8, -0.2, 0.4), 'spin': 0.0}.items()}
+    big = 1.0 + 0.22 * pop
+    eyes_blink(p, 0.0, big)
+    if pop > 0.3:
+        p['face_n']['scale'] = (1.0, 1.0, 1.9)
+    shake = math.sin(TAU * 2 * (t - 0.50) / 0.30) * bump(t, 0.50, 0.80) if 0.5 <= t <= 0.8 else 0.0
+    p['head']['rot'] = add(p['head']['rot'], (0, 0, 14.0 * shake))
+    back = seg(t, 0.78, 1.0)
+    p['arm_R'] = {c: lerp(p['arm_R'][c], ARM_R_REF[c], back) for c in p['arm_R']}
+    p['props']['eye_glow'] = lerp(p['props']['eye_glow'], 1.0, settle) + 0.3 * pop
+    p['props']['core_glow'] = lerp(p['props']['core_glow'], 1.0, settle) + 0.2 * pop
+    if t >= 1.0:
+        return base()
+    return p
+
+
+def c_tinker_gear(i, n=20):
+    """takes a brass gear out in his left clamp, holds it up and spins it, taps it twice with his right clamp, nods, puts it away"""
+    t = _tl(i, n); p = base()
+    up = seg(t, 0.0, 0.15) * (1 - seg(t, 0.85, 1.0))
+    held = {'wrist': _clamp_to_wrist((1.20, -0.85, 2.38), (-0.10, -0.35, 0.95)), 'pole': (1.0, 0.2, -0.3), 'hand': (-0.15, -0.35, 0.95), 'spin': 0.0}
+    p['arm_L'] = {c: lerp(ARM_L_REF[c], held[c], up) for c in held}
+    if 0.02 < t < 0.98:
+        p['pgear'] = {'scale': (max(1e-4, 1.6 * smooth(up * 1.4)),) * 3, 'spin': 360.0 * seg(t, 0.15, 0.40) + 40.0 * bump(t, 0.45, 0.48) + 40.0 * bump(t, 0.58, 0.61)}
+    tap = seg(t, 0.36, 0.44) * (1 - seg(t, 0.66, 0.75))
+    hit = bump(t, 0.43, 0.50) + bump(t, 0.56, 0.63)
+    tgt = {'wrist': _clamp_to_wrist((0.55, -1.15, 3.25 - 0.22 * hit), (0.65, -0.30, -0.45)), 'pole': (-0.6, 0.3, -1.0), 'hand': (0.55, -0.30, -0.45), 'spin': 0.0}
+    p['arm_R'] = {c: lerp(ARM_R_REF[c], tgt[c], tap) for c in tgt}
+    look(p, yaw=12.0 * up, pitch=9.0 * up - 6.0 * bump(t, 0.75, 0.85), roll=-3 * up, eyes=(0.04 * up, -0.03 * up))
+    p['torso']['rot'] = (3.0 * up, 0, -4.0 * up)
+    if 0.75 <= t <= 0.85:
+        p['face_n']['scale'] = (1.2, 1.0, 1.2)
+    p['props']['core_glow'] = 1.0 + 0.25 * hit; p['props']['eye_glow'] = 1.0 + 0.12 * up
+    return base() if t >= 1.0 else p
+
+
+SC_X, SC_Y = (0.51, 0.109, 0.03), (0.0, -1.15, 2.05)
+
+
+def c_read_scroll(i, n=20):
+    """unrolls a scroll in front of his chest, reads it (eyes scan the lines), nods, rolls it up and puts it away"""
+    t = _tl(i, n); p = base()
+    up = seg(t, 0.0, 0.15) * (1 - seg(t, 0.85, 1.0))
+    s_ = 0.45 + 0.90 * seg(t, 0.08, 0.20) * (1 - seg(t, 0.78, 0.88))
+    if 0.02 < t < 0.98:
+        p['pscroll'] = {'scale': (max(1e-4, s_ * smooth(up * 1.3)),) * 3}
+    endR = tuple(c - s_ * x for c, x in zip(SC_Y, SC_X)); endL = tuple(c + s_ * x for c, x in zip(SC_Y, SC_X))
+    hR, hL = (0.45, -0.25, 0.85), (-0.45, -0.25, 0.85)
+    p['arm_R'] = {c: lerp(ARM_R_REF[c], v, up) for c, v in {'wrist': _clamp_to_wrist(add(endR, (0, -0.02, -0.22)), hR), 'pole': (-1.0, 0.2, -0.3), 'hand': hR, 'spin': 0.0}.items()}
+    p['arm_L'] = {c: lerp(ARM_L_REF[c], v, up) for c, v in {'wrist': _clamp_to_wrist(add(endL, (0, -0.02, -0.22)), hL), 'pole': (1.0, 0.2, -0.3), 'hand': hL, 'spin': 0.0}.items()}
+    scan = math.sin(TAU * 2.5 * seg(t, 0.22, 0.68)) if 0.22 <= t <= 0.68 else 0.0
+    line = 0.03 * seg(t, 0.22, 0.68)
+    look(p, yaw=4.0 * scan * up, pitch=11.0 * up + 5 * bump(t, 0.70, 0.80), eyes=(0.05 * scan * up, (-0.03 - line) * up))
+    p['torso']['rot'] = (3.0 * up, 0, 0)
+    if 0.70 <= t <= 0.84:
+        p['face_n']['scale'] = (1.2, 1.0, 1.2)
+    blink_at(p, round(t * 48), 30)
+    return base() if t >= 1.0 else p
+
+
+PLANT_AT = (-1.72, -0.40, 0.0)
+
+
+def c_water_plant(i, n=24):
+    """a little potted plant pops up by his right foot; he lowers his right clamp with a watering can, tips it, the plant perks up"""
+    t = _tl(i, n); p = base()
+    pl = seg(t, 0.0, 0.12) * (1 - seg(t, 0.90, 1.0))
+    grow = 1.0 + 0.25 * seg(t, 0.62, 0.80)
+    if 0.02 < t < 0.98:
+        p['pplant'] = {'loc': PLANT_AT, 'scale': (max(1e-4, pl * grow),) * 3}
+    hold = seg(t, 0.05, 0.25) * (1 - seg(t, 0.85, 1.0))
+    over = seg(t, 0.22, 0.35) * (1 - seg(t, 0.68, 0.80))
+    clamp = lerp((-1.30, -0.38, 1.75), (-1.40, -0.45, 2.05), over)
+    hand = (-0.12, -0.12, -1.0)
+    tgt = {'wrist': _clamp_to_wrist(clamp, hand), 'pole': (-1.0, 0.2, 0.3), 'hand': hand, 'spin': 0.0}
+    p['arm_R'] = {c: lerp(ARM_R_REF[c], tgt[c], hold) for c in tgt}
+    pour = seg(t, 0.32, 0.40) * (1 - seg(t, 0.62, 0.70))
+    if 0.04 < t < 0.96:
+        p['pcan'] = {'scale': (max(1e-4, smooth(hold * 1.5)),) * 3, 'spin': 38.0 * pour}
+    if pour > 0.7:
+        p['pdrops'] = {'scale': SHOW}
+    look(p, yaw=-18.0 * hold, pitch=13.0 * hold, roll=4 * hold, eyes=(-0.05 * hold, -0.04 * hold))
+    p['torso']['rot'] = (4.0 * hold, 0, 3.0 * hold)
+    if t >= 0.70:
+        p['face_n']['scale'] = (1.25, 1.0, 1.25)
+        p['props']['eye_glow'] = 1.15
+    return base() if t >= 1.0 else p
+
+
+CHEER_UP_R = {'wrist': (-1.30, -0.30, 3.70), 'pole': (-0.4, 0.3, -1.0), 'hand': (-0.15, -0.1, 1.0), 'spin': 15.0}
+CHEER_UP_L = {'wrist': (1.30, -0.30, 3.55), 'pole': (0.4, 0.3, -1.0), 'hand': (0.2, -0.1, 1.0), 'spin': -20.0}
+
+
+def c_cheer(i, n=16):
+    """both clamps up, two hops, the beaming face"""
+    t = _tl(i, n); p = base()
+    up = seg(t, 0.0, 0.18) * (1 - seg(t, 0.82, 1.0))
+    pump = 0.12 * math.sin(TAU * 2 * seg(t, 0.15, 0.80))
+    arms_to(p, dict(CHEER_UP_R, wrist=add(CHEER_UP_R['wrist'], (0, 0, pump))), dict(CHEER_UP_L, wrist=add(CHEER_UP_L['wrist'], (0, 0, -pump))), up)
+    air = 0.0; sq = 0.0
+    for a, b in ((0.18, 0.44), (0.48, 0.74)):
+        if a <= t <= b:
+            air = math.sin(math.pi * (t - a) / (b - a))
+        sq += bump(t, a - 0.06, a + 0.02) + bump(t, b - 0.02, b + 0.06)
+    p['root']['loc'] = (0, 0, 0.38 * air - 0.08 * sq)
+    for k, ref in (('leg_R', LEG_R_REF), ('leg_L', LEG_L_REF)):
+        p[k] = dict(ref, ankle=add(ref['ankle'], (0, -0.04 * air, 0.14 * air + 0.08 * sq)), pitch=-12 * air)
+    p['chest']['scale'] = (1 + 0.05 * sq - 0.02 * air, 1 + 0.05 * sq, 1 - 0.07 * sq + 0.04 * air)
+    p['head']['rot'] = add(HEAD_REF, (-8 * air + 4 * sq, 0, 0)); p['crest']['rot'] = (-8 * air + 9 * sq, 0, 0)
+    if 0.08 <= t <= 0.88:
+        p['face_n']['scale'] = HIDE; p['face_h']['scale'] = SHOW
+        p['eye_R']['scale'] = HIDE; p['eye_L']['scale'] = HIDE
+    p['props']['core_glow'] = 1.0 + 0.4 * up; p['props']['eye_glow'] = 1.2
+    return base() if t >= 1.0 else p
+
+
+def c_facepalm(i, n=16):
+    """his right clamp comes up over his eyes, head drops into it, a slow head shake, a sweat drop, then back"""
+    t = _tl(i, n); p = base()
+    up = seg(t, 0.0, 0.25) * (1 - seg(t, 0.82, 1.0))
+    tgt = {'wrist': _clamp_to_wrist((-0.30, -1.05, 3.30), (0.35, -0.35, 0.85)), 'pole': (-0.8, 0.2, -0.6), 'hand': (0.35, -0.35, 0.85), 'spin': 30.0}
+    p['arm_R'] = {c: lerp(ARM_R_REF[c], tgt[c], up) for c in tgt}
+    shake = math.sin(TAU * 1.5 * seg(t, 0.35, 0.75)) * bump(t, 0.33, 0.77) if 0.33 <= t <= 0.77 else 0.0
+    p['head']['rot'] = add(HEAD_REF, (16.0 * up, 0, 9.0 * shake))
+    p['torso']['rot'] = (7.0 * up, 0, 0); p['crest']['rot'] = (6.0 * up, 0, 0)
+    p['arm_L'] = dict(ARM_L_REF, wrist=add(ARM_L_REF['wrist'], (0.05 * up, 0, -0.08 * up)))
+    plant(p, 0.05 * up)
+    if 0.20 <= t <= 0.86:
+        p['face_n']['scale'] = HIDE; p['face_w']['scale'] = SHOW
+        eyes_blink(p, 1.0)
+    ds = seg(t, 0.40, 0.50) * (1 - seg(t, 0.80, 0.86))
+    if ds > 0:
+        p['sweat']['scale'] = (max(1e-4, ds),) * 3; p['sweat']['loc'] = (0, 0, -0.10 * seg(t, 0.5, 0.8))
+    p['props']['eye_glow'] = 1.0 - 0.3 * up; p['props']['core_glow'] = 1.0 - 0.25 * up
+    return base() if t >= 1.0 else p
+
+
+def c_peek(i, n=16):
+    """leans in from the screen-left edge of his cell (the rest of him out of sight), looks at you, blinks, smiles, leans back out"""
+    t = _tl(i, n); p = base()
+    inn = seg(t, 0.0, 0.25) * (1 - seg(t, 0.78, 1.0))
+    p['root']['loc'] = (lerp(-4.8, -2.85, inn), 0, 0.0)
+    p['root']['rot'] = (0, 24.0 * inn, 0)
+    la = LEG_L_REF['ankle']
+    p['leg_L'] = dict(LEG_L_REF, ankle=(la[0] + 0.15 * inn, la[1], la[2] + 0.55 * inn), pitch=-10 * inn)
+    p['arm_L'] = {'wrist': lerp(ARM_L_REF['wrist'], (1.55, -0.50, 2.70), inn), 'pole': (1.0, 0.1, -0.2), 'hand': lerp(ARM_L_REF['hand'], (0.6, -0.4, 0.6), inn), 'spin': 0.0}
+    p['arm_R'] = dict(ARM_R_DOWN)
+    tilt = 6.0 * bump(t, 0.35, 0.65)
+    look(p, yaw=10.0 * inn, pitch=-4.0 * inn, roll=tilt, eyes=(0.05 * inn, 0.02 * inn))
+    if 0.32 <= t <= 0.75:
+        p['face_n']['scale'] = (1.25, 1.0, 1.3)
+    blink_at(p, round(t * 48), 22)
+    return p
+
+
+TREE2_N = 60
+TREE2_RX, TREE2_RY = 1.32, 1.65   # the loop he walks round the tree, in BU: as wide as the cell allows with his claws held in
+TREE2_CX = -0.38               # the loop sits a little to screen left of his start: the cell has more room on that side (his crest and the right claw reach further right)
+TREE2_C = (TREE2_CX, TREE2_RY * math.sqrt(1 - (TREE2_CX / TREE2_RX) ** 2))   # the tree stands behind his start, at the middle of the loop; the loop is an ellipse through his start point, its nearest point to us
+TREE2_S = 0.75
+TREE2_STAR = 1.70 * TREE2_S + 0.10
+TREE2_STEP_IN = (0.62, 1.15)   # where he stands to put the star on, from the tree: his right shoulder is in line with the star, as close as the chest allows
+_PHI0 = math.degrees(math.atan2(-TREE2_C[1] / TREE2_RY, -TREE2_C[0] / TREE2_RX))     # his start (the origin) on the ellipse
+TREE2_PHI_IN, TREE2_PHI_OUT = -250.0, -290.0                                        # where the loop turns in to the star spot, and where it comes back out
+# both claws are carried high and in front of the chest while he walks (the tree top is about z 1.45; nothing of his is lower than that near it)
+CARRY_R = {'wrist': (-0.72, -1.02, 2.15), 'pole': (-0.6, 0.2, -1.0), 'hand': (0.10, -0.25, 0.95), 'spin': 0.0}
+CARRY_L = {'wrist': (0.72, -1.02, 2.15), 'pole': (0.6, 0.2, -1.0), 'hand': (-0.10, -0.25, 0.95), 'spin': 0.0}
+
+
+def _wrap(a):
+    return (a + 180.0) % 360.0 - 180.0
+
+
+def _tree_at(phi):
+    r = math.radians(phi)
+    pos = (TREE2_C[0] + TREE2_RX * math.cos(r), TREE2_C[1] + TREE2_RY * math.sin(r))
+    yaw = math.degrees(math.atan2(TREE2_RX * math.sin(r), TREE2_RY * math.cos(r)))
+    return pos, phi + _wrap(yaw - phi)
+
+
+def _star_spot():
+    return (TREE2_C[0] + TREE2_STEP_IN[0], TREE2_C[1] + TREE2_STEP_IN[1])
+
+
+def _arm_mix(a, b, t):
+    return {k_: lerp(a[k_], b[k_], t) for k_ in ('wrist', 'pole', 'hand', 'spin')}
+
+
+def c_tree2(i, n=TREE2_N):
+    """December: pulls a little tree from behind his back, plants it behind him, walks round it, steps up behind it facing us and puts the
+    star on top, walks on round to where he started, eyes twinkle. Fits the normal cell (the loop is a circle that never comes nearer
+    the camera than his start, so the ground line holds). Both claws stay high and in close while he walks, so they never cross the tree."""
+    if i == 0 or i >= n - 1:       # starts and ends on his base stance (the beat comes in and goes out with no pop)
+        return santa(base())
+    p = santa(base())
+    pos, yaw = (0.0, 0.0), 0.0
+    tree = None; star = None
+    P_PULL, P_WALK1, P_STAR, P_WALK2, P_HOME, P_TW = 0, 10, 25, 34, 49, 52
+    # the raised arm eases down to the carry pose (no snap), the left one joins it after the pull and both ease back at the end
+    p['arm_R'] = _arm_mix(ARM_R_REF, CARRY_R, smooth(i / 6.0))
+    p['arm_L'] = _arm_mix(ARM_L_DOWN, CARRY_L, smooth((i - 9) / 8.0) * (1 - smooth((i - 46) / 8.0)))
+    if i < P_WALK1:
+        keys_c = [(0, (1.55, 0.05, 0.92)), (3, (1.10, 0.80, 1.60)), (6, (1.45, -0.20, 2.10)), (8, (1.30, 0.10, 1.60)), (10, (1.55, 0.05, 0.92))]
+        cl = track(i, keys_c)
+        hd = track(i, [(0, (0.05, -0.12, -1.0)), (3, (0.2, 0.8, -0.5)), (6, (0.1, -0.3, -1.0)), (10, (0.05, -0.12, -1.0))])
+        p['arm_L'] = dict(ARM_L_DOWN, wrist=_clamp_to_wrist(cl, hd), hand=hd, pole=(1.0, 0.4, 0.1))
+        p['torso']['rot'] = (0, 0, track(i, [(0, 0.0), (3, 14.0), (6, -2.0), (9, 0.0)]))
+        look(p, yaw=track(i, [(0, 0.0), (3, 20.0), (6, 12.0), (9, 0.0)]), pitch=track(i, [(0, 0.0), (6, 6.0), (9, 0.0)]))
+        if 3 <= i < 8:
+            s_ = TREE2_S * (0.3 + 0.7 * smooth((i - 3) / 3))
+            tree = ((cl[0], cl[1], max(0.0, cl[2] - 1.45 * s_)), s_)
+        elif i >= 8:      # tossed behind him and set down (his body hides most of the flight)
+            cl7 = track(7, keys_c); s7 = TREE2_S * (0.3 + 0.7 * smooth(4 / 3.0)); a_ = smooth((i - 7) / 3.0)
+            p7 = (cl7[0], cl7[1], max(0.0, cl7[2] - 1.45 * s7))
+            tree = ((lerp(p7[0], TREE2_C[0], a_), lerp(p7[1], TREE2_C[1], a_), lerp(p7[2], 0.0, a_) + 0.5 * math.sin(math.pi * a_)), lerp(s7, TREE2_S, a_))
+    else:
+        tree = ((TREE2_C[0], TREE2_C[1], 0.0), TREE2_S)
+    if P_WALK1 <= i < P_STAR:
+        g = (i - P_WALK1) / (P_STAR - P_WALK1)
+        pos, yaw = _tree_at(_PHI0 + (TREE2_PHI_IN - _PHI0) * g)
+        w = smooth((g - 0.75) / 0.25)           # the last steps turn in to the star spot
+        sx, sy = _star_spot(); pos = (lerp(pos[0], sx, w), lerp(pos[1], sy, w))
+        if i < P_WALK1 + 2:     # the first steps turn him from facing us
+            yaw = lerp(0.0, yaw, (i - P_WALK1 + 1) / 3)
+        arms = (p['arm_R'], p['arm_L'])
+        tree_gait(p, (i - P_WALK1) / 4.2, stride=0.70, lift=0.18)
+        p['arm_R'], p['arm_L'] = arms            # the claws stay carried (the gait would swing them out)
+    elif P_STAR <= i < P_WALK2:
+        pos = _star_spot()
+        _, ytr = _tree_at(TREE2_PHI_IN)
+        k = i - P_STAR
+        yaw = lerp(ytr, -360.0, smooth(min(1.0, k / 2)))
+        top = (TREE2_C[0] - pos[0], TREE2_C[1] - pos[1], TREE2_STAR)
+        lt = _rz(top, -yaw)                       # into his root frame
+        cR0 = add(CARRY_R['wrist'], tuple(0.4 * c for c in CARRY_R['hand']))
+        cR = track(k, [(0, cR0), (2, (-0.55, -0.90, 2.45)), (4, add(lt, (0, 0, 0.32))), (5, add(lt, (0, 0, 0.03))), (7, add(lt, (0, 0.20, 0.25))), (9, cR0)])
+        hR = track(k, [(0, CARRY_R['hand']), (2, (0.1, -0.6, 0.6)), (4, (0.3, -0.7, -0.3)), (5, (0.3, -0.7, -0.4)), (9, CARRY_R['hand'])])
+        p['arm_R'] = dict(ARM_R_DOWN, wrist=_clamp_to_wrist(cR, hR), hand=hR, pole=track(k, [(0, CARRY_R['pole']), (3, (-1.0, 0.4, -0.2)), (7, (-1.0, 0.4, -0.2)), (9, CARRY_R['pole'])]))
+        look(p, pitch=track(k, [(0, 0.0), (4, 10.0), (7, 4.0), (9, 0.0)]))
+        p['torso']['rot'] = (track(k, [(0, 0.0), (4, 8.0), (9, 0.0)]), 0, 0)
+        if 1 <= k < 5:
+            w = _rz(cR, yaw)
+            star = ((pos[0] + w[0], pos[1] + w[1], w[2]), smooth(k / 2))
+        if k == 5:
+            p['face_n']['scale'] = (1.2, 1.0, 1.2)
+    elif P_WALK2 <= i < P_HOME:
+        g = (i - P_WALK2) / (P_HOME - P_WALK2)
+        pos, yaw = _tree_at(TREE2_PHI_OUT + (_PHI0 - 360.0 - TREE2_PHI_OUT) * g)
+        w = 1 - smooth(g / 0.25)                # the first steps turn out of the star spot
+        sx, sy = _star_spot(); pos = (lerp(pos[0], sx, w), lerp(pos[1], sy, w))
+        if i < P_WALK2 + 2:
+            yaw = lerp(-360.0, yaw, (i - P_WALK2 + 1) / 3)
+        arms = (p['arm_R'], p['arm_L'])
+        tree_gait(p, (i - P_WALK2) / 4.2, stride=0.70, lift=0.18)
+        p['arm_R'], p['arm_L'] = arms            # the claws stay carried (the gait would swing them out)
+    elif i >= P_HOME:
+        pos = (0.0, 0.0)
+        _, y0 = _tree_at(_PHI0 - 360.0)
+        yaw = lerp(y0, -360.0, smooth(min(1.0, (i - P_HOME + 1) / 3)))
+        up = smooth((i - P_TW) / 5)
+        p['arm_R'] = _arm_mix(CARRY_R, ARM_R_REF, up)
+        twinkle(p, (i - P_TW) / (n - 1 - P_TW))
+        if i >= P_TW:
+            p['face_n']['scale'] = (1.2, 1.0, 1.2)
+    if i >= P_STAR + 5:
+        star = ((TREE2_C[0], TREE2_C[1], TREE2_STAR), 1.0)
+    walking = P_WALK1 <= i < P_STAR or P_WALK2 <= i < P_HOME
+    side = abs(math.sin(math.radians(yaw)))                 # 1 when he is side-on to us: then his near foot would reach past the ground line,
+    pos = (pos[0], pos[1] + 0.45 * side)                    # so he stands a little further back and with his feet closer together
+    for s_ in ('R', 'L'):                                   # (walking: feet closer too, and a toe never dips under the ground line)
+        a = p['leg_' + s_]
+        narrow = (0.50 if walking else 1.0) * (1.0 - 0.45 * side)
+        p['leg_' + s_] = dict(a, ankle=(a['ankle'][0] * narrow, a['ankle'][1], a['ankle'][2]),
+                              **({'pitch': 0.0, 'yaw': 0.2 * a['yaw']} if walking else {}))
+    gone = 1 - smooth((i - 44) / 6)                          # the tree and star shrink away at the end, they do not blink out
+    p['root']['rot'] = (0, 0, yaw)
+    # turning in place at home he is a pixel too low at 1x (cell 50 crossed the border): a small lift over those few cells
+    p['root']['loc'] = (pos[0] + p['root']['loc'][0], pos[1] + p['root']['loc'][1], p['root']['loc'][2] + 0.07 * bump(i, 48, 52))
+    if tree:
+        p['xtree'] = {'loc': tree[0], 'scale': (max(1e-4, tree[1] * gone),) * 3}
+    if star:
+        sl = (star[0][0], star[0][1], star[0][2] * max(0.02, gone)) if i >= P_STAR + 5 else star[0]
+        p['xstar'] = {'loc': sl, 'scale': (max(1e-4, star[1] * gone),) * 3}
+    return p
+
+
+def c_xmas_eyes(i, n=12):
+    """December: the idle stance, eyes twinkle amber -> red -> green -> red -> green -> amber"""
+    p = santa(base())
+    if 0 < i < n - 1:
+        twinkle(p, i / (n - 1))
+    return p
+
+
+def c_doze(i, n=32):
+    """fall asleep standing (cells 0-15) then wake with a start (16-31): one row, so `doze`, `fall-asleep` and `wake-up` share it"""
+    return c_fall_asleep(i, 16) if i < 16 else c_wake_up(i - 16, 16)
+
+
+_A = lambda ms, m: [(k, ms) for k in range(m)]
+_DOZE_SEQ = [(k, 110) for k in range(15)] + [(15, 1800)] + [(16, 600)] + [(k, 90) for k in range(17, 32)]
+ACTS_CLIPS = {
+    'd_doze': (32, False, c_doze, {}),
+    'd_tinker_gear': (20, False, c_tinker_gear, {}),
+    'd_read_scroll': (20, False, c_read_scroll, {}),
+    'd_water_plant': (24, False, c_water_plant, {}),
+    'd_cheer': (16, False, c_cheer, {}),
+    'd_facepalm': (16, False, c_facepalm, {}),
+    'd_peek': (16, False, c_peek, {}),
+}
+SEASON_CLIPS = {'d_xtree': (TREE2_N, False, c_tree2, {}), 'd_xeyes': (12, False, c_xmas_eyes, {})}
+ATLAS_ROWS += [
+    # the doze is one row: cells 0-15 fall asleep (nods off standing, Z's), 16-31 wake with a start; `fall-asleep` and `wake-up` are aliases of it
+    ('doze', ACTS_A, 0, 'd_doze', 32, False, 0, _DOZE_SEQ),
+    ('tinker-gear', ACTS_A, 1, 'd_tinker_gear', 20, False, 0, _A(110, 20)),
+    ('read-scroll', ACTS_A, 2, 'd_read_scroll', 20, False, 0, _A(130, 20)),
+    ('water-plant', ACTS_B, 0, 'd_water_plant', 24, False, 0, _A(110, 24)),
+    ('cheer', ACTS_B, 1, 'd_cheer', 16, False, 0, _A(80, 16)),
+    ('facepalm', ACTS_B, 2, 'd_facepalm', 16, False, 0, _A(110, 16)),
+    ('peek', ACTS_B, 3, 'd_peek', 16, False, 0, _A(110, 16)),
+]
+ATLAS_ALIASES += [
+    ('fall-asleep', 'doze', False, 15, [(k, 110) for k in range(15)] + [(15, 400)]),
+    ('wake-up', 'doze', False, 0, [(15, 300)] + [(16, 600)] + [(k, 90) for k in range(17, 32)]),
+]
+# the December rows: only the Christmas set carries them (tools/atlas.py adds them when it builds --season christmas)
+_TREE_SEQ = [(k, 90) for k in range(TREE2_N)]
+_TREE_SEQ[0] = (0, 240); _TREE_SEQ[30] = (30, 260); _TREE_SEQ[-1] = (0, 300)     # the last cell is the base stance again: col 0
+SEASON_ROWS = [
+    ('xmas-tree', TREE_ATLAS, 0, 'd_xtree', TREE2_N, False, 0, _TREE_SEQ),
+    ('xmas-eyes', TREE_ATLAS, 1, 'd_xeyes', 12, False, 0, [(0, 120)] + [(k, 95) for k in range(1, 11)] + [(11, 120), (0, 200)]),
+]
+
+
+def _air(fn, m):
+    """cells where both feet leave the ground (root lift plus the higher-placed ankle): they keep the shared window, like the hop's"""
+    out = set()
+    for i in range(m):
+        p = fn(i, m)
+        lift = p['root']['loc'][2] + min(p['leg_R']['ankle'][2] - LEG_R_REF['ankle'][2], p['leg_L']['ankle'][2] - LEG_L_REF['ankle'][2])
+        if lift > 0.06:
+            out.add(i)
+    return out
+
+
+ACTS_AIR = {'cheer': _air(c_cheer, 16), 'doze': {16 + k for k in _air(lambda i, n: c_wake_up(i, 16), 16)}}
+ACTS_AIR['wake-up'] = ACTS_AIR['doze']          # the alias shares the doze row's cells
+DESKTOP_CLIPS.update(ACTS_CLIPS)
+DESKTOP_CLIPS.update(SEASON_CLIPS)
+ACTS_FIXED = {'peek', 'xmas-tree'}              # one window for every cell: peek leaves the cell on purpose, the tree walks in depth (no anchor-row feet)
+
+
 def c_head_angles(i, n=21):
     """Web gaze sheet in row-major order: left to right, then up to down."""
     row, col = divmod(i, 7)

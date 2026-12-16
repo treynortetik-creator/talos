@@ -143,7 +143,7 @@ public enum SessionSwitcher {
         return "Its input box holds text that may include an old line from Talos. Clear it here."
       }
       if waiting == WorkerNotice.refusedKind {
-        return "Talos can't send it messages: its screen shows something Talos doesn't recognise. If it stays that way, your main agent answers your messages. See what it is here."
+        return "Talos can't send it messages: its screen shows something Talos doesn't recognise. If it stays that way, your messages wait for it. You can have Main take them from the card. See what it is here."
       }
       if waiting == WorkerNotice.enterUncertainKind {
         return "Talos pressed Enter as a prompt appeared here. Check what it approved here."

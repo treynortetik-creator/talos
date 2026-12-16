@@ -3,7 +3,7 @@ import Foundation
 /// The deaf-thread alarm (packages/protocol/src/deaf-thread.ts; the Linux supervisor has the same in `deaf-watch.ts`'s place, see
 /// docs/FOLLOWUPS.md). A thread's own session shows something Talos does not recognise (a row under the input box that Claude Code never
 /// draws there, no input box, a box not at column 0), so the typing guard (`KeyGuard`) refuses every key; the thread's messages, scheduled
-/// runs and card taps then go to Main, and the only sign used to be one quiet line. This is the clock behind a louder one: the pane is
+/// runs and card taps then wait: a scheduled run goes to Main, a message waits for the owner's choice ("Have Main take it"), and the only sign used to be one quiet line. This is the clock behind a louder one: the pane is
 /// read every tick whether or not anything wants to type, so the alarm does not wait for traffic (a thread that only ever gets scheduled
 /// runs is as deaf as one that gets messages).
 public struct DeafWatch: Equatable, Sendable {
@@ -238,7 +238,7 @@ extension WorkerNotice {
   /// The one line a thread gets after `DeafWatch.noticeAfter` seconds of refusals. No place to go and no jargon: what is wrong, what
   /// happens to the owner's messages meanwhile.
   public static func deafLine(name: String, id: String) -> String {
-    "The \(deafName(name, id: id)) thread has something on its screen Talos doesn't recognise, so Talos can't send it messages right now. If it stays that way, your main agent answers your messages."
+    "The \(deafName(name, id: id)) thread has something on its screen Talos doesn't recognise, so Talos can't send it messages right now. If it stays that way, your messages wait for it. You can have Main take them from the card."
   }
 
   /// The line when typing works again, with what Main answered meanwhile (nothing said of a kind that was zero).

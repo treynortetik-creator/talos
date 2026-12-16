@@ -109,6 +109,7 @@ import {
 import { SearchFilters, SearchHit, SearchIndexState, SearchSort } from './search.ts'
 import {
   CommandName,
+  CommandSource,
   MAX_CONTROL_ARGS,
   SessionControlAction,
   SessionInventory,
@@ -120,6 +121,7 @@ import { CappedAgentsSnapshot } from './session-agents.ts'
 import { PHONE_PATCH_ENTRIES } from './settings-table.ts'
 import { ShareContent } from './share.ts'
 import { SPEAK_MAX_PARTS } from './speak.ts'
+import { WAITING_HASH_MAX } from './status-waiting.ts'
 import { MAX_THREAD_SESSION_STATES, ThreadSessionStateItem, WorkersStatus } from './thread-sessions.ts'
 import { TurnPushFrame } from './turn-push.ts'
 import { UndoMark, UndoRequestFrame, UndoRequestResultFrame } from './undo.ts'
@@ -660,7 +662,7 @@ export const SessionControlFrame = ownerFrame('session.control', {
   action: SessionControlAction, // `action:'model'` was dropped in rev 2: a model switch is command 'model'
   turn_id: z.string().min(1).max(64).optional(), // required for stop: the turn the phone showed
   command: CommandName.optional(), // builtin name, only with action 'command'
-  source: z.literal('builtin').optional(), // required with action 'command': controls are keyed on (source, name)
+  source: CommandSource.optional(), // required with command and type_command, keyed on (source, name); `command` takes builtin only (superRefine), `type_command` the listed row's own source
   args: z.string().max(MAX_CONTROL_ARGS).optional(),
   stepup: z.unknown().optional(), // old apps only (the passkey step-up, removed 2026-11-14): accepted, never read
   agent_id: z.string().min(1).max(80).optional(), // required for agent_stop: the row the phone showed (SUBAGENTS.md)
@@ -679,7 +681,13 @@ export const SessionControlFrame = ownerFrame('session.control', {
   if (!named && f.command !== undefined)
     ctx.addIssue({ code: 'custom', path: ['command'], message: 'only command takes command' })
   if (named !== (f.source !== undefined))
-    ctx.addIssue({ code: 'custom', path: ['source'], message: "command takes source 'builtin'; other actions none" })
+    ctx.addIssue({
+      code: 'custom',
+      path: ['source'],
+      message: 'command and type_command take a source; other actions none',
+    })
+  if (f.action === 'command' && f.source !== undefined && f.source !== 'builtin')
+    ctx.addIssue({ code: 'custom', path: ['source'], message: "command takes source 'builtin'" })
 })
 export const SessionControlResultFrame = frame('session.control.result', {
   control_id: Ulid,
@@ -708,7 +716,13 @@ export const SessionSpawnFrame = ownerFrame('session.spawn', {
 
 /** `cancel_wake` removes one pending `wake_me` timer (`wake_id`) of that thread's session, or of main when `thread_id` is main's. */
 export const REWIND_FEATURE = 'chat-rewind/1'
-export const ThreadSessionAction = z.enum(['park', 'resume', 'restart', 'fresh', 'cancel_wake', 'rewind'])
+/**
+ * `main_take` is the owner's tap on a thread's "N messages waiting · Have Main take it" line: it hands the messages parked for that thread to
+ * Main (never automatic). It names the list the owner saw by `ids_hash`; the bridge refuses it when the list changed since. An older relay's
+ * enum does not know it and refuses the whole frame, so an app sends it only to a relay that lists MAIN_TAKE_FEATURE.
+ */
+export const MAIN_TAKE_FEATURE = 'main-take/1'
+export const ThreadSessionAction = z.enum(['park', 'resume', 'restart', 'fresh', 'cancel_wake', 'rewind', 'main_take'])
 export type ThreadSessionActionT = z.infer<typeof ThreadSessionAction>
 export const ThreadSessionControlFrame = ownerFrame('thread.session.control', {
   control_id: Ulid,
@@ -716,10 +730,16 @@ export const ThreadSessionControlFrame = ownerFrame('thread.session.control', {
   action: ThreadSessionAction,
   wake_id: z.string().max(64).optional(), // cancel_wake only; the bridge checks the id and that the wake is that lane's
   message_id: MsgId.optional(),
-}).refine((f) => (f.action === 'rewind') === (f.message_id !== undefined), {
-  path: ['message_id'],
-  message: 'only rewind names a message',
+  ids_hash: z.string().min(1).max(WAITING_HASH_MAX).optional(), // main_take only: the hash of the waiting list the owner saw
 })
+  .refine((f) => (f.action === 'rewind') === (f.message_id !== undefined), {
+    path: ['message_id'],
+    message: 'only rewind names a message',
+  })
+  .refine((f) => (f.action === 'main_take') === (f.ids_hash !== undefined), {
+    path: ['ids_hash'],
+    message: 'only main_take names a list',
+  })
 export const WorkersStatusFrame = frame('workers.status', { status: WorkersStatus })
 
 // ---- Phone recovery -----------------------------------------------------------------------------------------------

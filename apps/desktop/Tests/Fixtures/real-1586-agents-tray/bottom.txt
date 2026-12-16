@@ -1,0 +1,9 @@
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── talos-trial ─
+❯ 
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Talos: Opus 5.5                                                                                                                                                         ✔ Update installed · Restart to update
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · ↓ to manage
+
+  ⏺ main
+  ◯ general-purpose  Reading sample notes aaa bbb and ccccc dd                                                                                                                          2m 26s · ↓ 126.9k tokens
+  ◯ general-purpose  Checking sample items in note.txt xx                                                                                                                                2m 16s · ↓ 80.2k tokens

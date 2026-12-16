@@ -61,6 +61,12 @@ public final class LoadedAtlas {
         if case .failure(let e) = a.load(.talosLife) { return .failure(e) }
         a.images[.talosLife] = nil
       }
+      // The acts and December's tree the same way: validated now, decoded again while one of their clips plays and dropped by the sprite
+      // when it ends or another sheet starts (`Sheet.isTransient`).
+      for sheet in [CompanionAtlas.Sheet.talosActsA, .talosActsB, .talosTree] where manifest.clips.values.contains(where: { $0.sheet == sheet }) {
+        if case .failure(let e) = a.load(sheet) { return .failure(e) }
+        a.images[sheet] = nil
+      }
       // The idle loops play all day, so this sheet is loaded now (a bad or missing file is named at once) and kept.
       if manifest.clips.values.contains(where: { $0.sheet == .talosLoops }) {
         if case .failure(let e) = a.load(.talosLoops) { return .failure(e) }
@@ -133,6 +139,10 @@ public final class LoadedAtlas {
 
   /// What went wrong with a sheet that was asked for and failed, so the view can say so.
   public var firstFailure: LoadError? { CompanionAtlas.Sheet.allCases.compactMap { failures[$0] }.first }
+
+  /// Gives back one decoded sheet. A failure record stays (a sheet that failed is still failed); a sheet that is dropped and asked
+  /// for again is read from disk again.
+  public func drop(_ s: CompanionAtlas.Sheet) { images[s] = nil }
 
   public func release() { images.removeAll() }
 }

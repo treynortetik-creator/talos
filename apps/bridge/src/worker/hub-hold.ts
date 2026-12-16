@@ -104,7 +104,8 @@ export async function holdForHub(
 }
 
 export const realHold = (verdict: () => Verdict): HoldDeps => ({
-  now: () => Date.now(),
+  // monotonic: the budget is elapsed time, so a wall clock set back (or forward) while a send waits cannot stretch or shorten it
+  now: () => performance.now(),
   sleep: (ms, signal) =>
     new Promise((resolve) => {
       if (signal?.aborted) return resolve()

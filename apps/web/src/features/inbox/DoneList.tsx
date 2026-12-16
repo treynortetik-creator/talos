@@ -7,6 +7,7 @@ import { Button } from '../../ui/index.ts'
 import { useNow } from '../cards/util.ts'
 import { fetchDone, restoreInboxItem } from './done.ts'
 import { sourceLabel } from './EventRow.tsx'
+import { unreadableNotice } from './logic.ts'
 import { SourceAvatar } from './sourceIcon.tsx'
 
 export function DoneList() {
@@ -16,6 +17,7 @@ export function DoneList() {
   const now = useNow(60_000)
   const [fetched, setFetched] = useState<InboxItemT[] | null>(null)
   const [cut, setCut] = useState(false)
+  const [unreadable, setUnreadable] = useState(0)
   const [error, setError] = useState(false)
   const [loading, setLoading] = useState(false)
   const [note, setNote] = useState<string | null>(null)
@@ -27,6 +29,7 @@ export function DoneList() {
       const r = await fetchDone(client)
       setFetched(r.items)
       setCut(r.truncated)
+      setUnreadable(r.unreadable)
     } catch {
       setError(true)
       setFetched((cur) => cur ?? [])
@@ -78,6 +81,15 @@ export function DoneList() {
           Showing the 200 newest. Older finished items are not listed here.
         </p>
       ) : null}
+      {unreadable > 0 ? (
+        <p
+          role="status"
+          data-testid="done-unreadable"
+          className="m-0 rounded-card border border-warn p-3 text-sm text-warn"
+        >
+          {unreadableNotice(unreadable)}
+        </p>
+      ) : null}
       {note ? (
         <p role="status" className="m-0 text-sm text-text-2">
           {note}
@@ -86,7 +98,7 @@ export function DoneList() {
       {items.length === 0 ? (
         error ? null : loading ? (
           <p className="py-12 text-center text-text-2">Loading…</p>
-        ) : (
+        ) : unreadable > 0 ? null : (
           <p className="py-12 text-center text-text-2" data-testid="done-empty">
             Nothing finished yet.
           </p>

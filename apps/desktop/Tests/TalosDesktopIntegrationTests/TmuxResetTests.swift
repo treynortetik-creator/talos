@@ -469,7 +469,8 @@ struct TmuxResetTests {
   }
 
   /// The whole flow: the supervisor gives up on a silent tmux, and "Reset and start" ends the old server and starts again.
-  @Test func resetAndStartEndsTheOldServerAndStartsAgain() throws {
+  // skip: QUARANTINED 2026-12-15, failed in the Delphi nightly, passes 3/3 alone (#1753); FOLLOWUPS Q-SWN, fixer Lemnos
+  @Test(.disabled("quarantined 2026-12-15: load flake; FOLLOWUPS Q-SWN")) func resetAndStartEndsTheOldServerAndStartsAgain() throws {
     var t = Rig.defaultTimings()
     t.promptSettle = 0.6
     let r = try Rig(.tmux, scenario: "main-usage-limit.sh", env: [:], timings: t)
