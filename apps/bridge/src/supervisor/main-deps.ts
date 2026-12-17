@@ -1,6 +1,7 @@
 // What MainSupervisor (main.ts) is given: the host, the clock, the settings and every outside effect, so tests can stand in for each.
 import type { MainLaunchConfig, MainStatus, PtyHost } from '@talos-app/protocol'
 import type { ExpiryLine } from '../sdk-thread/auth-expiry.ts'
+import type { ConnectFn } from './api-reach.ts'
 import type { MacMainHost } from './main-mac-host.ts'
 import type { MainStateExtras } from './main-state.ts'
 import type { MainEvent } from './notices.ts'
@@ -10,6 +11,8 @@ import type { AgentEntry, Blocker } from './takeover.ts'
 export type MainDeps = {
   processEnv?: (pid: number) => Record<string, string> | null // an adopted Main's real one (launch-env.ts adoptedMainEnv)
   paneArgs?: (args: string[], agentDir: string, env: Record<string, string>, session: string) => string[]
+  /** The pane's session id moved (/clear, /resume): the owner's saved permission mode moves with it. */
+  paneModeFollow?: (agentDir: string, env: Record<string, string>, from: string, to: string) => void
   host: PtyHost
   identity: ProcIdentity
   session: string
@@ -36,6 +39,8 @@ export type MainDeps = {
   audit: (event: string, fields?: Record<string, string>) => void
   /** Tells the owner (a desktop notice, a phone line for a stop): notices.ts decides how. Never throws back into the queue. */
   tell?: (e: MainEvent) => void
+  /** Opens and closes one connection to Claude's API host (api-reach.ts); absent: Main never checks the connection itself. */
+  reachConnect?: ConnectFn
   /** Main (SDK) read `authentication_failed`: the line the owner is to be told, or null (sdk-thread/auth-expiry.ts). */
   authExpired?: () => ExpiryLine | null
   /** Who else holds Telegram, the bridge or the Talos channel (takeover.ts), given our own process groups; none = []. */
@@ -76,4 +81,6 @@ export type MainDeps = {
   macSdk?: MacMainHost
   /** A Mac: told `true` at each look of a start that waits for an app that is not there, `false` when that wait is over (app-away-notice.ts). */
   appAway?: (held: boolean) => void
+  /** A Mac: is the app running with no deliberate quit standing (so its `fallback: 1` heartbeat can be trusted)? Absent: the heartbeat alone decides. */
+  appSpeaks?: () => Promise<boolean>
 }

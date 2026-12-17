@@ -25,6 +25,7 @@ import {
   type MainRestartLastT,
   type MainRestartReasonT,
   type MainStatus,
+  NEEDS_YOU_MAIN_STUCK,
   ThreadId,
 } from '@talos-app/protocol'
 import { writeFileAtomic } from '../fsutil.ts'
@@ -571,7 +572,10 @@ export class RestartActor {
   /** The needs-you this file says now, and since when (the wall clock it was first seen at). */
   private noteNeedsYou(): void {
     const st = this.d.status()
-    const label = needsYouLabel(st, this.d.extras())
+    // a real stuck of the SDK host (not a pane supervisor's, which has no outage gate) is the phone's to see but never a screen Main waits on: only this file says it, needsYouLabel (restart rules) does not
+    const label =
+      needsYouLabel(st, this.d.extras()) ??
+      (st.needsYou?.kind === 'stuck' && this.d.extras()?.sdkStuck ? NEEDS_YOU_MAIN_STUCK : null)
     if (label === null) {
       if (this.needsYou !== null) this.file.markDirty()
       this.needsYou = null

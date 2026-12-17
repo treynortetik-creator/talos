@@ -61,6 +61,9 @@ BRIDGE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # bun that printed none, makes it check the running bun itself)
 bun --no-env-file "$BRIDGE_DIR/src/bun-floor.ts" "$(bun --version 2>/dev/null)" || exit 1
 CLI=(bun --no-env-file run "$BRIDGE_DIR/src/cli.ts")
+# A relative home is pinned into the wrapper and .mcp.json, which run from other folders: make it absolute once.
+[ -n "$HOME_DIR" ] || { echo "--home needs a folder" >&2; exit 2; }
+case "$HOME_DIR" in /*) ;; *) HOME_DIR="$PWD/$HOME_DIR" ;; esac
 export TALOS_APP_HOME="$HOME_DIR"
 # The account's real home (from the user database), not $HOME: a run with a fake HOME must not pass for the real default.
 REAL_HOME="$(eval "printf '%s' ~$(id -un)" 2>/dev/null || true)"

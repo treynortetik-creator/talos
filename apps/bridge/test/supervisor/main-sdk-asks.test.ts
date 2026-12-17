@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import type { CardT } from '@talos-app/protocol'
 import { expectAllow, expectDeny, fakeSdkQuery, t } from '@talos-app/testkit'
 import { openHistory } from '../../src/history-store.ts'
-import { MAIN_TURN_FILE, raiseMainWake } from '../../src/main-wake.ts'
+import { MAIN_AGENTS_FILE, MAIN_TURN_FILE, raiseMainWake } from '../../src/main-wake.ts'
 import { seenAll, setApproved } from '../../src/nyx-agents/files.ts'
 import { NO_TURN_MESSAGE } from '../../src/sdk-thread/can-use-tool.ts'
 import { readSupervisorConfig } from '../../src/supervisor/main-config.ts'
@@ -102,7 +102,7 @@ async function world(o: { cards?: boolean; mode?: string; spawn?: boolean } = {}
     onUserDialog: (r: unknown, o: unknown) => Promise<unknown>
     onElicitation: (r: unknown, o: unknown) => Promise<unknown>
   }
-  return { x: h, host, child, opts, audit, tells }
+  return { x: h, host, child, opts, audit, tells, deps }
 }
 
 const permCards = (x: Harness) =>
@@ -202,6 +202,48 @@ describe("Main's asks through canUseTool", () => {
     await eventually(() => expect(expired(w.x, card.id)).toBe(true))
     expect(w.host.turnIdle()).toBe(true)
     expect(existsSync(turnFile)).toBe(false)
+  })
+
+  test("a background notification's result mid-turn leaves a running foreground subagent running and stoppable; the turn's own result ends it", async () => {
+    const w = await world()
+    let mono = 200
+    w.deps.now = () => mono // the agents file's throttle runs on this clock
+    const rows = () =>
+      (
+        JSON.parse(readFileSync(join(w.x.home, MAIN_AGENTS_FILE), 'utf8')).snapshot.rows as Array<{
+          id: string
+          status: string
+          stoppable: boolean
+        }>
+      ).find((r) => r.id === 'fg')
+    mono += 3
+    w.child.say({
+      type: 'system',
+      subtype: 'task_started',
+      session_id: w.child.sessionId,
+      task_id: 'fg',
+      description: 'review',
+      is_backgrounded: false,
+    })
+    await eventually(() => expect(rows()).toMatchObject({ status: 'running', stoppable: true }), t(2000))
+    mono += 3
+    w.child.say({
+      type: 'result',
+      subtype: 'success',
+      result: 'A background task finished.',
+      is_error: false,
+      num_turns: 1,
+      origin: { kind: 'task-notification' },
+    })
+    await new Promise<void>((resolve) => setTimeout(resolve, 50))
+    expect(w.host.turnIdle()).toBe(false) // it was not the turn's end
+    mono += 3
+    await w.host.tick()
+    expect(rows()).toMatchObject({ status: 'running', stoppable: true })
+    mono += 3
+    w.child.finishTurn()
+    await eventually(() => expect(w.host.turnIdle()).toBe(true), t(2000))
+    await eventually(() => expect(rows()).toMatchObject({ status: 'completed', stoppable: false }), t(2000))
   })
 
   test('a notification-origin result that echoes the sent message ends the turn', async () => {

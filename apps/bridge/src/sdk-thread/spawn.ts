@@ -1,4 +1,4 @@
-// Ported from t3code apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts, commit a22a4f9b (MIT, Copyright (c) 2026 T3 Tools Inc.; licence text: THIRD_PARTY_NOTICES.md)
+// Ported from t3code apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts, commit a22a4f9b, and the watcher's PATH prefix from commit 0fa3c084 (MIT, Copyright (c) 2026 T3 Tools Inc.; licence text: THIRD_PARTY_NOTICES.md)
 // How an SDK session's child is started: through the SDK's own `spawnClaudeCodeProcess` option, DETACHED, so the child leads its
 // own process group. That is what the hub's proof needs (the pid of a process in the child's group must equal the entry's
 // `pane_pid`, hub/server.ts checkWorkerProof) and what a stop needs (one signal reaches the child and everything under it).
@@ -36,10 +36,11 @@ export type SpawnDeps = {
 // enters the cwd itself: as a native cwd, a mount that hangs chdir would freeze this process. fd 3 is the pipe only this process
 // holds: the watcher in the group ends the group (SIGTERM, then SIGKILL after 5 s) when it closes, even if this process was killed.
 // The watcher's pid goes back over fd 4, so that this process can end it once the child has ended on its own (it would hold the group
-// open for its 5 s).
+// open for its 5 s). The watcher puts /usr/bin:/bin ahead of the inherited PATH: an earlier entry on a hung mount would block the lookup
+// of `sleep`, so the KILL would never run and a CLI that ignores TERM would outlive Stop (T3 Code 0fa3c084).
 const GROUP_WATCH_SCRIPT = [
   'read -r _ <&4 || exit 1',
-  "{ trap '' TERM; read -r _ <&3; kill -TERM 0; sleep 5; kill -KILL 0; } </dev/null >/dev/null 2>&1 4<&- &",
+  "{ trap '' TERM; PATH=/usr/bin:/bin${PATH:+:$PATH}; read -r _ <&3; kill -TERM 0; sleep 5; kill -KILL 0; } </dev/null >/dev/null 2>&1 4<&- &",
   'echo $! >&4',
   'exec 4<&-',
   'cd -P -- "$1" || exit 125',

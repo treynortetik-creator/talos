@@ -75,8 +75,8 @@ export function slugThreadId(name: string, taken: Set<string>): string {
   return id
 }
 
-export function newThread(name: string, existing: ThreadT[], nowIso: string): ThreadT {
-  const id = slugThreadId(name, new Set(existing.map((t) => t.id)))
+export function newThread(name: string, existing: ThreadT[], nowIso: string, deleted: readonly string[] = []): ThreadT {
+  const id = slugThreadId(name, new Set([...existing.map((t) => t.id), ...deleted]))
   return {
     id,
     name: name.trim(),

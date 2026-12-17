@@ -31,6 +31,12 @@ export function isPassthrough(rt: HooksRuntime, work: boolean): boolean {
   return work && (cfg?.work.retention ?? 'passthrough') === 'passthrough'
 }
 
+/** Slack bot events are addressed to the agent and someone is waiting: the quiet window never holds them for a digest (#1812). */
+const ADDRESSED_KINDS = new Set(['slack.bot_dm', 'slack.bot_mpim', 'slack.bot_mention'])
+function isAddressedToAgent(e: NormalizedEventT): boolean {
+  return e.source === 'slack' && ADDRESSED_KINDS.has(e.kind)
+}
+
 export type RouteInput = { event: NormalizedEventT; rawId: string | null }
 
 /**
@@ -65,7 +71,7 @@ export function storeEvents(rt: HooksRuntime, inputs: RouteInput[]): number {
       e.ts,
       sealEvent(rt.services, e),
       rawId,
-      quiet ? 1 : 0,
+      quiet && !isAddressedToAgent(e) ? 1 : 0,
       isPassthrough(rt, e.work) ? 1 : 0,
       now,
     )
@@ -203,8 +209,9 @@ export async function notifyNewItems(rt: HooksRuntime, thread: string): Promise<
   await rt.services.push.notify({ template: 'reply', thread_id: thread })
 }
 
-export function stripInternal(e: NormalizedEventT): Omit<NormalizedEventT, 'dedup_key' | 'raw_ref'> {
-  const { dedup_key: _d, raw_ref: _r, ...rest } = e
+/** What the apps may see of an event: no dedup key, no raw reference, and no reply target (learned ids stay off the browser). */
+export function stripInternal(e: NormalizedEventT): Omit<NormalizedEventT, 'dedup_key' | 'raw_ref' | 'reply_to'> {
+  const { dedup_key: _d, raw_ref: _r, reply_to: _t, ...rest } = e
   return rest
 }
 

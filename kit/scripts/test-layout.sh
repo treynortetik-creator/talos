@@ -32,7 +32,7 @@ mkagent() {
   local A="$1" L="$2" W f
   rm -rf "$A"; mkdir -p "$A/hooks" "$A/scripts/memory" "$A/scripts/dream" "$A/templates" "$A/memory" "$A/.learnings"
   cp "$KIT"/hooks/*.py "$A/hooks/"
-  for f in _agent_root.py _talos_layout.py wiki-search.sh recall.py weekly-wiki-check.sh wiki-lint.py deep-dive-select.py onboarding-state.py weekly-snapshot.sh verify-install.sh wiki-gazetteer.py wiki-index.py; do
+  for f in _agent_root.py _talos_layout.py wiki-search.sh recall.py weekly-wiki-check.sh wiki-lint.py deep-dive-select.py onboarding-state.py weekly-snapshot.sh verify-install.sh wiki-gazetteer.py wiki-index.py _notepriv.py; do
     [ -f "$KIT/scripts/$f" ] && cp "$KIT/scripts/$f" "$A/scripts/"
   done
   cp "$KIT"/scripts/memory/*.py "$A/scripts/memory/"; cp "$KIT"/scripts/dream/*.py "$A/scripts/dream/"

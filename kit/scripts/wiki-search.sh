@@ -39,11 +39,14 @@ if [ ! -d "$WIKI" ]; then
   exit 2
 fi
 
+# Hidden folders (.trash/, .obsidian/) and a personal/ folder (private vault) are not searchable knowledge.
 # Shipped fixtures are not knowledge. Until HOMEWORK day 13 deletes wiki/examples/, a
 # search for a name that appears only in a fixture would otherwise answer "1 note matched"
 # and hand back an invented person as if the user had written them. (TALOS-14, 2026-08-26.)
-FIND_NOTES() { find "$WIKI" -name '*.md' ! -name '_*' ! -name 'README.md' \
-                 ! -path '*/examples/*' 2>/dev/null; }
+# Pruned by NAME, not by path prefix: a trailing slash or a glob character ([work], *, ?) in the wiki path
+# cannot make an exclusion miss. -type f also leaves out symlinked notes, which could point into personal/.
+FIND_NOTES() { find "$WIKI" -mindepth 1 \( -type d \( -name '.*' -o -iname personal -o -name examples \) -prune \) -o \
+                 \( -type f -name '*.md' ! -name '_*' ! -name 'README.md' -print \) 2>/dev/null; }
 NOTES=$(FIND_NOTES | wc -l | tr -d ' ')
 if [ "$NOTES" -eq 0 ]; then
   echo "! $WIKI contains no notes yet."

@@ -1,7 +1,7 @@
 // The MCP servers a thread's own session may use (`threads[].session_opts.mcp_allow`, docs/OPTION-C.md "Leads and the fence").
 // Off = no list: the session gets what Claude Code gives it today. On = only the servers named here, plus talos-app, which it
 // always has. Each change is one owner-signed thread patch through `onChange`.
-import { MCP_ALLOW_MAX, McpAllowList } from '@talos-app/protocol'
+import { isMcpConnector, MCP_ALLOW_MAX, McpAllowList } from '@talos-app/protocol'
 import { useId, useState } from 'react'
 import { Button, Input, Switch } from '../../ui/index.ts'
 import { useAddedToolNames } from '../mcp-add/useAddedTools.ts'
@@ -39,8 +39,11 @@ export function McpAllow({
   value,
   locked,
   onChange,
+  inherited,
 }: {
   value: readonly string[] | undefined
+  /** A sub-thread with no list of its own runs with its parent's: who it is from, that list, and the names the parent leaves out. */
+  inherited?: { from: string; list: readonly string[]; dropped?: readonly string[] } | undefined
   locked: boolean
   /** `undefined` = no list. */
   onChange: (next: string[] | undefined) => Promise<unknown>
@@ -60,6 +63,10 @@ export function McpAllow({
     }
     if (list.includes(name)) {
       setProblem(`${name} is already on the list.`)
+      return
+    }
+    if (isMcpConnector(name)) {
+      setProblem("Claude account connectors can't be given to a thread's own session.")
       return
     }
     if (list.length >= MCP_ALLOW_MAX) {
@@ -85,14 +92,25 @@ export function McpAllow({
           id={ids.sw}
           checked={on}
           disabled={locked}
-          onCheckedChange={(v) => void onChange(v ? [] : undefined)}
+          onCheckedChange={(v) => void onChange(v ? [...(inherited?.list ?? [])] : undefined)}
           data-testid="mcp-allow-switch"
         />
       </div>
-      {!on && <span>Off: your agent gets the tools it normally has.</span>}
+      {!on && inherited && (
+        <span data-testid="mcp-allow-inherited">
+          Uses {inherited.from}’s list: talos-app{inherited.list.map((n) => `, ${n}`).join('')}. Turn this on to set its
+          own, starting from that list.
+        </span>
+      )}
+      {!on && !inherited && <span>Off: your agent gets the tools it normally has.</span>}
+      {on && inherited?.dropped && inherited.dropped.length > 0 && (
+        <span role="status">
+          Not given, because {inherited.from}’s list leaves them out: {inherited.dropped.join(', ')}.
+        </span>
+      )}
       {on && (
         <>
-          <span>Only talos-app and these. Use the names Claude Code shows, like github or claude.ai Gmail.</span>
+          <span>Only talos-app and these. Use the names Claude Code shows, like github.</span>
           <ul className="m-0 flex list-none flex-col gap-1 p-0" aria-label="Allowed tools">
             {list.map((name) => (
               <li key={name} className="flex min-h-11 items-center justify-between gap-2 text-sm text-text">

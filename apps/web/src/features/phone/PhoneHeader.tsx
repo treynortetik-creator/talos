@@ -144,7 +144,11 @@ export function PhoneHeader({
   const session = rowShowsSession(sessionWords) ? sessionWords : null
   const firstCard = useAwaitingOwner(thread.id).find((c) => c.kind === 'permission')
   // What the old tab strip and bottom bar showed: messages waiting in the other threads, and cards that need the owner.
-  const unread = useTalos((st) => Object.entries(st.unread).reduce((n, [id, c]) => (id === thread.id ? n : n + c), 0))
+  // An archived thread is on no list, so its unread count is not one the menu can clear.
+  const unread = useTalos((st) => {
+    const archived = new Set(st.threads.filter((t) => t.archived).map((t) => t.id))
+    return Object.entries(st.unread).reduce((n, [id, c]) => (id === thread.id || archived.has(id) ? n : n + c), 0)
+  })
   const needs = useNeedsYouCount()
   const waiting = [unread > 0 ? `${unread} unread` : '', needs > 0 ? `${needs} need you` : '']
     .filter(Boolean)

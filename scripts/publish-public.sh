@@ -22,6 +22,8 @@
 #      building on main would make siblings of the releases and the app updater refuses a release that does not descend from
 #      the one before), refuses a HEAD older than the Talos-Source of the NEWEST release (newest tag and public main, whatever
 #      --parent chose), replaces its whole tree with the export (its .git kept) and stages that
+#      On a release parent it also checks the kit: the parent's kit/ against the export's, staged by plugin-release.py's own rules
+#      (scripts/kit-version-check.py --base-tree), and refuses when they differ and kit/VERSION is the same (#1893)
 #   6. prints what the snapshot changes: counts added / changed / removed, the removed files, and every NEW file (public
 #      for the first time) grouped by top-level folder with counts, before the push commands
 # Then it stops and prints the commands that publish it: a commit with a changelog message, then, on a release parent, a tag
@@ -131,12 +133,12 @@ while :; do
   a="$(dirname "$a")"
 done
 
-# The newest rules, whatever commit is published: the export script (its EXCLUDE list), the privacy check and the generic
-# denylist are read from origin/main's tip, never from the checked-out commit. A path excluded, or a rule added, after an older
+# The newest rules, whatever commit is published: the export script (its EXCLUDE list), the privacy check, the generic
+# denylist and the kit version check (#1893) are read from origin/main's tip, never from the checked-out commit. A path excluded, or a rule added, after an older
 # commit was made then still applies to that commit's tree. Anything unreadable refuses: never publish on older rules.
 RULES="$(mktemp -d "${TMPDIR:-/tmp}/publish-rules.XXXXXX")" || die "could not make a folder for main's scripts. Nothing was done."
 trap 'rm -rf "$RULES"' EXIT
-for f in export-public.sh check-no-personal.sh denylist.generic.txt; do
+for f in export-public.sh check-no-personal.sh denylist.generic.txt kit-version-check.py; do
   git -C "$SRC" show "refs/remotes/origin/main:scripts/$f" > "$RULES/$f" 2>/dev/null && [ -s "$RULES/$f" ] ||
     die "could not read scripts/$f from origin/main's tip: the newest rules are needed. Nothing was done."
 done
@@ -203,6 +205,18 @@ for ref in ${NEWEST_TAG:+"refs/tags/$NEWEST_TAG^{commit}"} refs/remotes/origin/m
     die "${HEAD_SHA:0:7} is older than the public snapshot's source (${PREV_SOURCE:0:7}): publishing it would move the public code backwards. Nothing was staged." 2
   fi
 done
+# the kit must not change under the kit version of the release it follows (#1893): the parent release's kit (the tree that really shipped, still checked
+# out in the public clone) against the export's, staged by the export's own plugin-release.py (what ships). An existing install keeps the sealed release of
+# a version for good, so a changed kit with the same kit/VERSION never reaches it. The check itself is main's copy in $RULES, like the other rules: the
+# published commit may be an older five-green ancestor of main whose copy is missing or old. A parent with no kit/ (the first release, or a public
+# repository from before the kit) has nothing to compare with, and says so. Nothing is staged on drift.
+if [ -n "$PARENT_TAG" ] && [ -d "$WORK/public/kit" ]; then
+  echo "publish-public: kit check against $PARENT_TAG"
+  env PYTHONDONTWRITEBYTECODE=1 python3 -B -I "$RULES/kit-version-check.py" --base-tree "$WORK/public" --tree "$WORK/export" ||
+    die "the kit differs from $PARENT_TAG with the same kit/VERSION, or could not be checked (above): raise kit/VERSION, or fix the check. Nothing was staged." 2
+elif [ -n "$PARENT_TAG" ]; then
+  echo "publish-public: kit check skipped: $PARENT_TAG has no kit/"
+fi
 find "$WORK/public" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
 cp -R "$WORK/export/." "$WORK/public/"
 git -C "$WORK/public" add -A --force # the export holds tracked files only: none of them may be dropped by an ignore rule

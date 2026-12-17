@@ -5,6 +5,7 @@ import { useCallback, useRef, useState } from 'react'
 import { cn } from '../../ui/cn.ts'
 import { IconArrowDown, IconExpand, IconLink } from '../../ui/icons.tsx'
 import { FrameOverlay, SandboxedFrame } from '../../ui/SandboxedFrame.tsx'
+import { PinButton, type PinTarget } from '../files/pins.tsx'
 
 export const HTML_FRAME_TEXT = {
   newTab: 'Open in new tab',
@@ -29,6 +30,7 @@ export function HtmlFrameCard({
   published = false,
   ready = true,
   placeholder,
+  pin,
   className,
 }: {
   name: string
@@ -42,6 +44,8 @@ export function HtmlFrameCard({
   published?: boolean
   ready?: boolean
   placeholder?: React.ReactNode
+  /** What Pin in Library pins; left out, the card has no pin button. */
+  pin?: PinTarget | undefined
   className?: string
 }) {
   const [open, setOpen] = useState(false)
@@ -57,7 +61,7 @@ export function HtmlFrameCard({
     <figure className={cn('m-0 overflow-hidden rounded-card border border-line', className)}>
       <figcaption className="flex items-center justify-between gap-2 border-b border-line bg-surface-2 py-1 pl-3 pr-1 font-mono text-xs text-text-2">
         <span className="min-w-0 truncate">{name}</span>
-        <div className="flex shrink-0 items-center">
+        <div className="flex shrink-0 flex-wrap items-center justify-end">
           {ready && (
             <>
               <a
@@ -83,6 +87,7 @@ export function HtmlFrameCard({
               )}
             </>
           )}
+          {pin && <PinButton target={pin} />}
           <button
             ref={expandRef}
             type="button"

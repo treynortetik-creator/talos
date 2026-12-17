@@ -1,13 +1,19 @@
 // The draft of one thread's own fields (name, icon, color, topic, notifications) and its save, shared by the create sheet
 // (ThreadEditor) and the Overview page's tabs. One owner-signed config.patch per Save; notifications apply at once.
-import { THREAD_TOPIC_MAX, type ThreadT } from '@talos-app/protocol'
+import {
+  THREAD_NAME_EMPTY,
+  THREAD_TOPIC_MAX,
+  type ThreadT,
+  threadNameTaken,
+  threadNameTakenMessage,
+} from '@talos-app/protocol'
 import { useRef, useState } from 'react'
 import { useTalosClient } from '../../../lib/client.ts'
 import { newThread } from '../../agent-config/patch.ts'
 import { setDescription, useDescription } from '../threadMeta.ts'
+import { useThreadLimit } from './threadLimit.ts'
 import { useThreadPatch } from './useThreadPatch.ts'
 
-export const MAX_THREADS = 40
 export type Notify = ThreadT['notify']
 
 export function useThreadForm(thread: ThreadT | undefined, defaultName?: string, parentId?: string) {
@@ -16,7 +22,13 @@ export function useThreadForm(thread: ThreadT | undefined, defaultName?: string,
   const { threads, rich, apply } = patch
   const localNote = useDescription(thread?.id ?? '')
   const system = thread?.kind === 'system'
-  const [name, setName] = useState(thread?.name ?? defaultName ?? '')
+  const [name, setNameState] = useState(thread?.name ?? defaultName ?? '')
+  // an empty field is only scolded once the owner has touched it (a new thread opens with an empty one)
+  const [touched, setTouched] = useState(false)
+  const setName = (v: string) => {
+    setTouched(true)
+    setNameState(v)
+  }
   const [icon, setIcon] = useState(thread?.icon ?? '')
   const [color, setColor] = useState(thread?.color ?? '')
   const [topic, setTopic] = useState(thread?.topic ?? localNote)
@@ -32,7 +44,18 @@ export function useThreadForm(thread: ThreadT | undefined, defaultName?: string,
   const nameEl = useRef<HTMLInputElement>(null)
   const [, redraw] = useState(0) // the seed is a ref: a save redraws so `dirty` is read again
   const trimmed = name.trim()
-  const nameOk = trimmed.length >= 1 && trimmed.length <= 40
+  // A name another thread has (archived ones too) is refused here as the Mac refuses it. A thread that keeps the name it
+  // started with is not judged, so a config that already holds a pair can still save its other fields.
+  const takenNow =
+    !system && (!thread || trimmed !== seed.current.name) && threadNameTaken(threads, trimmed, thread?.id)
+  const nameIssue = system
+    ? null
+    : takenNow
+      ? threadNameTakenMessage(trimmed)
+      : touched && trimmed.length < 1
+        ? THREAD_NAME_EMPTY
+        : null
+  const nameOk = trimmed.length >= 1 && trimmed.length <= 40 && !takenNow
   // A rename (or any field) typed but not saved yet: the page says so instead of looking saved (#1625).
   const dirty =
     !!thread &&
@@ -40,7 +63,8 @@ export function useThreadForm(thread: ThreadT | undefined, defaultName?: string,
       icon !== seed.current.icon ||
       color !== seed.current.color ||
       topic.trim() !== seed.current.topic.trim())
-  const full = !thread && threads.length >= MAX_THREADS
+  const limit = useThreadLimit()
+  const full = !thread && limit.full
 
   const fields = (t: ThreadT, typed: string): ThreadT => {
     // a thread being created has no seed to compare with: everything goes
@@ -71,11 +95,21 @@ export function useThreadForm(thread: ThreadT | undefined, defaultName?: string,
   /** Saves the draft; resolves the saved thread's id, or null when nothing was saved (invalid, or the Mac refused). */
   const save = async (): Promise<string | null> => {
     const typed = (nameEl.current?.value ?? name).trim()
-    if (!(typed.length >= 1 && typed.length <= 40) && !system) return null
+    if (!system) {
+      const taken = (!thread || typed !== seed.current.name) && threadNameTaken(threads, typed, thread?.id)
+      if (!(typed.length >= 1 && typed.length <= 40) || taken) {
+        setNameState(nameEl.current?.value ?? name) // what the field holds, so the sentence under it is about the same text
+        setTouched(true)
+        return null
+      }
+    }
     let created: ThreadT | undefined
     const ok = await apply((latest) => {
       if (thread) return latest.map((t) => (t.id === thread.id ? fields(t, typed) : t))
-      created = fields(newThread(typed, latest, new Date().toISOString()), typed)
+      created = fields(
+        newThread(typed, latest, new Date().toISOString(), client.store.getState().config?.deleted_threads ?? []),
+        typed,
+      )
       if (parentId) created = { ...created, parent_id: parentId, session: 'dedicated' }
       return [...latest, created]
     })
@@ -139,7 +173,9 @@ export function useThreadForm(thread: ThreadT | undefined, defaultName?: string,
     dirty,
     trimmed,
     nameOk,
+    nameIssue,
     full,
+    fullNote: limit.note,
     save,
   }
 }

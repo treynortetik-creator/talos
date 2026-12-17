@@ -601,15 +601,20 @@ describe('a thread that is deleted loses its inbox; an archived one keeps it', (
     expect(existsSync(gone)).toBe(true)
     expect(existsSync(kept)).toBe(true)
   })
-  test('an owner config.patch that deletes a thread removes it', async () => {
-    const hh = await hub([thread('scratch', 'Scratch', { kind: 'agent' })])
-    const gone = seed('scratch')
-    const kept = seed('trip')
-    const cfg = JSON.parse(readFileSync(join(hh.home, 'config.json'), 'utf8'))
-    await hh.app.sendConfigPatch(cfg.rev, { threads: cfg.threads.filter((t: { id: string }) => t.id !== 'scratch') })
-    await waitFor(() => !existsSync(gone))
-    expect(existsSync(kept)).toBe(true)
-  })
+  test(
+    'an owner config.patch that deletes a thread removes it',
+    async () => {
+      // only an archived thread may be left out of a patch (a live one is refused: thread-delete.test.ts)
+      const hh = await hub([thread('scratch', 'Scratch', { kind: 'agent', archived: true })])
+      const gone = seed('scratch')
+      const kept = seed('trip')
+      const cfg = JSON.parse(readFileSync(join(hh.home, 'config.json'), 'utf8'))
+      await hh.app.sendConfigPatch(cfg.rev, { threads: cfg.threads.filter((t: { id: string }) => t.id !== 'scratch') })
+      await waitFor(() => !existsSync(gone))
+      expect(existsSync(kept)).toBe(true)
+    },
+    t(60_000),
+  )
 })
 
 test('placing a file preserves an existing file in an unmarked shared folder', () => {

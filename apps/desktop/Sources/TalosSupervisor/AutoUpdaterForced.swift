@@ -159,6 +159,7 @@ extension AutoUpdater {
       return
     }
     audit("postponed", ["version": ready.manifest.version, "why": UpdateWaitReason.draftCopyNotKept.logToken])
+    sayPostponed(ready, why: "Talos couldn\u{2019}t keep a copy of your unsent text.")
     phase = .waiting(ready, QuietWait(since: hooks.awake()), notBefore: hooks.awake() + options.postponeFor)
   }
 

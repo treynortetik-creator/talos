@@ -169,6 +169,8 @@ final class FakeMenuWorld {
   var now = Date(timeIntervalSince1970: 11_000_000)
   var timers: [(due: Date, run: @MainActor () -> Void)] = []
   var intact = true
+  /// A top-menu title is being held open by the owner.
+  var tracking = false
   var fights = false
   /// How long the other menu owner waits before swapping back after an install (0: at once).
   var fightDelay: TimeInterval = 0
@@ -181,6 +183,7 @@ final class FakeMenuWorld {
       budget: budget, clock: { [unowned self] in now },
       later: { [unowned self] delay, run in timers.append((now.addingTimeInterval(delay), run)) },
       isIntact: { [unowned self] in intact },
+      isTracking: { [unowned self] in tracking },
       install: { [unowned self] in
         installs += 1
         intact = true
@@ -218,6 +221,29 @@ struct MenuRepairSchedulerTests {
     #expect(w.installs == 0, "not before the short delay: SwiftUI is still rewriting")
     w.advance(0.1)
     #expect(w.installs == 1)
+  }
+
+  // #1866: Edit, View and Help did not open. AppKit changes those three menus at the moment they open; every notification asked
+  // for a repair, and a repair assigns a new NSApp.mainMenu, which ends the tracking that had just begun.
+  @Test func aMenuThatIsOpenIsNeverReplacedAndIsRepairedOnceItCloses() {
+    let w = FakeMenuWorld(budget: MenuRepairBudget(limit: 2, window: 10))
+    w.tracking = true
+    w.swap()
+    w.advance(0.1)
+    #expect(w.installs == 0, "an open menu is not swapped under the owner's hand")
+    w.advance(30)
+    #expect(w.installs == 0 && w.timers.isEmpty, "and nothing polls or retries while it is open")
+    w.tracking = false
+    w.scheduler.repairSoon()  // the end-of-tracking notification
+    w.advance(0.1)
+    #expect(w.installs == 1 && w.intact, "closed: the menu is put right")
+  }
+
+  @Test func refusalsAreNotSpentWhileAMenuIsOpen() {
+    let w = FakeMenuWorld(budget: MenuRepairBudget(limit: 2, window: 10))
+    w.tracking = true
+    for _ in 0..<10 { w.swap(); w.advance(0.1) }
+    #expect(w.refusals.isEmpty && w.installs == 0)
   }
 
   @Test func manyNotificationsMakeOneCheck() {
@@ -363,5 +389,71 @@ struct MenuFieldWindowTests {
     w.advance(600)
     #expect(w.installs < 150, "unbroken that is 300 installs in 10 minutes; got \(w.installs)")
     #expect(!w.refusals.isEmpty)
+  }
+}
+
+// #1866: which menus count as open, and how a lost end notification stops counting.
+@MainActor
+@Suite("The menu tracking state")
+struct MenuTrackingStateTests {
+  final class Clock { var now = Date(timeIntervalSince1970: 12_000_000) }
+
+  @Test func aNestedSubmenuEndingDoesNotCloseTheOuterMenu() {
+    let c = Clock()
+    let s = MenuTrackingState(clock: { c.now })
+    let barObj = NSObject(), subObj = NSObject()
+    let bar = ObjectIdentifier(barObj), sub = ObjectIdentifier(subObj)
+    defer { withExtendedLifetime((barObj, subObj)) {} }
+    s.began(bar)
+    s.began(sub)
+    s.ended(sub)
+    #expect(s.isTracking, "the menu bar is still open")
+    s.ended(bar)
+    #expect(!s.isTracking)
+  }
+
+  @Test func aMissedEndStopsCountingAfterTheLimit() {
+    let c = Clock()
+    let s = MenuTrackingState(clock: { c.now }, limit: 30)
+    s.began(ObjectIdentifier(NSObject()))
+    c.now.addTimeInterval(29)
+    #expect(s.isTracking)
+    c.now.addTimeInterval(2)
+    #expect(!s.isTracking, "no end ever came: repairs must not wait for ever")
+  }
+
+  @Test func resetClosesEverything() {
+    let c = Clock()
+    let s = MenuTrackingState(clock: { c.now })
+    s.began(ObjectIdentifier(NSObject()))
+    s.reset()
+    #expect(!s.isTracking)
+  }
+
+  // The whole chain without AppKit: begin, AppKit inserts items (a swap), the poll keeps asking; no install until the end.
+  @Test func noReinstallWhileTrackingAndOneAfterEnd() {
+    let c = Clock()
+    let s = MenuTrackingState(clock: { c.now })
+    var installs = 0
+    var intact = true
+    var timers: [@MainActor () -> Void] = []
+    let sched = MenuRepairScheduler(
+      clock: { c.now }, later: { _, run in timers.append(run) }, isIntact: { intact }, isTracking: { s.isTracking },
+      install: { installs += 1; intact = true }, refused: { _, _ in })
+    let barObj = NSObject()
+    defer { withExtendedLifetime(barObj) {} }
+    let bar = ObjectIdentifier(barObj)
+    s.began(bar)
+    intact = false  // AppKit added items to Edit as it opened
+    for _ in 0..<5 {
+      sched.repairSoon()
+      let run = timers; timers = []
+      run.forEach { $0() }
+    }
+    #expect(installs == 0)
+    s.ended(bar)
+    sched.repairSoon()
+    timers.forEach { $0() }
+    #expect(installs == 1)
   }
 }

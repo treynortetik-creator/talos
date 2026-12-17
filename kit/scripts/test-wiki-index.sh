@@ -416,6 +416,16 @@ has "$z" '- [[dashed]] - Not swallowed by the list.' && ok "a column-0 list unde
 grep -qxF -- '- [[multi]] - A quoted first part and a second part.' "$W/concepts/index.md" && ok "a double-quoted description continued on a second line has no stray quote" || no "multi-line double quote" "$z"
 grep -qxF -- '- [[multi2]] - Single quoted first and the rest of it.' "$W/concepts/index.md" && ok "a single-quoted description continued on a second line has no stray quote" || no "multi-line single quote" "$z"
 
+# ---------------------------------------------------------------------------------------------------- dot-files (macOS AppleDouble)
+echo "== a dot-file such as ._note.md is not a note"
+fresh
+printf '\000\005\026\007\000\002\000\000Mac OS X        \000\002' > "$W/concepts/._hub-a.md"
+idx; di="$(cat "$W/concepts/index.md")"
+has "$di" '._hub-a' && no "an AppleDouble ._hub-a.md must not reach the generated index" "$di" || ok "an AppleDouble ._hub-a.md is not listed in the generated index"
+dl="$(python3 "$KIT/scripts/wiki-lint.py" "$W" 2>&1)"
+has "$dl" '._hub-a' && no "wiki-lint must not see ._hub-a.md" "$dl" || ok "wiki-lint does not see ._hub-a.md"
+(cd "$KIT/scripts/memory" && python3 -c 'import corpus,sys; sys.exit(1 if corpus.is_indexable("wiki/concepts/._hub-a.md") else 0)') && ok "corpus.is_indexable is False for a dot-file" || no "corpus.is_indexable accepts ._hub-a.md"
+
 # ---------------------------------------------------------------------------------------------------- docs and wiring
 echo "== docs and wiring"
 README="$KIT/wiki/README.md"

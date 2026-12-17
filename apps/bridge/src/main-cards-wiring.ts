@@ -9,8 +9,14 @@ import { PeerService } from './peer/service.ts'
 import { QuestionAsks } from './permission/question.ts'
 import { AgentPlugins } from './plugins/agent-plugins.ts'
 import { ScreenConsent } from './screen-consent.ts'
+import { slackBotsFor } from './slack-bots-wiring.ts'
+import { SlackReply } from './slack-reply.ts'
 
-export function startMainCards(ctx: BridgeContext, peers: BridgeOptions['peers']): void {
+export function startMainCards(
+  ctx: BridgeContext,
+  peers: BridgeOptions['peers'],
+  slack?: BridgeOptions['slack'],
+): void {
   ctx.configProposals = new ConfigProposals(ctx)
   ctx.dialogs = new DialogCards(ctx)
   ctx.questions = new QuestionAsks(ctx)
@@ -18,4 +24,6 @@ export function startMainCards(ctx: BridgeContext, peers: BridgeOptions['peers']
   ctx.agentPlugins = new AgentPlugins(ctx)
   ctx.actionRuleAsks = new ActionRuleAsks(ctx)
   ctx.peers = new PeerService(ctx, peers)
+  ctx.slackBots = slackBotsFor(ctx, slack)
+  ctx.slackReply = new SlackReply(ctx, ctx.slackBots)
 }

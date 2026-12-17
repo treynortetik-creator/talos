@@ -361,14 +361,16 @@ it('stops checking restored media when the file list closes', async () => {
   Object.assign(client, { fetchMedia: request })
   const head = vi.fn().mockResolvedValue({ ok: false, status: 410 })
   vi.stubGlobal('fetch', head)
+  // the Library also asks /api/status for the relay limits; only the file probes are counted here
+  const mediaProbes = () => head.mock.calls.filter(([u]) => !String(u).includes('/api/status')).length
   try {
     const rows = [f]
     const hook = renderHook(() => useOpenSent(rows), { wrapper })
     await waitFor(() => expect(request).toHaveBeenCalledWith(f.file.media_id))
-    expect(head).toHaveBeenCalledTimes(1)
+    expect(mediaProbes()).toBe(1)
     hook.unmount()
     await act(async () => client.emit('media.ready', { media_id: f.file.media_id } as never))
-    expect(head).toHaveBeenCalledTimes(1)
+    expect(mediaProbes()).toBe(1)
   } finally {
     vi.unstubAllGlobals()
   }

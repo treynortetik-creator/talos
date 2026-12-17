@@ -1,10 +1,11 @@
 // Service worker registration and the notification-click bridge into the router.
-import { setWorkerUpdater } from '../../lib/appUpdate.ts'
+import { setWorkerUpdater, watchServiceWorker } from '../../lib/appUpdate.ts'
 import { startPendingSweep } from '../share/shareTarget.ts'
 
 export async function registerServiceWorker(onNavigate: (url: string) => void): Promise<void> {
   if (typeof indexedDB !== 'undefined') startPendingSweep() // docs/V2-FEATURES.md V4.5: shared files live 24 h
   if (!('serviceWorker' in navigator)) return
+  watchServiceWorker() // from page start: a hand-over before Shell (and UpdateReady) mounts must still count
   navigator.serviceWorker.addEventListener('message', (e: MessageEvent) => {
     const d = e.data as { type?: string; url?: unknown } | null
     if (d?.type === 'talos:navigate' && typeof d.url === 'string' && d.url.startsWith('/') && !d.url.startsWith('//'))

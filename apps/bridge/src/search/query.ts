@@ -79,7 +79,8 @@ function filterSql(f: Filters): { sql: string; args: Array<string | number> } {
   return { sql: parts.length ? ` AND ${parts.join(' AND ')}` : '', args }
 }
 
-/** Plain text window around the first sentinel, and the [start,end) marks inside it (UTF-16 offsets, after stripping). */
+const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+
 /** The word indexed between two files' texts is bookkeeping: it never reaches a snippet. */
 function withoutFileBreaks(highlighted: string): string {
   return highlighted.replace(FILE_BREAK_RE, ' ')
@@ -89,6 +90,7 @@ const FILE_BREAK_RE = new RegExp(
   'g',
 )
 
+/** Plain text window around the first sentinel, and the [start,end) marks inside it (UTF-16 offsets, after stripping). */
 export function windowOf(highlighted: string): { snippet: string; marks: Array<[number, number]> } {
   const flat = highlighted.replace(/\s/g, ' ')
   const first = flat.indexOf(SENTINEL_OPEN)
@@ -98,27 +100,46 @@ export function windowOf(highlighted: string): { snippet: string; marks: Array<[
     const sp = flat.indexOf(' ', start)
     if (sp >= 0 && sp < first) start = sp + 1
   }
-  // If the window begins on the second unit of a pair, keep the whole character.
-  if (start > 0 && (flat.codePointAt(start - 1) ?? 0) > 0xffff) start--
+  // A window never begins or ends inside one character as the reader sees it (a flag, a ZWJ family, a skin-tone emoji, a
+  // surrogate pair): a start inside one moves back to its beginning, an end that would cut one leaves it out. The text is
+  // segmented lazily from a safe boundary (a space always ends a character) and only as far as the walk goes, so a long
+  // file text costs nothing and a window full of highlights cannot outrun the segmenting.
+  let base = start > 0 ? flat.lastIndexOf(' ', start - 1) : 0
+  if (base < 0 || start - base > 256) base = Math.max(0, start - 256)
+  const cells = GRAPHEMES.segment(flat.slice(base))[Symbol.iterator]()
+  let cell = cells.next()
+  while (!cell.done && base + cell.value.index + cell.value.segment.length <= start) cell = cells.next()
+  if (!cell.done) start = base + cell.value.index
   // sentinels do not count toward the length
   let out = ''
   let plain = 0
   const marks: Array<[number, number]> = []
   let open = -1
   let i = start
-  for (; i < flat.length && plain < SNIPPET_MAX; i++) {
-    const ch = flat[i] as string
-    if (ch === SENTINEL_OPEN) open = plain + (start > 0 ? 1 : 0)
-    else if (ch === SENTINEL_CLOSE) {
-      if (open >= 0 && marks.length < 20) marks.push([open, plain + (start > 0 ? 1 : 0)])
-      open = -1
+  const lead1 = start > 0 ? 1 : 0
+  walk: while (!cell.done && plain < SNIPPET_MAX) {
+    const segment = cell.value.segment
+    if (segment.includes(SENTINEL_OPEN) || segment.includes(SENTINEL_CLOSE)) {
+      // a character that holds a sentinel is taken a code point at a time, so a mark is never lost inside one
+      for (const ch of segment) {
+        if (ch === SENTINEL_OPEN) open = plain + lead1
+        else if (ch === SENTINEL_CLOSE) {
+          if (open >= 0 && marks.length < 20) marks.push([open, plain + lead1])
+          open = -1
+        } else {
+          if (plain + ch.length > SNIPPET_MAX) break walk
+          out += ch
+          plain += ch.length
+        }
+        i += ch.length
+      }
     } else {
-      const width = (flat.codePointAt(i) ?? 0) > 0xffff ? 2 : 1
-      if (plain + width > SNIPPET_MAX) break
-      out += flat.slice(i, i + width)
-      plain += width
-      i += width - 1
+      if (plain + segment.length > SNIPPET_MAX) break
+      out += segment
+      plain += segment.length
+      i += segment.length
     }
+    cell = cells.next()
   }
   if (open >= 0 && marks.length < 20) marks.push([open, plain + (start > 0 ? 1 : 0)])
   const lead = start > 0 ? '…' : ''
@@ -284,7 +305,7 @@ export function createQuery(d: QueryDeps) {
             const byOrd = new Map(all.map((r) => [r.ord, r]))
             // cut the page by snapshot position first; a row that no longer matches drops out of this page only
             picked = kept.ords.slice(off, off + f.limit).flatMap((o) => byOrd.get(o) ?? [])
-            total = kept.ords.length
+            total = countCap(match, f.filters)
             next =
               off + f.limit < kept.ords.length
                 ? b64({ o: off + f.limit, s: 'relevance', h: hash, m: seen ?? 0, k: cur?.k })
@@ -311,7 +332,7 @@ export function createQuery(d: QueryDeps) {
               off + f.limit < scored.length
                 ? b64({ o: off + f.limit, s: 'relevance', h: hash, m: newest, ...(key ? { k: key } : {}) })
                 : null
-            total = scored.length
+            total = countCap(match, f.filters)
           }
         }
         if (Date.now() - t0 > budget) throw new ReadError('search_unavailable', 'Search took too long. Try again.')

@@ -44,7 +44,10 @@ const MAX_COUNT = 99_999
 const count = (n: number): number => Math.max(0, Math.min(MAX_COUNT, Math.trunc(n)))
 
 export type CompanionInputs = {
-  state: Pick<ClientState, 'connection' | 'presence' | 'config' | 'threads' | 'unread' | 'statuses' | 'cards' | 'inbox'>
+  state: Pick<
+    ClientState,
+    'connection' | 'presence' | 'config' | 'threads' | 'unread' | 'statuses' | 'cards' | 'inbox' | 'clockOffset'
+  >
   /** A session is signed in (the auth store, the same gate `threads` and `badge` use). */
   signedIn: boolean
   /** The Claude Code mod says a turn is running (the signal behind `useModBusy`). */
@@ -88,7 +91,8 @@ export function buildCompanionFrame(i: CompanionInputs): CompanionFrame {
 
   const statuses: ThreadStatusT[] = freshStatuses(s.statuses, i.nowMs)
   const inState = (state: ThreadStatusT['state']) => statuses.filter((t) => t.state === state).length
-  const awaiting = s.cards.filter((c) => awaitsOwner(c, i.nowMs))
+  const cardNowMs = i.nowMs + (s.clockOffset ?? 0) // card expiry is on the relay's clock
+  const awaiting = s.cards.filter((c) => awaitsOwner(c, cardNowMs))
   const unread = s.threads
     .filter((t) => !t.archived && t.kind !== 'system')
     .reduce((n, t) => n + Math.max(0, ownValue(s.unread, t.id) ?? 0), 0)
@@ -96,7 +100,7 @@ export function buildCompanionFrame(i: CompanionInputs): CompanionFrame {
   // `buildHome` with an empty snooze map: the local card snooze is screen state and must not reach the pet.
   const home = buildHome(
     { cards: s.cards, threads: s.threads, statuses: s.statuses, unread: s.unread, inbox: s.inbox },
-    { nowMs: i.nowMs, timeZone: s.config?.timezone ?? 'UTC', localSnoozed: new Map() },
+    { nowMs: i.nowMs, cardNowMs, timeZone: s.config?.timezone ?? 'UTC', localSnoozed: new Map() },
   )
   const candidates: Array<{ thread_id: string; state: Row['state'] }> = []
   const take = (state: Row['state'], groupId: 'needs_you' | 'ready' | 'working') => {

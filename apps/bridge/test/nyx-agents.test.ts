@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
 import { createConnection } from 'node:net'
 import { join } from 'node:path'
-import { newUlid, type SecretStore } from '@talos-app/protocol'
+import { effectiveSessionOpts, newUlid, type SecretStore } from '@talos-app/protocol'
 import { mkFrame, t } from '@talos-app/testkit'
 import type { TrustedBridge } from '../src/guards/os-sandbox-folder.ts'
 import { noteInit, nyxEntryProblem, readback } from '../src/nyx-agents/entry.ts'
@@ -132,6 +132,9 @@ async function world() {
         workers_supported: true,
         reads_control: true,
         nyx_agents: true,
+        subthreads_supported: true,
+        subthreads_folderless_parent: true,
+        subthreads_shared_folder: true,
       },
       threads: { trip: entry('trip', process.pid), garden: entry('garden', other) },
     }),
@@ -542,5 +545,29 @@ describe('readback from a session’s start message', () => {
     expect(await rowOf(svc, 'trip')).toMatchObject({ state: 'on', tools: ['nyx_search', 'nyx_open'] })
     noteInit(x.home, 'trip', { type: 'system', subtype: 'init', tools: [], mcp_servers: [] })
     expect((await rowOf(svc, 'trip'))?.state).toBe('failed')
+  })
+})
+
+describe('a sub-thread judged by the list it launches with', () => {
+  const sub = (x: { bridge: { ctx: { config: { update: (f: (c: never) => never) => unknown } } } }, parent: string) =>
+    x.bridge.ctx.config.update(((c: { threads: { id: string }[] }) => ({
+      ...c,
+      threads: c.threads.map((th) =>
+        th.id === 'garden' ? { ...th, parent_id: parent, session_opts: { model: 'inherit', idle_park_min: 30 } } : th,
+      ),
+    })) as never)
+
+  test('one that inherits its parent’s list can be offered Nyx like its parent', async () => {
+    const { svc, x } = await world()
+    sub(x as never, 'trip')
+    expect(effectiveSessionOpts(x.bridge.ctx.config.config, 'garden').mcp_allow).toEqual([])
+    expect(await rowOf(svc, 'garden')).toEqual({ id: 'garden', state: 'off' })
+  })
+
+  test('one whose parent has no list either still has none to add to', async () => {
+    const { svc, x } = await world()
+    sub(x as never, 'plain')
+    expect(effectiveSessionOpts(x.bridge.ctx.config.config, 'garden').mcp_allow).toBeUndefined()
+    expect((await rowOf(svc, 'garden'))?.state).toBe('unavailable')
   })
 })

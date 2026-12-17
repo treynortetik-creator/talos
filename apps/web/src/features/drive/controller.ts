@@ -9,7 +9,13 @@
 //   - pending cards and permission requests are counted and announced once, never approved here.
 // (Talk, the hold-to-talk voice note, was archived on 2026-11-19: tag archive/voice-2026-11-19, docs/archived/voice.md.)
 // Rule behind all of it: a failure must never be silent, because the owner cannot look at the phone.
-import { DETAILS_IN_THREAD, drivingActive, type MessageT, spokenText } from '@talos-app/protocol'
+import {
+  DETAILS_IN_THREAD,
+  drivingActive,
+  type MessageT,
+  spokenText,
+  VOICE_FOLLOW_UP_FAILED_TEXT,
+} from '@talos-app/protocol'
 import { createStore, type StoreApi } from 'zustand/vanilla'
 import type { ClientState, TalosClient } from '../../lib/client.ts'
 import type { Heard } from './prefs.ts'
@@ -63,7 +69,7 @@ export type DriveDeps = {
   }
 }
 
-type PendingText = { thread: string; text: string; handle: unknown }
+type PendingText = { thread: string; text: string; handle: unknown; fire: () => void }
 
 const firstLine = (s: string) => (s.split('\n').find((l) => l.trim()) ?? '').trim()
 
@@ -430,6 +436,17 @@ export class DriveController {
       return
     }
     if (m.kind === 'text' && m.text) {
+      // The bridge's "spoken version could not be delivered" notice is for the screen. No clip is coming for that reply, so
+      // the phone voice reads the reply now; the notice itself is never spoken and does not replace the line.
+      const rt = m.reply_to
+      if (rt && m.text === VOICE_FOLLOW_UP_FAILED_TEXT && this.texts.has(rt)) {
+        const p = this.pending.get(rt)
+        if (p) {
+          this.d.clearTimeout(p.handle)
+          p.fire()
+        }
+        return
+      }
       this.set({ line: firstLine(spokenText(m.text) ?? m.text) })
       if (this.d.fallbackEnabled()) this.arm(m.id, m.thread_id, m.text)
     }
@@ -465,7 +482,7 @@ export class DriveController {
       const say = spokenText(text) ?? DETAILS_IN_THREAD
       if (say) this.d.speech.speak(say)
     }
-    this.pending.set(id, { thread, text, handle: this.d.setTimeout(fire, ms) })
+    this.pending.set(id, { thread, text, handle: this.d.setTimeout(fire, ms), fire })
   }
 
   // ---- one speaker at a time: card lines wait for a quiet moment ------------------------------------------------

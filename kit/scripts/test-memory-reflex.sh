@@ -73,6 +73,36 @@ note("people/grant-ellis.md", "Grant Ellis", "person")
 note("people/porter-lane.md", "Porter Lane", "person")
 note("people/old-person.md", "Olaf Obsolete", "person", "status: superseded\n")
 note("people/secret-person.md", "Sven Secretive", "person", "confidential: true\n")
+def raw(path, text):
+    full = os.path.join(A, "wiki", path)
+    os.makedirs(os.path.dirname(full), exist_ok=True)
+    with open(full, "w", encoding="utf-8", newline="") as fh: fh.write(text)
+
+
+# files from Windows editors / sync tools: a leading BOM, a fence with trailing spaces, CRLF
+raw("people/bomma-secretive.md", "\ufeff---\ntitle: Bomma Secretive\ntype: person\nconfidential: true\n---\nx\n")
+raw("people/spacey-secretive.md", "--- \ntitle: Spacey Secretive\ntype: person\nconfidential: true\n---\nx\n")
+raw("people/bomma-obsolete.md", "\ufeff---\r\ntitle: Bomma Obsolete\r\ntype: person\r\nstatus: archived\r\n---\r\nx\r\n")
+raw("people/bomma-dated.md", "\ufeff---\ntitle: Bomma Dated\ntype: person\nupdated: 2026-10-05\n---\nx\n")
+def raw_bytes(path, data):
+    full = os.path.join(A, "wiki", path)
+    os.makedirs(os.path.dirname(full), exist_ok=True)
+    with open(full, "wb") as fh: fh.write(data)
+
+
+# #2016: a privacy mark written in a slightly odd way must still keep the note out (fail closed). Made-up names throughout.
+raw("people/oriel-quotedyes.md", '---\ntitle: Oriel Quotedyes\ntype: person\nconfidential: "yes"\n---\nx\n')
+raw("people/oriel-quotedtrue.md", '---\ntitle: Oriel Quotedtrue\ntype: person\nconfidential: "TRUE"\n---\nx\n')
+raw("people/oriel-bareon.md", "---\ntitle: Oriel Bareon\ntype: person\nconfidential: On\n---\nx\n")
+raw("people/oriel-archquoted.md", '---\ntitle: Oriel Archquoted\ntype: person\narchived: "yes"\n---\nx\n')
+raw("people/oriel-yamlerror.md", "---\ntitle: Oriel Yamlerror: Draft\ntype: person\nconfidential: yes\n---\nx\n")
+raw("people/oriel-openended.md", "---\ntitle: Oriel Openended\ntype: person\nconfidential: true\n\n# Oriel Openended\nx\n")
+raw("people/oriel-blankfirst.md", "\n---\ntitle: Oriel Blankfirst\ntype: person\nconfidential: true\n---\nx\n")
+raw_bytes("people/oriel-sixteen.md", "---\ntitle: Oriel Sixteen\ntype: person\nconfidential: true\n---\nx\n".encode("utf-16"))
+raw_bytes("people/oriel-sixteenbe.md", b"\xfe\xff" + "---\ntitle: Oriel Sixteenbe\ntype: person\nconfidential: true\n---\nx\n".encode("utf-16-be"))
+raw("people/oriel-dotsclose.md", "---\ntitle: Oriel Dotsclose\ntype: person\nconfidential: true\n...\nx\n")
+# the control: values that really say "no" keep the note indexed
+raw("people/oriel-openfalse.md", '---\ntitle: Oriel Openfalse\ntype: person\nconfidential: "no"\narchived: false\n---\nx\n')
 note("projects/quasarfin.md", "Quasarfin", "project", "aliases: [QF]\n", desc="The Quasarfin migration")
 note("projects/orrery-platform.md", "Orrery Platform", "project", desc="Platform rollout")
 note("projects/ready.md", "Ready", "project", desc="A side project")
@@ -221,6 +251,20 @@ score([
     ("alias held by two notes", "Sammy called twice", []),
     ("superseded note is invisible", "Olaf Obsolete wrote it", []),
     ("confidential note is invisible", "Sven Secretive wrote it", []),
+    ("confidential note with a BOM is invisible", "Bomma Secretive wrote it", []),
+    ("confidential note with a spaced fence is invisible", "Spacey Secretive wrote it", []),
+    ("archived note with a BOM and CRLF is invisible", "Bomma Obsolete wrote it", []),
+    ("confidential: \"yes\" is invisible", "Oriel Quotedyes wrote it", []),
+    ("confidential: \"TRUE\" is invisible", "Oriel Quotedtrue wrote it", []),
+    ("confidential: On is invisible", "Oriel Bareon wrote it", []),
+    ("archived: \"yes\" is invisible", "Oriel Archquoted wrote it", []),
+    ("YAML error (string fallback), confidential: yes, is invisible", "Oriel Yamlerror wrote it", []),
+    ("missing closing fence, confidential: true, is invisible", "Oriel Openended wrote it", []),
+    ("blank line before the fence, confidential: true, is invisible", "Oriel Blankfirst wrote it", []),
+    ("UTF-16 (BOM, little endian) confidential note is invisible", "Oriel Sixteen wrote it", []),
+    ("UTF-16 (BOM, big endian) confidential note is invisible", "Oriel Sixteenbe wrote it", []),
+    ("block closed with ... , confidential: true, is invisible", "Oriel Dotsclose wrote it", []),
+    ("confidential: \"no\" and archived: false stay indexed", "Oriel Openfalse wrote it", ["wiki/people/oriel-openfalse.md"]),
     ("shipped example is invisible", "Jo Example wrote it", []),
     ("the owner's own name is never pointed at", "Riley Quinn needs the update", []),
     ("the agent's name is never pointed at", "Talos, Claude Code needs an update", []),
@@ -327,6 +371,8 @@ got, err, ctx = run("Robin Harlow, Marcus Chen and Dana Ruiz", sid="dates")
 check("date: `updated:` wins over `created:`", "- Robin Harlow: wiki/people/robin-harlow.md - [updated 2026-11-03] Runs the made-up pilot" in ctx.splitlines(), ctx)
 check("date: `created:` when there is no `updated:`", "[created 2026-09-01] Design lead" in ctx, ctx)
 check("date: neither is `undated`", "- Dana Ruiz: wiki/people/dana-ruiz.md - [undated] Vendor lead" in ctx, ctx)
+got, err, ctx = run("Bomma Dated asked", sid="dates-bom")
+check("date: a note that starts with a BOM is still dated", "[updated 2026-10-05]" in ctx, ctx)
 def reset(payload, extra_env=None):
     e = dict(os.environ); e.update(extra_env or {})
     r = subprocess.run([sys.executable, HOOK, "reset"], input=payload, capture_output=True, text=True, env=e, timeout=10, cwd=A)

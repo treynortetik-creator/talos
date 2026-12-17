@@ -69,6 +69,7 @@ extension AutoUpdater {
       hooks.post(AutoUpdate.gateLine(ready.manifest.version, notHealthy: notHealthy))
     }
     forced = false
+    sayPostponed(ready, why: AutoUpdate.postponedWhy(notHealthy: notHealthy))
     phase = .waiting(ready, QuietWait(since: ready.readyAt), notBefore: now + wait)
   }
 

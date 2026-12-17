@@ -111,6 +111,7 @@ export function noticeFor(e: MainEvent, agent: string | null, clock: string, vie
           notice: 'needs_you',
           title,
           body: `${who} is running but not answering. See its screen: ${view}`,
+          // no thread line (#1786): the phone gets a stuck as `main_needs_you` (main-request.ts noteNeedsYou), and a line here would say it twice
           phone: null,
         }
       case 'bridge_not_live':

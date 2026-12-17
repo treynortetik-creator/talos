@@ -207,6 +207,8 @@ export const NativePickFolder = msg('pick_folder', { req: PickReq, start: PickPa
 // ---- the owner's own shell in the Mac app's Terminal pane (docs/TERMINAL-PANE.md) ----
 /** The feature the Mac app lists in its user agent (`TalosFeatures/…,shell-pane`) when it lays a shell over the pane's slot. */
 export const SHELL_FEATURE_SHELL_PANE = 'shell-pane'
+/** The feature the Mac app lists in its user agent when Talos Settings has the field for a Slack bot's token (#1812). */
+export const SHELL_FEATURE_SLACK_BOT_TOKEN = 'slack-bot-token'
 /**
  * Where the page has left room for a thread's Terminal pane, in page pixels from the top-left of the page, or null while the
  * slot is not showing (another pane tab is in front, a dialog covers it, the column is collapsed): the shells keep running.

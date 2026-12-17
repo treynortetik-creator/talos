@@ -312,6 +312,70 @@ struct OsSandboxMcpReviewTests {
     guard case .refused = plan(t, folder: t.root + "/Proj", folders: [t.root + "/Proj"]) else { Issue.record("a link into the folder was missed"); return }
   }
 
+  /// Main's locked file as the lock writes the Nyx entry: the helper's words joined by a plain space, a word with a space in single quotes.
+  func nyxMainFile(_ t: SbxTree, bridge: String, line: String? = nil) throws {
+    let helper = line ?? "\(t.root)/TalosHome/guards/mcp-launch.sh / -- \(t.root)/Bin/bun --no-env-file '--config=\(bridge)/bunfig.toml' '\(bridge)/src/nyx-agents/header-helper.ts' --home \(t.root)/TalosHome --agent main"
+    let body = try JSONSerialization.data(withJSONObject: ["mcpServers": ["talos-nyx": ["type": "http", "url": "https://nyx.example.com/mcp", "headersHelper": helper]]])
+    try t.file("TalosHome/guards/main-mcp.json", String(decoding: body, as: UTF8.self))
+  }
+
+  /// A quoted word with a space is read back whole: a thread whose folder holds the bridge folder is a clash. Read with a whitespace split the paths fall apart
+  /// ("/tmp/Code" and "Dir/talos/...") and nothing is inside the folder.
+  @Test func aQuotedWordWithASpaceIsReadBackWholeByTheLiveClashCheck() throws {
+    let t = try tree()
+    defer { t.cleanup() }
+    let proj = t.root + "/Code Dir"
+    let bridge = proj + "/talos/apps/bridge"
+    try t.file("Code Dir/talos/apps/bridge/src/nyx-agents/header-helper.ts", "1\n")
+    try t.file("Free/keep", "x")
+    try nyxMainFile(t, bridge: bridge)
+    guard case .refused(let why) = plan(t, folder: proj, folders: [proj]) else { Issue.record("the quoted path was read as pieces and the clash was missed"); return }
+    #expect(why == "the MCP server talos-nyx that Main runs is inside a folder this thread can write; move the thread's folder or that server, then start again", "\(why)")
+    #expect(!why.contains("header-helper"), "the line names the server and the session, never a command")
+    #expect(try names(plan(t, folder: t.root + "/Free", folders: [t.root + "/Free"])).kept.contains("talos-app"), "a thread folder that holds nothing of Main's is fine")
+  }
+
+  /// A headersHelper line Talos did not write cannot be judged: the start is refused, never read as no paths.
+  @Test func aHeadersHelperLineTalosDidNotWriteRefusesTheThreadStart() throws {
+    let t = try tree()
+    defer { t.cleanup() }
+    try t.file("Free/keep", "x")
+    let bridge = t.root + "/elsewhere/bridge"
+    for line in ["\(t.root)/Bin/bun 'unclosed \(bridge)/x", "\(t.root)/Bin/bun a'b c'", "\(t.root)/Bin/bun \"\(bridge)/x y\"", "\(t.root)/Bin/bun \(bridge)/x\\ y", "\(t.root)/Bin/bun  \(bridge)/x"] {
+      try nyxMainFile(t, bridge: bridge, line: line)
+      guard case .refused(let why) = plan(t, folder: t.root + "/Free", folders: [t.root + "/Free"]) else { Issue.record("\(line) was read as no paths"); continue }
+      #expect(why.contains("talos-nyx") && why.contains("command line Talos cannot read"), "\(why)")
+    }
+  }
+
+  /// #2038: a live session's locked file that is there but cannot be parsed or read refuses the start; one that is not there (its session ended) is skipped.
+  @Test func aLockedFileThatIsThereButCannotBeReadRefusesTheThreadStartAndOneThatIsGoneIsSkipped() throws {
+    let t = try tree()
+    defer { t.cleanup() }
+    try t.file("Free/keep", "x")
+    let free = t.root + "/Free"
+    let main = t.root + "/TalosHome/guards/main-mcp.json"
+    for text in ["{ nope", "", "null", "[]", "\"x\"", "{\"mcpServers\":\"x\"}", "{\"mcpServers\":null}", "{\"mcpServers\":[]}"] {
+      try t.file("TalosHome/guards/main-mcp.json", text)
+      guard case .refused(let why) = plan(t, folder: free, folders: [free]) else { Issue.record("\(text.debugDescription) was skipped"); continue }
+      #expect(why.contains("locked MCP file that Main runs cannot be read"), "\(why)")
+    }
+    // a folder in the file's place exists but cannot be read
+    try FileManager.default.removeItem(atPath: main)
+    try FileManager.default.createDirectory(atPath: main, withIntermediateDirectories: false)
+    guard case .refused(let why) = plan(t, folder: free, folders: [free]) else { Issue.record("a folder in the file's place was skipped"); return }
+    #expect(why.contains("locked MCP file that Main runs cannot be read"), "\(why)")
+    // a configured thread's file
+    try FileManager.default.removeItem(atPath: main)
+    try t.file("TalosHome/config.json", #"{"threads":[{"id":"other"}]}"#)
+    try t.file("TalosHome/guards/worker-mcp/other.json", "{ nope")
+    guard case .refused(let why2) = plan(t, folder: free, folders: [free]) else { Issue.record("a thread's unparseable file was skipped"); return }
+    #expect(why2.contains("locked MCP file that thread other runs cannot be read"), "\(why2)")
+    // files that are gone are skipped
+    try FileManager.default.removeItem(atPath: t.root + "/TalosHome/guards/worker-mcp/other.json")
+    #expect(try names(plan(t, folder: free, folders: [free])).kept.contains("talos-app"))
+  }
+
   /// With a config.json that cannot be read Talos cannot tell which sessions are running: the thread refuses with line two; with none there, only Main counts.
   @Test func aThreadStartWithAConfigJsonThatCannotBeReadRefusesWithLineTwo() throws {
     let t = try tree()

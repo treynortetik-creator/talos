@@ -27,6 +27,19 @@ python3 -W ignore "$KIT/scripts/dream/tests/test_corrections.py" >"$LOG3" 2>&1
 RC3=$?
 cat "$LOG3" >>"$LOG"
 [ "$RC" -eq 0 ] && RC=$RC3
+LOG4="$T/unittest-privacy.log"          # a confidential or archived note is never read into a night (#2021)
+python3 -W ignore "$KIT/scripts/dream/tests/test_dream_privacy.py" >"$LOG4" 2>&1
+RC4=$?
+cat "$LOG4" >>"$LOG"
+[ "$RC" -eq 0 ] && RC=$RC4
+# the same privacy tests with PyYAML blocked: a fake yaml.py first on PYTHONPATH raises ImportError, so the rule takes its line reader
+# (a machine without PyYAML, such as the Mac the kit is gated on, runs it this way)
+mkdir -p "$T/noyaml" && printf 'raise ImportError("PyYAML blocked for this run")\n' >"$T/noyaml/yaml.py"
+LOG5="$T/unittest-privacy-noyaml.log"
+PYTHONPATH="$T/noyaml${PYTHONPATH:+:$PYTHONPATH}" python3 -W ignore "$KIT/scripts/dream/tests/test_dream_privacy.py" >"$LOG5" 2>&1
+RC5=$?
+cat "$LOG5" >>"$LOG"
+[ "$RC" -eq 0 ] && RC=$RC5
 grep -E '^(test_|FAIL|ERROR| *\.\.\.)|\.\.\. (ok|FAIL|ERROR|skipped)' "$LOG" | sed 's/^/  /'
 if [ "$RC" -ne 0 ]; then echo; sed -n '/^======/,$p' "$LOG" | head -80; fi
 RAN="$(grep -oE '^Ran [0-9]+' "$LOG" | grep -oE '[0-9]+' | awk '{s+=$1} END{print s+0}')"

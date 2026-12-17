@@ -60,6 +60,10 @@ export function filtersFor(
   }
 }
 
+/** Words only, as the Mac's tokenizer sees them: every run of punctuation and whitespace (a line break, a tab) becomes one space. */
+const squash = (s: string): string => s.replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ')
+const isWordChar = (c: string): boolean => /[\p{L}\p{N}\p{M}]/u.test(c)
+
 /**
  * The offline fallback (V3.2): a folded substring search over messages cached on this device. Every word must appear;
  * the newest match first. Marks are computed on the folded text, which has the same length for the Latin text this
@@ -72,7 +76,7 @@ export function searchCached(
   sort: 'relevance' | 'newest',
   limit = 50,
 ): SearchHitT[] {
-  const parsed = parseQueryTerms(q).map((t) => ({ text: foldForSearch(t.text), neg: t.neg }))
+  const parsed = parseQueryTerms(q).map((t) => ({ text: squash(foldForSearch(t.text)).trim(), neg: t.neg }))
   const terms = parsed.filter((t) => !t.neg && t.text).map((t) => t.text)
   const excluded = parsed.filter((t) => t.neg && t.text).map((t) => t.text)
   if (terms.length === 0) return [] // nothing positive to find (the bridge answers an all-negative query the same way)
@@ -110,9 +114,10 @@ export function searchCached(
         ],
         [cardish ? (m.text ?? '') : appText, 'card'],
       ]
-      const folded = candidates.map(([text]) => foldForSearch(text))
-      // an excluded word anywhere in the message removes it, as the bridge's NOT does across every column
-      if (excluded.some((t) => folded.some((f) => f.includes(t)))) continue
+      const folded = candidates.map(([text]) => squash(foldForSearch(text)))
+      // an excluded word anywhere in the message removes it, as the bridge's NOT does across every column. Whole words only,
+      // as the Mac's NOT matches tokens: squashed, "-c++" is the word "c", which must not drop "cat" or "-.net" "network" (#1837)
+      if (excluded.some((t) => folded.some((f) => ` ${f} `.includes(` ${t} `)))) continue
       let hit = candidates.findIndex(([text], i) => text && terms.every((t) => folded[i]?.includes(t)))
       // words may be split across fields (a caption and a filename): all must match collectively, then show a field with one
       if (hit < 0 && terms.every((t) => folded.some((f) => f.includes(t))))
@@ -132,8 +137,16 @@ export function searchCached(
       const cp = text.codePointAt(i) ?? 0
       const ch = String.fromCodePoint(cp)
       const f = foldForSearch(ch)
-      for (let k = 0; k < f.length; k++) origAt.push(i)
-      folded += f
+      for (const c of f) {
+        if (!isWordChar(c)) {
+          if (folded.endsWith(' ')) continue // a run of punctuation and whitespace is one space, as in `squash`
+          origAt.push(i)
+          folded += ' '
+          continue
+        }
+        for (let k = 0; k < c.length; k++) origAt.push(i)
+        folded += c
+      }
       i += ch.length
     }
     origAt.push(text.length)

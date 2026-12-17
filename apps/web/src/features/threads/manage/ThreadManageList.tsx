@@ -7,6 +7,7 @@ import { useFeature } from '../../../lib/v2Client.ts'
 import { cn } from '../../../ui/cn.ts'
 import { IconSettings } from '../../../ui/icons.tsx'
 import { ThreadIcon } from '../../../ui/ThreadIcon.tsx'
+import { withArchiveToggled } from '../archiveTree.ts'
 import { overviewPath } from '../overview/paths.ts'
 import { ReorderList } from './ReorderList.tsx'
 import { underBlocked, underChoices } from './UnderPicker.tsx'
@@ -119,9 +120,7 @@ export function ThreadManageList({
                 <button
                   type="button"
                   disabled={!macOnline || busy}
-                  onClick={() =>
-                    void apply((latest) => latest.map((x) => (x.id === t.id ? { ...x, archived: false } : x)))
-                  }
+                  onClick={() => void apply((latest) => withArchiveToggled(latest, t.id))}
                   className={cn(
                     'min-h-11 rounded-button px-3 text-sm font-semibold disabled:opacity-50',
                     chrome ? 'text-chrome-accent-text hover:bg-chrome-hover' : 'text-accent-text hover:bg-surface-2',

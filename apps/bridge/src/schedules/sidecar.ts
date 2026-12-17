@@ -36,6 +36,8 @@ export type Offer = {
   skips?: number
   /** When its approved text changed and a new offer was made in its place: this run id starts nothing any more (#1616). */
   replaced?: number
+  /** The owner was told this run did not start (every send threw): a session that did receive it must not claim it later. */
+  given_up?: boolean
 }
 /** After this many SKIPs of one job and slot the runner stops offering it: a job that always skips must not ask once a minute. */
 export const MAX_SKIPS_PER_SLOT = 3
@@ -60,6 +62,8 @@ export type RunNote = {
   wake?: boolean
   summary?: string
   late_note?: string
+  /** The agent's finish whose Chronos answer was lost: if Chronos later says `late`, this is the outcome Chronos holds. */
+  finish_sent?: { status: 'ok' | 'failed'; summary: string }
   /**
    * The bridge gave this run to Main because the thread's own session could not take it (the deaf-thread alarm): it ran in Main,
    * not in the thread. The history says so, so a check that only reads "done" cannot mistake it for the thread's own run.
@@ -315,6 +319,17 @@ export class Sidecar {
       this.data.offers[key] = before
     })
   }
+  /**
+   * Mark the offer of `runId` as reported-not-started, so `schedule_run_start` refuses it. Memory changes even when the
+   * file cannot (like `clearReplaced`): the refusal must hold in this process whatever the disk says.
+   */
+  giveUpOffer(runId: string): void {
+    const entry = Object.entries(this.data.offers).find(([, o]) => o.run_id === runId)
+    if (!entry) return
+    const [key, before] = entry
+    this.data.offers[key] = { ...before, given_up: true }
+    this.save()
+  }
   /** Takes the mark back: nothing was offered in its place. */
   clearReplaced(runId: string): void {
     const entry = Object.entries(this.data.offers).find(([, o]) => o.run_id === runId)
@@ -386,6 +401,16 @@ export class Sidecar {
     return this.commit(() => {
       if (before === undefined) delete this.data.notified[key]
       else this.data.notified[key] = before
+    })
+  }
+  /** Drops a mark so the notice it stood for can be given again; a refused save leaves it (and so is tried at the next refresh). */
+  clearNotified(key: string): boolean {
+    if (!(key in this.data.notified)) return true
+    if (!this.canWrite()) return false
+    const before = this.data.notified[key] as number
+    delete this.data.notified[key]
+    return this.commit(() => {
+      this.data.notified[key] = before
     })
   }
   /** Marks every key in one save: all of them are on file or none is, so a failed write cannot leave half of a notice's keys. */

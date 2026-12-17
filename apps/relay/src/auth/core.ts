@@ -415,6 +415,14 @@ export class AuthCore {
     return { id, deviceId: r.device_id }
   }
 
+  /** The device attached to the session now (device/verify attaches it after a socket may have opened), or null. */
+  sessionDeviceId(sessionId: string): string | null {
+    const r = this.db.prepare('select device_id from auth_sessions where id = ?').get(sessionId) as
+      | { device_id: string | null }
+      | undefined
+    return r?.device_id ?? null
+  }
+
   attachDevice(sessionId: string, deviceId: string): void {
     this.db.prepare('update auth_sessions set device_id = ? where id = ?').run(deviceId, sessionId)
   }
@@ -602,9 +610,11 @@ export class AuthCore {
   }
 
   /**
-   * The Mac answered N. A device that was never pinned takes the passkey it registered with it (unless a pinned device
-   * still uses that passkey), so a stranger cannot sign in again later. Its current session stays, unpinned: it sees the
-   * waiting notice and nothing else (and cannot log the owner out, which needs a pinned session).
+   * The Mac answered N. A device that was never pinned takes the passkey it registered with it, and every session that
+   * carries that passkey ends, so a stranger cannot sign in again or pair under it later. Both happen only when no device
+   * that is pinned, or was ever pinned, still uses the passkey (the same test as cancelPairings): a once-paired device
+   * keeps its passkey and its session. The declined device's own session ends only through that route; otherwise it stays,
+   * unpinned: it sees the waiting notice and nothing else (and cannot log the owner out, which needs a pinned session).
    */
   declineDevice(id: string): void {
     const d = this.db
@@ -615,10 +625,15 @@ export class AuthCore {
       this.db.prepare('update auth_devices set pinned = 0 where id = ?').run(id)
       if (d.ever_pinned || !d.credential_id) return
       const { n } = this.db
-        .prepare('select count(*) as n from auth_devices where credential_id = ? and pinned = 1 and revoked = 0')
+        .prepare(
+          'select count(*) as n from auth_devices where credential_id = ? and (pinned = 1 or ever_pinned = 1) and revoked = 0',
+        )
         .get(d.credential_id) as { n: number }
       if (n === 0) {
         this.db.prepare('delete from auth_credentials where credential_id = ?').run(d.credential_id)
+        // A session that still carries the deleted passkey must not pair another device under it (device/verify copies the
+        // session's credential id): end it, so a retry registers a fresh passkey.
+        this.endSessions('credential_id = ?', [d.credential_id], 'revoked')
       }
     })()
   }

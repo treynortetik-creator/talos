@@ -1,8 +1,9 @@
 import { z } from 'zod'
 import { AlwaysAllowList } from './always-allow.ts'
 import { AlwaysToolList } from './always-allow-tools.ts'
-import { HttpsUrl, IntegrationId, IsoTs, ThreadId } from './ids.ts'
-import { cardKindFacts, Thread } from './models.ts'
+import { ConnId, HttpsUrl, IntegrationId, IsoTs, ThreadId } from './ids.ts'
+import { LibraryPinList } from './library-pins.ts'
+import { cardKindFacts, MAX_THREADS_STORED, Thread } from './models.ts'
 import { NyxUrl } from './nyx.ts'
 import { PEER_MAX, PeerConfig, type PeerConfigT } from './peer.ts'
 import { STOCK_THEME_IDS, type Theme, validateTheme } from './theme.ts'
@@ -50,7 +51,9 @@ export const AgentConfig = z.object({
     // schema does not name is dropped on read, so they are accepted and ignored.
   }),
   owner: z.object({ display_name: z.string().min(1).max(40).default('You') }),
-  threads: z.array(Thread).min(1).max(40), // must contain the system thread 'inbox'
+  threads: z.array(Thread).min(1).max(MAX_THREADS_STORED), // must contain the system thread 'inbox'; MAX_THREADS is the limit a person meets
+  /** Ids of threads the owner deleted. Written by the Mac only (a patch cannot name it); no thread may be made under one again, so nothing left behind under an id is inherited. */
+  deleted_threads: z.array(ThreadId).max(5000).optional(),
   default_thread: ThreadId, // fallback for proactive messages when no thread matches (4.4)
   timezone: z.string().refine(isIanaZone), // e.g. 'UTC'
   quiet_window: z.object({ start: HHMM, end: HHMM }).nullable().default(null), // a merge-patch null deletes the key, so absent must parse as off; local to `timezone`; may wrap midnight
@@ -129,6 +132,12 @@ export const AgentConfig = z.object({
    * other guard switches (a card while "Lock Talos settings" is on).
    */
   os_sandbox: z.boolean().optional().catch(undefined),
+  /**
+   * The documents and files the owner pinned in the Library (library-pins.ts), newest first, the same on every device. Written
+   * by the owner's signed tap on Pin / Unpin; the agent reads them with `library_pinned` and never writes them. An older bridge
+   * drops the key when it reads the file.
+   */
+  library_pins: LibraryPinList,
   /** "Always allow": the send kinds sent without a card (always-allow.ts). An unreadable list is no list. */
   always_allow: AlwaysAllowList.default([]).catch([]),
   /**
@@ -183,6 +192,28 @@ export const AgentConfig = z.object({
    * the relay (`stripDeviceHidden`) and never read by the Mac. A config.json that has it is ignored for it.
    */
   bug_webhook_host: z.string().max(253).optional().catch(undefined),
+  /**
+   * Slack bot connections that can reply (#1812): `{ <connection id>: { name, status } }`, written by the running bridge ONLY (never by
+   * a patch, a card or the agent: the settings table row is Mac-only). `status`: `none` (no token saved here), `set`, or `invalid`
+   * (Slack no longer accepts the token, or it no longer fits the bot the relay learned). The empty object means "this bridge supports
+   * it and no connection has a token"; absent means an older bridge, so the page shows no row. The token itself is never here.
+   */
+  slack_reply: z
+    .record(z.string(), z.object({ name: z.string().max(200), status: z.enum(['none', 'set', 'invalid']) }))
+    .optional()
+    .catch(undefined),
+  /**
+   * "Let my agent reply in Slack without asking" (#1812): `{ <connection id>: true }`, off by default. The OWNER's signed `config.patch`
+   * from the connection page sets it; no agent proposal, config card or peer can (the settings table row is refused by name, and it is
+   * a trust key). A value that is not `true`, or a key that is not a connection id, reads as off.
+   */
+  slack_auto_reply: z
+    .record(z.string(), z.unknown())
+    .transform((r) =>
+      Object.fromEntries(Object.entries(r).filter(([k, v]) => v === true && ConnId.safeParse(k).success)),
+    )
+    .optional()
+    .catch(undefined),
   /**
    * Linked agents: the owner's other Talos installs this one may message (peer.ts). Set by the owner at the Mac; the agent cannot
    * write it. The signing SECRET is never in config: the bridge keeps it in its SecretStore. A URL can carry a path token, so

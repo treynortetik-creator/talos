@@ -78,11 +78,59 @@ struct NyxEntryTests {
   @Test func aWordAShellWouldReadGivesNoEntry() throws {
     let d = try Self.home(approved: ["my trip", "a;b", "ok"])
     defer { try? FileManager.default.removeItem(atPath: d) }
-    #expect(Self.build(d, agent: "my trip") == nil)
     #expect(Self.build(d, agent: "a;b") == nil)
+    #expect(Self.build(d, agent: "it's") == nil)
     #expect(Self.build(d, agent: "ok") != nil)
-    let spaced = OsSandbox.TrustedBridge(bun: Self.root + "/my bin/bun", bridgeDir: Self.bridge)
-    #expect(Self.build(d, agent: "ok", trusted: spaced) == nil)
+    let marked = OsSandbox.TrustedBridge(bun: Self.root + "/my;bin/bun", bridgeDir: Self.bridge)
+    #expect(Self.build(d, agent: "ok", trusted: marked) == nil)
+    #expect(NyxEntry.problem(trusted: marked, writable: [])?.contains("bun path has a character a shell reads (\";\")") == true)
+    let dollar = OsSandbox.TrustedBridge(bun: Self.bun, bridgeDir: "/opt/a b$/bridge")
+    #expect(NyxEntry.problem(trusted: dollar, writable: [])?.contains("bunfig path") == true)
+  }
+
+  @Test func aSpaceInAPathIsQuotedAndReadsBackAsTheSameWords() throws {
+    let spaced = OsSandbox.TrustedBridge(bun: "/opt/Talos Apps/bin/bun", bridgeDir: "/opt/Talos Apps/apps/bridge")
+    let d = try Self.home(approved: ["trip", "my trip"])
+    defer { try? FileManager.default.removeItem(atPath: d) }
+    let e = try #require(Self.build(d, trusted: spaced))
+    #expect(
+      e["headersHelper"] as? String
+        == "'/opt/Talos Apps/bin/bun' --no-env-file '--config=/opt/Talos Apps/apps/bridge/bunfig.toml' "
+        + "'/opt/Talos Apps/apps/bridge/src/nyx-agents/header-helper.ts' --home \(d) --agent trip")
+    #expect(NyxEntry.problem(trusted: spaced, writable: []) == nil)
+    let named = try #require(Self.build(d, agent: "my trip"))
+    #expect((named["headersHelper"] as? String)?.hasSuffix(" --agent 'my trip'") == true)
+  }
+
+  @Test func aTalosHomeWithASpaceIsQuoted() throws {
+    let d = try Self.home(approved: ["trip"])
+    defer { try? FileManager.default.removeItem(atPath: d) }
+    let spacedHome = d + "/Talos Home"
+    try FileManager.default.createDirectory(atPath: spacedHome, withIntermediateDirectories: true)
+    for f in ["config.json", "nyx-agents.json"] { try FileManager.default.copyItem(atPath: d + "/" + f, toPath: spacedHome + "/" + f) }
+    let words = try #require(Self.build(spacedHome)?["headersHelper"] as? String)
+    #expect(words.hasSuffix(" --home '\(spacedHome)' --agent trip"), "\(words)")
+    #expect(ShellLine.split(words).map { Array($0.suffix(4)) } == ["--home", spacedHome, "--agent", "trip"])
+  }
+
+  /// `problem` is nil exactly when `build` can write the line: over the shared table's cases (a Talos home, an agent name, the lock's launcher and folder).
+  @Test func theProblemLineAndTheEntryAgreeOnEveryWordTheEntryQuotes() throws {
+    let spaced = OsSandbox.TrustedBridge(bun: "/opt/Talos Apps/bin/bun", bridgeDir: "/opt/Talos Apps/apps/bridge")
+    for c in try ShellLineTests.table().entries {
+      let root = (TestTemp.base as NSString).appendingPathComponent("talos-nyx-\(UUID().uuidString.prefix(8))")
+      defer { try? FileManager.default.removeItem(atPath: root) }
+      let home = root + c.home
+      try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
+      try #"{"memory":{"nyx_url":"https://nyx.example.com/"}}"#.write(toFile: home + "/config.json", atomically: true, encoding: .utf8)
+      try Self.approve(home, [c.agent])
+      let lock = c.launcher.flatMap { l in c.cwd.map { (launcher: l, cwd: $0) } }
+      let entry = NyxEntry.build(talosHome: home, agent: c.agent, lock: lock, trusted: spaced, writable: [])
+      let problem = NyxEntry.problem(trusted: spaced, writable: [], talosHome: home, agent: c.agent, lock: lock)
+      #expect((entry != nil) == c.ok, "\(c.what): entry")
+      #expect((problem == nil) == c.ok, "\(c.what): problem \(problem ?? "nil")")
+      if !c.ok { #expect(problem?.contains("has a character a shell reads") == true, "\(c.what)") }
+      if let words = entry?["headersHelper"] as? String { #expect(ShellLine.split(words)?.contains(home) == true, "\(c.what)") }
+    }
   }
 
   @Test func aBunInTempOrAFileInAWritableFolderGivesNoEntry() throws {

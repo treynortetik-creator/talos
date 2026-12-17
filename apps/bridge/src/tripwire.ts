@@ -213,7 +213,7 @@ const entryOf = (cur: ReturnType<typeof securityState>, hist: string[]): Entry =
   ...(cur.meta ? { meta: cur.meta } : {}),
 })
 
-const WHAT_TO_DO = "If that wasn't you, revoke it in Settings → Devices."
+const WHAT_TO_DO = "If that wasn't you, revoke it in Settings › Account & devices."
 
 /** One notice per device added, removed, revoked or given a new key. Label and id only, never a key. */
 function deviceNotices(was: Entry, now: Entry): string[] {

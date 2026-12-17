@@ -6,6 +6,8 @@
 import {
   DEFAULT_IDLE_PARK_MIN,
   DOCUMENTED_EFFORTS,
+  effectiveSessionOpts,
+  parentThread,
   type ThreadSessionActionT,
   type ThreadT,
   WorkerModel,
@@ -147,8 +149,16 @@ export function saveSessionOpts(
 function SessionOptions({ thread, locked, apply }: { thread: ThreadT; locked: boolean; apply: Apply }) {
   const models = useTalos((s) => s.config?.session_models ?? [])
   const opts = thread.session_opts
-  const model = opts?.model ?? 'inherit'
-  const effort = opts?.effort ?? ''
+  // a sub-thread's session runs on its parent's value for what it did not set: show that, and say whose it is
+  const config = useTalos((s) => s.config)
+  const eff = config ? effectiveSessionOpts(config, thread.id) : undefined
+  const parentName = config ? parentThread(config, thread.id)?.name : undefined
+  const from = (k: 'cwd' | 'model' | 'effort') => (eff?.inherited.includes(k) ? parentName : undefined)
+  const modelFrom = opts?.model === undefined ? from('model') : undefined
+  const effortFrom = opts?.effort === undefined ? from('effort') : undefined
+  const cwdFrom = opts?.cwd === undefined ? from('cwd') : undefined
+  const model = opts?.model ?? (modelFrom ? eff?.model : undefined) ?? 'inherit'
+  const effort = opts?.effort ?? (effortFrom ? eff?.effort : undefined) ?? ''
   const cwd = opts?.cwd ?? ''
   const idle = opts?.idle_park_min ?? DEFAULT_IDLE_PARK_MIN
   const ids = { model: useId(), effort: useId(), cwd: useId(), idle: useId() }
@@ -189,7 +199,7 @@ function SessionOptions({ thread, locked, apply }: { thread: ThreadT; locked: bo
         >
           {modelOptions.map((m) => (
             <option key={m} value={m}>
-              {m === 'inherit' ? 'Same as the main agent' : m}
+              {m === 'inherit' ? 'Same as the main agent' : m === model && modelFrom ? `${m} (from ${modelFrom})` : m}
             </option>
           ))}
         </select>
@@ -206,11 +216,16 @@ function SessionOptions({ thread, locked, apply }: { thread: ThreadT; locked: bo
           <option value="">Default</option>
           {efforts.map((m) => (
             <option key={m} value={m}>
-              {m}
+              {m === effort && effortFrom ? `${m} (from ${effortFrom})` : m}
             </option>
           ))}
         </select>
       </div>
+      {cwdFrom && eff?.cwd && (
+        <p className="m-0 text-xs text-text-2">
+          Folder: {eff.cwd} (from {cwdFrom}) until you choose one.
+        </p>
+      )}
       <FolderField
         id={ids.cwd}
         cwd={cwd}

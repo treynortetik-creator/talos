@@ -6,7 +6,14 @@
 import { STOCK_THEME_IDS, STOCK_THEMES, type StockThemeId, THEMES_V2_FEATURE } from '@talos-app/protocol'
 import { useState } from 'react'
 import { TalosClientError, useTalosClient } from '../../lib/client.ts'
-import { getStockTheme, pickStockTheme, setStockTheme, themeKey, useStockTheme } from '../../lib/theme.ts'
+import {
+  getStockTheme,
+  pickStockTheme,
+  restoreStockThemeReset,
+  setStockTheme,
+  themeKey,
+  useStockTheme,
+} from '../../lib/theme.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { Button } from '../../ui/index.ts'
 import { friendlyPatchError } from '../threads/manage/useThreadPatch.ts'
@@ -56,7 +63,7 @@ export function ThemePicker({ readOnly: readOnlyProp }: { readOnly: boolean }) {
   const choose = async (id: StockThemeId) => {
     const before = getStockTheme()
     setNote(null)
-    pickStockTheme(id)
+    const wasReset = pickStockTheme(id)
     try {
       await client.patchConfig({ theme: id === 'talos' ? null : id })
     } catch (e) {
@@ -65,7 +72,10 @@ export function ThemePicker({ readOnly: readOnlyProp }: { readOnly: boolean }) {
         return
       }
       // Roll back only our own pick: a theme synced in from another device meanwhile is newer, so it stays.
-      if (themeKey(getStockTheme()) === id) setStockTheme(before)
+      if (themeKey(getStockTheme()) === id) {
+        setStockTheme(before)
+        restoreStockThemeReset(wasReset)
+      }
       setNote({ kind: 'error', text: friendlyPatchError(e) })
     }
   }

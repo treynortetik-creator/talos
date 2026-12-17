@@ -476,6 +476,38 @@ class ApprovedToolsAreRecorded(unittest.TestCase):
             self.assertNotIn("permissions", old, bad)
             self.assertNotIn("allowed_tools", old, bad)
 
+    def test_an_old_record_that_cannot_be_filled_in_never_takes_the_jobs_lock(self):
+        """#1770: a stale record (its job was edited after approval) is read on every snapshot; it must not cost a lock cycle."""
+        sys.path.insert(0, os.path.join(ROOT, "lib"))
+        import chronos_write as W
+        self.strip_to_old_format()
+        self.widen_by_hand(["Edit(/home/alex/notes/**)"])
+        job_row = json.load(open(self.e.cfg["jobs_file"]))[0]
+        taken = []
+        real = W.jobs_lock
+        W.jobs_lock = lambda cfg: (taken.append(1), real(cfg))[1]
+        try:
+            for _ in range(3):
+                self.assertNotIn("allowed_tools", W.backfill_tools(self.e.cfg, job_row))
+        finally:
+            W.jobs_lock = real
+        self.assertEqual(taken, [])
+
+    def test_the_backfill_is_skipped_when_the_record_belongs_to_another_user(self):
+        """#1770: `sudo chronos api snapshot` must not rewrite the owner's record as root."""
+        sys.path.insert(0, os.path.join(ROOT, "lib"))
+        import chronos_write as W
+        self.strip_to_old_format()
+        job_row = json.load(open(self.e.cfg["jobs_file"]))[0]
+        real = os.geteuid
+        os.geteuid = lambda: os.stat(approved_path(self.e, "scout")).st_uid + 1
+        try:
+            self.assertNotIn("allowed_tools", W.backfill_tools(self.e.cfg, job_row))
+        finally:
+            os.geteuid = real
+        self.assertNotIn("allowed_tools", self.raw())
+        self.assertIn("allowed_tools", W.backfill_tools(self.e.cfg, job_row))     # the owner still fills it in
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2, warnings="ignore")

@@ -18,9 +18,10 @@ export const MIN_KEYBOARD_PX = 120
 export const EDITABLE = 'input, textarea, select, [contenteditable=""], [contenteditable="true"]'
 
 /** The tallest root height seen at each viewport width: rotating away and back keeps the right baseline. */
-export function makeBaselines(): { read(width: number, clientHeight: number): number } {
+export function makeBaselines(): { read(width: number, clientHeight: number): number; has(width: number): boolean } {
   const tallest = new Map<number, number>()
   return {
+    has: (width) => tallest.has(width),
     read(width, clientHeight) {
       const h = Math.max(tallest.get(width) ?? 0, clientHeight)
       tallest.set(width, h)
@@ -96,6 +97,11 @@ export function installKeyboardLayout(
     root.style.removeProperty('--kb-lift-h')
   }
   let gen = 0
+  // A confirmed open keyboard carried into a width with no closed baseline yet (the first rotation): its first height is
+  // the keyboard-reduced one, so it must not be learned as the full height. Cleared on a confirmed dismissal.
+  let wasOpen = false
+  // `top` is the first (tallest) height at that width: orientation is judged from it, not from a swap's smaller height.
+  let carry: { width: number; height: number; top: number } | null = null
   const onShow = (e: Event) => {
     const kb = (e as Event & { keyboardHeight?: number }).keyboardHeight
     if (!(typeof kb === 'number' && kb > 0) || root.dataset.kb) return
@@ -103,7 +109,10 @@ export function installKeyboardLayout(
     root.classList.add('kb-lift')
   }
   const onHide = () => {
-    gen++
+    // A pending resize check is NOT cancelled: it reads the layout when it runs, and iOS can send this between the
+    // grow-back resize and its frames. The carry and wasOpen end here so the grow-back is not taken for a new carry.
+    carry = null
+    wasOpen = false
     clearLift()
   }
   const onResize = () => {
@@ -111,8 +120,27 @@ export function installKeyboardLayout(
     raf(() =>
       raf(() => {
         if (mine !== gen) return
-        const fullHeight = baseline()
-        const open = touch() && keyboardOpenFromLayout(fullHeight, root.clientHeight)
+        const width = win.innerWidth
+        const height = root.clientHeight
+        if (carry && carry.width !== width) carry = null
+        if (!carry && wasOpen && touch() && !baselines.has(width)) carry = { width, height, top: height }
+        let fullHeight: number
+        let open: boolean
+        if (carry) {
+          if (height - carry.height > MIN_KEYBOARD_PX) {
+            carry = null // grew back: dismissed, so this is the full height at this width
+            fullHeight = baseline()
+            open = false
+          } else {
+            carry.height = Math.min(carry.height, height)
+            fullHeight = carry.top
+            open = true
+          }
+        } else {
+          fullHeight = baseline()
+          open = touch() && keyboardOpenFromLayout(fullHeight, height)
+        }
+        wasOpen = open
         // The height before the keyboard came up tells us the orientation even when a short portrait view is wider than tall.
         const visibleHeight = win.visualViewport?.height ?? root.clientHeight
         root.toggleAttribute('data-kb-compact', open && win.innerWidth > fullHeight && visibleHeight < 300)

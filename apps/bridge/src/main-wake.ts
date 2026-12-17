@@ -56,21 +56,34 @@ export function mainWake(home: string) {
  * The two files the Mac app and this supervisor read of each other for Main (both under `<home>/run/`, JSON with a wall-clock `at` in ms):
  *  - `main-sdk-live` (ours): `{pid, at}`, the supervisor's pid while claiming a Mac launch, then the SDK query child's pid. Refreshed every
  *    MAIN_LIVE_REFRESH_MS while it lives; removed only after the child is gone. The app reads "SDK Main is running" from it.
- *  - `main-app-pane` (the app's): `{active: "cli"|"sdk", pane_pid, at}`, written again at least every 30 s while the app runs.
+ *  - `main-app-pane` (the app's): `{active: "cli"|"sdk", pane_pid, at, fallback?}`, written again at least every 30 s while the app runs.
+ *    `fallback: 1` says this app takes Main back to its pane when the SDK gives up, and tells the owner itself (#1814).
  */
 export const MAIN_LIVE_FILE = 'run/main-sdk-live'
 export const MAIN_LIVE_REFRESH_MS = 30_000
+/**
+ * Beside it (ours too): SDK Main's background tasks and subagents as the agents panel's snapshot, `{session, epoch, at, snapshot}`. The host
+ * writes it when the rows change (at most every MAIN_AGENTS_WRITE_MS) and again every MAIN_AGENTS_REFRESH_MS while its child lives; the
+ * bridge reads it, and a file older than MAIN_AGENTS_LIVE_MS (or gone) means the host stopped: the rows are then `unknown`.
+ */
+export const MAIN_AGENTS_FILE = 'run/talos-main-agents.json'
+export const MAIN_AGENTS_WRITE_MS = 2_000
+export const MAIN_AGENTS_REFRESH_MS = 5_000
+export const MAIN_AGENTS_LIVE_MS = 20_000
 /** Beside it (ours too): what Main's own messages say of its context window (sdk-thread/context-meter.ts). */
 export const MAIN_CONTEXT_FILE = 'run/main-sdk-context.json'
 export const MAIN_APP_PANE_FILE = 'run/main-app-pane'
 /** The background helper's own record of the code it started from (supervisor/helper-record.ts); the Mac app reads it (#1806). */
 export const HELPER_RECORD_FILE = 'run/talos-helper-record.json'
+/** The Mac app's own mark that SDK Main gave up and Main went back to its pane while the config still says sdk (#1814). The distinctive stem keeps
+ * the guards' bare-name rule from ever touching an ordinary file; only the app writes it. */
+export const MAIN_SDK_FELLBACK_FILE = 'run/talos-main-sdk-fellback'
 /** Beside it, the app writes the epoch milliseconds of the hold's FIRST write (every refresh writes it again, unchanged). The cap below is
  * measured from it, not from the latest rewrite of the word. Absent, unreadable or left over: the file's own time, as before (#371 item 3). */
 export const MAIN_SWITCH_FIRST_FILE = 'run/main-sdk-switch-first'
 /** The first time of the hold the owner was last told about (the 15-minute notice), so a restart does not tell again. */
 export const MAIN_SWITCH_TOLD_FILE = 'run/main-sdk-switch-told'
-/** All five, for the guards' write-deny lists (guards/rules.ts), in the order they follow `run/main-sdk-switch` there and in the OS sandbox: the switch hold's first-time and told files, and the pane, live and helper-record files
+/** All seven, for the guards' write-deny lists (guards/rules.ts), in the order they follow `run/main-sdk-switch` there and in the OS sandbox: the switch hold's first-time and told files, the pane, live and helper-record files, the host's agents hand-off and the SDK fallback mark
  * (writing 0 to the first-time file would release the hold at once). */
 export const MAIN_APP_SIGNAL_FILES = [
   MAIN_SWITCH_FIRST_FILE,
@@ -78,6 +91,8 @@ export const MAIN_APP_SIGNAL_FILES = [
   MAIN_APP_PANE_FILE,
   MAIN_LIVE_FILE,
   HELPER_RECORD_FILE,
+  MAIN_AGENTS_FILE,
+  MAIN_SDK_FELLBACK_FILE,
 ] as const
 /** A stamp older than this is stale (both files above). */
 export const STAMP_MAX_AGE_MS = 90_000
@@ -89,6 +104,16 @@ export function stampAge(at: unknown, now: number, maxAge = STAMP_MAX_AGE_MS): S
   if (typeof at !== 'number' || !Number.isFinite(at)) return 'invalid'
   if (at - now > STAMP_FUTURE_SLACK_MS) return 'future'
   return now - at <= maxAge ? 'fresh' : 'stale'
+}
+/**
+ * True only while a LIVE Mac app has said it will fall back to its pane and speak: its heartbeat is fresh (the same stamp rule as the pane
+ * signal) and carries `fallback: 1`. An older app (no field), a stale or missing file, or a heartbeat from the future is not that: the
+ * bridge then tells the owner as it always did, so Main never goes down silently.
+ */
+export function appWillFallBack(home: string, nowMs: number): boolean {
+  const f = readJsonFile<{ at?: unknown; fallback?: unknown }>(join(home, MAIN_APP_PANE_FILE))
+  if (f === null || typeof f !== 'object' || Array.isArray(f)) return false
+  return stampAge(f.at, nowMs) === 'fresh' && f.fallback === 1
 }
 const toldFuture = new Set<string>()
 /** A stamp from the future is audited once per file and value, then treated as absent. */
@@ -242,8 +267,11 @@ export function holdMainInbound(home: string, hold: boolean, now = Date.now()) {
 /** A worker may itself be named main. Keep Main's own trace, limits and ledger in its own directory. */
 export const mainSessionHome = (home: string) => join(home, 'threads', 'main-session')
 
-export function sdkMainState(home: string, now: number): { epoch?: string; state: SessionStateT } | undefined {
-  const live = readJsonFile<{ session?: string; at?: number; epoch?: string; busy?: boolean }>(
+export function sdkMainState(
+  home: string,
+  now: number,
+): { epoch?: string; state: SessionStateT; tasks: boolean } | undefined {
+  const live = readJsonFile<{ session?: string; at?: number; epoch?: string; busy?: boolean; tasks?: number }>(
     join(home, MAIN_LIVE_FILE),
   )
   if (
@@ -256,6 +284,8 @@ export function sdkMainState(home: string, now: number): { epoch?: string; state
     return
   const epoch = typeof live.epoch === 'string' && live.epoch.length === 36 ? live.epoch : undefined
   const context = mainContext(home, live.session, now)
+  // idle with live background tasks (the host's count): `stop` is listed beside `compact`; an app that shows Stop only for a busy turn still hides it
+  const bg = epoch && !live.busy && typeof live.tasks === 'number' && live.tasks > 0
   const marked =
     epoch && live.busy
       ? readJsonFile<{ epoch?: string; thread?: string }>(join(home, MAIN_TURN_THREAD_FILE))
@@ -266,11 +296,13 @@ export function sdkMainState(home: string, now: number): { epoch?: string; state
       : undefined
   return {
     ...(epoch ? { epoch } : {}),
+    // the host says background tasks are live (its tracker): what an idle Stop stops
+    tasks: bg === true,
     state: {
       session_id: live.session,
       scope: 'main',
       source: 'hooks',
-      capabilities: epoch ? [live.busy ? 'stop' : 'compact'] : [],
+      capabilities: epoch ? (live.busy ? ['stop'] : bg ? ['compact', 'stop'] : ['compact']) : [],
       busy: live.busy === true,
       ...(epoch && live.busy ? { turn_id: epoch } : {}),
       ...(turnThread ? { turn_thread_id: turnThread } : {}),

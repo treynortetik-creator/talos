@@ -21,6 +21,7 @@ import { PageRef } from './org-pages.ts'
 import { PermissionExplain } from './permission-explain.ts'
 import { ThreadPluginList } from './plugin-name.ts'
 import { ShareContent } from './share.ts'
+import { ReplyTo } from './slack-reply.ts'
 import { ThreadRuntime, ThreadSessionMode, ThreadSessionOpts } from './thread-sessions.ts'
 import { UndoMark } from './undo.ts'
 
@@ -42,6 +43,21 @@ export const ThreadColor = z.string().regex(/^[a-z]{1,16}$/)
 export const THREAD_TOPIC_MAX = 200
 /** Bridge feature: it keeps `Thread.color` and `Thread.topic` and tells the agent about thread edits (docs/THREADS.md). */
 export const THREADS_FEATURE = 'threads/2'
+
+/** The most threads the owner may have (the inbox included). */
+export const MAX_THREADS = 40
+/**
+ * Threads kept in all, archived ones included: what the schema reads. Above MAX_THREADS on purpose: a config with more than 40
+ * threads must still parse here, so the day the cap lifts no reader is stuck. A web bundle from before #1816 reads at most 40
+ * (`.max(40)`) and would fail `ready` and `config.sync` on a longer list, so the bridge does not write one yet.
+ */
+export const MAX_THREADS_STORED = 500
+/**
+ * Whether the Mac still counts archived threads toward MAX_THREADS (#1825: two steps). While true, deleting an archived thread is
+ * the way to make room. The follow-up flips it to false (archived threads stop counting) once web bundles from before #1816 are
+ * gone; the app reads this too, so nothing else changes.
+ */
+export const BRIDGE_TOTAL_CAP_ENFORCED = true
 export const LINKED_THREADS_FEATURE = 'linked-threads/1'
 
 export const Thread = z.object({
@@ -692,9 +708,10 @@ export const NormalizedEvent = z.object({
   priority: z.enum(['high', 'normal', 'low']),
   dedup_key: z.string().max(300),
   raw_ref: z.string().optional(), // raw payload stays on the relay (7 days); fetched via inbox_raw
+  reply_to: ReplyTo.optional(), // Slack bot events only (#1812); for the bridge, never the apps; old bridges strip it
 })
 
-export const InboxItem = NormalizedEvent.omit({ dedup_key: true, raw_ref: true }).extend({
+export const InboxItem = NormalizedEvent.omit({ dedup_key: true, raw_ref: true, reply_to: true }).extend({
   state: z.enum(['new', 'read', 'done', 'snoozed']),
   snooze_until: IsoTs.optional(),
   agent_summary: z.string().max(140).optional(), // set by the agent via inbox_triage

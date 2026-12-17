@@ -61,6 +61,102 @@ const frame = (seq: number, over: Record<string, unknown> = {}) =>
     ...over,
   })
 
+describe('a browser that is not installed', () => {
+  it('a refusal with installable_mb ends the view with the not-installed words and remembers the size', async () => {
+    client.fakeBrowser.needInstall(202)
+    await session.start(1000, 600)
+    await flush()
+    expect(view()).toEqual({ phase: 'ended', words: BROWSER_WORDS.notInstalled, installMb: 202 })
+    expect(BROWSER_WORDS.notInstalled).toBe("The browser isn't installed on this Mac yet.")
+    expect(sentOf('browser.open')[0]).not.toHaveProperty('install')
+  })
+  it('a plain open never carries install; only the install tap does, as a new view', async () => {
+    client.fakeBrowser.needInstall(202)
+    await session.start(1000, 600)
+    await flush()
+    const first = session.id
+    await session.start(1000, 600, true)
+    await flush()
+    const opens = sentOf('browser.open')
+    expect(opens).toHaveLength(2)
+    expect(opens[1]).toMatchObject({ install: true })
+    expect(opens[1]?.view_id).not.toBe(first)
+    expect(opens[1]?.view_id).not.toBe(opens[0]?.view_id)
+  })
+  it('shows the percent while it installs, then watches by itself when the Mac opens the view', async () => {
+    client.fakeBrowser.needInstall(202)
+    await session.start(1000, 600, true)
+    await flush()
+    expect(view()).toEqual({ phase: 'installing', pct: 0 })
+    client.fakeBrowser.installProgress(37)
+    expect(view()).toEqual({ phase: 'installing', pct: 37 })
+    client.fakeBrowser.finishInstall()
+    await flush()
+    expect(view().phase).toBe('watching')
+  })
+  it('a second start while it installs sends nothing', async () => {
+    client.fakeBrowser.needInstall(202)
+    await session.start(1000, 600, true)
+    await flush()
+    await session.start(1000, 600, true)
+    expect(sentOf('browser.open')).toHaveLength(1)
+  })
+  it("a failed install ends with the Mac's plain words and offers the install again", async () => {
+    client.fakeBrowser.needInstall(202)
+    await session.start(1000, 600, true)
+    await flush()
+    const why =
+      "Couldn't install the browser: the download did not finish. Check your internet connection and try again."
+    client.fakeBrowser.failInstall(why)
+    expect(view()).toEqual({ phase: 'ended', words: why, installMb: 202 })
+  })
+  it('a reason without installable_mb is still the old words, and a size alone never invents a button', async () => {
+    client.fakeBrowser.refuseNext('refused', 'Chrome ended.')
+    await session.start(1000, 600)
+    await flush()
+    expect(view()).toEqual({ phase: 'ended', words: "The browser isn't running on your Mac: Chrome ended." })
+  })
+  it('closing while it installs tells the Mac, and nothing opens afterwards', async () => {
+    client.fakeBrowser.needInstall(202)
+    await session.start(1000, 600, true)
+    await flush()
+    session.close()
+    expect(sentOf('browser.close')).toHaveLength(1)
+    client.fakeBrowser.finishInstall()
+    await flush()
+    expect(view().phase).toBe('idle')
+  })
+  it('the hint is browser.install with installable_mb, ahead of the plain close: it changes no state until the close arrives', async () => {
+    client.fakeBrowser.needInstall(202)
+    await session.start(1000, 600, true)
+    await flush()
+    const id = session.id as string
+    client.emit('browser.install', { view_id: 'bv_01J0000000000000000000000X', pct: 0, installable_mb: 999 })
+    client.emit('browser.install', { view_id: id, pct: 0, installable_mb: 202 })
+    expect(view()).toEqual({ phase: 'installing', pct: 0 })
+    client.emit('browser.closed', {
+      view_id: id,
+      why: 'refused',
+      reason: "The browser isn't installed on this Mac yet.",
+    })
+    expect(view()).toEqual({ phase: 'ended', words: BROWSER_WORDS.notInstalled, installMb: 202 })
+  })
+  it('a close with no hint stays the old words, and a hint from an earlier view is forgotten by the next', async () => {
+    await session.start(1000, 600)
+    client.emit('browser.install', { view_id: session.id as string, pct: 0, installable_mb: 202 })
+    client.emit('browser.closed', { view_id: session.id as string, why: 'refused', reason: 'Chrome ended.' })
+    await session.start(1000, 600)
+    client.emit('browser.closed', { view_id: session.id as string, why: 'refused', reason: 'Chrome ended.' })
+    expect(view()).toEqual({ phase: 'ended', words: "The browser isn't running on your Mac: Chrome ended." })
+  })
+  it('closedWords gives the install failure as the Mac said it, and the plain not-installed words for anything else', () => {
+    expect(closedWords('refused', 'x', 202)).toBe(BROWSER_WORDS.notInstalled)
+    expect(closedWords('refused', "Couldn't install the browser: a. Check.", 202)).toBe(
+      "Couldn't install the browser: a. Check.",
+    )
+  })
+})
+
 describe('opening', () => {
   it('sends one open with a fresh view id and the box, and a second start while it opens sends nothing', async () => {
     const first = session.start(1000.4, 600.6)

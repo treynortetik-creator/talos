@@ -644,6 +644,8 @@ export class ScheduleService {
 
   /** N11: a claim left by an earlier bridge instance that is gone (even one that died between `GO` and its sidecar write) is finished. */
   sweptOrphans = false
+  /** An orphan claim whose owner was alive at the last sweep: the sweep repeats each tick until it is closed. */
+  orphansPending = false
   sweepOrphans(...a: Parameters<typeof sweepOrphans>) {
     return sweepOrphans.call(this, ...a)
   }

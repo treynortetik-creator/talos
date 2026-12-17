@@ -72,6 +72,8 @@ def resolve(path):
         return None, "file-missing"
     if not C.allowed_input(r) and not r.startswith(C.WIKI_REL + "/"):
         return None, "file-not-allowed"
+    if r.startswith(C.WIKI_REL + "/") and C.is_private_note(real):
+        return None, "private-note"          # a confidential or archived note is never quoted into the queue
     return (real, r), ""
 
 

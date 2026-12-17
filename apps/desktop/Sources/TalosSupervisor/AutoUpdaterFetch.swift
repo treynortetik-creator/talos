@@ -78,7 +78,7 @@ public enum CappedFetch {
 }
 
 /// The live process table for `BackgroundWork`: every process's pid, parent and name (`KERN_PROC_ALL`), and the argv of the few
-/// whose name may stand for claude (`BackgroundWork.wantsArgv`: node, bun, a native install's version name).
+/// whose name `BackgroundWork.wantsArgv` lists (node, bun, a native install's version name, a shell, git).
 public enum ProcTable {
   public static func live() -> [BackgroundWork.Proc]? {
     var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0]

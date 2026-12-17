@@ -47,6 +47,7 @@ async function handoffToThread(ctx: BridgeContext, sourceId: string, targetId: s
       at: ctx.clock.now(),
       source: sourceId,
       source_message_id: newId('m'),
+      ...(ctx.worker ? {} : { from_main: true }),
     },
     { timezone: config.timezone },
   )

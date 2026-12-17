@@ -569,7 +569,7 @@ describe('relay-served scroll-back carries a completed card in its place', () =>
   )
 
   it(
-    'with the Mac away the same request is answered within the cap, saying there is more',
+    'with the Mac away the same request is answered within the cap, saying the Mac is away (never an empty page with has_more)',
     async () => {
       const k = kit(relay)
       const app = await k.connectedApp()
@@ -583,7 +583,8 @@ describe('relay-served scroll-back carries a completed card in its place', () =>
       })
       app.send(req)
       const page = await app.expectFrame('history.page', (f) => f.request_id === req.request_id)
-      expect(page.has_more).toBe(true)
+      expect(page.has_more).toBe(false)
+      expect(page.unavailable).toBe('mac_offline')
       expect(page.messages).toEqual([])
       expect(count.n).toBeLessThanOrEqual(HISTORY_SCAN_CAP + 50)
     },

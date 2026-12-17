@@ -37,6 +37,8 @@ export type Rec = {
   ending: { asked: WorkerAsked; endAs: 'parked' | 'off'; done: Promise<void>; finish: () => void } | null
   parkWait: { timer: unknown; deadline: number } | null
   idleTimer: unknown
+  /** The session's own cron jobs (/loop, CronCreate) as the last Stop hook reported them: while any is live, an idle session is not parked (they live only in the child). */
+  hasCrons: boolean
   holdTimer: unknown
   holdSince: number | null
   /** While the thread has left `sdk` and this runner still ends its turn: when the hold ends (ms), in the file for the router (R2-1). */
@@ -93,6 +95,7 @@ export function makeRec(id: string, entry: WorkerEntryT, state: SdkState, start:
     ending: null,
     parkWait: null,
     idleTimer: null,
+    hasCrons: false,
     holdTimer: null,
     holdSince: null,
     switchingUntil: null,

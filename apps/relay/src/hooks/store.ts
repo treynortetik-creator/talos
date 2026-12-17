@@ -152,17 +152,11 @@ export function updateConn(
   rt.services.db.prepare(`update hooks_connections set ${sets.join(', ')} where id = ?`).run(...args, id)
 }
 
+// hooks_events stay: they are the user's Inbox items, and the confirm says "Existing inbox items stay".
 export function deleteConn(rt: HooksRuntime, id: string): void {
   const db = rt.services.db
   db.transaction(() => {
-    for (const t of [
-      'hooks_inbound',
-      'hooks_deliveries',
-      'hooks_events',
-      'hooks_claims',
-      'hooks_poll_state',
-      'hooks_peer_links',
-    ])
+    for (const t of ['hooks_inbound', 'hooks_deliveries', 'hooks_claims', 'hooks_poll_state', 'hooks_peer_links'])
       db.prepare(`delete from ${t} where conn_id = ?`).run(id)
     db.prepare('delete from hooks_peer_frames where conn_id = ?').run(id)
     db.prepare("delete from hooks_dedup where key like ? escape '\\'").run(`%:${id}:%`)
@@ -183,6 +177,24 @@ export function addDelivery(
     .prepare('insert into hooks_deliveries (conn_id, at, status, reason, received, kept) values (?, ?, ?, ?, ?, ?)')
     .run(connId, rt.now(), status, reason ?? null, counts?.received ?? 0, counts?.kept ?? 0)
   return Number(r.lastInsertRowid)
+}
+
+/** Newest delivery row of a connection (0 when none); pair with `keptSince` to count what one action kept. */
+export function lastDeliveryId(rt: HooksRuntime, connId: string): number {
+  const r = rt.services.db
+    .prepare('select coalesce(max(id), 0) as id from hooks_deliveries where conn_id = ?')
+    .get(connId) as {
+    id: number
+  }
+  return r.id
+}
+
+/** Events kept (after dedup and filtering) by deliveries recorded after `afterId`. */
+export function keptSince(rt: HooksRuntime, connId: string, afterId: number): number {
+  const r = rt.services.db
+    .prepare('select coalesce(sum(kept), 0) as n from hooks_deliveries where conn_id = ? and id > ?')
+    .get(connId, afterId) as { n: number }
+  return r.n
 }
 
 export function stats24h(rt: HooksRuntime, connId: string): { received: number; kept: number } {

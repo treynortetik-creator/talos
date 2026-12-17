@@ -43,6 +43,7 @@ export function browserFixtures({
       { tab_id: 'F0E1D2C3B4A5968778695A4B3C2D1E0F', url: 'about:blank', title: '', active: false },
     ],
   }
+  unsigned['browser.install'] = { ...env('browser.install', 259), view_id: browserViewId, pct: 42 }
   unsigned['browser.closed'] = { ...env('browser.closed', 257), view_id: browserViewId, why: 'ended' }
   return { unsigned, signed }
 }

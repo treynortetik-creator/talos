@@ -41,7 +41,7 @@ import {
 import type { AudioItem, AudioPart, AudioState } from './audioTypes.ts'
 import { createWaitTrace } from './audioWaitTrace.ts'
 import { mediaUrl } from './media.ts'
-import { loadSpeed, type Speed, saveSpeed } from './speed.ts'
+import { loadSpeed, onSpeedStored, type Speed, saveSpeed } from './speed.ts'
 
 export type { AudioItem, AudioPart, AudioState } from './audioTypes.ts'
 
@@ -78,6 +78,8 @@ function set(patch: Partial<AudioState>): void {
   state = { ...state, ...patch }
   for (const l of [...listeners]) l()
 }
+
+if (typeof window !== 'undefined') onSpeedStored((speed) => setSpeed(speed, false)) // another tab, or a restore
 
 export function getAudioState(): AudioState {
   if (!speedLoaded) {
@@ -874,8 +876,8 @@ export const seekSaved = (mediaId: string, t: number): void => storePosition(med
 
 export const seekBy = (delta: number): void => seek(spotNow() + delta)
 
-export function setSpeed(s: Speed): void {
-  saveSpeed(s)
+export function setSpeed(s: Speed, persist = true): void {
+  if (persist) saveSpeed(s)
   getAudioState()
   set({ speed: s })
   audio()

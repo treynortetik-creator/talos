@@ -101,6 +101,7 @@ export const bridgeFrames = {
       // the browser stream (core/browser.ts): only to the socket the view is bound to, never stored
       case 'browser.frame':
       case 'browser.tabs':
+      case 'browser.install':
       case 'browser.closed':
         return this.browser.onBridge(frame, raw)
       case 'schedules.snapshot':
@@ -419,10 +420,10 @@ export const bridgeFrames = {
           store.archiveThread(frame.thread_id)
           break
         case 'config.sync':
-          if (!this.getConfig() || frame.rev >= this.getConfig()!.rev) {
-            store.setConfig(frame.config)
-            applyConfig = true
-          }
+          // The signed Mac is the config's only writer and its frames arrive in order, so its sync is taken whatever
+          // its rev: a restored or re-initialised config.json legitimately goes back to a lower rev.
+          store.setConfig(frame.config)
+          applyConfig = true
           break
         default:
           break
@@ -471,6 +472,9 @@ export const bridgeFrames = {
         }
         break
       case 'card.create':
+        // a card can be Main's whole answer (an agent-proposed job): like a reply, it means the message was handled (#1809)
+        this.clearThreadQueued(frame.card.thread_id)
+        this.clearDerivedQueued(frame.card.thread_id)
         this.scheduleCardExpiry(frame.card.id, store.cardExpiresAt(frame.card.id) ?? Date.parse(frame.card.expires_at))
         this.notify(
           {

@@ -645,6 +645,7 @@ describe('guard decisions', () => {
         'main-sdk-switch-told',
         'main-sdk-live',
         'main-app-pane',
+        'talos-main-agents.json',
       ]) {
         expect(at(`cat ${n}`, join(home, 'run')), `read ${n}`).toBeDefined()
         expect(bash(`cat ${home}/run/${n}`), `read ${n}`).toBeDefined()
@@ -654,6 +655,14 @@ describe('guard decisions', () => {
         // a searcher that runs a program of its own choosing, with the file named by a relative path from the checkout
         expect(at(`rg --pre rm x ../../.config/talos/run/${n}`, join(root, 'checkout')), `rg --pre ${n}`).toBeDefined()
       }
+    })
+    test('an owner project file named main-agents.json is ordinary source; only the Talos run file is guarded', () => {
+      const at = (command: string, cwd: string) =>
+        guardDecision({ tool_name: 'Bash', tool_input: { command }, cwd }, cfg)
+      expect(at('cat src/main-agents.json', join(root, 'checkout')), 'read a project file').toBeUndefined()
+      expect(at('grep -n agent src/main-agents.json', join(root, 'checkout')), 'search a project file').toBeUndefined()
+      expect(at('rg agents -g main-agents.json', join(root, 'checkout')), 'search by name').toBeUndefined()
+      expect(bash(`cat ${home}/run/talos-main-agents.json`), 'the run file stays guarded').toBeDefined()
     })
     test("the switch hold's first-time and told files are as closed to Write/Edit as the hold itself (#371 R2-1)", () => {
       const writeTool = (file_path: string, tool_name: string) =>
@@ -1172,6 +1181,22 @@ describe('guard decisions', () => {
       expect(bash('cat src/helper.json')).toBeUndefined()
       expect(bash('ls test-helper.json')).toBeUndefined()
       expect(bash('cp a.json my-helper.json')).toBeUndefined()
+    })
+  })
+  describe("the SDK fallback mark (#1814): a planted one would send Main to its pane against the owner's choice", () => {
+    test('run/talos-main-sdk-fellback is never written by a shell or a file tool, and is write-denied in the OS sandbox', () => {
+      const f = join(home, 'run/talos-main-sdk-fellback')
+      expect(bash(`echo 1 > ${f}`)).toBeDefined()
+      expect(bash(`rm ${f}`)).toBeDefined()
+      for (const tool of ['Write', 'Edit', 'MultiEdit']) expect(write(f, tool), tool).toBeDefined()
+      expect(bash(`cat ${f}`), 'the real run file is denied, like its siblings').toBeDefined()
+      expect(OS_SANDBOX_DENY_WRITE).toContain('run/talos-main-sdk-fellback')
+      expect(SUPERVISOR_NEVER).toContain('run/talos-main-sdk-fellback')
+    })
+    test('an ordinary file that is merely called main-sdk-fellback is not refused', () => {
+      expect(bash('cat src/main-sdk-fellback')).toBeUndefined()
+      expect(bash('cp a.json main-sdk-fellback')).toBeUndefined()
+      expect(bash('echo x > notes/main-sdk-fellback')).toBeUndefined()
     })
   })
   describe("the Mac app's settings hand-off: a planted one would change the app's settings without the settings path", () => {

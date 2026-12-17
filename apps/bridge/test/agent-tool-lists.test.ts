@@ -66,6 +66,8 @@ describe('agent tool name lists', () => {
       'read_inbound',
       'memory_note_read',
       'handoff',
+      'slack_reply',
+      'slack_whoami',
       'fleet_send',
       'fleet_status',
       'restart_main',
@@ -88,6 +90,7 @@ describe('agent tool name lists', () => {
       'config_propose',
       'publish_page',
       'handoff',
+      'slack_reply',
     ])
   })
 })

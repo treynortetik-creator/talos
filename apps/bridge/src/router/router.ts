@@ -40,7 +40,7 @@ import { placeFilesInInbox } from '../worker/inbox.ts'
 import { type RouteRow, SupersededByMain, WorkerStore } from '../worker/store.ts'
 import { settleWorkingRows, startRow } from '../worker/working-row.ts'
 import { noteMainHandled } from './deaf.ts'
-import { fleetFallbackLine, postFallbackNotice } from './fallback-notice.ts'
+import { type Asked, fleetFallbackLine, postFallbackNotice } from './fallback-notice.ts'
 import { type GovernorReading, governorNow } from './governor.ts'
 import { tellOldSupervisor } from './old-supervisor-notice.ts'
 import { wireQuiet } from './quiet-wiring.ts'
@@ -667,7 +667,7 @@ export class ThreadRouter {
     reason: ErrorCodeT,
     claimed: string,
     again = false,
-    asked?: 'notice' | 'quiet',
+    asked?: Asked,
   ) {
     try {
       // main runs it now, in its own folder: that point replaces the one taken of the worker's
@@ -699,13 +699,7 @@ export class ThreadRouter {
     }
   }
 
-  private async fallback(
-    n: Notification,
-    lead: string,
-    reason: ErrorCodeT,
-    delivered?: () => void,
-    asked?: 'notice' | 'quiet',
-  ) {
+  private async fallback(n: Notification, lead: string, reason: ErrorCodeT, delivered?: () => void, asked?: Asked) {
     const { ctx } = this
     // the message's own thread: a sub-thread's message held for its parent's lead is still that sub-thread's
     // a thread session's wake is only ever that session's: dropped with a report, never main's own words
@@ -783,14 +777,30 @@ export class ThreadRouter {
         row.notification.meta.kind === 'fleet' ||
         !msgThread ||
         leadThreadFor(ctx.config.config, msgThread) === row.thread_id
-      if (threadSessionMode(ctx.config.config, row.thread_id) === 'dedicated' && answers) continue
+      if (threadSessionMode(ctx.config.config, row.thread_id) === 'dedicated' && answers) {
+        // switched back on (or its lead is back): a message parked as "switched off" can wait again, for what it was held for before
+        const offer = this.store.offer(row.message_id)
+        if (offer && offer.reason === 'switched_off' && offer.taken_at === null)
+          this.store.setOfferReason(row.message_id, row.held_files ? 'files' : 'deadline')
+        continue
+      }
       if (row.notification.meta.kind === 'handoff') {
+        const linked = row.notification.meta.handoff_from === 'thread'
+        // a linked task follows its thread to the thread's new lead, as an owner message does
+        const next = linked && msgThread ? leadThreadFor(ctx.config.config, msgThread) : undefined
+        if (next && next !== row.thread_id) {
+          this.switchedOff(row)
+          continue
+        }
         // the lead is gone: the TASK comes back to main, which is told
         if (!this.store.claim(row.message_id, 'main', ctx.clock.now())) continue
         this.handoffs.close(row.message_id)
+        const body = row.notification.content.split('\n\n').slice(1).join(' ').slice(0, 200)
         void this.tellMain(
-          row.thread_id,
-          `The ${threadRef(ctx, row.thread_id).name} thread went back to the main session, so your pending TASK came back unanswered: ${row.notification.content.split('\n\n').slice(1).join(' ').slice(0, 200)}`,
+          linked && msgThread ? msgThread : row.thread_id,
+          linked && msgThread
+            ? `The ${threadRef(ctx, msgThread).name} thread went back to the main session, so the task sent to it came back unanswered: ${body}`
+            : `The ${threadRef(ctx, row.thread_id).name} thread went back to the main session, so your pending TASK came back unanswered: ${body}`,
         )
         continue
       }

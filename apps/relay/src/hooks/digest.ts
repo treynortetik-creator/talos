@@ -3,11 +3,17 @@
 import type { IntegrationIdT, NormalizedEventT } from '@talos-app/protocol'
 import { newId } from '@talos-app/protocol'
 import { frame, quietNow } from './route.ts'
-import { DAY_MS, type EventRow, eventOf, type HooksRuntime, passthroughHoldMs } from './types.ts'
+import { DAY_MS, type EventRow, type HooksRuntime, eventOf as openEventRow, passthroughHoldMs } from './types.ts'
 
 const MAX_DIGEST_EVENTS = 200
 /** Serialized bytes of events in one digest: well under the 256 KiB frame limit, leaving room for the thread counts. */
 const DIGEST_EVENT_BYTES = 180 * 1024
+
+/** The stored event with the row's current priority: the app may have promoted or demoted it since it was stored. */
+const eventOf = (rt: HooksRuntime, row: EventRow): NormalizedEventT => ({
+  ...openEventRow(rt, row),
+  priority: row.priority,
+})
 
 const BAND: Record<string, number> = { high: 0, normal: 1, low: 2 }
 

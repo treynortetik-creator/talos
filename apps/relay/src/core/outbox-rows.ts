@@ -62,3 +62,15 @@ export function outboxDepthOf(db: Database.Database, now: number): number {
       .get(now) as { n: number }
   ).n
 }
+
+/**
+ * What the dead-Mac report can still say about an owner frame whose stored body no longer opens: a message or voice note's
+ * id is on its dedup key (`cm:<id>`, written when it was accepted), enough to mark it not delivered. Other frames: undefined.
+ */
+export function unreadableOwner(db: Database.Database, r: { type: string; seq: number }): StoredFrame | undefined {
+  if (r.type !== 'message' && r.type !== 'voice_note') return undefined
+  const k = db.prepare("select key from core_dedup where seq = ? and key glob 'cm:*'").get(r.seq) as
+    | { key: string }
+    | undefined
+  return k ? ({ client_msg_id: k.key.slice(3) } as unknown as StoredFrame) : undefined
+}

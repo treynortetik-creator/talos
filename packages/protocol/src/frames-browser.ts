@@ -139,8 +139,15 @@ export const BrowserTab = z.strictObject({
   active: z.boolean(),
 })
 
-/** max_w and max_h: the largest picture the page can use; the Mac sends frames no larger. */
-export const BrowserOpenFrame = ownerFrame('browser.open', { view_id: BrowserViewId, max_w: SIZE, max_h: SIZE })
+/** max_w and max_h: the largest picture the page can use; the Mac sends frames no larger. `install: true` means "install the
+ *  browser first if it is missing, then open"; the page sends it only after the Mac said `installable_mb`, so an older Mac (whose
+ *  schema is strict) never sees it. */
+export const BrowserOpenFrame = ownerFrame('browser.open', {
+  view_id: BrowserViewId,
+  max_w: SIZE,
+  max_h: SIZE,
+  install: z.literal(true).optional(),
+})
 /** From the app it is owner-signed and ends the view. The relay tells the Mac a socket went away with `browser.closed`, never this. */
 export const BrowserCloseFrame = ownerFrame('browser.close', {
   view_id: BrowserViewId,
@@ -170,6 +177,17 @@ export const BrowserFrameFrame = strictFrame('browser.frame', {
 export const BrowserTabsFrame = strictFrame('browser.tabs', {
   view_id: BrowserViewId,
   tabs: z.array(BrowserTab).max(BROWSER_TABS_MAX),
+})
+/** The most megabytes the Mac may say a browser install takes. */
+export const BROWSER_INSTALLABLE_MB_MAX = 2000
+/** How far the Mac's download of the browser has got, in whole percent (a few times a second at most). With `installable_mb`
+ *  (and `pct: 0`) it is instead the offer: the browser is missing and can be installed, about this many megabytes; the Mac sends
+ *  it just BEFORE the `browser.closed` that says why. It rides here, not on `browser.closed`, because an older page parses a
+ *  closed strictly and would drop the whole close; an older page drops this frame as a type it does not know. */
+export const BrowserInstallFrame = strictFrame('browser.install', {
+  view_id: BrowserViewId,
+  pct: z.number().int().min(0).max(100),
+  installable_mb: z.number().int().positive().max(BROWSER_INSTALLABLE_MB_MAX).optional(),
 })
 /** A word a newer Mac adds is read as 'ended' (the view is over either way), never a parse failure that hides the close. */
 const closedWhy = z

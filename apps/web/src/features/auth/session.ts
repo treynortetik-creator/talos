@@ -6,10 +6,12 @@ import { clearNativeGrant } from '../../lib/nativePush.ts'
 import type { Storage } from '../../lib/storage.ts'
 import { keepsUnsent, sharesStorage } from '../../lib/unsent.ts'
 import { resetAgentDraft } from '../agent-config/draftStore.ts'
+import { resetEditDrafts } from '../cards/editDrafts.ts'
 import { resetComposer } from '../composer/composerStore.ts'
 import { forgetNativeChoices } from '../pwa/nativeChoice.ts'
 import { clearRecent } from '../search/logic.ts'
 import { resetSearchEntries } from '../search/searchEntry.ts'
+import { idbPendingStore } from '../share/shareTarget.ts'
 import { RECENT_KEY } from '../thread-sessions/folders.ts'
 import { audioPlayer } from '../threads/audioPlayer.ts'
 import { useQuietLines } from '../threads/quietLines.ts'
@@ -78,7 +80,8 @@ export async function retryPendingWipe(storage: Storage): Promise<boolean> {
 }
 
 /**
- * What only this tab holds in memory: playing audio, read-aloud asks, an unsaved Settings > Agent draft, and what the
+ * What only this tab holds in memory: playing audio, read-aloud asks, an unsaved Settings > Agent draft, unsent card
+ * edits, and what the
  * composer kept: words of a send that failed, a prefill, dropped files, attachments. It runs on every session end, because
  * nothing else can reach it: no queue removal, Discard or sign-out in another tab empties a tab's memory, so anything left
  * could go out later under a different device key or after the owner signed out elsewhere. Each is tried even if another
@@ -92,6 +95,7 @@ function resetTabMemory(): void {
     () => audioPlayer.resetForSignOut(),
     resetSpeak,
     resetAgentDraft,
+    resetEditDrafts,
     resetComposer,
     resetSearchEntries,
   ]) {
@@ -127,6 +131,15 @@ export async function clearLocalData(storage: Storage, opts: { keepUnsent?: bool
     if (opts.keepUnsent && UNSENT_STORES.includes(name)) continue
     try {
       await storage.clear(name)
+    } catch (e) {
+      failure ??= e
+    }
+  }
+  // A share still waiting from the share sheet (files included) lives in the worker's own database, outside the stores above.
+  // An expired session keeps it, like the other unsent material; sign-out and revoke never do.
+  if (!opts.keepUnsent && typeof indexedDB !== 'undefined') {
+    try {
+      await idbPendingStore().clear()
     } catch (e) {
       failure ??= e
     }

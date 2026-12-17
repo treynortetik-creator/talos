@@ -9,6 +9,7 @@ import { mcpEntry } from '../mcp-config.ts'
 import { NYX_MAIN_FILE } from '../nyx-agents/entry.ts'
 import { billingSettingLine, loadedBillingSettings, SDK_SETTINGS_MAX_BYTES } from '../sdk-thread/checks.ts'
 import { buildSdkThreadOptions } from '../sdk-thread/options.ts'
+import { settingsEnvReader } from './api-reach-settings.ts'
 import type { buildMainEnv } from './launch-env.ts'
 import type { MainDeps } from './main-deps.ts'
 import { mainMcpScope } from './main-mcp-scope.ts'
@@ -118,6 +119,9 @@ export function mainSdkOptions(
   if (effort) options.effort = effort as NonNullable<Options['effort']>
   options.allowedTools = [...(options.allowedTools ?? []), ...allow]
   options.disallowedTools = deny
+  // The app's Stop of a turn must not kill Main's background tasks: they are listed in the Your agent sheet and stopped one at a time
+  // (stopTask, session/sdk-main-control.ts). Without this declaration an interrupt kills every one of them.
+  options.perTaskStopAffordance = true
   // A guarded launch already has its checked MCP config. Its bridge inherits the runtime from Main.
   const bridgeRuntime = {
     TALOS_APP_MAIN_RUNTIME: 'sdk',
@@ -176,5 +180,13 @@ export function mainSdkOptions(
   }
   const refusal = guarded.start.beforeStart?.()
   if (refusal) throw new Error(refusal)
-  return { options, limitedConnections: options.strictMcpConfig === true && !locked }
+  // what the settings' env blocks add to Main's environment, read when a connect check is due (api-reach-settings.ts)
+  const reachEnv = settingsEnvReader({
+    env: options.env ?? {},
+    cwd: cfg.agentDir,
+    sources,
+    flagJSON: settingsJSON,
+    managedSetting: options.extraArgs?.['managed-settings'],
+  })
+  return { options, limitedConnections: options.strictMcpConfig === true && !locked, reachEnv }
 }

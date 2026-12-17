@@ -1,12 +1,13 @@
 import { MediaId } from '@talos-app/protocol'
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from 'pdfjs-dist'
 import { type KeyboardEvent, useEffect, useRef, useState } from 'react'
-import { useParams } from 'react-router'
+import { useParams, useSearchParams } from 'react-router'
 import { isNativeShell } from '../../lib/native.ts'
 import { isImeKey } from '../../ui/keys.ts'
 import { Link } from '../../ui/link.tsx'
 import { FrameOverlay } from '../../ui/SandboxedFrame.tsx'
 import { ScrollRegion } from '../../ui/ScrollRegion.tsx'
+import { PinButton } from '../files/pins.tsx'
 import { MediaStatus } from './MediaStatus.tsx'
 import { AUTO_REHYDRATE_MAX_BYTES, fetchTimeoutFor, mediaUrl, pdfViewerUrl, useMediaGate } from './media.ts'
 import { useInView } from './ShareButton.tsx'
@@ -198,7 +199,7 @@ export function PdfPreview({ url, name, id, size = 0 }: { url: string; name: str
       </section>
     )
   }
-  const link = pdfViewerUrl(id)
+  const link = pdfViewerUrl(id, size)
   return (
     <section
       ref={visibleRef}
@@ -224,6 +225,10 @@ export function PdfPreview({ url, name, id, size = 0 }: { url: string; name: str
         <a href={link} target={linkTarget} rel="noopener noreferrer" className={`${control} inline-flex items-center`}>
           Open in new tab
         </a>
+        <PinButton
+          target={{ id, kind: 'file', title: name, mime: 'application/pdf', size }}
+          className={`${control} inline-flex items-center`}
+        />
       </div>
       {expanded && (
         <FrameOverlay
@@ -244,7 +249,14 @@ export function PdfPreview({ url, name, id, size = 0 }: { url: string; name: str
 }
 
 function PdfViewerPage({ id }: { id: string }) {
-  const { state, retry, load, url } = useMediaGate({ media_id: id, size: 0 }, mediaUrl(id), undefined, false)
+  // The size from the link (the thread or Library knew it), else what an earlier probe of this file learned.
+  const linked = Number(useSearchParams()[0].get('size'))
+  const [learned, setLearned] = useState(0)
+  const known = Math.max(Number.isSafeInteger(linked) && linked > 0 ? linked : 0, learned)
+  const { state, retry, load, url, bytes } = useMediaGate({ media_id: id, size: known }, mediaUrl(id), undefined, false)
+  useEffect(() => {
+    if (bytes) setLearned(bytes)
+  }, [bytes])
   return (
     <main className="flex h-dvh flex-col bg-surface">
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface-2 px-3 py-1">
@@ -259,7 +271,7 @@ function PdfViewerPage({ id }: { id: string }) {
         )}
       </header>
       {state === 'ready' ? (
-        <PdfPreview url={url} name="PDF" />
+        <PdfPreview url={url} name="PDF" size={bytes} />
       ) : state === 'checking' ? (
         <p role="status" className={status}>
           Loading PDF…

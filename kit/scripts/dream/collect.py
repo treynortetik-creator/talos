@@ -69,7 +69,6 @@ NOTE_CHARS = {"wiki": 6000, "daily-log": 5000}
 EXCERPT_CHARS = 420
 MAX_SHARD = 4
 LINK_RE = re.compile(r"\[\[([^\]]+)\]\]")
-FM_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n", re.S)
 STALE_OUTPUTS = ("verified.json", "dropped.json", "verify-summary.json", "judged.json", "run.json", "digest.txt")
 
 
@@ -151,6 +150,8 @@ def load_graph():
         dirs[:] = [d for d in dirs if not d.startswith(".") and d.lower() not in C.SKIP_DIR_PARTS and d.lower() != "personal"]
         for fn in files:
             if fn.endswith(".md") and not fn.startswith("_") and fn.lower() not in C.SKIP_BASENAMES:
+                if C.is_private_note(os.path.join(root, fn)):
+                    continue            # a confidential or archived note is no node: it is never offered as a link candidate
                 s, d = parse_note(os.path.join(root, fn))
                 nodes[s] = d
     adj = {s: set() for s in nodes}
@@ -197,7 +198,7 @@ def lint_hits(slugs):
     lint = os.path.join(C.ROOT, "scripts", "wiki-lint.py")
     if not os.path.isfile(lint) or not os.path.isdir(C.WIKI):
         return [], ""                          # skip quietly: the linter is optional here
-    args = [sys.executable, lint, C.WIKI_REL]
+    args = [sys.executable, lint, C.WIKI_REL, "--hide-private"]      # a line about a confidential or archived note is not printed
     if os.path.isdir(C.MEM):
         args += ["--extra-dir", "memory"]
     try:
@@ -252,22 +253,28 @@ def gap_leads(run_root, date, nf, days=14):
             if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d) and d != date and os.path.isfile(os.path.join(run_root, d, "verify-summary.json")):
                 seen.update((C.jload(os.path.join(run_root, d, "gaps.json"), {}) or {}).get("handed", []))
         fl, se = gl.leads(days, seen, lambda t: bool(nf.hits(t)))
+        # a lead that points at a confidential or archived note (the note a flag is about, the top hit of a weak search) is not handed on
+        fl = [f for f in fl if not (f.get("note") and C.is_private_note(f["note"]))]
+        se = [g for g in se if not (g.get("top") and C.is_private_note(g["top"]))]
         return fl, se, ""
     except Exception as e:
         return [], [], "gap_leads: %s: %s" % (type(e).__name__, str(e)[:120])
 
 
 def neighbour_ok(relpath):
+    """May this recall hit be offered as a neighbour excerpt? A wiki note the cycle may read: allowed_input leaves out personal/ notes,
+    `_` files and, above all, a confidential or archived note (recall.py answers a direct question and finds those on purpose;
+    the nightly cycle does not carry them into a shard unasked)."""
     r = relpath.replace(os.sep, "/")
     return (r.startswith(C.WIKI_REL + "/") and C.allowed_input(r) and not C.is_personal_path(os.path.join(C.ROOT, r)))
 
 
 def title_desc(text, path):
     t = d = ""
-    m = FM_RE.match(text)
-    if m:
-        tm = re.search(r"(?m)^title:\s*(.+?)\s*$", m.group(1))
-        dm = re.search(r"(?m)^description:\s*(.+?)\s*$", m.group(1))
+    fm = C.front_of(text)
+    if fm:
+        tm = re.search(r"(?m)^title:\s*(.+?)\s*$", fm)
+        dm = re.search(r"(?m)^description:\s*(.+?)\s*$", fm)
         t = tm.group(1).strip("\"' ") if tm else ""
         d = dm.group(1).strip("\"' ") if dm else ""
     if not t:
@@ -287,6 +294,9 @@ def main(argv=None):
     a = ap.parse_args(argv)
     date = a.date or C.today()
     run = C.run_dir(date)
+    if C.NPV is None or C.NPV.rule_missing():          # nothing could be judged, so nothing would be read: say so instead of a quiet empty night
+        print("talos: note-privacy rule missing (hooks/_talos_noteprivacy.py); private-note filtering failed closed; reinstall the kit", file=sys.stderr)
+        return 3
     if os.path.exists(os.path.join(run, "applied.json")) and not a.force:
         print("dream collect %s: this night was already applied (applied.json exists); revert it or pass --force" % date)
         return 1
@@ -294,6 +304,8 @@ def main(argv=None):
     nf = C.NameFilter()
     raw = changed_paths(a.days)
     excluded_personal = sum(1 for p in raw if C.is_personal_path(os.path.join(C.ROOT, p)))
+    excluded_private = sum(1 for p in raw if p.startswith(C.WIKI_REL + "/") and p.endswith(".md") and not C.is_personal_path(os.path.join(C.ROOT, p))
+                           and os.path.isfile(os.path.join(C.ROOT, p)) and C.is_private_note(p))      # a count only: never a name
     keep = {p: ts for p, ts in raw.items() if C.allowed_input(p) and os.path.isfile(os.path.join(C.ROOT, p))}
     nodes, adj = load_graph()
     now = time.time()
@@ -398,7 +410,7 @@ def main(argv=None):
 
     coll = {"date": date, "days": a.days, "generated": datetime.datetime.now().isoformat(timespec="seconds"),
             "note_count": len(notes), "shard_count": shards, "max_notes": a.max_notes,
-            "personal_paths_excluded": excluded_personal, "daily_log_lines_dropped": dropped_lines,
+            "personal_paths_excluded": excluded_personal, "private_notes_excluded": excluded_private, "daily_log_lines_dropped": dropped_lines,
             "name_filter_terms": len(nf.terms), "vault_configured": bool(C.vault_dir()),
             "notes": [{k: v for k, v in n.items() if k != "text"} for n in notes],
             "rolled_over": [p for (_, p, _, _) in rolled],
@@ -412,8 +424,8 @@ def main(argv=None):
             os.path.join(run, "gaps.json"))   # the next run skips these ids; digest.py checks the judge's verdict on each search
     C.jdump(coll, os.path.join(run, "collect.json"))
     print("dream collect %s: %d notes (%d rolled over), %d shards, %d link candidates, %d lint hits, "
-          "%d personal paths excluded, %d daily-log lines dropped, %d gap flags, %d weak-search leads, %d notes past their stale_after" %
-          (date, len(notes), len(rolled), shards, len(pairs), len(lint), excluded_personal, dropped_lines,
+          "%d personal paths and %d confidential or archived notes excluded, %d daily-log lines dropped, %d gap flags, %d weak-search leads, %d notes past their stale_after" %
+          (date, len(notes), len(rolled), shards, len(pairs), len(lint), excluded_personal, excluded_private, dropped_lines,
            len(gap_flags), len(gap_searches), stale_total))
     for e in errors:
         print("  note:", e)

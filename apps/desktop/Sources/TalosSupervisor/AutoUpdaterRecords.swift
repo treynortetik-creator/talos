@@ -13,6 +13,22 @@ extension AutoUpdater {
     return try? JSONDecoder().decode(AutoUpdate.Pending.self, from: d)
   }
 
+  /// The swap went through but its kit step said something (#1893: the kit release was not made, or it is sealed with other content): a warning row.
+  func noteKitWarning(_ result: AutoUpdate.Result?, version: String) {
+    if let w = result?.kit_warning, !w.isEmpty { audit("kit_warning", ["level": "warn", "version": version, "why": w]) }
+  }
+
+  /// The same warning as a second plain line to the owner, after the "updated" line, without the raw reason (that stays in the audit row).
+  func sayKitWarning(_ result: AutoUpdate.Result?, version: String) {
+    if result?.kit_warning?.isEmpty == false { hooks.post(AutoUpdate.kitWarningLine(version)) }
+  }
+
+  /// A pending update names this very version and its health file is not written: the gate still decides, so the SDK's give-up is not answered by a fall-back (R1-2).
+  public func healthGateOpen() -> Bool {
+    guard let v = options.appVersion, let p = readPending(), ReleaseManifest.compare(p.version, v) == 0 else { return false }
+    return !FileManager.default.fileExists(atPath: healthPath(v))
+  }
+
   func removePending() { try? FileManager.default.removeItem(atPath: pendingPath) }
 
   func readResult(_ path: String) -> AutoUpdate.Result? {
@@ -35,6 +51,24 @@ extension AutoUpdater {
     if let d = try? JSONSerialization.data(withJSONObject: r, options: [.sortedKeys]) {
       try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
       try? AtomicFile.write(d, to: failedPath, mode: 0o600)
+    }
+  }
+
+  /// Versions the health gate rolled back, to when (wall seconds): skipped for `AutoUpdate.skipFor`, then tried once more.
+  func skippedVersions() -> [String: Double] {
+    guard let d = FileManager.default.contents(atPath: skippedPath), d.count < 16_384,
+      let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
+    else { return [:] }
+    return o.compactMapValues { ($0 as? NSNumber)?.doubleValue }
+  }
+
+  func skip(_ version: String) {
+    var s = skippedVersions()
+    s[version] = hooks.wall()
+    if s.count > 20 { s = [version: s[version]!] }
+    if let d = try? JSONSerialization.data(withJSONObject: s, options: [.sortedKeys]) {
+      try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+      try? AtomicFile.write(d, to: skippedPath, mode: 0o600)
     }
   }
 }

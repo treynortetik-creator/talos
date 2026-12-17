@@ -116,3 +116,12 @@ it('keeps an unsaved folder choice when the Mac reconnects with the same listing
   })
   expect(notes.checked).toBe(true)
 })
+
+it('a folder listed twice by the Mac leaves Save disabled until a tick changes', async () => {
+  const client = setup()
+  const folders = [{ name: 'f00', notes: 1 }]
+  vi.spyOn(client.memoryFolders!, 'list').mockResolvedValue({ chosen: ['f00', 'f00'], folders } as never)
+  renderWith(<MemoryFoldersSection readOnly={false} />, client)
+  await screen.findByRole('checkbox', { name: /^f00/ })
+  expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true)
+})

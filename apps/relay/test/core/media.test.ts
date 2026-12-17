@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { FRAME_LINK_TAG, injectFrameLinkScript, newId, PAGE_CSP, sha256Hex } from '@talos-app/protocol'
 import { fakeClock } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { isInlineMime, sniffMime } from '../../src/core/sniff.ts'
+import { isInlineMime, opensWithPageTag, sniffMime } from '../../src/core/sniff.ts'
 import { startTestRelay, type TestRelay } from './harness.ts'
 import { bridgeFetch, kit, PNG } from './helpers.ts'
 
@@ -227,14 +227,14 @@ describe('media', () => {
 
   it('clips a long upload name at a whole Unicode character and serves it under the same name', async () => {
     relay = await startTestRelay()
-    const prefix = 'a'.repeat(199)
+    const prefix = 'a'.repeat(195)
     const res = await upload(relay, text('notes'), { 'x-talos-name': encodeURIComponent(`${prefix}🌱.txt`) })
     expect(res.status).toBe(200)
     const ref = (await res.json()) as { media_id: string; name: string }
-    expect(ref.name).toBe(prefix)
+    expect(ref.name).toBe(`${prefix}.txt`) // the stem is cut at a whole character, the extension stays
     const download = await get(relay, `/media/${ref.media_id}`)
     expect(download.status).toBe(200)
-    expect(download.headers.get('content-disposition')).toContain(`filename*=UTF-8''${prefix}`)
+    expect(download.headers.get('content-disposition')).toContain(`filename*=UTF-8''${prefix}.txt`)
   })
 
   it('stores the bytes encrypted on the volume', async () => {
@@ -466,5 +466,81 @@ describe('range resume', () => {
     const resumed = await get(relay, path, { range: 'bytes=4-', 'if-range': oldTag })
     expect(resumed.headers.get('etag')).not.toBe(oldTag)
     expect([resumed.status, await resumed.text()]).toEqual([200, 'new document'])
+  })
+
+  it('keeps the extension of an upload whose name is over 200 characters', async () => {
+    relay = await startTestRelay()
+    const name = `${'Quarterly board pack and appendix '.repeat(7).trim()}.docx`
+    const res = await upload(relay, Uint8Array.from([0x50, 0x4b, 3, 4, 20, 0, 0, 0, 8, 0]), {
+      'content-type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      'x-talos-name': encodeURIComponent(name),
+    })
+    expect(res.status).toBe(200)
+    const ref = (await res.json()) as { name: string }
+    expect(ref.name.length).toBeLessThanOrEqual(200)
+    expect(ref.name.endsWith('.docx')).toBe(true)
+  })
+
+  it('an MP3 the owner attaches is audio, not a voice note; a recorded clip with a duration is a voice note', async () => {
+    relay = await startTestRelay()
+    const mp3 = Uint8Array.from([0x49, 0x44, 0x33, 4, 0, 0, 0, 0, 0, 0, 0xff, 0xfb, 0x90, 0x64])
+    const res = await upload(relay, mp3, { 'content-type': 'audio/mpeg', 'x-talos-name': 'interview.mp3' })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({ mime: 'audio/mpeg', kind: 'audio' })
+    const rec = await upload(relay, mp3, { 'content-type': 'audio/mpeg', 'x-talos-duration-ms': '1500' })
+    expect(await rec.json()).toMatchObject({ kind: 'voice_note', duration_ms: 1500 })
+  })
+})
+
+describe('a text file that shows a <script> sample', () => {
+  const NOTE = '# Embedding the widget\n\nPaste this:\n\n```html\n<script src="widget.js"></script>\n```\n'
+  const owner = (body: string, type: string | null, name = 'widget.md') =>
+    upload(relay as TestRelay, text(body), {
+      'content-type': type ?? 'text/html',
+      ...(type ? { 'x-talos-file-type': type } : {}),
+      'x-talos-name': name,
+    })
+
+  it('stays Markdown when the owner attaches it', async () => {
+    relay = await startTestRelay()
+    const res = await owner(NOTE, 'text/markdown')
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({ kind: 'file', mime: 'text/markdown' })
+  })
+
+  it('stays text when the agent sends it', async () => {
+    relay = await startTestRelay()
+    const id = newId('md')
+    const bytes = text(NOTE)
+    const put = await bridgeFetch(relay, 'PUT', `/bridge/media/${id}`, bytes, {
+      'content-type': 'text/markdown',
+      'x-talos-sha256': sha256Hex(bytes),
+      'x-talos-name': 'widget.md',
+    })
+    expect(put.status).toBe(200)
+    expect((await get(relay, `/media/${id}`)).headers.get('content-type')).toBe('text/plain')
+  })
+
+  it('a real page that does not open with a known tag is still HTML when nothing says it is text', async () => {
+    relay = await startTestRelay()
+    for (const page of [
+      '<title>Weather</title><script type="module">1</script><div id="app">',
+      '<!-- built by x --><!doctype html><html><head><script>1</script>',
+      '<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><script>1</script></html>',
+    ]) {
+      expect(await (await owner(page, null, 'page.html')).json()).toMatchObject({ kind: 'html', mime: 'text/html' })
+    }
+  })
+
+  it('a document that opens with a page tag is HTML under any text label', async () => {
+    relay = await startTestRelay()
+    for (const page of ['<!doctype html><script>1</script>', '\uFEFF<div><script>1</script></div>'])
+      expect(await (await owner(page, 'text/markdown')).json()).toMatchObject({ mime: 'text/html' })
+  })
+
+  it('sniffMime still calls a title-first page HTML', () => {
+    expect(sniffMime(text('<title>Weather</title><script type="module">1</script><div id="app">'))).toBe('text/html')
+    expect(opensWithPageTag(text('<title>Weather</title><script>1</script>'))).toBe(false)
+    expect(opensWithPageTag(text('<div>x</div>'))).toBe(true)
   })
 })

@@ -26,7 +26,7 @@ cp "$KIT"/hooks/*.py "$A/hooks/"
 printf 'layout=1\n' > "$A/.talos-version"
 SD="$(cd "$A" && CLAUDE_PROJECT_DIR="$A" python3 -c 'import sys; sys.path.insert(0, "hooks"); import _talos_common as C; print(C.state_dir())')"
 CARRY="$SD/compaction-carry.md"
-daysago() { python3 -c 'import sys,time; print(time.strftime("%Y-%m-%d", time.localtime(time.time()-86400*int(sys.argv[1]))))' "$1"; }
+daysago() { python3 -c 'import sys,datetime; print((datetime.date.today()-datetime.timedelta(days=int(sys.argv[1]))).isoformat())' "$1"; }
 TODAY="$(daysago 0)"; OLD="$(daysago 20)"
 slug() { printf '%s' "$1" | tr -c 'A-Za-z0-9' '-'; }
 MEM="$HOME/.claude/projects/$(slug "$A")/memory"

@@ -31,7 +31,7 @@ export const UPDATE_STATE_FILE = 'update-restart.json'
 /** Any value for the dry plan's nonce: the spec never holds it. */
 const DRY_NONCE = '0'.repeat(32)
 
-type Current = { id: string; startedAt: string | null; since: number }
+type Current = { id: string; startedAt: string | null; since: number; sinceWallMs: number }
 
 export class UpdateRestarts {
   private started = false
@@ -157,7 +157,12 @@ export class UpdateRestarts {
       this.m.dirty = true
       this.m.publish()
     }
-    this.current = { id: w.id, startedAt: w.entry.started_at ?? null, since: this.m.d.now() }
+    this.current = {
+      id: w.id,
+      startedAt: w.entry.started_at ?? null,
+      since: this.m.d.now(),
+      sinceWallMs: this.m.d.wallMs(),
+    }
     this.m.d.audit('update_restart', { thread: w.id })
     // as restart() does, inside this tick: parked, then started again on the same conversation (a resume)
     w.afterPark = { fresh: false }
@@ -197,7 +202,10 @@ export class UpdateRestarts {
     if (!c) return
     const w = this.m.workers.get(c.id)
     const s = w?.entry.state ?? 'off'
-    if (s === 'failed' || s === 'off') {
+    if (s === 'off' && w?.stoppedAtMs != null && w.stoppedAtMs >= c.sinceWallMs) {
+      // the owner stopped it during the restart: not a failure, and nothing to say (their stop is their own word)
+      this.m.d.audit('update_restart_owner_stopped', { thread: c.id })
+    } else if (s === 'failed' || s === 'off') {
       this.failed.push(this.name(c.id))
       this.m.d.audit('update_restart_failed', { thread: c.id, state: s })
     } else if ((s === 'live' || s === 'busy') && (w?.entry.started_at ?? null) !== c.startedAt) {

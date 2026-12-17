@@ -8,6 +8,7 @@ import {
   AgentConfig,
   type AgentConfigT,
   type AttachmentRefT,
+  activeThreadsIssue,
   applyCardEdits,
   applyMergePatch,
   BROWSER_CLICK_MODS_FEATURE,
@@ -38,6 +39,7 @@ import {
   type MessageT,
   newConnectionId,
   newId,
+  newThreadNameIssue,
   newUlid,
   ownValue,
   payloadHash,
@@ -45,6 +47,7 @@ import {
   RECOVER_SENT_TEXT,
   type RouteRes,
   resolveThreadsPatch,
+  reusedThreadIssue,
   SESSION_TYPE_COMMAND_FEATURE,
   SESSION_TYPE_SKILL_FEATURE,
   SETTINGS_LOCK_FEATURE,
@@ -60,6 +63,8 @@ import {
   THREAD_TRACE_PAGE_FEATURE,
   textTypeOfFile,
   threadPatchIssue,
+  threadRemovalIssue,
+  withDeletedThreads,
   writeSwitchOnFirstUse,
 } from '@talos-app/protocol'
 import cardFixture from '@talos-app/protocol/fixtures/frames/card.create.json'
@@ -143,7 +148,8 @@ export type FakeClientOptions = {
 
 /** Seeds: a config, two threads, one pending high-risk card, one inbox item, one agent message. */
 export function seedState(): ClientState {
-  const config = AgentConfig.parse(readyFixture.agent_config)
+  // the fake Mac deletes archived threads, so it sends `deleted_threads` as a new Mac does
+  const config = { ...AgentConfig.parse(readyFixture.agent_config), deleted_threads: [] as string[] }
   const card = Card.parse((cardFixture as { card: unknown }).card)
   const item = InboxItem.parse((inboxFixture as { item: unknown }).item)
   const hello: MessageT = Message.parse({
@@ -875,8 +881,14 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
       if (fields) throw new TalosClientError('thread_session_refused', fields)
       const parsed = AgentConfig.safeParse({ ...merged, rev: cfg.rev + 1 })
       if (!parsed.success) throw new TalosClientError('bad_frame', 'the patch produces an invalid config')
-      const issue = threadPatchIssue(parsed.data)
+      const issue =
+        threadPatchIssue(parsed.data) ??
+        activeThreadsIssue(cfg, parsed.data) ??
+        threadRemovalIssue(cfg, parsed.data) ??
+        reusedThreadIssue(cfg, parsed.data)
       if (issue) throw new TalosClientError('bad_frame', issue)
+      const nameIssue = newThreadNameIssue(cfg, parsed.data)
+      if (nameIssue) throw new TalosClientError('bad_frame', nameIssue)
       const sessionIssue = dedicatedPatchIssue(cfg, parsed.data)
       if (sessionIssue) throw new TalosClientError('thread_session_refused', sessionIssue)
       // the fake Mac app always supports sub-threads, an own folder outside, and a shared one (workers.json subthreads_*)
@@ -893,7 +905,8 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
         patch,
       })
       // like the bridge: the first thread turned on writes the thread-sessions switch (writeSwitchOnFirstUse)
-      const written = clearUnswitchedSessions(writeSwitchOnFirstUse(cfg, parsed.data, patch))
+      const written = withDeletedThreads(cfg, clearUnswitchedSessions(writeSwitchOnFirstUse(cfg, parsed.data, patch)))
+      written.deleted_threads ??= []
       // like the bridge: trust mode on is `true`, off is no key at all
       const { trust_mode: tm, ...rest } = written
       const saved: AgentConfigT = tm === true ? { ...rest, trust_mode: true } : rest

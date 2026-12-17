@@ -5,6 +5,8 @@
 #
 #   bash scripts/weekly-wiki-check.sh
 #
+# Nothing here names a confidential or archived note: the lint runs with --hide-private and the selector skips such notes (they
+# are never brought up unasked; a direct search still finds them).
 # In order: refresh the memory search index (skipped when search is not installed), the wiki linter, the generated wiki indexes
 # (wiki-index.py --check, only when the wiki has any), the three notes most
 # worth filling in (deep-dive-select.py), the CLAUDE.md config lint, and how many lines in memory/, wiki/ and .learnings/ are
@@ -32,7 +34,8 @@ if [ -f scripts/memory/refresh-index.sh ]; then
     case "$iout" in *"not installed"*) ;; *) index_note="the search index could not be refreshed: $(printf '%s' "$iout" | tail -1)" ;; esac
   fi
 fi
-lint="$(python3 scripts/wiki-lint.py "$WIKI_REL" --extra-dir memory 2>&1)"; lint_rc=$?
+# --hide-private: this report is delivered to the owner unasked, so it names no confidential or archived note (counts stay)
+lint="$(python3 scripts/wiki-lint.py "$WIKI_REL" --extra-dir memory --hide-private 2>&1)"; lint_rc=$?
 # the linter exits 1 on an empty wiki on purpose (an install check must not pass hardest when nothing was written); here an
 # empty wiki is nothing to fix, so it is said as such, not as a problem
 empty=0; [ "$lint_rc" = 1 ] && printf '%s\n' "$lint" | grep -q '^empty -- 0 notes' && { empty=1; lint_rc=0; }
@@ -46,7 +49,12 @@ if [ -f scripts/wiki-index.py ]; then
   case "$idx_rc" in 0) ;; 1) idx_bad=1 ;; *) idx_fail=1 ;; esac
 fi
 # the top three candidates: the selector's numbered lines only (not its header)
-deep=""; [ -f scripts/deep-dive-select.py ] && deep="$(python3 scripts/deep-dive-select.py "$WIKI_REL" 2>/dev/null | grep -E '^ *[0-9]+\. ' | head -3)"
+deep=""
+if [ -f scripts/deep-dive-select.py ]; then
+  deep_all="$(python3 scripts/deep-dive-select.py "$WIKI_REL" 2>&1)"; deep_rc=$?
+  if [ "$deep_rc" = 3 ]; then deep="$(printf '%s\n' "$deep_all" | grep -m1 '^talos: note-privacy rule missing')"       # failed closed: say so, not "nothing"
+  else deep="$(python3 scripts/deep-dive-select.py "$WIKI_REL" 2>/dev/null | grep -E '^ *[0-9]+\. ' | head -3)"; fi
+fi
 cfg=""; cfg_rc=0; [ -f scripts/claude-md-lint.sh ] && { cfg="$(bash scripts/claude-md-lint.sh 2>&1)"; cfg_rc=$?; }
 uncommitted="not a git repository"
 git rev-parse --is-inside-work-tree >/dev/null 2>&1 && uncommitted="$(git status --short -- memory $([ "$WIKI_TOP" = memory ] || echo "$WIKI_TOP") .learnings 2>/dev/null | wc -l | tr -d ' ') uncommitted lines"

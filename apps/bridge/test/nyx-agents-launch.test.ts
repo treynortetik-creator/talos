@@ -15,10 +15,11 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { alwaysAllowRules } from '../src/always-rules.ts'
+import { splitLine } from '../src/guards/command-line.ts'
 import { mainLaunchArgs } from '../src/guards/main-launch.ts'
 import { mcpLauncherPath } from '../src/guards/os-sandbox-mcp.ts'
 import { mcpEntry } from '../src/mcp-config.ts'
-import { NYX_ALLOW, NYX_DENY, NYX_SERVER, nyxEntry } from '../src/nyx-agents/entry.ts'
+import { NYX_ALLOW, NYX_DENY, NYX_SERVER, nyxEntry, nyxEntryProblem } from '../src/nyx-agents/entry.ts'
 import { setApproved } from '../src/nyx-agents/files.ts'
 import { planWorkerMcp } from '../src/supervisor/worker-mcp.ts'
 import { lockRecord } from './lock-record.ts'
@@ -37,8 +38,8 @@ const put = (p: string, v: string | object) => {
   writeFileSync(p, typeof v === 'string' ? v : JSON.stringify(v))
 }
 
-function tree(lock: boolean) {
-  const root = realpathSync(mkdtempSync(join(realpathSync(tmpdir()), 'nyxl-')))
+function tree(lock: boolean, prefix = 'nyxl-') {
+  const root = realpathSync(mkdtempSync(join(realpathSync(tmpdir()), prefix)))
   dirs.push(root)
   const w = {
     userHome: join(root, 'home'),
@@ -172,5 +173,87 @@ describe('the entry itself is not built from a place a session could change', ()
     expect(nyxEntry({ ...base, trusted: { ...b, bunInTemp: true }, writable: [] })).toBeUndefined()
     expect(nyxEntry({ ...base, trusted: b, writable: [b.bridgeDir] })).toBeUndefined()
     expect(nyxEntry({ ...base, trusted: b, writable: [dirname(b.bun)] })).toBeUndefined()
+  })
+})
+
+describe('a path with a space in it', () => {
+  const b = () => bridgeRecord as { bun: string; bridgeDir: string }
+  const spaced = { bun: '/opt/Talos Apps/bin/bun', bridgeDir: '/opt/Talos Apps/apps/bridge' }
+
+  test('a bun and a bridge folder with a space give a quoted entry that reads back as the same words', () => {
+    const w = tree(false)
+    setApproved(w.talosHome, 'trip', 1)
+    const e = nyxEntry({ talosHome: w.talosHome, agent: 'trip', trusted: spaced, writable: [] }) as {
+      headersHelper: string
+    }
+    expect(e.headersHelper).toBe(
+      `'/opt/Talos Apps/bin/bun' --no-env-file '--config=/opt/Talos Apps/apps/bridge/bunfig.toml' ` +
+        `'/opt/Talos Apps/apps/bridge/src/nyx-agents/header-helper.ts' --home ${w.talosHome} --agent trip`,
+    )
+    expect(splitLine(e.headersHelper)?.slice(0, 4)).toEqual([
+      spaced.bun,
+      '--no-env-file',
+      `--config=${spaced.bridgeDir}/bunfig.toml`,
+      `${spaced.bridgeDir}/src/nyx-agents/header-helper.ts`,
+    ])
+    expect(nyxEntryProblem(spaced, [])).toBeNull()
+  })
+
+  test('a Talos home with a space is quoted, and an agent name with one too', () => {
+    const w = tree(false, 'nyxl home-')
+    setApproved(w.talosHome, 'my trip', 1)
+    const e = nyxEntry({ talosHome: w.talosHome, agent: 'my trip', trusted: b(), writable: [] }) as {
+      headersHelper: string
+    }
+    expect(e.headersHelper.endsWith(` --home '${w.talosHome}' --agent 'my trip'`)).toBe(true)
+    expect(splitLine(e.headersHelper)?.slice(-4)).toEqual(['--home', w.talosHome, '--agent', 'my trip'])
+  })
+
+  test('a real shell mark is still refused, and the problem names the character', () => {
+    const w = tree(false)
+    setApproved(w.talosHome, 'trip', 1)
+    const base = { talosHome: w.talosHome, agent: 'trip', writable: [] as string[] }
+    for (const bad of ['/opt/a;b/bun', '/opt/a b$/bun', "/opt/it's/bun", '/opt/a\\tb/bun'])
+      expect(nyxEntry({ ...base, trusted: { ...spaced, bun: bad } })).toBeUndefined()
+    expect(nyxEntryProblem({ ...spaced, bun: '/opt/a;b/bun' }, [])).toContain(
+      'bun path has a character a shell reads (";")',
+    )
+    expect(nyxEntryProblem({ ...spaced, bridgeDir: '/opt/a b$/bridge' }, [])).toContain('bunfig path')
+  })
+
+  test('Main with the lock on, and with it off, gets the entry from a Talos home with a space', () => {
+    const on = tree(true, 'nyxl home-')
+    setApproved(on.talosHome, 'main', 1)
+    expect(main(on).refusal).toBeUndefined()
+    const e = lockedFile(on).mcpServers[NYX_SERVER]
+    expect(e?.headersHelper?.startsWith(`'${mcpLauncherPath(on.talosHome)}' / -- `)).toBe(true)
+    expect(splitLine(e?.headersHelper ?? '')).toContain(on.talosHome)
+    expect(settingsOf(on).permissions.deny).not.toContain(NYX_DENY)
+
+    const off = tree(false, 'nyxl home-')
+    setApproved(off.talosHome, 'main', 1)
+    const flag = `--mcp-config=${join(off.talosHome, 'guards', 'nyx-main.json')}`
+    expect(main(off).args).toContain(flag)
+    const f = JSON.parse(readFileSync(join(off.talosHome, 'guards', 'nyx-main.json'), 'utf8')) as {
+      mcpServers: Record<string, { headersHelper: string }>
+    }
+    expect(splitLine(f.mcpServers[NYX_SERVER]?.headersHelper ?? '')).toContain(off.talosHome)
+  })
+
+  test('a thread in a Talos home with a space gets the entry in its plan', () => {
+    const w = tree(false, 'nyxl home-')
+    setApproved(w.talosHome, 'trip', 1)
+    const p = planWorkerMcp({
+      allow: [],
+      agentDir: w.agent,
+      cwd: w.agent,
+      home: w.userHome,
+      claudeDir: w.claudeDir,
+      talosHome: w.talosHome,
+      threadId: 'trip',
+    })
+    const e = JSON.parse(p?.configJSON ?? '{}').mcpServers?.[NYX_SERVER]
+    expect(splitLine(e?.headersHelper ?? '')).toContain(w.talosHome)
+    expect(p?.denyRules).not.toContain(NYX_DENY)
   })
 })

@@ -26,6 +26,9 @@ export const BROWSER_WORDS = {
   keysLabel: 'Page keys',
   // states
   notRunning: "The browser isn't running on your Mac.",
+  notInstalled: "The browser isn't installed on this Mac yet.",
+  installing: (pct: number) => `Installing the browser… ${pct}%`,
+  installButton: (mb: number) => `Install browser (about ${mb} MB)`,
   macAway: 'Your Mac is offline.',
   needsUpdate: 'Update Talos on your Mac to see its browser.',
   relayNeedsUpdate: 'This relay needs an update before it can show the browser.',
@@ -40,7 +43,9 @@ export const BROWSER_WORDS = {
 } as const
 
 /** Why a view ended, in the owner's words (each is followed by the way to open again). `reason`: the Mac's own, when it has no browser. */
-export function closedWords(why: BrowserClosedWhy | string, reason?: string): string {
+export function closedWords(why: BrowserClosedWhy | string, reason?: string, installableMb?: number): string {
+  // the Mac can install it: the fixed words, or the Mac's own when an install just failed (its words say why and what to do)
+  if (installableMb) return reason?.startsWith("Couldn't install the browser") ? reason : BROWSER_WORDS.notInstalled
   if (reason) return `${BROWSER_WORDS.notRunning.slice(0, -1)}: ${reason}`
   switch (why) {
     case 'lag':

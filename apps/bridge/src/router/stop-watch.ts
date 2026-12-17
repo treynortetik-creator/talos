@@ -197,6 +197,8 @@ export class StopWatch implements StopPort {
     const at = Date.parse(evt.at)
     if (Number.isNaN(at)) return true
     for (const later of [e.last_turn_at, e.turn_started_at]) if (later && Date.parse(later) > at) return true
+    // an exit that names no session belongs to the run that was up then: a run that started after it is not the one that exited
+    if (!evt.sessionId && e.started_at && Date.parse(e.started_at) > at) return true
     const claudeDir = this.d.claudeDir()
     const path = this.namedPath(evt) ?? (claudeDir ? this.pathOf(evt.thread, claudeDir, e.cwd, session) : undefined)
     if (!path) return false

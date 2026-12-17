@@ -115,6 +115,9 @@ final class SuperviseAgentHost: ObservableObject {
   /// is stopped once its host no longer names a live process. A stop that failed holds nothing: the quit cannot do better.
   private(set) var sdkStopOutstanding = false
   private(set) var sdkStopAsked = false
+  /// #1865: the owner's "Quit and stop" has asked for SDK Main's stop and the app has not quit yet. Menu and window say one thing while it
+  /// lasts: stopping (no "running", no Start, no Restart). Only the SDK quit-stop sets it; a pane quit never does.
+  @Published private(set) var quitStopping = false
 
   /// Sends `talos-app supervise stop` for `home` (the same word the terminal command writes), off the main thread. The helper honours it
   /// like any owner Stop: Main stops and stays stopped, so the helper's restart loop does not bring it back.
@@ -122,6 +125,7 @@ final class SuperviseAgentHost: ObservableObject {
     let home = SuperviseAgent.expandedHome(rawHome, userHome: userHome)
     sdkStopOutstanding = true
     sdkStopAsked = false
+    quitStopping = true
     let run = run, resolve = resolve
     Task.detached { [weak self] in
       var ok = false
@@ -133,9 +137,14 @@ final class SuperviseAgentHost: ObservableObject {
       } else {
         DesktopLog.setup("background helper: the stop was not sent, talos-app was not found")
       }
-      await MainActor.run {
-        self?.sdkStopOutstanding = false
-        self?.sdkStopAsked = ok
+      // A run-loop block, not `MainActor.run`: a modal loop nested inside a main-queue callout never drains the main queue (what a
+      // main-actor hop waits on), so the reply would not arrive and the quit would hold for its whole limit (#1865). Shown in tests;
+      // whether the real menu-bar quit is such a callout is not shown (FOLLOWUPS: HELD-QUIT-REAL-APP-CAUSE).
+      RunLoop.main.perform(inModes: [.common]) {
+        MainActor.assumeIsolated {
+          self?.sdkStopOutstanding = false
+          self?.sdkStopAsked = ok
+        }
       }
     }
   }
@@ -186,6 +195,7 @@ final class SuperviseAgentHost: ObservableObject {
     tracker = SuperviseAgent.RestartTracker()
     sdkStopOutstanding = false
     sdkStopAsked = false
+    quitStopping = false
     launchAsk = nil
     ownerPress = nil
     pressClock = { ProcessInfo.processInfo.systemUptime }
@@ -214,6 +224,7 @@ final class SuperviseAgentHost: ObservableObject {
 
   private func startPolling() {
     guard timer == nil else { return }
+    // Default mode on purpose (#1865): the poll may start the helper again, which must not happen while a quit is held.
     timer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in
       Task { @MainActor in
         guard let self else { return }
@@ -288,9 +299,12 @@ extension SupervisorController {
     }
   }
 
-  /// The stop sent to the helper is still being taken, or was taken and SDK Main's host still names a live process.
+  /// The stop sent to the helper is still being taken, or was taken and SDK Main's host still names a live process. The host's own file is read
+  /// now rather than the model's copy of the supervisor's status: that copy is fed by timers, and until #1865 they ran in the default run-loop
+  /// mode only, so a held quit (AppKit's modal loop) froze it and the quit waited out its whole limit. The timers are `.common` now; the file
+  /// is still the more direct signal.
   var sdkStopStillHolds: Bool {
     let h = SuperviseAgentHost.shared
-    return h.sdkStopOutstanding || (h.sdkStopAsked && sdkMainRunningNow)
+    return h.sdkStopOutstanding || (h.sdkStopAsked && MainSdkLive.running(FileManager.default.contents(atPath: workersHome + "/" + MainSdkLive.file), nowMs: Date().timeIntervalSince1970 * 1000))
   }
 }

@@ -20,23 +20,26 @@ export function startingOf(session: object): Set<string> {
 
 /**
  * `list` (what the SDK reports) with every switched-off server it does not report added as `disabled`, and every one of `starting` as
- * `pending`. A server the SDK lists stays as it is, and leaves `starting`; so does one switched off again.
+ * `pending`, and every one of `launched` (off when this session started) that is no longer off and still not reported as `pending` too.
+ * A server the SDK lists stays as it is, and leaves `starting`; so does one switched off again.
  */
 export function withOffServers<T extends Listed>(
   list: readonly T[],
   home: string | undefined,
   starting: Set<string>,
+  launched: readonly string[] = [],
 ): (T | Listed)[] {
   const reported = (n: string) => list.some((m) => m.name === n)
   const off = home ? readMcpOff(home) : []
   for (const n of [...starting]) if (reported(n) || off.includes(n)) starting.delete(n)
   const gone = off.filter((n) => !reported(n))
-  if (gone.length === 0 && starting.size === 0) return [...list]
+  const later = launched.filter((n) => !reported(n) && !off.includes(n) && !starting.has(n))
+  if (gone.length === 0 && starting.size === 0 && later.length === 0) return [...list]
   const added = new Set(home ? readAddedMcp(home).servers.map((s) => s.name) : [])
   const row = (name: string, status: string): Listed => ({
     name,
     status,
     ...(added.has(name) ? { scope: 'added' } : {}),
   })
-  return [...list, ...gone.map((n) => row(n, 'disabled')), ...[...starting].map((n) => row(n, 'pending'))]
+  return [...list, ...gone.map((n) => row(n, 'disabled')), ...[...starting, ...later].map((n) => row(n, 'pending'))]
 }

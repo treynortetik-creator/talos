@@ -16,7 +16,8 @@ export const SETTINGS_LOCKED =
 export const OWNER_SPOKE_MS = 2 * 3600_000
 
 const SEEN_KEY = 'trust_mode_seen'
-const OUTSIDE_KEY = (thread: string) => `outside_text_at:${thread}`
+const OUTSIDE_PREFIX = 'outside_text_at:'
+const OUTSIDE_KEY = (thread: string) => `${OUTSIDE_PREFIX}${thread}`
 
 /**
  * Records that outside text (`trust=external`: a hook event or digest, a share, an app's message or tool call, an integration
@@ -73,7 +74,9 @@ export function outsideTextAt(ctx: Pick<BridgeContext, 'store'>, thread: string)
 export function quietSince(ctx: Pick<BridgeContext, 'store' | 'clock' | 'config'>, askedAt: number): boolean {
   return (
     !anyLeadSpokeSince(ctx.store.db, askedAt, ctx.clock.now()) &&
-    !ctx.config.config.threads.some((t) => (outsideTextAt(ctx, t.id) ?? Number.NEGATIVE_INFINITY) >= askedAt)
+    // every thread that ever had outside text, not only the ones in the config: a deleted thread's mark stays (thread-forget.ts), so
+    // deleting a thread cannot shorten the quiet
+    !ctx.store.kvKeys(OUTSIDE_PREFIX).some((k) => Number(ctx.store.kvGet(k)) >= askedAt)
   )
 }
 

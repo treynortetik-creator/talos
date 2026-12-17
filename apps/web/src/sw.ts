@@ -2,7 +2,12 @@
 // Service worker: precache the built app, show pushes from PushPayload, open in-scope URLs on click, set the badge.
 import { appCsp } from '@talos-app/protocol'
 import { addPlugins, cleanupOutdatedCaches, matchPrecache, precacheAndRoute } from 'workbox-precaching'
-import { notificationClickTarget, notificationForPush, viewingPushThread } from './features/pwa/pushLogic.ts'
+import {
+  notificationClickTarget,
+  notificationForPush,
+  pushBadgeToApply,
+  viewingPushThread,
+} from './features/pwa/pushLogic.ts'
 import { goesToRelay } from './features/pwa/relayPaths.ts'
 import { ASSET_CACHE, RUNTIME_ASSET_PATH } from './features/pwa/runtimeAssets.ts'
 import { SHARE_TARGET_PATH } from './features/share/material.ts'
@@ -122,12 +127,13 @@ self.addEventListener('push', (event) => {
       await self.registration.showNotification(n.title, { ...n.options, ...(seen ? { silent: true } : {}) })
       // The owner is already looking at this thread: the reply is on screen, so the banner goes away at once.
       if (seen) for (const shown of await self.registration.getNotifications({ tag: n.options.tag })) shown.close()
-      if (n.badge !== undefined) {
+      const badge = pushBadgeToApply(n.badge, seen)
+      if (badge !== undefined) {
         const nav = self.navigator as Navigator & {
           setAppBadge?: (n?: number) => Promise<void>
           clearAppBadge?: () => Promise<void>
         }
-        if (n.badge > 0) await nav.setAppBadge?.(n.badge).catch(() => {})
+        if (badge > 0) await nav.setAppBadge?.(badge).catch(() => {})
         else await nav.clearAppBadge?.().catch(() => {})
       }
     })(),
@@ -142,8 +148,10 @@ self.addEventListener('notificationclick', (event) => {
       const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
       const existing = all.find((c) => new URL(c.url).origin === self.location.origin)
       if (existing) {
-        await existing.focus()
+        // the thread first: focusing makes a hidden page visible, which may reload it (an update is ready), and the reload
+        // must load the thread the notification was for
         existing.postMessage({ type: 'talos:navigate', url: target })
+        await existing.focus()
         return
       }
       await self.clients.openWindow(target)

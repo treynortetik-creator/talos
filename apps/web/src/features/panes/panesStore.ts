@@ -59,6 +59,15 @@ function save(next: Record<string, PaneLayout>) {
   for (const l of listeners) l()
 }
 
+/** Another tab on this device changed a layout: forget what was read, so the next read (and write) starts from storage. */
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (e) => {
+    if (e.key !== PANES_KEY && e.key !== null) return
+    memory = null
+    for (const l of listeners) l()
+  })
+}
+
 /** The layout of one thread. */
 export function paneLayout(threadId: string): PaneLayout {
   const all = load()

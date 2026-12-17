@@ -76,6 +76,114 @@ struct SdkQuitStopGuiTests {
     #expect(await waitFor { hooks.isStopped() })
   }
 
+  /// #1865: a fake host that stops in 1 s ends the quit in about 1 s, not at the 15 s limit.
+  @Test func theQuitEndsWhenTheHostIsGoneEvenIfTheTicksCopyStillSaysUp() async throws {
+    let calls = Calls()
+    let m = try model(sdk: true, live: liveJSON(), calls: calls)
+    defer { QuitCoordinator.shared.resetForTests(); SuperviseAgentHost.shared.resetForTests() }
+    m.installQuitHooks()
+    m.status.sdkMainUp = true  // the tick has not looked since the host went away
+    var replies: [Bool] = []
+    QuitCoordinator.shared.hooks?.reply = { replies.append($0) }
+    QuitCoordinator.shared.stopRequested = true
+    #expect(QuitCoordinator.shared.shouldTerminate() == .terminateLater)
+    let began = Date()
+    let live = m.workersHome + "/" + MainSdkLive.file
+    // timing-ok: the fake host's stop takes 1 s, which is the scenario
+    Task.detached { try? await Task.sleep(nanoseconds: 1_000_000_000); try? FileManager.default.removeItem(atPath: live) }
+    for _ in 0..<100 where replies.isEmpty { try? await Task.sleep(nanoseconds: 100_000_000) }
+    let took = Date().timeIntervalSince(began)
+    #expect(replies == [true], "the quit never ended: \(replies)")
+    #expect(took < 10, "the quit waited \(took) s for a host that was gone after 1 s")
+  }
+
+  /// #1865: the wait reads the host's own file at the moment of asking, not the model's copy of the supervisor's status (a stale copy must
+  /// not hold a quit). The copy itself froze because its timers ran in the default run-loop mode only; see the modal-loop tests below.
+  @Test func theWaitReadsTheHostsFileNotTheTicksCopy() async throws {
+    let calls = Calls()
+    let m = try model(sdk: true, live: liveJSON(), calls: calls)
+    defer { QuitCoordinator.shared.resetForTests(); SuperviseAgentHost.shared.resetForTests() }
+    m.installQuitHooks()
+    QuitCoordinator.shared.stopRequested = true
+    let hooks = try #require(QuitCoordinator.shared.hooks)
+    hooks.stop()
+    #expect(await waitFor { SuperviseAgentHost.shared.sdkStopAsked })
+    try? FileManager.default.removeItem(atPath: m.workersHome + "/" + MainSdkLive.file)  // the host is gone ...
+    m.status.sdkMainUp = true  // ... and the tick's copy has not heard (no tick can run between these lines: all on the main actor)
+    #expect(hooks.isStopped(), "the quit waits on a stale copy of the host's state")
+  }
+
+  /// #1865: one state while the quit waits. The menu said "Agent: running" (the app's phase stays idle on the SDK) beside "You stopped your
+  /// agent." (the phase after the app's own stop) with Start and Restart both offered.
+  @Test func theQuitsWaitIsOneStoppingStateInEveryPhase() async throws {
+    let calls = Calls()
+    let m = try model(sdk: true, live: liveJSON(), calls: calls)
+    defer { QuitCoordinator.shared.resetForTests(); SuperviseAgentHost.shared.resetForTests() }
+    m.installQuitHooks()
+    #expect(!SuperviseAgentHost.shared.quitStopping)
+    QuitCoordinator.shared.stopRequested = true
+    try #require(QuitCoordinator.shared.hooks).stop()
+    #expect(SuperviseAgentHost.shared.quitStopping, "the quit's stop did not mark the menu as stopping")
+    for phase in [Supervisor.Phase.idle, .running, .stopped(.user)] {
+      let session = StatusCoordinator.session(phase: phase, onSdk: true, activity: nil, helperStopped: false, quitStopping: true)
+      #expect(session == .stopping, "\(phase) read as \(session)")
+    }
+    let summary = HealthModel.summarize(.init(session: .stopping))
+    #expect(summary.lines.first == MacWords.agentLine("stopping"))
+    #expect(summary.headline.text == "Stopping\u{2026}")
+    // without the quit the same idle phase still reads as running on the SDK
+    #expect(StatusCoordinator.session(phase: .idle, onSdk: true, activity: nil, helperStopped: false) == .running(activity: nil))
+  }
+
+  @Test func aPlainQuitDoesNotMarkTheMenuAsStopping() async throws {
+    let calls = Calls()
+    let m = try model(sdk: true, live: nil, calls: calls)
+    defer { QuitCoordinator.shared.resetForTests(); SuperviseAgentHost.shared.resetForTests() }
+    m.installQuitHooks()
+    try #require(QuitCoordinator.shared.hooks).stop()
+    #expect(!SuperviseAgentHost.shared.quitStopping)
+  }
+
+  /// Runs the main loop the way AppKit does while a quit is held (`.terminateLater`): in the modal-panel mode, not the default one.
+  /// A test process has no NSApplication, so the modal mode is not yet one of the common modes (AppKit adds it at launch): join it first, or a
+  /// `.common` timer (and the main-actor hop it makes) is deaf here exactly as a default-mode one would be (#1865).
+  func runModal(_ seconds: Double) {
+    HeldQuitTimersTests.joinCommonModes()
+    let until = Date().addingTimeInterval(seconds)
+    while Date() < until { RunLoop.main.run(mode: .modalPanel, before: min(until, Date().addingTimeInterval(0.1))) }
+  }
+
+  /// #1865, the root: the once-a-second refresh that copies the supervisor's status into the model (the menu and the quit read the copy) was a
+  /// default-mode timer, so it froze for the whole hold of a quit and the quit waited out its limit. It counts its runs through `threadFacts`.
+  @Test func theStatusRefreshKeepsRunningWhileAQuitIsHeld() async throws {
+    let m = try model(sdk: true, live: liveJSON(), calls: Calls())
+    defer { QuitCoordinator.shared.resetForTests(); SuperviseAgentHost.shared.resetForTests() }
+    var refreshes = 0
+    m.threadFacts = { _ in refreshes += 1; return ([:], []) }
+    runModal(3.2)  // timing-ok: the refresh period is 1 s; the behaviour under test is that it runs in this mode
+    #expect(refreshes >= 2, "the refresh ran \(refreshes) times in the modal-panel loop")
+  }
+
+  /// The same for a quit end to end: held with the host's file standing, the modal loop alone (no other help) carries it to the reply once
+  /// the host is gone.
+  @Test func aHeldQuitEndsInTheModalLoopOnceTheHostIsGone() async throws {
+    let calls = Calls()
+    let m = try model(sdk: true, live: liveJSON(), calls: calls)
+    defer { QuitCoordinator.shared.resetForTests(); SuperviseAgentHost.shared.resetForTests() }
+    m.installQuitHooks()
+    var replies: [Bool] = []
+    QuitCoordinator.shared.hooks?.reply = { replies.append($0) }
+    QuitCoordinator.shared.stopRequested = true
+    #expect(QuitCoordinator.shared.shouldTerminate() == .terminateLater)
+    runModal(1.0)  // timing-ok: the host's stop takes 1 s in this scenario
+    #expect(replies.isEmpty, "the quit ended with the host still up")
+    try? FileManager.default.removeItem(atPath: m.workersHome + "/" + MainSdkLive.file)
+    let began = Date()
+    while replies.isEmpty, Date().timeIntervalSince(began) < 8 { runModal(0.2) }
+    #expect(replies == [true], "the held quit never ended in the modal loop")
+    #expect(Date().timeIntervalSince(began) < 8)
+  }
+
   @Test func aTmuxMainIsNotAskedOfTheHelper() async throws {
     let calls = Calls()
     let m = try model(sdk: false, live: nil, calls: calls)

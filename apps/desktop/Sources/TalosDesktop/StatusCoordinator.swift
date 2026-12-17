@@ -37,6 +37,8 @@ final class StatusCoordinator: ObservableObject {
   private var bridgeRead = false
   /// The helper's published phase (`supervisor-status.json`) is stopped; read with the bridge's status.
   private var helperStopped = false
+  /// The helper's published `needsYou` is a current stuck (SDK Main only; the app's own supervisor never sees it).
+  private var helperStuck = false
   private var relayFailures = 0
   /// Banners dropped inside the quiet window since launch (Morning reports them).
   private(set) var collected = 0
@@ -105,6 +107,7 @@ final class StatusCoordinator: ObservableObject {
     WebController.shared.onCompanionFeed = { [weak self] _ in self?.recompute() }
     WebController.shared.onModalKeepOut = { CompanionController.shared.setKeepOut($0, composer: $1) }  // a sheet in the page: he steps off it
     WebController.shared.objectWillChange.sink { [weak self] _ in DispatchQueue.main.async { self?.recompute() } }.store(in: &bag)
+    SuperviseAgentHost.shared.objectWillChange.sink { [weak self] _ in DispatchQueue.main.async { self?.recompute() } }.store(in: &bag)  // "stopping" shows at once
     schedule(2) { $0.recompute() }
     schedule(5) { $0.readBridge() }
     schedule(60) { $0.pollRelay() }
@@ -114,8 +117,8 @@ final class StatusCoordinator: ObservableObject {
   }
 
   private func schedule(_ every: TimeInterval, _ f: @escaping @MainActor (StatusCoordinator) -> Void) {
-    timers.append(Timer.scheduledTimer(withTimeInterval: every, repeats: true) { [weak self] _ in
-      Task { @MainActor in if let self { f(self) } }
+    timers.append(Timer.commonRepeating(every: every) { [weak self] _ in
+      MainActor.assumeIsolated { if let self { f(self) } }
     })
   }
 
@@ -151,12 +154,15 @@ final class StatusCoordinator: ObservableObject {
       let name = CrashPost.readAppConfig(cfgData).agentName
       let qw = QuietWindow.read(cfgData)
       let h = BridgeStatus.readHealth(data, now: Date())
-      let stopped = SdkMainStop.helperStopped(FileManager.default.contents(atPath: home + "/" + SdkMainStop.statusFile))
+      let supStatus = FileManager.default.contents(atPath: home + "/" + SdkMainStop.statusFile)
+      let stopped = SdkMainStop.helperStopped(supStatus)
+      let stuck = SdkMainStop.helperStuck(supStatus)
       let sdk = SdkMenu.snapshot(threads: SdkMenu.configThreads(cfgData), workers: SdkWorkers.read(talosHome: home), bridge: h)
       await MainActor.run {
         self.setIfChanged(\.sdk, to: sdk)
         self.bridge = h
         self.helperStopped = stopped
+        self.helperStuck = stuck
         if let name { self.agentName = name }
         self.quiet = qw
         self.bridgeRead = true
@@ -186,7 +192,7 @@ final class StatusCoordinator: ObservableObject {
     if !model.configured {
       session = .notConfigured
     } else {
-      session = Self.session(phase: st.phase, onSdk: st.mainRuntime == .sdk, activity: st.agentActivity, helperStopped: helperStopped)
+      session = Self.session(phase: st.phase, onSdk: st.mainRuntime == .sdk, activity: st.agentActivity, helperStopped: helperStopped, quitStopping: SuperviseAgentHost.shared.quitStopping)
     }
     // A supervisor restart that came back without a dev-channel dialog never raises `autoConfirmed`: notice it here.
     if let prev = lastPhase, prev == .cleaningUp || prev == .waitingToRestart, st.phase == .starting || st.phase == .running,
@@ -197,11 +203,11 @@ final class StatusCoordinator: ObservableObject {
     lastPhase = st.phase
     let next = HealthModel.summarize(
       .init(
-        session: session, sessionNeedsYou: st.needsYou != nil || st.agentUnreachable, badge: WebController.shared.needsYou, bridge: bridge,
+        session: session, sessionNeedsYou: SdkMainStop.menuNeedsYou(own: st.needsYou != nil || st.agentUnreachable, onSdk: st.mainRuntime == .sdk, helperStuck: helperStuck), badge: WebController.shared.needsYou, bridge: bridge,
         relayReachable: relayOK, relayConfigured: WebController.shared.hasRelay, host: st.host == .tmux ? "tmux" : "owned pty"))
     setIfChanged(\.summary, to: next)  // @Published fires on every set: the menu bar scene rebuilds only on a real change
     companionInputs = Self.companionInputs(
-      phase: st.phase, configured: model.configured, activity: st.agentActivity, sessionNeedsYou: st.needsYou != nil,
+      phase: st.phase, configured: model.configured, activity: st.agentActivity, sessionNeedsYou: SdkMainStop.menuNeedsYou(own: st.needsYou != nil, onSdk: st.mainRuntime == .sdk, helperStuck: helperStuck),
       badge: WebController.shared.needsYou, relayFailures: relayFailures, relayConfigured: WebController.shared.hasRelay,
       agentName: agentName, quiet: quietNow, quietWindow: quiet, collected: collected,
       feed: WebController.shared.companionFeed, pageStatus: WebController.shared.companionPageStatus,
@@ -212,7 +218,9 @@ final class StatusCoordinator: ObservableObject {
 
   /// The menu's session for the supervisor's phase. On the SDK the app's own phase stays idle (the helper runs Main), so idle reads as running
   /// unless the helper's published phase says stopped (#1432, #1419: after Quit and stop the menu said "running" with no Main process).
-  static func session(phase: Supervisor.Phase, onSdk: Bool, activity: String?, helperStopped: Bool) -> HealthModel.Session {
+  /// While the owner's "Quit and stop" waits for the SDK host (`quitStopping`) it is one state, stopping, whatever the phase says (#1865).
+  static func session(phase: Supervisor.Phase, onSdk: Bool, activity: String?, helperStopped: Bool, quitStopping: Bool = false) -> HealthModel.Session {
+    if quitStopping { return .stopping }
     switch phase {
     case .idle: return onSdk && !helperStopped ? .running(activity: nil) : .notStarted
     case .blocked: return .blocked

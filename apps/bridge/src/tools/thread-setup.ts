@@ -4,7 +4,14 @@
 // which judges who may touch what (the protocol's scopeIssue), the folder on disk, and the gate (setup-gate.ts); the instructions
 // are written only into the target thread's own folder, through the owner's no-follow AGENTS.md save.
 import { Buffer } from 'node:buffer'
-import { AGENTS_MD_WORDING, isInheritedName, THREAD_TOPIC_MAX, ThreadId, undoText } from '@talos-app/protocol'
+import {
+  AGENTS_MD_WORDING,
+  clipUnits,
+  isInheritedName,
+  THREAD_TOPIC_MAX,
+  ThreadId,
+  undoText,
+} from '@talos-app/protocol'
 import { folderWithin } from '../config-propose/folder-check.ts'
 import { strictlyQuiet } from '../config-propose/setup-gate.ts'
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
@@ -102,7 +109,8 @@ export async function proposeThreadChange(
 }
 
 export function slugId(ctx: Ctx, name: string, given: string | undefined, slug: (n: string) => string): string {
-  const taken = new Set(ctx.config.config.threads.map((t) => t.id))
+  // a deleted thread's id is never made again (its leftovers would be inherited)
+  const taken = new Set([...ctx.config.config.threads.map((t) => t.id), ...(ctx.config.config.deleted_threads ?? [])])
   if (given !== undefined) {
     if (!ThreadId.safeParse(given).success) {
       let hint = slug(given)
@@ -132,8 +140,10 @@ export async function createThreadAs(
   id: string,
   scope?: string,
 ): Promise<ToolResult> {
-  const icon = str(args.icon)?.trim().slice(0, 16)
-  const topic = str(args.topic)?.trim().slice(0, THREAD_TOPIC_MAX)
+  const iconRaw = str(args.icon)?.trim()
+  const icon = iconRaw === undefined ? undefined : clipUnits(iconRaw, 16)
+  const topicRaw = str(args.topic)?.trim()
+  const topic = topicRaw === undefined ? undefined : clipUnits(topicRaw, THREAD_TOPIC_MAX)
   const asked = str(args.thread_id)
   if (scope === undefined && asked !== undefined && !ctx.config.thread(asked))
     throw new ToolError(`Unknown thread "${asked}". Valid thread ids: ${ctx.config.threadIds().join(', ')}`)

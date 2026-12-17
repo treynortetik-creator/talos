@@ -485,7 +485,8 @@ def fetch_calendar(cfg, lo, hi, cfg_tz):
             raise SourceError('calendar type "command" needs "command"')
         cmd = cmd.replace("{{TALOS_HOME}}", shlex.quote(ROOT))
         try:
-            env = dict(os.environ, WATCHER_FROM=lo.strftime("%Y-%m-%d"), WATCHER_TO=(hi + dt.timedelta(days=1)).strftime("%Y-%m-%d"))
+            env = dict(os.environ, WATCHER_FROM=to_local(lo, cfg_tz).strftime("%Y-%m-%d"),
+                       WATCHER_TO=(to_local(hi, cfg_tz) + dt.timedelta(days=1)).strftime("%Y-%m-%d"))
             r = subprocess.run(shlex.split(os.path.expanduser(cmd)), capture_output=True, text=True, timeout=60, env=env)
         except subprocess.TimeoutExpired:
             raise SourceError("the calendar command timed out after 60 s")

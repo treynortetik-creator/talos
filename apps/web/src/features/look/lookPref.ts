@@ -20,6 +20,17 @@ export function getLook(): Look {
   return current
 }
 
+if (typeof window !== 'undefined') {
+  // another tab, or "Restore this device's defaults" in this one: read the stored value again
+  window.addEventListener('storage', (e) => {
+    if (e.key !== null && e.key !== LOOK_PREF_KEY) return
+    const next = read()
+    if (next === current) return
+    current = next
+    for (const s of subs) s()
+  })
+}
+
 export function setLook(next: Look) {
   current = next
   try {
@@ -27,6 +38,17 @@ export function setLook(next: Look) {
     else localStorage.removeItem(LOOK_PREF_KEY)
   } catch {}
   for (const s of subs) s()
+}
+
+if (typeof window !== 'undefined') {
+  // another tab on this device changed it
+  window.addEventListener('storage', (e) => {
+    if (e.key !== LOOK_PREF_KEY && e.key !== null) return
+    const next = read()
+    if (next === current) return
+    current = next
+    for (const s of subs) s()
+  })
 }
 
 export function useLook(): Look {

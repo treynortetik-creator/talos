@@ -196,18 +196,18 @@ export class PermissionModeConsent {
    * The agent asked for a change the owner has not said yes to. Answers the agent's sentence at once and never waits on the owner.
    * At most one card per mode at a time. Nothing between the ledger check and its write awaits: two calls at once make one card.
    */
-  async ask(mode: PermissionModeName, threadId: string): Promise<{ ok: boolean; text: string }> {
+  async ask(mode: PermissionModeName, threadId: string): Promise<{ ok: boolean; posted: boolean; text: string }> {
     const { ctx } = this
-    const cant = (why: string) => ({ ok: false, text: PERMISSION_MODE_TEXT.cantAsk(why) })
+    const cant = (why: string) => ({ ok: false, posted: false, text: PERMISSION_MODE_TEXT.cantAsk(why) })
     if (ctx.worker || ctx.mode !== 'live') return cant(PERMISSION_MODE_TEXT.noService)
     if (!this.relayFeatures.includes(CONFIG_PROPOSE_FEATURE)) return cant(PERMISSION_MODE_TEXT.relayOld)
     const key = NOT_NOW_KEY(mode)
     const now = ctx.clock.now()
     const rec = this.rec(key)
     if (rec?.not_now_until !== undefined && rec.not_now_until > now)
-      return { ok: false, text: PERMISSION_MODE_TEXT.notNow(mode) }
+      return { ok: false, posted: false, text: PERMISSION_MODE_TEXT.notNow(mode) }
     if (rec?.card_id && ctx.ledger.get(rec.card_id)?.state === 'pending')
-      return { ok: false, text: PERMISSION_MODE_TEXT.asked(mode) }
+      return { ok: false, posted: true, text: PERMISSION_MODE_TEXT.asked(mode) }
     const made = this.madeLastHour(now)
     if (made.length >= PERMISSION_MAX_PER_HOUR) return cant(PERMISSION_MODE_TEXT.busy)
     const card = this.card(mode, threadId, now)
@@ -217,20 +217,42 @@ export class PermissionModeConsent {
     } catch (e) {
       return cant((e as Error).message)
     }
-    ctx.ledger.create(card, 'bridge')
-    ctx.store.kvSet(key, JSON.stringify({ card_id: card.id } satisfies Rec))
-    ctx.store.kvSet(HOUR_KEY, JSON.stringify([...made, now]))
+    // A failed write here must not leave a pending card the owner never saw: a later call would answer "asked" for it.
+    try {
+      ctx.store.kvSet(HOUR_KEY, JSON.stringify([...made, now]))
+      ctx.ledger.create(card, 'bridge')
+      ctx.store.kvSet(key, JSON.stringify({ card_id: card.id } satisfies Rec))
+    } catch (e) {
+      try {
+        ctx.ledger.expire(card.id)
+      } catch {}
+      return cant(`the card could not be saved: ${(e as Error).message}`)
+    }
     try {
       await ctx.transport.sendDurable(cardCreateFrame(now, card))
     } catch (e) {
-      ctx.ledger.expire(card.id)
-      ctx.expiry?.cancel(card.id)
-      ctx.store.kvDelete(key)
+      // The key goes first and every step is guarded: a key left pointing at this unsent card would answer "asked" for it.
+      try {
+        ctx.store.kvDelete(key)
+      } catch {}
+      try {
+        ctx.ledger.expire(card.id)
+        ctx.expiry?.cancel(card.id)
+      } catch {}
+      // a card that never reached the relay does not use up the hourly budget (re-read: another ask may have written since)
+      try {
+        const at = this.madeLastHour(ctx.clock.now())
+        const i = at.indexOf(now)
+        if (i >= 0) at.splice(i, 1)
+        ctx.store.kvSet(HOUR_KEY, JSON.stringify(at))
+      } catch (e2) {
+        ctx.log.warn('permission mode hourly-budget refund failed', { error: (e2 as Error).message })
+      }
       return cant(`the card could not be sent: ${(e as Error).message}`)
     }
     ctx.expiry?.sync()
     ctx.log.info('permission mode card posted', { card: card.id, mode })
-    return { ok: false, text: PERMISSION_MODE_TEXT.asked(mode) }
+    return { ok: false, posted: true, text: PERMISSION_MODE_TEXT.asked(mode) }
   }
 
   private card(mode: PermissionModeName, threadId: string, now: number): CardT | string {

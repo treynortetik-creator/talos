@@ -89,9 +89,9 @@ export async function cmdApps(env: BridgeEnv, argv: string[], io: CliIO, deps: A
       let source = deps.source
       if (!source) {
         const { resolveClaude, sdkStatusSource } = await import('./sdk-source.ts')
-        const claudePath = resolveClaude(process.env.PATH)
+        const claudePath = resolveClaude(process.env.PATH, undefined, process.env.HOME) // ~/.local/bin too (#1822)
         if (!claudePath) {
-          io.err('talos-app: `claude` was not found on PATH')
+          io.err('talos-app: `claude` was not found on PATH or in ~/.local/bin')
           return 1
         }
         source = sdkStatusSource({

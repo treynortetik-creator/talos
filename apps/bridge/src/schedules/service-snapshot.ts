@@ -356,9 +356,18 @@ export async function pauseJobsOfArchivedThreads(this: ScheduleService, snap: Sc
   if (!this.managed(snap)) return // a registry Talos only lists is never paused by Talos (S3.7)
   for (const s of snap.schedules) {
     const t = this.sidecar.threadOf(s.id)
-    const thread = t ? this.ctx.config.thread(t) : undefined
+    const live = t ? this.ctx.config.thread(t) : undefined
+    // a result thread the owner DELETED (its id is in deleted_threads) is as good as archived: nobody would look there, and the id is
+    // never reused. A thread that is merely missing from the config (a hand edit, a reset) keeps the old behaviour: nothing is paused
+    const deleted = t !== null && !live && (this.ctx.config.config.deleted_threads ?? []).includes(t)
+    const thread = t && deleted ? { id: t, name: 'a deleted thread', archived: true, gone: true } : live
     if (!thread?.archived || runsInSession(s)) {
-      if (thread) pauseRetries.get(this)?.delete(`archived-thread|${s.id}|${thread.id}`) // unarchived: a later archive starts afresh
+      if (thread && !thread.archived) {
+        // unarchived: a later archive starts afresh, so the saved marks go too (else the 8-day prune would swallow a re-archive)
+        pauseRetries.get(this)?.delete(`archived-thread|${s.id}|${thread.id}`)
+        this.sidecar.clearNotified(`archived-thread|${s.id}|${thread.id}`)
+        this.sidecar.clearNotified(`archived-thread-failed|${s.id}|${thread.id}`)
+      } else if (thread) pauseRetries.get(this)?.delete(`archived-thread|${s.id}|${thread.id}`)
       continue
     }
     const key = `archived-thread|${s.id}|${thread.id}`
@@ -378,16 +387,22 @@ export async function pauseJobsOfArchivedThreads(this: ScheduleService, snap: Sc
     if (busy.has(key)) continue
     busy.add(key)
     try {
-      await pauseOne.call(this, s, key, thread)
+      await pauseOne.call(this, s, key, thread, 'gone' in thread)
     } finally {
       busy.delete(key)
     }
   }
 }
 
-async function pauseOne(this: ScheduleService, s: ScheduleT, key: string, thread: { id: string; name: string }) {
+async function pauseOne(
+  this: ScheduleService,
+  s: ScheduleT,
+  key: string,
+  thread: { id: string; name: string },
+  gone = false,
+) {
   const fallback = defaultThreadRef(this.ctx)
-  const job = `Scheduled job "${safeLine(s.name)}" posts its results to "${safeLine(thread.name)}", which is archived`
+  const job = `Scheduled job "${safeLine(s.name)}" posts its results to ${gone ? 'a thread that was deleted' : `"${safeLine(thread.name)}", which is archived`}`
   try {
     await this.adapter.setPaused({ id: s.id }, true)
   } catch (e) {
@@ -422,7 +437,7 @@ async function pauseOne(this: ScheduleService, s: ScheduleT, key: string, thread
   this.sidecar.markNotified(key, this.now())
   await postSystemNotice(
     this.ctx,
-    `${job}, so it is paused. Unarchive the thread or give the job another thread in Schedules, then resume it. If you resume it as it is, its results go to "${safeLine(fallback.name)}".`,
+    `${job}, so it is paused. ${gone ? 'Give' : 'Unarchive the thread or give'} the job another thread in Schedules, then resume it. If you resume it as it is, its results go to "${safeLine(fallback.name)}".`,
     { thread: fallback },
   )
   this.chronos()?.invalidate()

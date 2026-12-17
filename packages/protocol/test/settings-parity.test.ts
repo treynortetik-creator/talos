@@ -16,6 +16,10 @@
 // config gained an optional list, absent by default.
 // Changed on purpose (2026-12-05, #247): sdk_default, auto_update, unstick_main and keep_awake_on_ac are phone leaves the agent may propose
 // (true or false); the bridge hands them to the Mac app. The golden's agent words list them, and the config gained three optional booleans.
+// Changed on purpose (2026-12-17, #1812): slack_reply is the status the running bridge writes for Slack bot connections; nobody sets it, so
+// the agent is refused it by name, and the config gained an optional object, absent by default.
+// Changed on purpose (2026-12-17, #1812 part 2b): slack_auto_reply is a phone leaf the agent is refused by name (the owner's switch to let a
+// reply go out as the bot with no card); the config gained an optional object, absent by default.
 // Refresh the file only on purpose: WRITE_GOLDEN=1 vitest run packages/protocol/test/settings-parity.test.ts
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

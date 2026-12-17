@@ -165,7 +165,6 @@ export function SchedulesScreen() {
         <Meander />
       </div>
       {!macOnline ? <OfflineBanner asOf={snap ? t.time(snap.as_of) : null} /> : null}
-      {macOnline && banner && !fullPage ? <HealthBanner banner={banner} onNotice={setNotice} /> : null}
       <ScrollRegion
         label="Scheduled jobs"
         className="min-h-0 flex-1 overflow-y-auto pb-8"
@@ -179,6 +178,8 @@ export function SchedulesScreen() {
           if (y0 !== null && (e.changedTouches[0]?.clientY ?? 0) - y0 > 80) void refreshSchedules(client)
         }}
       >
+        {/* inside the scroller: pinned, it filled the screen at a phone width with Largest text (#1860) */}
+        {macOnline && banner && !fullPage ? <HealthBanner banner={banner} onNotice={setNotice} /> : null}
         {fullPage ? (
           <EmptyState kind={fullPage} agent={agent} snapshot={snap} onTell={() => tell('Set up a scheduled job: ')} />
         ) : loading ? (

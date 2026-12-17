@@ -2,7 +2,7 @@
 // once (browser consent through the same relay return as Memory), and the hub mints a short-lived header for an approved agent only.
 // Read-only: the two read tools. The bridge is the per-agent gate; Nyx sees one grant.
 import { statSync } from 'node:fs'
-import { type NyxAgentRowT, supervisorFresh, threadSessionMode } from '@talos-app/protocol'
+import { effectiveSessionOpts, type NyxAgentRowT, supervisorFresh, threadSessionMode } from '@talos-app/protocol'
 import type { BridgeContext } from '../context.ts'
 import { mainLaunchPath } from '../guards/main-launch.ts'
 import { readOsSandboxSwitch } from '../guards/os-sandbox.ts'
@@ -77,7 +77,9 @@ export class NyxAgents {
       ? "Talos's supervisor is not running."
       : !panes?.supervisor.nyx_agents
         ? "This version of Talos's supervisor does not add Nyx to agents yet."
-        : nyxEntryProblem(this.trusted === undefined ? trustedBridge() : this.trusted, tempRoots())
+        : nyxEntryProblem(this.trusted === undefined ? trustedBridge() : this.trusted, tempRoots(), {
+            talosHome: this.home,
+          })
     const startOf = (id: string): number | undefined => {
       try {
         if (id === 'main') return statSync(mainLaunchPath(this.home)).mtimeMs
@@ -101,7 +103,7 @@ export class NyxAgents {
       })
       const thread = threads.find((t) => t.id === id)
       if (thread && threadSessionMode(cfg, id) !== 'dedicated') return row('uses_main')
-      if (thread && !sandbox && thread.session_opts?.mcp_allow === undefined)
+      if (thread && !sandbox && effectiveSessionOpts(cfg, id).mcp_allow === undefined)
         return row('unavailable', 'This thread has no MCP list and the extra lock is off, so Talos cannot add it.')
       if (unfit) return row('unavailable', unfit)
       if (!Object.hasOwn(given, id)) return row('off')

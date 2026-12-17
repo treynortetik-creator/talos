@@ -22,8 +22,12 @@ export function startNativeBadge(client: TalosClient, scope: unknown = globalThi
   if (!nativePushAvailable(scope)) return () => {}
   let last = -1
   const sync = () => {
-    const live = useSession.getState().status === 'authed'
-    const count = live ? appBadgeCount(client.store.getState(), now()) : 0
+    const status = useSession.getState().status
+    const state = client.store.getState()
+    // Until the session is known and the first snapshot has landed, the empty store would read as 0 and wipe a badge that
+    // is showing real unread work (and keep it wiped while the relay is unreachable). Only an explicit sign-out clears.
+    if (status === 'authed' ? state.readySeq === undefined : status !== 'anon') return
+    const count = status === 'authed' ? appBadgeCount(state, now() + (state.clockOffset ?? 0)) : 0
     if (count === last) return
     last = count
     setNativeBadge(count, scope)

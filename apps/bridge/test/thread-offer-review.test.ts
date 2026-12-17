@@ -230,14 +230,18 @@ describe('R1-3 the take from the line is accepted at once', () => {
     const results = () =>
       (h as Harness).relay.frames
         .filter((x) => x.direction === 'from_bridge' && x.frame.type === 'session.control.result')
-        .map((x) => x.frame as unknown as { control_id: string; ok: boolean; text: string })
+        .map((x) => x.frame as unknown as { id: string; control_id: string; ok: boolean; text: string })
         .filter((r) => r.control_id === f.control_id)
     await pump(() => expect(results().length).toBe(1), 6_000) // Main has not finished: the gate is still shut
     expect(results()[0]).toMatchObject({ ok: true, text: 'Main is taking it.' })
     expect((h as Harness).notes.filter((n) => n.meta.message_id === A1).length).toBeLessThanOrEqual(1)
     ;(h as Harness).relay.sendToBridge(f as never)
     await pump(() => expect(results().length).toBe(2), 6_000)
-    expect(results()[1]).toEqual(results()[0])
+    // a replay keeps the control id and outcome in a new envelope (#717): the first id was already acked
+    const { id: firstId, ts: _t0, ...first } = results()[0] as Record<string, unknown>
+    const { id: replayId, ts: _t1, ...replay } = results()[1] as Record<string, unknown>
+    expect(replay).toEqual(first)
+    expect(replayId).not.toBe(firstId)
     release()
     await pump(() => expect(store().offer(A1)).toBeUndefined(), 6_000)
     expect(mainGot(A1)).toHaveLength(1)

@@ -19,7 +19,8 @@ export async function applyMainPermission(
   child: SdkQuery,
   started: number,
   now: number,
-  session: string,
+  /** Read when the mode is saved: the CLI can report a new session id while setPermissionMode is pending. */
+  session: () => string,
   life: { closed: AbortSignal; asks: MainAsks; tell: MainDeps['tell'] },
 ): Promise<string | undefined> {
   const file = mainPermissionPath(home)
@@ -51,7 +52,7 @@ export async function applyMainPermission(
       let detail = 'The previous permission setting still applies.'
       if (narrower) {
         try {
-          rememberMainMode(home, session, mode)
+          rememberMainMode(home, session(), mode)
           detail = `The saved setting for this conversation is ${label}.`
         } catch {
           detail = 'Main could not save the new permission setting.'
@@ -64,7 +65,7 @@ export async function applyMainPermission(
       await child.setPermissionMode(mode)
       if (life.closed.aborted) return
       life.asks.setMode(mode)
-      rememberMainMode(home, session, mode)
+      rememberMainMode(home, session(), mode)
       return `Main changed its permission mode to ${label}.`
     } finally {
       life.closed.removeEventListener('abort', closed)

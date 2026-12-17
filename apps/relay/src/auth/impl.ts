@@ -177,6 +177,7 @@ export function createAuthImplementation(
     sessionPinned,
     // Only a check: the hub asks it on its own timer and for every frame, so it must never mark a device as used.
     sessionActive: (session) => Boolean(session && core.sessionExists(session.sessionId)),
+    sessionDeviceId: (session) => (session ? core.sessionDeviceId(session.sessionId) : null),
     sessionEndReason: (session) => (session ? core.endedReason(session.sessionId) : null),
     noteDeviceUse: (deviceId) => {
       if (deviceId) core.noteDeviceUse(deviceId)
@@ -203,6 +204,7 @@ export function createAuthImplementation(
       await next()
     },
     takeRate: (c, name, key) => state.limiter.take(name, key ?? clientIp(c)),
+    giveRate: (c, name, key) => state.limiter.give(name, key ?? clientIp(c)),
     peekPairedSession: (c) => {
       const row = core.peekSession(readCookie(c.req.header('cookie'), COOKIE_NAME))
       return Boolean(row?.deviceId && sessionPinned({ sessionId: row.id, deviceId: row.deviceId }))

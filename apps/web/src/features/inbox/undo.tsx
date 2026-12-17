@@ -48,7 +48,7 @@ export function UndoStrip({ floating = false }: { floating?: boolean }) {
       data-testid="inbox-undo"
       className={cn(
         'z-40 flex items-center gap-3 rounded-card border border-line bg-surface-2 p-2 pl-3 text-sm text-text',
-        floating ? 'fixed inset-x-4 top-2 mx-auto max-w-3xl' : 'sticky top-0',
+        floating ? 'fixed inset-x-4 top-[calc(env(safe-area-inset-top)+0.5rem)] mx-auto max-w-3xl' : 'sticky top-0',
       )}
     >
       <span className="min-w-0 flex-1 truncate">

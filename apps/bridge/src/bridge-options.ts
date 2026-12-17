@@ -42,6 +42,11 @@ export type BridgeOptions = {
   browser?: import('./browser/wiring.ts').BrowserWiringOptions
   /** Linked agents test seam: the key store, the fetch to the other inbox and the clock of the sender loop. Production passes nothing. */
   peers?: import('./peer/service.ts').PeerServiceOptions
+  /** Slack bot tokens (slack-bots.ts): where Slack is called and which secret store keeps the tokens; tests inject both. */
+  slack?: {
+    fetch?: import('./relay-http.ts').FetchFn
+    store?: () => Promise<import('@talos-app/protocol').SecretStore>
+  }
   /** Tests: swap the read-aloud synthesis or its timing. */
   speak?: SpeakOptions
   /** Tests: stand in for a computer that is not a Mac (no macOS voice to fall back on), or point at another renderer. */

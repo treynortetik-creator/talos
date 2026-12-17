@@ -112,3 +112,11 @@ export function viewingPushThread(
     }
   })
 }
+
+/**
+ * The icon number a push may set. While the owner is looking at the push's thread the page owns the number: the relay built
+ * the push before the page's read reached it, so its count is one too high. Nothing would put the page's number back.
+ */
+export function pushBadgeToApply(badge: number | undefined, seen: boolean): number | undefined {
+  return seen ? undefined : badge
+}

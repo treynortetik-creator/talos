@@ -94,7 +94,7 @@ export function cardNote(a: ToolAsk): { note: string; prompt: string; session: b
   const prompt = approvalPrompt(req)
   const shown = approvalPresentation({ permissionMode: a.mode ?? 'default', prompt, ask: req })
   const sessionAllowed = shown.options === undefined || shown.options.some((o) => o.decision === 'acceptForSession')
-  const changes = describeSuggestions(a.updates)
+  const changes = describeSuggestions(a.fallbackRule ? [] : a.updates)
   const override =
     shown.fullAccessOverride === undefined
       ? null

@@ -6,6 +6,7 @@ import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'n
 import { basename, dirname, join } from 'node:path'
 import { CaptureId, jcs } from '@talos-app/protocol'
 import { z } from 'zod'
+import { KEYCHAIN_DENY } from '../guards/secret-store.ts'
 import {
   type NormaliseCtx,
   type Normalised,
@@ -238,7 +239,8 @@ export function runHook(event: HookEvent, stdin: string, d: HookDeps): HookOutpu
 
 /** Our entries are the ones whose command contains this; nothing else in the file is touched. */
 export const HOOK_MARKER = '--silent cli hook'
-export const KEYCHAIN_DENY = ['Bash(security find-generic-password:*)', 'Bash(security dump-keychain:*)'] as const
+// the rules live with the guards' own lists (guards/key-files.ts), which every session gets; an MCP-app agent folder gets them here too
+export { KEYCHAIN_DENY }
 
 type Json = Record<string, unknown>
 

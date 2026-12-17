@@ -39,6 +39,8 @@ export interface SdkQuery {
   [Symbol.asyncIterator](): AsyncIterator<SdkMessage>
   setPermissionMode?(mode: NonNullable<Options['permissionMode']>): Promise<void>
   interrupt(): Promise<unknown>
+  /** The SDK's own stop of ONE background task or subagent by id (the real query has it; a fake or an old SDK may not). It answers when the stop is asked for: the task's `task_notification` (status stopped) follows. */
+  stopTask?(taskId: string): Promise<void>
   close(): void
   initializationResult(): Promise<unknown>
   /** The SDK's `get_usage` probe (the plan's limit windows); the usage recorder asks it once at a session's start. */

@@ -7,6 +7,7 @@ import { useTalosClient } from '../../lib/client.ts'
 import type { Storage as AppStorage } from '../../lib/storage.ts'
 import { reactEscapeIntent } from '../../ui/keys.ts'
 import type { PickerItem, useSlashPicker } from '../session/SlashPicker.tsx'
+import { scrollTimeline, timelinePageKey, useTimelineScroller } from '../threads/timelineScroll.tsx'
 import { loadDraft, saveDraft } from './composerStore.ts'
 import type { Note } from './useComposerSend.ts'
 import type { ComposerStop } from './useComposerStop.ts'
@@ -24,6 +25,7 @@ export function useComposerKeyboard(o: {
   /** Esc stops the turn the thread's session is on, when a stop would be sent. */
   stop: ComposerStop
 }) {
+  const scroller = useTimelineScroller()
   const { picker, storage, threadId, taRef, setText, setNote, send, stop } = o
   // The thread the box shows now. A picked command can take minutes at the Mac; by then the box may be another thread's.
   const threadNow = useRef(threadId)
@@ -169,6 +171,14 @@ export function useComposerKeyboard(o: {
     if (esc !== 'ignore') {
       e.preventDefault()
       if (esc === 'close') stop.stop()
+      return
+    }
+    // Page Up/Down (and Home/End at the box's edges) scroll the conversation so the reply can be re-read while typing;
+    // with the Commands list open they are left alone (the list does not use them)
+    const page = scroller?.current && !picker.open ? timelinePageKey(e, e.currentTarget) : null
+    if (page && scroller?.current) {
+      e.preventDefault()
+      scrollTimeline(scroller.current, page)
       return
     }
     if (recall(e)) {

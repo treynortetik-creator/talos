@@ -40,6 +40,27 @@ struct MainRuntimeState {
   var sdkUp = false
   /// When (the supervisor's clock) `heldByLiveServer` last looked for a tmux server of ours.
   var heldLookAt: Double = -.infinity
+  /// The reason the last switch to the SDK was refused before its pane stopped (told once per reason; `SupervisorMainFallback.swift`).
+  var switchRefusal: String?
+  /// When (wall clock, epoch ms) the app last asked for an SDK start (a switch settled, or the owner pressed Start): a give-up stamped before
+  /// it is an earlier start's. nil until then: after a relaunch every give-up on file belongs to the helper's life that is still running.
+  var sdkAskedAtMs: Double?
+  /// The start attempt (`startId`) on file when it was asked: a give-up of that attempt stays old however often the helper republishes it.
+  var sdkAskedStartId: String?
+  /// The SDK gave up and Main went back to its pane: the config still says sdk, so `desired` stays cli until the config changes. Kept in
+  /// `run/talos-main-sdk-fellback` so a relaunch, a crash or a rescue keeps it; `fellBackLoaded`: that file has been read this run.
+  var fellBack = false
+  var fellBackLoaded = false
+  /// The runtime settings' stamp (`MainRuntimeChoice.stamp`) at the last read, and the one the fall-back mark was written under (nil: a mark of an older app, which says none).
+  var settingStamp: String?
+  var fellBackStamp: String?
+  /// The line for a fall-back that has been decided and not yet said: it is posted once the pane runs, never before (R1-2).
+  var fellBackTell: String?
+  /// Asks the updater whether a pending update for this very version is still waiting for its health proof (set once by the app's wiring; `setUpdateGate`).
+  var updateGateOpen: @Sendable () -> Bool = { false }
+  /// The environment the running pane was started with by this app (nil: no pane of ours, or one adopted from an earlier run, whose
+  /// environment is not known). A switch to the SDK compares its `CLAUDE_CONFIG_DIR`.
+  var paneEnv: [String: String]?
 }
 
 extension Supervisor {
@@ -83,8 +104,21 @@ extension Supervisor {
     if warning != mainRuntime.skippedWarning, let warning { audit("main_runtime_skipped", ["field": warning.contains("\"main.runtime\"") ? MainRuntimeChoice.field : "main"]) }
     mainRuntime.skippedWarning = warning
     guard case .runtime(let r, let refused) = outcome else { return }
-    if r != mainRuntime.desired { audit("main_runtime_read", ["runtime": r.rawValue]) }
-    mainRuntime.desired = r
+    var next = r
+    let stamp = MainRuntimeChoice.stamp(desktop: desktop, bridgeConfig: probe.readFile(talosAppHome + "/config.json"))
+    mainRuntime.settingStamp = stamp
+    if !mainRuntime.fellBackLoaded {
+      mainRuntime.fellBackLoaded = true
+      let mark = probe.readFile(fellBackPath)
+      mainRuntime.fellBack = mark != nil
+      mainRuntime.fellBackStamp = mark.flatMap { String(data: $0, encoding: .utf8) }.flatMap { $0 == "1" || $0.isEmpty ? nil : $0 }
+    }
+    if mainRuntime.fellBack {
+      // the SDK gave up: cli until the config itself says otherwise (cli, or a setting that is not the one it gave up under)
+      if next == .cli || mainRuntime.fellBackStamp.map({ $0 != stamp }) == true { setFellBack(false) } else { next = .cli }
+    }
+    if next != mainRuntime.desired { audit("main_runtime_read", ["runtime": next.rawValue]) }
+    mainRuntime.desired = next
     if refused, !mainRuntime.fleetRefusalTold { audit("main_sdk_fleet_lead_refused", [:]) }
     mainRuntime.fleetRefusalTold = refused
   }
@@ -170,6 +204,8 @@ extension Supervisor {
     if heldByLiveServer() { return }
     let wasSwitching = mainRuntime.switching
     mainRuntime.active = .sdk
+    mainRuntime.paneEnv = nil
+    if wasSwitching { askForSdkStart() }
     mainRuntime.switching = false
     mainRuntime.since = nil
     mainRuntime.quietLooks = 0
@@ -245,6 +281,9 @@ extension Supervisor {
     if mainRuntime.waitsOnSdk, !isLive, !detached {
       if mainRuntime.desired == .sdk || mainRuntime.active == .sdk { mainRuntime.waitsOnSdk = false } else if !sdkMainRunning() { startColdLocked(); return }
     }
+    sdkGaveUpTick()
+    fellBackTellTick()
+    if mainRuntime.desired != .sdk { mainRuntime.switchRefusal = nil }  // a second wish for the SDK is told again
     // the file is held only for a stop that is in flight, or while Main is waiting to be idle for it
     let waiting = mainRuntime.active == .cli && mainRuntime.desired == .sdk && phase == .running
     if !waiting, !mainRuntime.switching {
@@ -280,9 +319,10 @@ extension Supervisor {
     case .starting, .cleaningUp, .waitingToRestart, .stopping:
       // A start that has stalled (`startStalled`) never reaches `.running`, so waiting for it would leave the pane alive for as long as the app runs
       // and the bridge would never see it gone (#1441). It has no turn to cut: it is stopped the same way, and the SDK is told only after that.
-      guard phase == .starting, needsYou == .startStalled, holdsSessionLock, !ownerStopped else { break }
+      guard phase == .starting, needsYou == .startStalled, holdsSessionLock, !ownerStopped, !sdkSwitchRefused() else { break }
       switchPaneToSdk()
     case .running:
+      guard !sdkSwitchRefused() else { return }  // before the hold and the stop: a refused switch leaves the pane as it is
       holdMainInbound(now)
       guard holdsSessionLock, !ownerStopped else { return }
       if mainRuntime.since == nil { mainRuntime.since = now }

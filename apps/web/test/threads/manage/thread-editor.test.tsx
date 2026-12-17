@@ -91,5 +91,5 @@ it('keeps the limit message without sending a request when Enter is pressed at 4
   fireEvent.change(field, { target: { value: 'One more' } })
   fireEvent.keyDown(field, { key: 'Enter' })
   expect(patch).not.toHaveBeenCalled()
-  expect(screen.getByText('You have the maximum of 40 threads.')).toBeTruthy()
+  expect(screen.getByTestId('thread-limit-note').textContent).toContain('You have 40 threads, including archived ones.')
 })

@@ -21,6 +21,8 @@ export interface PendingStore {
   delete(id: string): Promise<void>
   /** Removes everything saved before `before` (ms). */
   prune(before: number): Promise<void>
+  /** Removes everything waiting (sign-out and revoke). */
+  clear(): Promise<void>
 }
 
 export function memoryPendingStore(): PendingStore {
@@ -36,6 +38,7 @@ export function memoryPendingStore(): PendingStore {
       return p
     },
     delete: async (id) => void m.delete(id),
+    clear: async () => void m.clear(),
     prune: async (before) => {
       for (const [k, v] of m) if (v.at < before) m.delete(k)
     },
@@ -66,6 +69,7 @@ export function idbPendingStore(): PendingStore {
       return p
     },
     delete: async (id) => void (await (await db()).delete(STORE, id)),
+    clear: async () => void (await (await db()).clear(STORE)),
     prune: async (before) => {
       const d = await db()
       for (const p of (await d.getAll(STORE)) as PendingShare[]) if (p.at < before) await d.delete(STORE, p.id)

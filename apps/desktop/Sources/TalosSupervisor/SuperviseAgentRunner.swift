@@ -78,6 +78,8 @@ public final class SdkHelperRestarter: @unchecked Sendable {
   private let lock = NSLock()
   private var answers: [String: AutoUpdate.MainRestart] = [:]
   private var told = Set<String>()
+  /// Called just before each kickstart: the helper's new start is a new attempt (the app notes the ask so an earlier attempt's give-up stays old).
+  public var beforeKick: @Sendable () -> Void = {}
   let run: SuperviseAgentRunner.Run
   let uid: uid_t
   private let started: @Sendable (Int32) -> Date?
@@ -119,6 +121,7 @@ public final class SdkHelperRestarter: @unchecked Sendable {
     defer { lock.unlock() }
     if let a = answers[commit] { return a }
     // a timeout says nothing about whether the restart happened: the health proof (start times) decides, so it is not a failure here
+    beforeKick()
     let out = SuperviseAgentRunner.kickstart(uid: uid, via: run)
     let a: AutoUpdate.MainRestart = out.ok || out.timedOut ? .started : .refused
     answers[commit] = a

@@ -62,6 +62,10 @@ def build():
     for d in (AGENT, STATE, CFG):
         shutil.rmtree(d, ignore_errors=True)
     shutil.copytree(SRC, DS, ignore=shutil.ignore_patterns("tests", "__pycache__", "*.pyc"))
+    # the privacy rule the scripts ask: scripts/_notepriv.py and the hook module it loads
+    shutil.copy(os.path.join(os.path.dirname(SRC), "_notepriv.py"), os.path.join(AGENT, "scripts", "_notepriv.py"))
+    os.makedirs(os.path.join(AGENT, "hooks"))
+    shutil.copy(os.path.join(os.path.dirname(os.path.dirname(SRC)), "hooks", "_talos_noteprivacy.py"), os.path.join(AGENT, "hooks", "_talos_noteprivacy.py"))
     w("wiki/concepts/alpha.md", note("Alpha", OLD + " Seats: 40.\nSee [[gamma]] for terms.\nTerms at https://example.test/terms apply.\n"))
     w("wiki/concepts/gamma.md", note("Gamma", "Gamma text."))
     w("memory/2026-10-15.md", "## Work\n- " + EVIDENCE)

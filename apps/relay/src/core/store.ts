@@ -19,7 +19,8 @@ import type { Clock, CryptoService, Logger } from '../services.ts'
 import { openJson, sealJson } from './crypto.ts'
 import { heldProblemsToKeep, outboxTtl, seqsOfFrames, waitingProblems } from './held-problems.ts'
 import type { MediaRow } from './media-blobs.ts'
-import { type OpenedOutboxRow, outboxAllRows, outboxDepthOf, outboxDueRows } from './outbox-rows.ts'
+import { type OpenedOutboxRow, outboxAllRows, outboxDepthOf, outboxDueRows, unreadableOwner } from './outbox-rows.ts'
+import { OWNER_FRAME_SQL, WORK_FRAME_SQL } from './outbox-sql.ts'
 import { dropPushLast } from './push-last.ts'
 
 export type { MediaRow } from './media-blobs.ts'
@@ -49,16 +50,6 @@ export type PushSub = { endpoint: string; keys: { p256dh: string; auth: string }
 
 /** How long a media row flagged evicted stays (so the app can still rehydrate it from the Mac). */
 const EVICTED_MEDIA_ROW_MS = 90 * 86_400_000
-
-/**
- * Owner frames that wait for the Mac (D38): everything stored for both sides, and the owner's own content that is
- * bridge-only: a share, a Reply or Approve tapped on a notification (`native.act`), and a settings change that carries
- * the bug webhook address (`config.patch`, kept from devices by hub-config.ts).
- */
-const OWNER_FRAME_SQL =
-  "(e.audience = 'both' or (e.audience = 'bridge' and o.type in ('share.item', 'native.act', 'config.patch')))"
-
-const WORK_FRAME_SQL = "'hook.event', 'hook.digest', 'peer.message'"
 
 export class Store {
   constructor(
@@ -242,9 +233,9 @@ export class Store {
   }
 
   // ---- seen ids -------------------------------------------------------------------------------------------------
-
   seen(key: string): number | undefined {
-    const r = this.db.prepare('select seq from core_dedup where key = ?').get(key) as { seq: number } | undefined
+    const q = 'select seq from core_dedup where key = ? union all select seq from core_events where frame_id = ?' // an of: id is swept at dedupMs, its event at BUFFER_DAYS
+    const r = this.db.prepare(q).get(key, key.startsWith('of:') ? key.slice(3) : null) as { seq: number } | undefined
     return r?.seq
   }
   remember(key: string, seq: number): void {
@@ -307,20 +298,20 @@ export class Store {
     const now = this.clock.now()
     const rows = this.db
       .prepare(
-        `select o.frame_id, o.type, o.delivered, e.thread_id, e.body from core_outbox o join core_events e on e.seq = o.seq
+        `select o.frame_id, o.type, o.delivered, o.seq, e.thread_id, e.body from core_outbox o join core_events e on e.seq = o.seq
          where (o.delivered = 0 or ?) and ${OWNER_FRAME_SQL} and (o.expires_at <= ? or e.created_at < ?) order by o.seq`,
       )
       .all(withTaken ? 1 : 0, now, now - bufferMs) as Array<{
       frame_id: string
       type: string
       delivered: number
+      seq: number
       thread_id: string | null
       body: Buffer
     }>
     const out: Array<{ frame_id: string; type: string; thread_id: string | null; body: StoredFrame; taken: boolean }> =
       []
     for (const r of rows) {
-      // A row that no longer decrypts cannot be reported, and must not stop the sweep that deletes it.
       try {
         out.push({
           frame_id: r.frame_id,
@@ -330,7 +321,8 @@ export class Store {
           taken: r.delivered === 1,
         })
       } catch {
-        // skipped: store.sweep still removes it
+        const body = unreadableOwner(this.db, r) // still reported
+        if (body) out.push({ ...r, body, taken: r.delivered === 1 })
       }
     }
     return out
@@ -345,7 +337,8 @@ export class Store {
     const rows = this.db
       .prepare(
         `select o.created_at, o.type, o.frame_id, e.body from core_outbox o join core_events e on e.seq = o.seq
-         where (o.delivered = 0 or ?) and ${OWNER_FRAME_SQL} and o.expires_at > ? order by o.created_at`,
+         where (o.delivered = 0 or ?) and ${OWNER_FRAME_SQL} and o.expires_at > ? and o.quarantined_at is null
+         order by o.created_at`,
       )
       .all(withTaken ? 1 : 0, this.clock.now()) as Array<{
       created_at: number
@@ -354,7 +347,7 @@ export class Store {
       body: Buffer
     }>
     for (const r of rows) {
-      // `skip` names a frame that is not really waiting. A row that no longer opens still counts as waiting.
+      // `skip` names a frame that is not really waiting. A row that no longer opens still counts (quarantined ones are not read).
       try {
         if (skip?.(r.type, this.openEvent({ frame_id: r.frame_id, body: r.body }))) continue
       } catch {}
@@ -988,11 +981,11 @@ export class Store {
         .all(cutoff, JSON.stringify(keepMedia)) as Array<{
         media_id: string
       }>
+      // Evicted rows past 90 days are clutter. Delete before evicting: a row evicted now must outlive removeFiles (#1743).
+      this.db.prepare('delete from core_media where evicted = 1 and created_at < ?').run(now - EVICTED_MEDIA_ROW_MS)
       this.db
         .prepare(`update core_media set evicted = 1 where created_at < ? and evicted = 0 and ${notHeld}`)
         .run(cutoff, JSON.stringify(keepMedia))
-      // An evicted row only exists so the app can ask the Mac for the bytes back; after 90 days it is just clutter.
-      this.db.prepare('delete from core_media where evicted = 1 and created_at < ?').run(now - EVICTED_MEDIA_ROW_MS)
       return { mediaIds: old.map((m) => m.media_id), events: ev.changes, problemsDropped }
     })
     return tx()

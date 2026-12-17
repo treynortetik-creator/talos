@@ -1,0 +1,344 @@
+{
+  "quote": [
+    {
+      "word": "/usr/local/bin/bun",
+      "out": "/usr/local/bin/bun"
+    },
+    {
+      "word": "--no-env-file",
+      "out": "--no-env-file"
+    },
+    {
+      "word": "/tmp/Talos Home",
+      "out": "'/tmp/Talos Home'"
+    },
+    {
+      "word": "--config=/tmp/My Bridge/bunfig.toml",
+      "out": "'--config=/tmp/My Bridge/bunfig.toml'"
+    },
+    {
+      "word": "a  b",
+      "out": "'a  b'"
+    },
+    {
+      "word": "",
+      "out": "''"
+    },
+    {
+      "word": "a;b",
+      "out": null
+    },
+    {
+      "word": "a b;c",
+      "out": null
+    },
+    {
+      "word": "it's",
+      "out": null
+    },
+    {
+      "word": "say \"x\"",
+      "out": null
+    },
+    {
+      "word": "$HOME/x y",
+      "out": null
+    },
+    {
+      "word": "`id` x",
+      "out": null
+    },
+    {
+      "word": "a|b",
+      "out": null
+    },
+    {
+      "word": "a&b",
+      "out": null
+    },
+    {
+      "word": "a\\b",
+      "out": null
+    },
+    {
+      "word": "tab\there",
+      "out": null
+    },
+    {
+      "word": "line\nbreak",
+      "out": null
+    },
+    {
+      "word": "~/x y",
+      "out": null
+    },
+    {
+      "word": "caf\u00e9/x y",
+      "out": "'caf\u00e9/x y'"
+    },
+    {
+      "word": "/Talos \u00e9\u00e8/\u65e5\u672c",
+      "out": "'/Talos \u00e9\u00e8/\u65e5\u672c'"
+    },
+    {
+      "word": "a\u0085b",
+      "out": null
+    },
+    {
+      "word": "a\ufeffb",
+      "out": null
+    },
+    {
+      "word": "a\u00a0b",
+      "out": null
+    },
+    {
+      "word": "a\u2028b",
+      "out": null
+    },
+    {
+      "word": "a\u3000b",
+      "out": null
+    },
+    {
+      "word": "a\u0000b",
+      "out": null
+    },
+    {
+      "word": "a\u007fb",
+      "out": null
+    },
+    {
+      "word": "a\tb c",
+      "out": null
+    }
+  ],
+  "split": [
+    {
+      "line": "a b c",
+      "words": ["a", "b", "c"]
+    },
+    {
+      "line": "a 'b c' d",
+      "words": ["a", "b c", "d"]
+    },
+    {
+      "line": "'/tmp/Talos Home' / -- bun",
+      "words": ["/tmp/Talos Home", "/", "--", "bun"]
+    },
+    {
+      "line": "x '--config=/tmp/My Bridge/bunfig.toml' y",
+      "words": ["x", "--config=/tmp/My Bridge/bunfig.toml", "y"]
+    },
+    {
+      "line": "''",
+      "words": [""]
+    },
+    {
+      "line": "",
+      "words": null
+    },
+    {
+      "line": " a",
+      "words": null
+    },
+    {
+      "line": "a ",
+      "words": null
+    },
+    {
+      "line": "a  b",
+      "words": null
+    },
+    {
+      "line": "a\tb",
+      "words": null
+    },
+    {
+      "line": "a\nb",
+      "words": null
+    },
+    {
+      "line": "a\u00a0b",
+      "words": null
+    },
+    {
+      "line": "a\u0085b",
+      "words": null
+    },
+    {
+      "line": "a\ufeffb",
+      "words": null
+    },
+    {
+      "line": "a 'b",
+      "words": null
+    },
+    {
+      "line": "a b'",
+      "words": null
+    },
+    {
+      "line": "a'b c'",
+      "words": null
+    },
+    {
+      "line": "'a b'c",
+      "words": null
+    },
+    {
+      "line": "'a'b",
+      "words": null
+    },
+    {
+      "line": "'a' 'b",
+      "words": null
+    },
+    {
+      "line": "'a b'  c",
+      "words": null
+    },
+    {
+      "line": "a 'b'c d",
+      "words": null
+    },
+    {
+      "line": "\"a b\" c",
+      "words": null
+    },
+    {
+      "line": "a\\ b",
+      "words": null
+    },
+    {
+      "line": "'a\\b'",
+      "words": null
+    },
+    {
+      "line": "'a;b'",
+      "words": null
+    },
+    {
+      "line": "a;b",
+      "words": null
+    },
+    {
+      "line": "'a\tb'",
+      "words": null
+    },
+    {
+      "line": "'a\u0085b'",
+      "words": null
+    },
+    {
+      "line": "'it''s'",
+      "words": null
+    },
+    {
+      "line": "a $HOME b",
+      "words": null
+    },
+    {
+      "line": "a `x` b",
+      "words": null
+    },
+    {
+      "line": "a 'b c",
+      "words": null
+    }
+  ],
+  "entries": [
+    {
+      "what": "plain home",
+      "home": "/talos",
+      "agent": "trip",
+      "ok": true
+    },
+    {
+      "what": "space in home",
+      "home": "/Talos Home/app",
+      "agent": "trip",
+      "ok": true
+    },
+    {
+      "what": "letters outside ASCII in home",
+      "home": "/Talos \u00e9/app",
+      "agent": "trip",
+      "ok": true
+    },
+    {
+      "what": "parentheses in home",
+      "home": "/Data (2)/talos",
+      "agent": "trip",
+      "ok": false
+    },
+    {
+      "what": "hash in home",
+      "home": "/Talos #2/app",
+      "agent": "trip",
+      "ok": false
+    },
+    {
+      "what": "no-break space in home",
+      "home": "/Talos\u00a0Home",
+      "agent": "trip",
+      "ok": false
+    },
+    {
+      "what": "space in agent name",
+      "home": "/talos",
+      "agent": "my trip",
+      "ok": true
+    },
+    {
+      "what": "semicolon in agent name",
+      "home": "/talos",
+      "agent": "a;b",
+      "ok": false
+    },
+    {
+      "what": "quote in agent name",
+      "home": "/talos",
+      "agent": "it's",
+      "ok": false
+    },
+    {
+      "what": "letters outside ASCII in agent name",
+      "home": "/talos",
+      "agent": "caf\u00e9",
+      "ok": true
+    },
+    {
+      "what": "space in lock launcher",
+      "home": "/talos",
+      "agent": "trip",
+      "launcher": "/opt/Launch Dir/mcp-launch.sh",
+      "cwd": "/",
+      "ok": true
+    },
+    {
+      "what": "parentheses in lock launcher",
+      "home": "/talos",
+      "agent": "trip",
+      "launcher": "/opt/Launch (1)/mcp-launch.sh",
+      "cwd": "/",
+      "ok": false
+    },
+    {
+      "what": "dollar in lock folder",
+      "home": "/talos",
+      "agent": "trip",
+      "launcher": "/opt/launch.sh",
+      "cwd": "/tmp/a$b",
+      "ok": false
+    },
+    {
+      "what": "space in lock folder",
+      "home": "/talos",
+      "agent": "trip",
+      "launcher": "/opt/launch.sh",
+      "cwd": "/tmp/a b",
+      "ok": true
+    }
+  ]
+}

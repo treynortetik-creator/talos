@@ -1,5 +1,6 @@
 // CC-C3: the session store, sheet panel, header chip and composer `/` picker, against the scripted fake session.
 import { SessionControlFrame, type SessionStateT } from '@talos-app/protocol'
+import { agentRowSample, agentsSnapshotSample } from '@talos-app/testkit'
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
@@ -22,7 +23,7 @@ import { SessionPanel } from '../../src/features/session/SessionPanel.tsx'
 import { SessionChip, SessionTrigger } from '../../src/features/session/SessionTrigger.tsx'
 import { createSessionController, outcomeFromResult } from '../../src/features/session/store.ts'
 import { DROPPED_MAYBE_CHANGED, OFFLINE_NOT_CHANGED } from '../../src/features/threads/manage/useThreadPatch.ts'
-import { ClientProvider, NoAnswerError, NotSentError } from '../../src/lib/client.ts'
+import { ClientProvider, NoAnswerError, NotSentError, RequestTimeoutError } from '../../src/lib/client.ts'
 import type { FakeClientOptions } from '../../src/lib/fakeClient.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
 import { StorageProvider } from '../../src/lib/storageContext.tsx'
@@ -310,6 +311,132 @@ describe('controls build the right signed frame', () => {
     })
     await userEvent.click(await screen.findByRole('button', { name: 'Stop' }))
     await waitFor(() => expect(sentControls(client)[1]).toMatchObject({ action: 'stop', turn_id: 'shown' }))
+  })
+  describe('Stop background tasks (idle SDK Main with live background tasks)', () => {
+    const base = {
+      session_id: 'main-session',
+      scope: 'main',
+      source: 'hooks',
+      rate_limits: [],
+      surfaces: [],
+    } as const
+    const idle = (client: ReturnType<typeof setup>, over: Record<string, unknown>) =>
+      client.emit('session.state', {
+        state: {
+          ...base,
+          rate_limits: [],
+          surfaces: [],
+          at: new Date().toISOString(),
+          busy: false,
+          capabilities: ['compact', 'stop'],
+          ...over,
+        },
+      })
+
+    const shell = (id: string, over: Record<string, unknown> = {}) =>
+      agentRowSample({
+        id,
+        kind: 'shell',
+        type: 'shell',
+        title: `job ${id}`,
+        background: true,
+        stoppable: true,
+        ...over,
+      })
+    const rows = (client: ReturnType<typeof setup>, list: ReturnType<typeof agentRowSample>[], over = {}) =>
+      client.emit('session.agents', { agents: agentsSnapshotSample(list, { session_id: 'main-session', ...over }) })
+
+    it.each([
+      [1, [shell('a')]],
+      // live (running, unknown but stoppable) background rows count; a foreground subagent and an ended shell do not
+      [
+        3,
+        [
+          shell('a'),
+          shell('b', { status: 'unknown' }),
+          shell('c', { kind: 'monitor', type: 'monitor' }),
+          agentRowSample({ id: 'fg', background: false }),
+          shell('d', { status: 'completed', stoppable: false }),
+        ],
+      ],
+    ])(
+      'N=%i: shows "Stop background tasks (N)" as its words and its name, and sends the signed stop naming the session',
+      async (n, list) => {
+        const client = mount()
+        await screen.findByTestId('session-controls')
+        idle(client, {})
+        rows(client, list)
+        const b = await screen.findByRole('button', { name: `Stop background tasks (${n})` })
+        expect(b).toHaveTextContent(`Stop background tasks (${n})`)
+        expect(b.getAttribute('aria-label')).toBe(`Stop background tasks (${n})`)
+        expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull() // not the turn Stop
+        await userEvent.click(b)
+        await waitFor(() => expect(sentControls(client)).toHaveLength(1))
+        const f = sentControls(client)[0] as Record<string, unknown>
+        expect(SessionControlFrame.safeParse(f).success).toBe(true)
+        expect(f).toMatchObject({ action: 'stop', turn_id: 'main-session', thread_id: 'general' })
+      },
+    )
+
+    it("is not there with no live background row, a snapshot that cannot stop or is another session's, no stop capability, or a turn running", async () => {
+      const client = mount()
+      await screen.findByTestId('session-controls')
+      const gone = () => expect(screen.queryByRole('button', { name: /Stop background tasks/ })).toBeNull()
+      const settled = () => screen.findByRole('button', { name: 'Compact' })
+      idle(client, {})
+      await settled()
+      gone() // no snapshot yet
+      rows(client, [
+        agentRowSample({ id: 'fg', background: false }),
+        shell('x', { status: 'completed', stoppable: false }),
+      ])
+      await settled()
+      gone()
+      rows(client, [shell('a')], { can_stop: false })
+      await settled()
+      gone()
+      rows(client, [shell('a')], { session_id: 'another-session' })
+      await settled()
+      gone()
+      rows(client, [shell('a')])
+      idle(client, { capabilities: ['compact'] })
+      await settled()
+      gone()
+      idle(client, { busy: true, turn_id: 't1', capabilities: ['stop'] })
+      await screen.findByRole('button', { name: 'Stop' }) // the turn's own Stop, exactly as before
+      gone()
+    })
+
+    it('an idle Main with no live background row sends nothing and says so', async () => {
+      const client = mount()
+      await screen.findByTestId('session-controls')
+      idle(client, {})
+      const ctl = createSessionController(client)
+      expect(await ctl.stopTurn('general', true)).toMatchObject({ kind: 'error', local: true })
+      expect(sentControls(client)).toHaveLength(0)
+    })
+
+    it('on a phone-width viewport the long label wraps inside its row instead of running off the screen', async () => {
+      window.matchMedia = ((q: string) => ({
+        matches: /max-width:\s*(\d+)px/.test(q) ? 360 <= Number(/(\d+)px/.exec(q)?.[1]) : false,
+        media: q,
+        addEventListener() {},
+        removeEventListener() {},
+      })) as unknown as typeof window.matchMedia
+      const client = mount()
+      await screen.findByTestId('session-controls')
+      idle(client, {})
+      rows(
+        client,
+        Array.from({ length: 12 }, (_, i) => shell(`s${i}`)),
+      )
+      const b = await screen.findByRole('button', { name: 'Stop background tasks (12)' })
+      // jsdom has no layout: the guarantees are the classes that let it wrap and cap its width at the row's
+      expect(b.className).toMatch(/\bmax-w-full\b/)
+      expect(b.className).toMatch(/\bwhitespace-normal\b/)
+      expect(b.className).not.toMatch(/whitespace-nowrap|\btruncate\b/)
+      expect(b.parentElement?.className).toMatch(/\bflex-wrap\b/)
+    })
   })
   it('Compact says "Compacts after this turn" while busy', async () => {
     const client = mount()
@@ -801,4 +928,108 @@ it('checks only the exact current model when its alias is also offered', async (
   const group = screen.getByRole('radiogroup', { name: 'Model' })
   const checked = within(group).getAllByRole('radio', { checked: true })
   expect(checked.map((row) => row.textContent)).toEqual(['Claude-opus-5-5Current'])
+})
+
+// #1541: a late answer to an older control must not overwrite what a newer control of the same row shows.
+describe('late results after an acknowledgement timeout (#1541)', () => {
+  const AGENT = 'a00f4f30ac1399f7f'
+  const result = (client: ReturnType<typeof setup>, id: unknown, ok: boolean, text: string) =>
+    client.emit('session.control.result', {
+      control_id: id as string,
+      ok,
+      ...(ok ? {} : { code: 'internal' as const }),
+      text,
+      at: new Date().toISOString(),
+    })
+  const frames: Array<{ control_id: string }> = []
+  const boot = async (send: (f: never) => Promise<void>) => {
+    frames.length = 0
+    const client = setup({ agents: 'demo' })
+    client.sendOwnerFrame = (async (f: { control_id: string }) => {
+      frames.push(f)
+      return (send as (f: unknown) => Promise<void>)(f)
+    }) as never
+    const ctl = createSessionController(client)
+    ctl.start()
+    await wait()
+    return { client, ctl }
+  }
+
+  it('R1-1: a first Stop whose ack timed out cannot overwrite a second Stop that answered', async () => {
+    let n = 0
+    const { client, ctl } = await boot(async () => {
+      if (n++ === 0) throw new RequestTimeoutError('internal', 'Talos did not answer. Try again.')
+    })
+    const first = await ctl.stopAgent('general', AGENT)
+    expect(first.kind).toBe('error')
+    const second = ctl.stopAgent('general', AGENT)
+    await wait()
+    const sentIds = frames.map((f) => f.control_id)
+    expect(sentIds).toHaveLength(2)
+    result(client, sentIds[1], true, 'Stopped.')
+    expect((await second).text).toBe('Stopped.')
+    result(client, sentIds[0], false, 'Could not stop it.')
+    expect(ctl.store.getState().agentOutcomes[AGENT]?.text).toBe('Stopped.')
+  })
+
+  it('R1-2: after a timeout, a newer action, then a late result: the late result is ignored', async () => {
+    const { client, ctl } = await boot(async () => {
+      throw new RequestTimeoutError('internal', 'Talos did not answer. Try again.')
+    })
+    await ctl.compact('general')
+    const firstId = frames[0]!.control_id
+    const newer = await ctl.command('general', 'model', 'unlisted')
+    result(client, firstId, true, 'Compacted.')
+    expect(ctl.store.getState().last?.text).toBe(newer.text)
+  })
+
+  it('R1-2: a result for an unknown id is ignored', async () => {
+    const { client, ctl } = await boot(async () => {})
+    result(client, 'unknown-id', true, 'Hello.')
+    expect(ctl.store.getState().last).toBeUndefined()
+    expect(Object.keys(ctl.store.getState().agentOutcomes)).toHaveLength(0)
+  })
+
+  it('R1-2: an ack timeout with no result ends as an error with nothing pending', async () => {
+    const { ctl } = await boot(async () => {
+      throw new RequestTimeoutError('internal', 'Talos did not answer. Try again.')
+    })
+    const o = await ctl.compact('general')
+    expect(o.kind).toBe('error')
+    expect(Object.keys(ctl.store.getState().pending)).toHaveLength(0)
+    expect(ctl.store.getState().last?.kind).toBe('error')
+  })
+
+  it('R1-2: a duplicate late result is applied once', async () => {
+    const { client, ctl } = await boot(async () => {
+      throw new RequestTimeoutError('internal', 'Talos did not answer. Try again.')
+    })
+    await ctl.compact('general')
+    const id = frames[0]!.control_id
+    result(client, id, true, 'Compacted.')
+    expect(ctl.store.getState().last?.text).toBe('Compacted.')
+    ctl.store.setState({ last: undefined })
+    result(client, id, true, 'Compacted.')
+    expect(ctl.store.getState().last).toBeUndefined()
+  })
+
+  it('a dismissed agent row does not come back when the timed-out Stop answers late', async () => {
+    const { client, ctl } = await boot(async () => {
+      throw new RequestTimeoutError('internal', 'Talos did not answer. Try again.')
+    })
+    await ctl.stopAgent('general', AGENT)
+    ctl.dismissAgentOutcome(AGENT)
+    result(client, frames[0]!.control_id, false, 'Could not stop it.')
+    expect(ctl.store.getState().agentOutcomes[AGENT]).toBeUndefined()
+  })
+
+  it('R1-3: a dropped socket after the send is ambiguous too: a replayed result is applied', async () => {
+    const { client, ctl } = await boot(async () => {
+      throw new NoAnswerError('internal', 'Connection lost')
+    })
+    await ctl.compact('general')
+    const id = frames[0]!.control_id
+    result(client, id, true, 'Compacted.')
+    expect(ctl.store.getState().last?.text).toBe('Compacted.')
+  })
 })

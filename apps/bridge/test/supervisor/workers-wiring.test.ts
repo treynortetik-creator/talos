@@ -1461,7 +1461,7 @@ describe('a start whose permission hook cannot run (refused and told, never a si
   onCaseExactTmp(
     'a start records real paths only: a thread folder named through a link is recorded as where it leads',
     () => {
-      // the bridge compares what a start recorded as strings at each request (hub/server.ts recheckSettings), so a start must
+      // the bridge compares what a start recorded as strings at each request (hub/settings-recheck.ts recheckSettings), so a start must
       // never record a path a link stands in: the folder is resolved before anything is checked or launched
       const root = tmp()
       mkdirSync(join(root, 'home', 'proj-real'), { recursive: true })

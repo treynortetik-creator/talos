@@ -178,15 +178,73 @@ export const resetComposer = () => {
   resets++
   forgetHeld()
   editVer.clear()
+  seenDraft.clear()
+  otherTabDraft.clear()
+  clearing.clear()
+  sendEmptied.clear()
+  writes.clear()
   cleanVer.clear()
   useComposerStore.setState(useComposerStore.getInitialState(), true)
 }
 export const prefillComposer = (threadId: string, text: string, mode?: 'replace' | 'append') =>
   useComposerStore.getState().prefillComposer(threadId, text, mode)
 
+/** What this page last read from or wrote to a thread's stored draft: another tab's later write differs from it. */
+const seenDraft = new Map<string, string>()
+/** Threads whose stored draft is another tab's, kept past a send: this page's empty box is not written over it. */
+const otherTabDraft = new Set<string>()
+/** How many post-send clears are reading each thread's stored draft: an empty-box write in that gap would beat their check. */
+const clearing = new Map<string, number>()
+/** Threads whose box was just emptied by a Send: the first empty text the box reports is that send's doing, not an edit. */
+const sendEmptied = new Set<string>()
+/** Counts this page's own writes of a thread's draft, so a clear can tell that something newer than its read has landed. */
+const writes = new Map<string, number>()
+const bump = (m: Map<string, number>, k: string, by: number) => void m.set(k, (m.get(k) ?? 0) + by)
+
 export async function loadDraft(storage: Storage, threadId: string): Promise<string> {
-  return (await storage.get<string>('drafts', threadId)) ?? ''
+  const stored = (await storage.get<string>('drafts', threadId)) ?? ''
+  seenDraft.set(threadId, stored)
+  otherTabDraft.delete(threadId)
+  return stored
 }
+/**
+ * After a send: empties the stored draft, unless another tab saved a different one since this page last read or wrote it
+ * (that draft is not what was just sent). The decision is made after the read, against what this page knows by then. If the
+ * owner typed, or this page wrote the draft, while the read was out, the box holds newer words than this clear saw: it leaves
+ * the store and the box's edits alone, and those words are saved by their own timer, hide or thread switch.
+ */
+export async function clearDraftAfterSend(storage: Storage, threadId: string): Promise<void> {
+  const settles = editVer.get(threadId) ?? 0
+  const wrote = writes.get(threadId) ?? 0
+  sendEmptied.add(threadId)
+  bump(clearing, threadId, 1)
+  try {
+    let stored: string
+    try {
+      stored = (await storage.get<string>('drafts', threadId)) ?? ''
+    } catch {
+      return // the read failed: not knowing what is stored is not "no draft", so another tab's words are kept
+    }
+    if ((editVer.get(threadId) ?? 0) !== settles || (writes.get(threadId) ?? 0) !== wrote) return
+    if (stored === (seenDraft.get(threadId) ?? '') || stored === '') {
+      seenDraft.set(threadId, '')
+      try {
+        await storage.del('drafts', threadId)
+      } catch {
+        noteDraftEdit(threadId) // the delete failed: the box stays unsaved, and its next save retries the empty draft
+        return
+      }
+      cleanVer.set(threadId, Math.max(settles, cleanVer.get(threadId) ?? 0)) // never backwards past a save that landed
+      return
+    }
+    // another tab's newer draft stays: the box's emptied text must not be saved over it. Nothing is settled here: edits made
+    // while the read was out are still unsaved, and the empty-box write is held back by `otherTabDraft` instead.
+    otherTabDraft.add(threadId)
+  } finally {
+    bump(clearing, threadId, -1)
+  }
+}
+
 /**
  * Whether a thread's box holds words the device store does not. Every change of the box's text counts as an edit; any write or
  * delete of the draft that SUCCEEDS settles the edits made before it began, and only those. Nothing compares texts, so the
@@ -194,7 +252,11 @@ export async function loadDraft(storage: Storage, threadId: string): Promise<str
  */
 const editVer = new Map<string, number>()
 const cleanVer = new Map<string, number>()
-export const noteDraftEdit = (threadId: string): void => void editVer.set(threadId, (editVer.get(threadId) ?? 0) + 1)
+/** `text` is the box's new text. The empty text a Send leaves behind is not an edit: the post-send clear settles the draft. */
+export function noteDraftEdit(threadId: string, text?: string): void {
+  if (text !== undefined && sendEmptied.delete(threadId) && text === '') return
+  bump(editVer, threadId, 1)
+}
 export const draftUnsaved = (threadId: string): boolean =>
   (editVer.get(threadId) ?? 0) !== (cleanVer.get(threadId) ?? 0)
 
@@ -205,6 +267,15 @@ export const draftUnsaved = (threadId: string): boolean =>
  */
 export async function saveDraft(storage: Storage, threadId: string, text: string, sync = false): Promise<void> {
   const settles = editVer.get(threadId) ?? 0
+  // the post-send clear settles the edits itself, once its delete has succeeded
+  if (!text && (clearing.get(threadId) ?? 0) > 0) return
+  if (!text && otherTabDraft.has(threadId)) {
+    cleanVer.set(threadId, settles)
+    return
+  }
+  otherTabDraft.delete(threadId)
+  seenDraft.set(threadId, text)
+  bump(writes, threadId, 1)
   if (sync && storage.putSync) storage.putSync('drafts', threadId, text)
   else if (text) await storage.put('drafts', threadId, text)
   else await storage.del('drafts', threadId)

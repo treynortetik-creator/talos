@@ -133,7 +133,7 @@ export async function queueFleetSend(ctx: BridgeContext, a: FleetSendArgs): Prom
   } else {
     if (a.task !== undefined && !FleetJobId.safeParse(a.task).success)
       return no('Not sent: task is not a fleet job id.')
-    const asked = a.task === undefined ? ledger.oldestOpenJobFrom(a.machine) : ledger.job(a.task, 'in')
+    const asked = a.task === undefined ? ledger.oldestOpenJobFrom(a.machine, a.thread) : ledger.job(a.task, 'in')
     if (!asked)
       return no(
         a.task === undefined

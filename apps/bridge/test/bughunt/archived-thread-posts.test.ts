@@ -217,6 +217,59 @@ describe('bug hunt #5: a background job whose result thread is archived', () => 
   })
 
   test(
+    'a job whose result thread was deleted is paused like an archived one, and says so',
+    async () => {
+      const h: SchedHarness = await startSched({
+        jobs: [draft({ id: 'bg-job', name: 'Background', runner: 'headless' })],
+        config: withProj(true),
+      })
+      stops.push(() => h.stop())
+      const svc = h.bridge.ctx.schedules
+      const def = h.bridge.ctx.config.config.default_thread
+      expect(svc?.sidecar.setThread('bg-job', PROJ.id)).toBe(true)
+      // the thread is deleted (left out of the list); the sidecar still names its id
+      h.bridge.ctx.config.update((c) => ({
+        ...c,
+        threads: c.threads.filter((x) => x.id !== PROJ.id),
+        deleted_threads: [PROJ.id],
+      }))
+      const paused = async () => (await svc?.refresh(true))?.schedules.find((s) => s.id === 'bg-job')?.paused
+      await eventually(async () => expect(await paused()).toBe(true))
+      const notices = () =>
+        repliesIn(h, def)
+          .filter((f) => f.message.author === 'system' && (f.message.text ?? '').includes('was deleted'))
+          .map((f) => f.message.text ?? '')
+      await eventually(() => expect(notices().length).toBe(1))
+      expect(notices()[0]).toContain(
+        'posts its results to a thread that was deleted, so it is paused. Give the job another thread',
+      )
+    },
+    t(60_000),
+  )
+
+  test(
+    'a job bound to a thread that is merely missing from the config (not deleted) is not paused',
+    async () => {
+      const h: SchedHarness = await startSched({
+        jobs: [draft({ id: 'bg-job', name: 'Background', runner: 'headless' })],
+        config: withProj(true),
+      })
+      stops.push(() => h.stop())
+      const svc = h.bridge.ctx.schedules
+      expect(svc?.sidecar.setThread('bg-job', PROJ.id)).toBe(true)
+      // gone from the config with no deleted_threads entry: a hand edit or a reset, not the owner's Delete
+      h.bridge.ctx.config.update((c) => ({ ...c, threads: c.threads.filter((x) => x.id !== PROJ.id) }))
+      const paused = async () => (await svc?.refresh(true))?.schedules.find((s) => s.id === 'bg-job')?.paused
+      expect(await paused()).toBe(false)
+      await sleep(t(300))
+      expect(await paused()).toBe(false)
+      const def = h.bridge.ctx.config.config.default_thread
+      expect(repliesIn(h, def).filter((f) => (f.message.text ?? '').includes('no longer exists'))).toEqual([])
+    },
+    t(60_000),
+  )
+
+  test(
     'a pause the scheduler refused is tried again on later refreshes, and the owner hears of the failure once',
     async () => {
       const refuse = { on: true, calls: 0 }

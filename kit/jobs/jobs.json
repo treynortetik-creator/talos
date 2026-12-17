@@ -19,7 +19,8 @@
       "Edit(/{{TALOS_HOME}}/memory/briefs/**)",
       "Edit(/{{TALOS_HOME}}/wiki/**)",
       "Bash(bash {{TALOS_HOME}}/scripts/memory/refresh-index.sh)",
-      "Bash(bash {{TALOS_HOME}}/scripts/talos-py.sh {{TALOS_HOME}}/scripts/wiki-lint.py wiki --extra-dir memory)"
+      "Bash(bash {{TALOS_HOME}}/scripts/talos-py.sh {{TALOS_HOME}}/scripts/brief-notes.py)",
+      "Bash(bash {{TALOS_HOME}}/scripts/talos-py.sh {{TALOS_HOME}}/scripts/wiki-lint.py wiki --extra-dir memory --hide-private)"
     ],
     "created": "2026-10-01T00:00:00",
     "updated": "2026-10-01T00:00:00"

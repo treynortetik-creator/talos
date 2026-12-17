@@ -358,6 +358,15 @@ a {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.prose-talos .md-align-left {
+  text-align: left;
+}
+.prose-talos .md-align-center {
+  text-align: center;
+}
+.prose-talos .md-align-right {
+  text-align: right;
+}
 .prose-talos code.md-math-block {
   display: block;
 }

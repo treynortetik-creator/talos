@@ -1,6 +1,6 @@
 import type { AttachmentRefT, CardT, InboxItemT, MessageT } from '@talos-app/protocol'
 import { ownValue } from '@talos-app/protocol'
-import { Suspense, useEffect, useRef, useState } from 'react'
+import { memo, Suspense, useEffect, useRef, useState } from 'react'
 import { useInRouterContext, useNavigate } from 'react-router'
 import { announceCopy } from '../../lib/announceCopy.ts'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
@@ -291,7 +291,7 @@ function MessageActions({
   m: MessageT
   owner: boolean
   children: React.ReactNode
-  onRewind?: (() => void) | undefined
+  onRewind?: ((m: MessageT) => void) | undefined
 }) {
   const [open, setOpen] = useState(false)
   const [copied, setCopied] = useState<'ok' | 'fail' | null>(null)
@@ -480,7 +480,7 @@ function MessageActions({
             className="flex min-h-11 items-center rounded-button px-3 text-left hover:bg-surface-2"
             onClick={() => {
               setOpen(false)
-              onRewind()
+              onRewind(m)
             }}
           >
             Rewind chat
@@ -568,7 +568,13 @@ function PublishedPage({ m }: { m: MessageT }) {
   return m.page ? <PageCard pageRef={m.page} threadId={m.thread_id} className={cn(m.text && 'mt-2')} /> : null
 }
 
-export function MessageView({
+/**
+ * One row of the timeline. Memoized: a new message, receipt or card elsewhere in the thread re-renders only the row it
+ * changed, because every prop is stable per row (Timeline.tsx hands it the same message object, a shared callback, and an
+ * empty list for the cards and inbox rows it does not show). Anything this row reads must come in through a prop or a store
+ * selector, never from a closure the parent rebuilds. (Idea: T3 Code MessagesTimeline row memoization, MIT.)
+ */
+export const MessageView = memo(function MessageView({
   message: m,
   cards,
   inbox,
@@ -585,7 +591,7 @@ export function MessageView({
   onOpenItem: (i: InboxItemT) => void
   /** The agent's answer buttons show under this message (it is the newest one and the owner has not answered). */
   choicesOpen?: boolean
-  onRewind?: (() => void) | undefined
+  onRewind?: ((m: MessageT) => void) | undefined
   /** A burst of identical notices drawn as this one row: how many there were. */
   repeat?: number | undefined
 }) {
@@ -706,7 +712,7 @@ export function MessageView({
       <div role="status" className="px-4 py-2 text-center text-sm text-text-2">
         <div className="flex items-center justify-center gap-2">
           {failed && <Mascot state="worried" size={24} name={agent} decorative animate={false} />}
-          {m.text}
+          <span className={m.text?.includes('\n') ? 'whitespace-pre-line text-left' : undefined}>{m.text}</span>
           {repeat !== undefined && repeat > 1 && (
             <span data-testid="notice-repeat" className="font-semibold">
               ×{repeat}
@@ -797,7 +803,7 @@ export function MessageView({
       </div>
     </article>
   )
-}
+})
 
 /** The timeline row for an app view: the agent's caption (markdown) above the card. */
 function AppRow({ m }: { m: MessageT }) {

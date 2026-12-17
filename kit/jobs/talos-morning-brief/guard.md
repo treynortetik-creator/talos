@@ -12,7 +12,12 @@ These rules hold for every run of this job. They are locked: the Chronos web UI 
 4. WRITE ONLY INSIDE THE AGENT FOLDER, and only these places: memory/briefs/, wiki/ (at most five
    notes, per the filing bar in the task) and wiki/_changelog.md. The index refresh script writes .index/ for you.
    This is not only a rule: the job runs with Edit/Write limited to those two folders, and the only commands it
-   may run are the three the task names. A call outside that list is refused; do not look for a way around it.
+   may run are the four the task names. A call outside that list is refused; do not look for a way around it.
 5. NEVER READ .env, never print a credential, never copy a secret into a note or the report.
-6. If a tool cannot be loaded, is not available to this restricted run, needs a login, or fails, say so in the
+6. NEVER BRING UP A PRIVATE NOTE. A wiki note whose frontmatter says `confidential` or `archived` (any value but a plain no),
+   or `status: superseded` or `status: archived`, or any other note `brief-notes.py` does not list, is never included in the brief or the report, not by name, not by a line from it, not as "a
+   confidential note exists". The list the task makes with `scripts/brief-notes.py` is the only set of wiki notes you may
+   read; a Read, Grep or Glob that reaches another wiki note by any route does not change that. If a note you opened turns out
+   to carry such a mark, say nothing about it and use something else.
+7. If a tool cannot be loaded, is not available to this restricted run, needs a login, or fails, say so in the
    brief and carry on without it. Do not retry in a loop and do not improvise a workaround.

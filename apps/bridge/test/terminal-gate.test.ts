@@ -37,6 +37,9 @@ const GATED: [string, string[]][] = [
   ['enroll --confirm', ['enroll', '--confirm']],
   ['rotate', ['rotate']],
   ['trust on', ['trust', 'on']],
+  // a Slack bot token is typed at a prompt in a terminal, never piped (#1812)
+  ['slack bot-token', ['slack', 'bot-token', 'cn_0123456789abcdefghijAB']],
+  ['slack bot-token --remove', ['slack', 'bot-token', 'cn_0123456789abcdefghijAB', '--remove']],
 ]
 
 describe('human-only commands refuse when stdio is not a terminal', () => {
@@ -109,7 +112,7 @@ describe('one table drives the gate and agent_may_run', () => {
     expect(terminalOnly(['install-guards', '--dry-run', '--remove'])).toBe('install-guards --remove')
   })
 
-  test("only the ones that wait for the owner's word on adding devices, linking another Talos (peer) and keeping a Railway token (relay connect) still need a terminal (2026-11-14)", () => {
+  test("only the ones that wait for the owner's word on adding devices, linking another Talos (peer) and keeping a Railway token (relay connect) still need a terminal (2026-11-14), and so does entering a Slack bot token (slack, #1812)", () => {
     const gated = COMMANDS.filter((c) => c.needs_terminal)
     // plus turning the guards off (2026-11-14: a lock the agent may turn on, never off)
     expect(gated.map((c) => c.name).sort()).toEqual([
@@ -120,6 +123,7 @@ describe('one table drives the gate and agent_may_run', () => {
       'relay connect',
       'rotate',
       'sandbox',
+      'slack',
       'trust on',
     ])
     for (const c of gated) expect(c.who).toBeUndefined()

@@ -57,6 +57,10 @@ def build_agent(vault=False):
     shutil.rmtree(CFG, ignore_errors=True)
     os.makedirs(os.path.join(AGENT, "scripts"))
     shutil.copytree(SRC, DREAM_SCRIPTS, ignore=shutil.ignore_patterns("tests", "__pycache__", "*.pyc"))
+    # the privacy rule the scripts ask (a confidential or archived note is never read into a night): scripts/_notepriv.py and the hook module it loads
+    shutil.copy(os.path.join(os.path.dirname(SRC), "_notepriv.py"), os.path.join(AGENT, "scripts", "_notepriv.py"))
+    os.makedirs(os.path.join(AGENT, "hooks"))
+    shutil.copy(os.path.join(os.path.dirname(os.path.dirname(SRC)), "hooks", "_talos_noteprivacy.py"), os.path.join(AGENT, "hooks", "_talos_noteprivacy.py"))
     fm = lambda t: "---\ntitle: %s\ntype: concept\nstatus: living\n---\n" % t
     tl = "\n## Timeline\n\n" + TL + "\n- **2026-01-01** | src | @dana-ruiz - evidence one. Confidence: high\n"
     w("wiki/concepts/alpha.md", fm("Alpha") + "# Alpha\nThe Acme renewal is on 2025-11-01 per the contract.\n\n## Related\n- [[gamma]] - old\n")

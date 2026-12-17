@@ -59,15 +59,21 @@ const send = (res: http.ServerResponse, status: number, body: unknown, headers: 
   res.end(JSON.stringify(body));
 };
 
+class BodyError extends Error {
+  status: 400 | 413;
+  constructor(status: 400 | 413, message: string) { super(message); this.status = status; }
+}
+
 async function readJson(req: http.IncomingMessage): Promise<unknown> {
   const chunks: Buffer[] = [];
   let n = 0;
   for await (const ch of req) {
     n += (ch as Buffer).length;
-    if (n > 1_000_000) throw new Error('body too large');
+    if (n > 1_000_000) throw new BodyError(413, 'body too large');
     chunks.push(ch as Buffer);
   }
-  return chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : undefined;
+  if (!chunks.length) return undefined;
+  try { return JSON.parse(Buffer.concat(chunks).toString()); } catch { throw new BodyError(400, 'body is not valid JSON'); }
 }
 
 export function createNyxServer(opts: ServerOptions): http.Server & { imports: ImportService } {
@@ -114,13 +120,18 @@ export function createNyxServer(opts: ServerOptions): http.Server & { imports: I
     try {
       const userId = String(req.auth?.extra?.userId ?? '');
       if (req.method !== 'POST') return send(res, 405, { error: 'POST only (stateless server)' }, { allow: 'POST' });
+      const body = await readJson(req);
       const mcp = buildMcpServer(opts.pool, userId, () => ({ nowMs: clock.now(), publicUrl: origin, resource: d.resource }), opts.semantic, imports, !req.auth?.scopes.includes('nyx'));
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
       res.on('close', () => { void transport.close(); void mcp.close(); });
       await mcp.connect(transport);
-      await transport.handleRequest(req, res, await readJson(req));
+      await transport.handleRequest(req, res, body);
       void withUser(opts.pool, null, (c) => c.query('select nyx.connection_seen($1)', [userId])).catch(() => {});
     } catch (e) {
+      if (e instanceof BodyError) {
+        if (!res.headersSent) send(res, e.status, { error: e.message }, e.status === 413 ? { connection: 'close' } : {});
+        return;
+      }
       if (!res.headersSent) send(res, 500, { error: 'server error' });
       else res.end();
       console.error(JSON.stringify({ at: new Date().toISOString(), svc: 'core', msg: 'request failed', code: errClass(e) }));
@@ -212,6 +223,10 @@ export function createNyxServer(opts: ServerOptions): http.Server & { imports: I
       }
       return send(res, 404, { error: 'not found' });
     } catch (e) {
+      if (e instanceof BodyError) {
+        if (!res.headersSent) send(res, e.status, { error: e.message }, e.status === 413 ? { connection: 'close' } : {});
+        return;
+      }
       if (!res.headersSent) send(res, 500, { error: 'server error' });
       else res.end();
       console.error(JSON.stringify({ at: new Date().toISOString(), svc: 'core', msg: 'request failed', code: errClass(e) }));
@@ -230,10 +245,11 @@ export function createNyxServer(opts: ServerOptions): http.Server & { imports: I
     // it is received) and starts again if an answer goes out before the body has arrived; then the rest of the body is read and thrown away
     // (so the connection can serve the next request, as it does on any server), and only a body that does not finish in time is cut off.
     let t: NodeJS.Timeout | undefined;
-    const clear = () => { clearTimeout(t); req.socket.off('close', clear); };
-    const arm = () => { clearTimeout(t); t = setTimeout(() => { if (!req.complete) req.socket.destroy(); }, bodyMs); t.unref(); };
+    const sock = req.socket; // kept here: req.socket is null once the connection has closed
+    const clear = () => { clearTimeout(t); sock.off('close', clear); };
+    const arm = () => { clearTimeout(t); t = setTimeout(() => { if (!req.complete) sock.destroy(); }, bodyMs); t.unref(); };
     if (!upload) arm();
-    req.socket.once('close', clear); req.once('end', clear);
+    sock.once('close', clear); req.once('end', clear);
     res.once('finish', () => { if (!req.complete) { req.resume(); arm(); } });
     res.once('close', () => { if (req.complete) clear(); }); // a request that was fully received needs no guard once it is answered
   });

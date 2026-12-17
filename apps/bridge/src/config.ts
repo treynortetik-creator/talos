@@ -1,7 +1,7 @@
 // Bridge environment (spec 4.2): `$TALOS_APP_HOME/bridge.env` first, then the process environment wins.
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 
 export type BridgeEnv = {
   mainSdk?: boolean
@@ -150,7 +150,8 @@ export function flag(
 }
 
 export function loadEnv(processEnv: Record<string, string | undefined> = process.env): BridgeEnv {
-  const home = processEnv.TALOS_APP_HOME || defaultHome()
+  // A relative home would be read from whatever folder the process starts in (the MCP server starts in the agent folder).
+  const home = resolve(processEnv.TALOS_APP_HOME || defaultHome())
   const merged: Record<string, string | undefined> = { ...readEnvFile(join(home, 'bridge.env')) }
   for (const [k, v] of Object.entries(processEnv)) if (v !== undefined && v !== '') merged[k] = v
   return {

@@ -82,9 +82,16 @@ def state_dir():
         return os.path.join(base, "talos", "%s-%s" % (os.path.basename(root) or "agent", hashlib.sha1(root.encode("utf-8")).hexdigest()[:8]))
 
 
+try:        # the one privacy rule (confidential / archived / undecidable). No copy of it here: without it nothing may be indexed
+    sys.path.insert(0, os.path.join(CODE_ROOT, "hooks"))
+    import _talos_noteprivacy as NP
+except ImportError as _e:
+    sys.stderr.write("wiki-gazetteer: hooks/_talos_noteprivacy.py is missing (%s); building nothing\n" % _e)
+    sys.exit(1)
+
 DEFAULT_OUT = os.path.join(state_dir(), "gazetteer.json")
 
-FRONTMATTER = re.compile(r"^---\r?\n(.*?)\r?\n---(?:\r?\n|$)", re.S)
+FRONTMATTER = re.compile(r"^---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|$)", re.S)
 NEVER_NOTES = {"index.md", "README.md"}
 ENTITY_TYPES = {"person", "org", "project", "partner", "vendor", "account", "competitor", "event", "venue", "place"}
 ENTITY_DIRS = {"people", "partners", "orgs", "accounts", "vendors", "competitors", "projects", "events"}
@@ -113,30 +120,12 @@ def norm(s: str) -> str:
 
 
 def read_front(path: str):
-    """(fields dict, ok). A parse failure degrades to a tolerant line scan, never raises."""
-    try:
-        with open(path, encoding="utf-8", errors="replace") as fh:
-            text = fh.read(6000)
-    except OSError:
-        return {}, False
-    m = FRONTMATTER.match(text)
-    if not m:
-        return {}, True
-    block = m.group(1)
-    fields = None
-    if yaml is not None:
-        try:
-            fields = yaml.safe_load(block)
-        except Exception:
-            fields = None
-    if not isinstance(fields, dict):
-        fields = {}
-        for ln in block.splitlines():          # tolerant fallback: top-level `key: value` lines
-            mm = re.match(r"^([A-Za-z_][\w-]*):\s*(.*)$", ln)
-            if mm:
-                v = mm.group(2).strip().strip("\"'")
-                fields[mm.group(1)] = v
-    return fields, True
+    """(fields dict, ok). The reading that decides privacy (BOM, UTF-16, blank lines, `...` close, parse errors, an unclosed
+    block) is hooks/_talos_noteprivacy.py. That is the gazetteer's rule: a confidential or archived note is never brought
+    up unasked, so the reflex and this gazetteer skip it. Readers that answer a direct question (recall.py, wiki-index,
+    mem_index, memory_note_read) keep finding such notes on purpose. A note the rule cannot judge carries UNDECIDED.
+    """
+    return NP.read_fields(path)
 
 
 def as_str(v):
@@ -159,7 +148,7 @@ def as_aliases(v):
 
 
 def is_note(dirpath: str, name: str, root: str) -> bool:
-    if not name.endswith(".md") or name in NEVER_NOTES:
+    if not name.endswith(".md") or name.startswith(".") or name in NEVER_NOTES:
         return False
     if os.path.abspath(dirpath) == os.path.abspath(root):
         if name.startswith("_") or name == "CLAUDE.md":
@@ -169,7 +158,9 @@ def is_note(dirpath: str, name: str, root: str) -> bool:
 
 def walk_notes(root: str):
     for dp, dn, fn in os.walk(root):
-        dn[:] = sorted(d for d in dn if not d.startswith(".") and not os.path.islink(os.path.join(dp, d)))
+        # a personal/ folder is a private vault at any depth: never read, never pointed at (corpus.EXCLUDE_DIR_PARTS)
+        dn[:] = sorted(d for d in dn if not d.startswith(".") and d.lower() != "personal"
+                       and not os.path.islink(os.path.join(dp, d)))
         rel_dir = os.path.relpath(dp, root)
         top = rel_dir.split(os.sep)[0] if rel_dir != "." else ""
         if top == "examples":
@@ -261,11 +252,11 @@ def build(verbose=False):
             if not ok:
                 continue
             slug = os.path.basename(path)[:-3]
-            status = str(fm.get("status") or "").strip().lower()
-            if status in SKIP_STATUS:
+            status = str(NP.get(fm, "status") or "").strip().strip("\"'").strip().lower()
+            if status in SKIP_STATUS or NP.is_truthy(NP.get(fm, "archived")):
                 skipped["status"] += 1
                 continue
-            if fm.get("confidential") in (True, "true", "True"):
+            if NP.is_truthy(NP.get(fm, "confidential")) or NP.is_private(fm):
                 skipped["confidential"] += 1
                 continue
             priv = str(fm.get("privacy") or "").upper()
@@ -345,7 +336,8 @@ def build(verbose=False):
             del sur[k]
 
     return {
-        "version": 1,
+        "version": 1,                    # the reader (memory-reflex) accepts only 1; the exclusion format is the separate key below
+        "format": FORMAT_VERSION,
         "built": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "notes": notes,
         "alias": alias,
@@ -417,6 +409,29 @@ def write_atomic(path, data):
     os.replace(tmp, path)
 
 
+# The exclusion format. 2 = personal/ folders are never walked. 3 = the fail-closed confidential/archived rule (#2016): a file built
+# before it may still list a note that rule now hides (a quoted "yes", a note with no closing fence), so it counts as stale and
+# --if-stale rebuilds it once. `format` is separate from `version` (the layout the reader requires: still 1).
+FORMAT_VERSION = 3
+
+
+def has_personal_segment(rel: str) -> bool:
+    return any(seg.lower() == "personal" for seg in re.split(r"[\\/]+", rel or ""))
+
+
+def stored_file_ok(path: str) -> bool:
+    """True when the file at `path` was written by this exclusion format and lists no personal/ note. A missing,
+    unreadable or older file is NOT ok, so --if-stale and --check rebuild it even if no note is newer."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            g = json.load(fh)
+        if not isinstance(g, dict) or g.get("format") != FORMAT_VERSION or not isinstance(g.get("notes"), list):
+            return False
+        return not any(has_personal_segment(str(n.get("p", ""))) for n in g["notes"] if isinstance(n, dict))
+    except (OSError, ValueError):
+        return False
+
+
 def newest_note_mtime():
     best = 0.0
     for root in (WIKI,):
@@ -436,7 +451,7 @@ def main(argv=None):
     ap.add_argument("--repo", help="alternate agent-folder root that note paths are relative to (tests)")
     ap.add_argument("--stats", action="store_true")
     ap.add_argument("--check", action="store_true")
-    ap.add_argument("--if-stale", action="store_true", help="build only when a note is newer than the file; print nothing when fresh")
+    ap.add_argument("--if-stale", action="store_true", help="build only when a note is newer than the file or the file is from an older format; print nothing when fresh")
     ap.add_argument("--quiet", action="store_true")
     a = ap.parse_args(argv)
     global WIKI, REPO
@@ -446,7 +461,7 @@ def main(argv=None):
         WIKI = os.path.abspath(a.wiki)
     if a.check or a.if_stale:
         try:
-            fresh = os.path.getmtime(a.out) >= newest_note_mtime()
+            fresh = os.path.getmtime(a.out) >= newest_note_mtime() and stored_file_ok(a.out)
         except OSError:
             fresh = False
         if a.check:

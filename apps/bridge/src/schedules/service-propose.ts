@@ -2,6 +2,7 @@
 // Moved out of service.ts unchanged; each function runs with `this` set to the ScheduleService.
 import {
   changeNeedsSchedulesV2,
+  clipUnits,
   type MessageT,
   type ScheduleCardBase,
   ScheduleCardPayload,
@@ -151,7 +152,7 @@ export async function changeFromArgs(
       ok: false,
       error: `Unknown thread "${threadId ?? ''}". Valid thread ids: ${this.ctx.config.threadIds().join(', ')}`,
     }
-  const reason = (str('reason') ?? '').slice(0, 280)
+  const reason = clipUnits(str('reason') ?? '', 280)
   if (!reason) return { ok: false, error: 'reason is required (up to 280 characters): say why you are proposing this' }
   const supersedes = str('supersedes')
   if (supersedes !== undefined) {

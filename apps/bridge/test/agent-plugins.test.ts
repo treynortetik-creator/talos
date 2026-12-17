@@ -6,7 +6,7 @@ import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import type { CardT } from '@talos-app/protocol'
+import { type CardT, CONFIG_PROPOSE_FEATURE } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import type { ExecResult } from '../src/exec.ts'
 import {
@@ -322,9 +322,33 @@ describe('the plugin’s servers and the threads’ MCP lists', () => {
     expect(proposals).toHaveLength(1)
     expect(proposals[0]).toMatchObject({
       thread_id: 'listed',
-      changes: [{ path: 'threads.listed.session_opts.mcp_allow', new: ['github', 'plugin:notes:notes-srv'] }],
+      changes: [{ path: 'threads.listed.mcp_allow', value: ['github', 'plugin:notes:notes-srv'] }],
     })
     expect(updates(x, c.id).find((u) => u.state === 'done')?.result?.text).toContain('1 thread')
+  })
+
+  test('the real settings proposal accepts the offer the plugin service makes', async () => {
+    const { x, svc } = await start({}, [thread('listed', { mcp_allow: ['github'] })])
+    const real = x.bridge.ctx.configProposals as never as {
+      propose: (a: Record<string, unknown>, o?: unknown) => Promise<unknown>
+      setRelayFeatures: (f: string[]) => void
+    }
+    const results: unknown[] = []
+    const wrapped = Object.create(real as object)
+    wrapped.propose = async (a: Record<string, unknown>, o?: unknown) => {
+      const r = await real.propose(a, o)
+      results.push(r)
+      return r
+    }
+    real.setRelayFeatures([CONFIG_PROPOSE_FEATURE])
+    x.bridge.ctx.configProposals = wrapped
+    await svc.request('notes', 'market')
+    await eventually(() => expect(cards(x)).toHaveLength(1))
+    const c = cards(x)[0] as CardT
+    await x.app.resolveCard(c, 'primary', c.payload_hash)
+    await eventually(() => expect(updates(x, c.id).some((u) => u.state === 'done')).toBe(true))
+    expect(results).toHaveLength(1)
+    expect(results[0]).toMatchObject({ ok: true })
   })
 })
 
@@ -332,7 +356,7 @@ describe('the signed plugin.add.request frame', () => {
   const results = (x: Harness) =>
     x.relay.frames
       .filter((f) => f.direction === 'from_bridge' && f.frame.type === 'plugin.add.result')
-      .map((f) => f.frame as { control_id: string; ok: boolean; text: string; card_id?: string })
+      .map((f) => f.frame as { id: string; control_id: string; ok: boolean; text: string; card_id?: string })
 
   test('a signed request gets one card and a result naming it; a replay of the same control_id gets the stored result, not a second card', async () => {
     const { x, claudeDir } = await start()
@@ -344,7 +368,10 @@ describe('the signed plugin.add.request frame', () => {
     expect(cards(x)).toHaveLength(1)
     expect(r?.card_id).toBe((cards(x)[0] as CardT).id)
     await x.app.sendPluginAddRequest('notes', 'market', { control_id: f.control_id })
-    await sleep(t(300)) // timing-ok: negative window: no second card
+    // the replayed result keeps the control id and outcome but is a new frame: the first id was already acked
+    await eventually(() => expect(results(x)).toHaveLength(2))
+    expect(results(x)[1]).toMatchObject({ control_id: f.control_id, ok: true, text: r?.text })
+    expect(results(x)[1]?.id).not.toBe(r?.id)
     expect(cards(x)).toHaveLength(1)
   })
 
@@ -604,7 +631,7 @@ describe('one thread only', () => {
     expect(proposals).toHaveLength(1)
     expect(proposals[0]).toMatchObject({
       thread_id: 'trip',
-      changes: [{ path: 'threads.trip.session_opts.mcp_allow', new: ['github', 'plugin:notes:notes-srv'] }],
+      changes: [{ path: 'threads.trip.mcp_allow', value: ['github', 'plugin:notes:notes-srv'] }],
     })
   })
 
@@ -613,10 +640,13 @@ describe('one thread only', () => {
     await svc.request('notes', 'market', { thread: 'trip' })
     await eventually(() => expect(cards(x)).toHaveLength(1))
     const c = cards(x)[0] as CardT
-    const cur = x.bridge.ctx.config.config
-    x.bridge.ctx.config.applyPatch(cur.rev, { threads: cur.threads.filter((y) => y.id !== 'trip') }, Date.now(), {
-      agent: true,
+    // only an archived thread can be left out of a patch, so it is archived first
+    const cfg = x.bridge.ctx.config
+    cfg.applyPatch(cfg.config.rev, {
+      threads: cfg.config.threads.map((y) => (y.id === 'trip' ? { ...y, archived: true } : y)),
     })
+    cfg.applyPatch(cfg.config.rev, { threads: cfg.config.threads.filter((y) => y.id !== 'trip') })
+    expect(cfg.config.threads.some((y) => y.id === 'trip')).toBe(false)
     await x.app.resolveCard(c, 'primary', c.payload_hash)
     await eventually(() => expect(updates(x, c.id).some((u) => u.state === 'failed')).toBe(true))
     expect(updates(x, c.id).find((u) => u.state === 'failed')?.result?.text).toContain(W.threadGone('Trip planning'))
@@ -854,14 +884,33 @@ describe('Claude Code is found by the executable bit, not by reading a file', ()
     const d = mkdtempSync(join(tmpdir(), 'bin'))
     dirs.push(d)
     writeFileSync(join(d, 'claude'), '#!/bin/sh\n', { mode: 0o644 })
-    const saved = process.env.PATH
+    const saved = { PATH: process.env.PATH, HOME: process.env.HOME }
     process.env.PATH = d
+    // an empty HOME: claudeBin() also looks in ~/.local/bin (#1822), and a computer with Claude Code installed has one there
+    process.env.HOME = d
     try {
       expect(defaultPluginDeps().claudeBin()).toBeUndefined()
       chmodSync(join(d, 'claude'), 0o755)
       expect(defaultPluginDeps().claudeBin()).toBe(join(d, 'claude'))
     } finally {
-      process.env.PATH = saved
+      process.env.PATH = saved.PATH
+      process.env.HOME = saved.HOME
+    }
+  })
+  test('the installer’s own folder under HOME is found when PATH has no claude (#1822)', async () => {
+    const { defaultPluginDeps } = await import('../src/plugins/agent-plugins.ts')
+    const home = mkdtempSync(join(tmpdir(), 'home'))
+    dirs.push(home)
+    mkdirSync(join(home, '.local', 'bin'), { recursive: true })
+    writeFileSync(join(home, '.local', 'bin', 'claude'), '#!/bin/sh\n', { mode: 0o755 })
+    const saved = { PATH: process.env.PATH, HOME: process.env.HOME }
+    process.env.PATH = join(home, 'empty')
+    process.env.HOME = home
+    try {
+      expect(defaultPluginDeps().claudeBin()).toBe(join(home, '.local', 'bin', 'claude'))
+    } finally {
+      process.env.PATH = saved.PATH
+      process.env.HOME = saved.HOME
     }
   })
 })

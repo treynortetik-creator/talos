@@ -482,6 +482,14 @@ describe('finding the CLI and the switch', () => {
     expect(resolveExplainerClaude({ PATH: `${join(dir, 'bin')}:/nonexistent` })).toBe(join(dir, 'bin', 'claude'))
   })
 
+  test('claude in the installer’s folder under HOME counts, like the live launch (#1822)', () => {
+    mkdirSync(join(dir, 'home', '.local', 'bin'), { recursive: true })
+    writeFileSync(join(dir, 'home', '.local', 'bin', 'claude'), '#!/bin/sh\n', { mode: 0o755 })
+    expect(resolveExplainerClaude({ PATH: join(dir, 'empty'), HOME: join(dir, 'home') })).toBe(
+      join(dir, 'home', '.local', 'bin', 'claude'),
+    )
+  })
+
   test('no claude on PATH: no explainer', () => {
     expect(resolveExplainerClaude({ PATH: join(dir, 'empty') })).toBeUndefined()
     expect(resolveExplainerClaude({})).toBeUndefined()

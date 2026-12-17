@@ -251,6 +251,34 @@ function rowKind(row: string): RowKind {
 }
 
 /**
+ * Parts older Claude Code builds drew on the footer (no capture here; the key guard does not read them): the old name of the
+ * accept-edits mode and the todo list's old hint. Only `isFooterRow` knows them.
+ */
+const OLDER_FOOTER_PARTS = [/^⏵⏵ auto-accept edits on(?: \(shift\+tab(?: to cycle\))?)?$/, /^ctrl\+t to hide todos$/]
+
+/**
+ * True when a screen row is Claude Code's footer or status row: not empty, and every part of it (split as the key guard splits a
+ * status row) is a status part. A line of output that only mentions a mode or a key hint has other words in it, so is no footer.
+ */
+export function isFooterRow(row: string): boolean {
+  const raw = clean(row).replace(/^· /, '')
+  if (raw === '' || HIDDEN.test(raw.replace(/\t/g, ' '))) return false
+  const { parts } = withoutUpdateNotice(withoutRemoteMarker(raw.split(/\s{2,}| · /).map((p) => p.trim())))
+  if (parts.length === 0) return false
+  let sawMode = false
+  return parts.every((p, i) => {
+    const n = p.replace(/\d+/g, 'N')
+    if (STATUS_PARTS[0]?.test(n) || OLDER_FOOTER_PARTS[0]?.test(n)) sawMode = true
+    return (
+      STATUS_PARTS.some((r) => r.test(n)) ||
+      OLDER_FOOTER_PARTS.some((r) => r.test(n)) ||
+      (i === parts.length - 1 && cutPart(p)) ||
+      (sawMode && i > 0 && artifactPart(p))
+    )
+  })
+}
+
+/**
  * The first row under the box that is not one Claude Code or Talos draws there (its cleaned text), or null when every row is
  * one: Claude's own status rows, at most one usage-recorder row, and at most one row with parts not yet known. `notes`, when
  * given, gets the shapes of the unknown parts allowed, and of a part refused for its shape.

@@ -8,11 +8,12 @@ import { type SentFileT, sentFileType } from '@talos-app/protocol'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTalosClient } from '../../lib/client.ts'
 import type { SocketClient } from '../../lib/socketClient.ts'
+import { useRelayLimits } from '../health/limits.ts'
 import { open as openInPlayer } from '../threads/audioPlayer.ts'
 import { AUTO_REHYDRATE_MAX_BYTES, fetchTimeoutFor, mediaHref, mediaPageUrl, mediaUrl } from '../threads/media.ts'
 import { rowKey } from './sentLogic.ts'
 
-/** The relay keeps a file this long by default (BUFFER_DAYS): younger rows are taken to be there and are not checked. */
+/** The relay keeps a file this long when it has not said otherwise (BUFFER_DAYS, from /api/status): younger rows are taken to be there and are not checked. */
 export const RELAY_KEEPS_MS = 6 * 86_400_000
 /** How many old rows are checked at once. */
 const PROBES_AT_ONCE = 4
@@ -117,9 +118,11 @@ export function useOpenSent(files: SentFileT[]) {
   // A longer list (Show more) checks only its new rows; checks under way finish. Leaving the sheet stops them all.
   const [ac] = useState(() => new AbortController())
   useEffect(() => () => ac.abort(), [ac])
+  const { bufferDays } = useRelayLimits()
+  const keepsMs = bufferDays !== undefined ? bufferDays * 86_400_000 : RELAY_KEEPS_MS
   useEffect(() => {
     const old = files.filter(
-      (f) => !f.removed && !probed.current.has(rowKey(f)) && Date.now() - Date.parse(f.created_at) > RELAY_KEEPS_MS,
+      (f) => !f.removed && !probed.current.has(rowKey(f)) && Date.now() - Date.parse(f.created_at) > keepsMs,
     )
     let i = 0
     const next = async (): Promise<void> => {
@@ -136,7 +139,7 @@ export function useOpenSent(files: SentFileT[]) {
       return next()
     }
     for (let k = 0; k < PROBES_AT_ONCE; k++) void next()
-  }, [files, setState, getBack, ac])
+  }, [files, setState, getBack, ac, keepsMs])
 
   /** Audio plays in the message player (a file the relay lost is asked back first). */
   const play = useCallback(

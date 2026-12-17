@@ -1,9 +1,8 @@
 // Relay core (WP1): health, the two WebSocket upgrades, push subscriptions, media, the bridge's HTTP routes, security
 // headers and the static web app. Auth comes from the contract (`../auth/contract.ts`), never from here.
 
-import { readFileSync, statSync } from 'node:fs'
 import type { IncomingMessage } from 'node:http'
-import { extname, normalize, resolve, sep } from 'node:path'
+import { extname, resolve } from 'node:path'
 import { upgradeWebSocket } from '@hono/node-server'
 import {
   ActDeviceCert,
@@ -82,6 +81,7 @@ import { relayDescriptor } from './relay-descriptor.ts'
 import { type CoreRuntime, findRuntime, runtimeOf } from './runtime.ts'
 import { registerShare, shareBytesSince } from './share.ts'
 import { isInlineMime, sniffMime } from './sniff.ts'
+import { fileResponse } from './static-files.ts'
 import { frameGate, SMALL_BODY_BYTES, uploadGate } from './upload-gate.ts'
 import { clientIp, DAY_MS } from './util.ts'
 
@@ -393,6 +393,7 @@ routes.post('/api/push/apns', requireSession, requireCsrf, rateLimit('push_apns'
   const jwkOk = jwk !== null && typeof jwk === 'object'
   if (!row || !jwkOk || !(await verifyOwnerFrame(raw as Record<string, unknown>, jwk as never)))
     return c.json({ error: 'bad_signature' }, 401)
+  if (!sessionActive(session)) return c.json({ error: 'unauthorized' }, 401) // a sign-out landed while the body and signature were pending
   const now = services.clock.now()
   // Fresh in both directions: a stale capture and a phone clock that is minutes off both fail, with a reason the app can show.
   if (Math.abs(Date.parse(reg.ts) - now) > APNS_REGISTRATION_SKEW_MS) return c.json({ error: 'stale' }, 400)
@@ -455,6 +456,7 @@ routes.post('/api/push/grant', requireSession, requireCsrf, rateLimit('push_apns
     const g = await checkGrant(raw, jwk as never, now)
     if (!g.ok) return c.json({ error: g.reason }, g.reason === 'bad_signature' ? 401 : 400)
   }
+  if (!sessionActive(session)) return c.json({ error: 'unauthorized' }, 401) // a sign-out landed while the body and signature were pending
   if (Math.abs(Date.parse(stamp) - now) > APNS_REGISTRATION_SKEW_MS) return c.json({ error: 'stale' }, 400)
   services.db.prepare('delete from core_push_nonces where expires_at <= ?').run(now)
   const burned = services.db
@@ -511,6 +513,7 @@ routes.post('/api/push/act-device', requireSession, requireCsrf, rateLimit('push
   }
   if (jwk === null || typeof jwk !== 'object' || !(await checkActCert(raw, jwk as never)).ok)
     return c.json({ error: 'bad_signature' }, 401)
+  if (!sessionActive(session)) return c.json({ error: 'unauthorized' }, 401) // a sign-out landed while the body and signature were pending
   const now = services.clock.now()
   if (Math.abs(Date.parse(cert.ts) - now) > APNS_REGISTRATION_SKEW_MS) return c.json({ error: 'stale' }, 400)
   services.db.prepare('delete from core_push_nonces where expires_at <= ?').run(now)
@@ -933,52 +936,12 @@ routes.get('/bridge/media/:id', async (c) => {
 
 // ---- static web app, with SPA fallback --------------------------------------------------------------------------
 
-const TYPES: Record<string, string> = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.webmanifest': 'application/manifest+json; charset=utf-8',
-  '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.webp': 'image/webp',
-  '.ico': 'image/x-icon',
-  '.woff2': 'font/woff2',
-  '.woff': 'font/woff',
-  '.txt': 'text/plain; charset=utf-8',
-  '.map': 'application/json; charset=utf-8',
-}
-
-function fileResponse(root: string, rel: string): Response | null {
-  const abs = resolve(root, `.${sep}${normalize(rel).replace(/^([/\\]|\.\.[/\\]?)+/, '')}`)
-  if (abs !== root && !abs.startsWith(root + sep)) return null
-  try {
-    if (!statSync(abs).isFile()) return null
-    const ext = extname(abs).toLowerCase()
-    // Source maps are built for a fixer to read a minified stack. They are never served: nobody needs them off this host.
-    if (ext === '.map') return null
-    const hashed = rel.startsWith('/assets/')
-    return new Response(readFileSync(abs), {
-      status: 200,
-      headers: {
-        'Content-Type': TYPES[ext] ?? 'application/octet-stream',
-        'Cache-Control': hashed ? 'public, max-age=31536000, immutable' : 'no-cache',
-      },
-    })
-  } catch {
-    return null
-  }
-}
-
 routes.get('*', async (c, next) => {
   const path = new URL(c.req.url).pathname
   const dir = findRuntime(c.get('services'))?.webDir
   if (RESERVED.test(path) || !dir) return next()
   const root = resolve(dir)
-  const direct = path === '/' ? null : fileResponse(root, decodeURIComponentSafe(path))
+  const direct = path === '/' ? null : fileResponse(root, decodeURIComponentSafe(path), c.req.header('range'))
   if (direct) return direct
   if (extname(path)) return c.json({ error: 'not_found' }, 404)
   return fileResponse(root, '/index.html') ?? next()

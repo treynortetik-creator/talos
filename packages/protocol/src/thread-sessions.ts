@@ -5,7 +5,7 @@
 // a thread is turned on (`writeSwitchOnFirstUse`): until then routing, and the Mac app, read it as off, and no thread is on its own session (`clearUnswitchedSessions`), so nothing starts that the owner did not turn on.
 import { z } from 'zod'
 import { CompactWindowRead, CompactWindowStrict } from './compact-window.ts'
-import { NEEDS_YOU_ACCOUNT_SWITCH, TABS_WANTED_FILE, WorkerDialog } from './dialog-files.ts'
+import { NEEDS_YOU_ACCOUNT_SWITCH, NEEDS_YOU_MAIN_STUCK, TABS_WANTED_FILE, WorkerDialog } from './dialog-files.ts'
 import { HubPermAck, HubPermOver, HubPermSdk, HubPermToolUse } from './hub-perm-over.ts'
 import { IsoTs, ThreadId } from './ids.ts'
 import { ThreadPluginList } from './plugin-name.ts'
@@ -413,16 +413,13 @@ export type WorkerStoppedWhyT = z.infer<typeof WorkerStoppedWhy>
 /** `needs_you.kind`, in UTF-16 units: what the session waits on the owner for, in the supervisor's words (a dialog's name). */
 export const WORKER_NEEDS_YOU_KIND_MAX = 80
 /**
- * The `needs_you.kind` values of screens the owner must never be told to "answer" (the Mac's `DialogMatcher.Screen.answerless`):
- * the computer-use permission dialog (Enter on its first row opens System Settings) and Claude Code's usage-limit screen (one of its
- * options spends usage credits; the Mac sends it no key at all). Same words as the Mac writes.
+ * The `needs_you.kind` values of screens the owner must never be told to "answer" (the Mac's `DialogMatcher.Screen.answerless`): the
+ * computer-use permission dialog (Enter on its first row opens System Settings) and the usage-limit screen (one option spends usage
+ * credits; the Mac sends it no key). Same words as the Mac writes.
  */
 export const NEEDS_YOU_COMPUTER_USE = 'computer-use permissions'
 export const NEEDS_YOU_USAGE_LIMIT = 'usage limit'
-/**
- * The deaf-thread alarm's kind (deaf-thread.ts): the pane shows something Talos does not recognise, so it cannot type there and the
- * thread's messages go to Main. The Mac's `WorkerNotice.refusedKind` and the Linux supervisor's HOLD_KIND.refused, the same words.
- */
+/** The deaf-thread alarm's kind (deaf-thread.ts): Talos cannot type into the pane, so its messages go to Main. Same words as the Mac's `WorkerNotice.refusedKind`. */
 export const NEEDS_YOU_UNTYPEABLE = 'something Talos does not type into'
 /**
  * The `needs_you.kind` names a supervisor writes for the prompts it knows (the Mac's SessionSwitcher.promptName; Linux uses the same
@@ -437,6 +434,7 @@ export const WORKER_NEEDS_YOU_KINDS = [
   NEEDS_YOU_USAGE_LIMIT,
   NEEDS_YOU_UNTYPEABLE,
   NEEDS_YOU_ACCOUNT_SWITCH,
+  NEEDS_YOU_MAIN_STUCK,
   'development channels',
   'an unknown question',
   'conversation not found',
@@ -445,8 +443,8 @@ export const NEEDS_YOU_OTHER_PROMPT = 'a prompt'
 /** Where a step is done on a Mac: its sentences are the Mac's, byte for byte. */
 export const NEEDS_YOU_MAC_PLACE = 'at the Mac'
 const NEEDS_YOU_STEPS: Record<string, (place: string) => string> = {
-  // computer use is Claude Code's on a Mac only (no Linux detector raises it), but the kind is shared: elsewhere its pane is
-  // closed the same way, and there is no System Settings to open
+  [NEEDS_YOU_MAIN_STUCK]: (place) => `if it stays quiet, restart it from the Talos menu ${place}`,
+  // computer use is Claude Code's on a Mac only, but the kind is shared: elsewhere its pane is closed the same way
   [NEEDS_YOU_COMPUTER_USE]: (place) =>
     place === NEEDS_YOU_MAC_PLACE
       ? 'press Esc in its pane at the Mac to close it (Esc only: Enter opens System Settings)'

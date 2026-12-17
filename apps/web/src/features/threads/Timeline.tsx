@@ -1,4 +1,4 @@
-import type { CardT, InboxItemT, MessageT } from '@talos-app/protocol'
+import type { AttachmentRefT, CardT, InboxItemT, MessageT } from '@talos-app/protocol'
 import { cardExpiryMs, ownValue, REWIND_FEATURE } from '@talos-app/protocol'
 import { Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from 'zustand'
@@ -16,7 +16,7 @@ import { Mascot } from '../../ui/Mascot.tsx'
 import { PotteryFrieze } from '../../ui/Meander.tsx'
 import { ScrollRegion } from '../../ui/ScrollRegion.tsx'
 import { needsOwnerNow, placedAt } from '../cards/logic.ts'
-import { useNow } from '../cards/util.ts'
+import { useRelayNow } from '../cards/util.ts'
 import { isCovered, whenUncovered } from '../look/idle/cover.ts'
 import { hasSdkSession, useThreadSessionsController } from '../thread-sessions/store.ts'
 import { ImageViewer, useVoiceOrder, VoiceOrderContext } from './Attachments.tsx'
@@ -45,6 +45,9 @@ import { useAgentName, useThreadName } from './useThreads.ts'
 type Row = { key: string; at: string; message?: MessageT; card?: CardT; repeat?: number }
 
 const EMPTY: MessageT[] = []
+// What a row that shows no card, or no inbox item, is handed: the same empty list every time, so memo() sees no change.
+const NO_CARDS: CardT[] = []
+const NO_INBOX: InboxItemT[] = []
 
 /**
  * Messages plus any card of this thread that has no card message of its own, in order. Pure, so a test can drive it.
@@ -147,7 +150,7 @@ export function useTimelineRows(threadId: string): { rows: Row[]; messages: Mess
   // Shallow-equal: a card changing in another thread leaves this thread's list as it was, so this timeline stays put.
   const cards = useTalosShallow((s) => s.cards.filter((c) => c.thread_id === threadId))
   // A pending card passes its expiry with no frame to say so: the signature changes when one does, so the rows re-sort.
-  const now = useNow()
+  const now = useRelayNow() // a card's expiry is on the relay's clock
   const lapsed = cards.map((c) => (c.state === 'pending' && cardExpiryMs(c) <= now ? 1 : 0)).join('')
   // biome-ignore lint/correctness/useExhaustiveDependencies: `lapsed` stands for `now`, which would re-sort every tick
   const rows = useMemo(() => collapseNoticeBursts(orderTimelineRows(messages, cards, now)), [messages, cards, lapsed])
@@ -244,6 +247,17 @@ export function Timeline({
   const turns = useMemo(() => outlineTurns(rows), [rows])
   const order = useVoiceOrder(messages)
   const { viewer, openViewer, closeViewer } = useImageViewer()
+  // A rebuilt callback would re-render every memoized row: the rows get ones that never change and read the latest through a ref.
+  const openViewerRef = useRef(openViewer)
+  openViewerRef.current = openViewer
+  const openImage = useCallback((a: AttachmentRefT) => openViewerRef.current(a), [])
+  const openItemRef = useRef(onOpenItem)
+  openItemRef.current = onOpenItem
+  const openItem = useCallback((i: InboxItemT) => openItemRef.current(i), [])
+  const startRewind = useCallback((m: MessageT) => {
+    setRewindError('')
+    setRewindTarget(m)
+  }, [])
   // Whether the Mac may hold earlier messages. True until a successful answer says otherwise: a device that has
   // never loaded this thread knows nothing, so "nothing here" must never be assumed.
   const [hasMore, setHasMore] = useState(true)
@@ -695,20 +709,13 @@ export function Timeline({
                       {message ? (
                         <MessageView
                           message={message}
-                          cards={cards}
-                          inbox={inbox}
-                          onOpenImage={openViewer}
-                          onOpenItem={onOpenItem}
+                          cards={message.kind === 'card' ? cards : NO_CARDS}
+                          inbox={message.kind === 'event' || message.author === 'hook' ? inbox : NO_INBOX}
+                          onOpenImage={openImage}
+                          onOpenItem={openItem}
                           choicesOpen={!grey && message.id === choicesId}
                           repeat={r.repeat}
-                          onRewind={
-                            canRewind
-                              ? () => {
-                                  setRewindError('')
-                                  setRewindTarget(message)
-                                }
-                              : undefined
-                          }
+                          onRewind={canRewind ? startRewind : undefined}
                         />
                       ) : r.card ? (
                         <TimelineCard card={r.card} threadName={threadName} highlighted={r.card.id === highlightCard} />

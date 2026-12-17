@@ -229,8 +229,9 @@ export const bridgeConnFrames = {
       old.conn.close(WS_CLOSE.SUPERSEDED)
       this.d.log.info({ old_ip: old.ip, new_ip: b.ip }, 'a new bridge hello replaced the connected one')
       this.noteSupersede(b.ip)
-      // its close handler skips bridgeGone (the slot is already the new bridge's), so the lists it left would outlive it
-      this.clearThreadLists()
+      // its close handler skips bridgeGone (the slot is already the new bridge's), so run the hooks here: its terminal and
+      // browser views end (the bridge ended them on its side), its thread lists go, the session picture is dropped
+      this.bridgeGone()
     } else this.setSuperseded(false)
     this.setBridge(b)
     this.resetSessionStopped()

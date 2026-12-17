@@ -55,6 +55,15 @@ export function recordMissFor(rt: HooksRuntime, ip: string): boolean {
 }
 
 function recordMiss(rt: HooksRuntime, ip: string, limit = MISS_LIMIT): boolean {
+  return recordMissCounted(rt, ip, limit).over
+}
+
+/**
+ * Keeps only the newest `limit + 1` stamps per key, so the list (and the filter over it) stays small however long a flood
+ * lasts. "Over" is unchanged: the `limit + 1`th most recent miss is still inside the window. `first` is true for the miss
+ * that crosses the limit.
+ */
+function recordMissCounted(rt: HooksRuntime, ip: string, limit = MISS_LIMIT): { over: boolean; first: boolean } {
   let m = missLog.get(rt)
   if (!m) {
     m = new Map()
@@ -62,10 +71,12 @@ function recordMiss(rt: HooksRuntime, ip: string, limit = MISS_LIMIT): boolean {
   }
   const now = rt.now()
   const recent = (m.get(ip) ?? []).filter((t) => now - t < MISS_WINDOW_MS)
+  const first = recent.length === limit
   recent.push(now)
+  if (recent.length > limit + 1) recent.splice(0, recent.length - (limit + 1))
   m.set(ip, recent)
   if (m.size > 5000) for (const [k, v] of m) if (v.every((t) => now - t >= MISS_WINDOW_MS)) m.delete(k)
-  return recent.length > limit
+  return { over: recent.length > limit, first }
 }
 
 /** Peer-link redeem failures, one bucket per client address (a prober cannot dodge it by trying other connection ids). */
@@ -84,10 +95,9 @@ export function chargeLinkFailure(rt: HooksRuntime, ip: string): void {
 
 /** Charges an UNVERIFIED request to its own small bucket (per connection + client). Verified traffic never touches it. */
 function recordFailedVerify(rt: HooksRuntime, connId: string, ip: string): 'ok' | 'first_over' | 'over' {
-  const over = recordMiss(rt, `fail|${connId}|${ip}`, FAILED_VERIFY_PER_MIN)
+  const { over, first } = recordMissCounted(rt, `fail|${connId}|${ip}`, FAILED_VERIFY_PER_MIN)
   if (!over) return 'ok'
-  const m = missLog.get(rt)?.get(`fail|${connId}|${ip}`)
-  return m && m.length === FAILED_VERIFY_PER_MIN + 1 ? 'first_over' : 'over'
+  return first ? 'first_over' : 'over'
 }
 
 // ---- gating --------------------------------------------------------------------------------------------------------
@@ -144,8 +154,11 @@ export type HookRequest = {
   /**
    * Charges the rate buckets (spec 5.4: 120/min per connection, 600/min total). Called once per VERIFIED delivery, so a
    * flood of junk or unsigned requests can never spend a real sender's budget. Absent = never limited.
+   * `kind` picks the bucket: none = the delivery budget (a real event that goes on to be stored); 'old_secret' = a verified
+   * event only the previous signing secret signs, and 'drop' = one the module's pre-filter discards. Both have their own
+   * per-connection bucket, so neither can spend what the owner's real messages need.
    */
-  admit?(connId: string): 'ok' | 'conn' | 'global'
+  admit?(connId: string, kind?: 'old_secret' | 'drop'): 'ok' | 'conn' | 'global'
 }
 
 function tryJson(bytes: Uint8Array): unknown {
@@ -201,20 +214,58 @@ export async function handleHookRequest(rt: HooksRuntime, req: HookRequest): Pro
   const hs = mod.handshake?.(raw, vconn)
   if (hs) return { status: hs.status, contentType: hs.contentType, body: hs.body }
 
-  const v = await mod.verify({ headers: req.headers, rawBody: body, url: req.url, now: rt.now() }, vconn)
+  const now = rt.now() // one time for both checks, so an event near the skew edge cannot pass the first and fail the second
+  const v = await mod.verify({ headers: req.headers, rawBody: body, url: req.url, now }, vconn)
   if (!v.ok) return rejectUnverified(rt, conn, req.ip, v.reason)
-
-  const admitted = req.admit?.(conn.id) ?? 'ok'
-  if (admitted === 'global') return json(429, { error: 'too_many_requests', retry_after_s: 60 })
-  if (admitted === 'conn') return shed(rt, conn, mod)
+  // Within the day after a secret change the previous secret still verifies. Which one matched is asked by checking the
+  // current one alone: an event only the previous secret signs is the old app's, and must not teach this connection its
+  // bot ids or team again (it is still delivered). Only a module that learns pays for the second check.
+  const byPrevious =
+    secrets.length > 1 &&
+    moduleExtras(mod).learn !== undefined &&
+    !(
+      await mod.verify(
+        { headers: req.headers, rawBody: body, url: req.url, now },
+        { ...vconn, secrets: secrets.slice(0, 1) },
+      )
+    ).ok
 
   const work = mod.setup.category === 'work'
   // Read again: the body read above awaited, and a credentials save or another first event may have changed `extra`
   // meanwhile. From here to the write below nothing awaits, so the learned values never overwrite newer ones.
   const fresh = getConn(rt, conn.id) ?? conn
+  // A Slack bot connection that has not learned its bot yet (new, or just moved to another bot app) must not learn from an
+  // event only the previous secret verifies: that is the old app's bot, and learning it would refuse the new bot for good.
+  // Judged on the connection as it is NOW (`fresh` and the secrets saved now), in this same synchronous stretch as the
+  // write below, so a credentials save that landed while the body was being read cannot slip an old-secret event through.
+  // Charged here (the pre-filter charge below is never reached), so a flood of old-secret requests spends the rate buckets
+  // like any other verified delivery.
+  if (fresh.extra.identity === 'bot' && (!fresh.extra.bot_user_id || !fresh.extra.bot_app_id)) {
+    const current = mod.verify(
+      { headers: req.headers, rawBody: body, url: req.url, now: rt.now() },
+      { secrets: verifySecretsFor(rt, fresh, mod).slice(0, 1), extra: fresh.extra },
+    )
+    // A module whose verify is async cannot be checked without an await here: fail closed (do not learn).
+    if (current instanceof Promise || !current.ok) {
+      const spent = req.admit?.(conn.id, 'old_secret') ?? 'ok'
+      if (spent === 'global') return json(429, { error: 'too_many_requests', retry_after_s: 60 })
+      if (spent === 'conn') return shed(rt, conn, mod)
+      return oldSecretUnlearned(rt, conn, mod)
+    }
+  }
   let nconn = connWithSiblings(rt, fresh, work)
-  const learned = moduleExtras(mod).learn?.(raw, nconn) ?? null
+  let learned = moduleExtras(mod).learn?.(raw, nconn) ?? null
+  if (byPrevious && learned && 'extra' in learned) learned = null // refusals and holds still apply
+  // A refused or full-held delivery is verified work too: it spends the same small bucket a pre-filter drop or an
+  // old-secret event does (never the delivery budget), so a stream of refusals cannot write a row each without end.
+  const refused = (): HookResponse | null => {
+    const spent = req.admit?.(conn.id, byPrevious ? 'old_secret' : 'drop') ?? 'ok'
+    if (spent === 'global') return json(429, { error: 'too_many_requests', retry_after_s: 60 })
+    return spent === 'conn' ? shed(rt, conn, mod) : null
+  }
   if (learned && 'refuse' in learned) {
+    const over = refused()
+    if (over) return over
     addDelivery(rt, conn.id, 200, learned.refuse, { received: 1, kept: 0 })
     return ack(rt, conn, mod)
   }
@@ -222,6 +273,8 @@ export async function handleHookRequest(rt: HooksRuntime, req: HookRequest): Pro
   if (learned && 'hold' in learned) {
     // Held, not refused: stored unprocessed and replayed once the module stops asking to hold it. Bounded by count.
     if (heldCount(rt, conn.id) >= HELD_MAX_PER_CONN) {
+      const over = refused()
+      if (over) return over
       addDelivery(rt, conn.id, 200, `${learned.hold}_full`, { received: 1, kept: 0 })
       return ack(rt, conn, mod)
     }
@@ -232,9 +285,18 @@ export async function handleHookRequest(rt: HooksRuntime, req: HookRequest): Pro
     releaseHeld(rt) // a bot just learned may be the one that was holding the owner's messages
   }
   if (mod.prefilter && !mod.prefilter(raw, nconn)) {
+    // Dropped events do not spend the delivery budget, but a flood of them still has a cap of its own: past it they are
+    // answered like any over-limit delivery (one row a minute) instead of writing a row each.
+    if (req.admit?.(conn.id, 'drop') === 'conn') return shed(rt, conn, mod)
     addDelivery(rt, conn.id, 200, 'prefiltered', { received: 1, kept: 0 })
     return ack(rt, conn, mod)
   }
+
+  // Charged only for deliveries that survive the pre-filter: Slack sends every channel message, and the ones dropped above
+  // must not spend the budget a DM or mention needs (the per-connection limit answers 200 and drops for Slack).
+  const admitted = req.admit?.(conn.id) ?? 'ok'
+  if (admitted === 'global') return json(429, { error: 'too_many_requests', retry_after_s: 60 })
+  if (admitted === 'conn') return shed(rt, conn, mod)
 
   // Verified from here on. If we must shed load, say so (429): the sender retries. The one exception is the per-connection
   // limit for providers that disable an endpoint that keeps failing (spec 5.4): they get 200 and the event is dropped.
@@ -311,6 +373,15 @@ function shed(rt: HooksRuntime, conn: ConnRow, mod: ReturnType<HooksRuntime['mod
     .get(conn.id, rt.now() - 60_000)
   if (!recent) addDelivery(rt, conn.id, drop ? 200 : 429, 'over_limit')
   return drop ? ack(rt, conn, mod) : json(429, { error: 'too_many_requests', retry_after_s: 60 })
+}
+
+/** The event only an older secret verifies: acknowledged, never learned. One row a minute, so a flood cannot fill the log. */
+function oldSecretUnlearned(rt: HooksRuntime, conn: ConnRow, mod: ReturnType<HooksRuntime['module']>): HookResponse {
+  const recent = rt.services.db
+    .prepare("select 1 from hooks_deliveries where conn_id = ? and reason = 'old_secret_unlearned' and at >= ? limit 1")
+    .get(conn.id, rt.now() - 60_000)
+  if (!recent) addDelivery(rt, conn.id, 200, 'old_secret_unlearned', { received: 1, kept: 0 })
+  return ack(rt, conn, mod)
 }
 
 function ack(_rt: HooksRuntime, _conn: ConnRow, mod: ReturnType<HooksRuntime['module']>): HookResponse {

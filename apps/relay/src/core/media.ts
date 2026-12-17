@@ -11,10 +11,18 @@ import {
   writeSync,
 } from 'node:fs'
 import { join } from 'node:path'
-import { type AppCspT, type AttachmentRefT, newId, sha256Hex, storedMime } from '@talos-app/protocol'
+import {
+  type AppCspT,
+  type AttachmentRefT,
+  declaredFileType,
+  newId,
+  sha256Hex,
+  storedMime,
+  TEXT_FILE_TYPES,
+} from '@talos-app/protocol'
 import type { Clock, CryptoService, MediaStore } from '../services.ts'
 import { liveMediaBlobs, mediaBlobName } from './media-blobs.ts'
-import { bridgeMime, kindForMime, sniffMime } from './sniff.ts'
+import { bridgeMime, kindForMime, opensWithPageTag, sniffMime } from './sniff.ts'
 import type { MediaRow, Store } from './store.ts'
 
 export type SaveArgs = {
@@ -94,7 +102,7 @@ export class FileMediaStore implements MediaStore {
    */
   save(args: SaveArgs): { ref: AttachmentRefT; row: MediaRow } {
     const id = args.id ?? newId('md')
-    const sniffed = sniffMime(args.bytes, args.claimedMime)
+    const sniffed = textSampleMime(args, sniffMime(args.bytes, args.claimedMime))
     const mime =
       args.origin === 'bridge' ? bridgeMime(sniffed, args.claimedMime) : storedMime(args.declaredType ?? null, sniffed)
     if (args.appCsp && mime !== 'text/html') throw new Error('an app CSP goes only with an HTML page')
@@ -107,7 +115,7 @@ export class FileMediaStore implements MediaStore {
     const oldName = mediaBlobName(this.store.db, id) // undefined = a first upload, null = a legacy row
     const oldFile = oldName === undefined ? undefined : (oldName ?? `${id}.bin`)
     const ours = oldFile !== blobName // the final file is ours alone unless the old row already names it (same bytes again)
-    const kind = kindForMime(mime)
+    const kind = kindForMime(mime, args.durationMs)
     try {
       writeDurable(tmp, blob)
       renameSync(tmp, final)
@@ -211,6 +219,17 @@ export class FileMediaStore implements MediaStore {
   }
 }
 
+/**
+ * A file labelled as text (the owner's declared type, or the type the agent claims) that only mentions `<script` further
+ * down, a code sample in a Markdown note, is text, not a page. Anything not labelled as text, an app page, or a document
+ * that opens with a page tag keeps what `sniffMime` said.
+ */
+function textSampleMime(args: SaveArgs, sniffed: string): string {
+  if (sniffed !== 'text/html' || args.appCsp) return sniffed
+  const label = args.origin === 'bridge' ? declaredFileType(args.claimedMime) : (args.declaredType ?? null)
+  return label && TEXT_FILE_TYPES.has(label) && !opensWithPageTag(args.bytes) ? 'text/plain' : sniffed
+}
+
 /** A file name safe to put in a header: no path, no control characters, at most 200 chars. */
 export function cleanName(raw: string): string {
   const base = raw.split(/[\\/]/).pop() ?? ''
@@ -218,12 +237,19 @@ export function cleanName(raw: string): string {
     .filter((ch) => ch.charCodeAt(0) > 0x1f && ch.charCodeAt(0) !== 0x7f && ch !== '"')
     .join('')
     .trim()
-  // at most 200 UTF-16 units, cut at a whole character: half an emoji is not a name a header or a file system can carry
-  let cleaned = ''
-  for (const ch of kept) {
-    if (cleaned.length + ch.length > 200) break
-    cleaned += ch
+  // at most 200 UTF-16 units, cut at a whole character: half an emoji is not a name a header or a file system can carry.
+  // A long name loses the end of its stem, never its extension.
+  const clip = (s: string, max: number) => {
+    let out = ''
+    for (const ch of s) {
+      if (out.length + ch.length > max) break
+      out += ch
+    }
+    return out
   }
+  const ext = /\.[A-Za-z0-9]{1,8}$/.exec(kept)?.[0] ?? ''
+  const cleaned =
+    kept.length <= 200 || !ext ? clip(kept, 200) : clip(kept.slice(0, -ext.length), 200 - ext.length).trimEnd() + ext
   return cleaned.trim() || 'upload'
 }
 

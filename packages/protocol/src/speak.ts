@@ -2,7 +2,7 @@
 // the Mac turns THAT stored message into speech with the owner's own TTS command and answers `speak.result` with the audio
 // as a media ref. The text is never sent by the app: the Mac reads its own copy, so a request cannot make it speak
 // anything the agent did not write. Pure helpers here; the bridge and the app both import them.
-import { markdownToPlain } from './markdown-plain.ts'
+import { closesFence, fenceLine, markdownToPlain } from './markdown-plain.ts'
 import { stripExternalBlocks } from './untrusted.ts'
 
 export const SPEAK_FEATURE = 'speak/1'
@@ -49,18 +49,16 @@ export type Speakable = {
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: strips control characters (NUL would make the command fail to start)
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g
-const FENCE = /^\s*(```|~~~)/
 
 /** Drops fenced code blocks entirely (an unclosed fence takes the rest of the message). */
 function dropFences(md: string): string {
   const out: string[] = []
-  let fence: string | null = null
+  let fence: { ch: string; len: number } | null = null
   for (const line of md.replace(/\r\n?/g, '\n').split('\n')) {
-    const m = FENCE.exec(line)
     if (fence === null) {
-      if (m) fence = (m[1] as string)[0] as string
-      else out.push(line)
-    } else if (m && (m[1] as string)[0] === fence) fence = null
+      fence = fenceLine(line)
+      if (!fence) out.push(line)
+    } else if (closesFence(fence, line)) fence = null
   }
   return out.join('\n')
 }

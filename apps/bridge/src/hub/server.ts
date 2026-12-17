@@ -39,22 +39,16 @@ import { liveSdkWorker } from '../sdk-thread/live-worker.ts'
 import { MAIN_ASK_KEY, readMainLive } from '../sdk-thread/main-ask-proof.ts'
 import { setInstructionsAs } from '../tools/thread-setup.ts'
 import { runCreateThread } from '../tools/threads.ts'
-import { frameBytes } from '../transport.ts'
+import { frameBytes, OutboxEnqueueError } from '../transport.ts'
 import { workerStatusSent } from '../worker/busy-line.ts'
 import { readNonce, WorkersReader, writeReady } from '../worker/files.ts'
-import {
-  type CheckedFolder,
-  type ProjectCheck,
-  plainPath,
-  projectCheckMissing,
-  readProjectCheck,
-  sessionSettingsFolders,
-  sessionSettingsProblem,
-} from '../worker/project-settings.ts'
+import { plainPath, projectCheckMissing, readProjectCheck } from '../worker/project-settings.ts'
 import type { WorkerStore } from '../worker/store.ts'
 import { cliParityRefusal } from './cli-parity.ts'
 import { LookNudges } from './look-nudge.ts'
+import { peerRefused } from './peer-agent.ts'
 import { peerPidField } from './peer-pid.ts'
+import { recheckSettings } from './settings-recheck.ts'
 import { type BoundSocket, listenOwned, unlinkIfBound } from './socket-bind.ts'
 import { type FenceDeps, workerFrameProblem } from './worker-fence.ts'
 import { dropPage, FILE_TOOLS, type PageUp, runFileTool } from './worker-files.ts'
@@ -315,6 +309,8 @@ export class HubServer {
    */
   private async onRpc(c: Conn, thread: string, msg: { id: string; tool: string; args: Record<string, unknown> }) {
     const { ctx } = this
+    const noOwnSession = (t: string) =>
+      `Thread "${t}" no longer has its own session; the main session handles it now. Stop here.`
     const answer = (ok: boolean, text: string) =>
       this.write(c, { t: 'rpc_result', id: msg.id, ok, text: text.slice(0, HUB_RPC_MAX_TEXT) })
     // Its files and pages (R0754 step 1b): the session holds no key, so the bridge sends them as the thread this connection proved.
@@ -357,19 +353,11 @@ export class HubServer {
     // The settings cards: the thread is the one this connection proved, never one the request names. The proposal is judged as the
     // thread's own (its fields only, the card in its thread), by the same service that judges main's.
     if (msg.tool === 'settings_read') {
-      if (threadSessionMode(ctx.config.config, thread) !== 'dedicated')
-        return answer(
-          false,
-          `Thread "${thread}" no longer has its own session; the main session handles it now. Stop here.`,
-        )
+      if (threadSessionMode(ctx.config.config, thread) !== 'dedicated') return answer(false, noOwnSession(thread))
       return answer(true, settingsReadText(ctx, thread))
     }
     if (msg.tool === 'config_propose') {
-      if (threadSessionMode(ctx.config.config, thread) !== 'dedicated')
-        return answer(
-          false,
-          `Thread "${thread}" no longer has its own session; the main session handles it now. Stop here.`,
-        )
+      if (threadSessionMode(ctx.config.config, thread) !== 'dedicated') return answer(false, noOwnSession(thread))
       if (!ctx.configProposals)
         return answer(false, 'Settings proposals are not available on the main bridge right now.')
       if (msg.args.thread_id !== thread)
@@ -385,13 +373,18 @@ export class HubServer {
         return answer(false, `The main bridge could not run config_propose: ${(e as Error).message}`.slice(0, 300))
       }
     }
+    // Slack replies (#1812): the thread is the one this connection proved; the record, the card and the send are main's.
+    if (msg.tool === 'slack_reply' || msg.tool === 'slack_whoami') {
+      if (threadSessionMode(ctx.config.config, thread) !== 'dedicated') return answer(false, noOwnSession(thread))
+      const r = (await ctx.slackReply?.rpc(thread, msg.tool, msg.args)) ?? {
+        ok: false,
+        text: `${msg.tool} is not available on the main bridge right now.`,
+      }
+      return answer(r.ok, r.text)
+    }
     // Setting up its sub-threads: the same tools Main has, run as the thread this connection proved (never one the request names).
     if (msg.tool === 'create_thread' || msg.tool === 'set_thread_instructions') {
-      if (threadSessionMode(ctx.config.config, thread) !== 'dedicated')
-        return answer(
-          false,
-          `Thread "${thread}" no longer has its own session; the main session handles it now. Stop here.`,
-        )
+      if (threadSessionMode(ctx.config.config, thread) !== 'dedicated') return answer(false, noOwnSession(thread))
       try {
         const r =
           msg.tool === 'create_thread'
@@ -560,6 +553,7 @@ export class HubServer {
         ...(caller ? { caller } : {}),
         // trust assumption: a caller with no session proof that says it is a terminal is believed (a tty can be faked, as in agent-cli.ts); a proven thread session never is
         ...(m.data.terminal === true && !caller ? { terminal: true } : {}),
+        peerIsAgent: () => peerRefused(c.peer_pid),
         threadProblem: (thread) => {
           const t = ctx.config.thread(thread)
           if (!t) return `Unknown thread "${thread}". Nothing was posted.`
@@ -568,6 +562,7 @@ export class HubServer {
           return undefined
         },
         sendDurable: (f) => ctx.transport.sendDurable(f),
+        ...(ctx.slackBots ? { slackBots: ctx.slackBots } : {}),
         uploadFile: (path, o) => ctx.media.upload(path, { ...o, sender: { worker: false } }),
       },
       m.data.id,
@@ -929,8 +924,9 @@ export class HubServer {
     if (f.type === 'card.create') ctx.expiry?.sync()
     // A worker's final word on a card: the hub outlives the worker, so it settles the claim here, before the send waits for the
     // relay. A worker that dies between this and recording the result must not have its finished card failed by the sweep.
-    if (f.type === 'card.update' && (f.state === 'done' || f.state === 'failed'))
-      this.o.store.settleClaims([f.card_id], ctx.clock.now())
+    const finalCard = f.type === 'card.update' && (f.state === 'done' || f.state === 'failed')
+    const settledHere = finalCard && !this.o.store.isSettled(f.card_id) ? f.card_id : null
+    if (finalCard) this.o.store.settleClaims([f.card_id], ctx.clock.now())
     if (!DURABLE.has(f.type)) {
       const sent = ctx.transport.sendEphemeral(f)
       // what the session last said about the thread: a `working` it never took back is cleared when its session is gone (working-row.ts)
@@ -955,6 +951,8 @@ export class HubServer {
       return { ok: true, state: r.state === 'acked' ? 'sent' : 'queued' }
     } catch (e) {
       owed?.undo()
+      // nothing was queued, so no result will reach the app: the claim must stay recoverable if the worker now stops
+      if (settledHere !== null && e instanceof OutboxEnqueueError) this.o.store.unsettleClaims([settledHere])
       const code = (e as { code?: string }).code ?? 'internal'
       return { ok: false, code: String(code).slice(0, 40), message: (e as Error).message }
     }
@@ -971,27 +969,4 @@ export class HubServer {
           ?.thread_id,
     }
   }
-}
-
-/**
- * The folders a start recorded, checked again, and the session's folder's repo roots found again: a `.git` pointer written
- * after the start (a root the start never saw) is refused too, never only the folders the start knew.
- */
-export function recheckSettings(check: ProjectCheck): string | null {
-  const own = check.folders[0] as CheckedFolder
-  // a session that loads only the user's settings (--setting-sources=user) loads none of its folders' files: what they say was
-  // told at its start, and nothing here walks a tree at a request. Any other (the agent folder's, or one started before the
-  // sources were recorded) is held to them.
-  if (check.sources === 'user') return null
-  // the agent folder's session loads them as Main does: its settings files again (a few small files), and its repo roots found
-  // again; the skills, commands and subagents under it are the hook's to read again (with its own cache)
-  const now = sessionSettingsFolders(own.folder, own.agent_folder ? own.folder : '/nonexistent-agent-folder')
-  if ('problem' in now) return now.problem
-  // compared as the strings the start recorded: a start records real paths (workers-wiring.ts), so a folder that resolves
-  // anywhere else now (a link swapped in since) reads as new, never as the same one
-  const known = new Set(check.folders.map((f) => f.folder))
-  const added = now.folders.filter((f) => !known.has(f.folder))
-  if (added.length > 0)
-    return `the session's folder now loads settings from ${added[0]?.folder} as well, which its start did not check (a .git written since): remove it or move this thread's folder`
-  return sessionSettingsProblem(check.folders)
 }

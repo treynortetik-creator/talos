@@ -3,7 +3,21 @@
 // links, images, headings, tables).
 
 const TABLE_SEP = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/
-const FENCE = /^\s*(```|~~~)/
+const FENCE = /^\s*(`{3,}|~{3,})(.*)$/
+
+/** An opening or closing fence line: its character, its length and what follows it (CommonMark). */
+export function fenceLine(line: string): { ch: string; len: number; rest: string } | null {
+  const m = FENCE.exec(line)
+  if (!m) return null
+  const run = m[1] as string
+  return { ch: run[0] as string, len: run.length, rest: m[2] as string }
+}
+
+/** Does `line` close a block opened by `open`? Same character, at least as long, nothing after it but spaces. */
+export function closesFence(open: { ch: string; len: number }, line: string): boolean {
+  const f = fenceLine(line)
+  return f !== null && f.ch === open.ch && f.len >= open.len && f.rest.trim() === ''
+}
 
 function stripEmphasis(s: string): string {
   return s
@@ -41,15 +55,17 @@ function cells(row: string): string[] {
 export function markdownToPlain(md: string): string {
   const lines = md.replace(/\r\n?/g, '\n').split('\n')
   const out: string[] = []
-  let fenced = false
+  let fence: { ch: string; len: number } | null = null
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] as string
-    if (FENCE.test(line)) {
-      fenced = !fenced
+    if (fence) {
+      if (closesFence(fence, line)) fence = null
+      else out.push(line)
       continue
     }
-    if (fenced) {
-      out.push(line)
+    const open = fenceLine(line)
+    if (open) {
+      fence = open
       continue
     }
     const next = lines[i + 1]

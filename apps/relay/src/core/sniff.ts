@@ -77,16 +77,29 @@ export function sniffMime(bytes: Uint8Array, claimed = ''): string {
       .toLowerCase()
     if (/^<\?xml[\s\S]*?<svg[\s>]/.test(head) || /^<svg[\s>]/.test(head) || /^<!doctype svg/.test(head))
       return 'image/svg+xml'
-    if (
-      /^<!doctype html/.test(head) ||
-      /^<(html|head|body|script|iframe|style|meta|link|a|div|p|img|h[1-6]|table|form|svg)[\s>/]/.test(head) ||
-      /<script[\s>]/.test(head)
-    )
-      return 'text/html'
+    if (PAGE_OPEN.test(head) || /<script[\s>]/.test(head)) return 'text/html'
     if (head.startsWith('{') || head.startsWith('[')) return 'application/json'
     return 'text/plain'
   }
   return 'application/octet-stream'
+}
+
+const PAGE_OPEN =
+  /^(<!doctype html|<(html|head|body|script|iframe|style|meta|link|a|div|p|img|h[1-6]|table|form|svg)[\s>/])/
+
+/**
+ * True when the text opens with a page tag, as opposed to merely mentioning `<script` further down (a code sample in a
+ * Markdown note). `sniffMime` still calls the latter HTML, because a real page may open with a `<title>`, a comment or an
+ * XML prolog; only a caller that knows the file was labelled as text may use this to keep it text.
+ */
+export function opensWithPageTag(bytes: Uint8Array): boolean {
+  const bom = utf16Bom(bytes)
+  const head = new TextDecoder(bom ?? 'utf-8')
+    .decode(bytes.subarray(0, bom ? 4096 : 2048))
+    .replace(/^\uFEFF/, '')
+    .trimStart()
+    .toLowerCase()
+  return PAGE_OPEN.test(head)
 }
 
 /**
@@ -111,10 +124,14 @@ export function isInlineMime(mime: string): boolean {
   )
 }
 
-export function kindForMime(mime: string): 'image' | 'voice_note' | 'video' | 'html' | 'file' {
+/** Audio is a voice note only when a recording sent its length; an audio file the owner attaches is plain audio. */
+export function kindForMime(
+  mime: string,
+  durationMs?: number,
+): 'image' | 'audio' | 'voice_note' | 'video' | 'html' | 'file' {
   if (mime === 'text/html') return 'html'
   if (mime.startsWith('image/')) return 'image'
-  if (mime.startsWith('audio/')) return 'voice_note'
+  if (mime.startsWith('audio/')) return durationMs ? 'voice_note' : 'audio'
   if (mime.startsWith('video/')) return 'video'
   return 'file'
 }

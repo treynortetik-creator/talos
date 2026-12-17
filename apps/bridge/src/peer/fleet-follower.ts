@@ -24,6 +24,7 @@ import {
   parsePeerMessage,
 } from '@talos-app/protocol'
 import type { BridgeContext } from '../context.ts'
+import { addColumnIfMissing } from '../sqlite-add-column.ts'
 import type { FleetJob, OutboxRow, PeerLedger } from './ledger.ts'
 
 const MIN = 60_000
@@ -125,14 +126,7 @@ export class FleetFollower {
     d.db.exec(SCHEMA)
     // a database from before the report time was kept (fresh ones have the column from SCHEMA): added once; old rows have none, so
     // their next report counts. Two starters (the bridge and a worker) can race here: the loser's "duplicate column" is a success.
-    const cols = d.db.query('PRAGMA table_info(fleet_follow_job)').all() as Array<{ name: string }>
-    if (!cols.some((c) => c.name === 'far_sent_at')) {
-      try {
-        d.db.exec('ALTER TABLE fleet_follow_job ADD COLUMN far_sent_at INTEGER')
-      } catch (e) {
-        if (!/duplicate column name: far_sent_at/.test((e as Error).message)) throw e
-      }
-    }
+    addColumnIfMissing(d.db, 'fleet_follow_job', 'far_sent_at', 'INTEGER')
   }
 
   now(): number {

@@ -7,6 +7,7 @@
 import {
   argsWellFormed,
   checkControlFresh,
+  checkSdkMainAgentStop,
   checkSessionControl,
   ErrorCode,
   type ErrorCodeT,
@@ -16,15 +17,18 @@ import {
   MODEL_SWITCH_TIMEOUT_MS,
   type ModControlResultT,
   type ModControlT,
+  newUlid,
   type SessionInventoryT,
 } from '@talos-app/protocol'
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
 import { sessionControlResultFrame } from '../frames-out.ts'
 import { RESET_REFUSAL, signedBeforeReset } from '../history-recover.ts'
+import { sdkMainState } from '../main-wake.ts'
 import { say } from '../owner-words.ts'
 import { noteTurnEnded } from '../router/update-resend.ts'
 import { OWNER_STOP_LINE } from '../sdk-thread/owner-stop.ts'
-import { dispatchMainControl, mainControlResult } from './sdk-main-control.ts'
+import { SdkMainAgents } from './sdk-main-agents.ts'
+import { dispatchMainControl, isTaskStopAnswer, mainControlResult } from './sdk-main-control.ts'
 import { MainInventoryFeed, typedCheckInventory } from './sdk-main-inventory.ts'
 import { sdkStop } from './sdk-stop.ts'
 import { ThreadInventoryFeed } from './sdk-thread-inventory.ts'
@@ -50,8 +54,10 @@ export class SessionControls {
   private readonly pending = new Map<string, Pending>()
   private readonly mainInventory: MainInventoryFeed
   private readonly threadInventory: ThreadInventoryFeed
+  private readonly mainAgents: SdkMainAgents
 
   constructor(private readonly ctx: BridgeContext) {
+    this.mainAgents = new SdkMainAgents(ctx)
     this.mainInventory = new MainInventoryFeed(ctx)
     this.threadInventory = new ThreadInventoryFeed(ctx)
   }
@@ -76,7 +82,7 @@ export class SessionControls {
     const { ctx } = this
     const stored = this.stored(f.control_id)
     if (stored) {
-      this.send(stored)
+      this.send(this.fresh(stored))
       finish()
       return
     }
@@ -112,10 +118,12 @@ export class SessionControls {
       return
     }
     const sdkLead = sessionAction && sdkLeadFor(ctx, f.thread_id)
-    if (sessionAction && ctx.env?.mainSdk && !leadThreadFor(ctx.config.config, f.thread_id)) {
+    const mainControl =
+      (sessionAction || f.action === 'agent_stop') && ctx.env?.mainSdk && !leadThreadFor(ctx.config.config, f.thread_id)
+    if (mainControl) {
       const refused = this.mainPending
         ? { ok: false, code: 'already_running', text: 'Main is handling another control.' }
-        : dispatchMainControl(ctx, f, raw)
+        : (mainAgentStopRefusal(ctx, f) ?? dispatchMainControl(ctx, f, raw))
       if (refused) {
         this.record(f.control_id, refused)
         finish()
@@ -309,6 +317,7 @@ export class SessionControls {
   }
 
   pollMain() {
+    if (this.ctx.env?.mainSdk) this.mainAgents.poll() // SDK Main's tasks go to the Your agent sheet on the same poll
     this.mainInventory.tick() // SDK Main's `/` list goes to the app on the same poll
     this.threadInventory.tick() // and so do the SDK threads' own
     if (!this.mainPending) return
@@ -329,7 +338,7 @@ export class SessionControls {
     this.pending.delete(r.control_id)
     this.ctx.clock.clearTimeout(p.timer)
     this.record(r.control_id, { ok: r.ok, ...(r.code ? { code: r.code } : {}), text: r.text })
-    if (p.action === 'stop' && r.ok) this.stopped(p.thread, 'main')
+    if (p.action === 'stop' && r.ok && !isTaskStopAnswer(r.text)) this.stopped(p.thread, 'main')
     p.finish()
   }
 
@@ -347,7 +356,7 @@ export class SessionControls {
   /** A replayed control whose first run already finished: its stored result goes out again. */
   resend(controlId: string): void {
     const stored = this.stored(controlId)
-    if (stored) this.send(stored)
+    if (stored) this.send(this.fresh(stored))
   }
 
   // ---- results -----------------------------------------------------------------------------------------------------
@@ -380,6 +389,11 @@ export class SessionControls {
     this.send(frame)
   }
 
+  /** The stored result in a new envelope (its first id was acked): same control id and outcome. */
+  private fresh(s: Of<'session.control.result'>): Of<'session.control.result'> {
+    return { ...s, id: newUlid(), ts: new Date(this.ctx.clock.now()).toISOString() }
+  }
+
   private send(frame: Of<'session.control.result'>): void {
     this.ctx.transport
       .sendDurable(frame)
@@ -407,4 +421,19 @@ export class SessionControls {
 /** A list reduced to its built-in rows: what a stale mod list may still say on SDK Main. Undefined stays undefined (the fixed built-ins stand in). */
 function builtinRowsOnly(inv: SessionInventoryT | undefined): SessionInventoryT | undefined {
   return inv ? { ...inv, commands: inv.commands.filter((c) => c.source === 'builtin') } : undefined
+}
+
+/** `agent_stop` for SDK Main: the id must be a live, stoppable row of the snapshot held from its host (a miss: agent_not_found). Other actions pass. */
+function mainAgentStopRefusal(ctx: BridgeContext, f: Of<'session.control'>) {
+  if (f.action !== 'agent_stop') return undefined
+  const now = ctx.clock.now()
+  const verdict = checkSdkMainAgentStop(
+    f,
+    now,
+    sdkMainState(ctx.paths.home, now)?.state.session_id,
+    ctx.mod.liveMainAgents(),
+  )
+  if (verdict.ok) return undefined
+  ctx.log.info('session control refused', { action: f.action, code: verdict.code })
+  return { ok: false, code: verdict.code, text: verdict.message }
 }

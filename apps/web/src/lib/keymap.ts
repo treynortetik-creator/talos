@@ -142,6 +142,15 @@ export const isMacPlatform = () => typeof navigator !== 'undefined' && /Mac|iPho
 /** A plain ASCII character: a layout that types Latin letters. Anything else (Cyrillic, Greek, a dead key) goes by the key's place. */
 const ASCII_KEY = /^[\x21-\x7e]$/
 
+/** What each punctuation key types with Shift held (US layout). */
+const SHIFTED_KEY_NAMES: Record<string, string> = {
+  Slash: '?',
+  Backslash: '|',
+  Period: '>',
+  BracketLeft: '{',
+  BracketRight: '}',
+}
+
 /**
  * Does the key event type the chord's key? Letters and punctuation go by what the key TYPES (Dvorak's Cmd+V stays paste), the
  * digit row by its place (AZERTY types & on the 1 key), and a layout that does not type Latin falls back to the place.
@@ -149,16 +158,28 @@ const ASCII_KEY = /^[\x21-\x7e]$/
 function keyMatches(ev: KeyboardEvent, code: string): boolean {
   if (/^Digit\d$/.test(code)) return ev.code === code
   const want = /^Key([A-Z])$/.exec(code)?.[1]?.toLowerCase() ?? KEY_NAMES[code]
-  if (want && ASCII_KEY.test(ev.key)) return ev.key.toLowerCase() === want
+  if (want && ASCII_KEY.test(ev.key)) {
+    const shifted = SHIFTED_KEY_NAMES[code]
+    return ev.key.toLowerCase() === want || (ev.shiftKey && shifted !== undefined && ev.key === shifted)
+  }
   return ev.code === code
 }
 
-/** Does this key event press the chord? Alt is always another chord; Shift must match exactly. A Mac takes Cmd only, the rest Ctrl only. */
+/**
+ * Shift must match exactly, except that a punctuation chord without Shift also fires when its own character is typed with
+ * Shift (a German or French "/" is Shift+7 or Shift+:).
+ */
+function shiftMatches(ev: KeyboardEvent, chord: Chord): boolean {
+  if (ev.shiftKey === Boolean(chord.shift)) return true
+  return ev.shiftKey && !chord.shift && KEY_NAMES[chord.code] !== undefined && ev.key === KEY_NAMES[chord.code]
+}
+
+/** Does this key event press the chord? Alt is always another chord; Shift must match (see shiftMatches). A Mac takes Cmd without Ctrl, the rest Ctrl without Meta. */
 export function chordMatches(ev: KeyboardEvent, chord: Chord, mac: boolean): boolean {
   if (chord.code === 'Escape' && chord.mod === false) return ev.key === 'Escape' || ev.code === 'Escape'
-  if (ev.altKey || ev.shiftKey !== Boolean(chord.shift) || !keyMatches(ev, chord.code)) return false
+  if (ev.altKey || !shiftMatches(ev, chord) || !keyMatches(ev, chord.code)) return false
   if (chord.metaOnly) return ev.metaKey
-  return mac ? ev.metaKey : ev.ctrlKey
+  return mac ? ev.metaKey && !ev.ctrlKey : ev.ctrlKey && !ev.metaKey
 }
 
 export type Conflict = { chord: string; ids: string[] }

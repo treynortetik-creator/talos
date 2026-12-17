@@ -640,6 +640,30 @@ describe('the outbox after a reconnect', () => {
   )
 })
 
+describe('a card result whose outbox write fails', () => {
+  test('a card result can be retried after the outbox becomes writable again', async () => {
+    h = await startHarness()
+    const card = await approvedCard()
+    const { db } = h.bridge.ctx.store
+    const args = { card_id: card.id, ok: true, text: 'Published' }
+    db.run(`CREATE TEMP TRIGGER fail_result BEFORE INSERT ON outbox
+      WHEN NEW.type = 'card.update' AND json_extract(NEW.json, '$.state') = 'done'
+      BEGIN SELECT RAISE(FAIL, 'temporary outbox failure'); END`)
+    try {
+      const first = await h.bridge.callTool('card_result', args)
+      expect(first.isError).toBe(true)
+      expect(first.content[0]?.text).toContain('temporary outbox failure')
+    } finally {
+      db.run('DROP TRIGGER fail_result')
+    }
+    const retry = await h.bridge.callTool('card_result', args)
+    expect({ retry: retry.content[0]?.text, delivered: cardUpdates(card.id, 'done').length }).toEqual({
+      retry: `card ${card.id} done`,
+      delivered: 1,
+    })
+  })
+})
+
 describe('a socket that goes silent without closing', () => {
   test('the bridge notices after 2.5 pings, drops the link and dials again', async () => {
     const clock = fakeClock(new Date().toISOString())

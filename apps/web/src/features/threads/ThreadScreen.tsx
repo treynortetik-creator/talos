@@ -3,6 +3,7 @@ import { Suspense, useEffect, useRef, useState } from 'react'
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import { headerEndPad, useChatWidth } from '../../lib/chatWidth.ts'
 import { useTalos } from '../../lib/client.ts'
+import { TEXT_SIZE_PERCENT, type TextSize, useTextSize } from '../../lib/theme.ts'
 import { useThreadStatus } from '../../lib/threadStatus.ts'
 import { IconBack } from '../../ui/icons.tsx'
 import { ScrollRegion } from '../../ui/ScrollRegion.tsx'
@@ -18,7 +19,7 @@ import { RawThread } from '../curtain/RawThread.tsx'
 import { ThreadViewSwitch } from '../curtain/ThreadViewSwitch.tsx'
 import { setCurtainView, useCurtainView } from '../curtain/viewMode.ts'
 import { UndoStrip } from '../inbox/undo.tsx'
-import { PaneToolbar } from '../panes/Panes.tsx'
+import { PANES_QUERY, PaneToolbar } from '../panes/Panes.tsx'
 import { PHONE_QUERY } from '../phone/PhoneChrome.tsx'
 import { PhoneHeader } from '../phone/PhoneHeader.tsx'
 import { usePhonePanel } from '../phone/phoneStore.ts'
@@ -38,12 +39,16 @@ import { StatusWord } from './StatusPill.tsx'
 import { StoppedStrip } from './StoppedStrip.tsx'
 import { ThreadSettings } from './ThreadSettings.tsx'
 import { Timeline } from './Timeline.tsx'
+import { TimelineScrollProvider } from './timelineScroll.tsx'
 import { useAgentName } from './useThreads.ts'
 import { WorkingLine } from './WorkingLine.tsx'
 import { useThreadState, WorkingRow } from './WorkingRow.tsx'
 
 /** Narrower than this, the header's pane buttons move into the thread menu. */
 const HEADER_ROOM_PX = 704
+
+/** The header's room scales with the text size: the same pixels hold fewer words at Largest (#1746). */
+const headerRoomPx = (size: TextSize): number => HEADER_ROOM_PX * (TEXT_SIZE_PERCENT[size] / 100)
 
 export function ThreadScreen({ highlightCard }: { highlightCard?: string }) {
   const { thread: threadId = '' } = useParams()
@@ -86,17 +91,22 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
   const [searching, setSearching] = useState(() => threadSearchMemo(location.state) !== null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const phone = useMediaQuery(PHONE_QUERY)
+  const panesWide = useMediaQuery(PANES_QUERY)
   // a header too narrow to name its actions (the panes or the session panel took the room) keeps only the thread menu, which
   // then lists them (owner, 2026-11-15): measured on the header itself, since panes narrow it without the window changing
   const [headerEl, headerRef] = useState<HTMLElement | null>(null)
   const [turnsHost, setTurnsHost] = useState<HTMLDivElement | null>(null)
   const [cramped, setCramped] = useState(false)
+  // the text size is a dependency: a change that does not resize the header (another window, a setting) re-measures
+  const textSize = useTextSize()
   useEffect(() => {
     if (!headerEl || typeof ResizeObserver === 'undefined') return
-    const ro = new ResizeObserver(() => setCramped(headerEl.clientWidth < HEADER_ROOM_PX))
+    const measure = () => setCramped(headerEl.clientWidth < headerRoomPx(textSize))
+    const ro = new ResizeObserver(measure)
     ro.observe(headerEl)
+    measure()
     return () => ro.disconnect()
-  }, [headerEl])
+  }, [headerEl, textSize])
   // the phone menu and session panel follow the thread on screen, whichever route (/t/:id, /card/:id) put it there
   const setPhoneThread = usePhonePanel((s) => s.setThread)
   useEffect(() => {
@@ -182,7 +192,7 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
               </div>
               {browseTurns}
               <PaneToolbar threadId={threadId} cramped={cramped} />
-              <ThreadSettings thread={thread} paneRows={cramped} />
+              <ThreadSettings thread={thread} paneRows={cramped && panesWide} />
             </header>
           </>
         )}
@@ -233,7 +243,9 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
         <WaitingLine threadId={threadId} />
         <StoppedStrip threadId={threadId} />
         <WorkingRow threadId={threadId} />
-        <Composer threadId={threadId} placeholder={isInbox ? 'Ask about your inbox' : `Message ${agent}`} />
+        <TimelineScrollProvider value={scrollRef}>
+          <Composer threadId={threadId} placeholder={isInbox ? 'Ask about your inbox' : `Message ${agent}`} />
+        </TimelineScrollProvider>
         {isInbox ? null : <UndoStrip floating />}
         <ItemSheet item={item} onClose={() => setItem(null)} />
       </div>

@@ -352,6 +352,9 @@ describe('agent.recover at the bridge', () => {
     const sent = results(hh, first.control_id)
     expect(sent.length).toBeGreaterThanOrEqual(2)
     expect(new Set(sent.map((r) => JSON.stringify([r.ok, r.text]))).size).toBe(1)
+    // the first id was already acked: the replay is a new envelope
+    const ids = sent.map((r) => (r as unknown as { id: string }).id)
+    expect(new Set(ids).size).toBe(ids.length)
   })
 
   test('replaying a restart interrupted after publication reports uncertainty without writing it again', async () => {

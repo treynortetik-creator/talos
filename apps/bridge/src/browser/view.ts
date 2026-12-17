@@ -36,6 +36,7 @@ import type { Clock } from '../clock.ts'
 import type { Logger } from '../log.ts'
 import type { Cdp, CdpEvent } from './cdp.ts'
 import { applyInput, type Geometry, type Pointer, releaseButtons } from './input.ts'
+import { InstallError, NOT_INSTALLED_ON_MAC } from './install.ts'
 
 export const QUALITY = 60
 const QUALITY_STEP = 15
@@ -54,6 +55,8 @@ export const BROWSER_CLOSE_WAIT_MS = 1000
 const DEVICE_CHECK_MS = 1000
 /** How often the tab strip is read while a view is open. */
 export const BROWSER_LOOK_MS = 500
+/** After an install, how long the keeper has to start the new browser before the view gives up. */
+export const BROWSER_LAUNCH_WAIT_MS = 30_000
 const GONE_MAX = 1000
 /** The address cut this short when a full list of long ones would not fit a frame. */
 const TAB_URL_SHORT = 256
@@ -64,7 +67,22 @@ export type BrowserDeps = {
   /** Sends a frame to the relay without storing it; false when the relay is not connected. */
   send(frame: Frame): boolean
   /** The browser, as its keeper (chrome.ts) knows it. */
-  chrome: { readonly reachable: boolean; readonly wsUrl: string | null; readonly reason?: string | null }
+  chrome: {
+    readonly reachable: boolean
+    readonly wsUrl: string | null
+    readonly reason?: string | null
+    /** There is no browser on this computer to start. */
+    readonly notInstalled?: boolean
+    /** Look for the browser now (it was just installed). */
+    recheck?(): void
+  }
+  /** Installs the browser when it is missing; absent on a bridge that cannot (not a Mac, or a Chrome the owner named). */
+  installer?: {
+    /** About how many megabytes the install downloads; null when this computer cannot install it. */
+    readonly installableMb: number | null
+    subscribe(fn: (pct: number) => void): () => void
+    install(): Promise<void>
+  }
   connect(wsUrl: string): Promise<Cdp>
   /** Is this device still pinned and not revoked? Asked now and then while its views are open. Absent: always. */
   deviceOk?(deviceId: string): boolean
@@ -85,6 +103,8 @@ type View = {
   started: boolean
   /** A look is waiting its turn: more changes need no second one. */
   looking: boolean
+  /** The browser is being installed for this view: it has not asked Chrome for anything yet. */
+  installing: boolean
   /** The tab shown, and this view's session on it (null while it moves). */
   tabId: string | null
   session: string | null
@@ -177,6 +197,8 @@ export class BrowserService {
   /** Views whose page left before their open was handled (see TermService.gone). */
   private gone = new Map<string, number>()
   private stopped = false
+  /** Views waiting for the browser to come up after an install. */
+  private upWaiters: Array<(up: boolean) => void> = []
   private lastDeviceCheck = Number.NEGATIVE_INFINITY
 
   constructor(private readonly d: BrowserDeps) {}
@@ -191,7 +213,10 @@ export class BrowserService {
 
   // ---- frames from the page (verified by the caller) ---------------------------------------------------------------
 
-  async open(frame: { view_id: string; max_w: number; max_h: number }, deviceId: string): Promise<void> {
+  async open(
+    frame: { view_id: string; max_w: number; max_h: number; install?: true },
+    deviceId: string,
+  ): Promise<void> {
     const viewId = frame.view_id
     if (this.stopped) return void this.sendClosed(viewId, 'ended')
     const left = this.gone.get(viewId)
@@ -206,7 +231,10 @@ export class BrowserService {
     // a view whose owner has closed it is leaving: it does not hold a place against the limit
     if ([...this.views.values()].filter((v) => !v.closing).length >= BROWSER_MAX_OPEN)
       return void this.sendClosed(viewId, 'refused')
-    if (!this.d.chrome.reachable) return void this.sendClosed(viewId, 'refused', this.whyDown())
+    const down = !this.d.chrome.reachable
+    const mb = this.installableMb()
+    if (down && !(frame.install === true && mb !== null))
+      return void this.sendClosed(viewId, 'refused', this.whyDown(), mb ?? undefined)
     // counted before the first await: two opens at once must not both pass the limit
     const view: View = {
       viewId,
@@ -214,6 +242,7 @@ export class BrowserService {
       maxW: frame.max_w,
       maxH: frame.max_h,
       closed: false,
+      installing: down,
       started: false,
       looking: false,
       tabId: null,
@@ -244,6 +273,12 @@ export class BrowserService {
       tabsSaid: '',
     }
     this.views.set(viewId, view)
+    if (down) {
+      const failed = await this.installFor(view)
+      if (view.closed) return void this.release()
+      if (failed) return void this.closeView(view, 'refused', true, failed.reason, failed.mb)
+      view.installing = false
+    }
     // a browser that is up and wedged answers each command only at its own limit, and there are several
     view.answer = this.d.clock.setTimeout(() => {
       this.d.log.warn('the browser did not answer in time; view refused', { view_id: viewId })
@@ -363,19 +398,67 @@ export class BrowserService {
 
   /** The keeper's word that the browser came or went. */
   chromeChanged(): void {
-    if (this.d.chrome.reachable) return
-    for (const v of [...this.views.values()]) this.closeView(v, 'ended', true, this.whyDown())
+    if (this.d.chrome.reachable) {
+      for (const up of this.upWaiters.splice(0)) up(true)
+      return
+    }
+    for (const v of [...this.views.values()])
+      this.closeView(v, 'ended', true, this.whyDown(), this.installableMb() ?? undefined)
     this.release()
   }
 
-  /** Why there is no browser, in the keeper's plain words. */
+  /** How many megabytes an install would download, when the browser is missing and this Mac can install it. */
+  private installableMb(): number | null {
+    return this.d.chrome.notInstalled === true ? (this.d.installer?.installableMb ?? null) : null
+  }
+
+  /** Why there is no browser, in plain words: the keeper's, or that it can be installed. */
   private whyDown(): string {
+    if (this.installableMb() !== null) return NOT_INSTALLED_ON_MAC
     return clip(this.d.chrome.reason || 'It is still starting. Try again in a moment.', BROWSER_REASON_MAX)
+  }
+
+  /** Installs the browser for a view (a second view joins the install running), tells the page how far it has got, and waits for the
+   *  keeper to start it. Null when the browser is up; else why not. */
+  private async installFor(v: View): Promise<{ reason: string; mb?: number } | null> {
+    const installer = this.d.installer
+    if (!installer) return { reason: this.whyDown() }
+    const off = installer.subscribe((pct) => {
+      if (!v.closed) this.d.send({ ...env(this.d.clock), type: 'browser.install', view_id: v.viewId, pct })
+    })
+    try {
+      await installer.install()
+    } catch (e) {
+      const said = e instanceof InstallError ? e.message : "Couldn't install the browser."
+      return { reason: clip(said, BROWSER_REASON_MAX), mb: installer.installableMb ?? undefined }
+    } finally {
+      off()
+    }
+    // installed: the keeper looks now, whether or not this view is still wanted
+    this.d.chrome.recheck?.()
+    if (v.closed) return null
+    if (await this.chromeUp()) return null
+    return v.closed ? null : { reason: this.whyDown(), mb: this.installableMb() ?? undefined }
+  }
+
+  /** Resolves true when the browser is up, false when the keeper has not started it in time or the bridge stops. */
+  private chromeUp(): Promise<boolean> {
+    if (this.d.chrome.reachable) return Promise.resolve(true)
+    return new Promise((resolve) => {
+      const done = (up: boolean) => {
+        this.d.clock.clearTimeout(timer)
+        this.upWaiters = this.upWaiters.filter((w) => w !== done)
+        resolve(up)
+      }
+      const timer = this.d.clock.setTimeout(() => done(false), BROWSER_LAUNCH_WAIT_MS)
+      this.upWaiters.push(done)
+    })
   }
 
   /** The bridge is stopping: every view ends, each page is told while it still can be, and no new one opens. */
   stopAll(): void {
     this.stopped = true
+    for (const up of this.upWaiters.splice(0)) up(false)
     this.endAll('ended', true)
   }
 
@@ -856,12 +939,21 @@ export class BrowserService {
     for (const v of [...this.views.values()]) if (!this.d.deviceOk(v.deviceId)) this.closeView(v, 'refused', true)
   }
 
-  private sendClosed(viewId: string, why: BrowserClosedWhy, reason?: string): void {
+  private sendClosed(viewId: string, why: BrowserClosedWhy, reason?: string, installableMb?: number): void {
     const said = reason ? { reason } : {}
+    // the offer goes just BEFORE the close, as its own frame: an older page parses a close strictly, and drops a type it does not know
+    if (installableMb)
+      this.d.send({
+        ...env(this.d.clock),
+        type: 'browser.install',
+        view_id: viewId,
+        pct: 0,
+        installable_mb: installableMb,
+      })
     this.d.send({ ...env(this.d.clock), type: 'browser.closed', view_id: viewId, why, ...said })
   }
 
-  private closeView(v: View, why: BrowserClosedWhy, tell: boolean, reason?: string): void {
+  private closeView(v: View, why: BrowserClosedWhy, tell: boolean, reason?: string, installableMb?: number): void {
     if (v.closed) return
     v.closed = true
     this.answered(v)
@@ -869,7 +961,7 @@ export class BrowserService {
     this.d.clock.clearTimeout(v.stall)
     this.d.clock.clearTimeout(v.closeWait)
     if (this.views.get(v.viewId) === v) this.views.delete(v.viewId)
-    if (tell) this.sendClosed(v.viewId, why, reason)
+    if (tell) this.sendClosed(v.viewId, why, reason, installableMb)
     this.leave(v)
     this.release()
   }

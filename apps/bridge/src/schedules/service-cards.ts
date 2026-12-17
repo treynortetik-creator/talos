@@ -239,6 +239,13 @@ export function closeReplaced(this: ScheduleService, card: CardT) {
     .catch((e) => this.log('card.update not sent', { error: (e as Error).message }))
 }
 
+/**
+ * Cards this process has queued an apply for. The start-up sweep must not take them for ones a crash left behind (an approval the
+ * relay held while the bridge was off arrives just before the sweep). Process-wide on purpose: card ids are unique, and the sweep
+ * can be run on a stand-in `this`, so nothing here hangs off the service.
+ */
+const applying = new Set<string>()
+
 /** The owner pressed a button on a bridge-owned card (inbound has run the SPEC 4.5 checks). */
 export function onCardResolved(
   this: ScheduleService,
@@ -272,9 +279,10 @@ export function onCardResolved(
     }
     return
   }
-  void this.enqueue(() => this.applyCard(row, approved, cardId)).catch((e) =>
-    this.log('schedule apply failed', { card: cardId, error: (e as Error).message }),
-  )
+  applying.add(cardId)
+  void this.enqueue(() => this.applyCard(row, approved, cardId))
+    .catch((e) => this.log('schedule apply failed', { card: cardId, error: (e as Error).message }))
+    .finally(() => applying.delete(cardId))
 }
 
 /** S3.4: split, write under Chronos's lock, check the etag, write the sidecar, report. */
@@ -301,8 +309,14 @@ export async function applyCard(this: ScheduleService, row: LedgerRow, approved:
 /** The card's last word: ledger, card.update, a refresh, and the agent told. Only the bridge's own write path calls it. */
 export async function endCard(this: ScheduleService, row: LedgerRow, cardId: string, ok: boolean, text: string) {
   const { ctx } = this
-  ctx.ledger.finish(cardId, ok)
+  const closed = ctx.ledger.finish(cardId, ok)
   this.forgetCard(cardId)
+  if (!closed) {
+    // already closed by someone else: no second word to the phone, but the write may have happened, so the lists stay fresh
+    this.chronos()?.invalidate()
+    await this.refresh().catch(() => {})
+    return
+  }
   await ctx.transport
     .sendDurable(
       cardUpdateFrame(this.now(), {
@@ -436,6 +450,7 @@ export async function failStuckCards(this: ScheduleService) {
   if (this.stopped) return
   for (const row of this.ctx.ledger.list('resolved')) {
     if (row.actor !== 'bridge' || row.resolution?.action !== 'primary') continue
+    if (applying.has(row.id)) continue // approved in this process and queued to apply: not a crash's leftover
     if (this.ctx.apps?.isRunning(row.id)) continue // an app card whose tool this process is running right now
     if (row.binding.kind === 'config') continue // a settings card: ConfigProposals.recover() reads the config and says what is true
     if (row.binding.kind === 'dialog') continue // the dialog-card service settles its own cards after a restart

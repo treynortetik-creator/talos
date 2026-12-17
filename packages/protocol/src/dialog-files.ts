@@ -181,6 +181,8 @@ const freeTextFits = (d: { kind?: string; dialog_kind?: string; options: string[
  */
 /** The thread's `needs_you.kind` while it waits on that question. */
 export const NEEDS_YOU_ACCOUNT_SWITCH = 'an account-switch question'
+/** Main runs but has not answered past its stuck limit with Claude reachable; only the SDK helper writes it, for `main_needs_you` (#1786). */
+export const NEEDS_YOU_MAIN_STUCK = 'not answering'
 export const ACCOUNT_SWITCH_CHOICE_PREFIX = "Continue, and don't ask again for "
 export const accountSwitchOptionsFit = (d: { kind?: string; dialog_kind?: string; options: string[] }): boolean =>
   (d.dialog_kind ?? d.kind) !== 'account_switch' ||

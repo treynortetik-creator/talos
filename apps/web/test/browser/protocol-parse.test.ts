@@ -6,6 +6,7 @@ import { fitEvent } from '../../src/features/browser/clamp.ts'
 import { BrowserSession } from '../../src/features/browser/session.ts'
 import type { BrowserEv } from '../../src/features/browser/types.ts'
 import { createFakeClient, type FakeClient } from '../../src/lib/fakeClient.ts'
+import { unknownOfFrame } from '../../src/lib/unknownFrames.ts'
 
 const SIGNED = {
   device_id: 'd_rjxnk4xufxem5xago5zd',
@@ -18,7 +19,7 @@ beforeEach(() => {
   vi.useFakeTimers()
   client = createFakeClient({})
   fromMac = []
-  for (const t of ['browser.frame', 'browser.tabs', 'browser.closed'] as const)
+  for (const t of ['browser.frame', 'browser.tabs', 'browser.install', 'browser.closed'] as const)
     client.onFrame(t, (f) => void fromMac.push(f))
   session = new BrowserSession({ client, sink: { draw: () => Promise.resolve() }, onView: () => {} })
 })
@@ -43,6 +44,48 @@ describe('the fake Mac under the real schemas', () => {
       const r = parseFrame(f, { direction: 'relay_to_app' })
       expect(r.ok, JSON.stringify(r)).toBe(true)
     }
+  })
+})
+
+describe('an older page and a frame it does not know', () => {
+  it('drops an unknown type harmlessly: the parse fails and socket-connection only notes it as unknown', () => {
+    const f = {
+      v: 1,
+      id: newUlid(),
+      ts: new Date().toISOString(),
+      type: 'browser.a_type_from_a_newer_mac',
+      view_id: 'x',
+    }
+    expect(parseFrame(f, { direction: 'relay_to_app' }).ok).toBe(false)
+    expect(unknownOfFrame(f)).toMatchObject({ kind: 'frame:browser.a_type_from_a_newer_mac' })
+  })
+})
+
+describe('the install frames under the real schemas', () => {
+  it('the fake Mac sends install progress and an installable closed that parse; the page sends install:true in a signed open that parses', async () => {
+    client.fakeBrowser.needInstall(202)
+    await session.start(1000, 600)
+    await flush()
+    await session.start(1000, 600, true)
+    await flush()
+    client.fakeBrowser.installProgress(55)
+    client.fakeBrowser.failInstall("Couldn't install the browser: x. Check your internet connection and try again.")
+    const types = fromMac.map((f) => (f as { type: string }).type)
+    expect(types).toContain('browser.install')
+    for (const f of fromMac) expect(parseFrame(f, { direction: 'relay_to_app' }).ok, JSON.stringify(f)).toBe(true)
+    const offer = fromMac.find((f) => (f as { installable_mb?: number }).installable_mb === 202) as { type: string }
+    expect(offer.type).toBe('browser.install')
+    // the close keeps its old shape: no frame of type browser.closed carries it
+    for (const f of fromMac)
+      if ((f as { type: string }).type === 'browser.closed') expect(f).not.toHaveProperty('installable_mb')
+    const open = client.fakeBrowser.sent.filter((f) => f.type === 'browser.open').at(-1)
+    expect(open).toMatchObject({ install: true })
+    expect(
+      parseFrame(
+        { v: 1, id: newUlid(), ts: new Date().toISOString(), ...SIGNED, ...open },
+        { direction: 'app_to_relay' },
+      ).ok,
+    ).toBe(true)
   })
 })
 

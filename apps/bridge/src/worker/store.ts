@@ -478,6 +478,19 @@ export class WorkerStore {
     })()
   }
 
+  /** True when `messageId` has been settled (`settleClaims`). */
+  isSettled(messageId: string): boolean {
+    return this.db.query('SELECT 1 FROM claim_settled WHERE message_id = ?').get(messageId) !== null
+  }
+
+  /** Takes back `settleClaims` for a result that could not be queued, so the sweep still recovers the claim. */
+  unsettleClaims(messageIds: readonly string[]): void {
+    const del = this.db.query('DELETE FROM claim_settled WHERE message_id = ?')
+    this.db.transaction(() => {
+      for (const id of messageIds) del.run(id)
+    })()
+  }
+
   route(messageId: string): RouteRow | undefined {
     const r = this.db.query('SELECT * FROM worker_routes WHERE message_id = ?').get(messageId) as Record<
       string,

@@ -1,10 +1,12 @@
 // The Schedules tools (docs/SCHEDULES.md S6.1). `schedules_list` works headless (read-only). The others are live only.
 // The agent never writes the registry: `schedule_propose` mints a card the owner approves, and the BRIDGE applies it.
 
+import { touchThread } from '../context.ts'
 import { say } from '../owner-words.ts'
 import { NOTEPAD_INPUT_MAX_CHARS } from '../schedules/job-memory-run.ts'
 import { fail, needStr, ok, str, type Tool, ToolError } from './common.ts'
 import { NOT_FOR_WORKERS, OWN_THREAD, type ToolRecord, WORKER_NO_THREAD } from './define.ts'
+import { settleAnswered, snapshotUnanswered } from './send.ts'
 
 type Ctx = Parameters<Tool['handler']>[0]
 
@@ -119,7 +121,13 @@ export const schedulePropose: ToolRecord = {
     try {
       needStr(args, 'op')
       if (ctx.worker) return await viaMain(ctx, 'schedule_propose', args)
+      // A card is an answer: when it is all Main sends, the owner's message in that thread still goes Delivered -> Seen and
+      // leaves the saved pending list, or a restart reports it as unanswered (#1809). The snapshot comes before the first await.
+      const thread = str(args.thread_id)
+      const settles = thread ? snapshotUnanswered(ctx, thread) : undefined
+      if (thread) touchThread(ctx, thread)
       const r = await service(ctx).toolPropose(args)
+      if (r.ok && thread && settles) settleAnswered(ctx, thread, settles)
       return r.ok ? ok(r.text) : fail(r.text)
     } catch (e) {
       return fail((e as Error).message)

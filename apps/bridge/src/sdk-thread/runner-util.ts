@@ -87,13 +87,15 @@ export function storedOf(rec: Rec): StoredSdk {
   }
 }
 
-/** The quiet session that makes room under the live cap: the one idle longest (ties by id), or none. */
+/** The quiet session that makes room under the live cap: one with no /loop or cron job first, then the one idle longest (ties by id), or none. */
 export function idleVictim(recs: Iterable<Rec>): Rec | undefined {
   return [...recs]
     .filter((r) => r.state === 'idle')
     .sort(
       (a, b) =>
-        Date.parse(a.entry.last_active_at ?? '') - Date.parse(b.entry.last_active_at ?? '') || a.id.localeCompare(b.id),
+        Number(a.hasCrons) - Number(b.hasCrons) ||
+        Date.parse(a.entry.last_active_at ?? '') - Date.parse(b.entry.last_active_at ?? '') ||
+        a.id.localeCompare(b.id),
     )[0]
 }
 

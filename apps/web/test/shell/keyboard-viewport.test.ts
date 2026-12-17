@@ -191,6 +191,110 @@ describe('installKeyboardLayout', () => {
     r.frames()
     expect(r.root.dataset.kb).toBe('open')
   })
+  it('keeps keyboard layout on the first rotation while typing', () => {
+    const r = rig(852, 393)
+    try {
+      r.show(336)
+      r.resizeTo(516, 393)
+      r.frames()
+      expect(r.root.dataset.kb).toBe('open')
+      r.resizeTo(193, 852) // first landscape layout, keyboard still up
+      r.frames()
+      expect(r.root.dataset.kb).toBe('open')
+      r.resizeTo(393, 852) // dismissed in landscape: full height relearned
+      r.frames()
+      expect(r.root.dataset.kb).toBeUndefined()
+    } finally {
+      r.off()
+    }
+  })
+  it('a real dismissal in the new orientation clears the flag (willHide, then the grow-back), and later cycles work', () => {
+    const r = rig(852, 393)
+    try {
+      r.show(336)
+      r.resizeTo(516, 393)
+      r.frames()
+      r.resizeTo(193, 852) // first landscape, keyboard up
+      r.frames()
+      expect(r.root.dataset.kb).toBe('open')
+      r.hide()
+      r.resizeTo(393, 852) // dismissed: keyboardWillHide, then the grow-back
+      r.frames()
+      expect(r.root.dataset.kb).toBeUndefined()
+      r.resizeTo(193, 852) // opened again in landscape
+      r.frames()
+      expect(r.root.dataset.kb).toBe('open')
+      r.hide()
+      r.resizeTo(393, 852)
+      r.frames()
+      expect(r.root.dataset.kb).toBeUndefined()
+    } finally {
+      r.off()
+    }
+  })
+  it('a dismissal whose keyboardWillHide lands between the grow-back resize and its frames still clears the flag', () => {
+    const r = rig(852, 393)
+    try {
+      r.show(336)
+      r.resizeTo(516, 393)
+      r.frames()
+      r.resizeTo(193, 852)
+      r.frames()
+      r.resizeTo(393, 852) // the grow-back resize
+      r.hide() // willHide arrives before its frames
+      r.frames()
+      expect(r.root.dataset.kb).toBeUndefined()
+    } finally {
+      r.off()
+    }
+  })
+  it('data-kb-compact follows the orientation, not the shrinking view, across a keyboard swap on the first rotation', () => {
+    const r = rig(852, 393)
+    const visual = { height: 516 }
+    Object.defineProperty(r.target, 'visualViewport', { value: visual })
+    const compact = () => r.root.hasAttribute('data-kb-compact')
+    try {
+      r.show(336)
+      r.resizeTo(516, 393)
+      r.frames()
+      visual.height = 193
+      r.resizeTo(193, 852) // first landscape, keyboard up: compact
+      r.frames()
+      expect(compact()).toBe(true)
+      visual.height = 150
+      r.resizeTo(150, 852) // a taller keyboard swaps in: still landscape, still compact
+      r.frames()
+      expect(r.root.dataset.kb).toBe('open')
+      expect(compact()).toBe(true)
+      r.hide()
+      r.resizeTo(393, 852)
+      r.frames()
+      expect(compact()).toBe(false)
+    } finally {
+      r.off()
+    }
+  })
+  it('a portrait first rotation with a keyboard swap that shrinks the view below its width is not compact', () => {
+    const r = rig(393, 852) // landscape, closed
+    const visual = { height: 393 }
+    Object.defineProperty(r.target, 'visualViewport', { value: visual })
+    try {
+      r.resizeTo(193, 852)
+      r.frames()
+      expect(r.root.dataset.kb).toBe('open')
+      visual.height = 516
+      r.resizeTo(516, 393) // first portrait, keyboard up
+      r.frames()
+      expect(r.root.dataset.kb).toBe('open')
+      visual.height = 280
+      r.resizeTo(280, 393) // swap: view shrinks to less than the width
+      r.frames()
+      expect(r.root.dataset.kb).toBe('open')
+      expect(r.root.hasAttribute('data-kb-compact')).toBe(false)
+    } finally {
+      r.off()
+    }
+  })
   it('a keyboardWillShow while the flag is on does not lift (an emoji keyboard swap)', () => {
     const r = rig()
     r.resizeTo(516)

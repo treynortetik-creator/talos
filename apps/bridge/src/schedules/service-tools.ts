@@ -54,6 +54,7 @@ export function toolRunStart(this: ScheduleService, runId: string): Promise<Tool
     const offer = this.sidecar.offerByRun(runId)
     // One re-offer per run id (#1616), whatever the text is now: the run that took its place is the only one that may start.
     if (offer?.replaced) return yes('SKIP: this run was replaced by a new one when its instructions changed')
+    if (offer?.given_up) return yes('SKIP: it was reported as not started; it will not run')
     // Read the approved text AT START, not what the notification carried: if the owner approved new instructions since,
     // the notification's text is no longer approved. Refuse, and offer the job again with the current text (review R4).
     const sp = await d.adapter.sessionPrompt(job.id)
@@ -169,6 +170,14 @@ export function toolRunDoneQueued(
     if (!job) return yes('not yours: no such run on this bridge')
     const status: 'ok' | 'failed' = a.ok ? 'ok' : 'failed'
     const report = clipUnits(a.report ?? a.summary, 64 * 1024)
+    // Chronos may write the finish and fail to answer in time: remember what was sent so a later `late` can close the run.
+    const sent = this.sidecar.note(a.runId)
+    if (sent && this.sidecar.inflightOf(a.runId) && !this.sidecar.inflightOf(a.runId)?.closed)
+      this.sidecar.setNote(
+        a.runId,
+        { id: sent.id, ds: sent.ds, finish_sent: { status, summary: clipUnits(a.summary, 280) } },
+        this.now(),
+      )
     const r = await d.adapter.finish(job.id, { runId: a.runId, status, report })
     const excerpt = excerptOf(a.report ?? a.summary)
     if (!r.ok) {
@@ -234,6 +243,7 @@ export function toolRunDoneQueued(
         // the key Chronos answered the claim with (a Run now on a times job: an ad-hoc minute), never one rebuilt from the offer
         ds: note?.ds ?? job.ds,
         status,
+        finish_sent: undefined,
         summary: clipUnits(a.summary, 280),
         report: excerpt,
         finished_at: this.iso(),

@@ -30,7 +30,7 @@ import { launcherText, MCP_CWD } from '../src/guards/os-sandbox-mcp-harden.ts'
 import { HOME_WRITE_DENIED } from '../src/guards/rules.ts'
 import { mcpEntry } from '../src/mcp-config.ts'
 import { sayLaunch } from '../src/supervisor/launch-notes.ts'
-import { foldsCase } from '../src/supervisor/worker-policy.ts'
+import { foldsCase, fsProbe } from '../src/supervisor/worker-policy.ts'
 import { workerPlanner } from '../src/supervisor/workers-wiring.ts'
 import { lockRecord } from './lock-record.ts'
 import { cleanupReleases, sealedRelease } from './supervisor/kit-release-fixture.ts'
@@ -1137,6 +1137,100 @@ describe('lock 4, R1-4: a live session’s server is judged by the same resolved
       }
     },
   )
+
+  /** `clash`, with the temp folder not judged to fold case (a Mac's does, and the thread plan would refuse it): these two tests run on a Mac too. */
+  const clashHere = (w: W, proj: string) => {
+    const real = fsProbe.stat
+    fsProbe.stat = () => null
+    try {
+      return clash(w, proj)
+    } finally {
+      fsProbe.stat = real
+    }
+  }
+
+  /** Main's locked file as the lock writes it for Nyx: the helper's words joined by a plain space, a word with a space in single quotes. */
+  const nyxMain = (w: W, bridge: string, line?: string) =>
+    put(mainFile(w), {
+      mcpServers: {
+        'talos-nyx': {
+          type: 'http',
+          url: 'https://nyx.example.com/mcp',
+          headersHelper:
+            line ??
+            `${mcpLauncherPath(w.talosHome)} / -- ${join(w.bin, 'bun')} --no-env-file '--config=${bridge}/bunfig.toml' ` +
+              `'${bridge}/src/nyx-agents/header-helper.ts' --home ${w.talosHome} --agent main`,
+        },
+      },
+    })
+
+  test('a quoted word with a space is read back whole: a thread whose folder holds the bridge folder is a clash, one elsewhere is not', () => {
+    const w = world()
+    const proj = join(w.userHome, 'Code Dir')
+    const bridge = join(proj, 'talos', 'apps', 'bridge')
+    put(join(bridge, 'src', 'nyx-agents', 'header-helper.ts'), '1')
+    nyxMain(w, bridge)
+    const line = clashHere(w, proj)
+    expect(line).toContain('talos-nyx')
+    expect(line).toContain('Main')
+    expect(line).not.toContain('header-helper')
+    expect(clashHere(w, w.trip)).toBe('')
+  })
+
+  test('a headersHelper line Talos did not write cannot be judged: the start is refused, never read as no paths', () => {
+    const w = world()
+    const bridge = join(w.root, 'elsewhere', 'bridge')
+    for (const line of [
+      `${w.bin}/bun 'unclosed ${bridge}/x`,
+      `${w.bin}/bun a'b c'`,
+      `${w.bin}/bun "${bridge}/x y"`,
+      `${w.bin}/bun ${bridge}/x\\ y`,
+      `${w.bin}/bun  ${bridge}/x`,
+    ]) {
+      nyxMain(w, bridge, line)
+      const said = clashHere(w, w.trip)
+      expect([line, said]).toEqual([line, expect.stringContaining('command line Talos cannot read')])
+      expect(said).toContain('talos-nyx')
+    }
+  })
+
+  test('a live session’s locked file that is there but cannot be parsed or read is a refusal, not a skip (#2038)', () => {
+    const w = world()
+    for (const text of [
+      '{ nope',
+      '',
+      'null',
+      '[]',
+      '"x"',
+      '{"mcpServers":"x"}',
+      '{"mcpServers":null}',
+      '{"mcpServers":[]}',
+    ]) {
+      put(mainFile(w), text)
+      const said = clashHere(w, w.trip)
+      expect([text, said]).toEqual([text, expect.stringContaining('locked MCP file that Main runs cannot be read')])
+      expect(said).not.toContain('inside a folder')
+    }
+    // a folder in the file's place exists but cannot be read
+    rmSync(mainFile(w), { force: true })
+    mkdirSync(mainFile(w))
+    expect(clashHere(w, w.trip)).toContain('locked MCP file that Main runs cannot be read')
+    // the same for a configured thread's file
+    rmSync(mainFile(w), { recursive: true })
+    put(join(w.talosHome, 'config.json'), { os_sandbox: true, threads: [{ id: 'other', kind: 'thread' }] })
+    put(join(w.talosHome, 'guards', 'worker-mcp', 'other.json'), '{ nope')
+    expect(clashHere(w, w.trip)).toContain('locked MCP file that thread other runs cannot be read')
+  })
+
+  test('a live session’s locked file that is not there (its session ended) is skipped (#2038)', () => {
+    const w = world()
+    rmSync(mainFile(w), { force: true })
+    expect(clashHere(w, w.trip)).toBe('')
+    put(join(w.talosHome, 'config.json'), { os_sandbox: true, threads: [{ id: 'other', kind: 'thread' }] })
+    expect(clashHere(w, w.trip)).toBe('')
+    put(mainFile(w), { mcpServers: {} })
+    expect(clashHere(w, w.trip)).toBe('')
+  })
 
   onCaseExactTmp('a python -m module whose top folder holds the new thread’s folder is a clash', () => {
     const w = world()

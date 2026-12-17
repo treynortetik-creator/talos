@@ -10,6 +10,10 @@ import { composerResets, type ReplyTarget, useComposerStore } from './composerSt
 const replyKey = (threadId: string) => `reply:${threadId}`
 const AUTHORS = ['owner', 'agent', 'other']
 
+// The stored quote goes too: its Composer may be gone (the owner left mid-send), and then nothing else deletes it.
+export const dropStoredReply = (storage: Storage, threadId: string): Promise<void> =>
+  storage.del('drafts', replyKey(threadId)).catch(() => {})
+
 async function loadReply(storage: Storage, threadId: string): Promise<ReplyTarget | undefined> {
   const v = await storage.get<Partial<ReplyTarget>>('drafts', replyKey(threadId))
   if (!v || typeof v.id !== 'string' || typeof v.excerpt !== 'string' || !AUTHORS.includes(v.author as string)) {

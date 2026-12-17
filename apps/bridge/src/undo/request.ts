@@ -65,7 +65,8 @@ function record(ctx: BridgeContext, controlId: string, r: Result): void {
 /** A replayed frame whose first run already finished: the stored result goes out again. */
 export function resendUndoRequest(ctx: BridgeContext, controlId: string): void {
   const s = stored(ctx, controlId)
-  if (s) send(ctx, s)
+  // a new envelope: the first id was already acked, so the same id would be dropped by the relay or requeued
+  if (s) send(ctx, { ...s, id: newUlid(), ts: new Date(ctx.clock.now()).toISOString() })
 }
 
 async function answer(ctx: BridgeContext, f: Of<'undo.request'>, early: (r: Result) => void): Promise<Result> {

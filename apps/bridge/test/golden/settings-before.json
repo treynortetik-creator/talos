@@ -4621,6 +4621,7 @@
       "auto_continue_at_limit",
       "default_thread",
       "dev",
+      "library_pins",
       "media_keep_days",
       "memory",
       "memory_browser",

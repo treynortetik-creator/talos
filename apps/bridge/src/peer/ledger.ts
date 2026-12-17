@@ -7,7 +7,9 @@
 import type { Database } from 'bun:sqlite'
 import type { FleetModeT, PeerLabelT } from '@talos-app/protocol'
 import type { Notification } from '../notify.ts'
+import { addColumnIfMissing } from '../sqlite-add-column.ts'
 import { INBOUND_CLAIMS_SCHEMA } from '../worker/inbound-claims-schema.ts'
+import { isStatusBody } from './fleet-follower.ts'
 import { landingMode, NARROWEST_FLEET_MODE } from './fleet-mode.ts'
 
 const SCHEMA = `
@@ -154,12 +156,10 @@ export class PeerLedger {
       db.exec(`CREATE INDEX fleet_waiting ON fleet_jobs(at) WHERE ${UNHANDED}`)
     }).immediate()
     db.exec(`CREATE INDEX IF NOT EXISTS fleet_redelivered ON fleet_jobs(handed_at) WHERE ${REDELIVERED}`)
-    const cols = db.query('PRAGMA table_info(peer_outbox)').all() as Array<{ name: string }>
-    if (!cols.some((c) => c.name === 'address_approved_at'))
-      db.exec('ALTER TABLE peer_outbox ADD COLUMN address_approved_at INTEGER')
-    if (!cols.some((c) => c.name === 'url')) db.exec('ALTER TABLE peer_outbox ADD COLUMN url TEXT')
-    if (!cols.some((c) => c.name === 'job')) db.exec('ALTER TABLE peer_outbox ADD COLUMN job TEXT')
-    if (!cols.some((c) => c.name === 'thread')) db.exec('ALTER TABLE peer_outbox ADD COLUMN thread TEXT')
+    addColumnIfMissing(db, 'peer_outbox', 'address_approved_at', 'INTEGER')
+    addColumnIfMissing(db, 'peer_outbox', 'url', 'TEXT')
+    addColumnIfMissing(db, 'peer_outbox', 'job', 'TEXT')
+    addColumnIfMissing(db, 'peer_outbox', 'thread', 'TEXT')
   }
 
   // ---- fleet jobs ------------------------------------------------------------------------------------------------------
@@ -314,14 +314,17 @@ export class PeerLedger {
     )
   }
 
-  /** The oldest job `peer` sent this machine that has no answer yet. */
-  oldestOpenJobFrom(peer: string): FleetJob | undefined {
+  /**
+   * The oldest job `peer` sent this machine that was handed to the lead (and, when `thread` is given, to that thread) and has
+   * no answer yet. A job still waiting in the ledger was never given to anyone, so an answer without a job id cannot mean it.
+   */
+  oldestOpenJobFrom(peer: string, thread?: string): FleetJob | undefined {
     return (
       (this.db
         .query(
-          "SELECT * FROM fleet_jobs WHERE dir = 'in' AND peer = ? AND answered_at IS NULL AND answer_msg IS NULL ORDER BY at, job LIMIT 1",
+          `SELECT * FROM fleet_jobs WHERE dir = 'in' AND peer = ? AND answered_at IS NULL AND answer_msg IS NULL AND handed_at IS NOT NULL${thread === undefined ? '' : ' AND thread = ?'} ORDER BY at, job LIMIT 1`,
         )
-        .get(peer) as FleetJob | null) ?? undefined
+        .get(...(thread === undefined ? [peer] : [peer, thread])) as FleetJob | null) ?? undefined
     )
   }
 
@@ -451,31 +454,51 @@ export class PeerLedger {
 
   /** Messages still waiting for `peer` that were queued for another address than `url`. */
   waitingElsewhere(peer: string, url: string): number {
+    // job-status frames are the follower's own and invisible to the owner: they are not counted
     return (
       this.db
-        .query(
-          "SELECT COUNT(*) AS n FROM peer_outbox WHERE state = 'pending' AND peer = ? AND url IS NOT NULL AND url != ?",
-        )
-        .get(peer, url) as { n: number }
-    ).n
+        .query("SELECT body FROM peer_outbox WHERE state = 'pending' AND peer = ? AND url IS NOT NULL AND url != ?")
+        .all(peer, url) as Array<{ body: string }>
+    ).filter((r) => !isStatusBody(r.body)).length
   }
 
-  /** The owner said yes: those messages are for `url` now, and due at once. */
+  /** Pending rows for `peer` queued for another address than `url`, split into the owner's messages and job-status frames. */
+  private elsewhere(peer: string, url: string): { mine: string[]; status: string[] } {
+    const rows = this.db
+      .query("SELECT id, body FROM peer_outbox WHERE state = 'pending' AND peer = ? AND url IS NOT NULL AND url != ?")
+      .all(peer, url) as Array<{ id: string; body: string }>
+    return {
+      mine: rows.filter((r) => !isStatusBody(r.body)).map((r) => r.id),
+      status: rows.filter((r) => isStatusBody(r.body)).map((r) => r.id),
+    }
+  }
+
+  private refuseIds(ids: string[]): void {
+    for (const id of ids) {
+      this.db.query("UPDATE peer_outbox SET state = 'refused', detail = 'address_changed' WHERE id = ?").run(id)
+    }
+  }
+
+  /**
+   * The owner said yes: those messages are for `url` now, and due at once. Job-status frames written for the old address are
+   * dropped instead (the follower asks again) and are not counted.
+   */
   release(peer: string, url: string, now: number): number {
-    return this.db
-      .query(
-        "UPDATE peer_outbox SET url = ?, address_approved_at = ?, next_at = ?, attempts = 0 WHERE state = 'pending' AND peer = ? AND url IS NOT NULL AND url != ?",
-      )
-      .run(url, now, now, peer, url).changes
+    const { mine, status } = this.elsewhere(peer, url)
+    this.refuseIds(status)
+    for (const id of mine) {
+      this.db
+        .query('UPDATE peer_outbox SET url = ?, address_approved_at = ?, next_at = ?, attempts = 0 WHERE id = ?')
+        .run(url, now, now, id)
+    }
+    return mine.length
   }
 
-  /** The owner said no: those messages are refused and never go. Returns how many. */
+  /** The owner said no: those messages are refused and never go. Returns how many of them were the owner's. */
   refuseElsewhere(peer: string, url: string): number {
-    return this.db
-      .query(
-        "UPDATE peer_outbox SET state = 'refused', detail = 'address_changed' WHERE state = 'pending' AND peer = ? AND url IS NOT NULL AND url != ?",
-      )
-      .run(peer, url).changes
+    const { mine, status } = this.elsewhere(peer, url)
+    this.refuseIds([...mine, ...status])
+    return mine.length
   }
 
   due(now: number): OutboxRow[] {

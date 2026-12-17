@@ -184,6 +184,21 @@ describe('Undo on the other Done and Snooze surfaces', () => {
     await waitFor(() => expect(stateOf(client, item.id)).toBe('read'))
   })
 
+  it('the floating strip sits below the top safe area (the iPhone status bar)', async () => {
+    const item = makeItem({ title: 'Safe area item', state: 'read' })
+    const client = setup({ inbox: [item] })
+    renderWith(
+      <>
+        <EventRow item={item} onOpen={() => {}} />
+        <UndoStrip floating />
+      </>,
+      client,
+    )
+    swipe(screen.getByText('Safe area item').closest('button') as HTMLElement, 120)
+    // jsdom has no env(): the class must put the strip at the inset plus its spacing, not a bare 8px
+    expect(screen.getByTestId('inbox-undo').className).toContain('top-[calc(env(safe-area-inset-top)+0.5rem)]')
+  })
+
   it('a swipe on an EventRow in a thread offers Undo', async () => {
     const item = makeItem({ title: 'Thread row', state: 'read' })
     const client = setup({ inbox: [item] })

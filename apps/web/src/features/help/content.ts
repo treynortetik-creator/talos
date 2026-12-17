@@ -146,7 +146,7 @@ export const HELP_SECTIONS: Section[] = [
             where: [w('settings', 'My agent & threads', 'Agent', 'Default thread')],
           },
           {
-            q: 'Rename, reorder or archive threads',
+            q: 'Rename, reorder, archive or delete threads',
             where: [w('settings', 'My agent & threads', 'Agent', 'Manage threads')],
             note: 'On a phone, one thread’s own settings are under Open menu, then the ⋯ beside its name. On a computer they are the ⋯ button at the top of the thread.',
           },
@@ -542,8 +542,8 @@ export const HELP_SECTIONS: Section[] = [
         kind: 'limits',
         rows: [
           {
-            q: 'Delete a thread',
-            a: 'Threads can only be archived, and an archived thread can be restored.',
+            q: 'Delete a thread that is still in use',
+            a: 'Archive it first. Delete is offered only for an archived thread, never for Main, and only when your Mac is up to date.',
           },
           {
             q: 'Change the iPhone app’s server address',
@@ -598,7 +598,7 @@ export { HELP_PATH } from './path.ts'
 export const ASK_DRAFT = 'I need help with Talos. '
 
 /** Names this page says do not exist. A test checks none of them has appeared in the app, so these lines cannot go stale. */
-export const ABSENT_LABELS = ['Delete thread', 'Uninstall Talos']
+export const ABSENT_LABELS = ['Uninstall Talos']
 
 /** Every sentence as plain text, markers removed: for the search box, the tests, and any other reader of this page. */
 export function stripMarkers(text: string): string {

@@ -559,7 +559,7 @@ export class Hub implements Bus {
     for (const a of this.apps.values()) {
       if (!a.authed || a.id === except) continue
       if (onlyDeviceId && a.deviceId !== onlyDeviceId) continue
-      this.refreshPairing(a)
+      if (!this.refreshPairing(a)) continue
       if (a.limited && !PAIRING_OUT.has(type)) continue
       if (a.wideFeatures && wide === undefined) wide = this.bridgeFeatures.widenText(frame, text)
       a.conn.send(a.wideFeatures ? (wide as string) : text)
@@ -591,11 +591,8 @@ export class Hub implements Bus {
   }
 
   /** The Mac pinned this socket's device since the last frame: hand over the real `ready` and what it missed. */
-  private refreshPairing(a: AppConn): void {
-    if (!a.limited || !sessionPinned(a.session)) return
-    a.limited = false
-    this.sendApp(a, this.ready(true, appReader(a)))
-    if (a.helloSeq > 0) this.sendCatchup(a, a.helloSeq)
+  private refreshPairing(a: AppConn): boolean {
+    return appConnFrames.refreshPairing.call(this.appConnCtx, a)
   }
 
   private sendBridge(frame: Record<string, unknown>): void {

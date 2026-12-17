@@ -117,6 +117,33 @@ struct SdkMainStopTests {
     #expect(!SdkMainStop.helperStopped(d("{ torn")) && !SdkMainStop.helperStopped(d("[]")) && !SdkMainStop.helperStopped(nil))
   }
 
+  // #1786: a real stuck Main (the helper's `needsYou: stuck`) counts for the menu bar only while the helper's stamp is fresh
+  @Test func aStuckMainCountsOnlyWhileTheHelpersStampIsFresh() {
+    func d(_ s: String) -> Data? { Data(s.utf8) }
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    func stamp(_ ago: Double) -> String { ISO8601DateFormatter().string(from: now.addingTimeInterval(-ago)) }
+    func file(_ needs: String, ago: Double, phase: String = "running") -> Data? {
+      d(#"{"phase":"\#(phase)","needsYou":\#(needs),"supervisor":{"pid":1,"updated":"\#(stamp(ago))"}}"#)
+    }
+    #expect(SdkMainStop.helperStuck(file(#"{"kind":"stuck"}"#, ago: 3), now: now))
+    #expect(SdkMainStop.helperStuck(file(#"{"kind":"stuck"}"#, ago: 19), now: now))
+    #expect(!SdkMainStop.helperStuck(file(#"{"kind":"stuck"}"#, ago: 21), now: now), "a dead helper's old stuck is not now")
+    #expect(SdkMainStop.helperStuck(file(#"{"kind":"stuck"}"#, ago: -10), now: now), "a clock set back a little counts as fresh")
+    #expect(!SdkMainStop.helperStuck(file(#"{"kind":"stuck"}"#, ago: -300), now: now), "a stamp far ahead is not proof of anything")
+    #expect(!SdkMainStop.helperStuck(file(#"{"kind":"dialog","dialog":"login"}"#, ago: 1), now: now), "another kind is not this")
+    #expect(!SdkMainStop.helperStuck(file(#"{"kind":"stuck"}"#, ago: 1, phase: "stopped"), now: now))
+    #expect(!SdkMainStop.helperStuck(d(#"{"phase":"running","needsYou":{"kind":"stuck"}}"#), now: now), "no stamp: not proven current")
+    #expect(!SdkMainStop.helperStuck(d(#"{"phase":"running"}"#), now: now))
+    #expect(!SdkMainStop.helperStuck(d("{ torn"), now: now) && !SdkMainStop.helperStuck(nil, now: now))
+  }
+
+  @Test func theMenuCountsAHelperStuckOnlyWithMainOnTheSdk() {
+    #expect(SdkMainStop.menuNeedsYou(own: false, onSdk: true, helperStuck: true))
+    #expect(!SdkMainStop.menuNeedsYou(own: false, onSdk: false, helperStuck: true))
+    #expect(!SdkMainStop.menuNeedsYou(own: false, onSdk: true, helperStuck: false))
+    #expect(SdkMainStop.menuNeedsYou(own: true, onSdk: false, helperStuck: false))
+  }
+
   @Test func theOwnersStopMarkerIsToldFromAnAgentsAndFromNone() {
     func d(_ s: String) -> Data? { Data(s.utf8) }
     #expect(SdkMainStop.ownerStopMarker(d("stopped\n")))

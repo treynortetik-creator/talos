@@ -85,7 +85,7 @@ def has_link(s, to):
 
 
 def frozen(s):
-    """Text-only form of the one frozen rule (common.is_frozen)."""
+    """Text-only form of the one frozen rule (common.is_frozen): a status word, or a note that says confidential or archived."""
     return C.is_frozen("", s)
 
 
@@ -321,6 +321,9 @@ def _main(argv, lock):
             skipped.append({"id": v["id"], "reason": "slug missing/ambiguous"})
             continue
         path = fs[0]
+        if C.is_private_note(ts[0]):
+            skipped.append({"id": v["id"], "reason": "link target is a private note"})       # never name a confidential or archived note in another note
+            continue
         rp = os.path.realpath(path)
         if (not rp.startswith(wiki_real + os.sep) or C.is_personal_path(path) or os.path.basename(path).startswith("_")
                 or not C.allowed_input(C.rel(path))):

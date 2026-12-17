@@ -658,7 +658,7 @@ that crashed blocked the run):
 
 | Job | What it may do |
 |---|---|
-| `talos-morning-brief` | read and search inside the agent folder; edit and create files only under `memory/briefs/` and `wiki/`; run exactly `refresh-index.sh`, `wiki-lint.py wiki --extra-dir memory` and `date` |
+| `talos-morning-brief` | read and search inside the agent folder; edit and create files only under `memory/briefs/` and `wiki/`; run exactly `refresh-index.sh`, `brief-notes.py` (the wiki notes it may read: confidential and archived ones are left out), `wiki-lint.py wiki --extra-dir memory --hide-private` and `date` |
 | `talos-state-sweep` | read and search inside the agent folder; **no write tool**; run exactly `state-sweep.py` and `date` |
 | `talos-dream-cycle` | read and search inside the agent folder; edit and create files only under `memory/dream/` (never `wiki/`: the apply script, not the model, adds at most 15 `## Related` links); run exactly `date` and the five `scripts/dream/*.py` steps with no arguments |
 | `talos-memory-index`, `talos-watch-*` | plain command jobs: each runs one fixed script, no Claude, nothing to restrict (the check-ins send one short message through your own notify command, and only when a bar is crossed) |

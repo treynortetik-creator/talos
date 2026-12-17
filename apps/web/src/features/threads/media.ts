@@ -4,7 +4,9 @@ import { type TalosClient, useTalosClient } from '../../lib/client.ts'
 import type { SocketClient } from '../../lib/socketClient.ts'
 
 export const mediaUrl = (id: string) => `/media/${id}`
-export const pdfViewerUrl = (id: string) => `/pdf/${id}`
+/** `size` rides in the link: when the relay dropped the file, a 410 carries no Content-Length to scale the wait for the Mac. */
+export const pdfViewerUrl = (id: string, size?: number) =>
+  size !== undefined && Number.isSafeInteger(size) && size > 0 ? `/pdf/${id}?size=${size}` : `/pdf/${id}`
 export const mediaPageUrl = (id: string) => `/media/${id}/page`
 /** An MCP app view's pinned HTML, served with its own CSP header (M3.5). Previews use `/page`; never mix them. */
 export const mediaAppUrl = (id: string) => `/media/${id}/app`
@@ -154,10 +156,12 @@ export function useMediaGate(
   path: string,
   timeoutMs: number = fetchTimeoutFor(att.size),
   autoAsk: boolean = att.size <= AUTO_REHYDRATE_MAX_BYTES,
-): { state: GateState; retry: () => void; load: () => void; url: string } {
+): { state: GateState; retry: () => void; load: () => void; url: string; bytes?: number } {
   const client = useTalosClient()
   const [state, setState] = useState<GateState>('checking')
   const [attempt, setAttempt] = useState(0)
+  /** The file's size from the probe's `Content-Length`, for a caller that was not told it. */
+  const [bytes, setBytes] = useState<number>()
   const asked = useRef(false)
   /** Waiting for a tap: another chip for the same file may ask, and its `media.ready` is ours to re-probe on too. */
   const idleGone = useRef(false)
@@ -208,6 +212,8 @@ export function useMediaGate(
         if (!alive) return
         if (res.ok) {
           asked.current = false
+          const length = Number(res.headers.get('content-length'))
+          setBytes(Number.isFinite(length) && length > 0 ? length : undefined)
           setState('ready')
         } else if ((res.status === 410 || res.status === 404) && !asked.current) {
           if (autoAsk) startAsk()
@@ -234,5 +240,5 @@ export function useMediaGate(
     setState('checking')
     setAttempt((a) => a + 1)
   }, [clear])
-  return { state, retry, load: startAsk, url }
+  return { state, retry, load: startAsk, url, bytes }
 }

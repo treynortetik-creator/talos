@@ -71,6 +71,7 @@
       "haiku"
     ],
     "media_keep_days": null,
+    "library_pins": [],
     "memory": {},
     "dev": {
       "thread_fence": true,

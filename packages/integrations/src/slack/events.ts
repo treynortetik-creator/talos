@@ -20,6 +20,8 @@ export type SlackMessage = {
   appId: string
   /** The bot user this delivery was authorized for ('' when none: the event came for a person). */
   botAuth: string
+  /** The team the bot's authorization names ('' when none): preferred over `teamId` for a reply target. */
+  botAuthTeam: string
 }
 
 /** Whose Slack a connection listens to: the owner's own account (user events) or an agent's bot user (bot events). */
@@ -49,12 +51,33 @@ export function botAppId(conn: NormalizeConnection): string {
   return (conn.extra.bot_app_id ?? '').trim()
 }
 
+/** The Slack team a bot connection's bot lives in: learned from its events (relay, `learn`). */
+export function botTeamId(conn: NormalizeConnection): string {
+  return (conn.extra.team_id ?? '').trim()
+}
+
+/** The `is_bot` authorization an event was delivered for: the bot user, and the team that authorization names ('' when none). */
+export function botAuthorizationOf(raw: RawDelivery): { user: string; team: string } {
+  const j = parseJson(raw)
+  if (!isRecord(j) || !Array.isArray(j.authorizations)) return { user: '', team: '' }
+  const a = j.authorizations.find((x) => isRecord(x) && typeof x.user_id === 'string' && x.is_bot === true)
+  if (!isRecord(a) || typeof a.user_id !== 'string') return { user: '', team: '' }
+  return { user: a.user_id, team: typeof a.team_id === 'string' ? a.team_id : '' }
+}
+
 /** The bot authorization an event was delivered for (`authorizations[]` with `is_bot: true`), or ''. */
 export function botAuthorization(raw: RawDelivery): string {
+  return botAuthorizationOf(raw).user
+}
+
+/**
+ * The team a bot event belongs to: the bot authorization's own team, because the envelope's `team_id` can be another
+ * organisation's workspace in a Slack Connect shared channel. The envelope's is the fallback when the authorization has none.
+ */
+export function botTeamOf(raw: RawDelivery): string {
   const j = parseJson(raw)
-  if (!isRecord(j) || !Array.isArray(j.authorizations)) return ''
-  const a = j.authorizations.find((x) => isRecord(x) && typeof x.user_id === 'string' && x.is_bot === true)
-  return isRecord(a) && typeof a.user_id === 'string' ? a.user_id : ''
+  const envelope = isRecord(j) && typeof j.team_id === 'string' ? j.team_id : ''
+  return botAuthorizationOf(raw).team || envelope
 }
 
 // Message subtypes that are real new messages. Edits, deletions, joins and the like are dropped.
@@ -94,6 +117,7 @@ export function parseSlackMessage(raw: RawDelivery, conn: NormalizeConnection): 
     botId: str(e.bot_id),
     appId: str(e.app_id),
     botAuth: botAuthorization(raw),
+    botAuthTeam: botAuthorizationOf(raw).team,
   }
 }
 

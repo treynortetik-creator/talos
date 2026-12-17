@@ -142,7 +142,15 @@ export function Composer({ threadId, placeholder }: { threadId: string; placehol
           focusPadding={focusPadding}
           syncFromDom={syncFromDom}
           onKeyDown={onKeyDown}
-          onPaste={att.onPaste}
+          onPaste={(e) => {
+            // pasted words replace what the note was about: it goes, as it does for typing
+            try {
+              if (e.clipboardData.getData('text/plain') !== '') setNote(null)
+            } catch {
+              // an unreadable clipboard: leave the note
+            }
+            att.onPaste(e)
+          }}
           picker={picker}
           menuOpen={att.menuOpen}
           setMenuOpen={att.setMenuOpen}

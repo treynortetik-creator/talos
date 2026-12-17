@@ -89,6 +89,7 @@
             "permission_relay": true,
             "session_models": ["default", "opus", "sonnet", "haiku"],
             "media_keep_days": null,
+            "library_pins": [],
             "memory": {},
             "dev": {
               "thread_fence": true,
@@ -427,9 +428,11 @@
               "thread_fence": true,
               "note_lookup": true
             },
+            "library_pins": [],
             "always_allow": [],
             "auto_continue_at_limit": true,
             "peers": [],
+            "deleted_threads": [],
             "mirror": {
               "telegram": "off"
             }
@@ -514,9 +517,11 @@
               "thread_fence": true,
               "note_lookup": true
             },
+            "library_pins": [],
             "always_allow": [],
             "auto_continue_at_limit": true,
             "peers": [],
+            "deleted_threads": [],
             "mirror": {
               "telegram": "off"
             }
@@ -734,6 +739,7 @@
             "permission_relay": true,
             "session_models": ["default", "opus", "sonnet", "haiku"],
             "media_keep_days": null,
+            "library_pins": [],
             "memory": {},
             "dev": {
               "thread_fence": true,
@@ -1072,9 +1078,11 @@
               "thread_fence": true,
               "note_lookup": true
             },
+            "library_pins": [],
             "always_allow": [],
             "auto_continue_at_limit": true,
             "peers": [],
+            "deleted_threads": [],
             "mirror": {
               "telegram": "off"
             }
@@ -1159,9 +1167,11 @@
               "thread_fence": true,
               "note_lookup": true
             },
+            "library_pins": [],
             "always_allow": [],
             "auto_continue_at_limit": true,
             "peers": [],
+            "deleted_threads": [],
             "mirror": {
               "telegram": "off"
             }
@@ -1661,6 +1671,7 @@
             "permission_relay": true,
             "session_models": ["default", "opus", "sonnet", "haiku"],
             "media_keep_days": null,
+            "library_pins": [],
             "memory": {},
             "dev": {
               "thread_fence": true,
@@ -1999,9 +2010,11 @@
               "thread_fence": true,
               "note_lookup": true
             },
+            "library_pins": [],
             "always_allow": [],
             "auto_continue_at_limit": true,
             "peers": [],
+            "deleted_threads": [],
             "mirror": {
               "telegram": "off"
             }
@@ -2086,9 +2099,11 @@
               "thread_fence": true,
               "note_lookup": true
             },
+            "library_pins": [],
             "always_allow": [],
             "auto_continue_at_limit": true,
             "peers": [],
+            "deleted_threads": [],
             "mirror": {
               "telegram": "off"
             }
@@ -2599,6 +2614,7 @@
             "permission_relay": true,
             "session_models": ["default", "opus", "sonnet", "haiku"],
             "media_keep_days": null,
+            "library_pins": [],
             "memory": {},
             "dev": {
               "thread_fence": true,
@@ -2937,9 +2953,11 @@
               "thread_fence": true,
               "note_lookup": true
             },
+            "library_pins": [],
             "always_allow": [],
             "auto_continue_at_limit": true,
             "peers": [],
+            "deleted_threads": [],
             "mirror": {
               "telegram": "off"
             }
@@ -3024,9 +3042,11 @@
               "thread_fence": true,
               "note_lookup": true
             },
+            "library_pins": [],
             "always_allow": [],
             "auto_continue_at_limit": true,
             "peers": [],
+            "deleted_threads": [],
             "mirror": {
               "telegram": "off"
             }
@@ -3373,6 +3393,7 @@
             "permission_relay": true,
             "session_models": ["default", "opus", "sonnet", "haiku"],
             "media_keep_days": null,
+            "library_pins": [],
             "memory": {},
             "dev": {
               "thread_fence": true,
@@ -3711,9 +3732,11 @@
               "thread_fence": true,
               "note_lookup": true
             },
+            "library_pins": [],
             "always_allow": [],
             "auto_continue_at_limit": true,
             "peers": [],
+            "deleted_threads": [],
             "mirror": {
               "telegram": "off"
             }
@@ -3798,9 +3821,11 @@
               "thread_fence": true,
               "note_lookup": true
             },
+            "library_pins": [],
             "always_allow": [],
             "auto_continue_at_limit": true,
             "peers": [],
+            "deleted_threads": [],
             "mirror": {
               "telegram": "off"
             }
@@ -4090,6 +4115,7 @@
             "permission_relay": true,
             "session_models": ["default", "opus", "sonnet", "haiku"],
             "media_keep_days": null,
+            "library_pins": [],
             "memory": {},
             "dev": {
               "thread_fence": true,
@@ -4428,9 +4454,11 @@
               "thread_fence": true,
               "note_lookup": true
             },
+            "library_pins": [],
             "always_allow": [],
             "auto_continue_at_limit": true,
             "peers": [],
+            "deleted_threads": [],
             "mirror": {
               "telegram": "off"
             }
@@ -4515,9 +4543,11 @@
               "thread_fence": true,
               "note_lookup": true
             },
+            "library_pins": [],
             "always_allow": [],
             "auto_continue_at_limit": true,
             "peers": [],
+            "deleted_threads": [],
             "mirror": {
               "telegram": "off"
             }
@@ -4768,6 +4798,7 @@
             "permission_relay": true,
             "session_models": ["default", "opus", "sonnet", "haiku"],
             "media_keep_days": null,
+            "library_pins": [],
             "memory": {},
             "dev": {
               "thread_fence": true,
@@ -5106,9 +5137,11 @@
               "thread_fence": true,
               "note_lookup": true
             },
+            "library_pins": [],
             "always_allow": [],
             "auto_continue_at_limit": true,
             "peers": [],
+            "deleted_threads": [],
             "mirror": {
               "telegram": "off"
             }
@@ -5193,9 +5226,11 @@
               "thread_fence": true,
               "note_lookup": true
             },
+            "library_pins": [],
             "always_allow": [],
             "auto_continue_at_limit": true,
             "peers": [],
+            "deleted_threads": [],
             "mirror": {
               "telegram": "off"
             }
@@ -5433,6 +5468,7 @@
             "permission_relay": true,
             "session_models": ["default", "opus", "sonnet", "haiku"],
             "media_keep_days": null,
+            "library_pins": [],
             "memory": {},
             "dev": {
               "thread_fence": true,
@@ -5771,9 +5807,11 @@
               "thread_fence": true,
               "note_lookup": true
             },
+            "library_pins": [],
             "always_allow": [],
             "auto_continue_at_limit": true,
             "peers": [],
+            "deleted_threads": [],
             "mirror": {
               "telegram": "off"
             }
@@ -5858,9 +5896,11 @@
               "thread_fence": true,
               "note_lookup": true
             },
+            "library_pins": [],
             "always_allow": [],
             "auto_continue_at_limit": true,
             "peers": [],
+            "deleted_threads": [],
             "mirror": {
               "telegram": "off"
             }
@@ -6349,6 +6389,7 @@
             "permission_relay": true,
             "session_models": ["default", "opus", "sonnet", "haiku"],
             "media_keep_days": null,
+            "library_pins": [],
             "memory": {},
             "dev": {
               "thread_fence": true,
@@ -6687,9 +6728,11 @@
               "thread_fence": true,
               "note_lookup": true
             },
+            "library_pins": [],
             "always_allow": [],
             "auto_continue_at_limit": true,
             "peers": [],
+            "deleted_threads": [],
             "mirror": {
               "telegram": "off"
             }
@@ -6774,9 +6817,11 @@
               "thread_fence": true,
               "note_lookup": true
             },
+            "library_pins": [],
             "always_allow": [],
             "auto_continue_at_limit": true,
             "peers": [],
+            "deleted_threads": [],
             "mirror": {
               "telegram": "off"
             }
@@ -7039,6 +7084,7 @@
             "permission_relay": true,
             "session_models": ["default", "opus", "sonnet", "haiku"],
             "media_keep_days": null,
+            "library_pins": [],
             "memory": {},
             "dev": {
               "thread_fence": true,
@@ -7377,9 +7423,11 @@
               "thread_fence": true,
               "note_lookup": true
             },
+            "library_pins": [],
             "always_allow": [],
             "auto_continue_at_limit": true,
             "peers": [],
+            "deleted_threads": [],
             "mirror": {
               "telegram": "off"
             }
@@ -7464,9 +7512,11 @@
               "thread_fence": true,
               "note_lookup": true
             },
+            "library_pins": [],
             "always_allow": [],
             "auto_continue_at_limit": true,
             "peers": [],
+            "deleted_threads": [],
             "mirror": {
               "telegram": "off"
             }
@@ -7801,6 +7851,7 @@
             "permission_relay": true,
             "session_models": ["default", "opus", "sonnet", "haiku"],
             "media_keep_days": null,
+            "library_pins": [],
             "memory": {},
             "dev": {
               "thread_fence": true,
@@ -8139,9 +8190,11 @@
               "thread_fence": true,
               "note_lookup": true
             },
+            "library_pins": [],
             "always_allow": [],
             "auto_continue_at_limit": true,
             "peers": [],
+            "deleted_threads": [],
             "mirror": {
               "telegram": "off"
             }
@@ -8226,9 +8279,11 @@
               "thread_fence": true,
               "note_lookup": true
             },
+            "library_pins": [],
             "always_allow": [],
             "auto_continue_at_limit": true,
             "peers": [],
+            "deleted_threads": [],
             "mirror": {
               "telegram": "off"
             }
@@ -8726,6 +8781,7 @@
             "permission_relay": true,
             "session_models": ["default", "opus", "sonnet", "haiku"],
             "media_keep_days": null,
+            "library_pins": [],
             "memory": {},
             "dev": {
               "thread_fence": true,
@@ -9064,9 +9120,11 @@
               "thread_fence": true,
               "note_lookup": true
             },
+            "library_pins": [],
             "always_allow": [],
             "auto_continue_at_limit": true,
             "peers": [],
+            "deleted_threads": [],
             "mirror": {
               "telegram": "off"
             }
@@ -9151,9 +9209,11 @@
               "thread_fence": true,
               "note_lookup": true
             },
+            "library_pins": [],
             "always_allow": [],
             "auto_continue_at_limit": true,
             "peers": [],
+            "deleted_threads": [],
             "mirror": {
               "telegram": "off"
             }

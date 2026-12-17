@@ -86,19 +86,36 @@ export function useComposerDraft(o: {
     }
     void readDraft(storage, threadId, async (d, restored) => {
       // Words typed before the read stay, after the draft; text that already holds the draft is left alone.
+      // Whitespace typed before the read (a Return, a space) goes after the draft too: it must not stand for "nothing typed".
       const merge = (cur: string) =>
-        cur.trim() && d && !cur.startsWith(d) ? `${d}\n\n${cur}` : restored && cur.trim() ? `${d}\n\n${cur}` : cur || d
+        cur && !cur.trim() && d
+          ? `${d}${cur}`
+          : cur.trim() && d && !cur.startsWith(d)
+            ? `${d}\n\n${cur}`
+            : restored && cur.trim()
+              ? `${d}\n\n${cur}`
+              : cur || d
       if (departed) {
         // Finish this edit under the draft read's lock, before a reopened box reads the same thread.
         if (!departingText || composerResets() !== reset) return
-        if (d) {
-          await storage.put('drafts', parkedKey(threadId), { text: departingText })
-        } else {
-          await saveDraft(storage, threadId, departingText)
+        try {
+          if (d) await storage.put('drafts', parkedKey(threadId), { text: departingText })
+          else await saveDraft(storage, threadId, departingText)
+        } catch {
+          // A wipe (a sign-out) that landed while the write was pending: the old owner's words are not given back.
+          if (composerResets() !== reset) return
+          // A failed write must not lose the words unseen: they wait in the store for this thread's box, with a note.
+          useComposerStore.getState().addSendFailure(threadId, departingText, "Couldn't save your draft.")
         }
         return
       }
       lastText.current = d // what the read puts in the box is no edit either
+      // A save armed for the text typed before the read would write it without the draft, in the gap before the merged text renders;
+      // the render after the merge arms the right one.
+      if (d && timer.current) {
+        clearTimeout(timer.current)
+        timer.current = null
+      }
       setText(merge)
       loaded.current = true
       setDraftFor(threadId)
@@ -146,7 +163,7 @@ export function useComposerDraft(o: {
     latest.current = text
     if (text !== lastText.current) {
       lastText.current = text
-      noteDraftEdit(threadId)
+      noteDraftEdit(threadId, text)
     }
     const t = setTimeout(() => {
       timer.current = null

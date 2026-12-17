@@ -3,6 +3,7 @@
 // keyframes live in memory). One row per view, written when it opens and completed when it closes; a row a crash left open is
 // closed as 'restart' the next time the Mac's bridge starts, because a restart closes every view.
 import type { Database } from 'bun:sqlite'
+import { addColumnIfMissing } from '../sqlite-add-column.ts'
 
 const RETENTION_MS = 90 * 24 * 3600_000
 
@@ -38,11 +39,7 @@ export class TermAudit {
       frames_in INTEGER NOT NULL DEFAULT 0
     )`)
     // a table made by piece 1 lacks the input counts
-    const have = new Set(
-      (db.query('PRAGMA table_info(term_audit)').all() as Array<{ name: string }>).map((c) => c.name),
-    )
-    for (const col of ['bytes_in', 'frames_in'])
-      if (!have.has(col)) db.exec(`ALTER TABLE term_audit ADD COLUMN ${col} INTEGER NOT NULL DEFAULT 0`)
+    for (const col of ['bytes_in', 'frames_in']) addColumnIfMissing(db, 'term_audit', col, 'INTEGER NOT NULL DEFAULT 0')
   }
 
   /** A view that was open when the last bridge stopped hard: closed now, as a restart. Returns how many. */

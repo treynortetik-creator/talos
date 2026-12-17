@@ -28,6 +28,10 @@ export const LIMITS: Record<string, Limit[]> = {
   hook: [{ capacity: 600, windowMs: MIN }],
   /** Per connection (keyed by connection id): spec 5.4. */
   hook_conn: [{ capacity: 120, windowMs: MIN }],
+  /** Per connection: verified events only the previous signing secret signs (kept apart so they cannot spend `hook_conn`). */
+  hook_conn_old: [{ capacity: 20, windowMs: MIN }],
+  /** Per connection: verified events the module's pre-filter drops. Cheap to answer, so roomy, but not unbounded. */
+  hook_drop: [{ capacity: 600, windowMs: MIN }],
   media: [{ capacity: 60, windowMs: HOUR }],
   // Uploads refused after their body was read (empty, a checksum that does not match, over the daily budget): they spend
   // no `media` token, but each one cost a read of up to MEDIA_MAX_MB, so they have their own bound.
@@ -60,6 +64,8 @@ export const LIMITS: Record<string, Limit[]> = {
   history: [{ capacity: 60, windowMs: MIN }],
   // The bug reporter's read of the Mac's versions, errors and cleaned log: one per time the owner opens the report form.
   bug_context: [{ capacity: 12, windowMs: MIN }],
+  // MCP sign-in (start and complete), per socket: a few a minute at most, each one starts an OAuth sign-in on the owner's computer.
+  mcp_sign_in: [{ capacity: 6, windowMs: MIN }],
   // "Behind the curtain": one poll every 2 s while its sheet is open (30 a minute), plus a page per scroll back.
   trace: [{ capacity: 90, windowMs: MIN }],
   media_fetch: [{ capacity: 120, windowMs: MIN }],
@@ -143,6 +149,17 @@ export class RateLimiter {
     if (wait > 0) return { ok: false, retryAfterS: Math.max(1, Math.ceil(wait / 1000)) }
     for (const b of state) b.tokens -= cost
     return { ok: true }
+  }
+
+  /** Gives one token back to every limit of `name` for `key` (capped at capacity); a no-op for a key never taken from. */
+  give(name: string, key: string): void {
+    const limits = this.limitsFor(name)
+    const state = this.buckets.get(`${name}:${GLOBAL.has(name) ? '*' : key}`)
+    if (!limits || !state) return
+    limits.forEach((l, i) => {
+      const b = state[i] as Bucket
+      b.tokens = Math.min(l.capacity, b.tokens + 1)
+    })
   }
 
   /** Number of keys held (tests and diagnostics). */

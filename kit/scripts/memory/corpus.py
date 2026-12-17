@@ -90,7 +90,7 @@ def is_indexable(rel, dirs=CORPUS_DIRS, root=None):
     # case-insensitive throughout: on macOS (a case-insensitive filesystem) wiki/Personal/ IS wiki/personal/, and a
     # private vault must never be indexed because of how its folder happens to be capitalised
     low_name = name.lower()
-    if not low_name.endswith(".md") or low_name.endswith(".local.md"):
+    if not low_name.endswith(".md") or low_name.endswith(".local.md") or low_name.startswith("."):    # ._x.md: macOS AppleDouble, binary
         return False
     if low_name in {n.lower() for n in EXCLUDE_NAMES} or low_name.startswith(EXCLUDE_PREFIXES):
         return False

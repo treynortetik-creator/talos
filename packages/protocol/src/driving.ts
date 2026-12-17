@@ -2,7 +2,7 @@
 //   - On: `config.patch {voice_notes:{driving_until: now + 2 h}}` (the bridge clamps it to now + 12 h).
 //   - Every agent reply goes out as text at once; a spoken version follows as its own (silent) message.
 import type { AgentConfigT } from './config.ts'
-import { markdownToPlain } from './markdown-plain.ts'
+import { closesFence, fenceLine, markdownToPlain } from './markdown-plain.ts'
 import { stripExternalBlocks } from './untrusted.ts'
 
 export const DRIVING_FEATURE = 'driving/1'
@@ -16,6 +16,9 @@ export const SPOKEN_MAX_CHARS = 1500
 /** More than this share of the reply inside code fences: the bridge speaks DETAILS_IN_THREAD instead (the Codex rule). */
 export const SPOKEN_CODE_SHARE = 0.4
 export const DETAILS_IN_THREAD = 'Details are in the thread.'
+/** The silent text the bridge posts (reply_to the reply) when the spoken version could not be made. It is for the screen, never read aloud. */
+export const VOICE_FOLLOW_UP_FAILED_TEXT =
+  'The spoken version could not be delivered. The text reply is available above.'
 
 type DrivingCfg = {
   voice_notes: Pick<AgentConfigT['voice_notes'], 'reply_with_voice'> & { driving_until?: string | null }
@@ -38,23 +41,22 @@ export function wantVoiceReply(cfg: DrivingCfg, now: number): boolean {
   return cfg.voice_notes.reply_with_voice === 'always'
 }
 
-const FENCE = /^\s*(```|~~~)/
-
 /** Share of the text's characters (newlines excluded) that sit inside code fences, fence lines included. */
 export function codeFenceShare(text: string): number {
   const lines = text.replace(/\r\n?/g, '\n').split('\n')
   let inside = 0
   let total = 0
-  let fenced = false
+  let fence: { ch: string; len: number } | null = null
   for (const line of lines) {
     const n = line.length
     total += n
-    if (FENCE.test(line)) {
+    if (fence) {
       inside += n
-      fenced = !fenced
+      if (closesFence(fence, line)) fence = null
       continue
     }
-    if (fenced) inside += n
+    fence = fenceLine(line)
+    if (fence) inside += n
   }
   return total === 0 ? 0 : inside / total
 }

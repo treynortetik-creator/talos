@@ -12,9 +12,11 @@ import {
   MAX_CONFIG_LINES,
 } from '@talos-app/protocol'
 import { settingsReadText } from '../config-propose/settings-read.ts'
+import { touchThread } from '../context.ts'
 import { fail, needStr, ok } from './common.ts'
 import { OWN_THREAD, type ToolRecord, WORKER_NO_THREAD } from './define.ts'
 import { viaMain } from './schedules.ts'
+import { settleAnswered, snapshotUnanswered } from './send.ts'
 
 export const configPropose: ToolRecord = {
   name: 'config_propose',
@@ -46,11 +48,16 @@ export const configPropose: ToolRecord = {
     required: ['thread_id', 'reason', 'changes'],
   },
   async handler(ctx, args) {
-    needStr(args, 'thread_id')
+    const thread = needStr(args, 'thread_id')
     // A thread's own session has no settings service of its own: main's bridge runs it, scoped to the thread the hub proved.
     if (ctx.worker) return viaMain(ctx, 'config_propose', args)
+    // A card, or a change made at once with a note in the thread, is an answer: when it is all Main sends, the owner's message
+    // still goes Delivered -> Seen and leaves the saved pending list, or a restart reports it as unanswered (#1809).
+    const settles = snapshotUnanswered(ctx, thread) // before the first await
+    touchThread(ctx, thread)
     if (!ctx.configProposals) return fail('Settings proposals are not available in this process.')
     const r = await ctx.configProposals.propose(args)
+    if (r.ok) settleAnswered(ctx, thread, settles)
     return r.ok ? ok(r.text) : fail(r.text)
   },
 }

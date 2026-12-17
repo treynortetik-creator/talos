@@ -9,7 +9,7 @@ export function ChatWidthRow() {
   return (
     <div className="flex flex-col gap-2" data-testid="chat-width">
       <h3 className="m-0 mt-2 text-base font-medium">Chat width</h3>
-      <div role="radiogroup" aria-label="Chat width" className="flex flex-wrap gap-2">
+      <div id="chat-width-group" role="radiogroup" aria-label="Chat width" className="flex flex-wrap gap-2">
         {CHAT_WIDTHS.map((w) => (
           <label
             key={w.id}

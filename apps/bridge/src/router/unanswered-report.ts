@@ -1,6 +1,7 @@
 // What the router tells the owner about a thread session that ended after it read a message (a pure move out of router.ts, which has a
 // size limit): the "stopped before it answered" row, a scheduled job it never reported on, a card tap it never finished, and the offer to send
 // a turn an Update cut off again. Nothing here changes what is routed or claimed.
+import { createHash } from 'node:crypto'
 import type { WorkersFileT } from '@talos-app/protocol'
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
 import { BRIDGE_COMMIT } from '../version.ts'
@@ -15,10 +16,26 @@ import {
   turnEndedSince,
 } from './update-resend.ts'
 
+const MAX_NOTICE_FAILURES = 5
+const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
+
+/** A message id (`m_` + 26 Crockford characters, as the relay requires) that is the same for the same claims. */
+function stableMessageId(what: string, ids: readonly string[]): string {
+  const h = createHash('sha256')
+    .update(`${what}\n${ids.join('\n')}`)
+    .digest()
+  let body = ''
+  for (let i = 0; i < 26; i++) body += CROCKFORD[(h[i] as number) % (i === 0 ? 8 : 32)]
+  return `m_${body}`
+}
+
 export class UnansweredReport {
   /** The accepted update marker (read once, then the file is gone), and the reason last logged for a refusal. */
   private interrupted: InterruptedList | null = null
   private markerSaid = ''
+  /** Notices being posted now, so a tick does not start the same one twice. */
+  private readonly posting = new Set<string>()
+  private readonly failures = new Map<string, number>()
 
   constructor(
     private readonly ctx: BridgeContext,
@@ -95,20 +112,61 @@ export class UnansweredReport {
     this.store.settleClaims(settled, now)
     for (const [thread, ids] of cut) this.offerAgain(thread, ids, marker as InterruptedList)
     // a scheduled run the session took and never reported on: say so (the run list shows it as it stands), never "send it again"
-    for (const [thread, ids] of jobs) {
-      this.store.settleClaims(ids, now)
-      postSystemNotice(
-        ctx,
+    for (const [thread, ids] of jobs)
+      this.noticeThenSettle(
+        'job',
+        thread,
+        ids,
+        now,
         "This thread's session stopped before it finished a scheduled job. Open Schedules to see how the run ended.",
-        { thread: threadRef(ctx, thread) },
-      ).catch((e) => ctx.log.warn('unfinished job notice not posted', { error: (e as Error).message }))
-    }
-    for (const [thread, ids] of report) {
-      this.store.settleClaims(ids, now)
-      postSystemNotice(ctx, unansweredLine(ctx, this.store, thread, ids), { thread: threadRef(ctx, thread) }).catch(
-        (e) => ctx.log.warn('unanswered notice not posted', { error: (e as Error).message }),
+        'unfinished job notice not posted',
       )
+    for (const [thread, ids] of report)
+      this.noticeThenSettle(
+        'unanswered',
+        thread,
+        ids,
+        now,
+        unansweredLine(ctx, this.store, thread, ids),
+        'unanswered notice not posted',
+      )
+  }
+
+  /**
+   * Post a notice for claims, and settle them once the notice is in the history (the durable local write, which the transport's
+   * redelivery then carries): a refused write leaves the claims open, so the next tick (or a restarted router) tries again. The id
+   * is derived from the claims and is a valid message id, so a retry replaces the row rather than adding a second one.
+   */
+  private noticeThenSettle(
+    what: string,
+    thread: string,
+    ids: readonly string[],
+    now: number,
+    text: string,
+    warning: string,
+  ) {
+    const { ctx } = this
+    const id = stableMessageId(what, ids)
+    if (this.posting.has(id)) return
+    const failed = this.failures.get(id) ?? 0
+    if (failed >= MAX_NOTICE_FAILURES) return // a restart tries again; a write that never works is not retried on every poll
+    this.posting.add(id)
+    const sent = postSystemNotice(ctx, text, { thread: threadRef(ctx, thread), id })
+    // postSystemNotice writes the row before its first await, so the row is there (or the write was refused) right now
+    if (ctx.store.getMessage(id)) {
+      this.failures.delete(id)
+      try {
+        this.store.settleClaims(ids, now)
+      } catch (e) {
+        ctx.log.warn(warning, { error: (e as Error).message })
+      }
     }
+    sent
+      .catch((e) => {
+        if (!ctx.store.getMessage(id)) this.failures.set(id, failed + 1)
+        ctx.log.warn(warning, { error: (e as Error).message })
+      })
+      .finally(() => this.posting.delete(id))
   }
 
   /** The update marker once it is accepted (it is deleted by that read); null while none is. A refusal is logged once per reason. */

@@ -2,7 +2,11 @@
 """
 wiki-lint.py — keep the knowledge base from rotting.
 
-    python3 scripts/wiki-lint.py [wiki_dir] [--extra-dir DIR ...]
+    python3 scripts/wiki-lint.py [wiki_dir] [--extra-dir DIR ...] [--hide-private]
+
+--hide-private  leave out every finding that names a confidential or archived note (hooks/_talos_noteprivacy.py), and say how many
+                were left out. For a report that is delivered unasked (the session-start block, the weekly check, a brief): a
+                note marked so is never brought up unasked. The counts, the verdict line and the exit status do not change.
 
 Pure standard library. No install, no config file.
 
@@ -142,7 +146,7 @@ DESC_RE      = re.compile(r"^description:[ \t]*(.*?)[ \t]*$", re.M)
 # Per-note staleness. A stat card and a person profile do not rot at the same
 # rate, so a single global STALE_DAYS is always wrong for someone. A note may
 # declare its own absolute expiry; absent one, the global default still applies.
-STALE_AFTER_RE = re.compile(r"^stale_after:\s*(\d{4}-\d{2}-\d{2})\s*$", re.M)
+STALE_AFTER_RE = re.compile(r"^stale_after:\s*['\"]?(\d{4}-\d{2}-\d{2})['\"]?\s*$", re.M)
 
 # A changelog is only trustworthy if its order is. Newest-first is stated as a
 # rule in the agent instructions and, until now, enforced by nothing.
@@ -214,6 +218,12 @@ def _plain(v):
     if v[:1] not in ("'", '"'):
         v = re.sub(r"(^|\s)#.*$", "", v).strip()
     return "" if v.lower() in _EMPTY_VALUE else v
+
+
+def _unq(v):
+    """One matching pair of surrounding quotes off a captured frontmatter value (valid YAML: status: "living")."""
+    v = v.strip()
+    return v[1:-1].strip() if len(v) >= 2 and v[0] == v[-1] and v[0] in "'\"" else v
 
 
 def _fm_values(fm, key):
@@ -560,7 +570,7 @@ def collect(root):
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if not d.startswith(".")]
         for fn in sorted(filenames):
-            if fn.endswith(".md"):
+            if fn.endswith(".md") and not fn.startswith("."):    # ._x.md (macOS AppleDouble) is not a note
                 slug = unicodedata.normalize("NFC", fn[:-3])
                 path = os.path.join(dirpath, fn)
                 # Generated per-directory indexes and READMEs legitimately share a
@@ -591,6 +601,8 @@ def is_example(path):
 
 def main():
     args = [a for a in sys.argv[1:]]
+    hide_private = "--hide-private" in args
+    args = [a for a in args if a != "--hide-private"]
     extra = []
     while "--extra-dir" in args:
         i = args.index("--extra-dir")
@@ -685,15 +697,15 @@ def main():
             if missing:
                 bad_fm.append((slug, "missing or empty: " + ", ".join(missing)))
             ty = TYPE_RE.search(m.group(1))
-            if ty and ty.group(1) not in VALID_TYPE:
+            if ty and _unq(ty.group(1)) not in VALID_TYPE:
                 odd_type.append((slug, f"type: {ty.group(1)}"))
             # values, not just keys -- see VALID_STATUS above for why
             st = STATUS_RE.search(m.group(1))
-            if st and st.group(1) not in VALID_STATUS:
+            if st and _unq(st.group(1)) not in VALID_STATUS:
                 bad_values.append((slug, f"status: {st.group(1)} (expected one of {', '.join(sorted(VALID_STATUS))})"))
             for key, raw in DATE_FM_RE.findall(m.group(1)):
                 try:
-                    _iso_date(raw)
+                    _iso_date(_unq(raw))
                 except ValueError:
                     if key == "verified":          # a newer field: a warning, never an error
                         note_fields.append((slug, f"verified: {raw} is not a YYYY-MM-DD date"))
@@ -703,7 +715,7 @@ def main():
                 for why in description_problems(m.group(1)):
                     note_fields.append((slug, why))
                 fm_text = m.group(1)
-                if (st and st.group(1) == "superseded"
+                if (st and _unq(st.group(1)) == "superseded"
                         and not _link_names(_fm_values(fm_text, "superseded_by"))):
                     note_fields.append((slug, "status: superseded but no superseded_by: pointing at the newer note"))
                 for key in ("superseded_by", "supersedes"):
@@ -742,8 +754,8 @@ def main():
                         stale.append((slug, f"{overdue}d past its declared stale_after"))
                 except ValueError:
                     pass
-            elif re.search(r"^status:\s*living\s*$", fm, re.M):
-                d = re.search(r"^updated:\s*(\d{4}-\d{2}-\d{2})", fm, re.M)
+            elif re.search(r"^status:\s*(['\"]?)living\1\s*$", fm, re.M):
+                d = re.search(r"^updated:\s*['\"]?(\d{4}-\d{2}-\d{2})", fm, re.M)
                 if d:
                     try:
                         age = (today - _iso_date(d.group(1))).days
@@ -840,12 +852,56 @@ def main():
         except (OSError, subprocess.SubprocessError) as e:
             idx_failed = ["wiki-index.py --check could not run: %s" % e]
 
+    # --hide-private: the slugs and paths of the notes that must not be named. A finding is hidden when any text in its row is one.
+    private_names = set()
+    private_keys = set()        # name_key() of the same notes' names, titles and aliases: a variant spelling is still the note
+    if hide_private:
+        helper_dir = os.path.dirname(os.path.abspath(__file__))
+        try:
+            sys.path.insert(0, helper_dir)
+            import _notepriv as NPV
+        except ImportError:
+            NPV = None
+        if NPV is None or NPV.rule_missing():          # every row is hidden: say why, on stderr and as the first line the caller captures
+            print("talos: note-privacy rule missing (hooks/_talos_noteprivacy.py); private-note filtering failed closed; reinstall the kit", file=sys.stderr)
+            print("talos: note-privacy rule missing (hooks/_talos_noteprivacy.py); private-note filtering failed closed; reinstall the kit")
+        def note_private(pth, sl):
+            private_names.update((sl, pth, os.path.basename(pth), os.path.abspath(pth)))
+            private_keys.add(NPV.name_key(sl) if NPV else sl)
+            if NPV is not None:
+                private_keys.update(NPV.name_keys(pth))
+        for sl, pth in list(universe.items()) + list(notes.items()):
+            if NPV is None or NPV.is_private_file(pth):          # no rule to ask: nothing may be named
+                note_private(pth, sl)
+        for ds in dupes:                                           # a duplicate pair is named by both of its paths
+            for pth in ds[1:]:
+                if NPV is None or NPV.is_private_file(pth):
+                    note_private(pth, ds[0])
+        hide_all = NPV is None                                     # no rule to ask: no row may be shown at all
+
+    def names_private(x):
+        """Does this text name a private note: as it is, as a variant spelling, or through a [[link]] inside it?"""
+        if x in private_names or (NPV is not None and NPV.name_key(x) in private_keys):
+            return True
+        return NPV is not None and any(NPV.name_key(t) in private_keys for t in LINK_RE.findall(x))
+
+    def shown(rows):
+        if hide_private and hide_all:
+            return [], len(rows)
+        if not private_names:
+            return rows, 0
+        keep = [r for r in rows if not any(isinstance(x, str) and names_private(x) for x in ([r] if isinstance(r, str) else r))]
+        return keep, len(rows) - len(keep)
+
     def section(title, rows, fmt):
         print(f"\n{title}: {len(rows)}")
-        for r in rows[:12]:
+        vis, hid = shown(rows)
+        for r in vis[:12]:
             print("   " + fmt(r))
-        if len(rows) > 12:
-            print(f"   ... and {len(rows) - 12} more")
+        if len(vis) > 12:
+            print(f"   ... and {len(vis) - 12} more")
+        if hid:
+            print(f"   ({hid} about confidential or archived notes, not listed)")
 
     print(f"scanned {len(real)} notes in {wiki}" + (f" (+{len(universe) - len(notes)} external link targets)" if extra else ""))
     section("UNFILLED PLACEHOLDERS", tokens, lambda s: s)

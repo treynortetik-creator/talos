@@ -47,6 +47,35 @@ public struct SdkMainStop: Equatable, Sendable {
     return o["phase"] as? String == "stopped"
   }
 
+  /// Whether the helper's published phase says Main is not running or starting on the SDK: stopped, blocked, or idle (the helper moved to the app's
+  /// pane side after a give-up). A start can be asked of it then. Torn or unknown shapes are false, never a guess.
+  public static func helperNotRunning(_ data: Data?) -> Bool {
+    guard let data, let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let phase = o["phase"] as? String else { return false }
+    return ["stopped", "blocked", "idle"].contains(phase)
+  }
+
+  /// The status carries a pending Claude login (`needsYou` dialog `login`): the sign-in flow owns that stop, so it is never a give-up to fall back from.
+  public static func loginPending(_ data: Data?) -> Bool {
+    guard let data, let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let n = o["needsYou"] as? [String: Any] else { return false }
+    return n["kind"] as? String == "dialog" && n["dialog"] as? String == "login"
+  }
+
+  /// The helper says Main is running but not answering (`needsYou: stuck`, Claude reachable): a real stuck, so the menu bar asks for the owner (#1786).
+  /// It republishes every few seconds while it holds, so a stamp older than `stuckFreshS` is a helper that died holding it: not now. A stamp
+  /// ahead of the clock by no more than that (the clock was set back a little) counts as fresh too. No banner and no terminal ride on this: it only reads a file.
+  public static let stuckFreshS: Double = 20
+  public static func helperStuck(_ data: Data?, now: Date = Date()) -> Bool {
+    guard let data, let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], o["phase"] as? String == "running",
+      (o["needsYou"] as? [String: Any])?["kind"] as? String == "stuck",
+      let updated = ((o["supervisor"] as? [String: Any])?["updated"] as? String).flatMap(BridgeStatus.isoDate)
+    else { return false }
+    return abs(now.timeIntervalSince(updated)) <= stuckFreshS
+  }
+
+  /// Whether the menu bar asks for the owner: the app's own wait, or the helper's stuck, which counts only with Main on the SDK (a pane's
+  /// stuck is the app's own supervisor's, already in `own`).
+  public static func menuNeedsYou(own: Bool, onSdk: Bool, helperStuck: Bool) -> Bool { own || (onSdk && helperStuck) }
+
   /// The helper's status says Claude is signed out (`needsYou`: a login dialog, what the bridge's `signin` flag is made from). The setup then
   /// leads to its own sign-in step; the helper's sentence names a Terminal command, which the app does not show for this.
   /// It counts for THIS start only when a launch after the start began wrote it (#1432 R1-1): every launch clears `needsYou` and mints a new

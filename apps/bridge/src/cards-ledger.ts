@@ -293,6 +293,11 @@ export class CardLedger {
     return this.transition(id, 'resolved', ok ? 'done' : 'failed')
   }
 
+  /** done | failed -> resolved: undoes `finish` when the result could not be queued, so `card_result` can be called again. */
+  reopen(id: string, ok: boolean): boolean {
+    return this.transition(id, ok ? 'done' : 'failed', 'resolved')
+  }
+
   /**
    * resolved -> done for a card the owner killed or sent back for changes. Nothing runs for those, so no `card_result`
    * ever follows and the card would stay `resolved` for good. True when this call closed it. An approved card (primary)

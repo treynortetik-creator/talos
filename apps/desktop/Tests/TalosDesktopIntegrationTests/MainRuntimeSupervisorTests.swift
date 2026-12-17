@@ -144,6 +144,29 @@ struct MainRuntimeSupervisorTests {
     #expect(r.starts.count == 1 && r.phase() == .idle, "nothing starts it again: \(r.phase())")
   }
 
+  /// #1803: claude's long-lived git helper under Main's pane is not work: the switch completes and the inbound hold ends.
+  @Test func aLongLivedGitHelperUnderMainDoesNotHoldTheSwitchOrItsInbound() throws {
+    let r = try rig("cli")
+    defer { r.teardown() }
+    runningFirstStart(r)
+    let pane = try #require(r.sup.status.childPid)
+    let argv = ["/bin/sh", "-c", "exec 3<&0; \"$@\" & watcher=$!; (read -r _ <&3; kill 0) & stopper=$!; wait $watcher; kill $stopper", "sh", "/usr/bin/git", "fsmonitor--daemon", "run"]
+    r.sup.useProcessTable {
+      [
+        BackgroundWork.Proc(pid: pane, ppid: 1, name: "2.1.345", argv: ["/home/alex/.local/share/claude/versions/2.1.345"]),
+        BackgroundWork.Proc(pid: 4_242_001, ppid: pane, name: "sh", argv: argv),
+        BackgroundWork.Proc(pid: 4_242_002, ppid: 4_242_001, name: "git", argv: ["/usr/bin/git", "fsmonitor--daemon", "run"]),
+      ]
+    }
+    try setActivity(r, "busy")
+    try setRuntime(r, "sdk")
+    settle(r)
+    #expect(holdFirstMs(r) != nil, "inbound is held while Main is busy")
+    try setActivity(r, "idle")
+    #expect(r.wait(30) { settle(r, 1); return r.sup.status.mainRuntime == .sdk && r.phase() == .idle }, "\(r.phase()), audit: \(r.audit)")
+    #expect(switchFile(r) == nil, "the hold is released once the switch is done")
+  }
+
   @Test func aChangeTakenBackBeforeIdleReleasesTheHoldAndCutsNothing() throws {
     let r = try rig("cli")
     defer { r.teardown() }

@@ -131,3 +131,13 @@ describe('activate', () => {
     expect(deleted).toEqual(['talos-runtime-assets'])
   })
 })
+
+describe('relay pages reached by a top-level navigation', () => {
+  it.each([
+    '/oauth/nyx?state=s_abcdefghijklmnopqrstuvwxyz012345&code=c1&iss=https%3A%2F%2Fnyx.example',
+    '/.well-known/talos',
+  ])('lets %s reach the relay instead of answering with the app shell', async (path) => {
+    fetched = []
+    expect(await ask(path, {}, 'navigate')).toBeNull()
+  })
+})

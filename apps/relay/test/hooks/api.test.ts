@@ -162,8 +162,10 @@ describe('catalog and connections API', () => {
     await s.send('generic', c.id, c.secret, { title: 'x' })
     await s.drain()
     expect((await s.api('DELETE', `/api/connections/${c.id}`)).status).toBe(204)
-    for (const t of ['hooks_connections', 'hooks_events', 'hooks_inbound', 'hooks_deliveries', 'hooks_dedup'])
+    for (const t of ['hooks_connections', 'hooks_inbound', 'hooks_deliveries', 'hooks_dedup'])
       expect(s.count(t), t).toBe(0)
+    // the dialog promises "Existing inbox items stay": the events are the inbox items
+    expect(s.count('hooks_events')).toBe(1)
     expect((await s.send('generic', c.id, c.secret, { title: 'again' })).status).toBe(404)
   })
 

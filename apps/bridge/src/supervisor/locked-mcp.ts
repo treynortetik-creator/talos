@@ -4,6 +4,7 @@
 import { readFileSync, rmSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { lockedWorkerMcpConfigPath, workerMcpConfigPath } from '@talos-app/protocol'
+import { splitLine } from '../guards/command-line.ts'
 import { inWritable, realOf, type TrustedBridge, under } from '../guards/os-sandbox-folder.ts'
 import { mainMcpPath, mcpHardenContext, talosCheck, writeLockedFile } from '../guards/os-sandbox-mcp.ts'
 import { pythonModule, wordPath } from '../guards/os-sandbox-mcp-harden.ts'
@@ -24,6 +25,8 @@ export type LockedMcpInputs = {
   /** What Talos recorded about its bridge (default: this process's own). */
   trusted?: TrustedBridge | null
 }
+
+const isTable = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
 
 /** What another live session is planned to run: its locked file, read from the Talos home (Main's, and each configured thread's). */
 function liveSessions(talosHome: string, except: string): Array<{ who: string; file: string }> | { problem: string } {
@@ -53,17 +56,15 @@ const THREADS_UNKNOWN =
 /**
  * The paths a planned server runs, resolved as the path rule resolves them (wordPath): its program and the value of each argument that names a path,
  * a relative one read from "/" (where the launcher starts the program); or the words of its headersHelper. `tops`: the top folder of a python `-m`
- * module, which is read from "/" too (`-m opt.tools.server` runs code under /opt).
+ * module, which is read from "/" too (`-m opt.tools.server` runs code under /opt). Null: its headersHelper is a line Talos did not write (splitLine).
  */
-function plannedPaths(def: Record<string, unknown>, userHome: string): { paths: string[]; tops: string[] } {
+function plannedPaths(def: Record<string, unknown>, userHome: string): { paths: string[]; tops: string[] } | null {
   const stdio = typeof def.command === 'string'
-  const words = (
-    stdio
-      ? [...(Array.isArray(def.args) ? def.args.slice(2) : [])]
-      : typeof def.headersHelper === 'string'
-        ? def.headersHelper.split(/\s+/)
-        : []
-  ).filter((w): w is string => typeof w === 'string')
+  const line = stdio || typeof def.headersHelper !== 'string' ? [] : splitLine(def.headersHelper)
+  if (line === null) return null // a line Talos did not write: it cannot be judged, so the caller refuses
+  const words = (stdio ? [...(Array.isArray(def.args) ? def.args.slice(2) : [])] : line).filter(
+    (w): w is string => typeof w === 'string',
+  )
   const paths: string[] = []
   for (const w of words) {
     const p = wordPath(w, userHome)
@@ -84,15 +85,24 @@ function liveClash(talosHome: string, threadId: string, writable: readonly strin
   for (const { who, file } of live) {
     let servers: Record<string, unknown>
     try {
-      servers = (JSON.parse(readFileSync(file, 'utf8')) as { mcpServers?: Record<string, unknown> }).mcpServers ?? {}
-    } catch {
-      continue
+      const root: unknown = JSON.parse(readFileSync(file, 'utf8'))
+      if (!isTable(root)) throw new Error('not a table')
+      const listed = root.mcpServers
+      if (listed !== undefined && !isTable(listed)) throw new Error('not a table')
+      servers = (listed ?? {}) as Record<string, unknown>
+    } catch (e) {
+      // a file that vanished between the listing and now (its session ended) is not running anything; one that is there but cannot be read or parsed
+      // cannot be judged, so the thread is refused
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue
+      return `the locked MCP file that ${who} runs cannot be read, so Talos cannot tell what it runs and the extra lock cannot start this thread; fix or remove that file, then start again`
     }
     for (const [name, def] of Object.entries(servers)) {
       if (name === 'talos-app' || def === null || typeof def !== 'object') continue
       // the path and its parent folder, by real path (a link into the folder counts, though the file is not there yet); a module's top folder
       // clashes when it holds a folder this thread can write
       const planned = plannedPaths(def as Record<string, unknown>, userHome)
+      if (planned === null)
+        return `the MCP server ${name} that ${who} runs has a command line Talos cannot read, so Talos cannot tell whether it is inside a folder this thread can write; fix or remove that server, then start again`
       if (
         planned.paths.some((p) => inWritable(p, writable) || inWritable(dirname(p), writable)) ||
         planned.tops.some((t) => writable.some((w) => under(realOf(w), t)))

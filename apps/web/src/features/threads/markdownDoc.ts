@@ -35,7 +35,7 @@ const HEADING = /^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*\r?$/
 
 const SETEXT = /^ {0,3}(=+|-+)[ \t]*\r?$/
 /** A line that can be the text of an underlined heading: plain paragraph text, not a block of another kind. */
-const PARA = /^ {0,3}[^\s>#`~*+\-=|<\d].*\S/
+const PARA = /^ {0,3}(?!\d{1,9}[.)](?:\s|$))[^\s>#`~*+\-=|<].*\S/
 
 /** Plain text of a heading line: inline markers and link syntax removed, enough for an outline label. */
 const label = (s: string) =>
@@ -65,7 +65,9 @@ export function splitDoc(src: string, chunkBytes = CHUNK_BYTES): { chunks: Chunk
     start = headings.length
   }
   for (const line of lines) {
-    const f = FENCE.exec(line)
+    // A backtick fence's info string cannot contain a backtick, so a line like ```a``` is inline code, not a fence.
+    const m = FENCE.exec(line)
+    const f = m && m[1]?.[0] === '`' && line.slice(m[0].length).includes('`') ? null : m
     if (f) {
       const mark = f[1] as string
       if (fence === null) fence = mark

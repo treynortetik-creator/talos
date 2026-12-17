@@ -204,6 +204,7 @@ describe('talos commands', () => {
     join: { argv: ['join', '--no-such-flag'], says: /usage: talos-app join/, code: 2 },
     relay: { argv: ['relay', '--no-such-flag'], says: /usage: talos-app relay/, code: 2 },
     sandbox: { argv: ['sandbox', '--no-such-flag'], says: /usage: talos-app sandbox on/, code: 2 },
+    slack: { argv: ['slack', '--no-such-flag'], says: /usage: talos-app slack bot-token/, code: 2 },
     'relay connect': { argv: ['relay', 'connect', '--no-such-flag'], says: /never goes on the command line/, code: 1 },
     trust: { argv: ['trust', '--no-such-flag'], says: /usage: talos-app trust/, code: 2 },
     'trust on': { argv: ['trust', 'on', 'extra'], says: /usage: talos-app trust/, code: 2 },

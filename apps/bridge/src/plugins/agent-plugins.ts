@@ -148,7 +148,7 @@ export function defaultPluginDeps(dirs: MainClaudeDir = mainClaudeDirs): PluginD
       const a = kitAnchor()
       return !('mode' in a) || a.mode !== 'home'
     },
-    claudeBin: () => resolveClaude(process.env.PATH),
+    claudeBin: () => resolveClaude(process.env.PATH, undefined, process.env.HOME ?? homedir()), // the installer's ~/.local/bin too (#1822)
     // its own process group, so a timeout takes the whole install down, not only its first process
     run: (argv, env, ms) => runArgv(argv, ms, env, true),
   }
@@ -628,9 +628,11 @@ export class AgentPlugins {
             only !== undefined ? `The owner added ${key} to this thread.` : `The owner added ${key} to the agent.`,
             280,
           ),
-          changes: [{ path: `threads.${t.id}.session_opts.mcp_allow`, new: next }],
+          changes: [{ path: `threads.${t.id}.mcp_allow`, value: next }],
         })
         if (r?.ok) n++
+        else
+          ctx.log.warn('plugin servers not offered', { thread: t.id, error: r?.text ?? 'no settings proposal service' })
       } catch (e) {
         ctx.log.warn('plugin servers not offered', { thread: t.id, error: (e as Error).message })
       }

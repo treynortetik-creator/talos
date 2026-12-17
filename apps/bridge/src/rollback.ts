@@ -133,7 +133,13 @@ export async function cmdRollback(
   const mine = readGoodStarts(paths(env.home).goodStarts).filter(
     (s) => s.repo === here && s.commit !== head.out && git('cat-file', '-e', `${s.commit}^{commit}`).code === 0,
   )
-  const target = mine.find((s) => git('merge-base', '--is-ancestor', s.commit, head.out).code === 0)
+  const behind = mine.filter((s) => git('merge-base', '--is-ancestor', s.commit, head.out).code === 0)
+  // the nearest one in history, not the one recorded last: a version that started again during an earlier rollback moves to
+  // the front of the record, and must not win over a later version that sits closer to HEAD
+  const target = behind.find(
+    (s) =>
+      !behind.some((o) => o.commit !== s.commit && git('merge-base', '--is-ancestor', s.commit, o.commit).code === 0),
+  )
   if (!target) {
     throw new Error(
       // a record that is neither behind nor ahead of HEAD sits on another line of history

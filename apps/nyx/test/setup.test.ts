@@ -42,6 +42,8 @@ async function grant(user: string, revoked = false) {
   await db.admin.query("insert into nyx.oauth_clients (client_id, redirect_uris, client_name) values ('c-' || $1::text, '{https://example.com/cb}', 'Test') on conflict do nothing", [user]);
   await db.admin.query('insert into nyx.oauth_families (user_id, client_id, scope, resource, revoked_at) values ($1, $2, $3, $4, $5)',
     [user, `c-${user}`, 'nyx', `${api.origin}/mcp`, revoked ? new Date() : null]);
+  // A redeemed grant holds a refresh token; one that was only approved (code never redeemed) does not, and is not "connected".
+  await db.admin.query("insert into nyx.oauth_refresh (token_hash, family_id) select sha256(gen_random_uuid()::text::bytea), f.id from nyx.oauth_families f where f.user_id = $1 and f.client_id = $2", [user, `c-${user}`]);
 }
 const pagesOf = async (user: string) => (await db.admin.query("select * from nyx.pages where owner_user = $1 and page_type = 'page' order by created_at, title", [user])).rows;
 

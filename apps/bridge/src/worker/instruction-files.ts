@@ -8,7 +8,7 @@
 // carrying a token made for this start, so no file can close its own block or fake another's.
 import { randomBytes } from 'node:crypto'
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync } from 'node:fs'
-import { dirname, join, relative, sep } from 'node:path'
+import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 import {
   THREAD_INSTRUCTION_FILE_CAP,
   THREAD_INSTRUCTION_FILES,
@@ -38,7 +38,7 @@ export function instructionFolders(own: string, top: string | null): string[] {
   const out = [own]
   if (top) {
     const rel = relative(top, own)
-    if (rel !== '' && !rel.startsWith('..') && !rel.startsWith(sep))
+    if (rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
       for (let d = dirname(own); d.length >= top.length && out.length < MAX_FOLDERS; d = dirname(d)) {
         out.push(d)
         if (d === top) break

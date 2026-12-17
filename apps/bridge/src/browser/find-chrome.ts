@@ -11,7 +11,9 @@ export function findChromeForTesting(userHome: string): string | null {
   } catch {
     return null
   }
-  const newest = versions.sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))
+  // newest build first, by its number: a folder is `<platform>-<build>` (`mac_arm-159.0.8154.107`), and the platform word differs
+  const build = (v: string) => v.replace(/^[^0-9]*/, '')
+  const newest = versions.sort((a, b) => build(b).localeCompare(build(a), 'en', { numeric: true }))
   const arch = process.arch === 'x64' ? ['x64', 'arm64'] : ['arm64', 'x64']
   for (const v of newest)
     for (const a of arch) {

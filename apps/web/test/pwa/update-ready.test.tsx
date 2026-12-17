@@ -1,12 +1,13 @@
 // A newer build is out while this page runs an old one (src/lib/appUpdate.ts, src/features/pwa/UpdateReady.tsx). A reload
 // happens only once it would load the new build (the new worker took over, or no worker), at a safe moment, once per new
 // version; otherwise a one-tap Reload.
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useComposerStore } from '../../src/features/composer/composerStore.ts'
-import { UpdateReady } from '../../src/features/pwa/UpdateReady.tsx'
+import { registerServiceWorker } from '../../src/features/pwa/register.ts'
+import { UpdateReady, VISIBLE_RELOAD_DELAY_MS } from '../../src/features/pwa/UpdateReady.tsx'
 import {
   askWorkerForUpdate,
   checkServerVersion,
@@ -254,7 +255,7 @@ describe('UpdateReady', () => {
     expect(reload).toHaveBeenCalledTimes(1)
   })
 
-  it('not on a call, not on a hidden page, not on Settings, not with composer state; back to the front with nothing to lose, it does', () => {
+  it('not on a call, not on a hidden page, not on Settings, not with composer state; back to the front with nothing to lose, it does', async () => {
     fakeWorker(false)
     const reload = vi.fn()
     useComposerStore.setState({ replyTo: { general: { id: 'm1', author: 'agent', excerpt: 'x' } } })
@@ -271,7 +272,7 @@ describe('UpdateReady', () => {
     act(() => {
       document.dispatchEvent(new Event('visibilitychange'))
     })
-    expect(reload).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(reload).toHaveBeenCalledTimes(1), { timeout: VISIBLE_RELOAD_DELAY_MS + 1000 }) // after a beat
   })
 
   it('never on a Settings page', () => {
@@ -607,5 +608,54 @@ describe("the relay's version, read again while the page stays open", () => {
       vi.unstubAllGlobals()
       vi.useRealTimers()
     }
+  })
+})
+
+// Sign-in after a deploy: the app starts from the old worker's precache on /login (Shell, and with it UpdateReady, is behind
+// the Gate). The new worker takes the page over while the owner is still signing in; the page-start registration watches.
+describe('a hand-over that happens before UpdateReady is mounted', () => {
+  /** A container that, like the browser's, keeps listeners per event type. */
+  function container() {
+    const l: Record<string, Array<(e?: unknown) => void>> = {}
+    const add = (t: string, f: (e?: unknown) => void) => {
+      l[t] = [...(l[t] ?? []), f]
+    }
+    const c = {
+      controller: {},
+      addEventListener: add,
+      removeEventListener: (t: string, f: (e?: unknown) => void) => void l[t]?.splice(l[t].indexOf(f), 1),
+      register: async () => ({ update: async () => {} }),
+    }
+    Object.defineProperty(navigator, 'serviceWorker', { value: c, configurable: true })
+    return {
+      handOver: () => {
+        for (const f of [...(l.controllerchange ?? [])]) f()
+      },
+    }
+  }
+  it('still counts: the page on the old build reloads (or offers Reload) once the server reports the new version', async () => {
+    const w = container() // the old worker serves this page
+    await registerServiceWorker(() => {}) // page start
+    w.handOver() // the new worker claims it on /login; UpdateReady is not mounted
+    const reload = vi.fn()
+    render(
+      <MemoryRouter initialEntries={['/t/general']}>
+        <UpdateReady reload={reload} running="a446f3e" />
+      </MemoryRouter>,
+    )
+    act(() => noteServerVersion('b81c0de', 'a446f3e'))
+    expect(reload.mock.calls.length + (screen.queryByTestId('update-ready') ? 1 : 0)).toBeGreaterThan(0)
+  })
+
+  it('mounting and unmounting UpdateReady does not stop the page-level watcher', async () => {
+    const w = container()
+    await registerServiceWorker(() => {})
+    render(
+      <MemoryRouter>
+        <UpdateReady running="a446f3e" />
+      </MemoryRouter>,
+    ).unmount()
+    w.handOver()
+    expect(useAppUpdate.getState().handedOver).toBe(true)
   })
 })

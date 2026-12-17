@@ -200,6 +200,37 @@ export function pruneSnapshots(dataDir: string, keep: number, protect?: string):
   }
 }
 
+function eventSeq(db: Database.Database): number {
+  try {
+    const row = db.prepare("select seq from sqlite_sequence where name = 'core_events'").get() as
+      | { seq: number }
+      | undefined
+    const max = db.prepare('select max(seq) n from core_events').get() as { n: number | null } | undefined
+    return Math.max(row?.seq ?? 0, max?.n ?? 0)
+  } catch {
+    return 0 // no such table: nothing was issued
+  }
+}
+
+/** Raises the `core_events` AUTOINCREMENT counter in the file at `path` to at least the live database's. */
+function carrySeqForward(live: Database.Database | undefined, path: string): void {
+  if (!live) return
+  const issued = eventSeq(live)
+  if (issued <= 0) return
+  const db = new Database(path)
+  try {
+    const has = db.prepare("select 1 from sqlite_master where type = 'table' and name = 'core_events'").get()
+    if (!has) return
+    if (eventSeq(db) >= issued) return
+    const set = db.prepare("update sqlite_sequence set seq = ? where name = 'core_events'").run(issued)
+    if (set.changes === 0) db.prepare("insert into sqlite_sequence (name, seq) values ('core_events', ?)").run(issued)
+    db.pragma('wal_checkpoint(TRUNCATE)')
+    db.pragma('journal_mode = DELETE')
+  } finally {
+    db.close()
+  }
+}
+
 /** Checks the snapshot, then swaps it in for the live file. `locked` holds the exclusive lock and is closed here. */
 function swapIn(locked: Database.Database | undefined, dataDir: string, name: string): void {
   const source = join(snapshotDir(dataDir), name)
@@ -214,6 +245,9 @@ function swapIn(locked: Database.Database | undefined, dataDir: string, name: st
   const tmp = `${live}.restoring`
   copyFileSync(source, tmp)
   chmodSync(tmp, 0o600)
+  // Never hand out a seq a device may already have counted: the restored database keeps its own history, but its next seq
+  // starts past the highest one the replaced database ever issued, so a phone's catch-up cannot skip rows stored later.
+  carrySeqForward(locked, tmp)
   syncPath(tmp)
   // Out of WAL mode while the lock is held: SQLite checkpoints and removes -wal and -shm itself, and the connection that
   // still holds the old file cannot write into the new one. A stale WAL must never meet another main file.

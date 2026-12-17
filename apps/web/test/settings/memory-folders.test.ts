@@ -29,6 +29,19 @@ describe("the Mac's answer is checked", () => {
     expect(toMemoryFolders({ ...ok, saved: true }, ['notes']).saved).toBe(true)
   })
 
+  it('a folder two roots share is chosen once, so a written save is not refused', () => {
+    const f = {
+      ...ok,
+      folders: [
+        { name: 'notes', notes: 2 },
+        { name: 'journal', notes: 1 },
+      ],
+      saved: true,
+    }
+    const r = toMemoryFolders({ ...f, chosen: ['notes', 'notes', 'journal'] }, ['notes', 'journal'])
+    expect(r.chosen).toEqual(['notes', 'journal'])
+  })
+
   it("a refused save keeps the Mac's own line", () => {
     const r = toMemoryFolders({ ...ok, error: MEMORY_ROOTS_WORDING.unknown }, ['missing'])
     expect(r).toMatchObject({ saved: false, error: MEMORY_ROOTS_WORDING.unknown })

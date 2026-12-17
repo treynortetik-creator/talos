@@ -20,6 +20,7 @@ import {
   BrowserCloseFrame,
   BrowserFrameFrame,
   BrowserInputFrame,
+  BrowserInstallFrame,
   BrowserOpenFrame,
   BrowserTabsFrame,
 } from './frames-browser.ts'
@@ -1287,6 +1288,7 @@ export const frameSchemas = {
   'browser.frame': BrowserFrameFrame,
   'browser.ack': BrowserAckFrame,
   'browser.tabs': BrowserTabsFrame,
+  'browser.install': BrowserInstallFrame,
   'browser.input': BrowserInputFrame,
   'browser.closed': BrowserClosedFrame,
 } as const

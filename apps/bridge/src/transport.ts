@@ -295,16 +295,23 @@ export class LiveTransport implements Transport {
         })
         continue
       }
+      let frame: Record<string, unknown>
       try {
-        const frame = JSON.parse(row.json) as Record<string, unknown>
-        if (opts.idleOnly && !this.client.connected) continue
-        this.store.outboxAttempt(row.id)
-        this.client.send(frame)
+        frame = JSON.parse(row.json) as Record<string, unknown>
       } catch {
         // a row that is not JSON can never be sent: say so, like every other row given up on
         this.log.warn('dropping an unreadable outbox row', { type: row.type, id: row.id })
         this.store.outboxDelete(row.id)
         this.onDrop({ id: row.id, type: row.type, json: row.json, reason: 'unreadable' })
+        continue
+      }
+      try {
+        if (opts.idleOnly && !this.client.connected) continue
+        this.store.outboxAttempt(row.id)
+        this.client.send(frame)
+      } catch (e) {
+        // a store or socket error is not the row's fault: it stays queued for the next pass
+        this.log.warn('outbox row not sent this pass', { type: row.type, id: row.id, error: (e as Error).message })
       }
     }
   }

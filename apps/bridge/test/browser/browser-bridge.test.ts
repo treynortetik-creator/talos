@@ -15,7 +15,7 @@ import {
 } from '@talos-app/protocol'
 import { mkFrame, t } from '@talos-app/testkit'
 import { BROWSER_PORT } from '../../src/browser/chrome.ts'
-import { browserPlace, type ChromeLike, closeSwitchedOff } from '../../src/browser/wiring.ts'
+import { type BrowserWiringOptions, browserPlace, type ChromeLike, closeSwitchedOff } from '../../src/browser/wiring.ts'
 import { bridgeFeatures } from '../../src/handshake.ts'
 import { type Harness, startHarness, waitFor } from '../helpers.ts'
 import { FakeCdp, fakeJpeg } from './fake-cdp.ts'
@@ -28,6 +28,8 @@ class FakeKeeper implements ChromeLike {
   reachable = false
   wsUrl: string | null = null
   reason: string | null = null
+  notInstalled = false
+  rechecks = 0
   started = 0
   stopped = 0
   private changed: Array<() => void> = []
@@ -40,6 +42,9 @@ class FakeKeeper implements ChromeLike {
   }
   onChange(fn: () => void) {
     this.changed.push(fn)
+  }
+  recheck() {
+    this.rechecks++
   }
   set(up: boolean) {
     this.reachable = up
@@ -57,14 +62,14 @@ afterEach(async () => {
   cdp = undefined
 })
 
-async function start(up = true) {
+async function start(up = true, installer?: NonNullable<BrowserWiringOptions['installer']>) {
   cdp = new FakeCdp()
   const keeper = new FakeKeeper(cdp.url)
   if (up) keeper.set(true)
   h = await startHarness({
     // a relay that takes the long feature list (the newest feature is last in it)
     relay: { relayFeatures: [WIDE_FEATURES_FEATURE] },
-    bridge: { browser: { keeper } },
+    bridge: { browser: { keeper, ...(installer ? { installer } : {}) } },
   })
   return { x: h, cdp, keeper }
 }
@@ -77,8 +82,8 @@ const answered = (x: Harness, ref: unknown) =>
 const push = (x: Harness, f: Raw) => void x.relay.sendToBridge(f, { durable: false })
 const hellos = (x: Harness) => fromBridge(x, 'hello').map((f) => (f.client as { features?: string[] }).features ?? [])
 
-const openFrame = (x: Harness, id: string, ts?: string) =>
-  x.app.sign({ ...mkFrame('browser.open', {}, ts), view_id: id, max_w: 640, max_h: 400 })
+const openFrame = (x: Harness, id: string, ts?: string, extra: Raw = {}) =>
+  x.app.sign({ ...mkFrame('browser.open', {}, ts), view_id: id, max_w: 640, max_h: 400, ...extra })
 const inputFrame = (x: Harness, id: string, n: number, ev: BrowserEventT, ts?: string) =>
   x.app.sign({ ...mkFrame('browser.input', {}, ts), view_id: id, n, ev })
 const text = (s: string): BrowserEventT => ({ type: 'text', s })
@@ -281,6 +286,53 @@ describe('the browser through the bridge', () => {
     await waitFor(() => c.casting().length === 0, t(5000), 'its views ended')
     expect(fromBridge(x, 'browser.closed').at(-1)).toMatchObject({ why: 'ended', reason: keeper.reason })
     expect(hellos(x)).toHaveLength(said)
+  })
+
+  test('a missing browser that can be installed: the refusal says so, and a signed open with install:true installs it and opens', async () => {
+    let finish: () => void = () => {}
+    const heard: Array<(pct: number) => void> = []
+    const installer = {
+      installableMb: 202,
+      subscribe: (fn: (pct: number) => void) => {
+        heard.push(fn)
+        return () => {}
+      },
+      install: () => new Promise<void>((resolve) => (finish = resolve)),
+    }
+    const { x, cdp: c, keeper } = await start(false, installer)
+    keeper.notInstalled = true
+    keeper.reason = "The browser isn't installed on this computer yet."
+    const plain = vid()
+    push(x, await openFrame(x, plain))
+    await waitFor(() => fromBridge(x, 'browser.closed').length === 1, t(5000), 'the refusal')
+    expect(fromBridge(x, 'browser.closed')[0]).toMatchObject({
+      view_id: plain,
+      why: 'refused',
+      reason: "The browser isn't installed on this Mac yet.",
+    })
+    expect(fromBridge(x, 'browser.closed')[0]).not.toHaveProperty('installable_mb')
+    // the hint is its own frame, ahead of the close
+    expect(fromBridge(x, 'browser.install')).toMatchObject([{ view_id: plain, pct: 0, installable_mb: 202 }])
+    const id = vid()
+    push(x, await openFrame(x, id, undefined, { install: true }))
+    await waitFor(() => heard.length === 1, t(5000), 'the install began for this view')
+    heard[0]?.(40)
+    await waitFor(() => fromBridge(x, 'browser.install').length === 2, t(5000), 'the progress frame')
+    expect(fromBridge(x, 'browser.install')[1]).toMatchObject({ view_id: id, pct: 40 })
+    finish()
+    await waitFor(() => keeper.rechecks === 1, t(5000), 'the keeper looked again')
+    keeper.notInstalled = false
+    keeper.set(true)
+    await waitFor(() => c.casting().length === 1, t(5000), 'the screencast: the view opened by itself')
+    expect(fromBridge(x, 'browser.closed')).toHaveLength(1)
+  })
+
+  test('where the browser is looked for, an install goes into the Talos browsers folder; a Chrome the owner named is never installed over', () => {
+    const env = { userHome: '/home/alex', testRoot: undefined, home: '/home/alex/talos/app' }
+    const own = browserPlace({ ...env, browserChrome: undefined }, 'darwin', '/home/alex/talos/app')
+    expect(own?.browsersDir).toBe('/home/alex/Library/Application Support/Talos/browsers')
+    const named = browserPlace({ ...env, browserChrome: '/opt/chrome' }, 'darwin', '/home/alex/talos/app')
+    expect(named?.browsersDir).toBeUndefined()
   })
 
   test('stopping the bridge ends the views and stops the browser', async () => {

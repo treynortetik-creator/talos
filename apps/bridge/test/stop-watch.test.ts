@@ -808,3 +808,32 @@ describe('a transcript that moves', () => {
     expect(s.posts.map((p) => p.line.kind)).toEqual(['question'])
   })
 })
+
+describe('an event that predates the current run', () => {
+  test('an exit with no session ID cannot report the replacement session as exited', () => {
+    const s = setup()
+    const time = new Date(s.clock.now() - POLL).toISOString()
+    s.put(
+      fixture('tool-no-result').map((line) =>
+        JSON.stringify({ ...JSON.parse(line), sessionId: SESSION, timestamp: time }),
+      ),
+      Date.parse(time),
+    )
+    const at = s.clock.iso()
+    s.clock.advance(POLL)
+    s.setEntry({ state: 'live', started_at: s.clock.iso() })
+    s.watch.onWorkerStopped({
+      kind: 'exited',
+      thread: 'trip',
+      at,
+      sessionId: null,
+      transcriptPath: null,
+      pid: 42,
+      code: 1,
+      signal: null,
+      hostLost: false,
+      asked: null,
+    })
+    expect(s.posts.map((p) => p.line)).toEqual([])
+  })
+})

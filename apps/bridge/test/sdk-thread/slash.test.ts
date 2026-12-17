@@ -14,12 +14,12 @@ import {
   sdkCompactBoundary,
   sdkResult,
 } from '@talos-app/testkit'
-import { setMcpOff } from '../../src/mcp-off.ts'
+import { readMcpOff, setMcpOff } from '../../src/mcp-off.ts'
 import { startingOf, withOffServers } from '../../src/mcp-off-list.ts'
 import { CONTEXT_ASK_MS } from '../../src/sdk-thread/context-meter.ts'
 import type { SdkQueryFn, SdkThreadPort, StoredSdk } from '../../src/sdk-thread/port.ts'
 import { SdkThreadRunner } from '../../src/sdk-thread/runner.ts'
-import { answerSlash, SLASH_WORDS, type SlashSeat } from '../../src/sdk-thread/slash.ts'
+import { answerSlash, SLASH_WORDS, type SlashSeat, slashSeat } from '../../src/sdk-thread/slash.ts'
 import { SLASH_REPLY_MS, SlashReply } from '../../src/sdk-thread/slash-reply.ts'
 import { TraceStore } from '../../src/sdk-thread/trace.ts'
 import { readThreadNeeds } from '../../src/session/mcp-signin-needs.ts'
@@ -366,6 +366,17 @@ describe('/mcp after a restart, with a server switched off (mcp-off.json)', () =
       { name: 'files', status: 'connected' },
     ])
     expect(startingOf(q).size).toBe(0)
+  })
+
+  it('another session enabling the server does not hide it from this one, which launched with it denied (#1585)', async () => {
+    const r = mk({ mcp: LIVE })
+    setMcpOff(r.home, 'files', true)
+    await idle(r) // this session starts with `files` denied
+    setMcpOff(r.home, 'files', false) // `/mcp enable files` in another thread: the shared file no longer names it
+    expect(await r.runner.slash('trip', '/mcp')).toEqual({ ok: true, text: 'echo-test: connected\nfiles: pending' })
+    expect((await r.runner.slash('trip', '/mcp disable files')).ok).toBe(true)
+    expect(offList(r.home)).toEqual(['files'])
+    expect(await r.runner.slash('trip', '/mcp')).toEqual({ ok: true, text: 'echo-test: connected\nfiles: disabled' })
   })
 
   it('enable (later) then disable: the name is off again in mcp-off.json and the SDK is never called', async () => {
@@ -786,6 +797,8 @@ describe('/model and /effort with a seat that keeps its settings', () => {
   function settingsSeat(state: SlashSeat['state'] = 'idle') {
     const calls: string[] = []
     const typed: string[] = []
+    let saved: string | null = null
+    let live: string | undefined
     const seat: SlashSeat = {
       state,
       commands: async () => [{ name: 'model' }, { name: 'effort' }],
@@ -794,8 +807,14 @@ describe('/model and /effort with a seat that keeps its settings', () => {
         return true
       },
       settings: {
-        setModel: async (m) => void calls.push(`model:${m}`),
+        setModel: async (m) => {
+          calls.push(`model:${m}`)
+          saved = m
+          live = m ?? undefined
+        },
         setEffort: async (l) => void calls.push(`effort:${l}`),
+        savedModel: () => saved,
+        liveModel: () => live,
       },
     }
     return { seat, calls, typed }
@@ -827,12 +846,50 @@ describe('/model and /effort with a seat that keeps its settings', () => {
     expect(typed).toEqual([])
   })
 
-  it('leaves bare /model and bare /effort to the CLI, typed in as before', async () => {
+  it('leaves bare /effort to the CLI, typed in as before', async () => {
     const { seat, calls, typed } = settingsSeat()
-    await answerSlash(seat, '/model', { budgetMs: 1 })
     await answerSlash(seat, '/effort', { budgetMs: 1 })
-    expect(typed).toEqual(['/model', '/effort'])
+    expect(typed).toEqual(['/effort'])
     expect(calls).toEqual([])
+  })
+
+  it('answers a bare /model from the saved model, with no "this session only" and nothing typed (#1706)', async () => {
+    const { seat, typed } = settingsSeat()
+    await answerSlash(seat, '/model sonnet')
+    const said = await answerSlash(seat, '/model', { budgetMs: 1 })
+    expect(said.ok).toBe(true)
+    expect(said.text).toContain('sonnet')
+    expect(said.text).toContain('after a restart')
+    expect(said.text).not.toContain('this session only')
+    await answerSlash(seat, '/model default')
+    expect((await answerSlash(seat, '/model', { budgetMs: 1 })).text).toContain('the default')
+    expect(typed).toEqual([])
+  })
+
+  it('a bare /model names the live model and the saved one when they differ, and answers when the saved one cannot be read (#1706)', async () => {
+    const mk = (saved: () => string | null, live: string | undefined): SlashSeat => ({
+      state: 'idle',
+      commands: async () => [{ name: 'model' }],
+      type: () => true,
+      settings: { setModel: async () => {}, setEffort: async () => {}, savedModel: saved, liveModel: () => live },
+    })
+    const differs = await answerSlash(
+      mk(() => 'sonnet', 'opus'),
+      '/model',
+      { budgetMs: 1 },
+    )
+    expect(differs.text).toContain('opus')
+    expect(differs.text).toContain('sonnet')
+    const unread = await answerSlash(
+      mk(() => {
+        throw new Error('supervisor.json is unreadable')
+      }, 'opus'),
+      '/model',
+      { budgetMs: 1 },
+    )
+    expect(unread.ok).toBe(true)
+    expect(unread.text).toContain('opus')
+    expect(unread.text).toContain("Couldn't read the saved model")
   })
 
   it('waits for an idle session, and says so when a change fails', async () => {
@@ -846,6 +903,8 @@ describe('/model and /effort with a seat that keeps its settings', () => {
         throw new Error('no')
       },
       setEffort: async () => {},
+      savedModel: () => null,
+      liveModel: () => undefined,
     }
     expect((await answerSlash(broken.seat, '/model opus')).ok).toBe(false)
   })
@@ -866,5 +925,44 @@ describe('a command the session announced', () => {
     }
     expect(await slashAnswered(r, 'trip', '/notes')).toMatchObject({ ok: true })
     expect(typed(child).at(-1)).toBe('/notes')
+  })
+})
+
+describe('/mcp disable keeps the choice or does not toggle (#1656)', () => {
+  const seatFor = (name: string, home: string) => {
+    const servers = [{ name, status: 'connected' }]
+    const q = {
+      mcpServerStatus: async () => servers,
+      toggleMcpServer: async (_n: string, on: boolean) => {
+        servers[0]!.status = on ? 'connected' : 'disabled'
+      },
+      reconnectMcpServer: async () => {},
+      mcpClearAuth: async () => {},
+    }
+    const seat = slashSeat(
+      { id: 't1', state: 'idle', initCommands: [], q },
+      (p) => p,
+      () => true,
+      undefined,
+      undefined,
+      { keepToggle: (n, on) => setMcpOff(home, n, !on), home },
+    )
+    return { seat, servers }
+  }
+  it('a plugin server is switched off and kept', async () => {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), 'talos-slash-')))
+    const { seat, servers } = seatFor('plugin:github:github', home)
+    const a = await answerSlash(seat, '/mcp disable plugin:github:github')
+    expect(a.ok).toBe(true)
+    expect(servers[0]!.status).toBe('disabled')
+    expect(readMcpOff(home)).toContain('plugin:github:github')
+  })
+  it('a name that cannot be kept is not toggled, and the answer says why', async () => {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), 'talos-slash-')))
+    const { seat, servers } = seatFor('claude.ai S&P Global', home)
+    const a = await answerSlash(seat, '/mcp disable claude.ai S&P Global')
+    expect(a).toEqual({ ok: false, text: SLASH_WORDS.mcpNotKept('claude.ai S&P Global') })
+    expect(servers[0]!.status).toBe('connected')
+    expect(readMcpOff(home)).toEqual([])
   })
 })

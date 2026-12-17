@@ -124,7 +124,8 @@ describe('Set up my agent', () => {
     const r = await startSetup(c)
     expect(r.threadId).toBe(SETUP_THREAD_ID)
     expect(r.threadId).not.toBe(mine.id)
-    expect(c.store.getState().threads.filter((t) => t.name === 'Setup')).toHaveLength(2)
+    // two threads may not share a name, so the interview's thread is "Setup 2"
+    expect(c.store.getState().threads.find((t) => t.id === SETUP_THREAD_ID)?.name).toBe('Setup 2')
     expect(c.store.getState().messages[mine.id] ?? []).toHaveLength(0)
     expect(kickoffs(c)).toHaveLength(1)
   })

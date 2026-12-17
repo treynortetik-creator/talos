@@ -793,12 +793,15 @@ test('the far_sent_at migration of an older database keeps its rows and can run 
 test('a second starter that adds far_sent_at between the check and the ALTER does not fail', () => {
   const db = oldDb()
   try {
-    // this starter's check sees no column, as if another starter had not yet added it; the other one then adds it
+    // this starter's first check sees no column, as if another starter had not yet added it; the other one then adds it.
+    // Only the first check races: a later check (inside the upgrade's write transaction) reads the table as it is.
+    let raced = false
     const racing = new Proxy(db, {
       get(target, key) {
         if (key === 'query')
           return (sql: string) => {
-            if (!sql.includes('table_info(fleet_follow_job)')) return target.query(sql)
+            if (raced || !sql.includes('table_info(fleet_follow_job)')) return target.query(sql)
+            raced = true
             const seen = target.query(sql).all()
             target.exec('ALTER TABLE fleet_follow_job ADD COLUMN far_sent_at INTEGER')
             return { all: () => seen }

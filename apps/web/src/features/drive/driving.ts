@@ -41,7 +41,7 @@ export async function setDriving(
 }
 
 /** The `config.sync` that caused the conflict usually lands within a moment; do not wait longer than `ms`. */
-function waitForNewRev(client: Pick<TalosClient, 'store'>, ms: number): Promise<void> {
+export function waitForNewRev(client: Pick<TalosClient, 'store'>, ms: number): Promise<void> {
   if (ms <= 0) return Promise.resolve()
   const rev = client.store.getState().config?.rev
   return new Promise((resolve) => {

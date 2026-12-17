@@ -1,7 +1,9 @@
 // The named operations a `talos-app` command can ask the live bridge to do over hub.sock (R0754 step 1). The bridge's one Ed25519
 // key signs every call to the relay; a CLI command no longer loads that key, it asks the bridge, which signs. There is NO op that
 // signs bytes it is handed, none that rotates a key, and none that returns private key material: each op below is one fixed call
-// to the relay with arguments checked here.
+// to the relay with arguments checked here, except `slack_bot_token` (#1812), which is not a relay call: it hands a Slack bot token
+// to the bridge's secret store (slack-bots.ts) and answers with one fixed sentence. The token is in that op's arguments and nowhere
+// else: it is never in an answer, a refusal or a log line.
 //
 // Who may ask is decided by the hub (hub/server.ts `onCli`): the same socket as a main-session hook (0600 in a 0700 folder, the
 // bridge must be live), and a line that names a thread, a pid or a nonce is refused, so no op runs "as" a thread session. Nothing
@@ -10,6 +12,7 @@
 // command has marked it revoked here.
 import {
   type AttachmentRefT,
+  ConnId,
   DeviceId,
   type Frame,
   MAX_FRAME_BYTES,
@@ -25,6 +28,7 @@ import { workerReplyProblem } from './hub/worker-fence.ts'
 import type { PublicKeyInfo } from './keys.ts'
 import { MediaError } from './media.ts'
 import { type RelayHttp, RelayHttpError } from './relay-http.ts'
+import { isDoneSentence } from './slack-bots.ts'
 import { RelayRejectedError } from './transport.ts'
 
 export { NOT_RUNNING } from './transport.ts'
@@ -90,6 +94,8 @@ export type CliOpDeps = {
   now(): number
   /** The line said it came from a real terminal. */
   terminal?: boolean
+  /** The process at the other end of the socket carries an agent session's environment (hub/peer-agent.ts); absent = not known. */
+  peerIsAgent?: () => boolean
   /** Set by `runCliOp`: where the parity rules leave a notice for the answer. */
   noteWarning?: (line: string) => void
   /**
@@ -110,6 +116,8 @@ export type CliOpDeps = {
   ): Promise<AttachmentRefT>
   /** Sends a durable frame the way the bridge sends its own (socket and outbox, or HTTP). */
   sendDurable(frame: Frame): Promise<{ state: 'acked' | 'queued'; seq?: number }>
+  /** The Slack bot tokens (slack-bots.ts): set by the live main bridge; absent = `slack_bot_token` is refused. */
+  slackBots?: Pick<import('./slack-bots.ts').SlackBots, 'setToken' | 'removeToken'>
 }
 
 export const LAST_DEVICE = "That's the last approved device, so removing it would lock the owner out of Talos."
@@ -184,6 +192,32 @@ export const CLI_OPS: Record<string, Op> = {
   peer_link_mint: op(z.strictObject({ name: PeerName }), (d, a) => d.http.mintPeerLink(a.name), { peers: true }),
   peer_link_get: op(z.strictObject({ name: PeerName }), (d, a) => d.http.getPeerLink(a.name), { peers: true }),
   peer_rotate: op(z.strictObject({ name: PeerName }), (d, a) => d.http.rotatePeer(a.name), { peers: true }),
+  // `talos-app slack bot-token <connection> [--remove]` (#1812): the one op that is not a relay call. The token is read from the
+  // terminal by the command and arrives here in `token`; the bridge checks it with Slack and the relay and keeps it in its secret
+  // store. The answer is one fixed sentence; whatever the service throws is replaced here, so no error text can carry the token.
+  slack_bot_token: op(
+    z
+      .strictObject({ connection: ConnId, token: Str(512).optional(), remove: z.literal(true).optional() })
+      .refine((a) => (a.token === undefined) !== (a.remove === undefined), 'give a token, or remove: true, not both'),
+    async (d, a) => {
+      if (!d.slackBots) throw new OpRefusal('not_available', 'This bridge cannot keep Slack bot tokens.')
+      // the owner's, typed at a terminal (as agent-cli.ts judges): a line without the flag, or from an agent's process, is refused
+      if (d.terminal !== true || d.peerIsAgent?.() === true)
+        throw new OpRefusal(
+          'not_terminal',
+          'A Slack bot token is entered by you, at a terminal: run talos-app slack bot-token yourself.',
+        )
+      try {
+        const say =
+          a.remove === true
+            ? await d.slackBots.removeToken(a.connection)
+            : await d.slackBots.setToken(a.connection, a.token as string)
+        return { say, ok: isDoneSentence(say) }
+      } catch {
+        throw new OpRefusal('failed', 'That did not work. Nothing was changed.')
+      }
+    },
+  ),
   // A file for a CLI `codex` or `post` message: the bridge reads and uploads it. The path is judged by the same rules as for a
   // message the bridge's own agent sends (absolute, a regular file, under 50 MB, never a protected file such as a key or .env).
   media_put: op(

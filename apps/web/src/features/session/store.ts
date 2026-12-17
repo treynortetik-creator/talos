@@ -5,6 +5,7 @@ import {
   type AgentConfigT,
   type AgentsSnapshotT,
   agentsForSession,
+  backgroundStopCount,
   type CommandSourceT,
   canStopAgent,
   checkSdkMainTurnControl,
@@ -13,6 +14,7 @@ import {
   type ErrorCodeT,
   effectiveModelList,
   type FrameOf,
+  isSdkMainState,
   isStoppedAtMacReason,
   leadThreadFor,
   type McpServerEntryT,
@@ -30,8 +32,8 @@ import { useEffect, useMemo } from 'react'
 import { type StoreApi, useStore } from 'zustand'
 import { createStore } from 'zustand/vanilla'
 import {
+  NoAnswerError,
   NotSentError,
-  RequestTimeoutError,
   type TalosClient,
   TalosClientError,
   useTalos,
@@ -124,9 +126,17 @@ export function visibleAgents(s: Pick<SessionStoreState, 'agents' | 'state'>): A
   return agentsForSession(s.agents, s.state)
 }
 
-/** Stop shows only for a stoppable live row of a can_stop snapshot, with a live (fresh) mod of that session. */
-export function showsAgentStop(s: Pick<SessionStoreState, 'agents' | 'state' | 'modOnline'>, rowId: string): boolean {
-  return s.modOnline && canStopAgent(visibleAgents(s), rowId, s.state)
+/**
+ * Stop shows only for a stoppable live row of a can_stop snapshot, with a live (fresh) source of that session: a live mod, or SDK
+ * Main's own state while it is live (its host lists Main's background tasks; the bridge judges the stop again).
+ */
+export function showsAgentStop(
+  s: Pick<SessionStoreState, 'agents' | 'state' | 'modOnline' | 'phase'>,
+  rowId: string,
+): boolean {
+  return (
+    (s.modOnline || (s.phase === 'live' && isSdkMainState(s.state))) && canStopAgent(visibleAgents(s), rowId, s.state)
+  )
 }
 
 /** `ready.thread_session_states`, each parsed with the strict SessionState; an item that does not fit is dropped, never the rest. */
@@ -162,7 +172,8 @@ export type SessionController = {
   /** Subscribes to the relay frames; refcounted, returns the unsubscribe. */
   start(): () => void
   allowedModels(): string[]
-  stopTurn(threadId: string): Promise<Outcome>
+  /** `background`: idle SDK Main with live background tasks (`bg_tasks`): the signed stop the host turns into stopping all of them. */
+  stopTurn(threadId: string, background?: boolean): Promise<Outcome>
   compact(threadId: string, args?: string): Promise<Outcome>
   clear(threadId: string): Promise<Outcome>
   /** `/model x`, `/effort x`, ...: any built-in through planPaletteRun. */
@@ -218,6 +229,47 @@ function precheck(f: ControlFields, ctx: PrecheckContext): ReturnType<typeof che
   )
 }
 
+const BG_GONE_TEXT = 'Those tasks already ended. Nothing was stopped.'
+const TURN_GONE_TEXT = 'That turn already ended. Nothing was stopped.'
+/** What an idle SDK Main's Stop for its background tasks names as its turn: the session id, only while Main is idle and its snapshot lists some. */
+const bgHandle = (s: Pick<SessionStoreState, 'agents' | 'state'>) =>
+  s.state && s.state.busy !== true && backgroundStopCount(visibleAgents(s), s.state) > 0
+    ? s.state.session_id
+    : undefined
+/** The turn id a Stop names: a thread with its own session stops that worker's turn, never Main's; `background` is idle Main's handle. */
+function stopTarget(
+  config: AgentConfigT | null | undefined,
+  s: Pick<SessionStoreState, 'agents' | 'state' | 'threadStates'>,
+  threadId: string,
+  background: boolean,
+) {
+  const lead = config ? leadThreadFor(config, threadId) : undefined
+  const st = lead ? s.threadStates[lead] : s.state
+  return background ? (lead ? undefined : bgHandle(s)) : st?.turn_id
+}
+
+/** Forget the oldest timed-out control id (and its agent link), so the sets stay bounded. */
+function dropOldest(timedOut: Set<string>, agentOf: Map<string, string>, agentOwner: Map<string, string>) {
+  for (const k of timedOut) {
+    timedOut.delete(k)
+    const a = agentOf.get(k)
+    if (a !== undefined && agentOwner.get(a) === k) agentOwner.delete(a)
+    agentOf.delete(k)
+    return
+  }
+}
+
+/** Does this control id still own the row its late answer would write: its agent's row, else the panel's `last`? */
+function ownsRow(
+  id: string,
+  agentOf: Map<string, string>,
+  agentOwner: Map<string, string>,
+  lastOwner: string | undefined,
+) {
+  const a = agentOf.get(id)
+  return a ? agentOwner.get(a) === id : lastOwner === id
+}
+
 export function createSessionController(client: TalosClient, opts: ControllerOptions = {}): SessionController {
   const now = opts.now ?? Date.now
   // R4: the phone waits LONGER than the bridge's backstop (45 s; 5 min for compact and clear), so the bridge's own
@@ -245,6 +297,7 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
   const waiters = new Map<string, (o: Outcome) => void>()
   /** control id -> agent id for agent_stop, so its answer lands on that row, never on the panel's `last`. */
   const agentOf = new Map<string, string>()
+  const agentOwner = new Map<string, string>() // agent id -> the control owning its row: an older Stop's late answer is ignored
 
   const patch = (p: Partial<SessionStoreState>) =>
     store.setState((s) => {
@@ -261,6 +314,7 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
       lastOwner = controlId
       return { last: { ...o, at: now() } }
     }
+    agentOwner.set(agentId, controlId)
     return { agentOutcomes: { ...store.getState().agentOutcomes, [agentId]: { ...o, at: now() } } }
   }
 
@@ -270,19 +324,14 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
       // R4: a real answer after the phone gave up replaces the "did not answer" it showed
       if (timedOut.delete(controlId) && !(o.kind === 'error' && o.text === NO_ANSWER_TEXT)) {
         // a newer action's outcome stays: only an agent row's (its own slot) or the timeout still shown is replaced
-        if (agentOf.has(controlId) || lastOwner === controlId) patch(outcomeFor(controlId, o))
+        if (ownsRow(controlId, agentOf, agentOwner, lastOwner)) patch(outcomeFor(controlId, o))
       }
       agentOf.delete(controlId)
       return
     }
     if (ambiguous || (o.kind === 'error' && o.text === NO_ANSWER_TEXT)) {
       timedOut.add(controlId)
-      if (timedOut.size > 50)
-        for (const k of timedOut) {
-          timedOut.delete(k)
-          agentOf.delete(k)
-          break
-        }
+      if (timedOut.size > 50) dropOldest(timedOut, agentOf, agentOwner)
     }
     const t = timers.get(controlId)
     if (t) clearTimeout(t)
@@ -321,7 +370,8 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
                 { ...f, ts: new Date(now()).toISOString() },
                 now(),
                 !!s.state?.busy,
-                s.state?.turn_id,
+                s.state?.busy ? s.state.turn_id : bgHandle(s),
+                { sessionId: s.state?.session_id, tasks: bgHandle(s) !== undefined },
               )
             : precheck(f, {
                 now: now(),
@@ -346,6 +396,7 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
     }
     if (f.action === 'agent_stop') {
       agentOf.set(controlId, f.agent_id)
+      agentOwner.set(f.agent_id, controlId)
       const { [f.agent_id]: _old, ...others } = s.agentOutcomes
       patch({ pending: { ...s.pending, [controlId]: pend }, agentOutcomes: others })
     } else {
@@ -365,7 +416,7 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
           ...(e instanceof NotSentError ? { local: true } : {}),
         },
         // an acknowledgement timeout may still be followed by the Mac's result for this control id: keep it correlated
-        e instanceof RequestTimeoutError,
+        e instanceof NoAnswerError,
       )
     }
     return answered
@@ -480,24 +531,23 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
       }
     },
     allowedModels,
-    stopTurn(threadId) {
-      // a thread with its own session stops that worker's turn, never Main's
-      const config = client.store.getState().config
-      const lead = config ? leadThreadFor(config, threadId) : undefined
-      const s = lead ? store.getState().threadStates[lead] : store.getState().state
-      if (!s?.turn_id) return Promise.resolve(local('That turn already ended. Nothing was stopped.', 'turn_mismatch'))
-      return send('Stop', threadId, { action: 'stop', turn_id: s.turn_id })
+    stopTurn(threadId, background = false) {
+      const turn = stopTarget(client.store.getState().config, store.getState(), threadId, background)
+      if (!turn) return Promise.resolve(local(background ? BG_GONE_TEXT : TURN_GONE_TEXT, 'turn_mismatch'))
+      return send(background ? 'Stop background tasks' : 'Stop', threadId, { action: 'stop', turn_id: turn })
     },
     stopAgent(threadId, agentId) {
       const s = store.getState()
       if (!showsAgentStop(s, agentId)) {
         const o: Outcome = { kind: 'error', text: AGENT_GONE_TEXT, code: 'agent_not_found', local: true }
+        agentOwner.delete(agentId) // an earlier Stop's late answer must not overwrite this refusal
         patch({ agentOutcomes: { ...s.agentOutcomes, [agentId]: { ...o, at: now() } } })
         return Promise.resolve(o)
       }
       return send('Stop agent', threadId, { action: 'agent_stop', agent_id: agentId })
     },
     dismissAgentOutcome(agentId) {
+      agentOwner.delete(agentId)
       const { [agentId]: _gone, ...rest } = store.getState().agentOutcomes
       patch({ agentOutcomes: rest })
     },

@@ -40,6 +40,8 @@ type Track = {
   q: SdkQuery | null
   /** When each window (by its kind in the file) was last reported, epoch ms: only a window an event or the probe carried is moved. */
   times: Map<string, number>
+  /** The ids of the windows an event of this track carried (a window only seeded from the old file was not given by any). */
+  given: Set<string>
 }
 
 export type UsageRecorderDeps = {
@@ -103,6 +105,7 @@ export class SdkUsageRecorder {
       probed: false,
       q,
       times,
+      given: new Set(),
     }
     this.tracks.set(thread, t)
     return t
@@ -149,7 +152,10 @@ export class SdkUsageRecorder {
     t.limits = settled(
       applyUsageLimitsUpdate({ previous: t.limits, update: { windows: got.windows }, checkedAt: now }) ?? t.limits,
     )
-    for (const w of got.windows) t.times.set(fileKind(w.id), this.d.clock.now())
+    for (const w of got.windows) {
+      t.times.set(fileKind(w.id), this.d.clock.now())
+      t.given.add(w.id)
+    }
     this.write(thread, t)
   }
 
@@ -177,7 +183,7 @@ export class SdkUsageRecorder {
         const published = t.limits
         const resolved = resolveUsageLimitsAfterProbe({ published, probed: probe.limits }) ?? probe.limits
         const eventsWon = published !== undefined && resolved.windows === published.windows
-        const ids = new Set(published?.windows.map((w) => w.id))
+        const ids = t.given
         // the probe is newer than what the events gave: its windows replace theirs by id; older: it only adds a window they never gave.
         // Either way a window the probe did not name stays (a model's own weekly window an event gave)
         const take = eventsWon ? probe.limits.windows.filter((w) => !ids.has(w.id)) : probe.limits.windows

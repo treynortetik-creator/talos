@@ -544,3 +544,71 @@ describe('1760 review: the recovery itself meets faults', () => {
     b.close()
   })
 })
+
+describe('1771 follow-ups of 1760', () => {
+  test('(1) a resume repeat that fails does not use up "as you asked": the next message that gets there says it', async () => {
+    await hub()
+    await parked()
+    await parkedSecond()
+    emitting()
+    mode.fail = true
+    failInsert([B1], 1) // A1's row is written, B1's insert throws
+    await fromLine()
+    await pump(() => expect(lines()).toHaveLength(1), 6_000)
+    expect(store().hasMainHandover(A1)).toBe(true)
+    expect(store().hasMainHandover(B1)).toBe(false)
+    router().close()
+    // the new run: Main refuses A1 and accepts B1
+    const got: Notification[] = []
+    const b = new Router(
+      ctx(),
+      async (n) => {
+        if (n.meta.message_id === A1) throw new Error('main did not answer')
+        got.push(n)
+      },
+      { store: store() },
+    )
+    b.resume()
+    for (let i = 0; i < 6; i++) await look(b, 40_000)
+    expect(got.map((n) => n.meta.message_id)).toEqual([B1])
+    expect(systemRows().filter((s) => s.includes('as you asked'))).toHaveLength(1)
+    b.close()
+  })
+
+  test('(2) a row insert that keeps failing is counted as a try: the give-up line comes after the cap', async () => {
+    await hub()
+    await parked()
+    emitting()
+    mode.fail = true
+    const st = store()
+    const original = st.beginMainHandover
+    st.beginMainHandover = () => {
+      throw new Error('disk is busy')
+    }
+    await fromLine()
+    await pump(() => expect(lines()).toHaveLength(1), 6_000)
+    let calls = 0
+    const real = st.beginMainHandover
+    st.beginMainHandover = (...a: Parameters<typeof real>) => {
+      calls++
+      return real(...a)
+    }
+    for (let i = 0; i < 30; i++) await tick(600_000)
+    const before = calls
+    for (let i = 0; i < 10; i++) await tick(600_000)
+    expect(calls).toBe(before) // given up: no more inserts
+    expect(calls).toBeLessThanOrEqual(5)
+    expect(systemRows().some((s) => s.includes('stopped trying'))).toBe(true)
+    // the line says it is kept: the disk heals, more looks run, and the next start still hands it to Main
+    st.beginMainHandover = original
+    for (let i = 0; i < 3; i++) await tick(600_000)
+    expect(store().offer(A1)).toBeTruthy()
+    router().close()
+    const got: Notification[] = []
+    const b = new Router(ctx(), async (n) => void got.push(n), { store: store() })
+    b.resume()
+    for (let i = 0; i < 6; i++) await look(b, 40_000)
+    expect(got.map((n) => n.meta.message_id)).toEqual([A1])
+    b.close()
+  })
+})

@@ -114,6 +114,7 @@ public final class AutoUpdater: @unchecked Sendable {
     /// Main still runs older bridge code than `commit`: restart it onto the release (the supervisor's own restart, once per commit,
     /// when nobody is typing and the restart check says it comes back).
     public var restartMainForUpdate: @Sendable (_ commit: String) -> Void = { _ in }
+    public var mainOnSdk: @Sendable () -> Bool = { false }
     /// After a rollback: whether the live bridge still runs other code than `commit` (the checkout's HEAD now).
     public var bridgeNotOn: @Sendable (_ commit: String) -> Bool = { _ in false }
     /// Main cold-restarted onto the checkout's `commit` (`Supervisor.restartMain(onto:)`).
@@ -156,7 +157,7 @@ public final class AutoUpdater: @unchecked Sendable {
     public var offline: @Sendable () -> Bool = { false }
     /// 0 up to 1, for the check's jitter.
     public var random: @Sendable () -> Double = { Double.random(in: 0..<1) }
-    public var awake: @Sendable () -> Double = { Double(clock_gettime_nsec_np(CLOCK_MONOTONIC)) / 1e9 }
+    public var awake: @Sendable () -> Double = { AutoUpdater.awakeSeconds() }  // not counting sleep (AutoUpdaterClock.swift)
     public var wall: @Sendable () -> Double = { Date().timeIntervalSince1970 }
     /// The kernel's start time of a process (nil: gone): the swap is known by its pid AND this.
     public var processStart: @Sendable (Int32) -> Double? = { ProcessInspect.basic($0)?.startTime }
@@ -555,24 +556,6 @@ public final class AutoUpdater: @unchecked Sendable {
     }
   }
 
-  /// Versions the health gate rolled back, to when (wall seconds): skipped for `AutoUpdate.skipFor`, then tried once more.
-  private func skippedVersions() -> [String: Double] {
-    guard let d = FileManager.default.contents(atPath: skippedPath), d.count < 16_384,
-      let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
-    else { return [:] }
-    return o.compactMapValues { ($0 as? NSNumber)?.doubleValue }
-  }
-
-  private func skip(_ version: String) {
-    var s = skippedVersions()
-    s[version] = hooks.wall()
-    if s.count > 20 { s = [version: s[version]!] }
-    if let d = try? JSONSerialization.data(withJSONObject: s, options: [.sortedKeys]) {
-      try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-      try? AtomicFile.write(d, to: skippedPath, mode: 0o600)
-    }
-  }
-
   /// Why the update must not go on now: the owner wrote since the notice, or a look is not quiet. nil: go on.
   private func interrupted(owner: String?) -> [UpdateWaitReason]? {
     let nowOwner = hooks.ownerActivity()
@@ -587,6 +570,7 @@ public final class AutoUpdater: @unchecked Sendable {
     forced = false
     audit("postponed", ["version": ready.manifest.version, "why": UpdateWaitReason.logText(why)])
     if say { hooks.post(AutoUpdate.postponedLine(ready.manifest.version)) }
+    sayPostponed(ready, reasons: why)
     phase = .waiting(ready, QuietWait(since: ready.readyAt), notBefore: hooks.awake() + options.postponeFor)
   }
 
@@ -876,7 +860,7 @@ public final class AutoUpdater: @unchecked Sendable {
     }
     p.helper_pid = pid
     p.bridge_on_target = !hooks.bridgeNotOn(m.gitSha); p.helper_on_target = hooks.helperRunsCommit(m.gitSha)  // #1871: seen now, before the swap
-    p.helper_started = hooks.processStart(pid)
+    p.helper_started = hooks.processStart(pid); p.main_runtime = hooks.mainOnSdk() ? "sdk" : "cli"  // what Main ran as at the swap
     // the 30-minute cap is the swap's own: it counts from here, not from the prepare before it
     p.started_at = ISOTime.string(hooks.wall())
     _ = writePending(p)
@@ -944,7 +928,9 @@ public final class AutoUpdater: @unchecked Sendable {
       return false
     case .updated:
       audit("updated", ["version": p.version, "from": p.old_version])
+      noteKitWarning(result, version: p.version)  // before the line: the warning row first (AutoUpdaterRecords.swift)
       hooks.post(AutoUpdate.updatedLine(p.version))
+      sayKitWarning(result, version: p.version)
       settleRestartedThreads(version: p.version, from: p.old_version)
       hooks.draftSettled(p.version, .updated)
       setStatus(.done(version: p.version))

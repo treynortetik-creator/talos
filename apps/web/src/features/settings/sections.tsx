@@ -10,7 +10,7 @@ import { detectShell } from '../../lib/native/detect.ts'
 import { type MacNotifyPermission, useMacNotifyPermission } from '../../lib/native/notifyPermission.ts'
 import { isNativeShell } from '../../lib/native.ts'
 import { onIphone } from '../../lib/onIphone.ts'
-import { chatSoundsOn, getPlatform, setChatSounds } from '../../lib/platform.ts'
+import { getPlatform, setChatSounds, useChatSounds } from '../../lib/platform.ts'
 import { useStorage } from '../../lib/storageContext.tsx'
 import {
   CODE_FONTS,
@@ -46,6 +46,7 @@ import { AlwaysAllowedSection } from './AlwaysAllowedSection.tsx'
 import { ChatWidthRow } from './ChatWidthRow.tsx'
 import { DeviceRow } from './DeviceRow.tsx'
 import { ExtraLockSwitch } from './ExtraLockSwitch.tsx'
+import { RestoreDeviceDefaults } from './RestoreDeviceDefaults.tsx'
 import { SettingsLockSwitch } from './SettingsLockSwitch.tsx'
 import { ThemePicker } from './ThemePicker.tsx'
 import { TrustModeSwitch } from './TrustModeSwitch.tsx'
@@ -381,7 +382,7 @@ export function NotificationsSection({ readOnly }: SectionProps) {
   const client = useTalosClient()
   const config = useTalos((s) => s.config)
   const threads = useTalos((s) => s.threads)
-  const [sounds, setSounds] = useState(chatSoundsOn)
+  const sounds = useChatSounds()
   const push = usePushState()
   const install = getPlatform().installState()
   const ios = getPlatform().isIos()
@@ -424,14 +425,7 @@ export function NotificationsSection({ readOnly }: SectionProps) {
             A tap when you send and a pluck when Talos replies in your open thread.
           </span>
         </span>
-        <Switch
-          id="chat-sounds"
-          checked={sounds}
-          onCheckedChange={(on) => {
-            setChatSounds(on)
-            setSounds(chatSoundsOn())
-          }}
-        />
+        <Switch id="chat-sounds" checked={sounds} onCheckedChange={setChatSounds} />
       </Row>
       {ios && !inShell && install !== 'installed' && (
         <p className="m-0 rounded-card border border-line bg-surface p-3 text-sm">
@@ -750,6 +744,7 @@ function CodeTypeRow() {
       <h3 className="m-0 mt-2 text-base font-medium">Code font and size</h3>
       <div className="flex flex-wrap items-center gap-2">
         <select
+          id="code-font"
           aria-label="Code font"
           value={font}
           onChange={(e) => setCodeFont(e.target.value as CodeFont)}
@@ -801,9 +796,11 @@ export function AppearanceSection(p: SectionProps) {
   return (
     <section aria-labelledby="appearance" className="flex flex-col gap-3">
       <H>
-        <span id="appearance">Appearance</span>
+        <span id="appearance" tabIndex={-1}>
+          Appearance
+        </span>
       </H>
-      <div role="radiogroup" aria-label="Theme" className="flex gap-2">
+      <div id="theme" role="radiogroup" aria-label="Theme" className="flex gap-2">
         {THEMES.map((t) => (
           <Button
             key={t.id}
@@ -824,7 +821,7 @@ export function AppearanceSection(p: SectionProps) {
         </Row>
       )}
       <h3 className="m-0 mt-2 text-base font-medium">Text size</h3>
-      <div role="radiogroup" aria-label="Text size" className="flex flex-wrap gap-2">
+      <div id="text-size" role="radiogroup" aria-label="Text size" className="flex flex-wrap gap-2">
         {TEXT_SIZES.map((t) => (
           <label
             key={t.id}
@@ -848,7 +845,7 @@ export function AppearanceSection(p: SectionProps) {
       <ChatWidthRow />
       <CodeTypeRow />
       <h3 className="m-0 mt-2 text-base font-medium">Icon tiles</h3>
-      <div role="radiogroup" aria-label="Icon tiles" className="flex flex-wrap gap-2">
+      <div id="icon-tiles" role="radiogroup" aria-label="Icon tiles" className="flex flex-wrap gap-2">
         {TILES.map((t) => (
           <Button
             key={t.id}
@@ -874,6 +871,7 @@ export function AppearanceSection(p: SectionProps) {
       <Suspense fallback={null}>
         <LookRow />
       </Suspense>
+      <RestoreDeviceDefaults />
     </section>
   )
 }

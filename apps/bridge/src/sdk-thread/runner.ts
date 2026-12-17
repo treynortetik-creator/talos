@@ -1,9 +1,8 @@
-// The SDK thread runner: one long-lived Agent SDK `query()` per thread whose runtime is `sdk`, inside the bridge, next to (never inside)
-// the pane engine. The thread gets the same inputs and outputs as a pane thread: the hub queues its messages, the runner types the
-// same pointer line into the session's input stream, and the agent reads its inbox and replies with the same talos-app tools. It
-// follows the pane engine's rules where they apply (docs: specs/sdk-ab-thread.md, Decision 4): the live cap (one count with the panes),
-// the idle park, the crash loop. The usage governor is the router's own decision, taken before a message is handed over. A turn that a
-// crash or restart cut is run again once if text only (rerun.ts). A thread that is not `sdk` is never started here; it changes owner only through `switchOut`.
+// The SDK thread runner: one long-lived Agent SDK `query()` per thread whose runtime is `sdk`, inside the bridge, next to (never inside) the pane engine.
+// The thread gets the same inputs and outputs as a pane thread: the hub queues its messages, the runner types the same pointer line into the session's
+// input stream, and the agent reads its inbox and replies with the same talos-app tools. It follows the pane engine's rules where they apply (docs: specs/sdk-ab-thread.md,
+// Decision 4): the live cap (one count with the panes), the idle park, the crash loop. The usage governor is the router's own decision, taken before a message is handed over.
+// A turn that a crash or restart cut is run again once if text only (rerun.ts). A thread that is not `sdk` is never started here; it changes owner only through `switchOut`.
 import {
   CAP_HOLD_MS,
   DEFAULT_IDLE_PARK_MIN,
@@ -12,11 +11,12 @@ import {
   type WorkerEntryT,
   type WorkerThread,
 } from '@talos-app/protocol'
-import { setMcpOff } from '../mcp-off.ts'
+import { launchOffOf, setMcpOff } from '../mcp-off.ts'
 import { crashLooping, type Handoff, type WorkerAsked, type WorkerEvent } from '../worker-lifecycle/index.ts'
 import { askCallbacks, type ToolAsks, withoutCanUseToolShadowedWarning } from './ask-wire.ts'
 import { accountProblem, accountSentence, olderVersion, pinnedClaudeVersion } from './checks.ts'
 import { isNativeMaintenanceCommand } from './command-policy.ts'
+import { withCronWatch } from './cron-hook.ts'
 import { DEFAULT_BOUNDS, type GroupBounds, stopGroup } from './group.ts'
 import { sdkInput, userText } from './input.ts'
 import { SdkOptionsRefused } from './options.ts'
@@ -60,7 +60,7 @@ import { answerSlash, initCommandNames, type SdkCommandInfo, type SlashAnswer, s
 import * as retry from './start-retry.ts'
 import { FILE_STATE, moveTo, SDK_SLOT_STATES, type SdkState, stateFromFile } from './states.ts'
 import { noSteer, releaseSteer, steerEcho, steerInto, steerResult } from './steer.ts'
-import { emptyTaskNotification, sdkStopLine, steerSilenceLine } from './stop-reason.ts'
+import { capLoopLine, emptyTaskNotification, sdkStopLine, steerSilenceLine, turnCutLine } from './stop-reason.ts'
 import { judgeTurn, noteRoot, startsTurn } from './unclaimed.ts'
 
 export type { NotifyResult } from './runner-util.ts'
@@ -508,6 +508,7 @@ export class SdkThreadRunner {
     if (max !== null && this.liveCount() + (p.liveElsewhere?.() ?? 0) >= max) {
       const victim = idleVictim(this.recs.values())
       if (!victim) return hold('cap')
+      this.say(victim.id, capLoopLine(this.thread(victim.id)?.name || victim.id, victim.hasCrons)) // a loop lives only in the child
       await this.endChild(victim, 'cap', 'parked')
       return cancelled() ?? this.begin(rec, thread)
     }
@@ -551,7 +552,7 @@ export class SdkThreadRunner {
       delete rec.reportedMode
       rec.mode = options.permissionMode
       options = {
-        ...options,
+        ...withCronWatch(options, rec, () => rec.gen === gen),
         ...askCallbacks(rec.asks, () => rec.gen === gen, p.audit, rec.id),
         spawnClaudeCodeProcess: (o) => {
           if (rec.gen !== gen || rec.ending || this.detached) throw new Error('this start was replaced')
@@ -585,6 +586,7 @@ export class SdkThreadRunner {
       return 'failed'
     }
     rec.q = q
+    launchOffOf(q, this.p.homePaths.home) // what this session starts denied, pinned now (mcp-off-list.ts)
     void this.pump(rec, q, gen)
     // the account is read BEFORE the first pointer (or a replayed turn): only the owner's own paid login goes on
     try {
@@ -773,11 +775,12 @@ export class SdkThreadRunner {
 
   private waitToPark(rec: Rec, why: NonNullable<Rec['parkAfterTurn']>): void {
     deferPark(rec, why, this.p.clock, () => {
-      if (rec.state === 'running' && rec.parkAfterTurn) this.finishPark(rec, rec.parkAfterTurn)
+      if (rec.state === 'running' && rec.parkAfterTurn) this.finishPark(rec, rec.parkAfterTurn, true) // the wait ran out: the turn is cut
     })
   }
 
-  private finishPark(rec: Rec, why: WorkerAsked): void {
+  private finishPark(rec: Rec, why: WorkerAsked, cut = false): void {
+    if (cut) this.say(rec.id, turnCutLine(why)) // the thread is told, as the pane engine does
     if (rec.parkAfterTurn === 'restart' && !this.draining && this.p.runtime(rec.id) === 'sdk')
       void this.restart(rec.id, false)
     else void this.endChild(rec, why, 'parked')
@@ -954,7 +957,7 @@ export class SdkThreadRunner {
     const min = this.thread(rec.id)?.idleParkMin ?? DEFAULT_IDLE_PARK_MIN
     rec.idleTimer = this.p.clock.setTimeout(() => {
       rec.idleTimer = null
-      if (rec.state === 'idle' && !rec.owed) void this.endChild(rec, 'idle', 'parked')
+      if (rec.state === 'idle' && !rec.owed && !rec.hasCrons) void this.endChild(rec, 'idle', 'parked')
     }, min * 60_000)
   }
 
@@ -981,9 +984,7 @@ export class SdkThreadRunner {
     if (text) void this.p.post(thread, text).catch(() => undefined)
   }
 
-  private thread(id: string): WorkerThread | undefined {
-    return this.p.threads()?.find((t) => t.id === id)
-  }
+  private readonly thread = (id: string): WorkerThread | undefined => this.p.threads()?.find((t) => t.id === id)
 
   /** A session's record, made `off` the first time a thread is seen. */
   private recOf(thread: WorkerThread): Rec {

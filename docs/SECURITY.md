@@ -277,7 +277,7 @@ expiry on the key and no notice when a phone starts using it.
 - **What you see before you tap.** The notification shows the card's words, cut when they do not fit: a long body, an
   attachment or a hidden part may not be on screen, and the tap still approves the whole card.
 - **Still answered in the app:** a menu (dialog) card, a screen-access consent, a permission-mode change, a card with
-  `talos-app` commands, an offer to send a turn again, a session error, a peer address, and a permission prompt whose
+  `talos-app` commands, an offer to send a turn again, a session error, a peer address, a Slack reply as the bot, and a permission prompt whose
   request id repeated (it has no Allow anywhere).
 - **What it needs.** Message text on (the default) with a notification grant still in force, so the app opened within the
   last 30 days, and a relay and Mac that know the certificate.
@@ -407,7 +407,7 @@ the backstop: it cannot stop a change, it tells the owner about one.
   `relay update`, `relay auto on` and `relay disconnect` follow the `peer link` gate (the lock, outside text); `relay auto off` is
   always allowed. Railway's address (and the releases list's) is fixed in code: no environment variable or file changes it, only a seam test code sets, since whoever picks that address receives the token. The guards keep a session from reading or writing anything in `secrets/` (the secret store's files on a computer with no keyring), from writing `relay-connect.json`, `relay-auto.json` and the per-ref marks in `relay-connect-refs/` (read-only) (by a path, or by a bare or relative name resolved from the folder the command runs in) and from naming `relay-redeploy-request.json` and `-result.json` at all; a thread row never carries the Mac app's free error text, only the fixed line for its code. A relay the Mac app set up never gives the bridge a
   token: the app redeploys and answers through a result file (docs/deploy-railway.md).
-- **Terminal check.** `enroll`, `rotate`, `trust on` and `relay connect` (it keeps a Railway token) refuse when stdin or stdout is not a
+- **Terminal check.** `enroll`, `rotate`, `trust on`, `relay connect` (it keeps a Railway token) and `slack` (`slack bot-token`, it keeps a Slack bot token) refuse when stdin or stdout is not a
   terminal: what decides who the owner is (owner ruling 2026-11-14 keeps these until he decides on adding devices). `devices`, `peer` and `sandbox`
   are the agent's own unless "Lock Talos settings" is on (owner ruling 2026-11-19, `agent-cli.ts`; `sandbox on|off|status` is the OS sandbox switch below, and `sandbox off` is also held to the outside-text check): `peer link|accept|create|add|list|remove|rotate|secret-forget`
   and `devices list|revoke` run from a session with no terminal, and refuse with the one lock sentence while the lock is on; a terminal runs
@@ -917,6 +917,52 @@ Until these are closed, treat the lock as one more layer, not a wall: keep threa
   a Windows PC has none. Claude Code's network allow-list is left at its default, and in `bypassPermissions` mode it does not apply
   (an unlisted domain is reached without a prompt). A session that starts with the owner's own `--settings` has no guards and no
   sandbox for that launch (said in a warning). The bridge's own writes are not sandboxed (it is not started through Claude Code).
+
+## Slack bot tokens (#1812)
+
+A Slack bot connection lets the owner's agent answer as the bot, so the bot's token (the `xoxb-` one) is a credential that must never
+reach the model, a log or the relay. Where it lives and where the guarantee stops:
+
+- **Where it lives.** Only on the owner's computer, in the bridge's secret store (the macOS Keychain, the Secret Service, or a 0600 file
+  under the Talos home on a computer with neither), service `talos-slack-bot`, account `<connection id>`, with the `{user_id, team_id}`
+  Slack reported for it. The relay never gets it: it keeps only the Signing Secret and the ids it learned from the connection's own events.
+- **How it gets there.** `talos-app slack bot-token <connection>` reads it at a prompt with echo off (a terminal only; never argv, never
+  the environment) and hands it to the running bridge over `hub.sock` as one op, `slack_bot_token`. Only Main may ask. The bridge calls
+  Slack's `auth.test` with it and the relay's signed read of the connection, and stores it only when both name the same bot and the same
+  workspace. The command is on the terminal-only list, so an agent's shell is denied it.
+- **Where it goes.** The token is read into exactly one place: the Authorization header of the fetch that checks it. Slack's answers are
+  mapped by their `error` code to fixed sentences and a failed fetch by its class, so no text from Slack, the network or an error is kept.
+  Two nets sit under that: `redact()` blanks anything shaped like a Slack token (`xox[abprs]-...`), and the bridge's logger runs its
+  credential rules (not the generic long-string rule, so ids and hashes stay readable) on every message and every string in a log line's fields. A test drives success, every error code, a network error and `talos-app doctor` with a
+  sentinel token and finds it nowhere but the fake fetch's header.
+- **The shell guard.** Two layers, both for every session (Main, threads and workers). The permission deny list refuses
+  `security find-generic-password`, `security dump-keychain`, `secret-tool lookup` and `secret-tool search`, but those are prefix rules:
+  `/usr/bin/security ...`, `security -q ...` and `bash -c '...'` pass them. So the shell guard (`apps/bridge/src/guards/secret-store.ts`) also looks at the
+  words of each command (so a reserved word, a brace, a leading `!`, a wrapper with options, `find -exec` or `xargs` before it hides
+  nothing), inside `sh -c`, `eval` and `$(...)`, and for a shell fed text through a pipe (`echo '...' | sh`), and refuses `security` with `find-generic-password`,
+  `find-internet-password`, `find-key`, `dump-keychain` or `export` (or `-i`, which reads its verbs from stdin), `secret-tool` with
+  `lookup` or `search`, `gdbus`, `busctl` and `dbus-send` that name `org.freedesktop.secrets` or `Secret.Service`/`Secret.Item`. `--help` or
+  `-h` alone after the verb reads nothing and is allowed, and a command that only mentions the item's name (a `grep`, a commit message)
+  is not refused. Like the other shell rules above, this is a pattern guard that raises the
+  cost for a session acting through Claude Code's tools. It is not a wall: a name built at run time, base64, a script file or an
+  interpreter's own string handling (a Python `keyring` call, say) passes it. The file fallback is covered by the Read denies on `secrets/`.
+- **Who may enter a token.** The op is refused at the hub unless the line says `terminal: true`, and also when the process at the other end
+  of the socket (its pid is the kernel's) has `CLAUDECODE` or `TALOS_APP_WORKER_NONCE` in its environment. The op still trusts a
+  same-user socket client that claims a terminal and has a clean environment. On a Mac, `ps -E` may show no environment for another
+  process; if so the agent check does nothing there and the op trusts `terminal: true` alone (an unreadable peer is allowed on a Mac). On Linux the
+  same-user `/proc/<pid>/environ` is always readable, so a peer whose environment cannot be read (or whose pid is unknown) is refused:
+  the check fails closed. That is the same trust `hub.sock` gives every other op, and
+  the 0600 socket in a 0700 folder is the only fence.
+- **Revoke and rotate.** A connection the relay says is gone (the exact `not_a_bot_connection` 404; any other answer means "cannot be asked
+  right now" and keeps the token) loses its token. A token Slack stops accepting (`invalid_auth`, `token_revoked`, `account_inactive`), or
+  one that no longer fits the bot the relay learned, makes the connection's status `invalid`.
+
+**Where the guarantee stops.** These are guards on Talos's own sessions and its own output. A process running as the owner outside
+Talos's guards (a terminal the owner opened, another program, an agent started without Talos's deny rules) can still read the Keychain or
+the Secret Service, and can read a 0600 fallback file. A session that was started before the guards were installed, or with them
+switched off, is not covered by the deny list. A token the owner types or pastes anywhere else (into a chat, a note or a file the agent can
+read) is outside all of this; the prompt exists so that it need not be. And whoever holds a valid token can use Slack's own API with
+whatever scopes the app has: revoke it in Slack's app settings if it may have leaked.
 
 ## What this does not protect against
 

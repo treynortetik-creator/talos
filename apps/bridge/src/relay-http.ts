@@ -2,6 +2,7 @@
 // The live bridge uses it as a fallback when the socket is down; headless processes and the CLI use nothing else.
 import {
   type Frame,
+  NOT_A_BOT_CONNECTION,
   type PeerCreatedT,
   PeerLinkState,
   type PeerLinkStateT,
@@ -9,6 +10,10 @@ import {
   RELAY_DESCRIPTOR_PATH,
   RelayDescriptorRead,
   type RelayDescriptorReadT,
+  SlackBotConnection,
+  type SlackBotConnectionT,
+  SlackBotListItem,
+  type SlackBotListItemT,
   signBridgeHttp,
 } from '@talos-app/protocol'
 import type { z } from 'zod'
@@ -297,6 +302,42 @@ export class RelayHttp {
     if (!res.ok)
       throw new RelayHttpError(res.status, `digest fetch failed: ${res.status}`, undefined, responseDate(res))
     return res.json()
+  }
+
+  /**
+   * GET /bridge/slack-bot/:conn_id (#1812): a Slack bot connection and the ids the relay learned. `gone` ONLY for the 404 whose body is
+   * exactly `{"error":"not_a_bot_connection"}`: a plain 404 (a relay without the route), a 5xx or a body that does not parse is an
+   * error, so a relay that cannot be asked right now never makes the bridge delete a stored token.
+   */
+  async getSlackBot(connId: string): Promise<{ kind: 'found'; bot: SlackBotConnectionT } | { kind: 'gone' }> {
+    const path = `/bridge/slack-bot/${encodeURIComponent(connId)}`
+    const res = await this.request('GET', path)
+    if (res.status === 404) {
+      let body: unknown
+      try {
+        body = await res.json()
+      } catch {
+        body = undefined
+      }
+      const keys = body && typeof body === 'object' ? Object.keys(body) : []
+      if (keys.length === 1 && (body as Record<string, unknown>).error === NOT_A_BOT_CONNECTION.error)
+        return { kind: 'gone' }
+      throw new RelayHttpError(404, 'slack bot read -> 404', undefined, responseDate(res))
+    }
+    if (res.status !== 200)
+      throw new RelayHttpError(res.status, `slack bot read -> ${res.status}`, undefined, responseDate(res))
+    const bot = SlackBotConnection.safeParse(await res.json().catch(() => undefined))
+    if (!bot.success) throw new RelayHttpError(200, 'slack bot read: the answer was not a bot connection')
+    return { kind: 'found', bot: bot.data }
+  }
+
+  /** GET /bridge/slack-bots (#1812): the owner's Slack bot connections, no learned ids. */
+  async listSlackBots(): Promise<SlackBotListItemT[]> {
+    const res = await this.request('GET', '/bridge/slack-bots')
+    if (!res.ok) throw new RelayHttpError(res.status, `slack bots list -> ${res.status}`, undefined, responseDate(res))
+    const list = SlackBotListItem.array().safeParse(await res.json().catch(() => undefined))
+    if (!list.success) throw new RelayHttpError(200, 'slack bots list: the answer was not a list')
+    return list.data
   }
 
   enroll(body: { code_id: string; code_auth_hash: string; expires_at: string; label?: string }) {

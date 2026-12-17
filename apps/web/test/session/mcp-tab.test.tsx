@@ -79,6 +79,41 @@ const servers: McpServerEntryT[] = [
 const row = (name: string) => screen.getByText(name).closest('[data-testid="mcp-row"]') as HTMLElement
 
 describe('Tools tab on an SDK Main', () => {
+  describe("Talos's own server (#1887)", () => {
+    const own = (status: McpServerEntryT['status']): McpServerEntryT[] => [
+      { name: 'talos-app', status, scope: 'project' },
+      ...servers,
+    ]
+    it('shows a failed talos-app row with the warning tone and no switch', () => {
+      mount({ servers: own('failed') })
+      const r = row('talos-app')
+      expect(r.textContent).toContain('Failed')
+      expect(within(r).getByText('Failed').className).toContain('text-warn')
+      expect(within(r).queryByRole('switch')).toBeNull()
+      expect(within(r).queryByRole('button')).toBeNull()
+      expect(r.textContent).toContain('always on')
+      expect(r.textContent).toMatch(/can.t be turned off/)
+    })
+    it('shows a pending talos-app row in the neutral tone, with no switch', () => {
+      mount({ servers: own('pending') })
+      const r = row('talos-app')
+      expect(within(r).getByText('Starting').className).not.toContain('text-warn')
+      expect(within(r).queryByRole('switch')).toBeNull()
+    })
+    it('shows a needs-auth talos-app row without a Sign in button', () => {
+      mount({ servers: own('needs-auth') })
+      expect(within(row('talos-app')).queryByRole('button')).toBeNull()
+    })
+    it('still gives other servers their switch, and a click on talos-app sends nothing', () => {
+      const { ctl } = mount({ servers: own('connected') })
+      const run = vi.spyOn(ctl, 'runPalette')
+      expect(within(row('notes')).getByRole('switch')).toBeTruthy()
+      fireEvent.click(row('talos-app'))
+      fireEvent.keyDown(row('talos-app'), { key: ' ' })
+      expect(run).not.toHaveBeenCalled()
+    })
+  })
+
   it('shows the Claude account connectors in their own group, apart from the servers of this Mac', () => {
     mount({ servers })
     const own = screen.getByTestId('mcp-group-own')

@@ -4,9 +4,12 @@
 // `mcp_sign_in_start`, and only that signed frame makes the session ask for a page (mcp-signin-reads.ts). The agent cannot raise or
 // forge it: the row is the bridge's own (CARD_KIND_TABLE.mcp_signin is bridge-only) and the files the list travels in are denied to every
 // session (mcp-signin-files.ts).
+import { join } from 'node:path'
 import { MCP_SERVER_NAME_MAX, type MessageActionT } from '@talos-app/protocol'
 import { type BridgeContext, defaultThreadRef, postSystemNotice, threadRef } from './context.ts'
+import { readJsonFile, writeJsonAtomic } from './fsutil.ts'
 import { sdkMainState } from './main-wake.ts'
+import { MCP_SIGNIN_RAISED_FILE } from './mcp-signin-files.ts'
 import { readMcpNeeds, readThreadNeeds } from './session/mcp-signin-needs.ts'
 
 /** A card that could not be posted is tried again after this. */
@@ -15,6 +18,40 @@ export const MCP_CARD_RETRY_MS = 30_000
 type Entry = { epoch: string; server: string; at: number; thread?: string; retryAt?: number }
 const raised = new WeakMap<object, Map<string, Entry>>()
 const working = new WeakSet<object>()
+/** What was already raised, kept on disk so a bridge restart (Main keeps its epoch) does not post the same cards and notes again. */
+
+function loadRaised(home: string): Map<string, Entry> {
+  const out = new Map<string, Entry>()
+  const f = readJsonFile<unknown>(join(home, MCP_SIGNIN_RAISED_FILE))
+  if (!Array.isArray(f)) return out
+  for (const x of f.slice(0, 500)) {
+    const e = x as Partial<Entry> | null
+    if (!e || typeof e.epoch !== 'string' || typeof e.server !== 'string' || typeof e.at !== 'number') continue
+    if (e.thread !== undefined && typeof e.thread !== 'string') continue
+    const key = e.thread === undefined ? `${e.epoch}\0${e.server}` : `thread\0${e.thread}\0${e.server}`
+    out.set(key, {
+      epoch: e.epoch,
+      server: e.server,
+      at: e.at,
+      ...(e.thread === undefined ? {} : { thread: e.thread }),
+    })
+  }
+  return out
+}
+
+/** Writes the posted entries (a card waiting for a retry is not one) when they changed since they were last written. */
+function saveRaised(home: string, map: Map<string, Entry>, last: { json: string }): void {
+  const posted = [...map.values()].filter((e) => e.retryAt === undefined)
+  const json = JSON.stringify(posted)
+  if (json === last.json) return
+  try {
+    writeJsonAtomic(join(home, MCP_SIGNIN_RAISED_FILE), posted, 0o600, { stem: true })
+    last.json = json
+  } catch {
+    // tried again at the next tick
+  }
+}
+const lastSaved = new WeakMap<object, { json: string }>()
 
 const nameOk = (s: string) => s.length > 0 && s.length <= MCP_SERVER_NAME_MAX && !/[\s\p{Cc}\p{Cf}]/u.test(s)
 
@@ -24,8 +61,12 @@ export async function raiseMcpSignInCards(ctx: BridgeContext): Promise<void> {
   working.add(ctx)
   try {
     const now = ctx.clock.now()
-    const map = raised.get(ctx) ?? new Map<string, Entry>()
-    raised.set(ctx, map)
+    let map = raised.get(ctx)
+    if (!map) {
+      map = loadRaised(ctx.paths.home)
+      raised.set(ctx, map)
+      lastSaved.set(ctx, { json: JSON.stringify([...map.values()]) })
+    }
     const run = sdkMainState(ctx.paths.home, now)?.epoch
     const needs = run === undefined ? undefined : readMcpNeeds(ctx.paths.home)
     const current = needs && needs.epoch === run ? needs : undefined
@@ -64,6 +105,9 @@ export async function raiseMcpSignInCards(ctx: BridgeContext): Promise<void> {
   } catch (e) {
     ctx.log.warn('mcp sign-in cards failed', { error: (e as Error).message.slice(0, 120) })
   } finally {
+    const map = raised.get(ctx)
+    const last = lastSaved.get(ctx)
+    if (map && last) saveRaised(ctx.paths.home, map, last)
     working.delete(ctx)
   }
 }

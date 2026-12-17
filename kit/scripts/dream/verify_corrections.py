@@ -88,6 +88,8 @@ def resolve_target(p):
         return None, "target-not-md"
     if not any(r.startswith(f.rstrip("/") + "/") for f in target_folders()):
         return None, "target-wrong-folder"
+    if C.archived_status_only(r):
+        return None, "target-frozen"          # `status: archived` is a frozen target, as it was before it also became private
     if not C.allowed_input(r):
         return None, "target-not-allowed"
     full = C.plain_note_path(r, target_folders())

@@ -27,3 +27,12 @@ export function saveSpeed(s: Speed): void {
     /* private window or blocked storage */
   }
 }
+
+/** Calls `cb` with the stored speed when another tab, or "Restore this device's defaults", changes it. Returns the way to stop. */
+export function onSpeedStored(cb: (s: Speed) => void): () => void {
+  const on = (e: StorageEvent) => {
+    if (e.key === null || e.key === KEY) cb(loadSpeed())
+  }
+  window.addEventListener('storage', on)
+  return () => window.removeEventListener('storage', on)
+}

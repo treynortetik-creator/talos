@@ -7,10 +7,11 @@
 // them and replays them once the bot is known, so nothing is lost; see `HELD_MAX_*` in the relay's ingest.ts).
 import { isRecord, parseJson, type SiblingConnection } from '../generic/common.ts'
 import type { NormalizeConnection, RawDelivery } from '../types.ts'
-import { botAppId, botAuthorization, botUserId, identityOf, parseSlackMessage } from './events.ts'
+import { botAppId, botAuthorization, botTeamId, botTeamOf, botUserId, identityOf, parseSlackMessage } from './events.ts'
 
 const BOT_USER_ID = /^[UW][A-Z0-9]{2,20}$/
 const APP_ID = /^A[A-Z0-9]{2,20}$/
+const TEAM_ID = /^T[A-Z0-9]{2,20}$/
 /**
  * How long after a bot connection is made the owner's connection holds back bots' messages while that bot is not known
  * yet. A bot connection that never hears from Slack (set up, never installed) stops holding anything back after this.
@@ -40,6 +41,11 @@ export function slackLearn(
   const extra: Record<string, string> = {}
   if (!knownBot) extra.bot_user_id = seen
   if (!knownApp && app) extra.bot_app_id = app
+  // The team too, whenever it is missing: a connection that learned its bot before replies existed gains it here. A team
+  // that is already stored is never replaced (a changed secret clears it with the ids, in the relay).
+  const seenTeam = botTeamOf(raw)
+  const team = TEAM_ID.test(seenTeam) ? seenTeam : ''
+  if (!botTeamId(conn) && team) extra.team_id = team
   return Object.keys(extra).length ? { extra } : null
 }
 

@@ -6,6 +6,11 @@ export type RedactOptions = {
   /** Folders to show as `~` / `$TALOS_APP_HOME` instead of the real path (the user's name is in them). */
   userHome?: string
   appHome?: string
+  /**
+   * The bridge's logger (#1812): only the credential-shaped rules run. The generic long-string rule and the connection-id rule stay out,
+   * so ids, UUIDs, hashes and long names stay readable in bridge.log. Without it the output is what every other caller has always had.
+   */
+  log?: boolean
 }
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -17,7 +22,7 @@ const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
  */
 /** Names whose value is a secret: BOT_TOKEN=, client_secret=, "access_token":, x-api-key:, db_password = ... */
 const SECRET_NAME =
-  '(?<![A-Za-z0-9_.-])[A-Za-z0-9_.-]{0,256}(?:authorization|token|secret|passw(?:or)?d|cookie|pkcs8|enroll_code|setup_code|api[_-]?key|private[_-]?key|credential)[A-Za-z0-9_.-]{0,256}'
+  '(?<![A-Za-z0-9_.-])[A-Za-z0-9_.-]{0,256}(?:authorization|token|secret|passw(?:or)?d|passphrase|cookie|pkcs8|enroll_code|setup_code|api[_-]?key|private[_-]?key|credential)[A-Za-z0-9_.-]{0,256}'
 /** An AWS access key id (long-term AKIA, temporary ASIA): not part of a longer capitals-and-digits run, but lower-case letters glued to it (keyAKIA...) do not hide it. */
 const AWS_KEY_ID = /(?<![A-Z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Z0-9])/g
 
@@ -44,7 +49,7 @@ function awsPairs(t: string): string {
  * inside ordinary words (key in keyboard, code in codec, auth in author) only as a whole word between - _ . separators.
  */
 const QUERY_SECRET_NAME =
-  '(?:[A-Za-z0-9_.-]{0,256}(?:token|secret|passw(?:or)?d|api[_-]?key|access[_-]?key|private[_-]?key|credential|signature)[A-Za-z0-9_.-]{0,256}|(?:key|code)|(?:[A-Za-z0-9]{1,32}[_.-]){0,16}(?:sig|pwd|auth|session(?:[_-]?id)?)(?:[_.-][A-Za-z0-9]{1,32}){0,16}|(?:[A-Za-z0-9]{1,32}[_.-]){0,16}(?:client|oauth|auth|access|app|application|api|license|licence|invite|invitation|verification|verify|otp|refresh|login|activation|pairing|setup|enroll|device|user|service|account|master|signing|encryption)[_.-](?:key|code)(?:[_.-][A-Za-z0-9]{1,32}){0,16})'
+  '(?:[A-Za-z0-9_.-]{0,256}(?:token|secret|passw(?:or)?d|passphrase|api[_-]?key|access[_-]?key|private[_-]?key|credential|signature)[A-Za-z0-9_.-]{0,256}|(?:key|code)|(?:[A-Za-z0-9]{1,32}[_.-]){0,16}(?:sig|pwd|auth|session(?:[_-]?id)?)(?:[_.-][A-Za-z0-9]{1,32}){0,16}|(?:[A-Za-z0-9]{1,32}[_.-]){0,16}(?:client|oauth|auth|access|app|application|api|license|licence|invite|invitation|verification|verify|otp|refresh|login|activation|pairing|setup|enroll|device|user|service|account|master|signing|encryption)[_.-](?:key|code)(?:[_.-][A-Za-z0-9]{1,32}){0,16})'
 
 /**
  * Splits a command line into the parts a shell runs separately (; && || | newline), keeping the separators. A separator inside
@@ -130,7 +135,17 @@ export function redact(text: string, o: RedactOptions = {}): string {
       .replace(new RegExp(`([?&]${QUERY_SECRET_NAME}=)(?!\\[redacted\\])[^&#\\s"']+`, 'gi'), '$1[redacted]')
       // --password / --pass / --token with a space or = before the value (quoted values may hold spaces)
       .replace(
-        /(--(?:password|pass|token)(?:=|\s+))(?!\[redacted\])(?:"[^"\n]*"|'[^'\n]*'|(?:-(?![-A-Za-z](?:\s|$))|[^\s"'-])[^\s"']*)/gi,
+        /(--(?:password|passphrase|pass|token)(?:=|\s+))(?!\[redacted\])(?:"[^"\n]*"|'[^'\n]*'|(?:-(?![-A-Za-z](?:\s|$))|[^\s"'-])[^\s"']*)/gi,
+        '$1[redacted]',
+      )
+      // ssh-keygen -N <new passphrase> and -P <old passphrase> (an empty one is no secret). Twice: one match per ssh-keygen,
+      // and `ssh-keygen -p` carries both; the second pass skips the value already cut and reaches the other.
+      .replace(
+        /(\bssh-keygen\b[^\n]{0,200}?\s-[NP]\s*)(?!\[redacted\])(?:"[^"\n]+"|'[^'\n]+'|[^\s"']+)/g,
+        '$1[redacted]',
+      )
+      .replace(
+        /(\bssh-keygen\b[^\n]{0,200}?\s-[NP]\s*)(?!\[redacted\])(?:"[^"\n]+"|'[^'\n]+'|[^\s"']+)/g,
         '$1[redacted]',
       )
       // auth headers first, scheme and credential together, so the generic rule below cannot eat only the scheme
@@ -155,7 +170,7 @@ export function redact(text: string, o: RedactOptions = {}): string {
       )
       // an unquoted password runs to the end of its line (PASSWORD=correct horse battery staple)
       .replace(
-        /((?<![A-Za-z0-9_.-])[A-Za-z0-9_.-]{0,256}passw(?:or)?d[A-Za-z0-9_.-]{0,256}\s*[:=]\s*)(?!["'\s])(?!\[redacted\])[^\n]+/gi,
+        /((?<![A-Za-z0-9_.-])[A-Za-z0-9_.-]{0,256}(?:passw(?:or)?d|passphrase)[A-Za-z0-9_.-]{0,256}\s*[:=]\s*)(?!["'\s])(?!\[redacted\])[^\n]+/gi,
         '$1[redacted]',
       )
       // any other assignment whose name contains a secret word: BOT_TOKEN=, client_secret=, "access_token":, x-api-key:
@@ -168,15 +183,28 @@ export function redact(text: string, o: RedactOptions = {}): string {
       .replace(/(hooks\.zapier\.com\/hooks\/(?:catch|standard)\/)\S+/gi, '$1[redacted]')
       // a linked agent's inbox address: the connection id in its path is the capability to send to it
       .replace(/(\/hook\/peer\/)\S+/gi, '$1[redacted]')
-      .replace(/(?<![A-Za-z0-9_])cn_[0-9A-Za-z]{22}(?![0-9A-Za-z])/g, 'cn_[redacted]')
+      .replace(/(?<![A-Za-z0-9_])cn_[0-9A-Za-z]{22}(?![0-9A-Za-z])/g, (m) => (o.log ? m : 'cn_[redacted]'))
       // a numeric id, a colon and a long token
       .replace(/(?<!\d)\d{6,}:[A-Za-z0-9_-]{30,}/g, '[redacted]')
       // a provider API key by its own prefix, however short (a truncated or example key is still one): `sk-ant-` and 8 or more key
       // characters. Not inside a word (task-ant-...), but after `_`, `/` or any other mark (KEY_sk-ant-..., a path segment): that
       // only hides more.
       .replace(/(?<![A-Za-z0-9-])sk-ant-[A-Za-z0-9_-]{8,}/g, '[redacted]')
+      // other well-known prefixed tokens, however short: GitLab glpat-, GitHub ghp_/gho_/ghu_/ghs_/ghr_ and github_pat_, Slack
+      // xox[bpas]-, Google AIza. Not inside a word. (A bare AWS secret key with no key id on its line stays: its shape is a plain
+      // 40-character base64 run, and cutting it would eat git shas and hashes. Accepted gap.)
+      // glpat- and github_pat_ cannot start an ordinary word, so they are cut anywhere (after a JSON-escaped \n, a %3D, a version
+      // letter); the others may sit inside a word, and are cut after a non-alphanumeric or after a \n \r \t or %XX escape.
+      .replace(/(?:glpat-[A-Za-z0-9_-]{8,}|github_pat_[A-Za-z0-9_]{8,})/g, '[redacted]')
+      .replace(
+        /(?:(?<![A-Za-z0-9])|(?<=\\[nrt])|(?<=%[0-9A-Fa-f]{2}))(?:gh[pousr]_[A-Za-z0-9]{8,}|xox[bpas]-[A-Za-z0-9-]{8,}|AIza[A-Za-z0-9_-]{8,})/g,
+        '[redacted]',
+      )
+      // a Slack token (bot, app, user, refresh, legacy) by its own prefix, however short (#1812): the bridge keeps a bot token that
+      // lets the agent answer as the bot, so no log line, report or tail may ever carry one
+      .replace(/xox[abprs]-[A-Za-z0-9-]{10,}/g, '[redacted]')
       // anything that looks like a key or token: 32+ URL-safe or base64 characters in a row (a path has slashes, so it is safe)
-      .replace(/[A-Za-z0-9_+-]{32,}={0,2}/g, '[redacted]')
+      .replace(/[A-Za-z0-9_+-]{32,}={0,2}/g, (m) => (o.log ? m : '[redacted]'))
       // the value of a pair whose name an earlier rule already hid (an AWS secret written as secret=value or secret:value)
       .replace(/(\[redacted\][ \t]*[:=][ \t]*)(?!\[redacted\])[^\s,;"']+/g, '$1[redacted]')
   )

@@ -15,8 +15,10 @@ const THREAD_FORM = /^threads\.<id>\.([\w.]+)$/
 function show(path: string, value: unknown, scope?: string): string {
   if (path === 'default_thread' && scope !== undefined) return value === scope ? '"this thread"' : '"another thread"'
   if (value === undefined) return '(not set)'
-  if (path === 'theme')
+  if (path === 'theme') {
+    if (typeof value === 'string' && value !== 'talos') return value
     return value && typeof value === 'object' && Object.keys(value).length ? '(custom theme)' : '(default)'
+  }
   const j = JSON.stringify(value) ?? '(not set)'
   return j.length > MAX_VALUE ? `${j.slice(0, MAX_VALUE)}…` : j
 }

@@ -160,7 +160,7 @@ describe('actCertAppOnly: cards whose yes needs the app’s own signed tap', () 
   })
   it('is true for a dialog card and for the bridge’s app-only payloads', () => {
     expect(actCertAppOnly(card({ kind: 'dialog' }))).toBe(true)
-    for (const k of ['permission_mode', 'update_resend', 'session_error', 'peer_address', 'screen_allow'])
+    for (const k of ['permission_mode', 'update_resend', 'session_error', 'peer_address', 'screen_allow', 'slack_send'])
       expect(actCertAppOnly(card({ payload: { v: 1, [k]: {} } })), k).toBe(true)
     expect(actCertAppOnly(card({ fields: [{ key: 'talos_cli', label: 'x', value: 'y' }] }))).toBe(true)
   })
@@ -177,6 +177,7 @@ describe('the docs name every card a notification cannot approve', () => {
     session_error: /session error/i,
     peer_address: /peer address/i,
     screen_allow: /screen-access consent/i,
+    slack_send: /Slack reply/i,
   }
   const part = (file: string, from: string, to: string) => {
     const text = readFileSync(new URL(`../../../${file}`, import.meta.url), 'utf8')

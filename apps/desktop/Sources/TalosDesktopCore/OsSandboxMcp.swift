@@ -580,13 +580,14 @@ public enum OsSandboxMcp {
 
   /// The paths a planned server runs, resolved as the path rule resolves them (`OsSandboxMcpHarden.wordPath`): its program and the value of each argument that
   /// names a path, a relative one read from "/" (where the launcher starts the program); or the words of its headersHelper. `tops`: the top folder of a python
-  /// `-m` module, which is read from "/" too (`-m opt.tools.server` runs code under /opt).
-  private static func plannedPaths(_ def: [String: Any], userHome: String) -> (paths: [String], tops: [String]) {
+  /// `-m` module, which is read from "/" too (`-m opt.tools.server` runs code under /opt). Nil: its headersHelper is a line Talos did not write (`ShellLine.split`).
+  private static func plannedPaths(_ def: [String: Any], userHome: String) -> (paths: [String], tops: [String])? {
     var words: [String] = []
     if def["command"] is String {
       words = ((def["args"] as? [Any]) ?? []).dropFirst(2).compactMap { $0 as? String }
     } else if let line = def["headersHelper"] as? String {
-      words = line.components(separatedBy: .whitespacesAndNewlines)
+      guard let read = ShellLine.split(line) else { return nil }  // a line Talos did not write: it cannot be judged, so the caller refuses
+      words = read
     }
     var paths: [String] = []
     for w in words {
@@ -608,13 +609,21 @@ public enum OsSandboxMcp {
     if let problem = live.problem { return problem }
     func inside(_ p: String, _ w: String) -> Bool { w == "/" || OsSandboxFolder.under(p, w) }
     for (who, file) in live.sessions {
-      guard let data = FileManager.default.contents(atPath: file), let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { continue }
+      // a file that vanished between the listing and now (its session ended) is not running anything; one that is there but cannot be read or parsed
+      // cannot be judged, so the thread is refused
+      let unreadable = "the locked MCP file that \(who) runs cannot be read, so Talos cannot tell what it runs and the extra lock cannot start this thread; fix or remove that file, then start again"
+      let data: Data
+      do { data = try Data(contentsOf: URL(fileURLWithPath: file)) } catch let e as NSError where e.domain == NSCocoaErrorDomain && e.code == NSFileReadNoSuchFileError { continue } catch { return unreadable }
+      guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return unreadable }
+      if let listed = root["mcpServers"], !(listed is [String: Any]) { return unreadable }
       let servers = (root["mcpServers"] as? [String: Any]) ?? [:]
       for name in servers.keys.sorted(by: { Array($0.utf16).lexicographicallyPrecedes(Array($1.utf16)) }) {
         guard name != "talos-app", let def = servers[name] as? [String: Any] else { continue }
         // the path and its parent folder, by real path (a link into the folder counts, though the file is not there yet); a module's top folder clashes
         // when it holds a folder this thread can write
-        let planned = plannedPaths(def, userHome: userHome)
+        guard let planned = plannedPaths(def, userHome: userHome) else {
+          return "the MCP server \(name) that \(who) runs has a command line Talos cannot read, so Talos cannot tell whether it is inside a folder this thread can write; fix or remove that server, then start again"
+        }
         let pathHit = planned.paths.contains { p in
           OsSandboxFolder.inWritable(p, writable) || OsSandboxFolder.inWritable((p as NSString).deletingLastPathComponent, writable)
         }

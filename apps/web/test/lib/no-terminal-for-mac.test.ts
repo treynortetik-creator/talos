@@ -33,7 +33,8 @@ const PROMPT = /answer y\b|type y\b|at the prompt/i
 
 // Files that are Linux-only by name: the scheduler commands. hostWords.ts holds every host's words side by side, so it is
 // checked by rendering them below, not line by line.
-const LINUX_FILES = /^(lib\/hostWords\.ts|features\/schedules\/linuxCommands\.ts)$/
+const LINUX_FILES =
+  /^(lib\/hostWords\.ts|features\/schedules\/linuxCommands\.ts|features\/integrations\/slackReplyCommand\.ts)$/
 // Files whose "Terminal" is the Talos app's own Terminal screen or pane (a feature, not the macOS Terminal app).
 const OWN_TERMINAL =
   /^(features\/(terminal|panes)\/|features\/composer\/terminalQuote|features\/threads\/(RunButton|Nav|UtilityMenu|SystemRowActions|ThreadSettings|messageActionWords|quietLinesWords)|features\/phone\/PhoneChrome|features\/native\/attach|features\/browser\/|features\/help\/HelpBlocks|features\/problems\/routes|features\/settings\/SettingsScreen|ui\/|lib\/fake)/

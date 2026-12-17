@@ -5,13 +5,15 @@ import type { ReplyTarget } from './composerStore.ts'
 import type { Note } from './useComposerSend.ts'
 
 export function NoteLine({ note }: { note: Note }) {
+  // A multi-line answer (`/mcp`, one server per line) is whole in the thread; here only its first line, so the note stays short.
+  const [first = '', ...more] = note.text.split('\n')
   return (
     <p
       role="status"
       data-testid="composer-note"
       className={`m-0 mb-2 text-sm ${note.kind === 'error' ? 'text-danger' : 'text-text-2'}`}
     >
-      {note.text}
+      {more.length > 0 ? `${first} …` : first}
     </p>
   )
 }

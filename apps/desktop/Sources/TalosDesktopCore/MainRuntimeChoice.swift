@@ -58,6 +58,14 @@ public enum MainRuntimeChoice {
     return .runtime(wanted, sdkRefusedForFleetLead: false)
   }
 
+  /// What the runtime settings say, as one word the SDK fall-back mark remembers (#1814 R1-5): the explicit `main.runtime` (or none), `sdk_default`, and what
+  /// the two files resolve to. A later read with another stamp is the owner's own change of the setting (even one that reads `sdk` again), and ends the fall-back.
+  public static func stamp(desktop: Data?, bridgeConfig: Data?) -> String {
+    let root = desktop.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] } ?? [:]
+    let word = ((root["main"] as? [String: Any])?["runtime"] as? String) ?? "unset"
+    return "\(word)|sdk_default=\(SdkDefault.read(desktop))|\(read(desktop: desktop, bridgeConfig: bridgeConfig).runtime?.rawValue ?? "?")"
+  }
+
   /// Some thread is marked `fleet_lead`, and no live thread with its own session carries the mark (`fleetLeadThread` in peer/fleet.ts):
   /// the lead is Main itself.
   static func isFleetLeadMain(_ data: Data?) -> Bool {

@@ -115,7 +115,9 @@ struct StatusMenuContent: View {
         Button(BlockedText.startAnywayButton) { model.startAnyway() }
       }
     }
-    if let card {
+    if helper.quitStopping {
+      EmptyView()  // #1865: "Quit and stop" is under way; the status line says stopping, and no Start or "You stopped your agent" contradicts it
+    } else if let card {
       // ONE reason line above, ONE button here; a bounded wait or a reset shows no button and ends in a stated reason. A blocked start
       // whose answer the section above gives (Stop it, or Start anyway) adds no second button.
       if offer == nil, let action = card.action, let title = card.button { Button(title) { model.perform(action) }.disabled(!model.configured) }
@@ -131,7 +133,7 @@ struct StatusMenuContent: View {
       if model.failedStop { Button("Start a new conversation") { model.startNewConversation() } }
     }
     Button(MacWords.restartAgent) { model.restartFromPress(site: .statusMenu) }.disabled(
-      !RestartAgentMenu.enabled(
+      helper.quitStopping || !RestartAgentMenu.enabled(
         configured: model.configured, onSdk: model.mainOnSdk, sdkMainRunning: model.sdkMainRunningNow, helperStopped: model.sdkHelperStoppedNow, sessionIsUp: model.sessionIsUp, holdsSessionLock: model.supervisor.holdsSessionLock))
     Divider()
     Button("Settings…") {

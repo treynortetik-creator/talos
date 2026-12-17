@@ -198,11 +198,15 @@ export class Bridge {
   /** D39: the unanswered-message report ran for this process (`ready` repeats on every reconnect). */
   private configRecovered = false
   private undoRecovered = false
+  private slackSendRecovered = false
   private unansweredChecked = false
   private relayRestartTold = false
   private healthyStartNoted = false
   /** The two test seams and hooks the bridge reads after its constructor: the first healthy start, and a slow stop. */
-  private readonly after: Pick<BridgeOptions, 'onHealthyStart' | 'stopDelay' | 'peers' | 'keyless' | 'homeWatch'>
+  private readonly after: Pick<
+    BridgeOptions,
+    'onHealthyStart' | 'stopDelay' | 'peers' | 'slack' | 'keyless' | 'homeWatch'
+  >
   private readonly results = new PendingResults()
   private historyKeptAsideTold = false
   private readonly clock: Clock
@@ -382,7 +386,7 @@ export class Bridge {
     }
     this.ctx.permission = new PermissionRelay(this.ctx)
     // O1: only a live main-session bridge can mint a settings card (a worker or a headless process has no relay socket to ask)
-    if (live && !worker) startMainCards(this.ctx, this.after.peers)
+    if (live && !worker) startMainCards(this.ctx, this.after.peers, this.after.slack)
     this.ctx.session = new SessionControls(this.ctx)
     // MCP apps: only a live bridge answers app requests; the service does nothing until TALOS_APP_APPS=1
     if (live) {
@@ -706,10 +710,17 @@ export class Bridge {
     this.health?.onReady()
     ctx.schedules?.onReady(ready?.features ?? [])
     ctx.configProposals?.setRelayFeatures(ready?.features ?? [])
+    ctx.slackBots?.onReady(ready?.features ?? [])
     ctx.dialogs?.setRelayFeatures(ready?.features ?? [])
     ctx.screenConsent?.setRelayFeatures(ready?.features ?? [])
     ctx.undoCards?.setRelayFeatures(ready?.features ?? [])
     ctx.undoMarks?.setRelayFeatures(ready?.features ?? [])
+    if (!this.slackSendRecovered && ctx.slackReply) {
+      this.slackSendRecovered = true // once per process, like the undo cards below
+      void ctx.slackReply
+        .recover()
+        .catch((e) => this.log.warn('slack reply card recovery failed', { error: (e as Error).message }))
+    }
     if (!this.undoRecovered && ctx.undoCards) {
       this.undoRecovered = true // once per process, like the settings cards below
       void ctx.undoCards
@@ -961,6 +972,7 @@ export class Bridge {
     this.ctx.dialogs?.stop()
     this.ctx.questions?.closeAll()
     this.ctx.peers?.stop()
+    this.ctx.slackBots?.stop()
     this.ctx.term?.stopAll('restart') // a stop closes every view; the pages are told while the socket is still up
     void this.ctx.apps?.stop().catch(() => {})
     this.stopMemory()

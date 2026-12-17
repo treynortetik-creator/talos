@@ -148,10 +148,15 @@ export const historyFrames = {
     // answered from the buffer: the Mac would only tell it to update, with no rows.
     // Offline, a signed one is told the Mac is away (it may hold more), never that the conversation starts here.
     // Stopped at the read cap with the page not full: the Mac may hold the rest, so it is asked when it is online; away,
-    // the rows found go with has_more (past the cap that can be a page with no row, which the app asks past again).
+    // the rows found go with has_more (their seqs move the app's cursor). With no row found, an empty page with has_more
+    // would be asked again unchanged (the app's cursor is the lowest seq it holds), so the Mac is said to be away: the
+    // button stays for its return and the scan stays bounded.
     if (capped && !this.bridgeOnline()) {
-      if (messages.length === 0)
+      if (messages.length === 0) {
         this.d.log.warn({ thread: frame.thread_id, read }, 'history page: no row within the read cap, Mac away')
+        respond({ unavailable: 'mac_offline' })
+        return
+      }
       respond({ has_more: true })
       return
     }

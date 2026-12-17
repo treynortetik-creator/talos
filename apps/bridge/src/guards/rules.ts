@@ -11,8 +11,10 @@ import { realFileSync, walkLinks } from '../real-file.ts'
 import { appOnly, kitVendorDir, terminalOnly, terminalOnlyNames } from '../talos.ts'
 import { installerRefused } from './installer-words.ts'
 import { KEY_DIRS, KEY_FILES, MCP_ADDED_FILE } from './key-files.ts'
+import { spellings } from './path-spellings.ts'
 import { appHomeDirs, pipIntoApp } from './pip-guard.ts'
 import { hasAbsoluteSearchFiles, isSearchCommand, refusedSearchOption, searchPathWords } from './search-words.ts'
+import { SECRET_STORE_DENY, secretStoreRefusal } from './secret-store.ts'
 import {
   commandSelectsChild,
   copySpec,
@@ -129,8 +131,7 @@ export function denyRules(cfg: GuardConfig): string[] {
     ...KEY_FILES.map((f) => `Read(/${join(cfg.home, f)})`),
     ...KEY_DIRS.flatMap((d) => [`Read(/${join(cfg.home, d)})`, `Read(/${join(cfg.home, d)}/**)`]),
     // the secret store's folder (a keyring-less computer's file_0600 backend): no read through the tools either
-    `Read(/${join(cfg.home, 'secrets')})`,
-    `Read(/${join(cfg.home, 'secrets')}/**)`,
+    ...['', '/**'].map((tail) => `Read(/${join(cfg.home, 'secrets')}${tail})`),
     ...[...SIGNIN_NEVER, ...MCP_SIGNIN_READ_DENIED, MCP_ADDED_FILE].map((f) => `Read(/${join(cfg.home, f)})`),
   ]
   const gated = [
@@ -140,6 +141,7 @@ export function denyRules(cfg: GuardConfig): string[] {
     'Bash(talos-app guards:*)',
     'Bash(talos-app join:*)',
     'Bash(talos-app repair-agent-folder:*)',
+    ...SECRET_STORE_DENY,
   ]
   // needs-you prompts: the files the Mac and the bridge pass an answer through, in every thread's folder
   const dialog = DIALOG_FILE_NAMES.flatMap((n) => [`Edit(/${cfg.home}/workers/**/${n})`, `Bash(*${n}*)`])
@@ -473,18 +475,6 @@ function gatedIn(cmd: string, depth = 0): string | undefined {
   return undefined
 }
 
-/** Both spellings of a path under a symlinked root (`/tmp` and `/private/tmp`), lower-cased: macOS compares names without case. */
-function spellings(p: string): string[] {
-  const l = p.toLowerCase()
-  const out = [l]
-  if (l.startsWith('/private/')) out.push(l.slice('/private'.length))
-  // macOS names the data volume's users folder twice: /Users/alex and /System/Volumes/Data/Users/alex are one folder
-  const data = '/system/volumes/data'
-  if (l.startsWith(`${data}/`)) out.push(l.slice(data.length))
-  else if (l.startsWith('/users/')) out.push(`${data}${l}`)
-  return out
-}
-
 /**
  * `~`, `$HOME` and `${HOME}` written out, and the Talos home's own `$TALOS_APP_HOME` / `${TALOS_APP_HOME}`, so the rest of the
  * checks see one spelling.
@@ -715,6 +705,8 @@ function bashDecision(cmd: string, cfg: GuardConfig, cwd?: string): GuardDeny | 
     return {
       deny: 'Talos guard: run supervise start directly so the supervisor can check the session and the owner’s Stop.',
     }
+  const secret = secretStoreRefusal(cmd)
+  if (secret) return { deny: secret }
   // install.sh: any command whose text names it (or a glob or brace that could build its name) is refused, bar its plan (installer-words.ts)
   const gated = installerRefused(cmd) ? 'install.sh --apply' : gatedIn(cmd)
   const plain = plainText(cmd)

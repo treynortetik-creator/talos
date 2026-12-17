@@ -13,6 +13,7 @@ import {
   chromeArgs,
   chromeUserAgent,
 } from '../../src/browser/chrome.ts'
+import { CHROME_BUILD } from '../../src/browser/chrome-build.ts'
 import { findChromeForTesting } from '../../src/browser/find-chrome.ts'
 import { createLogger } from '../../src/log.ts'
 
@@ -209,12 +210,51 @@ describe('launching', () => {
     const b = box({ binary: () => bin })
     b.keeper.start()
     await b.until(() => b.keeper.reason !== null, 'a reason')
-    expect(b.keeper.reason).toContain('not installed')
+    expect(b.keeper.reason).toContain("isn't installed")
+    expect(b.keeper.notInstalled).toBe(true)
     expect(b.launches).toEqual([])
     bin = '/opt/chrome/Chrome'
     await b.settle()
     b.clock.advance(1000)
     await b.until(() => b.launches.length === 1, 'the launch')
+    expect(b.keeper.notInstalled).toBe(false)
+    await b.done()
+  })
+
+  test('the reason is plain words that do not name the build, and a Chrome that is installed is not "not installed"', async () => {
+    const b = box({ binary: () => null })
+    b.keeper.start()
+    await b.until(() => b.keeper.reason !== null, 'a reason')
+    expect(b.keeper.reason).toBe("The browser isn't installed on this computer yet.")
+    expect(b.keeper.reason).not.toContain('Chrome for Testing')
+    await b.done()
+    const c = box()
+    c.keeper.start()
+    await c.until(() => c.launches.length === 1, 'the launch')
+    expect(c.keeper.notInstalled).toBe(false)
+    await c.done()
+  })
+
+  test('recheck() looks again at once (the browser was just installed) instead of waiting out the back-off', async () => {
+    let bin: string | null = null
+    const b = box({ binary: () => bin })
+    b.keeper.start()
+    await b.until(() => b.keeper.notInstalled, 'not installed')
+    bin = '/opt/chrome/Chrome'
+    b.keeper.recheck()
+    await b.until(() => b.launches.length === 1, 'the launch without the clock moving')
+    await b.done()
+  })
+
+  test('recheck() on a keeper that is stopped or already running does nothing', async () => {
+    const b = box()
+    b.keeper.recheck()
+    expect(b.launches).toEqual([])
+    b.keeper.start()
+    await b.until(() => b.launches.length === 1, 'the launch')
+    b.keeper.recheck()
+    await b.settle()
+    expect(b.launches).toHaveLength(1)
     await b.done()
   })
 })
@@ -455,6 +495,43 @@ describe('finding Chrome for Testing', () => {
       writeFileSync(join(at(v), 'Google Chrome for Testing'), '')
     }
     expect(findChromeForTesting(home)).toBe(join(at('mac_arm-158.0.8127.88'), 'Google Chrome for Testing'))
+    rmSync(home, { recursive: true, force: true })
+  })
+
+  test('finds what @puppeteer/browsers writes: the exact path its own computeExecutablePath gives, for both Macs', async () => {
+    const { Browser, BrowserPlatform, computeExecutablePath } = await import('@puppeteer/browsers')
+    for (const [platform, arch] of [
+      [BrowserPlatform.MAC_ARM, 'arm64'],
+      [BrowserPlatform.MAC, 'x64'],
+    ] as const) {
+      const home = mkdtempSync(join(tmpdir(), 'talos-chrome-home-'))
+      const cacheDir = join(home, 'Library/Application Support/Talos/browsers')
+      const exe = computeExecutablePath({ browser: Browser.CHROME, buildId: CHROME_BUILD, cacheDir, platform })
+      expect(exe).toContain(`${platform}-${CHROME_BUILD}`)
+      mkdirSync(join(exe, '..'), { recursive: true })
+      writeFileSync(exe, '')
+      expect(findChromeForTesting(home), arch).toBe(exe)
+      expect(exe).toContain(`chrome-mac-${arch}`)
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
+  test('a newer build wins over an older one even when the Mac kinds differ in their name', () => {
+    const home = mkdtempSync(join(tmpdir(), 'talos-chrome-home-'))
+    const put = (v: string, arch: string) => {
+      const d = join(
+        home,
+        'Library/Application Support/Talos/browsers/chrome',
+        v,
+        `chrome-mac-${arch}/Google Chrome for Testing.app/Contents/MacOS`,
+      )
+      mkdirSync(d, { recursive: true })
+      writeFileSync(join(d, 'Google Chrome for Testing'), '')
+      return join(d, 'Google Chrome for Testing')
+    }
+    put('mac-158.0.8127.88', 'x64')
+    const newer = put('mac_arm-159.0.8154.107', process.arch === 'x64' ? 'x64' : 'arm64')
+    expect(findChromeForTesting(home)).toBe(newer)
     rmSync(home, { recursive: true, force: true })
   })
 })

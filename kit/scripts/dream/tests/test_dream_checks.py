@@ -176,7 +176,9 @@ class TestStaleList(unittest.TestCase):
         os.makedirs(os.path.join(rel, ".claude-plugin"))
         T.w(".claude-plugin/plugin.json", "{}", base=rel)
         os.makedirs(os.path.join(rel, "scripts"))
-        for f in ("_agent_root.py", "_talos_layout.py", "wiki-lint.py"):
+        os.makedirs(os.path.join(rel, "hooks"))
+        shutil.copy(os.path.join(KIT_SCRIPTS, "..", "hooks", "_talos_noteprivacy.py"), os.path.join(rel, "hooks", "_talos_noteprivacy.py"))
+        for f in ("_agent_root.py", "_talos_layout.py", "_notepriv.py", "wiki-lint.py"):
             if os.path.exists(os.path.join(KIT_SCRIPTS, f)):
                 shutil.copy(os.path.join(KIT_SCRIPTS, f), os.path.join(rel, "scripts", f))
         shutil.copytree(T.SRC, os.path.join(rel, "scripts", "dream"), ignore=shutil.ignore_patterns("tests", "__pycache__", "*.pyc"))

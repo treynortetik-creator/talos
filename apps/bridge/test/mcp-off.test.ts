@@ -115,6 +115,18 @@ describe.each([
   })
 })
 
+describe('plugin and long server names (#1656)', () => {
+  test('plugin:x:y and an 80-character name are kept and read back', () => {
+    const h = home()
+    const long = `claude.ai ${'A'.repeat(MCP_OFF_MAX_NAME - 10)}`
+    setMcpOff(h, 'plugin:github:github', true, quiet)
+    setMcpOff(h, long, true, quiet)
+    expect(readMcpOff(h, quiet)).toEqual(['plugin:github:github', long])
+    setMcpOff(h, 'plugin:github:github', false, quiet)
+    expect(readMcpOff(h, quiet)).toEqual([long])
+  })
+})
+
 describe('the list file', () => {
   test('a corrupt file logs exactly one line and reads as nothing', () => {
     const h = home()

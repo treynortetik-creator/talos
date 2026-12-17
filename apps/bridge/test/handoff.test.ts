@@ -1,5 +1,6 @@
 // Hand-offs between the main session and a thread's lead (docs/OPTION-C.md "Hand-offs"). Real live bridge and hub, a real
 // worker-mode bridge for the lead, workers.json written the way the desktop supervisor writes it. No real claude.
+import { Database } from 'bun:sqlite'
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -9,8 +10,8 @@ import { Bridge } from '../src/bridge.ts'
 import { loadEnv } from '../src/config.ts'
 import { pgidOf } from '../src/hub/server.ts'
 import { nullLogger } from '../src/log.ts'
-import { ownerAskedIn } from '../src/trust.ts'
-import { HANDOFF_DAILY_LIMIT } from '../src/worker/handoff.ts'
+import { ownerAskedIn, quietSince } from '../src/trust.ts'
+import { anyLeadSpokeSince, HANDOFF_DAILY_LIMIT, leadSpokeSince } from '../src/worker/handoff.ts'
 import { HARNESS_START_MS, type Harness, sleep, startHarness, waitFor } from './helpers.ts'
 
 // the harness start and the desk's waits (the hub socket, 9 s at x3) add up past bun's 5 s default
@@ -57,7 +58,15 @@ function writeWorkers(home: string, state: string, paneGroup: number, ids = ['tr
     join(home, 'workers.json'),
     JSON.stringify({
       v: 1,
-      supervisor: { pid: 1, heartbeat_at: new Date().toISOString(), workers_supported: true },
+      supervisor: {
+        pid: 1,
+        heartbeat_at: new Date().toISOString(),
+        workers_supported: true,
+        subthreads_supported: true,
+        subthreads_own_folder: true,
+        subthreads_shared_folder: true,
+        subthreads_folderless_parent: true,
+      },
       threads,
     }),
   )
@@ -773,4 +782,114 @@ describe('a lead that cannot take it', () => {
     },
     HARNESS_START_MS + t(30_000),
   )
+})
+
+describe('a linked TASK whose sub-thread gets its own session', () => {
+  test(
+    'follows the sub-thread to its new lead and main is not told the parent went back',
+    async () => {
+      const hub = await startHarness({
+        relay: { relayFeatures: ['schedules/1', CONFIG_PROPOSE_FEATURE] },
+        config: ((c: Record<string, unknown> & { threads: unknown[] }) => ({
+          ...c,
+          timezone: noonZone(),
+          threads: [
+            ...c.threads,
+            thread('trip', 'Trip', 'dedicated'),
+            { ...thread('lisbon', 'Lisbon'), parent_id: 'trip' },
+            { ...thread('notes', 'Notes'), handoff_to: 'lisbon' },
+          ],
+          dedicated: { enabled: true },
+        })) as never,
+      })
+      h = hub
+      await waitFor(() => existsSync(join(hub.home, 'run', 'hub.sock')))
+      writeWorkers(hub.home, 'live', pgidOf(process.pid) as number, ['trip', 'lisbon'])
+      const r = await say(hub.bridge, {
+        thread_id: 'notes',
+        to_thread_id: 'lisbon',
+        type: 'TASK',
+        text: 'Book the tram tour.',
+      })
+      expect(r.isError, text(r)).toBeFalsy()
+      hub.bridge.ctx.config.update((c) => ({
+        ...c,
+        threads: c.threads.map((x) => (x.id === 'lisbon' ? { ...x, session: 'dedicated' } : x)),
+      }))
+      tick(hub)
+      await waitFor(
+        () =>
+          (
+            hub.bridge.ctx.store.db
+              .query("SELECT thread_id FROM worker_routes WHERE thread_id = 'lisbon'")
+              .all() as unknown[]
+          ).length === 1,
+      )
+      expect(hub.notes.some((n) => /went back to the main session/.test(n.content))).toBe(false)
+      const claim = hub.bridge.ctx.store.db.query('SELECT claimed_by FROM inbound_claims').all()
+      expect(JSON.stringify(claim)).not.toContain('main')
+    },
+    HARNESS_START_MS + t(30_000),
+  )
+})
+
+describe("main's own linked TASK", () => {
+  test(
+    "is not outside text (as main's own TASK to a lead is not)",
+    async () => {
+      const hub = await desk('live', { trust_mode: true }, { notes: 'trip' })
+      const ownerAt = Date.now() - 5 * MIN
+      hub.bridge.ctx.store.addMessage({
+        id: 'm_01JBF3V7Q8K2M4N6P8R0S1T2U3',
+        thread_id: 'notes',
+        author: 'owner',
+        kind: 'text',
+        text: 'Pass the train question to Trip, then turn on its own folder',
+        format: 'plain',
+        attachments: [],
+        via: 'app',
+        created_at: new Date(ownerAt).toISOString(),
+      })
+      expect(quietSince(hub.bridge.ctx, ownerAt)).toBe(true)
+      expect(
+        (await say(hub.bridge, { thread_id: 'trip', type: 'TASK', text: 'Look into ferries.' })).isError,
+      ).toBeFalsy()
+      expect(quietSince(hub.bridge.ctx, ownerAt)).toBe(true)
+      const r = await say(hub.bridge, {
+        thread_id: 'notes',
+        to_thread_id: 'trip',
+        type: 'TASK',
+        text: 'Find a morning train.',
+      })
+      expect(r.isError, text(r)).toBeFalsy()
+      expect(quietSince(hub.bridge.ctx, ownerAt)).toBe(true)
+    },
+    HARNESS_START_MS + t(30_000),
+  )
+})
+
+describe('a database no ledger has migrated yet (no from_main column)', () => {
+  const oldDb = () => {
+    const db = new Database(':memory:')
+    db.exec(
+      'CREATE TABLE handoffs (id TEXT PRIMARY KEY, lead TEXT NOT NULL, dir TEXT NOT NULL, type TEXT, text TEXT, at INTEGER NOT NULL, open INTEGER)',
+    )
+    return db
+  }
+  test('a lead hand-off still counts as the lead speaking (the trust check does not fail open)', () => {
+    const db = oldDb()
+    db.query(
+      "INSERT INTO handoffs(id, lead, dir, type, text, at, open) VALUES ('h1', 'trip', 'to_main', 'RESULT', 'x', 2000, 0)",
+    ).run()
+    expect(leadSpokeSince(db, 'trip', 1000, 3000)).toBe(true)
+    expect(anyLeadSpokeSince(db, 1000, 3000)).toBe(true)
+    expect(anyLeadSpokeSince(db, 1000, 3000, true)).toBe(true)
+    expect(leadSpokeSince(db, 'other', 1000, 3000)).toBe(false)
+    expect(leadSpokeSince(db, 'trip', 2500, 3000)).toBe(false)
+  })
+  test('no handoffs table at all is still "nobody spoke"', () => {
+    const db = new Database(':memory:')
+    expect(leadSpokeSince(db, 'trip', 0, 3000)).toBe(false)
+    expect(anyLeadSpokeSince(db, 0, 3000, true)).toBe(false)
+  })
 })

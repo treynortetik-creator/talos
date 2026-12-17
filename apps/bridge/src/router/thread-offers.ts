@@ -127,7 +127,7 @@ export class ThreadOffers {
   readonly noticed = new Set<number>()
   /** The first look of this start has looked for takes whose hand-over row was never written. */
   private recovered = false
-  private readonly failedTakes = new Map<string, { tries: number; next: number }>()
+  private readonly failedTakes = new Map<string, { tries: number; next: number; given?: boolean }>()
 
   constructor(
     private readonly ctx: BridgeContext,
@@ -357,15 +357,26 @@ export class ThreadOffers {
     for (const [id, f] of this.failedTakes) {
       const row = store.route(id)
       // Main has it (or it was given up) once the offer row is gone with the hand-over row
-      if (!row || store.claimedBy(id) !== 'main' || !store.offer(id) || f.tries >= TAKE_RETRIES) {
+      if (!row || store.claimedBy(id) !== 'main' || !store.offer(id) || (f.tries >= TAKE_RETRIES && !f.given)) {
         this.failedTakes.delete(id)
         continue
       }
+      // given up on the row insert: stays listed (so sweep keeps its offer row for the next start's finishLostTakes), never tried again here
+      if (f.given) continue
       if (now < f.next) continue
       try {
         store.beginMainHandover(id, now) // the row may never have been written: the repeat needs it (and counts its failures on it)
       } catch (e) {
         this.ctx.log.warn('main hand-over not recorded', { error: (e as Error).message })
+        // a failed insert is a try too: without it the look repeats for ever and the owner never hears it was given up
+        f.tries++
+        f.next = now + TAKE_RETRY_BACKOFF_MS * f.tries
+        if (f.tries >= TAKE_RETRIES) {
+          f.given = true
+          postSystemNotice(this.ctx, W.handOverGivenUp, {
+            thread: threadRef(this.ctx, this.d.shownIn(row.notification, row.thread_id)),
+          }).catch((err) => this.ctx.log.warn('hand-over notice not posted', { error: (err as Error).message }))
+        }
         continue
       }
       if (!this.d.redeliver(row, this.noticed)) continue // one is still running: not an attempt
@@ -377,14 +388,17 @@ export class ThreadOffers {
   /**
    * The notice for a hand-over a stop cut short, repeated by the next start. A message whose offer row is stamped (the owner asked) gets
    * "Main is taking it, as you asked" once for the whole take (`seen` holds the stamps already noticed); a leftover of an older build has no
-   * offer row, the owner never asked, and it keeps the old wording.
+   * offer row, the owner never asked, and it keeps the old wording (undefined). The answer is taken when the notice is about to be posted,
+   * after Main has the message (the offer row is gone by then, so the stamp is read now): a repeat that fails leaves the line to the next.
    */
-  redeliveryNotice(id: string, seen: Set<number>): 'notice' | 'quiet' | undefined {
+  redeliveryNotice(id: string, seen: Set<number>): (() => 'notice' | 'quiet') | undefined {
     const at = this.d.store.offer(id)?.taken_at
     if (at === null || at === undefined) return undefined
-    if (seen.has(at)) return 'quiet'
-    seen.add(at)
-    return 'notice'
+    return () => {
+      if (seen.has(at)) return 'quiet'
+      seen.add(at)
+      return 'notice'
+    }
   }
 
   // ---- the line in the thread ---------------------------------------------------------------------------------------------
@@ -730,15 +744,12 @@ export class ThreadOffers {
     const { store } = this.d
     const now = ctx.clock.now()
     if (!file || !supervisorFresh(file, now)) return
-    const leads = new Set(
-      store
-        .allOffers()
-        .filter((o) => o.taken_at === null)
-        .map((o) => o.thread_id),
-    )
+    // the newest parked message of each lead: a message parked later in the same session is a new reason for a fresh pointer
+    const leads = new Map<string, string>()
+    for (const o of store.allOffers()) if (o.taken_at === null) leads.set(o.thread_id, o.message_id)
     if (leads.size === 0) return
     const deaf = deafStatus(ctx.paths.home, now)
-    for (const lead of leads) {
+    for (const [lead, newest] of leads) {
       if (this.d.switching(lead) || this.d.reach(lead).to !== 'worker') continue
       const e = file.threads[lead]
       // only a session that is up can be pointed at again: a parked or stopped one is started by the owner's next message, never by this
@@ -746,7 +757,7 @@ export class ThreadOffers {
       // busy" is pointed at again then (the same session id and start).
       if (!e || !WORKER_LIVE_STATES.includes(e.state) || e.state === 'busy') continue
       if (e.pointer_hold || e.needs_you || deaf?.get(lead)) continue
-      const episode = `${e.session_id ?? ''}|${e.started_at ?? ''}`
+      const episode = `${e.session_id ?? ''}|${e.started_at ?? ''}|${newest}`
       if (!store.rewakeEpisodeOnce(lead, episode, now)) continue
       this.retryFiles(lead)
       this.d.wake(lead)

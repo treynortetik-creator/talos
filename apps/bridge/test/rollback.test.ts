@@ -1098,3 +1098,20 @@ describe('rollback never starts by itself', () => {
     expect(importers.sort()).toEqual(['cli-main.ts', 'cli.ts', 'talos.ts'])
   })
 })
+
+test('rollback after an earlier rollback-and-return goes one step back, not to the version re-recorded during the rollback', async () => {
+  const w = world()
+  const a = w.head()
+  const b = w.commit('b')
+  const c = w.commit('c')
+  w.commit('d') // the broken update: never started cleanly
+  const home = tempHome()
+  // A moved to the front when it started again after an earlier rollback; recorded-at order is not history order
+  writeRecord(home, [
+    entry(w.dir, a, '2026-01-04T00:00:00.000Z'),
+    entry(w.dir, c, '2026-01-03T00:00:00.000Z'),
+    entry(w.dir, b, '2026-01-02T00:00:00.000Z'),
+  ])
+  expect(await harness(w.dir, home).run()).toBe(0)
+  expect(w.head()).toBe(c)
+})

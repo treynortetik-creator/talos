@@ -29,6 +29,7 @@ import { ThreadScreen, ThreadView } from './features/threads/ThreadScreen.tsx'
 import { ClientProvider, type TalosClient, useTalos, useTalosClient } from './lib/client.ts'
 import { type ConnectionMeta, createMetaStore, MetaProvider } from './lib/connectionMeta.ts'
 import { createHttp } from './lib/http.ts'
+import { WAKE_PROBE_MS } from './lib/socket-constants.ts'
 import type { SocketClient } from './lib/socketClient.ts'
 import type { Storage } from './lib/storage.ts'
 import { StorageProvider, useStorage } from './lib/storageContext.tsx'
@@ -71,7 +72,8 @@ const BrowserScreen = lazy(() => import('./features/browser/BrowserScreen.tsx'))
 const HelpScreen = lazy(() => import('./features/help/HelpScreen.tsx').then((m) => ({ default: m.HelpScreen })))
 const FAKE = import.meta.env.VITE_FAKE === '1'
 /** How long a stale 'online' (no new `ready` since the screen opened) is trusted before a missing card is called gone. */
-const GONE_GRACE_MS = 4000
+/** Longer than the wake probe (WAKE_PROBE_MS): a dead socket is only replaced after that, and the replacement's `ready` may still carry the card. */
+const GONE_GRACE_MS = WAKE_PROBE_MS + 4000
 const isSocket = (c: TalosClient): c is SocketClient => 'ensureDevice' in c
 
 /**

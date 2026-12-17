@@ -9,7 +9,9 @@ extension Supervisor {
   static let sdkFactsRequestedMax = 32
 
   /// `env`/`cwd`: Main's launch environment and folder, kept for the ticks after (a tick never asks the login shell).
-  func publishSdkHostFacts(env: [String: String], cwd: String) {
+  /// `launched`: the environment is the one a pane was just started with (kept as `mainRuntime.paneEnv`, what a switch to the SDK compares).
+  func publishSdkHostFacts(env: [String: String], cwd: String, launched: Bool = false) {
+    if launched { mainRuntime.paneEnv = env }
     sdkFactsWithdrawn.set(false)
     sdkFactsInput = (env, cwd)
     runSdkHostFacts()

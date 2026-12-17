@@ -99,6 +99,10 @@ export const TAKEN_NOTICE = 'Main is taking it, as you asked.'
 export const handOverFailed = (n: number): string =>
   `Talos could not hand the waiting ${n === 1 ? 'message' : `${n} messages`} to Main. It will try again.`
 
+/** The system row when Talos gave up recording the hand-over to Main (the message stays; the next start repeats it). */
+export const handOverGivenUp =
+  'Talos could not hand a waiting message to Main and has stopped trying. It is kept, and Talos tries again at the next start.'
+
 /** The plain line when the card cannot be shown: never silent. */
 export const plainLine = (name: string, reason: string): string =>
   `${name} can't answer right now (${reasonWords(reason)}). Your message is waiting.`

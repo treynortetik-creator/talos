@@ -59,7 +59,7 @@ public final class Supervisor: @unchecked Sendable {
   var coldLoop: CrashLoop
   /// When Main ended by itself with exit code 0, within the last hour (the contract's `MAIN_RESTART.clean_exits_per_hour`). Such an
   /// exit is not a crash: it never spends the crash loop's cap and never ends in `.crashLoop` (which brings the automatic restore).
-  private var cleanExits: [Double] = []
+  var cleanExits: [Double] = []
   /// The restart now waiting follows an exit with code 0: it is not recorded in the crash loop, and its launch is marked.
   var restartAfterCleanExit = false
   /// The next launch resumes this id: `--session-id` of it was refused as already in use (`sessionTrouble`). Spent by that launch.
@@ -67,11 +67,11 @@ public final class Supervisor: @unchecked Sendable {
   /// Session errors already mended once (`inuse:<id>`, `empty:<id>`): never twice, so they cannot loop.
   private var mended: Set<String> = []
   /// Set around the launch of such a restart, for `Launch.afterCleanExit`.
-  private var launchingAfterCleanExit = false
+  var launchingAfterCleanExit = false
   /// Tries in a row of a restart that could not launch at all (`retriesRestart`); a launch that gets its child ends the row.
   private var cannotLaunchTries = 0
   /// The restart now waiting is another try of one that could not launch: it is not recorded in the crash loop again.
-  private var restartIsRetry = false
+  var restartIsRetry = false
   /// Set around the launch `doRestart` makes: a launch that cannot even begin then (the channels are held, no claude, no folder) is
   /// a failed attempt that is tried again, not the end.
   var restartingAfterCrash = false
@@ -81,16 +81,16 @@ public final class Supervisor: @unchecked Sendable {
   /// its workers from the defaults too, so nothing is started and nothing is saved until the owner has fixed the file and reopened Talos.
   let configUnreadable: Bool
   var attempt = -1
-  private var cleanup: Cleanup?
+  var cleanup: Cleanup?
   var restartAt: Double?
-  private var stopDeadline: Double?
-  private var stopThen: StopReason = .user
-  private var stopCloseHost = true
+  var stopDeadline: Double?
+  var stopThen: StopReason = .user
+  var stopCloseHost = true
   var afterStop: (() -> Void)?
   /// Read by the recovery tick, in the same pass that may have just raised it; `status` is the copy of the pass before.
   var needsYou: NeedsYou?
   var agentActivity: String?
-  private var lastExit: ExitInfo?
+  var lastExit: ExitInfo?
   var nextRestartIsCold = false
   /// Set by `startAnyway()` for the one cold launch that follows it; spent by that launch (or cleared right after it).
   var skipTakeoverOnce = false
@@ -100,7 +100,7 @@ public final class Supervisor: @unchecked Sendable {
   var mainRuntime = MainRuntimeState()
   var lastAgentsPollAt: Double = -.infinity
   var agentsPollInFlight = false
-  private var cachedLaunchEnv: [String: String]?
+  var cachedLaunchEnv: [String: String]?
   var resolvedClaude: String?
 
   private let statusLock = NSLock()
@@ -518,7 +518,7 @@ public final class Supervisor: @unchecked Sendable {
     // (the OS sandbox switch rides in the same settings, and a start that cannot carry it does not happen: OsSandboxLaunch.swift)
     var mcpPlanned: (file: String, bytes: Data)?
     if let why = mainGuards(&args, env: env, cwd: cwd, mcp: &mcpPlanned) { return fail(.startFailed(why)) }
-    publishSdkHostFacts(env: env, cwd: cwd)  // the bridge's SDK host reads these (SdkHostFactsTick.swift)
+    publishSdkHostFacts(env: env, cwd: cwd, launched: true)  // the bridge's SDK host reads these (SdkHostFactsTick.swift)
     let version = probe.cliVersion(claude: claude, env: env)
     if let why = sandboxRecheck(env: env, cwd: cwd, args: args, mcp: mcpPlanned) { return fail(.startFailed(why)) }
 
@@ -631,7 +631,7 @@ public final class Supervisor: @unchecked Sendable {
   ///   - `--resume` of a file that holds no conversation (an /exit before anything was typed): it can never be resumed, so the id
   ///     moves to `previous_ids` and the next launch makes a new one.
   /// True when the next launch is mended; anything else is not mended here (a real resume error still stops Main).
-  private func sessionTrouble(_ mode: ResumeRewrite.Mode, _ sessionId: String, folder: String, env: [String: String], rows: [String]) -> Bool {
+  func sessionTrouble(_ mode: ResumeRewrite.Mode, _ sessionId: String, folder: String, env: [String: String], rows: [String]) -> Bool {
     switch mode {
     case .newSession:
       guard SessionTranscript.sessionInUse(rows), !mended.contains("inuse:" + sessionId) else { return false }
@@ -749,210 +749,6 @@ public final class Supervisor: @unchecked Sendable {
     publish()
   }
 
-  // MARK: exit, clean-up, restart
-
-  private func handleExit(_ info: ExitInfo) {
-    guard !detached, let l = launch, info.pid == l.childPid else { return }
-    lastExit = info
-    let now = clock.now()
-    if !tryLock() {
-      // Passive: another supervisor owns this session and restarts it. Never signal or start; re-attach later.
-      audit("exit_passive", ["pid": "\(info.pid)"])
-      launch = nil
-      phase = .idle
-      passiveReattach = true
-      publish()
-      return
-    }
-    previousChild = (l.childPid, l.leaderStart)
-    audit(
-      "exit",
-      [
-        "pid": "\(info.pid)", "code": info.code.map { "\($0)" } ?? "-", "signal": info.signal.map { "\($0)" } ?? "-",
-        "host_lost": info.hostLost ? "1" : "0",
-      ])
-
-    if phase == .stopping { return continueStop(now) }
-    if stopsForOwnerExit(l) { return }
-    if case .cleaningUp = phase { return }
-
-    var lm = l
-    recordHolders(&lm)
-    launch = lm
-    let holders = lm.holders
-    if info.hostLost { nextRestartIsCold = true }
-
-    let rows = info.lastRows.isEmpty ? (host.visibleRows() ?? []) : info.lastRows
-    // The CLI's resume error means a failed `--resume` only on an exit at the start (within the contract's window of the spawn,
-    // a start still on its warning included), as for a thread session (`WorkerManager.exited`). A session that ran and then crashed with those words on its screen
-    // (a transcript that quotes them) crashed: it is restarted, and its conversation is not declared gone.
-    let atTheStart = now - l.startedAt <= timings.resumeMissingWindow
-    noteConversation(l.sessionId, folder: l.agentDir)  // a first message typed just before the crash
-    // A failed start the next launch can mend, once each (`sessionTrouble`); not when the owner turned restarts off.
-    if atTheStart, config.autoRestart,
-      sessionTrouble(
-        l.resumeId.map { .resume($0) } ?? .newSession(l.sessionId), l.sessionId, folder: l.agentDir, env: launchEnv(), rows: rows)
-    {
-      restartAfterCleanExit = false
-      restartAt = now
-      return beginCleanup(pgid: l.childPid, holders: holders, now: now, then: .restart)
-    }
-    if atTheStart, let rid = l.resumeId, DialogMatcher.resumeMissing(rows) {
-      return resumeMissingStop(rid, pgid: l.childPid, holders: holders, now: now)
-    }
-    guard config.autoRestart else {
-      return beginCleanup(pgid: l.childPid, holders: holders, now: now, then: .stop(.crashedNoAutoRestart, closeHost: false))
-    }
-    // Exit code 0 (no signal, the host not lost) is Main ending by itself, not a crash: claude also exits 0 after a self-update.
-    // The contract's rule (packages/protocol/src/supervisor.ts, `MAIN_RESTART`), the same on Linux: it restarts at the first backoff
-    // step, never counts toward the crash loop and never brings the automatic restore. Its own cap: more than
-    // `cleanExitsPerHour` of them in an hour stops Main (`clean_exit_loop`), with one line to the phone and nothing restored.
-    // (With auto-restart off no exit restarts Main, a clean one included: the guard above.)
-    let clean = info.code == 0 && info.signal == nil && !info.hostLost
-    if clean {
-      cleanExits = (cleanExits + [now]).filter { now - $0 < timings.cleanExitWindow }
-      guard cleanExits.count <= timings.cleanExitsPerHour else {
-        audit(MainRestartContract.cleanExitLoop, ["exits": "\(cleanExits.count)"])
-        postToPhone { _ in CrashPost.cleanExitLoop(at: CrashPost.clockTime(Date())) }
-        return beginCleanup(pgid: l.childPid, holders: holders, now: now, then: .stop(.cleanExitLoop, closeHost: false))
-      }
-      restartAfterCleanExit = true
-      attempt = -1  // a crash after it starts the steps over too
-      let delay = timings.backoff.delay(attempt: 0, unit: random())
-      restartAt = now + delay
-      emit(.restarting(attempt: 0, delay: delay))
-      return beginCleanup(pgid: l.childPid, holders: holders, now: now, then: .restart)
-    } else {
-      // Only the restart count is the crash loop. The auto-confirm cap ends the pressing, not the restarting: past it the restart
-      // still happens and its warning waits for the owner (`AutoConfirmGuard` refuses with `rateLimited`: the card, the popup, the
-      // phone line). Stopping there called three answered restarts in an hour a crash loop and put back the last good setup.
-      guard loop.mayRestart(now: now) else {
-        audit("crash_loop", ["restarts": "\(loop.restartsInWindow(now: now))", "confirms": "\(loop.autoConfirmsInWindow(now: now))"])
-        postCrashLoopOnce()
-        emit(.stoppedRestarting)
-        return beginCleanup(pgid: l.childPid, holders: holders, now: now, then: .stop(.crashLoop, closeHost: false))
-      }
-    }
-    restartAfterCleanExit = false
-    attempt = timings.backoff.nextAttempt(previous: attempt, runStartedAt: l.startedAt, crashAt: now)
-    let delay = timings.backoff.delay(attempt: attempt, unit: random())
-    restartAt = now + delay
-    emit(.restarting(attempt: attempt, delay: delay))
-    beginCleanup(pgid: l.childPid, holders: holders, now: now, then: .restart)
-  }
-
-  func beginCleanup(pgid: Int32, holders: [Holder], now: Double, then: AfterCleanup) {
-    signaller.signal(pgid, SIGTERM)
-    cleanup = Cleanup(pgid: pgid, deadline: now + timings.cleanupWait, holders: holders, then: then)
-    phase = .cleaningUp
-    continueCleanup(now)
-    publish()
-  }
-
-  private func holderGone(_ h: Holder) -> Bool {
-    guard let s = probe.snapshot(h.pid) else { return true }
-    return abs(s.startTime - h.start) > 1
-  }
-
-  private func continueCleanup(_ now: Double) {
-    guard let c = cleanup else { return }
-    let groupGone = !signaller.alive(c.pgid)
-    let holdersGone = !c.holders.isEmpty && c.holders.allSatisfy(holderGone)
-    guard groupGone || holdersGone || now >= c.deadline else { return }
-    if !groupGone {
-      signaller.signal(c.pgid, SIGKILL)
-      audit("cleanup_kill", ["pgid": "\(c.pgid)"])
-    }
-    cleanup = nil
-    switch c.then {
-    case .restart:
-      // The dead group is gone; stop owning its pgid (it stays in the takeover whitelist as the just-exited child).
-      signaller.release(c.pgid)
-      phase = .waitingToRestart
-      if let at = restartAt, now >= at {
-        restartAt = nil
-        doRestart(now)
-      }
-    case .stop(let reason, let close, let announcing):
-      finishStop(reason, closeHost: close, announcing: announcing)
-    }
-  }
-
-  private func doRestart(_ now: Double) {
-    let afterCleanExit = restartAfterCleanExit
-    restartAfterCleanExit = false
-    if !afterCleanExit, !restartIsRetry { loop.recordRestart(now: now) }
-    restartIsRetry = false
-    let kind: StartKind = nextRestartIsCold ? .cold : .supervisorRestart
-    if nextRestartIsCold {
-      cachedLaunchEnv = nil
-      nextRestartIsCold = false
-    }
-    audit("restart", ["attempt": "\(attempt)", "kind": kind.rawValue])
-    restartingAfterCrash = true
-    launchingAfterCleanExit = afterCleanExit
-    launchLocked(kind: kind)
-    restartingAfterCrash = false
-    launchingAfterCleanExit = false
-  }
-
-  // MARK: stop
-
-  func beginStop(reason: StopReason, closeHost: Bool) {
-    guard tryLock() else {
-      audit("stop_refused_passive", [:])
-      emit(.actionRefusedNotOwner)
-      return
-    }
-    // a retry that stands (an unanswered attach or start) looks first: a Stop never ignores an agent tmux has not answered about
-    if resolveDoubtBeforeStop(reason, closeHost) { return }
-    guard let l = launch, isLive else {
-      if reason == .user, host.kind == .tmux, closeHost, !host.closeChecked() { return waitForKill(reason, closeHost) }
-      phase = .stopped(reason)
-      emit(.stopped(reason))
-      publish()
-      let a = afterStop
-      afterStop = nil
-      a?()
-      return
-    }
-    restartAt = nil
-    cleanup = nil
-    stopThen = reason
-    stopCloseHost = closeHost
-    stopDeadline = clock.now() + timings.stopGrace
-    phase = .stopping
-    signaller.signal(l.childPid, SIGTERM)
-    audit("stop", ["reason": "\(reason)"])
-    continueStop(clock.now())
-    publish()
-  }
-
-  private func continueStop(_ now: Double) {
-    guard let l = launch, let deadline = stopDeadline else { return }
-    let gone = !signaller.alive(l.childPid)
-    guard gone || now >= deadline else { return }
-    if !gone { signaller.signal(l.childPid, SIGKILL) }
-    stopDeadline = nil
-    finishStop(stopThen, closeHost: stopCloseHost)
-  }
-
-  func finishStop(_ reason: StopReason, closeHost: Bool, announcing: Event? = nil) {
-    // The group is gone: forget it, so its pid number can never whitelist someone else's session later.
-    if let l = launch { signaller.release(l.childPid) }
-    if let p = previousChild { signaller.release(p.pgid) }
-    previousChild = nil
-    launch = nil
-    if closeHost, !host.closeChecked() { return waitForKill(reason, closeHost) }
-    phase = .stopped(reason)
-    publish()
-    if let e = announcing { emit(e) }  // after the status: a listener that reads it sees the stop
-    emit(.stopped(reason))
-    let a = afterStop
-    afterStop = nil
-    a?()
-  }
-
   // MARK: plumbing
 
   @discardableResult
@@ -984,7 +780,7 @@ public final class Supervisor: @unchecked Sendable {
       runningArgs: recovery.confirmedArgs, devStartMode: launchStartMode,
       mainRuntime: options.readsMainRuntime ? mainRuntime.active : nil,
       mainRuntimeChange: options.readsMainRuntime && mainRuntime.desired != mainRuntime.active ? mainRuntime.desired : nil,
-      mainWaitsOnSdkHost: mainRuntime.waitsOnSdk, sdkMainUp: mainRuntime.sdkUp)
+      mainWaitsOnSdkHost: mainRuntime.waitsOnSdk, sdkMainUp: mainRuntime.sdkUp, mainFellBack: mainRuntime.fellBack)
     statusLock.withLock { _status = s }
   }
 

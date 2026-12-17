@@ -160,7 +160,9 @@ export function ThreadSearchResults({ query, onPick }: { query: string; onPick: 
             role="status"
             className="m-0 px-2 pt-1 text-xs font-semibold tracking-[var(--tracking-caps)] text-on-chrome-2 uppercase"
           >
-            {state.total >= 1000 ? 'Over 1,000 results' : `${state.total} ${state.total === 1 ? 'result' : 'results'}`}
+            {!state.offline && state.total >= 1000
+              ? 'Over 1,000 results'
+              : `${state.total} ${state.total === 1 ? 'result' : 'results'}`}
             {state.offline ? ' · on this device' : ''}
           </p>
           <ul className="m-0 flex list-none flex-col gap-1 p-0">

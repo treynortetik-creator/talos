@@ -41,10 +41,10 @@ const clone = <T>(v: T): Record<string, unknown> => structuredClone(v) as Record
 const jpeg = (n: number) => b64urlEncode(new Uint8Array(n).fill(0x41))
 
 const OWNER = ['browser.open', 'browser.close', 'browser.input'] as const
-const TO_APP = ['browser.frame', 'browser.tabs', 'browser.closed'] as const
+const TO_APP = ['browser.frame', 'browser.tabs', 'browser.install', 'browser.closed'] as const
 
 describe('browser.* frame set', () => {
-  it('the seven frames are known, with a fixture each, and the feature is named', () => {
+  it('the eight frames are known, with a fixture each, and the feature is named', () => {
     expect([...BROWSER_FRAME_TYPES].sort()).toEqual(
       [
         'browser.ack',
@@ -52,6 +52,7 @@ describe('browser.* frame set', () => {
         'browser.closed',
         'browser.frame',
         'browser.input',
+        'browser.install',
         'browser.open',
         'browser.tabs',
       ].sort(),
@@ -94,7 +95,8 @@ describe('browser.* frame set', () => {
         .map(([d]) => d)
         .sort()
     for (const t of [...OWNER, 'browser.ack']) expect(where(t), t).toEqual(['app_to_relay', 'relay_to_bridge'])
-    for (const t of ['browser.frame', 'browser.tabs']) expect(where(t), t).toEqual(['bridge_to_relay', 'relay_to_app'])
+    for (const t of ['browser.frame', 'browser.tabs', 'browser.install'])
+      expect(where(t), t).toEqual(['bridge_to_relay', 'relay_to_app'])
     // the relay says browser.closed itself, both ways: to the page for a lag, and to the Mac when the page's socket has gone
     // (it cannot sign a browser.close for the owner)
     expect(where('browser.closed')).toEqual(['bridge_to_relay', 'relay_to_app', 'relay_to_bridge'])
@@ -292,6 +294,44 @@ describe('browser.frame and browser.tabs', () => {
     for (const w of ['Lag', 'a'.repeat(30), '', 'two words', 7])
       expect(parseFrame({ ...clone(fixtures['browser.closed']), why: w }).ok, String(w)).toBe(false)
   })
+  it('browser.open may ask to install the browser first: only the literal true, nothing else', () => {
+    const open = clone(fixtures['browser.open'])
+    expect('install' in open).toBe(false)
+    const read = parseFrame({ ...open, install: true })
+    expect(read.ok && (read.frame as unknown as { install?: boolean }).install).toBe(true)
+    for (const install of [false, 'yes', 1, null])
+      expect(parseFrame({ ...open, install }).ok, String(install)).toBe(false)
+  })
+  it('browser.closed keeps its old shape: installable_mb is refused there (an older page parses it strictly and would drop the close)', () => {
+    const closed = { ...clone(fixtures['browser.closed']), why: 'refused', reason: 'Not installed.' }
+    expect(parseFrame({ ...closed, installable_mb: 190 }).ok).toBe(false)
+  })
+  it('browser.install may carry installable_mb (the offer), a whole positive number up to 2000', () => {
+    const f = clone(fixtures['browser.install'])
+    expect('installable_mb' in f).toBe(false)
+    for (const mb of [1, 180, 2000]) {
+      const read = parseFrame({ ...f, pct: 0, installable_mb: mb })
+      expect(read.ok && (read.frame as unknown as { installable_mb?: number }).installable_mb, String(mb)).toBe(mb)
+    }
+    for (const mb of [0, -3, 2001, 1.5, '180', null])
+      expect(parseFrame({ ...f, installable_mb: mb }).ok, String(mb)).toBe(false)
+  })
+  it('a type an older page does not know fails to parse there (the web page then only notes it: see web protocol-parse.test.ts)', () => {
+    const f = { ...clone(fixtures['browser.install']), type: 'browser.install_from_a_newer_mac' }
+    expect(parseFrame(f, { direction: 'relay_to_app' }).ok).toBe(false)
+  })
+  it('browser.install is a whole percent from 0 to 100', () => {
+    const f = clone(fixtures['browser.install'])
+    for (const pct of [0, 1, 99, 100]) expect(parseFrame({ ...f, pct }).ok, String(pct)).toBe(true)
+    for (const pct of [-1, 101, 50.5, '50', null]) expect(parseFrame({ ...f, pct }).ok, String(pct)).toBe(false)
+  })
+  it('an old browser.closed and browser.open (no new field) still parse to exactly what was sent', () => {
+    for (const t of ['browser.open', 'browser.closed'] as const) {
+      const r = parseFrame(fixtures[t])
+      expect(r.ok).toBe(true)
+      if (r.ok) expect(r.frame).toEqual(fixtures[t])
+    }
+  })
   it('browser.closed may say in plain words why there is no browser, within a bound, and nothing else is added', () => {
     const closed = { ...clone(fixtures['browser.closed']), why: 'refused' }
     for (const reason of ['x', 'x'.repeat(BROWSER_REASON_MAX)]) {
@@ -323,6 +363,7 @@ const MUST_REJECT: Record<(typeof BROWSER_FRAME_TYPES)[number], Case[]> = {
   'browser.open': [
     ...COMMON,
     ...SIGNED,
+    set('install that is not the literal true', 'install', false),
     set('zero width', 'max_w', 0),
     set('a width past the bound', 'max_w', BROWSER_SIZE_MAX + 1),
     set('a fractional height', 'max_h', 800.5),
@@ -397,6 +438,15 @@ const MUST_REJECT: Record<(typeof BROWSER_FRAME_TYPES)[number], Case[]> = {
     without('tabs'),
     set('a tab with no active flag', 'tabs', [{ tab_id: 'a', url: 'about:blank', title: '' }]),
     set('a tab with a bad id', 'tabs', [{ tab_id: 'a b', url: 'about:blank', title: '', active: true }]),
+  ],
+  'browser.install': [
+    ...COMMON,
+    UNSIGNED_WITH_SIG,
+    set('a percent below 0', 'pct', -1),
+    set('a percent above 100', 'pct', 101),
+    set('a fractional percent', 'pct', 12.5),
+    set('a percent as a string', 'pct', '12'),
+    without('pct'),
   ],
   'browser.closed': [
     ...COMMON,

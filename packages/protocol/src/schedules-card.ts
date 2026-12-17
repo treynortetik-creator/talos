@@ -7,6 +7,7 @@ import { heartbeatMuteOnlyChange } from './heartbeat.ts'
 import { heartbeatSection } from './heartbeat-card.ts'
 import { bindingFrom, type CardT } from './models.ts'
 import {
+  DISPLAY_LIMITS,
   type JobMetaT,
   metaForDisplay,
   SCHEDULE_CARD_SCHEMA,
@@ -268,6 +269,16 @@ function toolsDiff(was: NonNullable<ScheduleApproved['tools']>, cur: ScheduleT):
   const removed = [...new Set(wasList)].filter((t) => !nowList.includes(t))
   const acting = added.filter((t) => toolsCanAct([t]))
   const toFull = cur.permissions === 'full' && was.permissions !== 'full'
+  // the app clips a long list on the way in (200 tools, 200 characters each): a tool past the cut is not in `cur`, so it can
+  // not show as added. Say so and treat it as wider, rather than read as "unchanged" (#1770)
+  const cutList =
+    cur.permissions === 'restricted' &&
+    (cur.allowed_tools.length >= DISPLAY_LIMITS.allowed_tools ||
+      cur.allowed_tools.some((t) => t.length >= DISPLAY_LIMITS.tool))
+  if (cutList)
+    lines.push(
+      'Tool list cut: only the first 200 tools (200 characters each) are shown. Tools past the cut are not compared; check them at the Mac.',
+    )
   // a command is edited at the Mac and never shown here: moving to one can never read as a narrowing
   const toCommand = cur.permissions === 'command' && was.permissions !== 'command'
   if (toFull) lines.push('Wider than approved: it now runs with full permissions.')
@@ -281,8 +292,8 @@ function toolsDiff(was: NonNullable<ScheduleApproved['tools']>, cur: ScheduleT):
   for (const t of removed) lines.push(`- ${t}`)
   const same = was.permissions === cur.permissions && !added.length && !removed.length
   return {
-    text: same ? 'Tools: unchanged' : `Tools (approved → on disk now):\n${lines.join('\n')}`,
-    widened: toFull || toCommand || acting.length > 0,
+    text: same && !cutList ? 'Tools: unchanged' : `Tools (approved → on disk now):\n${lines.join('\n')}`,
+    widened: toFull || toCommand || acting.length > 0 || cutList,
   }
 }
 

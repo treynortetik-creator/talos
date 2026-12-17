@@ -30,7 +30,9 @@ export function slackManifestUrl(requestUrl: string): string {
 
 // The bot app's manifest (an agent's bot, "Create a new bot app"). Bot scopes only: the history of DMs, group DMs and
 // channels the bot is in, and chat:write, which Slack requires for the App Home Messages tab (without it people cannot DM
-// the bot). Talos never sees the bot token (only the Signing Secret), so it can never post as the bot.
+// the bot). The relay keeps only the Signing Secret and never sees the bot token. The owner can save the token on their own computer
+// (`talos-app slack bot-token`, or Talos Settings on a Mac): it lives only in that computer's key store, and only the bridge there uses
+// it, to answer a message the bot was sent (chat:write is all it needs), in that same DM or thread.
 export const SLACK_BOT_SCOPES = ['im:history', 'mpim:history', 'channels:history', 'chat:write'] as const
 export const SLACK_BOT_EVENTS = ['message.im', 'message.mpim', 'message.channels'] as const
 

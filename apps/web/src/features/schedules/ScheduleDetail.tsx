@@ -337,6 +337,8 @@ function Detail({ s, embedded = false }: { s: ScheduleT; embedded?: boolean }) {
           <p className="m-0 text-md">{s.when_text}</p>
           {held ? (
             <p className="m-0 text-sm text-text-2">Paused until you review the change.</p>
+          ) : s.paused ? (
+            <p className="m-0 text-sm text-text-2">Paused. Resume to run it again.</p>
           ) : detail.next_runs.length > 0 ? (
             <ul className="m-0 list-none space-y-0.5 p-0 text-sm text-text-2" aria-label="Next runs">
               {detail.next_runs.map((n) => (
@@ -344,7 +346,7 @@ function Detail({ s, embedded = false }: { s: ScheduleT; embedded?: boolean }) {
               ))}
             </ul>
           ) : null}
-          {!held && runsInSession(s) ? (
+          {!held && !s.paused && runsInSession(s) ? (
             <p className="m-0 text-sm text-text-2">Still runs if your agent is back within {window}.</p>
           ) : null}
         </Section>

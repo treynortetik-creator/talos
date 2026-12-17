@@ -14,7 +14,14 @@ import {
   WIDE_FEATURES_FEATURE,
   WS_CLOSE,
 } from '@talos-app/protocol'
-import { noteDeviceUse, type Session, sessionActive, sessionEndReason, sessionPinned } from '../auth/contract.ts'
+import {
+  noteDeviceUse,
+  type Session,
+  sessionActive,
+  sessionDeviceId,
+  sessionEndReason,
+  sessionPinned,
+} from '../auth/contract.ts'
 import type { AppRouter } from './apps.ts'
 import type { BrowserRouter } from './browser.ts'
 import type { EphemeralRouter } from './ephemeral.ts'
@@ -45,7 +52,7 @@ export type AppConnCtx = {
   timers: HubTimers
   sendApp(a: AppConn, frame: Record<string, unknown>): void
   appError(a: AppConn, code: string, message: string, ref?: unknown): void
-  refreshPairing(a: AppConn): void
+  refreshPairing(a: AppConn): boolean
   ready(forApp: boolean, readerFeatures?: readonly string[]): Record<string, unknown>
   sendCatchup(a: AppConn, since: number): void
   onAppFrameBuiltin(a: AppConn, frame: Frame, raw: Record<string, unknown>): Promise<void>
@@ -162,7 +169,7 @@ export const appConnFrames = {
     if (!sessionActive(a.session))
       return void a.conn.close(WS_CLOSE.UNAUTHORIZED, sessionEndReason(a.session) ?? undefined)
     if (!a.limited && !sessionPinned(a.session)) a.limited = true
-    this.refreshPairing(a)
+    if (!this.refreshPairing(a)) return
     if (a.limited && !PAIRING_IN.has(frame.type)) {
       return this.appError(a, 'device_not_pinned', 'this device is not pinned by your Mac yet', raw.id)
     }
@@ -177,11 +184,37 @@ export const appConnFrames = {
     if (!HANDLERS_RUN_BEFORE_ACK.has(frame.type)) await this.runAppHandlers(a, frame, raw)
   },
 
+  /**
+   * A limited socket is re-judged: device/verify attaches the device to the session row after the socket took its copy, so the
+   * copy is updated first (every device-binding check reads it) and a hello that named another device is closed. Only then can
+   * the Mac's pin hand over the real `ready` and what the socket missed. False when the socket was closed here.
+   */
+  refreshPairing(this: AppConnCtx, a: AppConn): boolean {
+    if (!a.limited) return true
+    if (a.session && !a.session.deviceId) {
+      const attached = sessionDeviceId(a.session)
+      if (attached && a.deviceId !== attached) {
+        a.conn.close(WS_CLOSE.UNAUTHORIZED, 'device_changed')
+        this.apps.delete(a.id)
+        return false
+      }
+      if (attached) a.session = { ...a.session, deviceId: attached }
+    }
+    if (!sessionPinned(a.session)) return true
+    a.limited = false
+    this.sendApp(a, this.ready(true, appReader(a)))
+    if (a.helloSeq > 0) this.sendCatchup(a, a.helloSeq)
+    return true
+  },
+
   appHello(this: AppConnCtx, a: AppConn, frame: FrameOf<'hello'> & { role: 'app' }): void {
     // A tab that still holds a device key the owner has since replaced. Its reason lets the app keep the queue in the shared
     // storage (which belongs to the newer key); an app that does not know the reason treats it like no reason at all.
     if (a.session?.deviceId && a.session.deviceId !== frame.device_id)
       return void a.conn.close(WS_CLOSE.UNAUTHORIZED, 'device_changed')
+    // a sign-out between the upgrade and this hello: revalidateApps skips a socket that has not said hello
+    if (!sessionActive(a.session))
+      return void a.conn.close(WS_CLOSE.UNAUTHORIZED, sessionEndReason(a.session) ?? undefined)
     a.authed = true
     a.deviceId = frame.device_id
     a.visible = frame.visible

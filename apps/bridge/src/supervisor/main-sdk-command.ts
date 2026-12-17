@@ -1,0 +1,67 @@
+import type { SessionInventoryT } from '@talos-app/protocol'
+import { realClock } from '../clock.ts'
+import { setMcpOff } from '../mcp-off.ts'
+import { inventoryFromSdkCommands } from '../sdk-thread/command-inventory.ts'
+import type { SdkQuery } from '../sdk-thread/port.ts'
+import { bounded } from '../sdk-thread/runner-util.ts'
+import { answerSlash, slashSeat } from '../sdk-thread/slash.ts'
+import type { SlashReply } from '../sdk-thread/slash-reply.ts'
+import { commandsOfMessage } from '../session/sdk-main-inventory.ts'
+import type { MainMcpSignIn } from './main-sdk-mcp.ts'
+import type { MainMcpList } from './main-sdk-mcp-list.ts'
+
+/** What MainSdkHost hands a typed command (main-sdk.ts): its seat's state now, how to send a line, and the pieces that answer it. */
+export type MainCommandHost = {
+  state: () => 'running' | 'idle' | 'off'
+  send: (line: string) => boolean
+  reply: SlashReply
+  settings: Parameters<typeof slashSeat>[4]
+  home: () => string
+  mcp: MainMcpSignIn
+  mcpList: MainMcpList
+}
+
+/** A slash command typed on the phone for Main: answered by the same rules as an SDK thread's (slash.ts), with this query as the seat. */
+export function answerMainCommand(h: MainCommandHost, active: SdkQuery, text: string) {
+  const rec = {
+    get state() {
+      return h.state()
+    },
+    initCommands: [] as string[],
+    q: active,
+  }
+  const seat = slashSeat(
+    rec,
+    (p, ms) => bounded(realClock, p, ms ?? 15_000),
+    (line) => h.state() === 'idle' && h.send(line),
+    h.reply,
+    h.settings,
+    {
+      keepToggle: (name, enabled) => setMcpOff(h.home(), name, !enabled),
+      home: h.home(),
+      signIn: h.mcp.seat(),
+    },
+  )
+  return h.mcpList.after(active, text, h.mcp.after(active, text, answerSlash(seat, text, { owner: true })))
+}
+
+/** The commands the live query reports, handed to `keep` for the phone (sdk-main-inventory.ts), unless a newer list or another child came first. */
+export async function shareMainCommands(
+  q: SdkQuery,
+  msg: Parameters<typeof commandsOfMessage>[1],
+  h: {
+    current: () => boolean
+    wallMs: () => number
+    keep: (inventory: SessionInventoryT) => void
+    audit: (event: string) => void
+  },
+) {
+  try {
+    const list = await commandsOfMessage(q, msg, (p) => bounded(realClock, p, 15_000))
+    if (!h.current()) return
+    const at = new Date(h.wallMs()).toISOString()
+    h.keep(inventoryFromSdkCommands(list, at))
+  } catch {
+    h.audit('main_commands_share_failed')
+  }
+}

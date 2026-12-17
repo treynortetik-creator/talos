@@ -19,10 +19,15 @@ import { MAX_MESSAGE_CHARS } from '../../lib/socketClient.ts'
 import type { Storage as AppStorage } from '../../lib/storage.ts'
 import type { useSessionController } from '../session/store.ts'
 import type { ReplyTarget } from './composerStore.ts'
-import { type Chip, composerResets, saveDraft, useComposerStore } from './composerStore.ts'
+import { type Chip, clearDraftAfterSend, composerResets, saveDraft, useComposerStore } from './composerStore.ts'
 import { dropKept, holdWords } from './fileWords.ts'
 import { composeWithQuotes, type TerminalQuote } from './terminalQuote.ts'
 import { removeToSendWords } from './uploadError.ts'
+import { dropStoredReply } from './useReplyQuote.ts'
+
+// Zero-width space, ZWNJ, ZWJ, word joiner and BOM: JS trim() keeps them, yet a draft of only these shows nothing.
+const INVISIBLE = /[\u200b-\u200d\u2060\ufeff]/g
+const hasWords = (s: string) => s.replace(INVISIBLE, '').trim().length > 0
 
 export type Note = { kind: 'ok' | 'pending' | 'error'; text: string }
 
@@ -78,7 +83,7 @@ export function useComposerSend(o: {
   const uploading = chips.some((c) => c.state === 'uploading')
   // the trimmed text, as send() counts it: a full-length message with a trailing newline still goes as a message
   const tooLong = text.trim().length > MAX_MESSAGE_CHARS
-  const canSend = (text.trim().length > 0 || ready.length > 0 || quotes.length > 0) && !uploading
+  const canSend = (hasWords(text) || ready.length > 0 || quotes.length > 0) && !uploading
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: refs and state setters are stable; the list is kept as it was
   const send = useCallback(async () => {
@@ -96,7 +101,7 @@ export function useComposerSend(o: {
       })
       return
     }
-    if (!(sentText.trim().length > 0 || ready.length > 0 || quotes.length > 0)) return
+    if (!(hasWords(sentText) || ready.length > 0 || quotes.length > 0)) return
     // Over the protocol's cap: nothing is cleared or queued (a retry could never work). The box offers "Send as a text file".
     if (sentText.trim().length > MAX_MESSAGE_CHARS) return
     // Whatever put the files there (a retry, files taken back with Edit): a message over the limit is never queued.
@@ -118,7 +123,17 @@ export function useComposerSend(o: {
       emptyBox()
       setText('')
       void saveDraft(storage, threadId, '')
+      const typedResets = composerResets()
       const o = await typed()
+      // A sign-out wiped the composer while the command ran: the previous owner's words are not given back.
+      if (composerResets() !== typedResets) return
+      if (generation.current !== startedIn) {
+        // The owner left the thread while the command ran: this box is gone. A refused command waits in the store for
+        // its own thread's box, like a failed message; a command that went through leaves nothing behind.
+        if (o.kind === 'error' && (o.local || o.giveBack))
+          useComposerStore.getState().addSendFailure(threadId, sentText, o.text)
+        return
+      }
       setNote(o)
       if (o.kind === 'error' && (o.local || o.giveBack))
         setText((cur) => (cur.trim() ? `${sentText}\n\n${cur}` : sentText))
@@ -142,7 +157,7 @@ export function useComposerSend(o: {
             : `${left.length} files didn't upload and were not sent. Remove them or add them again.`,
       })
     }
-    void saveDraft(storage, threadId, '')
+    void clearDraftAfterSend(storage, threadId)
     unlockChatAudio()
     getPlatform().haptic('light')
     keepFocus()
@@ -164,6 +179,7 @@ export function useComposerSend(o: {
       await dropKept(storage, threadId, fileKeys).catch(() => {})
       if (replyTarget && ownValue(useComposerStore.getState().replyTo, threadId) === replyTarget) {
         setReplyTo(threadId, undefined)
+        await dropStoredReply(storage, threadId)
       }
     } catch (e) {
       // A sign-out wiped the composer while this was in flight: its words are not given back.

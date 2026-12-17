@@ -168,7 +168,7 @@ describe('every SQLite open under src/ that can write uses the product value', (
       'memory/service.ts durable',
       'router/main-stop-claim.ts durable',
       'session/sdk-main-control.ts durable',
-      'supervisor/main-sdk.ts read-only',
+      'supervisor/main-sdk-fs.ts read-only',
     ])
   })
   it('the audit sees every form of open, and a comment counts for nothing', () => {

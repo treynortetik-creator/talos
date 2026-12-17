@@ -152,6 +152,8 @@ describe('undo.request at the bridge', () => {
     const again = await hh.app.sendUndoRequest('general', id, { control_id: first.control_id })
     await waitFor(() => results(hh, first.control_id).length >= 2, 4000, 'the stored result again')
     expect(again.id).not.toBe(first.id)
+    const ids = results(hh, first.control_id).map((x) => (x as unknown as { id: string }).id)
+    expect(new Set(ids).size).toBe(ids.length) // each delivery has its own envelope id
     expect(new Set(results(hh, first.control_id).map((x) => x.card_id))).toEqual(new Set([res.card_id]))
     expect(undoCards(hh)).toHaveLength(1)
   })

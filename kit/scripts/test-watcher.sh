@@ -30,7 +30,7 @@ cat > "$SB/notify.sh" <<FAKE
 #!/bin/bash
 printf '%s\n' "\$1" >> "$LOG"
 FAKE
-chmod +x "$SB/notify.sh"; export TALOS_NOTIFY_CMD="$SB/notify.sh"
+chmod +x "$SB/notify.sh"; export TALOS_NOTIFY_CMD="'$SB/notify.sh'"   # watcher.py shlex-splits it: quote the path
 
 ICS="$SB/cal.ics"
 mkics(){ # events on stdin as lines "UID|SUMMARY|DTSTART-with-params|extra" ; extra lines separated by ';;'
@@ -193,7 +193,7 @@ cat > "$SB/good.sh" <<'A'
 #!/bin/bash
 echo '[{"title":"Adapter event","start":"2026-10-28T17:30:00+00:00"},{"title":"Day off","start":"2026-10-30","all_day":true}]'
 A
-printf '{"timezone":"UTC","deadlines":false,"calendar":{"type":"command","command":"bash %s"}}\n' "$SB/good.sh" > "$CFG"
+printf '{"timezone":"UTC","deadlines":false,"calendar":{"type":"command","command":"bash '"'"'%s'"'"'"}}\n' "$SB/good.sh" > "$CFG"
 out=$(run --dry-run 2>/dev/null)
 <<<"$out" grep -q "17:30 Adapter event" && ok "command adapter: JSON events are read" || no "json adapter" "$out"
 cat > "$SB/bad.sh" <<'A'
@@ -201,7 +201,7 @@ cat > "$SB/bad.sh" <<'A'
 echo "calendar access was denied" >&2
 exit 3
 A
-printf '{"timezone":"UTC","deadlines":false,"calendar":{"type":"command","command":"bash %s"}}\n' "$SB/bad.sh" > "$CFG"
+printf '{"timezone":"UTC","deadlines":false,"calendar":{"type":"command","command":"bash '"'"'%s'"'"'"}}\n' "$SB/bad.sh" > "$CFG"
 reset
 out=$(run --job am 2>"$SB/err.txt"); rc=$?
 { [ "$(nlines)" = 1 ] && grep -q "Calendar source problem" "$LOG" && grep -q "denied" "$LOG"; } && ok "command failure: reported once in the message" || no "failure not reported" "$(cat "$LOG") rc=$rc"
@@ -222,7 +222,7 @@ mkics <<'E'
 s1|Standup|DTSTART:20261028T170000Z
 E
 printf '#!/bin/bash\nexit 7\n' > "$SB/failnotify.sh"; chmod +x "$SB/failnotify.sh"
-out=$(TALOS_NOTIFY_CMD="$SB/failnotify.sh" run 2>&1); rc=$?
+out=$(TALOS_NOTIFY_CMD="'$SB/failnotify.sh'" run 2>&1); rc=$?
 { [ $rc -eq 1 ] && <<<"$out" grep -q "notify command exited 7" && [ -z "$(seenfile)" ]; } && ok "notify failure: exit 1, one stderr line, nothing marked as sent" || no "notify failure" "rc=$rc $out"
 run >/dev/null 2>&1; [ "$(nlines)" = 1 ] && ok "...and the next run delivers it" || no "no retry" "lines=$(nlines)"
 
@@ -250,7 +250,7 @@ d = json.loads(sys.argv[1])
 assert d[0] == {"title": "Dentist visit", "start": "2026-10-28T17:30:00", "all_day": False}, d
 assert d[1] == {"title": "Company holiday", "start": "2026-10-30", "all_day": True}, d
 PY
-printf '{"timezone":"UTC","deadlines":false,"calendar":{"type":"command","command":"%s/bash %s"}}\n' "$FB" "$AD" > "$CFG"
+printf '{"timezone":"UTC","deadlines":false,"calendar":{"type":"command","command":"'"'"'%s/bash'"'"' '"'"'%s'"'"'"}}\n' "$FB" "$AD" > "$CFG"
 out=$(PATH="$FB:$PATH" run --dry-run 2>/dev/null)
 <<<"$out" grep -q "Dentist" && ok "watcher + adapter end to end (fake icalBuddy)" || no "end to end adapter" "$out"
 grep -Eq 'osascript|icalBuddy' "$KIT/scripts/watcher-adapters/macos-calendar.sh" && ! grep -Eq 'make new|delete |set summary|tell application "Calendar" to (make|delete)' "$AD" \
@@ -440,7 +440,7 @@ cat > "$SB/half.sh" <<'A'
 #!/bin/bash
 printf 'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:a\r\nSUMMARY:Cut\r\n'
 A
-printf '{"timezone":"UTC","deadlines":false,"calendar":{"type":"command","command":"bash %s"}}\n' "$SB/half.sh" > "$CFG"
+printf '{"timezone":"UTC","deadlines":false,"calendar":{"type":"command","command":"bash '"'"'%s'"'"'"}}\n' "$SB/half.sh" > "$CFG"
 run >/dev/null 2>"$SB/err.txt"
 grep -q "The calendar command's answer stopped early, so nothing was changed." "$LOG" && ! grep -q "could not be parsed" "$LOG" && ok "a command whose calendar stops early: the plain line, not 'could not be parsed (SourceError)'" || no "command wording" "$(cat "$LOG")"
 grep -q "END:VCALENDAR" "$SB/err.txt" && ok "...with the END:VCALENDAR detail in the log line" || no "no detail in the log line" "$(cat "$SB/err.txt")"

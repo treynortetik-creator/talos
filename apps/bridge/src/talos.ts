@@ -327,6 +327,11 @@ export const COMMANDS: readonly CommandInfo[] = [
     'on | off | status',
   ),
   ownerTerminal(
+    'slack',
+    'Save or remove the bot token that lets your agent reply as a Slack bot connection (asked for, not shown)',
+    'bot-token <connection id> [--remove]',
+  ),
+  ownerTerminal(
     'relay connect',
     'Let this computer update your online relay: paste a Railway token once (asked for, not shown)',
   ),

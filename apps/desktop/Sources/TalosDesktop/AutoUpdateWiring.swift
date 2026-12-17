@@ -168,8 +168,10 @@ extension SupervisorController {
       return AutoUpdate.healthyAfterUpdate(
         mainRunning: sup.status.phase == .running, bridge: b, now: Date(), pidAlive: { kill($0, 0) == 0 || errno == EPERM },
         commit: commit, since: Date(timeIntervalSince1970: since), bridgeUnderMain: under, sdk: sdk,
-        bridgeWasOnTarget: prior.bridge, helperWasOnTarget: prior.helper)
+        bridgeWasOnTarget: prior.bridge, helperWasOnTarget: prior.helper,
+        fellBackFromSdk: prior.onSdk && sup.status.mainFellBack)
     }
+    hooks.mainOnSdk = { sup.status.mainRuntime == .sdk }
     hooks.bridgeNotOn = { head in AutoUpdate.bridgeOnOlderCode(status(), commit: head) }
     // on the SDK nothing of this app runs Main: the launchd helper is kickstarted instead (#1449), once per commit
     let helper = SdkHelperRestarter(via: hostRun)
@@ -228,6 +230,9 @@ extension SupervisorController {
     }
     let u = AutoUpdater(options: o, hooks: hooks)
     autoUpdater = u
+    sup.setUpdateGate { [weak u] in u?.healthGateOpen() ?? false }
+    // every kickstart of the SDK helper is a new start attempt: only its own give-up counts (R1-2), so the ask is stamped at the kick
+    helper.beforeKick = { sup.noteSdkStartAsked(startId: SdkMainStop.anyStartId(of: FileManager.default.contents(atPath: home + "/" + SdkMainStop.statusFile))) }
     Task { @MainActor in
       UpdateController.shared.updater = u
       DraftNoticeCenter.shared.path = { sup.draftNotePath }

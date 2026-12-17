@@ -24,6 +24,7 @@ import {
   type MainRestartLastT,
   MainRestartReason,
   type MainRestartReasonT,
+  NEEDS_YOU_MAIN_STUCK,
   needsYouStep,
   newUlid,
   threadSessionMode,
@@ -210,7 +211,8 @@ export function readRestartCheck(home: string, nowMs: number): RestartCheck {
   const last = p.data.last ? { last: lastSentence(p.data.last) } : {}
   if (nowMs - at > MAIN_RESTART_CHECK_STALE_MS) return { ...no(staleSentence(nowMs - at)), ...last }
   const sentences = [...new Set(p.data.reasons.map((r) => REASON_SENTENCES[r]))]
-  const ny = p.data.needs_you
+  // a stuck Main is for the phone to see (status-line.ts): it is what a restart is for, so it never holds one back (#1786)
+  const ny = p.data.needs_you?.kind === NEEDS_YOU_MAIN_STUCK ? undefined : p.data.needs_you
   // the pane's own words for the dialog: one safe line before an agent reads them
   if (ny) sentences.unshift(needsYouSentence(cleanHandoffText(ny.kind) || 'a dialog', ny.since))
   if (p.data.will_return && !ny) return { yes: true, sentences, ...last }

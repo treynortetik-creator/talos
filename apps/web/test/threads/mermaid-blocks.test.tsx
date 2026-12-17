@@ -60,4 +60,18 @@ describe('Mermaid fences in a reply', () => {
     expect(document.querySelector('pre')?.hidden).toBe(false)
     await waitFor(() => expect(loads.n).toBe(0))
   })
+
+  it('hide the code in the same paint that shows the picture, so both never show at once', async () => {
+    // seen when the Expand button enters the page: a passive effect would hide the code only after this point
+    const seen: unknown[] = []
+    const watch = new MutationObserver(() => {
+      if (document.querySelector('button[aria-label="Expand diagram"]') && seen.length === 0)
+        seen.push(document.querySelector('pre')?.hidden)
+    })
+    watch.observe(document.body, { childList: true, subtree: true })
+    await draw(fence(FLOW), true)
+    await screen.findByRole('button', { name: 'Expand diagram' })
+    watch.disconnect()
+    expect(seen).toEqual([true])
+  })
 })

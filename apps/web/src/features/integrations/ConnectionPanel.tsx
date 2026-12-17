@@ -6,6 +6,7 @@ import { Badge, Button, Dialog, DialogContent, DialogDescription, DialogTitle, I
 import { Link } from '../../ui/link.tsx'
 import { copyText, relativeTime, useNow } from '../cards/util.ts'
 import { type Conn, type Spec, statusWord, useConnections, useDeliveries } from './data.ts'
+import { SlackReplyRow } from './SlackReplyRow.tsx'
 import { filterLabel, IDENTITY_LINE, identityOf } from './slackBot.ts'
 import { withAgent } from './template.tsx'
 
@@ -148,6 +149,8 @@ export function ConnectionPanel({
           <span>New events go to this thread. Events already in the Inbox stay where they are.</span>
         </div>
       </div>
+
+      {identityOf(conn) === 'bot' ? <SlackReplyRow connectionId={conn.id} /> : null}
 
       {canRotate ? null : <p className="text-sm text-text-2">Rotating the secret is not supported for this app yet.</p>}
 

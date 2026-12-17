@@ -664,6 +664,8 @@ export type CliDeps = {
   peerAgentProfile?: boolean
   /** `peer ...`: the key store (default this machine's); tests inject one. */
   peer?: import('./peer/cli.ts').PeerCliDeps
+  /** `slack ...`: the call to the bridge (default `callBridge`); tests inject it. */
+  slack?: import('./slack-cli.ts').SlackCliDeps
   /** `relay ...`: the key store (default this machine's); tests inject one. */
   relay?: import('./relay/cli.ts').RelayCliDeps
   /** `join`: the HTTP call (default `fetch`); tests inject it. */
@@ -1618,6 +1620,8 @@ export async function runCli(
         )
       case 'relay':
         return (await import('./relay/cli.ts')).cmdRelay(env, rest, io, deps.relay)
+      case 'slack':
+        return (await import('./slack-cli.ts')).cmdSlack(env, rest, io, deps.slack)
       case 'sandbox':
         return (await import('./sandbox-cli.ts')).cmdSandbox(env, rest, io)
       case 'theme':

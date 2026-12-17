@@ -19,7 +19,7 @@ import { touchThread } from '../context.ts'
 import { cardCreateFrame, cardUpdateFrame } from '../frames-out.ts'
 import { CARD_EXPIRY_S, MAX_PENDING_CARDS } from '../heartbeat/cards.ts'
 import { WAKE_ENDED_TEXT } from '../heartbeat/prompt.ts'
-import { assertFrameFits, type DurableResult, RelayRejectedError } from '../transport.ts'
+import { assertFrameFits, type DurableResult, OutboxEnqueueError, RelayRejectedError } from '../transport.ts'
 import { mintRisk } from '../trust.ts'
 import { killLabelProblem } from './card-kill-label.ts'
 import { ALWAYS_LOAD, fail, needStr, ok, postThreadArg, str, ToolError, threadProps } from './common.ts'
@@ -127,6 +127,11 @@ export const card: ToolRecord = {
       if (!isAgentCardKind(args.kind)) throw new ToolError(`kind must be one of ${AGENT_CARD_KINDS.join(', ')}`)
       // The kill button is a kill, never one of the owner's options (issue 1621). Only the agent's tool checks this: cards the bridge
       // makes itself ("Keep current", "Not now") do not pass through here.
+      for (const field of ['title', 'primary_label'] as const) {
+        const v = args[field]
+        if (typeof v === 'string' && v.trim() === '')
+          throw new ToolError(`${field} must have visible text: the owner reads it on the card`)
+      }
       const killProblem = killLabelProblem(args.kill_label)
       if (killProblem !== null) throw new ToolError(killProblem)
       const threadId = postThreadArg(ctx, args)
@@ -391,7 +396,15 @@ export const cardResult: ToolRecord = {
       if (ctx.worker) await ctx.transport.sendDurable(update)
       if (!ctx.ledger.finish(id, args.ok)) throw new ToolError(`card ${id} is not awaiting a result`)
       touchThread(ctx, row.thread_id)
-      if (!ctx.worker) await ctx.transport.sendDurable(update)
+      if (!ctx.worker) {
+        try {
+          await ctx.transport.sendDurable(update)
+        } catch (e) {
+          // Nothing was queued, so nothing will ever tell the app: put the card back so the result can be reported again.
+          if (e instanceof OutboxEnqueueError) ctx.ledger.reopen(id, args.ok)
+          throw e
+        }
+      }
       return ok(`card ${id} ${state}`)
     } catch (e) {
       return fail((e as Error).message)

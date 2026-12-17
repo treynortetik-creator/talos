@@ -6,7 +6,9 @@ import { dirname, join } from 'node:path'
 import {
   AgentConfig,
   type AgentConfigT,
+  activeThreadsIssue,
   applyMergePatch,
+  BRIDGE_TOTAL_CAP_ENFORCED,
   checkConfigPatch,
   clearArchivedSessions,
   clearUnswitchedSessions,
@@ -14,13 +16,18 @@ import {
   HIGH_RISK_SETTING_PATHS,
   isInheritedName,
   jcs,
+  MAX_THREADS,
+  newThreadNameIssue,
   phoneValueIssue,
   resolveThreadsPatch,
+  reusedThreadIssue,
   sessionFieldsIssue,
   subThreadPatchIssue,
   threadOptsIssue,
   threadPatchIssue,
+  threadRemovalIssue,
   validateAgentConfig,
+  withDeletedThreads,
   writeSwitchOnFirstUse,
 } from '@talos-app/protocol'
 import { withoutGoneThreadRules } from './always-rules.ts'
@@ -195,6 +202,22 @@ export class ConfigFile {
     if (base && (changed || previous !== this.defaultOn)) this.runtimeSetBy(base, this.current, () => false, previous)
   }
 
+  /**
+   * While the Mac still counts archived threads (BRIDGE_TOTAL_CAP_ENFORCED, lifted by #1825) a hand-edited file with more than 40
+   * threads in all is not taken, as the old 40-thread schema bound refused it: the last good config stays and the owner is told in the
+   * log. Web bundles from before #1816 cannot read such a list.
+   */
+  private overTotalCap(c: AgentConfigT): boolean {
+    if (!BRIDGE_TOTAL_CAP_ENFORCED || c.threads.length <= MAX_THREADS) return false
+    this.log?.warn(
+      `config.json not loaded: it has ${c.threads.length} threads and at most ${MAX_THREADS} are taken for now; the last good config stays`,
+      {
+        path: this.path,
+      },
+    )
+    return true
+  }
+
   private reloadConfig(): boolean {
     const m = mtimeMs(this.path)
     if (m === this.seenMtime) return false
@@ -203,6 +226,7 @@ export class ConfigFile {
     const r = raw === undefined ? undefined : parseConfig(raw, this.schema)
     this.seenMtime = m
     if (!r?.ok) return false // keep the last good config; the owner is probably mid-edit
+    if (this.overTotalCap(r.config)) return false
     if (jcs(r.config) === before) return false
     const prevRev = this.current ? this.current.rev : -1
     const unswitched = clearUnswitchedSessions(r.config)
@@ -232,8 +256,9 @@ export class ConfigFile {
     const raw = readJsonFile(this.path)
     const r = raw === undefined ? undefined : parseConfig(raw, this.schema)
     this.seenMtime = m
-    if (r?.ok) this.current = clearUnswitchedSessions(r.config)
-    this.noticeRuntime(base, !!r?.ok)
+    const ok = !!r?.ok && !this.overTotalCap(r.config)
+    if (r?.ok && ok) this.current = clearUnswitchedSessions(r.config)
+    this.noticeRuntime(base, ok)
   }
 
   markSynced(config: AgentConfigT) {
@@ -332,6 +357,10 @@ export class ConfigFile {
     if (!checked.ok) throw new Error(checked.message)
     const inherited = newInheritedThread(base, checked.config)
     if (inherited) throw new Error(inheritedMessage(inherited))
+    const nameTaken = newThreadNameIssue(base, checked.config)
+    if (nameTaken) throw new Error(nameTaken)
+    const over = activeThreadsIssue(base, checked.config) ?? reusedThreadIssue(base, checked.config)
+    if (over) throw new Error(over)
     // the same Mac-only rule as a patch, so a tool that writes through update() cannot skip it
     const macOnly = threadOptsIssue(base, checked.config)
     if (macOnly) throw new Error(macOnly)
@@ -396,7 +425,11 @@ export class ConfigFile {
     const offOnly = opts.agent ? null : phoneValueIssue(patch)
     if (offOnly) return { ok: false, code: 'config_field_forbidden', message: offOnly }
     const cur = this.config
-    if (baseRev !== cur.rev) return { ok: false, code: 'config_conflict', message: `config is at rev ${cur.rev}` }
+    // A pick of the colour theme replaces one independent value, so it is not judged against the revision: two picks made
+    // while the Mac was offline both carry the same old base, and the later one must win, not be refused.
+    const themeOnly = !opts.agent && Object.keys(patch).length === 1 && 'theme' in patch
+    if (baseRev !== cur.rev && !(themeOnly && baseRev < cur.rev))
+      return { ok: false, code: 'config_conflict', message: `config is at rev ${cur.rev}` }
     // Inside an existing thread, keys the app left out keep their value (an older app can't wipe color/topic).
     const effective = Array.isArray(patch.threads)
       ? { ...patch, threads: resolveThreadsPatch(cur.threads, patch.threads) }
@@ -413,8 +446,18 @@ export class ConfigFile {
     if (!checked.ok) return { ok: false, code: 'bad_frame', message: checked.message }
     const inherited = newInheritedThread(cur, checked.config)
     if (inherited) return { ok: false, code: 'bad_frame', message: inheritedMessage(inherited) }
-    const issue = threadPatchIssue(checked.config)
+    // one name per thread: only a thread this patch renames or adds is judged, so a config that already has a pair still saves
+    const nameTaken = newThreadNameIssue(cur, checked.config)
+    if (nameTaken) return { ok: false, code: 'bad_frame', message: nameTaken }
+    const issue =
+      threadPatchIssue(checked.config) ??
+      activeThreadsIssue(cur, checked.config) ??
+      // a thread the patch leaves out is deleted: only an archived one may go (the app offers it on ``deleted_threads` in the config the Mac sends`)
+      threadRemovalIssue(cur, checked.config) ??
+      reusedThreadIssue(cur, checked.config)
     if (issue) return { ok: false, code: 'bad_frame', message: issue }
+    // the ids this patch deletes are kept, so no later thread takes one (and inherits what is still keyed by it)
+    checked.config = withDeletedThreads(cur, checked.config)
     // Option C (docs/OPTION-C.md 9.2), on exactly what gets written: archived threads go back to shared, then the
     // threads this change touches are judged and new thread folders are checked on disk
     // the switch is shown on until it is written: the first thread turned on writes it, so the Mac starts that session; with no

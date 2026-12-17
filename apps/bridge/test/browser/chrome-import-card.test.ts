@@ -11,6 +11,8 @@ import { FakeCdp } from './fake-cdp.ts'
 
 setDefaultTimeout(t(60_000))
 
+const FAR_FUTURE = 4_102_444_800 // 2100-01-01 UTC, in unix seconds
+
 let h: Harness | undefined
 let cdp: FakeCdp | undefined
 afterEach(async () => {
@@ -32,9 +34,11 @@ async function start(o: { password?: () => Promise<string>; browser?: boolean } 
   const asked = { n: 0 }
   const dir = chromeDir({
     version: 24,
+    // the card's import judges expiry on the bridge's clock (the real one, which the hostile lane shifts), so these stay valid far
+    // ahead of any run; the fixture's default (NOW_SEC + a day) would be in the past from 2027-01-16
     cookies: [
-      { host: '.example.com', name: 'sid', value: 'secret-1', secure: true },
-      { host: '.example.org', name: 'pref', value: 'dark' },
+      { host: '.example.com', name: 'sid', value: 'secret-1', secure: true, expires: FAR_FUTURE },
+      { host: '.example.org', name: 'pref', value: 'dark', expires: FAR_FUTURE },
     ],
   })
   h = await startHarness({

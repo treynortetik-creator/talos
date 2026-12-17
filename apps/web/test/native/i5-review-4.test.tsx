@@ -69,10 +69,36 @@ describe('a warm resume: the connection still reads online, but no ready has lan
     expect(window.location.pathname).toBe(`/card/${next.id}`)
   })
 
+  it('retains the tapped card until a slow foreground reconnection delivers it', async () => {
+    const fresh = makeCard()
+    const client = await warm(`/card/${fresh.id}`)
+    vi.useFakeTimers()
+    try {
+      // Remount the route so its grace timer is on the fake clock.
+      const next = makeCard()
+      await act(async () => {
+        window.history.pushState({}, '', `/card/${next.id}`)
+        window.dispatchEvent(new PopStateEvent('popstate'))
+      })
+      const { WAKE_PROBE_MS } = await import('../../src/lib/socket-constants.ts')
+      await act(async () => {
+        // timing-ok: the product's wake-probe deadline is the behaviour under test
+        await vi.advanceTimersByTimeAsync(WAKE_PROBE_MS)
+      })
+      await act(async () => {
+        client.store.setState({ readySeq: 4, cards: [next] })
+      })
+      expect(window.location.pathname).toBe(`/card/${next.id}`)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('a card that is really gone sends the owner to the start page once the wait is up', async () => {
     const gone = makeCard()
     await warm(`/card/${gone.id}`)
-    await waitFor(() => expect(window.location.pathname).toBe('/'), long)
+    // timing-ok: the product's gone deadline is the behaviour under test
+    await waitFor(() => expect(window.location.pathname).toBe('/'), { timeout: 20_000 })
   })
 })
 
@@ -89,7 +115,9 @@ describe('the icon badge after a suspended reopen', () => {
       },
     }
     const client = createFakeClient()
-    client.store.setState((s) => ({ ...s, cards: [] }))
+    const { useSession } = await import('../../src/features/auth/session.ts')
+    useSession.setState({ status: 'authed' })
+    client.store.setState((s) => ({ ...s, cards: [], readySeq: 1 }))
     const off = startNativeBadge(client, scope)
     const before = calls.length
     document.dispatchEvent(new Event('visibilitychange'))

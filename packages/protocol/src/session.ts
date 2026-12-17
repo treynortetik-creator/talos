@@ -7,6 +7,7 @@ import { ModelValue } from './config.ts'
 import { ErrorCode, type ErrorCodeT } from './errors.ts'
 import { IsoTs, Sha256Ref, ThreadId, Ulid } from './ids.ts'
 import { AgentsSnapshot, type AgentsSnapshotT, isLiveAgentStatus } from './session-agents.ts'
+import { typedModelRefusal } from './typed-model.ts'
 
 export const CLAUDE_CODE_MIN_VERSION = '2.1.304'
 /** Bridge `hello.client.features` entries (echoed in `presence.features`); the app shows nothing without them. */
@@ -585,24 +586,6 @@ export function checkControlFresh(tsIso: string, now: number): { ok: true } | Fa
   return { ok: true }
 }
 
-export function checkSdkMainTurnControl(
-  c: { action: string; ts: string; turn_id?: string | undefined; args?: string | undefined },
-  now: number,
-  busy: boolean,
-  turnId: string | undefined,
-): { ok: true } | Fail {
-  const fresh = checkControlFresh(c.ts, now)
-  if (!fresh.ok) return fresh
-  if (c.action !== 'stop' && c.action !== 'compact') return fail('capability_missing', 'Main cannot run this control.')
-  if (!argsWellFormed(c.args) || (c.action === 'stop' && c.args !== undefined))
-    return fail('args_invalid', 'Stop takes no arguments. Compact accepts one line of instructions.')
-  if (c.action === 'stop' && (!busy || !turnId || c.turn_id !== turnId))
-    return fail('turn_mismatch', 'Main’s turn changed. Try again from its current session.')
-  if (c.action === 'compact' && busy)
-    return fail('already_running', 'Wait for Main to finish its turn before compacting.')
-  return { ok: true }
-}
-
 export function checkSessionControl(c: SessionControlCheckInput, ctx: SessionControlCheckContext): { ok: true } | Fail {
   const fresh = checkControlFresh(c.ts, ctx.now)
   if (!fresh.ok) return fresh
@@ -669,10 +652,10 @@ function checkTyped(c: SessionControlCheckInput, ctx: SessionControlCheckContext
     return fail('command_not_allowed', 'Only built-in commands are typed.')
   if (rows.some((r) => r.source === source.data && r.at_mac_only === true))
     return fail('command_not_allowed', 'Run this at the Mac.')
-  const plan = planPaletteRun(
-    { source: source.data, name: c.command, args: c.args ?? '' },
-    { ...ctx, modOnline: false },
-  )
+  // A typed `/model <x>` skips planPaletteRun's `model` case, so the owner's model list bounds it here (typed-model.ts).
+  const plan =
+    typedModelRefusal(source.data, c.command, c.args, ctx.allowedModels) ??
+    planPaletteRun({ source: source.data, name: c.command, args: c.args ?? '' }, { ...ctx, modOnline: false })
   if (!plan.ok) return plan
   if (source.data !== 'builtin')
     return plan.kind === 'message' ? { ok: true } : fail('command_not_allowed', 'That command can not be typed.')

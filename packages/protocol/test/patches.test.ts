@@ -45,7 +45,15 @@ describe('checkConfigPatch', () => {
   it('accepts every top-level entry of the allowlist', () => {
     for (const k of CONFIG_PATCH_ALLOWLIST.filter((e) => !e.includes('.'))) {
       // trust_mode is a boolean and bug_webhook_url a string: an object there is refused on purpose (trust-toggle.test.ts)
-      const v = k === 'trust_mode' ? false : k === 'bug_webhook_url' ? 'https://hooks.example.com/t' : {}
+      // library_pins is a list (a pin list written strictly: library-pins.test.ts)
+      const v =
+        k === 'trust_mode'
+          ? false
+          : k === 'bug_webhook_url'
+            ? 'https://hooks.example.com/t'
+            : k === 'library_pins'
+              ? []
+              : {}
       expect(checkConfigPatch({ [k]: v }), k).toMatchObject({ ok: true })
     }
   })

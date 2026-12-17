@@ -222,6 +222,24 @@ describe('DriveController', () => {
     expect({ playing: q.playing, current: q.current?.replyTo ?? null }).toEqual({ playing: false, current: null })
   })
 
+  it('the bridge notice that the spoken version failed is not read aloud, and the reply is read at once', () => {
+    const t = setup()
+    t.drive.watch()
+    t.drivingOn()
+    const reply = id()
+    t.push({ id: reply, text: 'The deploy finished and all checks passed.' })
+    t.advance(3_000)
+    t.push({
+      reply_to: reply,
+      text: 'The spoken version could not be delivered. The text reply is available above.',
+    })
+    // the notice stands in for the clip that will never come: the phone reads the reply now, not after 20 s
+    expect(t.spoken).toEqual(['The deploy finished and all checks passed.'])
+    expect(t.store().line).toBe('The deploy finished and all checks passed.')
+    t.advance(60_000)
+    expect(t.spoken).toEqual(['The deploy finished and all checks passed.'])
+  })
+
   it('no voice within 20 s: the phone reads the plain text aloud', () => {
     const t = setup()
     t.drive.watch()

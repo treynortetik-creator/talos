@@ -417,6 +417,46 @@ describe('a message for a thread', () => {
 })
 
 describe('the idle park', () => {
+  /** What the CLI's Stop hook says at the end of a turn: the session's own cron jobs (/loop, CronCreate) that will wake it later. */
+  const stopHook = async (c: ReturnType<typeof mk>['sdk']['children'][number], crons: unknown[]) => {
+    const hooks = (
+      c.options.hooks as { Stop?: Array<{ hooks: Array<(i: unknown, id: undefined, o: unknown) => Promise<unknown>> }> }
+    ).Stop
+    for (const m of hooks ?? [])
+      for (const h of m.hooks)
+        await h({ hook_event_name: 'Stop', session_id: 's', session_crons: crons }, undefined, {
+          signal: new AbortController().signal,
+        })
+  }
+
+  it('does not park a session whose Stop hook reports a live /loop or cron job (issue 1665)', async () => {
+    const r = mk({ idleParkMin: 10 })
+    await r.runner.notify('trip')
+    const c = r.sdk.last()
+    await flush()
+    await stopHook(c, [{ id: 'c1', cron: '*/5 * * * *', prompt: 'check the deploy', recurring: true }])
+    c.finishTurn()
+    await flush()
+    r.clock.advance(10 * 60_000 * 3)
+    await flush()
+    expect(r.runner.stateOf('trip')).toBe('idle')
+    expect(c.closed).toBe(false)
+  })
+
+  it('parks again once a later Stop reports no cron jobs left (issue 1665)', async () => {
+    const r = mk({ idleParkMin: 10 })
+    await r.runner.notify('trip')
+    const c = r.sdk.last()
+    await flush()
+    await stopHook(c, [{ id: 'c1', cron: '*/5 * * * *', prompt: 'x', recurring: true }])
+    c.finishTurn()
+    await flush()
+    await stopHook(c, [])
+    r.clock.advance(10 * 60_000)
+    await flush()
+    expect(r.runner.stateOf('trip')).toBe('parked')
+  })
+
   it('interrupts, ends the stream and closes after the idle limit; the next message resumes the same session', async () => {
     const r = mk({ idleParkMin: 10 })
     await r.runner.notify('trip')
@@ -483,6 +523,74 @@ describe('the live cap and the router’s own governor', () => {
     expect(r.runner.stateOf('work')).toBe('running')
     expect(r.runner.liveCount()).toBe(1)
     expect(r.events.filter((e) => e.kind === 'exited')[0]).toMatchObject({ thread: 'trip', asked: 'cap' })
+  })
+
+  describe('a thread with a live /loop or cron job (issue 1665)', () => {
+    const CAMP: WorkerThread = { ...FAKE_THREAD, id: 'camp', cwd: '/home/alex/camp' }
+    const CRON = [{ id: 'c1', cron: '*/5 * * * *', prompt: 'check the deploy', recurring: true }]
+    const stopWith = async (c: NonNullable<ReturnType<Rig['sdk']['last']>>, crons: unknown[]) => {
+      const hooks = (
+        c.options.hooks as {
+          Stop?: Array<{ hooks: Array<(i: unknown, id: undefined, o: unknown) => Promise<unknown>> }>
+        }
+      ).Stop
+      for (const m of hooks ?? [])
+        for (const h of m.hooks)
+          await h({ hook_event_name: 'Stop', session_id: 's', session_crons: crons }, undefined, {
+            signal: new AbortController().signal,
+          })
+    }
+
+    it('parks the idle thread with no cron job before the older one that has a loop', async () => {
+      const r = mk({ threads: [FAKE_THREAD, WORK, CAMP], maxLive: 2 })
+      await r.runner.notify('trip') // oldest, has a loop
+      await flush()
+      const a = r.sdk.children[0]
+      if (!a) throw new Error('no child')
+      await stopWith(a, CRON)
+      a.finishTurn()
+      await flush()
+      r.clock.advance(60_000)
+      await r.runner.notify('work') // newer, no loop
+      await flush()
+      r.sdk.children[1]?.finishTurn()
+      await flush()
+      expect(await r.runner.notify('camp')).toBe('started')
+      await flush()
+      expect(r.runner.stateOf('work')).toBe('parked')
+      expect(r.runner.stateOf('trip')).toBe('idle')
+      expect(r.posts.filter(([, t]) => t.includes('/loop'))).toEqual([])
+    })
+
+    it('tells the thread its loop ended when only threads with a loop are idle', async () => {
+      const r = mk({ threads: [FAKE_THREAD, WORK], maxLive: 1 })
+      await r.runner.notify('trip')
+      await flush()
+      const a = r.sdk.children[0]
+      if (!a) throw new Error('no child')
+      await stopWith(a, CRON)
+      a.finishTurn()
+      await flush()
+      expect(await r.runner.notify('work')).toBe('started')
+      await flush()
+      expect(r.runner.stateOf('trip')).toBe('parked')
+      const told = r.posts.filter(([, t]) => t.includes('/loop'))
+      expect(told).toHaveLength(1)
+      expect(told[0]?.[0]).toBe('trip')
+      expect(told[0]?.[1]).toContain('live-session cap')
+    })
+
+    it('says nothing when the parked thread had no loop', async () => {
+      const r = mk({ threads: [FAKE_THREAD, WORK], maxLive: 1 })
+      await r.runner.notify('trip')
+      await flush()
+      r.sdk.children[0]?.finishTurn()
+      await flush()
+      await r.runner.notify('work')
+      await flush()
+      expect(r.runner.stateOf('trip')).toBe('parked')
+      expect(r.posts.filter(([, t]) => t.includes('/loop'))).toEqual([])
+    })
   })
 
   it('holds the start when every slot is busy, and counts the pane engine’s slots too', async () => {

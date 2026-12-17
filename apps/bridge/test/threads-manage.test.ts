@@ -195,7 +195,15 @@ describe('thread management via config.patch', () => {
     const before = syncs()
     const f = await h.app.sendConfigPatch(cfg.rev + 5, { default_thread: 'inbox' })
     expect(await errFor(f.id)).toBe('config_conflict')
+    await h.relay.expectFrame('config.sync', (x) => x.rev === cfg.rev && syncs() > before, { direction: 'from_bridge' })
     expect(syncs()).toBe(before + 1)
+    // the refusal reaches the app BEFORE the refresh: a newer config.sync with no `applied` settles an old-style waiter as saved
+    const order = h.relay.frames
+      .filter((r) => r.direction === 'from_bridge')
+      .map((r) => r.frame.type)
+      .filter((t) => t === 'error' || t === 'config.sync')
+      .slice(-2)
+    expect(order).toEqual(['error', 'config.sync'])
     expect(onDisk().rev).toBe(cfg.rev)
   })
 

@@ -105,6 +105,10 @@ export function watchServiceWorker(
   sw: ServiceWorkerContainer | undefined = globalThis.navigator?.serviceWorker,
 ): () => void {
   if (!sw) return () => {}
+  // One watcher per page, started at page load (registerServiceWorker): a hand-over that lands on /login, /pdf or /help,
+  // where UpdateReady is not mounted, still counts. A second call returns the running one.
+  const running = watchers.get(sw)
+  if (running) return running
   let had = !!sw.controller
   const on = () => {
     const first = !had
@@ -115,8 +119,14 @@ export function watchServiceWorker(
     })
   }
   sw.addEventListener('controllerchange', on)
-  return () => sw.removeEventListener('controllerchange', on)
+  const stop = () => {
+    sw.removeEventListener('controllerchange', on)
+    watchers.delete(sw)
+  }
+  watchers.set(sw, stop)
+  return stop
 }
+const watchers = new WeakMap<ServiceWorkerContainer, () => void>()
 
 /** A reload would load the new build: the new worker took over, or no worker serves this page (the network does). */
 export function reloadWouldHelp(sw: ServiceWorkerContainer | undefined = globalThis.navigator?.serviceWorker): boolean {

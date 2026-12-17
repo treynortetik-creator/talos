@@ -1,5 +1,11 @@
 // The smaller tabs of the thread Overview page: Instructions, Tools, Schedules, Memory and Activity.
-import { AGENTS_MD_FEATURE, type ThreadT, threadSessionMode } from '@talos-app/protocol'
+import {
+  AGENTS_MD_FEATURE,
+  effectiveSessionOpts,
+  parentThread,
+  type ThreadT,
+  threadSessionMode,
+} from '@talos-app/protocol'
 import { useMemo, useState } from 'react'
 import { useTalos, useTalosClient } from '../../../lib/client.ts'
 import { useFeature } from '../../../lib/v2Client.ts'
@@ -85,6 +91,7 @@ export function SaveRow({ form }: { form: ThreadForm }) {
 /** The tools a thread's own agent may use; a thread answered by the main agent uses that agent's. */
 export function ToolsTab({ thread }: { thread: ThreadT }) {
   const view = useThreadSessionView(thread.id)
+  const config = useTalos((s) => s.config)
   const { macOnline, busy, apply, err } = useThreadPatch()
   if (!view.dedicated)
     return (
@@ -92,17 +99,28 @@ export function ToolsTab({ thread }: { thread: ThreadT }) {
         <p className={note}>
           Uses the main session's tools.{' '}
           {view.offered ? 'Give this thread its own agent in the Settings tab to limit which tools it may use. ' : ''}
-          <Link to="/settings/privacy-sharing?section=integrations" className="text-accent-text underline">
-            Integrations
+          <Link to="/settings/advanced?section=session" className="text-accent-text underline">
+            Settings › Advanced › Models and tools
           </Link>{' '}
-          lists what is connected.
+          lists them.
         </p>
       </Panel>
     )
   const opts = thread.session_opts
+  const inherited = (() => {
+    if (!config) return undefined
+    const eff = effectiveSessionOpts(config, thread.id)
+    const parent = parentThread(config, thread.id)
+    const own = opts?.mcp_allow === undefined
+    if (own && eff.mcp_allow !== undefined && eff.inherited.includes('mcp_allow') && parent)
+      return { from: parent.name, list: eff.mcp_allow }
+    if (!own && parent && eff.dropped) return { from: parent.name, list: eff.mcp_allow ?? [], dropped: eff.dropped }
+    return undefined
+  })()
   return (
     <Panel title="Tools" className="max-w-2xl">
       <McpAllow
+        inherited={inherited}
         value={opts?.mcp_allow}
         locked={!macOnline || busy}
         onChange={(next) =>

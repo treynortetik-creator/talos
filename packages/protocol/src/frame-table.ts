@@ -278,6 +278,7 @@ export const FRAME_TABLE = {
   'browser.ack': row({ dirs: [A2R, R2B], ephemeral: 'browser', family: 'browser' }),
   'browser.frame': row({ dirs: [R2A, B2R], ephemeral: 'browser', family: 'browser' }),
   'browser.tabs': row({ dirs: [R2A, B2R], ephemeral: 'browser', family: 'browser' }),
+  'browser.install': row({ dirs: [R2A, B2R], ephemeral: 'browser', family: 'browser' }),
   // the relay says browser.closed itself, both ways (like term.closed): to the page for a lag, and to the Mac when the page's
   // socket has gone, since it cannot sign a browser.close for the owner
   'browser.closed': row({ dirs: [R2A, B2R, R2B], ephemeral: 'browser', family: 'browser' }),

@@ -210,7 +210,8 @@ describe('slack bot connection', () => {
       }),
     )
   let n = 0
-  const bc = (extra: Record<string, string> = { identity: 'bot', bot_user_id: BOT, bot_app_id: APP }) =>
+  const TEAM = 'T0EXAMPLE1' // the fixture's team_id
+  const bc = (extra: Record<string, string> = { identity: 'bot', bot_user_id: BOT, bot_app_id: APP, team_id: TEAM }) =>
     conn({ id: `cn_bot${String(++n).padStart(19, '0')}`, integration: 'slack', thread: 'work', work: true, extra })
   const ex = moduleExtras(slack)
   /** `siblingExtra` as the relay calls it: the siblings with when they were made, and now. */
@@ -333,9 +334,21 @@ describe('slack bot connection', () => {
 
   it("learns the bot's user and app ids from its first event; refuses a different bot after that; a set id wins", () => {
     const learn = (r: ReturnType<typeof raw>, c: ReturnType<typeof bc>) => ex.learn?.(r, c)
-    expect(learn(toBot(), bc({ identity: 'bot' }))).toEqual({ extra: { bot_user_id: BOT, bot_app_id: APP } })
-    expect(learn(toBot(), bc({ identity: 'bot', bot_user_id: BOT }))).toEqual({ extra: { bot_app_id: APP } })
+    expect(learn(toBot(), bc({ identity: 'bot' }))).toEqual({
+      extra: { bot_user_id: BOT, bot_app_id: APP, team_id: TEAM },
+    })
+    expect(learn(toBot(), bc({ identity: 'bot', bot_user_id: BOT, team_id: TEAM }))).toEqual({
+      extra: { bot_app_id: APP },
+    })
     expect(learn(toBot(), bc())).toBeNull() // already known, same bot
+    // a connection learned before team_id existed gains it on its next event, whatever else it already knows
+    const old = { identity: 'bot', bot_user_id: BOT, bot_app_id: APP }
+    expect(learn(toBot(), bc(old))).toEqual({ extra: { team_id: TEAM } })
+    expect(learn(toBot(), bc({ ...old, team_id: 'T0KEPT0001' }))).toBeNull() // a team that is set is never replaced
+    // a team id that is not one is not stored
+    const noAuthTeam = (top: object) => toBot({}, { authorizations: [{ user_id: BOT, is_bot: true }], ...top }) // the envelope's team is the only one
+    expect(learn(noAuthTeam({ team_id: 'x' }), bc(old))).toBeNull()
+    expect(learn(noAuthTeam({ team_id: undefined }), bc(old))).toBeNull()
     expect(learn(toBot({}, {}, OTHER_BOT), bc())).toEqual({ refuse: 'other_bot' }) // not re-learned
     expect(learn(toBot({}, { api_app_id: 'A0EXAMPLE2' }), bc())).toEqual({ refuse: 'other_bot' })
     // an id set in setup is never replaced by what an event says
@@ -397,6 +410,71 @@ describe('slack bot connection', () => {
     const [a] = await slack.normalize(toBot(), bc())
     const [b] = await slack.normalize(toBot(), bc())
     expect(a?.dedup_key).toBe(b?.dedup_key)
+  })
+
+  describe('reply_to', () => {
+    const replyOf = async (r: ReturnType<typeof raw>) => (await slack.normalize(r, bc()))[0]?.reply_to
+    const MENTION = { channel: 'C0EXAMPLE01', channel_type: 'channel', text: `<@${BOT}> deploy please` }
+    const ID = { team_id: TEAM, bot_user_id: BOT }
+
+    it('a bot DM not in a thread has no thread_ts', async () => {
+      expect(await replyOf(toBot())).toEqual({ channel: 'D0EXAMPLE01', ts: '1792940399.000200', ...ID })
+    })
+    it('a group DM not in a thread has no thread_ts', async () => {
+      const r = await replyOf(toBot({ channel: 'G0EXAMPLE01', channel_type: 'mpim' }))
+      expect(r).toEqual({ channel: 'G0EXAMPLE01', ts: '1792940399.000200', ...ID })
+    })
+    it("a channel mention not in a thread starts one on the message's own ts", async () => {
+      const r = await replyOf(toBot(MENTION))
+      expect(r).toEqual({ channel: 'C0EXAMPLE01', thread_ts: '1792940399.000200', ts: '1792940399.000200', ...ID })
+    })
+    it('a message already in a thread keeps its thread_ts, in a DM or a channel', async () => {
+      const t = { thread_ts: '1792940000.000100' }
+      expect((await replyOf(toBot(t)))?.thread_ts).toBe('1792940000.000100')
+      expect((await replyOf(toBot({ ...MENTION, ...t })))?.thread_ts).toBe('1792940000.000100')
+    })
+    it("takes the team from the bot's own authorization, not the envelope (Slack Connect)", async () => {
+      const shared = (auth: object) =>
+        toBot({}, { team_id: 'T0OTHERORG', authorizations: [{ user_id: BOT, is_bot: true, ...auth }] })
+      expect((await replyOf(shared({ team_id: TEAM })))?.team_id).toBe(TEAM)
+      expect(ex.learn?.(shared({ team_id: TEAM }), bc({ identity: 'bot' }))).toEqual({
+        extra: { bot_user_id: BOT, bot_app_id: APP, team_id: TEAM },
+      })
+      // no team on the authorization: the envelope's is the fallback
+      expect((await replyOf(shared({})))?.team_id).toBe('T0OTHERORG')
+      expect(ex.learn?.(shared({}), bc({ identity: 'bot', bot_user_id: BOT, bot_app_id: APP }))).toEqual({
+        extra: { team_id: 'T0OTHERORG' },
+      })
+    })
+    it('the owner connection kinds carry no reply_to', async () => {
+      const [e] = await slack.normalize(raw(fixture('slack/fixtures/dm.json')), sc)
+      expect(e?.kind).toBe('slack.dm')
+      expect(e).not.toHaveProperty('reply_to')
+    })
+    it('is left out, not guessed, when a piece is malformed or missing', async () => {
+      expect(await replyOf(toBot({ ts: '1792940399.2' }))).toBeUndefined()
+      expect(await replyOf(toBot({ thread_ts: 'bad' }))).toBeUndefined()
+      expect(
+        await replyOf(toBot({}, { team_id: 'bad', authorizations: [{ user_id: BOT, is_bot: true }] })),
+      ).toBeUndefined()
+      expect(
+        await replyOf(toBot({}, { authorizations: [{ user_id: BOT, is_bot: true, team_id: 'bad' }] })),
+      ).toBeUndefined()
+      expect(await replyOf(toBot({ channel: 'D0', channel_type: 'im' }))).toBeUndefined()
+      // a DM kind must be a D channel: an im event naming a channel id is not trusted
+      expect(await replyOf(toBot({ channel: 'C0EXAMPLE01', channel_type: 'im' }))).toBeUndefined()
+      // the event itself is still delivered
+      const [e] = await slack.normalize(toBot({ ts: '1792940399.2' }), bc())
+      expect(e?.kind).toBe('slack.bot_dm')
+    })
+    it('on the first event (bot not learned yet) it names the bot the delivery was for', async () => {
+      const [e] = await slack.normalize(toBot(), bc({ identity: 'bot' }))
+      expect(e?.reply_to?.bot_user_id).toBe(BOT)
+    })
+    it('the event still passes the protocol schema', async () => {
+      const [e] = await slack.normalize(toBot(MENTION), bc())
+      expect(e && NormalizedEvent.safeParse(e).success).toBe(true)
+    })
   })
 })
 

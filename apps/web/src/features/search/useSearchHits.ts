@@ -1,6 +1,6 @@
 // The search the thread list runs in place: the same backend and the same offline fallback as the /search screen, for every
 // thread, best match first. A debounced query in, hits and a status out.
-import type { SearchHitT } from '@talos-app/protocol'
+import { SEARCH_LIMITS, type SearchHitT } from '@talos-app/protocol'
 import { useEffect, useRef, useState } from 'react'
 import { SearchFallbackError, TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
 import { useFeature } from '../../lib/v2Client.ts'
@@ -61,8 +61,24 @@ export function useSearchHits(text: string, opts: { threadId?: string; limit?: n
     const local = (reason?: SearchFallbackError['reason']) => {
       // count every cached match, then show one page of them
       const all = searchCached(cachedRef.current, q, filters, 'relevance', Number.POSITIVE_INFINITY)
-      const hits = all.slice(0, limit)
-      return { kind: 'done', hits, total: all.length, offline: true, ...(reason ? { reason } : {}) } as const
+      let shown = limit
+      const view = (): SearchHitsState => ({
+        kind: 'done',
+        hits: all.slice(0, shown),
+        total: all.length,
+        offline: true,
+        ...(shown < all.length
+          ? {
+              more: () => {
+                if (mine !== gen.current) return
+                shown += limit
+                setState(view())
+              },
+            }
+          : {}),
+        ...(reason ? { reason } : {}),
+      })
+      return view()
     }
     const t = setTimeout(async () => {
       try {
@@ -101,8 +117,12 @@ export function useSearchHits(text: string, opts: { threadId?: string; limit?: n
               const seen = new Set(hits.map((hit) => hit.message_id))
               hits = [...hits, ...next.hits.filter((hit) => !seen.has(hit.message_id))]
             }
-            // Relevance cursors are offsets into live results. A new match can move an earlier hit into this page.
-            refresh = cursor !== null && !next.nextCursor && hits.length < next.totalEstimate
+            // Relevance cursors are offsets into live results. A new match can move an earlier hit into this page. The ranked
+            // pages stop at the relevance cap while the total counts every match (#1834): only fewer hits than both is a change.
+            refresh =
+              cursor !== null &&
+              !next.nextCursor &&
+              hits.length < Math.min(next.totalEstimate, SEARCH_LIMITS.relevanceCap)
             pending = false
             show(refresh ? 'Search results changed while you were reading. Refresh to search again.' : undefined)
           } catch (e) {

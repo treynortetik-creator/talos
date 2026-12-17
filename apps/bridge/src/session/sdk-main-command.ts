@@ -1,7 +1,7 @@
 // A typed slash command for SDK Main (and the threads Main answers). Main has no pane and is not an SDK thread runner: its host
 // (supervisor/main-sdk.ts) owns the session. The bridge hands the line over as one request file, the host answers it the way a
 // thread runner does (sdk-thread/slash.ts) and writes one answer file, and the bridge waits for that answer here.
-// One request at a time: a second one while the first is unanswered is refused in words. The request and the answer sit in files a session
+// One request at a time per bridge: a second one while the first is still waiting for its answer is refused in words. The request and the answer sit in files a session
 // cannot read (mcp-signin-files.ts): a sign-in's request holds a pasted login address and its answer a sign-in page address.
 import { randomUUID } from 'node:crypto'
 import { linkSync } from 'node:fs'
@@ -42,7 +42,22 @@ export const MAIN_COMMAND_WORDS = {
   stale: 'That command was too old to run. Send it again.',
 }
 
+/** Homes with an ask of this bridge still waiting: a second ask would erase the first one's answer (one answer file). */
+const asking = new Set<string>()
+
 const unavailable = (text: string): MainCommandAnswer => ({ ok: false, code: 'worker_unavailable', text })
+
+/** The `id` a request or answer file carries, if it is readable. */
+function fileId(file: string): string | undefined {
+  const got = readSmallFile(file, 16 * 1024)
+  if (got.kind !== 'data') return undefined
+  try {
+    const id = (JSON.parse(got.text) as { id?: unknown }).id
+    return typeof id === 'string' ? id : undefined
+  } catch {
+    return undefined
+  }
+}
 
 /** Bridge side: writes the request for Main's current run and waits for its answer. Never rejects. */
 export async function askMainCommand(
@@ -54,12 +69,28 @@ export async function askMainCommand(
   const home = ctx.paths.home
   const live = sdkMainState(home, ctx.clock.now())
   if (!live?.epoch) return unavailable(MAIN_COMMAND_WORDS.notRunning)
+  if (asking.has(home)) return unavailable(MAIN_COMMAND_WORDS.another)
+  asking.add(home)
+  try {
+    return await ask(ctx, line, waitMs, home, live.epoch)
+  } finally {
+    asking.delete(home)
+  }
+}
+
+async function ask(
+  ctx: BridgeContext,
+  line: string,
+  waitMs: number,
+  home: string,
+  epoch: string,
+): Promise<MainCommandAnswer> {
   const id = randomUUID()
   const path = requestFile(home)
   const stage = `${path}.${id}`
   try {
     removeFile(answerFile(home))
-    writeJsonAtomic(stage, { id, epoch: live.epoch, at: ctx.clock.now(), wait: waitMs, text: line }, 0o600, {
+    writeJsonAtomic(stage, { id, epoch, at: ctx.clock.now(), wait: waitMs, text: line }, 0o600, {
       stem: true,
     })
     linkSync(stage, path) // fails while another request waits
@@ -96,8 +127,9 @@ export async function askMainCommand(
     if (ctx.clock.now() >= deadline) break
     await new Promise<void>((r) => ctx.clock.setTimeout(r, MAIN_COMMAND_POLL_MS))
   }
-  removeFile(path) // still unread: it must not run after the owner was told no
-  removeFile(answerFile(home)) // an answer that came in at the last moment holds a page address: nobody is waiting for it
+  if (fileId(path) === id) removeFile(path) // still unread: it must not run after the owner was told no
+  // an answer that came in at the last moment holds a page address: nobody is waiting for it
+  if (fileId(answerFile(home)) === id) removeFile(answerFile(home))
   return unavailable(MAIN_COMMAND_WORDS.noAnswer)
 }
 

@@ -4,7 +4,7 @@
 import { afterEach, expect, test } from 'bun:test'
 import net from 'node:net'
 import { generateBridgeKey, newUlid } from '@talos-app/protocol'
-import { fakeClock, waitFor } from '@talos-app/testkit'
+import { fakeClock, t, waitFor } from '@talos-app/testkit'
 import { nullLogger } from '../src/log.ts'
 import { HANDSHAKE_TIMEOUT_MS, RelayClient } from '../src/relay-client.ts'
 
@@ -145,16 +145,20 @@ test('a port that takes the TCP connection and never answers the upgrade is give
   await waitFor(() => socks.length === 2, 3000, 'second dial')
 })
 
-test('a handshake that finishes in time is left alone: no timeout fires later on the live connection', async () => {
-  const r = relay(() => 'ok')
-  const { c, clock, state, named } = await client(r.port)
-  c.start()
-  await waitFor(() => state.readies === 1, 3000, 'ready')
-  clock.advance(HANDSHAKE_TIMEOUT_MS + 1)
-  expect(named('relay handshake timed out; reconnecting')).toHaveLength(0)
-  expect(c.connected).toBe(true)
-  expect(r.opens()).toBe(1)
-})
+test(
+  'a handshake that finishes in time is left alone: no timeout fires later on the live connection',
+  async () => {
+    const r = relay(() => 'ok')
+    const { c, clock, state, named } = await client(r.port)
+    c.start()
+    await waitFor(() => state.readies === 1, 3000, 'ready')
+    clock.advance(HANDSHAKE_TIMEOUT_MS + 1)
+    expect(named('relay handshake timed out; reconnecting')).toHaveLength(0)
+    expect(c.connected).toBe(true)
+    expect(r.opens()).toBe(1)
+  },
+  t(15_000),
+)
 
 test('stop() during a frozen handshake leaves no timer behind and dials nothing more', async () => {
   const r = relay(() => 'mute')

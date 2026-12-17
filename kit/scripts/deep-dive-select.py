@@ -39,6 +39,13 @@ WHAT SCORES
   open-question the note has unanswered `## Open questions` bullets.      weight 1.0
                 An explicit research target the user already wrote down.
 
+WHAT IT LEAVES OUT
+------------------
+A note marked `confidential:` or `archived:` (any truthy value, or `status: superseded|archived`, or a note whose frontmatter cannot
+be judged: scripts/_notepriv.py, hooks/_talos_noteprivacy.py) is never offered, never counted and never linked to from the slate:
+the slate is brought to the owner unasked, and a confidential or archived note is never brought up unasked. Its outgoing links add no
+in-degree and a link to it is not a "dangling" target. Notes under a personal/ folder are not read at all.
+
 Usage:
     python3 scripts/deep-dive-select.py wiki [--staging .seed-staging] [--n 5]
     python3 scripts/deep-dive-select.py wiki --json      # machine-readable
@@ -48,10 +55,15 @@ import argparse, json, math, re, sys
 from collections import defaultdict
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+try:
+    import _notepriv as NPV
+except ImportError:           # a lone copy of this file: with no rule to ask, every note counts as private (nothing is offered)
+    NPV = None
+
 SKIP = {"_index", "_changelog", "_privacy-and-sharing", "README", "_lint",
         "_onboarding-progress"}
 LINK = re.compile(r"\[\[([^\]|#]+)")
-FM = re.compile(r"\A---\n(.*?)\n---\n", re.S)
 # A dive is only worth spawning for things a connector crawl can actually deepen.
 DIVEABLE = {"person", "project", "concept", "topic", "team", "meeting", "org", "system"}
 PEOPLE = {"person"}
@@ -69,14 +81,12 @@ def slug(s: str) -> str:
 
 def parse(path: Path) -> dict:
     raw = path.read_text(encoding="utf-8", errors="replace")
-    m = FM.match(raw)
-    meta, body = {}, raw
-    if m:
-        body = raw[m.end():]
-        for line in m.group(1).splitlines():
-            if ":" in line:
-                k, v = line.split(":", 1)
-                meta[k.strip()] = v.strip().strip('"').strip("'")
+    fm, body = NPV.splitter(raw) if NPV else ("", raw)       # a BOM, CRLF or spaces after the fence still open the frontmatter
+    meta = {}
+    for line in fm.splitlines():
+        if ":" in line:
+            k, v = line.split(":", 1)
+            meta[k.strip()] = v.strip().strip('"').strip("'")
     # Related is navigation, not content -- counting it would make every note look fat.
     body_wo_rel = re.split(r"^##+\s*Related\s*$", body, flags=re.M | re.I)[0]
     open_q = 0
@@ -126,14 +136,30 @@ def main() -> int:
                     help="how many ranked candidates to offer beyond the auto-picked slate")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args()
+    if NPV is None or NPV.rule_missing():       # nothing can be judged, so nothing would be offered: say so, not "nothing qualifies"
+        print("talos: note-privacy rule missing (hooks/_talos_noteprivacy.py); private-note filtering failed closed; reinstall the kit", file=sys.stderr)
+        return 3
 
     wiki = Path(a.wiki)
     if not wiki.is_dir():
         print(f"no such wiki dir: {wiki}", file=sys.stderr)
         return 2
 
-    notes = [parse(p) for p in sorted(wiki.rglob("*.md"))
-             if p.stem not in SKIP and "examples" not in p.parts and not p.stem.startswith("_lint")]
+    # Which notes may be offered. A personal/ folder is never read. A confidential or archived note (or one that cannot be judged) is
+    # left out of everything below: no row, no in-degree from its links, and no "dangling" row for a link that points at it.
+    hidden = set()
+    candidates = []
+    for p in sorted(wiki.rglob("*.md")):
+        if p.stem in SKIP or "examples" in p.parts or p.stem.startswith("_lint"):
+            continue
+        if any(part.lower() == "personal" for part in p.relative_to(wiki).parts):
+            hidden.add(slug(p.stem))
+            continue
+        if NPV is None or NPV.is_private_file(str(p)):
+            hidden.add(slug(p.stem))
+            continue
+        candidates.append(p)
+    notes = [parse(p) for p in candidates]
     by_slug = {n["key"]: n for n in notes}
 
     indeg: dict[str, int] = defaultdict(int)
@@ -147,7 +173,7 @@ def main() -> int:
     rows = []
     # Dangling targets first: referenced by name, no file at all.
     for tgt, deg in indeg.items():
-        if tgt not in by_slug and tgt not in {slug(k) for k in SKIP}:
+        if tgt not in by_slug and tgt not in hidden and tgt not in {slug(k) for k in SKIP}:
             rows.append({"slug": tgt, "title": tgt.replace("-", " "), "type": "dangling",
                          "indeg": deg, "words": 0, "sources": hits.get(tgt, 0), "open_q": 0,
                          "score": round(3.0 * deg, 2),

@@ -1,7 +1,10 @@
 // What the session panel's Tools tab draws for an SDK Main: the SDK's own server list in two groups. The grouping idea (sort servers
 // by what the owner can do with each: signed in, needs a sign-in, other) follows T3 Code's classifyMcpServerGroup (MIT, see
 // THIRD_PARTY_NOTICES.md); the groups here are Talos's own: the servers of this Mac, and the connectors of the Claude account.
-import { isClaudeAccountServer, type McpServerEntryT, mcpStatusWords } from '@talos-app/protocol'
+import { isClaudeAccountServer, type McpServerEntryT, mcpStatusWords, WORKER_MCP_APP } from '@talos-app/protocol'
+
+/** Talos's own server: shown so a failure is seen, but never given a switch (#1703). */
+export const isOwnTalosServer = (s: McpServerEntryT): boolean => s.name === WORKER_MCP_APP
 
 export type McpToolsGroups = { own: McpServerEntryT[]; account: McpServerEntryT[] }
 
@@ -26,6 +29,8 @@ export const MCP_TOOLS_TEXT = {
   accountNote: 'These are added and removed on claude.ai.',
   signIn: 'Sign in',
   connectOnClaude: 'Connect on claude.ai',
+  ownNote: "Talos's own tools · always on",
+  ownNoteHidden: "It can't be turned off.",
   switchLabel: (name: string) => `${name} on or off`,
 } as const
 

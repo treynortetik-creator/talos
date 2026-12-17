@@ -462,7 +462,7 @@ def wiki_maintenance():
         # wiki look populated enough to start nagging about.
         notes = [f for f in glob.glob(os.path.join(WIKI_DIR, "**", "*.md"), recursive=True)
                  if C.contained(f)          # glob follows a symlinked sub-folder; a note reached through a link is not ours
-                 and os.sep + "examples" + os.sep not in f
+                 and os.sep + "examples" + os.sep not in f and not any(s.lower() == "personal" for s in os.path.relpath(f, WIKI_DIR).split(os.sep))
                  and not os.path.basename(f).startswith("_")
                  and os.path.basename(f)[:-3] not in ("README", "CLAUDE", "CONTRIBUTING")]
         if len(notes) < LINT_MIN_NOTES:
@@ -486,7 +486,7 @@ def wiki_maintenance():
                 return None      # not due; costs nothing
 
         try:
-            cmd = [sys.executable, LINT_SCRIPT, WIKI_DIR]
+            cmd = [sys.executable, LINT_SCRIPT, WIKI_DIR, "--hide-private"]      # injected unasked: names no confidential or archived note (counts stay)
             for d in LINT_EXTRA_DIRS:
                 if C.contained(d) and os.path.isdir(d):
                     cmd += ["--extra-dir", d]

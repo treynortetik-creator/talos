@@ -9,9 +9,12 @@ import { Button } from '../../../ui/index.ts'
 import { useAwaitingOwner } from '../../cards/useAwaitingOwner.ts'
 import { THREAD_FILES_TITLE, threadFilesPath, useThreadFilesOn } from '../../files/threadFilesLink.ts'
 import { OwnSession } from '../../thread-sessions/OwnSession.tsx'
+import { withArchiveToggled } from '../archiveTree.ts'
 import { ColorField, IconField, NameField, NotifyField, UpdateMacNote } from '../manage/ThreadFields.tsx'
+import { archiveNote, useThreadDeletes } from '../manage/threadLimit.ts'
 import { UnderPicker } from '../manage/UnderPicker.tsx'
 import type { ThreadForm } from '../manage/useThreadForm.ts'
+import { DeleteThread } from './DeleteThread.tsx'
 import { SaveRow } from './OtherTabs.tsx'
 
 export function SettingsTab({ thread, form }: { thread: ThreadT; form: ThreadForm }) {
@@ -19,10 +22,10 @@ export function SettingsTab({ thread, form }: { thread: ThreadT; form: ThreadFor
   const live = threads.find((t) => t.id === thread.id) ?? thread
   const isDefault = defaultThread === thread.id
   const pendingCards = useAwaitingOwner(thread.id).length
+  const deletes = useThreadDeletes()
   const activeCount = threads.filter((t) => !t.archived && t.id !== 'inbox').length
   const archiveBlocked = !live.archived && (isDefault || activeCount <= 1)
-  const toggleArchive = () =>
-    apply((latest) => latest.map((t) => (t.id === live.id ? { ...t, archived: !t.archived } : t)))
+  const toggleArchive = () => apply((latest) => withArchiveToggled(latest, live.id))
 
   return (
     <div className="flex max-w-2xl flex-col gap-4" data-testid="thread-settings">
@@ -81,8 +84,9 @@ export function SettingsTab({ thread, form }: { thread: ThreadT; form: ThreadFor
             {live.archived ? 'Restore thread' : 'Archive thread'}
           </Button>
           <span className="text-xs text-text-2" data-testid="archive-only-note">
-            Archive only: a thread can't be deleted. Restore it any time.
+            {archiveNote(deletes, live.archived)}
           </span>
+          <DeleteThread thread={live} form={form} waitingCards={pendingCards} />
         </div>
       )}
     </div>

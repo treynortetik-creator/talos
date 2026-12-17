@@ -16,6 +16,8 @@ import { audioPlayer, useAudio } from '../threads/audioPlayer.ts'
 import { pdfViewerUrl } from '../threads/media.ts'
 import { useAgentName } from '../threads/useThreads.ts'
 import type { LibraryRow } from './libraryLogic.ts'
+import { Opener } from './Opener.tsx'
+import { PinnedSection } from './pins.tsx'
 import {
   clockLabel,
   countLabel,
@@ -53,6 +55,7 @@ export function SentFiles({ layout, onClose }: { layout: 'list' | 'table'; onClo
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2" data-testid="sent-files">
+      <PinnedSection />
       <Filters onClose={onClose} s={s} threads={threads} agent={agent} />
       <div className="min-h-0 flex-1 overflow-y-auto" data-testid="sent-files-scroll">
         {pagesOnly && (
@@ -360,57 +363,6 @@ const stateWords = (st: OpenState | undefined) =>
         : st === 'removed'
           ? SENT_TEXT.removedForever
           : null
-
-/**
- * What a tap on a row does: a link that opens the file (on the tap itself, as the timeline's file links do), the message player for
- * audio (a Play / Pause toggle), "get it from your Mac" for a file the relay no longer has, nothing for a file the Mac removed.
- */
-function Opener({
-  f,
-  o,
-  className,
-  children,
-}: {
-  f: SentFileT
-  o: ReturnType<typeof useOpenSent>
-  className: string
-  children: React.ReactNode
-}) {
-  const st = o.states[rowKey(f)]
-  // The row is the only control for audio started here (there is no floating player), so it is a Play / Pause toggle.
-  const playing = useAudio((d) => d.item?.key === `${f.message_id}:${f.file.media_id}` && d.playing)
-  if (f.removed || st === 'removed') return <div className={className}>{children}</div>
-  if (st === 'fetching')
-    return (
-      <button type="button" className={className} disabled aria-busy="true">
-        {children}
-      </button>
-    )
-  if (isAudio(f))
-    return (
-      <button type="button" className={className} onClick={() => (playing ? audioPlayer.pause() : void o.play(f))}>
-        <span className="sr-only">{playing ? 'Pause ' : 'Play '}</span>
-        {children}
-      </button>
-    )
-  if (st === 'gone' || st === 'failed')
-    return (
-      <button type="button" className={className} onClick={() => void o.getBack(f)}>
-        {children}
-      </button>
-    )
-  const pdf = f.file.mime === 'application/pdf'
-  return (
-    <a
-      href={pdf ? pdfViewerUrl(f.file.media_id) : urlFor(f)}
-      target={pdf && isNativeShell() ? '_self' : '_blank'}
-      rel="noopener"
-      className={className}
-    >
-      {children}
-    </a>
-  )
-}
 
 function List({ rows, o, from, threadName, onPage }: RowProps) {
   const now = Date.now()

@@ -106,17 +106,18 @@ export function useFilesBrowser(threadId: string) {
   }
 
   const load = useCallback(
-    async (path: string) => {
+    async (path: string, silent = false) => {
       if (!files || current.current !== threadId) return // a reload for a thread left behind (an upload that ended late)
       const seq = (listSeq.current[path] ?? 0) + 1
       listSeq.current[path] = seq
       const newest = () => current.current === threadId && listSeq.current[path] === seq
-      setDirs((d) => ({ ...d, [path]: { state: 'loading' } }))
+      if (!silent) setDirs((d) => ({ ...d, [path]: { state: 'loading' } }))
       try {
         const listing = await files.list(threadId, path)
         if (newest()) setDirs((d) => ({ ...d, [path]: { state: 'ok', listing } }))
       } catch (e) {
-        if (newest()) setDirs((d) => ({ ...d, [path]: { state: 'error', message: say(e) } }))
+        // a quiet refresh that fails keeps the listing on screen
+        if (newest() && !silent) setDirs((d) => ({ ...d, [path]: { state: 'error', message: say(e) } }))
       }
     },
     [files, threadId],
@@ -124,6 +125,23 @@ export function useFilesBrowser(threadId: string) {
 
   useEffect(() => {
     void load('')
+  }, [load])
+
+  // Another tab (or the agent) may have added files while this tab was in the background: coming back lists again, quietly,
+  // so the rows, the open folders and the filter stay as they are.
+  const dirsRef = useRef(dirs)
+  dirsRef.current = dirs
+  useEffect(() => {
+    const refresh = () => {
+      if (document.visibilityState === 'hidden') return
+      for (const [path, d] of Object.entries(dirsRef.current)) if (d.state === 'ok') void load(path, true)
+    }
+    document.addEventListener('visibilitychange', refresh)
+    window.addEventListener('focus', refresh)
+    return () => {
+      document.removeEventListener('visibilitychange', refresh)
+      window.removeEventListener('focus', refresh)
+    }
   }, [load])
 
   const toggle = useCallback(
@@ -184,11 +202,23 @@ export function useFilesBrowser(threadId: string) {
       const next = await files.read(threadId, v.path, v.file.nextOffset)
       if (generation.current !== mine || want.current !== v.path || current.current !== threadId) return
       if (next.mtime !== v.file.mtime || next.size !== v.file.size) {
-        // the file changed between the two reads: chunks of two versions are never joined, so it starts over from the top
-        const fresh = await files.read(threadId, v.path, 0)
+        // The file changed between the two reads. One that only grew (a log being written) keeps what was read, if the
+        // chunks already shown still read the same; any other change never joins chunks of two versions: start over from the top.
+        let keep = next.size > v.file.size
+        let head: FilesFile | null = null
+        if (keep) {
+          const at = v.file.offset ?? 0
+          const last = at > 0 ? await files.read(threadId, v.path, at) : null
+          head = await files.read(threadId, v.path, 0)
+          keep = v.text.startsWith(head.text ?? '') && (!last || v.text.endsWith(last.text ?? ''))
+        }
+        if (!keep) {
+          const fresh = head ?? (await files.read(threadId, v.path, 0))
+          if (generation.current !== mine || want.current !== v.path || current.current !== threadId) return
+          setViewing({ path: v.path, state: 'ok', file: fresh, text: fresh.text ?? '', loadingMore: false })
+          return
+        }
         if (generation.current !== mine || want.current !== v.path || current.current !== threadId) return
-        setViewing({ path: v.path, state: 'ok', file: fresh, text: fresh.text ?? '', loadingMore: false })
-        return
       }
       setViewing({ ...v, file: next, text: v.text + (next.text ?? ''), loadingMore: false })
     } catch (e) {

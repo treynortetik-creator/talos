@@ -791,11 +791,33 @@ struct AutoUpdaterTests {
     #expect(!r.log().contains("--rollback"))
     #expect(r.audit().contains("auto_update healthy version=1.5.0"))
     next.tick()
-    #expect(r.posts.get().last == "Talos updated to 1.5.0. The relay updates separately.")
-    #expect(r.posts.get().count == 2)
+    // the rig's checkout has no kit, so the swap's kit step warned (#1893): that is the third line, after the "updated" line
+    #expect(r.posts.get()[1] == "Talos updated to 1.5.0. The relay updates separately.")
+    #expect(r.posts.get().count == 3)
     #expect(!FileManager.default.fileExists(atPath: r.home + "/auto-update/pending.json"))
     #expect(!FileManager.default.fileExists(atPath: r.home + "/auto-update/healthy-1.5.0.json"))
     #expect(r.audit().contains("auto_update updated from=1.4.0 version=1.5.0"))
+  }
+
+  /// #1893: the swap goes through but its kit step warns (the rig's checkout has no kit, so the script says so in the result): the app writes
+  /// the warning row and tells the owner in a second plain line, and the update still counts as done.
+  @Test func aKitWarningInTheResultIsAnAuditRowAndASecondLineToTheOwner() throws {
+    let r = try Rig()
+    try r.publish()
+    let u = r.updater(realSwap: true)
+    r.driveToSwap(u)
+    let next = r.runNewApp(healthy: true)
+    next.tick()
+    #expect(r.audit().contains("auto_update updated from=1.4.0 version=1.5.0"))
+    #expect(r.audit().contains("auto_update kit_warning level=warn version=1.5.0 why="), "\(r.audit())")
+    let posts = r.posts.get()
+    #expect(posts.count == 3, "\(posts)")
+    #expect(posts[1] == "Talos updated to 1.5.0. The relay updates separately.")
+    #expect(
+      posts[2]
+        == "Updated to 1.5.0, but your agent's tools could not be updated, so it keeps the previous ones. Talos will try again with the next update.")
+    // the raw reason stays in the audit row ("no python3 for the kit release", "sealed with other content", ...): none of it is in the owner's line
+    #expect(!posts[2].contains("plugin-release") && !posts[2].contains("python3") && !posts[2].contains("kit/") && !posts[2].contains("sealed"))
   }
 
   // MARK: the health gate

@@ -171,6 +171,7 @@ const MAC_ONLY_TEXT = [
   'That server already has a Mac connected', // join-cli.ts: the relay's own answer; the relay serves one Mac, whatever this computer is
   'macOS may be waiting for permission', // a Chronos (launchd) run's status
   "git isn't installed on this Mac; Talos skips the weekly commit", // STUB_GIT_LINE: said only when git is Apple's stub, which exists on a Mac alone
+  "The browser isn't installed on this Mac yet.", // NOT_INSTALLED_ON_MAC: said only when there is a build to install, which is a Mac alone
 ]
 
 /**

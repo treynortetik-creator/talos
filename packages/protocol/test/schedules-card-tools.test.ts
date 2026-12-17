@@ -218,3 +218,14 @@ describe("the bridge's parse of Chronos's approved answer (#1765 review)", () =>
     expect(ChronosApproved.safeParse({ ...base, surprise: 1 }).success).toBe(false)
   })
 })
+
+describe('a tool list cut by the display clip is not read as unchanged (#1770)', () => {
+  const many = Array.from({ length: 200 }, (_, i) => `Read(/n/${i})`)
+  it('says the list was cut and warns, when the on-disk list fills the clip', () => {
+    const card = adopt(disk(many), was(many))
+    const body = card.body ?? ''
+    expect(body).not.toContain('Tools: unchanged')
+    expect(body).toContain('Tool list cut')
+    expect(card.warning).toBe(WIDENED_WARNING)
+  })
+})

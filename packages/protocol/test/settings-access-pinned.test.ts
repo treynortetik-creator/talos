@@ -139,6 +139,7 @@ describe('phone path: the exported lists', () => {
       'memory_browser',
       'media_keep_days',
       'always_allow',
+      'library_pins',
       'always_allow_tools',
       'dev.thread_fence',
       'dev.note_lookup',
@@ -153,6 +154,8 @@ describe('phone path: the exported lists', () => {
       'keep_awake_on_ac',
       'trust_mode',
       'bug_webhook_url',
+      // #1812 part 2b: the owner's per-connection switch for Slack replies without a card
+      'slack_auto_reply',
     ])
   })
   it('no setting needs a step-up (2026-11-14): the list that named them is gone', async () => {

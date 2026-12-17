@@ -3,6 +3,7 @@
 // Apart from main-sdk-mcp.ts, which keeps only the servers that need a sign-in.
 import { mcpServersFromSdk } from '@talos-app/protocol'
 import { realClock } from '../clock.ts'
+import { launchOffOf } from '../mcp-off.ts'
 import { startingOf, withOffServers } from '../mcp-off-list.ts'
 import type { SdkQuery } from '../sdk-thread/port.ts'
 import { bounded } from '../sdk-thread/runner-util.ts'
@@ -50,11 +51,13 @@ export class MainMcpList {
     this.reading = true
     this.readAt = this.d.wallMs()
     try {
-      const servers = mcpServersFromSdk(
-        withOffServers(await bounded(realClock, active.mcpServerStatus(), 10_000), this.d.home(), startingOf(active)),
-      )
+      const home = this.d.home()
+      const launched = launchOffOf(active, home)
+      const sdk = await bounded(realClock, active.mcpServerStatus(), 10_000)
+      const servers = mcpServersFromSdk(withOffServers(sdk, home, startingOf(active), launched))
       if (this.d.current() !== active || this.d.session() !== session) return
-      this.pending = servers.some((x) => x.status === 'pending')
+      // only a server the SDK itself is still starting speeds the poll up: a row kept for one enabled later waits for a restart
+      this.pending = sdk.some((x) => x.status === 'pending')
       writeMainMcpServers(this.d.home(), session, this.d.wallMs(), servers)
     } catch {
       // the next read tries again

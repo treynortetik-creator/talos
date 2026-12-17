@@ -2,7 +2,7 @@
 // MIT, Copyright (c) 2026 T3 Tools Inc. See THIRD_PARTY_NOTICES.md.
 import { Ellipsis } from 'lucide-react'
 import { type KeyboardEvent, useCallback, useRef, useState } from 'react'
-import { captureChord } from '../../lib/captureChord.ts'
+import { captureChord, captureRefusal } from '../../lib/captureChord.ts'
 import { bindingConflict, saveBinding, useDeviceKeymap } from '../../lib/deviceKeymap.ts'
 import {
   type Chord,
@@ -95,7 +95,11 @@ function ShortcutRow({ entry, overrides, mac }: { entry: KeyEntry; overrides: Ov
               if (/^(Meta|Control|Shift|Alt)$/.test(event.key)) return
               const next = captureChord(event.nativeEvent, mac, entry.scope)
               setDraft(next ? { chord: next, event: event.nativeEvent } : undefined)
-              setError(next ? '' : `Choose an available ${mac ? 'Cmd' : 'Ctrl'} shortcut.`)
+              setError(
+                next
+                  ? ''
+                  : (captureRefusal(event.nativeEvent, mac) ?? `Choose an available ${mac ? 'Cmd' : 'Ctrl'} shortcut.`),
+              )
             }}
           />
           <button type="button" onClick={finish} onKeyDown={cancelOnEscape} className="text-xs text-text-2">

@@ -11,6 +11,8 @@ export type MainModel = {
   /** The query the host runs now: a save for an older one is refused. */
   current: () => SdkQuery | null
   model: () => string | undefined
+  /** The model the CLI reported when this session started (it can differ from the saved flag, which may be unset). */
+  started?: () => string | undefined
   setModel: (model: string | undefined) => void
 }
 
@@ -38,6 +40,11 @@ export function mainSettings(
     }
   }
   return {
+    savedModel: () => {
+      const m = lastFlagValue(config().args, '--model')
+      return m && m !== 'default' ? m : null
+    },
+    liveModel: () => host.model() ?? host.started?.(),
     setModel: async (model) => {
       if (!active.setModel) throw new Error('This session cannot change its model.')
       const was = host.model()

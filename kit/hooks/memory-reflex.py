@@ -64,6 +64,8 @@ except Exception:                                   # a helper is missing or bro
 
 KILL_NAME = "memory-reflex.off"
 GAZ = os.path.join(STATE, "gazetteer.json")
+GAZ_FORMAT = 3               # the `format` scripts/wiki-gazetteer.py writes (FORMAT_VERSION; a test keeps the two equal). A file of another
+                             # format may list a note the current privacy rule hides and is rebuilt at the next session start, so it is not read
 LOG_NAME = "reflex-log.jsonl"
 SESS_DIR = os.path.join(STATE, "reflex-sessions")
 
@@ -357,7 +359,7 @@ def note_date(path):
     """'updated YYYY-MM-DD' (frontmatter `updated:`), else 'created YYYY-MM-DD', else 'undated'. Reads the first 3,000 characters only."""
     try:
         head = C.read_contained(os.path.join(C.ROOT, path), 3000)
-        fm = re.match(r"^---\s*\n(.*?)\n---\s*(\n|$)", head, re.S)
+        fm = re.match(r"^---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(\r?\n|$)", head.lstrip("\ufeff"), re.S)
         if fm:
             found = {k: v for k, v in DATE_RE.findall(fm.group(1))}
             for k in ("updated", "created"):
@@ -449,6 +451,8 @@ def main():
         return
     with open(GAZ, encoding="utf-8") as f:
         g = json.load(f)
+    if not isinstance(g, dict) or g.get("format") != GAZ_FORMAT:
+        return                                                      # an old file may point at a private note: say nothing until it is rebuilt
     toks = tokenize(text)
     if not toks:
         return
@@ -469,6 +473,8 @@ def main():
         p = notes[r["idx"]]["p"]
         if p in seen or p in paths:
             continue
+        if any(seg.lower() == "personal" for seg in re.split(r"[\\/]+", p)):
+            continue                                                # second defence: a gazetteer from an older build may list a private note
         if D.defuse(p) != p:                                        # a file NAME is note text too: one that carries a tag, an order or a
             continue                                                # hidden character is never shown (and never pointed at)
         if not C.contained(os.path.join(C.ROOT, p)) or not os.path.exists(os.path.join(C.ROOT, p)):

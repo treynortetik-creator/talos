@@ -31,6 +31,7 @@ import {
   type FolderRoots,
   isAlwaysKind,
   newId,
+  newThreadNameIssue,
   payloadHash,
   resolveConfigChanges,
   subThreadPatchIssue,
@@ -183,6 +184,9 @@ export class ConfigProposals {
     ) as AgentConfigT
     const subIssue = subThreadPatchIssue(ctx.config.config, preview, ctx.config.subThreadOpts())
     if (subIssue) return fail(`Nothing was proposed: ${subIssue}`)
+    // a rename or a new thread may not take another thread's name; refused now so no card is made for it
+    const nameIssue = newThreadNameIssue(ctx.config.config, preview)
+    if (nameIssue) return fail(`Nothing was proposed: ${nameIssue}`)
     // the folder on disk (exists, a folder, not a refused root even through a link; a thread session's inside its parent's)
     const onDisk = folderIssue(ctx.config.config, preview, ctx.config.folderRoots, opts.scope !== undefined)
     if (onDisk) return fail(`Nothing was proposed: ${onDisk}`)

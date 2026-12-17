@@ -510,6 +510,8 @@ export class PeerService {
       await this.showFleetSend(row)
     }
     if (row.url !== null && row.url !== cfg.url) {
+      // a job-status frame written for the old address is just dropped: no news, the follower asks again, the owner is not asked
+      if (isStatusBody(row.body)) return this.ledger.finish(row.id, 'refused', 'address_changed')
       // The address behind this name changed while the message waited: it was written for the old one. Hold it and ask once;
       // it goes only when the owner says yes in the app, is refused when they say no, and gives up like any message after a day.
       this.ledger.retryAt(row.id, now + HOLD_RECHECK_MS)

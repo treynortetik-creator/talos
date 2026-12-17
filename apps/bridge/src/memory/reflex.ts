@@ -282,10 +282,17 @@ const strings = (v: unknown): Set<string> | null =>
       ? new Set(v as string[])
       : null
 
+/**
+ * The exclusion `format` the kit's gazetteer builder writes (kit/scripts/wiki-gazetteer.py FORMAT_VERSION, which the hook's GAZ_FORMAT
+ * repeats). A file of another format may list a note the current rule hides (it is rebuilt at the next session start, but a headless run
+ * does not rebuild), so it is not read at all: no pointers until the rebuilt file is there.
+ */
+export const GAZETTEER_FORMAT = 3
+
 function parseGazetteer(raw: unknown): Gazetteer | null {
   if (typeof raw !== 'object' || raw === null) return null
   const o = raw as Record<string, unknown>
-  if (o.version !== 1 || !Array.isArray(o.notes)) return null
+  if (o.version !== 1 || o.format !== GAZETTEER_FORMAT || !Array.isArray(o.notes)) return null
   const notes: GazNote[] = []
   for (const n of o.notes) {
     if (typeof n !== 'object' || n === null) return null
@@ -315,7 +322,7 @@ function parseGazetteer(raw: unknown): Gazetteer | null {
 
 const loaded = new Map<string, { mtimeMs: number; size: number; gaz: Gazetteer | null }>()
 
-/** The gazetteer at `path`, cached until the file changes. Null when it is missing, unreadable, not JSON or not version 1. */
+/** The gazetteer at `path`, cached until the file changes. Null when it is missing, unreadable, not JSON, not version 1 or not the current `format`. */
 export function loadGazetteer(path: string): Gazetteer | null {
   try {
     const st = statSync(path)
@@ -350,10 +357,10 @@ export type NotePointer = {
 const DATE_RE = /^(updated|created):[ \t]*["']?(\d{4}-\d{2}-\d{2})/gm
 /** The date a note says about itself, from the first 3,000 characters: the hook's `note_date`. */
 export function noteDate(raw: string): string {
-  const fm = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(raw.slice(0, 3000))
-  if (fm) {
+  const { front } = splitFrontmatter(raw.slice(0, 3000)) // a BOM, CRLF and spaces after the fence: the hook's note_date reads the same
+  if (front) {
     const found = new Map<string, string>()
-    for (const m of (fm[1] as string).matchAll(DATE_RE)) found.set(m[1] as string, m[2] as string)
+    for (const m of front.matchAll(DATE_RE)) found.set(m[1] as string, m[2] as string)
     for (const k of ['updated', 'created']) if (found.has(k)) return `${k} ${found.get(k)}`
   }
   return 'undated'
@@ -441,6 +448,7 @@ function pointersFor(text: string, deps: ReflexDeps): NotePointer[] {
     const note = deps.gaz.notes[idx] as GazNote
     // a file NAME is note text too: one that carries a tag, an order or a hidden character is never pointed at
     if (defuse(note.p) !== note.p || note.p.includes('===')) continue
+    if (note.p.split(/[\\/]+/).some((seg) => seg.toLowerCase() === 'personal')) continue // a gazetteer from an older build may list a private note
     const at = rootOf(deps.scope, note.p)
     if (!at || deps.seen.has(`${at.root}/${at.rel}`) || paths.has(note.p)) continue
     const o = deps.scope.open(at.root, at.rel)

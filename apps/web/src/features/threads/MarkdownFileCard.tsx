@@ -9,11 +9,12 @@ import { markdownDefinitions, withMarkdownDefinitions } from '../../lib/markdown
 import { cn } from '../../ui/cn.ts'
 import { IconClose, IconExpand } from '../../ui/icons.tsx'
 import { OVERLAY_BOX_CLASS, useFrameOverlay } from '../../ui/SandboxedFrame.tsx'
+import { fileTarget, PinButton } from '../files/pins.tsx'
 import { Markdown } from './Markdown.tsx'
 import { MediaStatus } from './MediaStatus.tsx'
 import { type Chunk, type Heading, LARGE_BYTES, siblingImages, splitDoc } from './markdownDoc.ts'
 import { MD_TEXT } from './markdownViewerText.ts'
-import { mediaUrl, useMediaGate } from './media.ts'
+import { mediaUrl, removedAfterDays, useMediaGate } from './media.ts'
 
 const FIND_MAX = 10_000
 
@@ -438,24 +439,33 @@ export function MarkdownFileCard({
     <figure className="m-0 overflow-hidden rounded-card border border-line" data-testid="md-card">
       <figcaption className="flex items-center justify-between gap-2 border-b border-line bg-surface-2 py-1 pl-3 pr-1 font-mono text-xs text-text-2">
         <span className="min-w-0 truncate">{att.name}</span>
-        <button
-          ref={expandRef}
-          type="button"
-          aria-label={MD_TEXT.expand(att.name)}
-          onClick={() => setOpen(true)}
-          disabled={!ready}
-          className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-pill px-2 text-text-2 hover:text-text disabled:opacity-50"
-        >
-          <IconExpand width={16} height={16} />
-          <span>{MD_TEXT.expandLabel}</span>
-        </button>
+        <div className="flex shrink-0 flex-wrap items-center justify-end">
+          <PinButton target={fileTarget(att)} />
+          <button
+            ref={expandRef}
+            type="button"
+            aria-label={MD_TEXT.expand(att.name)}
+            onClick={() => setOpen(true)}
+            disabled={!ready}
+            className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-pill px-2 text-text-2 hover:text-text disabled:opacity-50"
+          >
+            <IconExpand width={16} height={16} />
+            <span>{MD_TEXT.expandLabel}</span>
+          </button>
+        </div>
       </figcaption>
       {ready ? (
         <MarkdownDoc att={att} text={doc.text as string} images={images} />
       ) : (
         <div className="grid h-40 place-items-center bg-surface p-4 text-sm text-text-2">
-          {state === 'failed' || state === 'fetching' || state === 'gone' ? (
-            <MediaStatus state={state} what={att.name} onRetry={retry} onLoad={load} />
+          {state === 'failed' || state === 'fetching' || state === 'gone' || state === 'removed' ? (
+            <MediaStatus
+              removedDays={removedAfterDays(att.media_id)}
+              state={state}
+              what={att.name}
+              onRetry={retry}
+              onLoad={load}
+            />
           ) : doc.failed ? (
             <span role="alert" className="flex flex-wrap items-center gap-x-3">
               <span>{MD_TEXT.failed(att.name)}</span>

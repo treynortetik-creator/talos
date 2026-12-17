@@ -27,6 +27,10 @@ try:        # the agent folder, not the folder above this file (that is a plugin
     ROOT = agent_root(__file__, 2)
 except ImportError:        # a lone copy of this file with no helper beside it: the old rule
     ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+try:        # the one privacy rule for notes (scripts/_notepriv.py loads hooks/_talos_noteprivacy.py): confidential, archived, undecidable
+    import _notepriv as NPV
+except ImportError:        # a lone copy with no helper beside it: every note counts as private (fail closed)
+    NPV = None
 MEM = os.path.join(ROOT, "memory")
 try:        # where the wiki is: wiki/, or memory/wiki/ on a layout-2 agent (one resolver, scripts/_talos_layout.py)
     from _talos_layout import paths as _layout_paths
@@ -71,8 +75,38 @@ def is_env_path(path):
     return os.path.basename(path).lower().startswith(".env")
 
 
+def front_of(text):
+    """The frontmatter text of a note ('' when it has none), read by the one splitter (a BOM, CRLF, spaces or tabs after the fence)."""
+    if NPV is None:
+        m = re.match(r"^\ufeff?---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|$)", text or "", re.S)
+        return m.group(1) if m else ""
+    return NPV.front_of(text)
+
+
+def is_private_note(path):
+    """True when the note at `path` (full, or agent-relative) says `confidential:` or `archived:` (any truthy value) or cannot be
+    judged, or says `status: archived`: the one rule in hooks/_talos_noteprivacy.py. `status: superseded` is NOT part of this: it
+    stays a readable input and the configurable frozen rule (is_frozen) keeps its own verdicts for it. A confidential or archived note
+    is never brought up unasked, so the nightly cycle neither reads it into a shard nor lists, links, quotes or queues it. A path with
+    no file at it is not private (there is nothing to leak). Without the rule's module every note counts as private."""
+    if NPV is None:
+        return True
+    full = path if os.path.isabs(path) else os.path.join(ROOT, path)
+    return NPV.is_private_file(full, status="archived")
+
+
+def archived_status_only(path):
+    """True for a note that is private ONLY because its status says archived (not confidential, not an `archived:` field): the frozen
+    verdicts keep calling that one frozen."""
+    if NPV is None:
+        return False
+    full = path if os.path.isabs(path) else os.path.join(ROOT, path)
+    return NPV.is_private_file(full, status="archived") and not NPV.is_private_file(full, status=False)
+
+
 def allowed_input(relpath):
-    """relpath is agent-folder-relative. True only for wiki notes and memory/YYYY-MM-DD.md daily logs."""
+    """relpath is agent-folder-relative. True only for wiki notes and memory/YYYY-MM-DD.md daily logs, and for a wiki note only when it
+    is not private (is_private_note). A daily log has no frontmatter and no privacy field."""
     r = relpath.replace(os.sep, "/")
     if is_personal_path(os.path.join(ROOT, r)) or is_env_path(r):
         return False
@@ -83,7 +117,9 @@ def allowed_input(relpath):
         return False
     if base.startswith("_") or base in SKIP_BASENAMES:
         return False
-    return not (set(r.lower().split("/")[:-1]) & SKIP_DIR_PARTS)
+    if set(r.lower().split("/")[:-1]) & SKIP_DIR_PARTS:
+        return False
+    return not is_private_note(r)
 
 
 def readable_text(rel, wiki_only=False):
@@ -297,10 +333,10 @@ def jdump(obj, path):
 
 
 def wiki_slugs():
-    """slug -> [paths] for every md under wiki/ (underscore files included, for link resolution)."""
+    """slug -> [paths] for every md under wiki/ (underscore files included, for link resolution). A personal/ folder is never walked."""
     out = {}
     for root, dirs, files in os.walk(WIKI):
-        dirs[:] = [d for d in dirs if not d.startswith(".")]
+        dirs[:] = [d for d in dirs if not d.startswith(".") and d.lower() != "personal"]
         for fn in files:
             if fn.endswith(".md"):
                 out.setdefault(fn[:-3], []).append(os.path.join(root, fn))
@@ -439,8 +475,8 @@ def _now():
 def is_frozen(rel, text=None, now=None):
     """THE one frozen rule (the queue recheck, the queue gate, the link step and the corrections all ask it). True when the note is
     in a configured folder pattern, has a dated name older than `dated_name_days`, was last touched more than `untouched_days` ago,
-    or its frontmatter `status:` is one of the configured words (superseded, archived, retired). With no settings only the status
-    rule is on. `rel` is agent-relative ('' when only the text is known); `text` is the note's text, read from `rel` when not given."""
+    or its frontmatter `status:` is one of the configured words (superseded, archived, retired), or the note is private (confidential or
+    archived, any truthy value: is_private_note), which freezes it for good. With no settings only the status and privacy rules are on. `rel` is agent-relative ('' when only the text is known); `text` is the note's text, read from `rel` when not given."""
     cfg = dream_config()["frozen"]
     r = str(rel or "").replace(os.sep, "/")
     now = _now() if now is None else now
@@ -466,10 +502,19 @@ def is_frozen(rel, text=None, now=None):
                     return True
             except OSError:
                 pass
+        if is_private_note(full):
+            return True
         if text is None and not is_personal_path(full):
             text = read(full)
-    m = re.match(r"^---\s*\n(.*?)\n---\s*\n", text or "", re.S)
-    return bool(m and re.search(r"(?mi)^status:\s*[\"']?(%s)\b" % "|".join(re.escape(s) for s in cfg["statuses"]), m.group(1)))
+    if text and NPV is not None and NPV.is_private_text(text, status="archived"):
+        return True
+    fm = front_of(text)
+    if not fm:
+        return False
+    if NPV is not None:          # the privacy rule's matcher: first word, any case, punctuation and odd Unicode forms ignored
+        if any(NPV.status_starts(m.group(1), cfg["statuses"]) for m in re.finditer(r"(?mi)^status:[ \t]*(.*)$", fm)):
+            return True     # and never less frozen than the old rule below (its \\s* also reads a word on the next line)
+    return bool(re.search(r"(?mi)^status:\s*[\"']?(%s)\b" % "|".join(re.escape(s) for s in cfg["statuses"]), fm))
 
 
 def plain_note_path(rel, folders=None):

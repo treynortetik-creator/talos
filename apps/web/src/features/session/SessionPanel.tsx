@@ -3,6 +3,7 @@
 // the sheet (header mascot) and inline in Settings -> Session. Read-only whenever the mod is not live, with one line
 // saying how to get it. Failures show the result's own text; "pending" is not an error.
 import {
+  backgroundStopCount,
   DOCUMENTED_EFFORTS,
   dedicatedSettings,
   EFFORT_MAY_ASK_NOTE,
@@ -21,8 +22,8 @@ import { cn } from '../../ui/cn.ts'
 import { Badge, Button, Tabs, TabsContent, TabsList, TabsTrigger } from '../../ui/index.ts'
 import { Link } from '../../ui/link.tsx'
 import { StatusDot } from '../../ui/StatusDot.tsx'
-import { AgentsList, OfflineBadge, useAgentsView } from '../agents/AgentsList.tsx'
-import { chipLabel, EMPTY_TEXT } from '../agents/logic.ts'
+import { AgentStatusMark, AgentsList, OfflineBadge, useAgentsView } from '../agents/AgentsList.tsx'
+import { chipLabel, EMPTY_TEXT, STATUS_WORD } from '../agents/logic.ts'
 import { AddToolButton } from '../mcp-add/AddToolButton.tsx'
 import { useWriteBlock } from '../settings/offline.ts'
 import { PendingWakes } from '../thread-sessions/PendingWakes.tsx'
@@ -38,6 +39,7 @@ import {
   resetsAt,
   resetWords,
   routeBadge,
+  sdkMainControls,
   titleCase,
   usageAge,
   usedPct,
@@ -46,7 +48,7 @@ import {
 import { McpTab } from './McpTab.tsx'
 import { PLUGIN_WEB_WORDS } from './pluginWords.ts'
 import { spendAsOf, spendOf, spendWords } from './spend.ts'
-import { type Outcome, useSession, useSessionController, useStopInFlight } from './store.ts'
+import { type Outcome, useSession, useSessionController, useStopInFlight, visibleAgents } from './store.ts'
 import { useThreadContext } from './threadContext.ts'
 
 // ---- meters -------------------------------------------------------------------------------------------------------
@@ -286,6 +288,10 @@ function Controls({
   const lead = config ? leadThreadFor(config, threadId) : undefined
   const workerState = useStore(ctl.store, (s) => (lead ? s.threadStates[lead] : undefined))
   const showStop = can('stop') && state.busy === true && Boolean(state.turn_id) && kind === 'main'
+  // idle Main with live background tasks (counted from the agents snapshot already held): one Stop for all of them
+  const agents = useStore(ctl.store, visibleAgents)
+  const bgTasks = backgroundStopCount(agents, state)
+  const showBgStop = can('stop') && state.busy !== true && bgTasks > 0 && kind === 'main'
   // decided from the scoped state alone: workers.status can lag a resume
   const workerStop =
     lead !== undefined &&
@@ -306,6 +312,17 @@ function Controls({
             onClick={() => void ctl.stopTurn(threadId)}
           >
             Stop
+          </Button>
+        )}
+        {showBgStop && (
+          <Button
+            variant="danger"
+            className="max-w-full whitespace-normal break-words border border-danger py-2 text-center"
+            aria-label={`Stop background tasks (${bgTasks})`}
+            disabled={stopping || blocked}
+            onClick={() => void ctl.stopTurn(threadId, true)}
+          >
+            {`Stop background tasks (${bgTasks})`}
           </Button>
         )}
         {can('clear') && !confirmClear && (
@@ -476,8 +493,27 @@ function ThreadSessionRows() {
   )
 }
 
+/**
+ * SDK Main has no mod, so no agents snapshot ever comes. Its own state (hooks-sourced, scope main) still says it is up:
+ * show Main as one row, running while that state is fresh, `unknown` once it lapsed. Never "No agents running."
+ */
+function SdkMainRow() {
+  const ctl = useSessionController()
+  const phase = useStore(ctl.store, (s) => s.phase)
+  const status = phase === 'live' ? 'running' : 'unknown'
+  return (
+    <p data-testid="agents-sdk-main" className="m-0 flex min-h-11 items-center gap-2 text-sm">
+      <AgentStatusMark status={status} />
+      <span className="font-semibold">Main</span>
+      <span className="text-text-2">· {STATUS_WORD[status]} on the SDK</span>
+    </p>
+  )
+}
+
 function AgentsSection({ threadId }: { threadId: string }) {
   const view = useAgentsView()
+  const ctl = useSessionController()
+  const sdkMain = useStore(ctl.store, (s) => sdkMainControls(s.state)) && !ctl.ownSession(threadId)
   // Always shown: "No agents running." is the answer when nothing is. Without a snapshot at all (an old relay or bridge, a mod
   // without `agents`) the app cannot say more, so it says only that, and never blames the mod (the hint above covers that).
   return (
@@ -497,6 +533,8 @@ function AgentsSection({ threadId }: { threadId: string }) {
         <GroupTitle>This agent</GroupTitle>
         {view.snap ? (
           <AgentsList threadId={threadId} view={view} />
+        ) : sdkMain ? (
+          <SdkMainRow />
         ) : (
           <p data-testid="agents-empty" className="m-0 text-sm text-text-2">
             {EMPTY_TEXT}

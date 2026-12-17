@@ -27,6 +27,13 @@ import { deliver, type Install, rowsOf, text } from './helpers.ts'
 setDefaultTimeout(t(60_000))
 afterEach(closeAll)
 
+/** What read_inbound does for the lead: every waiting job is handed over. An answer with no job id only means a job that was handed. */
+const handIn = (h: Install) =>
+  h.bridge.ctx.store.db.run(
+    "UPDATE fleet_jobs SET handed_at = ?, notification = NULL WHERE dir = 'in' AND handed_at IS NULL",
+    [Date.now()],
+  )
+
 const ownerSaid = (h: Install, thread: string, agoMs = 60_000) =>
   h.bridge.ctx.store.addMessage({
     id: `m_${newPeerMessageId().slice(4)}`,
@@ -64,6 +71,7 @@ describe('R1-1: a fleet arrival is outside text for the owner-asked gates', () =
       expect(ownerAskedIn(ctx, 'trip')).toBe(false)
       expect(ownerAskedQuietly(ctx, 'trip')).toBe(false)
       // the lead may still answer and send: fleet_send is not one of the gated commands
+      handIn(B.h) // the lead read the job (read_inbound) before it answers
       const r = await fsend(B.sessions.trip as never, { machine: 'alpha', type: 'RESULT', text: 'Declined.' })
       expect(r.isError, text(r)).toBeFalsy()
     },
@@ -107,6 +115,7 @@ describe('R1-2: an answer counts as given only when it was sent', () => {
       await fleetLink(A.h, B.h, { a: 'alpha', b: 'beta' })
       const job = newFleetJobId()
       await deliver(B.h, 'alpha', { kind: 'fleet', job, label: 'TASK', mode_limit: 'default', text: 'Do it.' })
+      handIn(B.h) // the lead read the job (read_inbound) before it answers
       const first = await fsend(B.sessions.trip as never, { machine: 'alpha', type: 'RESULT', text: 'Done.' })
       expect(first.isError, text(first)).toBeFalsy()
       expect(jobs(B.h)[0]).toMatchObject({ job, answered_at: null, answer: null })
@@ -133,6 +142,7 @@ describe('R1-2: an answer counts as given only when it was sent', () => {
       const job = newFleetJobId()
       await deliver(B.h, 'alpha', { kind: 'fleet', job, label: 'TASK', mode_limit: 'default', text: 'Do it.' })
       A.h.relay.peers.refuse = { status: 400, error: 'bad_body' }
+      handIn(B.h) // the lead read the job (read_inbound) before it answers
       await fsend(B.sessions.trip as never, { machine: 'alpha', type: 'RESULT', text: 'Done.' })
       tick(B.h)
       await waitFor(() => outbox(B.h)[0]?.state === 'refused', t(8000), 'refused')
@@ -154,6 +164,7 @@ describe('R1-2: an answer counts as given only when it was sent', () => {
       await fleetLink(A.h, B.h, { a: 'alpha', b: 'beta' })
       const job = newFleetJobId()
       await deliver(B.h, 'alpha', { kind: 'fleet', job, label: 'TASK', mode_limit: 'default', text: 'Do it.' })
+      handIn(B.h) // the lead read the job (read_inbound) before it answers
       await fsend(B.sessions.trip as never, { machine: 'alpha', type: 'RESULT', text: 'Done.' })
       tick(B.h)
       B.h.clock.advance(25 * 3600_000)
@@ -210,6 +221,7 @@ describe('R1-3: a message that arrives with no lead to take it is never dropped'
         expect((await B.h.bridge.callTool('fleet_send', { machine: 'alpha', type: 'RESULT', text: 'x' })).isError).toBe(
           true,
         )
+        handIn(B.h) // the lead read the job (read_inbound) before it answers
         expect((await fsend(B.sessions.trip as never, { machine: 'alpha', type: 'RESULT', text: 'x' })).isError).toBe(
           true,
         )

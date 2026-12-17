@@ -176,6 +176,55 @@ describe('the states, in words', () => {
     expect(opens).toHaveLength(2)
     expect(opens[0]?.view_id).not.toBe(opens[1]?.view_id)
   })
+  describe('a browser that is not installed', () => {
+    const SORRY =
+      "Couldn't install the browser: the download did not finish. Check your internet connection and try again."
+    it('says it is not installed and offers Install browser with the size: no Open again, no maker words', async () => {
+      client.fakeBrowser.needInstall(202)
+      mount()
+      expect((await screen.findByTestId('browser-state-words')).textContent).toBe(
+        "The browser isn't installed on this Mac yet.",
+      )
+      expect(screen.getByTestId('browser-install').textContent).toBe('Install browser (about 202 MB)')
+      expect(screen.queryByTestId('browser-open')).toBeNull()
+      expect(screen.queryByText(BROWSER_WORDS.openAgain)).toBeNull()
+      expect(screen.getByTestId('browser-state').textContent).not.toContain('Chrome for Testing')
+    })
+    it('Install browser sends one open with install:true, shows the percent and a progress bar, and opens by itself when done', async () => {
+      client.fakeBrowser.needInstall(202)
+      mount()
+      fireEvent.click(await screen.findByTestId('browser-install'))
+      await settle()
+      expect(screen.getByTestId('browser-state-words').textContent).toBe('Installing the browser… 0%')
+      const bar = screen.getByRole('progressbar')
+      expect(bar.getAttribute('aria-valuenow')).toBe('0')
+      expect(screen.queryByTestId('browser-install')).toBeNull()
+      expect(screen.queryByTestId('browser-open')).toBeNull()
+      act(() => client.fakeBrowser.installProgress(40))
+      expect(screen.getByTestId('browser-state-words').textContent).toBe('Installing the browser… 40%')
+      expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('40')
+      expect(client.fakeBrowser.sent.filter((f) => f.type === 'browser.open').at(-1)).toMatchObject({ install: true })
+      act(() => client.fakeBrowser.finishInstall())
+      await screen.findByTestId('browser-bar')
+      expect(screen.queryByRole('progressbar')).toBeNull()
+    })
+    it('a failed install says why in plain words and offers Install browser again', async () => {
+      client.fakeBrowser.needInstall(202)
+      mount()
+      fireEvent.click(await screen.findByTestId('browser-install'))
+      await settle()
+      act(() => client.fakeBrowser.failInstall(SORRY))
+      expect(screen.getByTestId('browser-state-words').textContent).toBe(SORRY)
+      expect(screen.getByTestId('browser-install').textContent).toBe('Install browser (about 202 MB)')
+    })
+    it('for any other reason Open again stays, with no install button', async () => {
+      client.fakeBrowser.refuseNext('refused', 'Chrome ended.')
+      mount()
+      await screen.findByTestId('browser-state-words')
+      expect(screen.getByTestId('browser-open').textContent).toBe(BROWSER_WORDS.openAgain)
+      expect(screen.queryByTestId('browser-install')).toBeNull()
+    })
+  })
   it.each(['lag', 'refused', 'ended'] as const)('says why a view closed (%s) and offers Open again', async (why) => {
     await live()
     act(() => client.fakeBrowser.end(why))

@@ -269,8 +269,8 @@ routes.post('/api/auth/device/verify', rate('auth'), csrf, sessionAny, async (c)
       .get(sess.sessionId) as string | null
     if (code.registeredCredentialId && code.registeredCredentialId !== credentialId)
       return c.json({ error: 'code_invalid' }, 410)
-    // A device id already pinned under another credential is not ours to re-enroll.
-    if (existing?.pinned && existing.credentialId !== credentialId) return c.json({ error: 'device_exists' }, 409)
+    // A device id already pinned under another credential (the old passkey is gone, or the browser chose another one) is
+    // re-enrolled below, but only by whoever proves it holds the device's private key.
     // WP-N0 review F1: an already-pinned device is re-enrolled ("signing in again needs a new code but no re-pair", spec 5.2
     // step 5) only by whoever holds its PRIVATE key. The id and public JWK are not secret, and a setup-code session carries no
     // passkey to bind the device, so the device signs a fresh nonce that is bound to this session, this code and this device.
@@ -297,6 +297,9 @@ routes.post('/api/auth/device/verify', rate('auth'), csrf, sessionAny, async (c)
     // "Sign out everywhere" may have run while the awaits above were pending: it ends this session and burns this code, so a
     // pairing it cancelled must not write a device now (nothing awaits between here and the end of the writes).
     if (!core.sessionExists(sess.sessionId)) return c.json({ error: 'code_invalid' }, 410)
+    // The passkey this session carries may have been deleted (a declined pairing, a revoke) since the session was minted: a
+    // device must not be written under a credential that no longer exists.
+    if (credentialId !== null && !core.credential(credentialId)) return c.json({ error: 'unauthorized' }, 401)
     // The code may also have been burned or run out during them (as R1-3 on the passkey route).
     if (!core.codeStillClaimed(code.codeId)) return c.json({ error: 'code_invalid' }, 410)
     core.upsertDevice({

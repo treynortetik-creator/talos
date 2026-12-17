@@ -42,6 +42,9 @@ export class AppPaneMain implements PaneMain {
   waiting = false
   /** The SDK is wanted and a stop stands: the status says stopped, still the app's pane side (MainRuntime sets it before each tick, #1555). */
   ownerStopped = false
+  /** The SDK gave up (crash loop, clean-exit loop, failed start) and Main is the app's pane side now: this is the stop it ended with, published as it was
+   * (the app reads it from supervisor-status.json to fall back to its pane). Cleared by MainRuntime when an SDK start is wanted again. */
+  gaveUp?: MainStatus
   constructor(private readonly d: Deps) {}
   status() {
     return { ...this.state, restarts: [] }
@@ -75,12 +78,14 @@ export class AppPaneMain implements PaneMain {
         ? { ...bare, phase: 'stopped', stopReason: 'start_failed', note: cfg.error }
         : this.ownerStopped
           ? { ...bare, phase: 'stopped', stopReason: 'user', paneRunBy: 'app', note: SDK_HELD_STOPPED_LINE }
-          : {
-              ...bare,
-              phase: 'idle',
-              paneRunBy: 'app',
-              note: this.waiting ? APP_PANE_WAIT_LINE : MAIN_PANE_BY_APP_LINE,
-            }
+          : this.gaveUp && !this.waiting
+            ? { ...bare, ...this.gaveUp, panePid: null, bridgeLive: false, restarts: [], paneRunBy: 'app' }
+            : {
+                ...bare,
+                phase: 'idle',
+                paneRunBy: 'app',
+                note: this.waiting ? APP_PANE_WAIT_LINE : MAIN_PANE_BY_APP_LINE,
+              }
     const key = JSON.stringify(next)
     this.state = next
     if (key !== this.said) {

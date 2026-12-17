@@ -301,8 +301,9 @@ describe('a settings change under a config grant', () => {
   )
 
   test('every key in CONFIG_TRUST_KEYS is covered by the table above', () => {
-    // `always_allow_tools` is no agent row at all (a proposal for it is refused by name, never a card): config-propose.test.ts holds that
-    for (const k of CONFIG_TRUST_KEYS.filter((k) => k !== 'always_allow_tools'))
+    // `always_allow_tools` and `slack_auto_reply` are no agent rows at all (a proposal for them is refused by name, never a card):
+    // config-propose.test.ts and slack-reply.test.ts hold that
+    for (const k of CONFIG_TRUST_KEYS.filter((k) => k !== 'always_allow_tools' && k !== 'slack_auto_reply'))
       expect(TRUST.some(([p]) => p === k || p.startsWith(`${k}.`))).toBe(true)
   })
 

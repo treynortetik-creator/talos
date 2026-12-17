@@ -1,0 +1,57 @@
+import { describe, expect, it } from 'vitest'
+import { redact } from '../src/redact'
+
+const GL = 'glpat-Ab3dEf6hIj9kLm2nOp5q' // made-up, 26 characters
+const BODY = 'Ab3dEf6hIj9kLm2nOp5q'
+
+describe('redact: a short prefixed token right after an escape or a letter', () => {
+  it('cuts glpat- after a JSON-escaped newline', () => {
+    expect(redact(`{"out":"cfg\\n${GL}"}`)).not.toContain(BODY)
+  })
+  it('cuts glpat- after a URL-encoded equals sign', () => {
+    expect(redact(`cb?state=x%3D${GL}`)).not.toContain(BODY)
+  })
+  it('cuts glpat- between URL-encoded quotes', () => {
+    expect(redact(`%22${GL}%22`)).not.toContain(BODY)
+  })
+  it('cuts glpat- after a version letter run', () => {
+    expect(redact(`v1${GL}`)).not.toContain(BODY)
+  })
+  it('cuts github_pat_ and gh*_ tokens after an escape', () => {
+    expect(redact(`a\\tgithub_pat_${BODY}`)).not.toContain(BODY)
+    expect(redact(`a\\nghp_${BODY}`)).not.toContain(BODY)
+    expect(redact(`a%20xoxb-${BODY}`)).not.toContain(BODY)
+  })
+  it('still keeps ordinary words', () => {
+    expect(redact('see ghost_town and xoxo-love and glpat')).toBe('see ghost_town and xoxo-love and glpat')
+    expect(redact('the highgh_installation word')).toBe('the highgh_installation word')
+  })
+  it('stays fast on a long adversarial input', () => {
+    const inputs = ['glpat-'.repeat(8000), '\\n'.repeat(25000), '%3D'.repeat(17000), 'ssh-keygen -t '.repeat(3600)]
+    for (const s of inputs) {
+      const t0 = performance.now()
+      redact(s)
+      // timing-ok: the time is the behaviour under test (a backtracking bound on 50k characters, measured at 10-30 ms)
+      expect(performance.now() - t0).toBeLessThan(100)
+    }
+  })
+})
+
+describe('redact: passphrase flags', () => {
+  it('cuts --passphrase with a space or =', () => {
+    const out = redact('gpg --batch --passphrase Zq8rT2vB6nM4kL1x -c f')
+    expect(out).not.toContain('Zq8rT2')
+    expect(out).toContain('-c f')
+    expect(redact('gpg --passphrase=Zq8rT2vB6nM4kL1x')).not.toContain('Zq8rT2')
+  })
+  it('cuts ssh-keygen -N values, quoted or not', () => {
+    expect(redact("ssh-keygen -t ed25519 -N 'Zq8rT2 vB6nM' -f k")).not.toContain('Zq8rT2')
+    expect(redact('ssh-keygen -N Zq8rT2vB6nM -f k')).not.toContain('Zq8rT2')
+    expect(redact("ssh-keygen -N '' -f k")).toBe("ssh-keygen -N '' -f k")
+    // -p changes a passphrase: the old one (-P) and the new one (-N) are both secrets, in either order
+    const both = redact('ssh-keygen -p -P OldZq8rT2 -N NewZq8rT2 -f k')
+    expect(both).not.toContain('OldZq8rT2')
+    expect(both).not.toContain('NewZq8rT2')
+    expect(redact('ssh-keygen -p -N NewZq8rT2 -P OldZq8rT2 -f k')).not.toMatch(/Zq8rT2/)
+  })
+})

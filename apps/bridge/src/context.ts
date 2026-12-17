@@ -372,6 +372,10 @@ export type BridgeContext = {
   mainWake?: import('./main-wake/service.ts').MainWake
   /** Linked agents (src/peer): `peer_send` and the inbound ledger. The live main bridge only. */
   peers?: import('./peer/service.ts').PeerService
+  /** Slack bot tokens and the `slack_reply` status key (slack-bots.ts): the live main bridge only. */
+  slackBots?: import('./slack-bots.ts').SlackBots
+  /** `slack_reply` and `slack_whoami`: the record check, the approval card and the send (slack-reply.ts): the live main bridge only. */
+  slackReply?: import('./slack-reply.ts').SlackReply
   /** Option C worker mode (docs/OPTION-C.md): this process is the named thread's own session. */
   worker?: {
     thread: string /** The connection to main's hub: the Schedules tools ask main through it. */

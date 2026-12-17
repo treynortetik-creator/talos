@@ -248,3 +248,20 @@ describe('deliveryMode and the native share message', () => {
     expect(deliveryMode(w)).toBe('link')
   })
 })
+
+describe('downloading an attached Office document (relay stores it as application/zip)', () => {
+  it.each([
+    ['Board pack.docx', 'Board pack.docx'],
+    ['Budget 2027.xlsx', 'Budget 2027.xlsx'],
+    ['Pitch.pptx', 'Pitch.pptx'],
+    ['Book.EPUB', 'Book.EPUB'],
+  ])('saves %s under its own name', (name, want) => {
+    expect(safeFileName(name, 'application/zip')).toBe(want)
+  })
+
+  it('still turns a runnable or unknown archive extension into .zip', () => {
+    expect(safeFileName('tool.jar', 'application/zip')).toBe('tool.zip')
+    expect(safeFileName('app.apk', 'application/zip')).toBe('app.zip')
+    expect(safeFileName('notes', 'application/zip')).toBe('notes.zip')
+  })
+})

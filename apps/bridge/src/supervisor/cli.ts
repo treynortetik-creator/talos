@@ -26,9 +26,11 @@ import { resolveOnPath } from '../claude-path.ts'
 import type { CliIO } from '../cli-main.ts'
 import type { BridgeEnv } from '../config.ts'
 import { DeviceStore } from '../devices.ts'
+import { isDirectory } from '../fsutil.ts'
 import { findTranscript } from '../session-transcript.ts'
 import { bridgeLiveness, readStatusFile } from '../status-file.ts'
 import { writeControl } from '../worker/files.ts'
+import { connectOnce } from './api-reach.ts'
 import { CONTROL_WORDS, queueControl, stoppedAfter } from './control-file.ts'
 import { holdsLock, lockHeldAtStart, lockHolder, lockWatch, releaseLock, SUPERVISOR_FILES, takeLock } from './lock.ts'
 import { ENV_MARKER, LoginEnvCache, loginShellEnvAsync, parseLoginEnv } from './login-env.ts'
@@ -619,15 +621,9 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
       // Main's bridge uses this supervisor's Talos home (it writes the status.json read here), unless the settings name another
       // the tray's sign-in, read at every start (oauth-token.ts): never logged
       loginEnv: () => fsw.withToken({ ...(macMain?.login() ?? loginShellEnv() ?? processEnv()), TALOS_APP_HOME: home }),
-      ...(macMain ? { macSdk: macMain.macSdk, appAway: macMain.appAway } : {}),
+      ...(macMain ? { macSdk: macMain.macSdk, appAway: macMain.appAway, appSpeaks: macMain.appSpeaks } : {}),
       resolveClaude: (p, e) => resolveOnPath(p, e),
-      isDir: (p) => {
-        try {
-          return statSync(p).isDirectory()
-        } catch {
-          return false
-        }
-      },
+      isDir: isDirectory,
       newSessionId: () => randomUUID(),
       now: () => performance.now() / 1000,
       wallMs: () => Date.now(),
@@ -640,6 +636,7 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
       notesShown: fsw.notesShown,
       audit,
       tell: (e) => tellOwner(e),
+      reachConnect: connectOnce,
       takeover: async (ours, mainEnv) =>
         checkTakeover({
           // the thread sessions this supervisor runs are ours too: never "another session holding the channel"

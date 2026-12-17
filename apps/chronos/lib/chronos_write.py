@@ -167,6 +167,13 @@ def backfill_tools(cfg, job, rec=None):
     if rec is None or "allowed_tools" in rec:
         return rec
     try:
+        # another user (sudo with HOME kept) must not rewrite the owner's record: it would end up theirs, unreadable to the owner
+        if os.geteuid() != os.stat(C.approved_path(cfg, job["id"])).st_uid:
+            return rec
+        # a record whose job changed since (or whose hash came from an older formula) can never be filled in: say so without
+        # the lock, so a snapshot does not take a lock cycle per such record every time (#1770). The locked check below stays.
+        if rec.get("content_hash") != C.job_content_hash(cfg, job):
+            return rec
         with jobs_lock(cfg):
             cur = next((j for j in read_jobs(cfg) if isinstance(j, dict) and j.get("id") == job["id"]), None)
             rec = C.read_approved(cfg, job["id"])

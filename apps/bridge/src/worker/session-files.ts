@@ -9,7 +9,7 @@
 //     for certain (frontmatter-scan.ts, the Mac's and the hook's reader), refuses the start.
 // Checked at each start (the planner) and again by the bridge at every permission request (hub/server.ts).
 import { lstatSync, readdirSync } from 'node:fs'
-import { dirname, join, relative, sep } from 'node:path'
+import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { THREAD_FOLDER_REFUSED_FRONTMATTER_KEYS } from '@talos-app/protocol'
 import { smallText } from '../fsutil.ts'
 import { FrontmatterUnclear, frontmatterKeys } from './frontmatter-scan.ts'
@@ -38,7 +38,7 @@ export function folderChain(own: string, roots: readonly string[]): string[] {
   const out = [own]
   for (const r of roots) {
     const rel = relative(r, own)
-    if (rel !== '' && !rel.startsWith('..') && !rel.startsWith(sep)) {
+    if (rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)) {
       for (let d = dirname(own); d !== r && d.length > r.length; d = dirname(d)) out.push(d)
     }
     out.push(r)

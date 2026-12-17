@@ -54,6 +54,10 @@ function keepsOwnTextExt(mime: string, have: string | undefined): boolean {
   return (mime.startsWith('text/') && mime !== 'text/html') || mime === 'application/json'
 }
 
+// The relay stores every ZIP-based document as application/zip, so a document keeps its own extension on that type.
+// An allow-list of document containers only: a .jar, .apk or .app archive is not here and still becomes .zip.
+const KEEP_ZIP_EXT = new Set('docx xlsx pptx odt ods odp epub pages numbers key vsdx'.split(' '))
+
 type Att = { media_id: string; name: string; mime: string; size?: number }
 
 const CONTROL_AND_DIRECTION =
@@ -97,6 +101,7 @@ export function safeFileName(name: string, mime: string): string {
     const fine =
       have === ext ||
       keepsOwnTextExt(type, have) ||
+      (type === 'application/zip' && have !== undefined && KEEP_ZIP_EXT.has(have)) ||
       (ext === 'html' && have === 'htm') ||
       (ext === 'jpg' && have === 'jpeg')
     if (!fine) base = `${m ? base.slice(0, base.length - m[0].length) : base}.${ext}`

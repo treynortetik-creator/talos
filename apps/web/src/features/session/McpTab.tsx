@@ -16,7 +16,13 @@ import { getPlatform } from '../../lib/platform.ts'
 import { Badge, Button, buttonVariants } from '../../ui/index.ts'
 import { Switch } from '../../ui/switch.tsx'
 import { startMcpSignIn } from '../mcp-signin'
-import { groupMcpServers, mcpStatusWords, toolCountWords, MCP_TOOLS_TEXT as W } from './mcpTools.logic.ts'
+import {
+  groupMcpServers,
+  isOwnTalosServer,
+  mcpStatusWords,
+  toolCountWords,
+  MCP_TOOLS_TEXT as W,
+} from './mcpTools.logic.ts'
 import { useSessionController } from './store.ts'
 
 const tone = (s: McpServerEntryT) =>
@@ -33,6 +39,18 @@ function Row({ s, children }: { s: McpServerEntryT; children?: React.ReactNode }
         {children}
       </span>
     </li>
+  )
+}
+
+// Talos's own server: a read-only row (status shows, a failure keeps its warning tone), no switch, no sign-in, nothing to focus.
+function TalosOwnRow({ s }: { s: McpServerEntryT }) {
+  return (
+    <Row s={s}>
+      <span className="text-xs text-text-2">
+        {W.ownNote}
+        <span className="sr-only"> {W.ownNoteHidden}</span>
+      </span>
+    </Row>
   )
 }
 
@@ -102,9 +120,13 @@ function SdkTools({ servers, threadId }: { servers: McpServerEntryT[]; threadId:
         <section aria-label={W.ownTitle} className="flex flex-col gap-1" data-testid="mcp-group-own">
           <h4 className="m-0 text-sm font-medium">{W.ownTitle}</h4>
           <ul className="m-0 list-none divide-y divide-line p-0">
-            {own.map((s) => (
-              <OwnRow key={s.name} s={s} threadId={threadId} />
-            ))}
+            {own.map((s) =>
+              isOwnTalosServer(s) ? (
+                <TalosOwnRow key={s.name} s={s} />
+              ) : (
+                <OwnRow key={s.name} s={s} threadId={threadId} />
+              ),
+            )}
           </ul>
         </section>
       )}

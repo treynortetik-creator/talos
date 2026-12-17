@@ -74,32 +74,36 @@ export function macMainWiring(
     )
     return list === null ? undefined : list.some((e) => e.sessionId === id && e.pid !== null)
   }
+  // the app process itself (the lock is not it: an app settled on the SDK never takes the agent lock)
+  const appRunning =
+    seams.appRunning ??
+    (async () => {
+      const r = await runTool(['/bin/ps', '-axo', 'pid=,uid=,comm='], {}, 5_000)
+      return r.ok
+        ? ourAppOpen(r.out, process.getuid?.() ?? -1, recordedAppPath(join(bridgeHome(), 'status.json')))
+        : undefined
+    })
+  const ownerQuit = () => {
+    let text: string | null = null
+    try {
+      text = (seams.quitMarker ?? (() => readFileSync(join(home, 'run', 'app-quit'), 'utf8')))()
+    } catch (e) {
+      text = (e as NodeJS.ErrnoException).code === 'ENOENT' ? null : '?'
+    }
+    return ownerQuitHolds(text, (seams.bootMs ?? (() => Date.now() - uptime() * 1000))())
+  }
   const appAway = appAwayNotice({
     say: (text) => tell({ kind: 'sdk_line', text }),
-    // the app process itself (the lock is not it: an app settled on the SDK never takes the agent lock)
-    appRunning:
-      seams.appRunning ??
-      (async () => {
-        const r = await runTool(['/bin/ps', '-axo', 'pid=,uid=,comm='], {}, 5_000)
-        return r.ok
-          ? ourAppOpen(r.out, process.getuid?.() ?? -1, recordedAppPath(join(bridgeHome(), 'status.json')))
-          : undefined
-      }),
-    ownerQuit: () => {
-      let text: string | null = null
-      try {
-        text = (seams.quitMarker ?? (() => readFileSync(join(home, 'run', 'app-quit'), 'utf8')))()
-      } catch (e) {
-        text = (e as NodeJS.ErrnoException).code === 'ENOENT' ? null : '?'
-      }
-      return ownerQuitHolds(text, (seams.bootMs ?? (() => Date.now() - uptime() * 1000))())
-    },
+    appRunning,
+    ownerQuit,
     now: seams.now ?? (() => performance.now() / 1000),
     audit,
   })
   return {
     macSdk,
     appAway,
+    /** The app's `fallback: 1` heartbeat is trusted only while the app runs and no deliberate quit of this boot stands (it never withdraws the word). Unknown: not trusted, so the owner is told. */
+    appSpeaks: async () => !ownerQuit() && (await appRunning()) === true,
     /** The app's login environment (empty when it has written none: the start holds before it is used). */
     login: () => macSdk.loginEnv() ?? {},
     paneGone: (ours?: (pid: number) => boolean) =>

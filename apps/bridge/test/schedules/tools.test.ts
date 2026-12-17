@@ -7,6 +7,7 @@ import {
   BRIDGE_TOOLS,
   BROWSER_BRIDGE_TOOLS,
   CONFIG_BRIDGE_TOOLS,
+  LIBRARY_BRIDGE_TOOLS,
   MOD_BRIDGE_TOOLS,
   PAGE_BRIDGE_TOOLS,
   SCHEDULE_BRIDGE_TOOLS,
@@ -68,8 +69,11 @@ describe('registration', () => {
       ...CONFIG_BRIDGE_TOOLS,
       ...ATTACHMENT_BRIDGE_TOOLS,
       ...PAGE_BRIDGE_TOOLS,
+      ...LIBRARY_BRIDGE_TOOLS,
       'handoff',
       'peer_send',
+      'slack_reply',
+      'slack_whoami',
       'thread_session',
       'restart_main',
       'permission_mode',
@@ -86,7 +90,8 @@ describe('registration', () => {
         CONFIG_BRIDGE_TOOLS.length +
         ATTACHMENT_BRIDGE_TOOLS.length +
         PAGE_BRIDGE_TOOLS.length +
-        7 + // handoff, peer_send, thread_session, restart_main, permission_mode, fleet_send, fleet_status
+        LIBRARY_BRIDGE_TOOLS.length +
+        9 + // handoff, peer_send, slack_reply, slack_whoami, thread_session, restart_main, permission_mode, fleet_send, fleet_status
         SCREEN_BRIDGE_TOOLS.length +
         BROWSER_BRIDGE_TOOLS.length,
     )

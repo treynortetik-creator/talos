@@ -40,6 +40,32 @@ describe('turnThreadOf', () => {
   })
 })
 
+describe('the state while Main is idle with background tasks', () => {
+  test('stays idle, lists stop beside compact, and has nothing a turn Stop needs', () => {
+    const h = home({ epoch: EPOCH, busy: false, tasks: 3 })
+    const s = sdkMainState(h, NOW)
+    expect(s?.tasks).toBe(true)
+    expect(s?.state).toMatchObject({ busy: false, capabilities: ['compact', 'stop'] })
+    expect(s?.state.turn_id).toBeUndefined() // an app that shows Stop only for busy and a turn_id still hides it
+    expect(Object.keys(s?.state ?? {}).filter((k) => /^bg_|task/.test(k))).toEqual([]) // no new field
+    expect(SessionState.safeParse(s?.state).success).toBe(true)
+  })
+  test('is the plain idle state with no tasks, in a running turn, or with no epoch', () => {
+    for (const live of [
+      { epoch: EPOCH, busy: false },
+      { epoch: EPOCH, busy: false, tasks: 0 },
+    ]) {
+      const s = sdkMainState(home(live), NOW)
+      expect(s?.tasks).toBe(false)
+      expect(s?.state).toMatchObject({ busy: false, capabilities: ['compact'] })
+    }
+    const busy = sdkMainState(home({ epoch: EPOCH, busy: true, tasks: 2 }), NOW)
+    expect(busy?.state).toMatchObject({ busy: true, capabilities: ['stop'], turn_id: EPOCH })
+    expect(busy?.tasks).toBe(false)
+    expect(sdkMainState(home({ tasks: 2 }), NOW)?.state).toMatchObject({ capabilities: [] })
+  })
+})
+
 describe('SDK Main state carries the thread of the running turn', () => {
   test('busy: turn_thread_id is there, and the state still parses', () => {
     const h = home({ epoch: EPOCH, busy: true })

@@ -51,7 +51,11 @@ export type PollOutcome = { ok: true; count: number } | { ok: false; error: stri
  * One poll of one connection. Never throws. While a poll of the connection is already running, a second call returns at once
  * with nothing found, unless it passes `join` (Test): it then waits for the running poll and reports that poll's outcome.
  */
-export function pollConnection(rt: HooksRuntime, conn: ConnRow, opts: { join?: boolean } = {}): Promise<PollOutcome> {
+export function pollConnection(
+  rt: HooksRuntime,
+  conn: ConnRow,
+  opts: { join?: boolean; scheduled?: boolean } = {},
+): Promise<PollOutcome> {
   const mod = rt.module(conn.integration)
   if (!mod.poll || !integrationEnabled(rt, conn.integration)) return Promise.resolve({ ok: true, count: 0 })
   const active = running.get(rt) ?? new Map<string, InFlight>()
@@ -62,7 +66,7 @@ export function pollConnection(rt: HooksRuntime, conn: ConnRow, opts: { join?: b
   // Registered before the poll starts: a poll that fails before its first await still finds its entry to remove.
   const entry: InFlight = { token, done: Promise.resolve({ ok: true, count: 0 }) }
   active.set(conn.id, entry)
-  entry.done = pollOnce(rt, conn, active, token)
+  entry.done = pollOnce(rt, conn, active, token, opts.scheduled === true)
   return entry.done
 }
 
@@ -71,12 +75,19 @@ async function pollOnce(
   conn: ConnRow,
   active: Map<string, InFlight>,
   token: symbol,
+  scheduled: boolean,
 ): Promise<PollOutcome> {
   const mod = rt.module(conn.integration)
-  const current = () => active.get(conn.id)?.token === token && getConn(rt, conn.id) !== null
-  const secrets = credsFor(rt, conn.id)
-  const state = stateOf(rt, conn.id)
+  // A scheduled poll also stops counting once the owner paused the connection: its late answer must not reach the Inbox, and
+  // the saved cursor stays where it was so a resume fetches the same items.
+  const owned = () => active.get(conn.id)?.token === token && getConn(rt, conn.id) !== null
+  const current = () => owned() && (!scheduled || getConn(rt, conn.id)?.status === 'active')
+  let secrets: Record<string, string> = {}
+  let state: PollState = { cursor: null, next_at: 0, fail_count: 0 }
   try {
+    // Read inside the try: a stored credential that cannot be opened is a failed poll, and the connection must leave the running set.
+    state = stateOf(rt, conn.id)
+    secrets = credsFor(rt, conn.id)
     const ctx: PollContext = {
       cursor: state.cursor,
       secrets,
@@ -101,8 +112,9 @@ async function pollOnce(
     )
     return { ok: true, count: stored }
   } catch (err) {
-    if (!current()) return { ok: true, count: 0 }
     const msg = scrub(err instanceof Error ? err.message : 'poll failed', secrets)
+    // Paused while it ran: nothing is saved, but a Test that joined this poll still hears the provider's failure.
+    if (!current()) return owned() ? { ok: false, error: msg } : { ok: true, count: 0 }
     const fails = state.fail_count + 1
     const backoff = Math.min(BACKOFF_CAP_S, 2 ** Math.min(fails, 12) * 30)
     saveState(rt, conn.id, { cursor: state.cursor, next_at: rt.now() + backoff * 1000, fail_count: fails }, msg)
@@ -146,6 +158,6 @@ export async function pollDue(rt: HooksRuntime): Promise<void> {
     const fresh = getConn(rt, c.id)
     if (fresh?.status !== 'active') continue
     if (stateOf(rt, c.id).next_at > rt.now()) continue
-    await pollConnection(rt, fresh)
+    await pollConnection(rt, fresh, { scheduled: true })
   }
 }

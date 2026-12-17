@@ -5,6 +5,7 @@ import type { Database } from 'bun:sqlite'
 import { sanitizeExternal } from '@talos-app/protocol'
 import { type BridgeContext, postSystemNotice } from '../context.ts'
 import { cleanMeta, type Notification, type ThreadRef } from '../notify.ts'
+import { addColumnIfMissing } from '../sqlite-add-column.ts'
 
 export const HANDOFF_TYPES = ['TASK', 'RESULT', 'BLOCK'] as const
 export type HandoffType = (typeof HANDOFF_TYPES)[number]
@@ -37,7 +38,8 @@ CREATE TABLE IF NOT EXISTS handoffs (
   posted_at INTEGER,
   num INTEGER,
   source TEXT,
-  source_message_id TEXT
+  source_message_id TEXT,
+  from_main INTEGER
 );
 CREATE INDEX IF NOT EXISTS handoffs_lead ON handoffs(lead, dir, at);
 -- The last job number given to each lead. Kept apart from the rows because prune() removes finished jobs: a number taken from
@@ -63,6 +65,8 @@ export type HandoffRow = {
   num?: number
   source?: string
   source_message_id?: string
+  /** A linked TASK recorded by the Main session itself (a thread it answers has no session of its own): main's words, not another session's. */
+  from_main?: boolean
 }
 
 export type StoredHandoff = HandoffRow & { posted_at: number | null }
@@ -163,13 +167,27 @@ export function handoffSince(db: Database, sinceMs: number, now: number): boolea
   }
 }
 
+/**
+ * Runs a "did a lead speak" query that filters on `from_main`. A database nobody has opened a HandoffLedger on yet (the trust
+ * checks read it without one) has no such column: ask again without the filter, which counts every row, as before the column.
+ * A missing table still throws, for the callers to read as "nothing was ever handed off".
+ */
+function spokeRow(db: Database, where: string, args: Array<string | number>): boolean {
+  const q = (filter: string) => !!db.query(`SELECT 1 FROM handoffs WHERE ${where}${filter} LIMIT 1`).get(...args)
+  try {
+    return q(' AND from_main IS NOT 1')
+  } catch (e) {
+    if (!/no such column/i.test((e as Error).message)) throw e
+    return q('')
+  }
+}
+
 /** True when the lead of `thread` handed main anything (its words, which may carry what it read) after `sinceMs`. */
 export function leadSpokeSince(db: Database, thread: string, sinceMs: number, now: number): boolean {
   try {
     return (
-      !!db
-        .query("SELECT 1 FROM handoffs WHERE lead = ? AND dir IN ('to_main', 'linked') AND at > ? AND at <= ? LIMIT 1")
-        .get(thread, sinceMs, now) || fleetSpokeSince(db, sinceMs, now, thread)
+      spokeRow(db, "lead = ? AND dir IN ('to_main', 'linked') AND at > ? AND at <= ?", [thread, sinceMs, now]) ||
+      fleetSpokeSince(db, sinceMs, now, thread)
     )
   } catch {
     return false // no table yet: nothing was ever handed off
@@ -197,9 +215,8 @@ export function fleetSpokeSince(db: Database, sinceMs: number, now: number, thre
 export function anyLeadSpokeSince(db: Database, sinceMs: number, now: number, failClosed = false): boolean {
   try {
     return (
-      !!db
-        .query("SELECT 1 FROM handoffs WHERE dir IN ('to_main', 'linked') AND at > ? AND at <= ? LIMIT 1")
-        .get(sinceMs, now) || fleetSpokeSince(db, sinceMs, now)
+      spokeRow(db, "dir IN ('to_main', 'linked') AND at > ? AND at <= ?", [sinceMs, now]) ||
+      fleetSpokeSince(db, sinceMs, now)
     )
   } catch (e) {
     if (failClosed && !/no such table/i.test((e as Error).message)) throw e
@@ -223,12 +240,11 @@ export const HANDOFF_SCHEMA_SQL = SCHEMA
 export class HandoffLedger {
   constructor(private readonly db: Database) {
     db.exec(SCHEMA)
-    const cols = db.query('PRAGMA table_info(handoffs)').all() as Array<{ name: string }>
-    if (!cols.some((c) => c.name === 'posted_at')) db.exec('ALTER TABLE handoffs ADD COLUMN posted_at INTEGER')
-    if (!cols.some((c) => c.name === 'num')) db.exec('ALTER TABLE handoffs ADD COLUMN num INTEGER')
-    if (!cols.some((c) => c.name === 'source')) db.exec('ALTER TABLE handoffs ADD COLUMN source TEXT')
-    if (!cols.some((c) => c.name === 'source_message_id'))
-      db.exec('ALTER TABLE handoffs ADD COLUMN source_message_id TEXT')
+    addColumnIfMissing(db, 'handoffs', 'posted_at', 'INTEGER')
+    addColumnIfMissing(db, 'handoffs', 'num', 'INTEGER')
+    addColumnIfMissing(db, 'handoffs', 'source', 'TEXT')
+    addColumnIfMissing(db, 'handoffs', 'source_message_id', 'TEXT')
+    addColumnIfMissing(db, 'handoffs', 'from_main', 'INTEGER')
     // a ledger from before the counter: continue after the highest number its rows still hold (an existing counter is kept)
     db.exec(
       `INSERT OR IGNORE INTO handoff_jobs(lead, last)
@@ -329,7 +345,7 @@ export class HandoffLedger {
         }
         this.db
           .query(
-            'INSERT INTO handoffs(id, lead, dir, type, text, at, open, num, source, source_message_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            'INSERT INTO handoffs(id, lead, dir, type, text, at, open, num, source, source_message_id, from_main) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
           )
           .run(
             row.id,
@@ -342,6 +358,7 @@ export class HandoffLedger {
             row.num ?? null,
             row.source ?? null,
             row.source_message_id ?? null,
+            row.from_main ? 1 : null,
           )
         return { ok: true, row, ...(warn ? { warn } : {}) }
       })

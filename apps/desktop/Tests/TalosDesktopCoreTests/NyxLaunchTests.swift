@@ -10,8 +10,8 @@ struct NyxLaunchTests {
   static let url = "https://nyx.example.com/"
 
   /// A tree with a recorded bridge and bun, a Talos home with a saved address, and the agent folder's `talos-app` entry.
-  func tree(approved: [String] = []) throws -> SbxTree {
-    let t = try SbxTree()
+  func tree(approved: [String] = [], spaced: Bool = false) throws -> SbxTree {
+    let t = try SbxTree(spaced: spaced)
     try t.talosBridge()
     try FileManager.default.createDirectory(atPath: t.root + "/TalosHome", withIntermediateDirectories: true)
     try t.file("TalosHome/config.json", #"{"memory":{"nyx_url":"\#(Self.url)"}}"#)
@@ -92,6 +92,37 @@ struct NyxLaunchTests {
     #expect(words.hasSuffix("--agent trip"))
     #expect(!String(decoding: p.configJSON, as: UTF8.self).lowercased().contains("bearer"))
     #expect(!p.denyRules.contains(NyxEntry.deny))
+  }
+
+  /// The whole tree sits under a folder with a space (`Fx ROOT`): the Talos home, the bun, the bridge and the launcher all have one.
+  @Test func aLockedThreadPlanInASpacedTreeQuotesEveryWordAndHasNoDeny() throws {
+    let t = try tree(approved: ["trip"], spaced: true)
+    defer { t.cleanup() }
+    let p = try #require(lockedPlan(t))
+    let e = try #require(try servers(p)[NyxEntry.server])
+    let words = try #require(e["headersHelper"] as? String)
+    #expect(words.hasPrefix("'\(home(t))/guards/mcp-launch.sh' / -- '\(t.root)/Bun/bin/bun' --no-env-file "), "\(words)")
+    #expect(words.hasSuffix(" --home '\(home(t))' --agent trip"), "\(words)")
+    #expect(ShellLine.split(words)?.contains(home(t)) == true)
+    #expect(!denies(p))
+  }
+
+  @Test func anUnlockedThreadPlanInASpacedTreeHasTheEntry() throws {
+    let t = try tree(approved: ["trip"], spaced: true)
+    defer { t.cleanup() }
+    let p = plainPlan(t, allow: [])
+    let words = try #require(try servers(p)[NyxEntry.server]?["headersHelper"] as? String)
+    #expect(words.hasPrefix("'\(t.root)/Bun/bin/bun' --no-env-file '--config=\(t.root)/Clone/apps/bridge/bunfig.toml' "), "\(words)")
+    #expect(ShellLine.split(words).map { Array($0.suffix(4)) } == ["--home", home(t), "--agent", "trip"])
+    #expect(!denies(p))
+  }
+
+  @Test func mainsLockedFileInASpacedTreeHasTheEntry() throws {
+    let t = try tree(approved: ["main"], spaced: true)
+    defer { t.cleanup() }
+    let words = try #require(mainFile(t)?[NyxEntry.server]?["headersHelper"] as? String)
+    #expect(words.hasPrefix("'\(home(t))/guards/mcp-launch.sh' / -- "), "\(words)")
+    #expect(ShellLine.split(words)?.contains(home(t)) == true)
   }
 
   @Test func anUnapprovedThreadHasNoEntryAndTheToolsDenied() throws {

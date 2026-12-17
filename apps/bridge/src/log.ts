@@ -3,6 +3,7 @@
 import { appendFileSync, chmodSync, existsSync, renameSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { ensureDir } from './fsutil.ts'
+import { redact } from './redact.ts'
 
 export const LOG_MAX_BYTES = 5 * 1024 * 1024
 const CHECK_EVERY = 200
@@ -37,6 +38,22 @@ export type Logger = {
   setErrorTap?(tap: ErrorTap | null): void
 }
 
+const CLEAN_DEPTH = 6
+/** Credential-shaped rules only: ids, UUIDs, hashes and long names stay readable in the log (protocol redact.ts, `log`). */
+const LOG = { log: true } as const
+
+/** `redact()` on every string of a value, nested objects and arrays too, as a copy. Past a depth the value is left as it is. */
+function clean(v: unknown, depth: number): unknown {
+  if (typeof v === 'string') return redact(v, LOG)
+  if (depth >= CLEAN_DEPTH || typeof v !== 'object' || v === null) return v
+  if (Array.isArray(v)) return v.map((x) => clean(x, depth + 1))
+  if (Object.getPrototypeOf(v) !== Object.prototype) return v // an Error, a Date, a class: JSON.stringify decides
+  return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, clean(x, depth + 1)]))
+}
+
+const cleanFields = (f: Record<string, unknown> | undefined): Record<string, unknown> =>
+  f ? (clean(f, 0) as Record<string, unknown>) : {}
+
 export function createLogger(home: string | null, level: string = 'info', sink?: (line: string) => void): Logger {
   const min = LEVELS[level as LogLevel] ?? LEVELS.info
   const file = home ? join(home, 'bridge.log') : null
@@ -52,8 +69,9 @@ export function createLogger(home: string | null, level: string = 'info', sink?:
   const write = (lvl: LogLevel | 'security', msg: string, fields?: Record<string, unknown>) => {
     const num = lvl === 'security' ? LEVELS.warn : LEVELS[lvl]
     if (lvl !== 'security' && num < min) return
-    const line = `${JSON.stringify({ level: lvl, time: Date.now(), msg, ...fields })}\n`
     try {
+      // a second net (#1812 section 9): whatever a caller put in, no token, key or link code reaches the file, the sink or a report
+      const line = `${JSON.stringify({ level: lvl, time: Date.now(), msg: redact(msg, LOG), ...cleanFields(fields) })}\n`
       if (sink) sink(line)
       else if (file) {
         if (++writes % CHECK_EVERY === 0) rotateLog(file)

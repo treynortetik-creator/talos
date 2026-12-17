@@ -2,6 +2,7 @@
 // The entry holds no token: Claude Code runs the headersHelper (header-helper.ts) at each connect, and the helper asks the live bridge.
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { quoteWord, shellReadChar } from '../guards/command-line.ts'
 import { inWritable, type TrustedBridge, tempRoots, trustedBridge } from '../guards/os-sandbox-folder.ts'
 import { bridgeBunfig } from '../mcp-config.ts'
 import { isApproved, type Seen, setSeen } from './files.ts'
@@ -32,7 +33,12 @@ export const nyxAllowRules = (home: string, scope: string): string[] => (isAppro
  * (talosEntryProblem): the bun may not sit in a shared temp folder, and the bun, the bunfig and the helper must all be outside every
  * folder a session can write (`writable`; none given: only the shared temp folders count).
  */
-export function nyxEntryProblem(trusted: TrustedBridge | null, writable: readonly string[]): string | null {
+export function nyxEntryProblem(
+  trusted: TrustedBridge | null,
+  writable: readonly string[],
+  /** The other words the entry quotes: with all of them given, a null answer means `nyxEntry` can build the line. */
+  more: { talosHome?: string; agent?: string; lock?: { launcher: string; cwd: string } } = {},
+): string | null {
   if (!trusted) return "Talos can't confirm which bridge this computer runs (the guards aren't installed)."
   if (trusted.bunInTemp)
     return "Talos's program is in a shared temp folder, so Talos will not run Nyx's helper from it."
@@ -44,13 +50,25 @@ export function nyxEntryProblem(trusted: TrustedBridge | null, writable: readonl
   for (const [what, f] of files)
     if (inWritable(f, writable))
       return `Talos's ${what} is in a folder a session can write, so Talos will not run Nyx's helper from it.`
+  const quoted: [string, string | undefined][] = [
+    ['lock launcher path', more.lock?.launcher],
+    ['lock folder path', more.lock?.cwd],
+    ['bun path', trusted.bun],
+    ['bunfig path', files[1][1]],
+    ['helper path', files[2][1]],
+    ['Talos home path', more.talosHome],
+    ['agent name', more.agent],
+  ]
+  for (const [what, w] of quoted) {
+    const c = w === undefined ? undefined : shellReadChar(w)
+    if (c !== undefined)
+      return `Talos's ${what} has a character a shell reads (${JSON.stringify(c)}), so Talos will not run Nyx's helper from it.`
+  }
   return null
 }
 
-const SHELL_READS = /[\s;&|<>$`\\"'*?(){}[\]!#~]/
-
 /**
- * The entry for `agent`, or undefined when it is not approved, no address is saved or a path would be read by a shell. `lock` is the
+ * The entry for `agent`, or undefined when it is not approved, no address is saved or a word would be read by a shell (a plain space is quoted). `lock` is the
  * extra lock's launcher and folder: Claude Code runs the helper through them there, as it does for any locked helper.
  */
 export function nyxEntry(o: {
@@ -64,7 +82,14 @@ export function nyxEntry(o: {
   const url = savedNyxUrl(o.talosHome)
   const trusted = o.trusted === undefined ? trustedBridge() : o.trusted
   if (!url || !trusted || !isApproved(o.talosHome, o.agent)) return undefined
-  if (nyxEntryProblem(trusted, o.writable ?? tempRoots())) return undefined
+  if (
+    nyxEntryProblem(trusted, o.writable ?? tempRoots(), {
+      talosHome: o.talosHome,
+      agent: o.agent,
+      ...(o.lock ? { lock: o.lock } : {}),
+    })
+  )
+    return undefined
   let origin: string
   try {
     origin = new URL(url).origin
@@ -82,8 +107,9 @@ export function nyxEntry(o: {
     '--agent',
     o.agent,
   ]
-  if (words.some((w) => SHELL_READS.test(w))) return undefined
-  return { type: 'http', url: `${origin}/mcp`, headersHelper: words.join(' ') }
+  const quoted = words.map(quoteWord)
+  if (quoted.includes(undefined)) return undefined
+  return { type: 'http', url: `${origin}/mcp`, headersHelper: quoted.join(' ') }
 }
 
 const FAIL = {

@@ -21,7 +21,7 @@ the vector table are created in one transaction, so a failure leaves the index f
 
 Safety, because this is the one thing in the kit that can run unattended for minutes:
   - single-flight: a lock folder holding the pid; a second run says "already running" and exits 0; a lock whose
-    pid is dead is stolen
+    pid is dead, or is no longer a mem_index process (a reused pid), is stolen
   - SIGTERM / SIGINT / SIGHUP unwind through `finally`, so a killed run releases the lock
   - it stops cleanly (partial work stays committed) if its memory use passes 4 GB
   - one transaction per file, so a crash never leaves half a file in the index
@@ -33,6 +33,7 @@ import os
 import re
 import resource
 import shutil
+import subprocess
 import signal
 import sys
 import time
@@ -200,9 +201,18 @@ def sync_file(db, path, mt, text, embed):
 def _alive(pid):
     try:
         os.kill(pid, 0)
-        return True
+    except PermissionError:
+        pass                                    # exists, owned by someone else: still check what it is
     except OSError:
         return False
+    # A pid in a leftover lock can be reused by an unrelated process after a crash or reboot: only a mem_index process holds the
+    # lock. When the command line cannot be read, trust the pid (never steal from a run that may be live).
+    try:
+        out = subprocess.run(["ps", "-ww", "-p", str(pid), "-o", "command="], capture_output=True, text=True, timeout=5)
+        cmd = out.stdout.strip()
+    except Exception:  # noqa: BLE001
+        return True
+    return "mem_index" in cmd if cmd else True
 
 
 def rss_bytes():

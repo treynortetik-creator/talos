@@ -49,8 +49,11 @@ describe('which tools each kind of session lists, in order', () => {
       'set_thread_instructions',
       'retry_attachment',
       'publish_page',
+      'library_pinned',
       'handoff',
       'peer_send',
+      'slack_reply',
+      'slack_whoami',
       'fleet_send',
       'fleet_status',
       'thread_session',
@@ -82,6 +85,8 @@ describe('which tools each kind of session lists, in order', () => {
       'read_inbound',
       'memory_note_read',
       'handoff',
+      'slack_reply',
+      'slack_whoami',
       'fleet_send',
       'fleet_status',
       'restart_main',
@@ -105,8 +110,11 @@ describe('which tools each kind of session lists, in order', () => {
       'set_thread_instructions',
       'retry_attachment',
       'publish_page',
+      'library_pinned',
       'handoff',
       'peer_send',
+      'slack_reply',
+      'slack_whoami',
       'fleet_send',
       'fleet_status',
       'thread_session',
@@ -128,8 +136,11 @@ describe('which tools each kind of session lists, in order', () => {
       'set_thread_instructions',
       'retry_attachment',
       'publish_page',
+      'library_pinned',
       'handoff',
       'peer_send',
+      'slack_reply',
+      'slack_whoami',
       'fleet_send',
       'fleet_status',
       'thread_session',
@@ -184,6 +195,7 @@ describe('which tools a headless process may run', () => {
       'schedules_list',
       'settings_read',
       'publish_page',
+      'library_pinned',
     ])
   })
 })
@@ -221,6 +233,7 @@ describe('which tools are locked to a worker thread', () => {
       'config_propose',
       'publish_page',
       'handoff',
+      'slack_reply',
     ])
   })
 
@@ -241,6 +254,7 @@ describe('which tools are locked to a worker thread', () => {
       'config_propose',
       'publish_page',
       'handoff',
+      'slack_reply',
     ])
   })
 

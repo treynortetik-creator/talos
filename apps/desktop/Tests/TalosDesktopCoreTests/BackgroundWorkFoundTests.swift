@@ -102,4 +102,55 @@ struct BackgroundWorkFoundTests {
     #expect(BackgroundWork.busyLine.hasPrefix("Your computer is busy"))
     #expect(!BackgroundWork.busyLine.contains("/") && !BackgroundWork.busyLine.contains("cap"))
   }
+
+  /// #1803, read from a real Mac (Claude Code 2.1.345): claude's own git helper, a `sh -c exec 3<&0; "$@" & watcher=$! ...` wrapper that
+  /// runs `git ... fsmonitor--daemon run` and a second `sh` beside it. It lives for as long as the session, so it is never work: held as
+  /// work it stops the switch to the SDK, Main's inbound and a park for ever.
+  static let helperArgv = [
+    "/bin/sh", "-c", "exec 3<&0; \"$@\" & watcher=$!; (read -r _ <&3; kill 0) & stopper=$!; wait $watcher; kill $stopper", "sh",
+    "/usr/bin/git", "-c", "protocol.ext.allow=never", "-c", "core.safecrlf=false", "fsmonitor--daemon", "run",
+  ]
+  static let helper: [P] = [
+    P(pid: 6705, ppid: 43682, name: "sh", argv: helperArgv), P(pid: 6707, ppid: 6705, name: "git", argv: ["/usr/bin/git", "-c", "core.safecrlf=false", "fsmonitor--daemon", "run"]),
+    P(pid: 6708, ppid: 6705, name: "sh", argv: helperArgv),
+  ]
+
+  @Test func claudesOwnLongLivedGitHelperIsNotWork() {
+    #expect(BackgroundWork.wantsArgv("sh") && BackgroundWork.wantsArgv("git"), "their argv is what tells the helper from a command")
+    #expect(BackgroundWork.offenders(Self.real + Self.helper, panes: [43682]).isEmpty)
+    #expect(BackgroundWork.found(Self.real + Self.helper, pane: 43682, argv: { _ in nil }) == .none)
+    // under a plain shell pane too
+    let pane = [P(pid: 500, ppid: 1, name: "zsh"), P(pid: 6705, ppid: 500, name: "sh", argv: Self.helperArgv)]
+    #expect(BackgroundWork.offenders(pane, panes: [500]).isEmpty)
+  }
+
+  @Test func aBareGitHelperUnderAShellPaneIsIdle() {
+    let git = ["/usr/bin/git", "-c", "core.safecrlf=false", "fsmonitor--daemon", "run"]
+    #expect(BackgroundWork.offenders([P(pid: 500, ppid: 1, name: "zsh"), P(pid: 501, ppid: 500, name: "git", argv: git)], panes: [500]).isEmpty)
+  }
+
+  @Test func aRealCommandBesideTheHelperIsStillWork() {
+    let f = BackgroundWork.found(Self.real + Self.helper + Self.waiter, pane: 43682) { $0 == 12726 ? Self.waiterArgv : nil }
+    #expect(f.count == 1, "only the waiter")
+    // a shell with no argv read, or any other `sh -c`, is work as before
+    #expect(BackgroundWork.offenders(Self.real + [P(pid: 70, ppid: 43682, name: "sh")], panes: [43682]).count == 1)
+    #expect(BackgroundWork.offenders(Self.real + [P(pid: 70, ppid: 43682, name: "sh", argv: ["/bin/sh", "-c", "sleep 600"])], panes: [43682]).count == 1)
+    // narrow: the same wrapper around another command, a bare mention, another verb or a trailing argument is work
+    let script = Self.helperArgv[2]
+    let others: [[String]] = [
+      ["/bin/sh", "-c", script, "sh", "/usr/bin/git", "-c", "a=b", "fsmonitor--daemon", "stop"],
+      ["/bin/sh", "-c", script, "sh", "/usr/bin/make", "fsmonitor--daemon", "run"],
+      ["/bin/sh", "-c", script, "sh", "/usr/bin/git", "fsmonitor--daemon", "run", "--extra"],
+      ["/bin/sh", "-c", "sleep 600; git fsmonitor--daemon run", "sh", "/usr/bin/git", "fsmonitor--daemon", "run"],
+      ["/bin/sh", "-c", "sleep 600", "fsmonitor--daemon"],
+      // the spoof: claude's script as a prefix, then a build beside the git
+      ["/bin/sh", "-c", "exec 3<&0; \"$@\" & make long-build; wait", "sh", "/usr/bin/git", "fsmonitor--daemon", "run"],
+    ]
+    for (n, a) in others.enumerated() {
+      #expect(BackgroundWork.offenders(Self.real + [P(pid: 80 + Int32(n), ppid: 43682, name: "sh", argv: a)], panes: [43682]).count == 1, "\(a)")
+    }
+    for a in [["/usr/bin/git", "log", "fsmonitor--daemon"], ["/usr/bin/git", "fsmonitor--daemon", "stop"], ["/usr/bin/git", "status"]] {
+      #expect(BackgroundWork.offenders([P(pid: 500, ppid: 1, name: "zsh"), P(pid: 90, ppid: 500, name: "git", argv: a)], panes: [500]).count == 1, "\(a)")
+    }
+  }
 }

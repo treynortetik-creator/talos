@@ -7,12 +7,13 @@
 //   main=starting           spawned, restarting, or cleaning up after an exit
 //   second line `api=unreachable`, after main=running: Claude's API cannot be reached from this computer (the SDK keeps retrying a
 //                           connection error). Only the bridge's health beat reads it; the first line stays `main=running`
+//   optional third line `api_source=probe`: the mark came from the supervisor's connect check alone; missing means Main reported it
 //   main=stopped            stopped (by the owner, a crash loop, a start that failed)
 //   main=signin             Claude Code is not signed in, or its token was refused: the tray offers "Sign in"
 //   main=waiting:<kind>     a screen the supervisor does not answer on its own (theme, security_notes, trust, mcp_consent, dev_channels, api_key,
 //                           bypass, usage_limit, unknown); for `unknown` a second line holds the first 200 characters of the screen
 import { join } from 'node:path'
-import { API_UNREACHABLE_LINE, type MainStatus } from '@talos-app/protocol'
+import { API_SOURCE_PROBE_LINE, API_UNREACHABLE_LINE, type MainStatus } from '@talos-app/protocol'
 import { writeFileAtomic } from '../fsutil.ts'
 import type { AccountProblemCode } from '../sdk-thread/checks.ts'
 
@@ -36,6 +37,10 @@ export interface MainStateExtras {
   signin?: boolean
   /** SDK Main only: Claude's API cannot be reached (a connection error the SDK is retrying). Said only while Main is running. */
   apiUnreachable?: boolean
+  /** SDK Main only: Main is running but silent past its stuck limit with Claude reachable (the phone's "not answering"; a pane's stuck is not this). */
+  sdkStuck?: boolean
+  /** Who said so: `probe` when only the supervisor's own connect check did (written as a third line); otherwise Main (the SDK's connection error). */
+  apiSource?: 'main' | 'probe'
   /** A first-start screen the supervisor saw and did not answer, by kind. */
   waiting?: MainWaitingKind
   /** What the SDK said about the account at the last start (SDK Main only): written to run/main-account for the health beat. */
@@ -47,7 +52,8 @@ export interface MainStateExtras {
 /** The file's text: one line, and a second for `waiting:unknown`. */
 export function mainStateText(s: MainStatus, x: MainStateExtras = {}): string {
   const line = mainStateLine(s, x)
-  if (line === 'main=running' && x.apiUnreachable) return `${line}\n${API_UNREACHABLE_LINE}\n`
+  if (line === 'main=running' && x.apiUnreachable)
+    return `${line}\n${API_UNREACHABLE_LINE}\n${x.apiSource === 'probe' ? `${API_SOURCE_PROBE_LINE}\n` : ''}`
   if (line !== 'main=waiting:unknown') return `${line}\n`
   const excerpt = screenExcerpt(x.screen ?? [])
   return excerpt ? `${line}\n${excerpt}\n` : `${line}\n`

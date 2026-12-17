@@ -130,9 +130,9 @@ export function pruneCapturesInUse(
 
 // ---- normalising tool_response (M5.2) ---------------------------------------------------------------------------------
 
-// anchored; the path capture stops before the sentence's trailing period
+// anchored; the path may hold spaces, so it runs to the first `.txt.` on the line (readOversizeFile still pins the folder)
 const OVERSIZE =
-  /^Error: result \((\d+) characters\) exceeds maximum allowed tokens\. Output has been saved to (\/\S+?\.txt)\./
+  /^Error: result \((\d+) characters\) exceeds maximum allowed tokens\. Output has been saved to (\/[^\r\n]+?\.txt)\./
 
 export type NormaliseCtx = {
   server: string

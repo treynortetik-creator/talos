@@ -181,7 +181,9 @@ export const configSyncFrame = (
 ): Of<'config.sync'> => ({
   ...env(now),
   type: 'config.sync',
-  config: withLegacyMirror(config), // R1-1: an older app/relay requires a top-level mirror; drop after the next release
+  // `deleted_threads` is always there (an empty list when none): an app offers Delete only when the Mac sent it, and a Mac from
+  // before deleting never does (docs/THREADS.md "Limit and Delete")
+  config: withLegacyMirror({ ...config, deleted_threads: config.deleted_threads ?? [] }), // R1-1: an older app/relay requires a top-level mirror; drop after the next release
   rev: config.rev,
   ...(applied ? { applied } : {}),
 })

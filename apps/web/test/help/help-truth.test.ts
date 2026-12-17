@@ -596,7 +596,6 @@ const VOICE = 'apps/web/src/features/spoken-replies/index.tsx'
 const QUIT = 'apps/desktop/Sources/TalosDesktopCore/QuitPlan.swift'
 const SPEC_F = 'apps/desktop/Sources/TalosDesktopCore/AppMenuSpec.swift'
 const MENU_SWIFT = 'apps/desktop/Sources/TalosDesktop/AppMenu.swift'
-const THREAD_ED = 'apps/web/src/features/threads/overview/SettingsTab.tsx'
 
 /** Text that is not a claim: a pointer back to the row above. */
 const NOT_A_CLAIM = new Set(['Same as above.'])
@@ -855,9 +854,10 @@ const CLAIMS: Record<string, Proof[]> = {
     has('apps/web/test/composer/enter-key.test.tsx', 'does not send on a touch screen'),
   ],
   // What cannot be done
-  'Threads can only be archived, and an archived thread can be restored.': [
-    has(THREAD_ED, "Archive only: a thread can't be deleted. Restore it any time."),
-    () => expect(rd('packages/protocol/src/http.ts')).not.toMatch(/threadDelete|deleteThread|thread\.delete/i),
+  'Archive it first.': [has('apps/web/src/features/threads/overview/DeleteThread.tsx', 't.archived && t.kind')],
+  'Delete is offered only for an archived thread, never for Main, and only when your Mac is up to date.': [
+    has('apps/web/src/features/threads/overview/DeleteThread.tsx', "t.id !== 'general'"),
+    has('apps/web/src/features/threads/overview/DeleteThread.tsx', 'useThreadDeletes'),
   ],
   'The server address is fixed when the iPhone app is built.': [
     has('docs/ios.md', 'It loads the relay origin fixed at build time'),

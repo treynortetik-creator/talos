@@ -19,7 +19,6 @@ import {
   isAlwaysKind,
   isBodyEditable,
   permissionCardAllowsPrimary,
-  ScheduleCardPayload,
   type SessionRuleT,
   SIGNIN_CODE_FIELD,
   sessionAllowWords,
@@ -53,12 +52,13 @@ import {
 import { Button, Input, Textarea } from '../../ui/index.ts'
 import { StatusDot } from '../../ui/StatusDot.tsx'
 import type { CardViewProps } from '../contracts.ts'
-import { dateTimeLabel } from '../schedules/logic.ts'
 import { answeredSaid, choiceSaid } from './announceAnswer.ts'
 import { armToken, spendArm, takeArm, useArmedCard } from './arm.tsx'
+import { DestinationRows } from './CardDestination.tsx'
 import { CardMarkdown } from './CardMarkdown.tsx'
 import { MenuItem, OverflowMenu } from './CardOverflowMenu.tsx'
 import { DialogCard } from './DialogCard.tsx'
+import { loadEditDraft, saveEditDraft } from './editDrafts.ts'
 import {
   COUNTDOWN_WINDOW_MS,
   collapseLine,
@@ -241,8 +241,12 @@ function CardView({
   const live = card.state === 'pending' && !altered && !expired
   useFocusStatusOnResolve(rootRef, Boolean(line) && !altered)
 
-  const [editing, setEditing] = useState(false)
-  const [draft, setDraft] = useState<EditDraft>({ fields: {}, body: undefined })
+  const [editing, setEditing] = useState(() => loadEditDraft(card.id) !== undefined)
+  const [draft, setDraft] = useState<EditDraft>(() => loadEditDraft(card.id) ?? { fields: {}, body: undefined })
+  // keep the unsent edit across a Back/Forward that unmounts this card; Cancel edit and a sent answer forget it
+  useEffect(() => {
+    saveEditDraft(card.id, editing ? draft : null)
+  }, [card.id, editing, draft])
   const [reviseOpen, setReviseOpen] = useState(false)
   const [note, setNote] = useState('')
   const [menuOpen, setMenuOpen] = useState(false)
@@ -732,20 +736,20 @@ function CardView({
             // by position: an older card may repeat a key, and two rows sharing a React key can swap what they show
             // biome-ignore lint/suspicious/noArrayIndexKey: the field list of a card never reorders
             <div key={`${i}:${f.key}`} className="flex flex-col gap-1 sm:flex-row sm:gap-3">
-              <dt className="w-24 shrink-0 pt-0.5 text-xs font-semibold uppercase tracking-[var(--tracking-caps)] text-text-2">
-                {f.label}
+              <dt className="w-24 shrink-0 pt-0.5 text-xs font-semibold uppercase tracking-[var(--tracking-caps)] text-text-2 [overflow-wrap:anywhere]">
+                {revealHidden(f.label)}
               </dt>
               <dd className="min-w-0 flex-1 whitespace-pre-wrap break-words text-text">
                 {editing && f.editable ? (
                   f.multiline ? (
                     <Textarea
-                      aria-label={f.label}
+                      aria-label={revealHidden(f.label)}
                       value={draft.fields[f.key] ?? f.value}
                       onChange={(e) => setDraft((d) => ({ ...d, fields: { ...d.fields, [f.key]: e.target.value } }))}
                     />
                   ) : (
                     <Input
-                      aria-label={f.label}
+                      aria-label={revealHidden(f.label)}
                       value={draft.fields[f.key] ?? f.value}
                       onChange={(e) => setDraft((d) => ({ ...d, fields: { ...d.fields, [f.key]: e.target.value } }))}
                     />
@@ -840,12 +844,18 @@ function CardView({
             Details
           </button>
           {detailsOpen ? (
-            <pre
-              data-testid="card-details"
-              className="max-h-64 overflow-auto rounded-button bg-surface-2 p-2 font-mono text-xs text-text"
-            >
-              {revealHidden(JSON.stringify(card.payload ?? null, null, 2))}
-            </pre>
+            card.payload === undefined ? (
+              <p data-testid="card-details" className="text-sm text-text-2">
+                This card has no additional details.
+              </p>
+            ) : (
+              <pre
+                data-testid="card-details"
+                className="max-h-64 overflow-auto rounded-button bg-surface-2 p-2 font-mono text-xs text-text"
+              >
+                {revealHidden(JSON.stringify(card.payload, null, 2))}
+              </pre>
+            )
           ) : null}
         </div>
       ) : null}
@@ -948,47 +958,5 @@ function PushApprovedLine({ title }: { title: string }) {
     <p data-testid="push-approved" role="status" aria-live="polite" className="truncate text-sm font-medium text-text">
       Approved · {revealHidden(title)}
     </p>
-  )
-}
-
-/** Display only (the bound text is untouched): a schedule card's ISO "Next" in plain words, and "As" that follows the runner. */
-function destinationText(card: CardT, d: { label: string; value: string }): string {
-  if (card.kind !== 'schedule') return d.value
-  if (d.label === 'Next' && /^\d{4}-\d\d-\d\dT/.test(d.value)) {
-    const tz = ScheduleCardPayload.safeParse(card.payload).data?.preview.tz
-    if (tz && !Number.isNaN(Date.parse(d.value)))
-      return dateTimeLabel(d.value, tz, Intl.DateTimeFormat().resolvedOptions().timeZone)
-  }
-  if (
-    d.label === 'As' &&
-    d.value.startsWith('Full permissions') &&
-    card.destination.some((x) => x.label === 'Where' && /live session/.test(x.value))
-  )
-    return 'As your live agent (its permissions)'
-  return d.value
-}
-
-function DestinationRows({ card }: { card: CardT }) {
-  if (card.destination.length === 0) return null
-  // "To" fits 3rem; a schedule card's "Proposed by" and "Posts to" need more room (the label overran its value)
-  const wide = card.destination.some((d) => d.label.length > 5)
-  return (
-    <dl className="mt-2 space-y-1 text-sm">
-      {card.destination.map((d) => (
-        <div key={`${d.label}:${d.value}`} className="flex gap-3">
-          <dt
-            className={cn(
-              wide ? 'w-24' : 'w-12',
-              'shrink-0 pt-0.5 text-xs font-semibold uppercase tracking-[var(--tracking-caps)] text-text-2',
-            )}
-          >
-            {d.label}
-          </dt>
-          <dd className="min-w-0 break-words text-text">
-            <bdi>{revealHidden(destinationText(card, d))}</bdi>
-          </dd>
-        </div>
-      ))}
-    </dl>
   )
 }

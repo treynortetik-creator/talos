@@ -29,6 +29,9 @@ import { useComposerStore } from '../composer/composerStore.ts'
 
 const has = (r: Record<string, unknown>) =>
   Object.values(r).some((v) => (Array.isArray(v) ? v.length > 0 : v !== undefined))
+/** Coming back to the front waits this long before a reload: a tapped notification focuses the window and then posts the
+ * thread to open (sw.ts), and a reload started first would load the screen the owner was on. */
+export const VISIBLE_RELOAD_DELAY_MS = 1_000
 const defaultReload = () => window.location.reload()
 /** What counts as the owner using the page (a timer reload waits until none for a while). */
 const ACTIVITY = [
@@ -82,22 +85,34 @@ export function UpdateReady({
   const live = useRef({ busy, path, reload, running })
   live.current = { busy, path, reload, running }
   useEffect(() => noteServerVersion(server), [server])
-  useEffect(() => watchServiceWorker(), [])
+  useEffect(() => {
+    watchServiceWorker() // the page-level watcher (register.ts) when it runs; never stopped with this component
+  }, [])
   // a page kept open looks for a newer build each time it comes to the front, and every minute while it stays there:
   // a newer worker where there is one, and the relay's version always (the iPhone app has no worker, and /api/me is read
   // at sign-in only)
   useEffect(() => {
     // `timer`: the page stayed in front; a reload then also waits for the owner to have been still for a while
+    let waiting: ReturnType<typeof setTimeout> | undefined
     const ask = (timer: boolean) => {
       if (document.visibilityState !== 'visible') return
       askWorkerForUpdate()
       // once the read lands: a newer build reloads at a safe moment, here too, not only on the next return to the front
       // (an app kept in front would otherwise wait for a tap)
-      void checkServerVersion(live.current.running ? { running: live.current.running } : {}).then(() => {
+      const reloadIfSafe = () => {
         const st = useAppUpdate.getState()
         const l = live.current
-        if (timer && idleFor() < IDLE_BEFORE_TIMER_RELOAD_MS) return
         if (st.ready && reloadWouldHelp() && okNow(l) && claimAutoReload(st.target)) l.reload()
+      }
+      void checkServerVersion(live.current.running ? { running: live.current.running } : {}).then(() => {
+        if (timer) {
+          if (idleFor() >= IDLE_BEFORE_TIMER_RELOAD_MS) reloadIfSafe()
+          return
+        }
+        // back to the front: wait a beat too, whatever the read took (it returns at once when read lately or offline), so a
+        // tapped notification's thread is handled before the reload (sw.ts); the safe check runs again after the beat
+        clearTimeout(waiting)
+        waiting = setTimeout(reloadIfSafe, VISIBLE_RELOAD_DELAY_MS)
       })
     }
     const onVisible = () => ask(false)
@@ -108,11 +123,13 @@ export function UpdateReady({
     const every = setInterval(onTick, VERSION_CHECK_EVERY_MS)
     return () => {
       document.removeEventListener('visibilitychange', onVisible)
+      clearTimeout(waiting)
       for (const e of ACTIVITY) window.removeEventListener(e, active, { capture: true })
       clearInterval(every)
     }
   }, [])
   const seen = useRef({ ready: false, handedOver: false })
+  const visibleWait = useRef(false) // came back to the front and the beat before the reload has not run out
   // biome-ignore lint/correctness/useExhaustiveDependencies: handedOver re-arms the attempt once the new worker is in
   useEffect(() => {
     if (!ready) return
@@ -125,11 +142,26 @@ export function UpdateReady({
     const moment = (handedOver && !seen.current.handedOver) || (ready && !seen.current.ready)
     seen.current = { ready, handedOver }
     if (!flew.current && (Date.now() - LOADED_AT < COLD_START_MS || (cold && handedOver && moment))) tryNow()
+    let later: ReturnType<typeof setTimeout> | undefined
+    const wait = () => {
+      clearTimeout(later)
+      later = setTimeout(() => {
+        visibleWait.current = false
+        tryNow()
+      }, VISIBLE_RELOAD_DELAY_MS)
+    }
+    // a wait begun before this run (the state changed during it) is carried over, not dropped with the old effect
+    if (visibleWait.current) wait()
     const onVisible = () => {
-      if (document.visibilityState === 'visible') tryNow()
+      clearTimeout(later)
+      visibleWait.current = document.visibilityState === 'visible'
+      if (visibleWait.current) wait()
     }
     document.addEventListener('visibilitychange', onVisible)
-    return () => document.removeEventListener('visibilitychange', onVisible)
+    return () => {
+      clearTimeout(later)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
   }, [ready, handedOver, target, cold])
   // before the new worker takes over, a Reload is answered from the old worker's precache and brings back the same build
   // (the loop the owner hit 2026-11-15); and a reload already made toward this version came back here

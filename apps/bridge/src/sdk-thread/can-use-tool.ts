@@ -32,6 +32,8 @@ export type ToolAsk = {
   decisionReason?: string
   /** The SDK's own flags: no standing grant may be offered; the prompt must not open on approve. */
   suppressAlwaysAllowRule?: boolean
+  /** `updates` is T3's own whole-tool rule, made up because Claude Code suggested none: not something to describe to the owner. */
+  fallbackRule?: true
   defaultToNo?: boolean
   /** The permission mode the session ran in when the ask came (the card's words about a bypass read it). */
   mode?: string
@@ -286,6 +288,7 @@ export function createToolAsks(
       const onAbort = () => void withdraw(toolUseID)
       options.signal.addEventListener('abort', onAbort, { once: true })
       const updates = toolName === 'ExitPlanMode' ? [] : toSessionPermissionUpdates(toolName, options.suggestions)
+      const fallback = toolName !== 'ExitPlanMode' && (options.suggestions?.length ?? 0) === 0
       const matched = (options as { matchedAskRule?: ToolAsk['matchedAskRule'] }).matchedAskRule
       const ask: ToolAsk = {
         thread,
@@ -301,7 +304,8 @@ export function createToolAsks(
         ...(matched ? { matchedAskRule: matched } : {}),
         ...(ctx.mode?.() !== undefined ? { mode: ctx.mode() as string } : {}),
         updates,
-        warnings: warningsFor(updates, ctx),
+        ...(fallback ? { fallbackRule: true as const } : {}),
+        warnings: fallback ? [] : warningsFor(updates, ctx),
         nonce: randomUUID(),
       }
       waiting.set(toolUseID, {

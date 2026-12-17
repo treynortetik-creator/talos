@@ -385,6 +385,41 @@ The agents rail and the "3 agents" header chip are gone: there is one Session pa
   `agents/1`, a mod without `agents`, no mod), "This session" reads "No agents running." The app cannot tell those cases
   apart, so it says no more and never blames the mod (the panel's hint covers that). The owner's open / closed choice for
   the docked panel is kept per device (`localStorage` `talos-session-dock`).
+  SDK Main has no mod and so no snapshot; there "This agent" shows one Main row (running while its hooks state is
+  fresh, unknown once it lapsed), never "No agents running."
+  That row is the fallback. Once the host has said anything, the real rows replace it (next paragraph).
+- SDK Main's own tasks (#1788). The host (`supervisor/main-sdk.ts`) keeps a `MainTaskTracker` fed by the messages its query already says:
+  `background_tasks_changed` (the full live set, which wins), `task_started`, `task_progress`, `task_updated` and
+  `task_notification` (detail and how a task ended). A foreground subagent is in no level set, so it stays `running` until its end
+  edge. Ambient tasks are hidden. It writes `run/talos-main-agents.json` (`{session, epoch, at, snapshot}`, 0600) on change, at most every
+  2 s, and every 5 s while its child lives; the bridge reads it on its control poll and sends it as an ordinary `session.agents`
+  (`source: 'mod'`; there is no new wire value), through a second `ModAgents` of the `ModLink`. After `init` the host says an empty
+  snapshot, so "No agents running." is true only once it has said so. A file older than 20 s, or gone, is the lapse: live rows go
+  `unknown` and Stop is withdrawn. An older CLI with no `background_tasks_changed` is edge-only: rows end by their end edge, and in
+  an idle Main a live row nobody has spoken of for 12 s goes `unknown` (`EDGE_ONLY_QUIET_MS`); while its child runs such a row keeps
+  its Stop (a turn Stop no longer kills it), and only a child that exited or an ended row loses it. The host ends a foreground
+  subagent when the turn ends (the host's own end of turn, never a background notification's result), except one inside a live
+  background task. `run/talos-main-agents.json` is on the never-write lists, and the bridge ignores one whose session or epoch is not
+  Main's live one (a lapse). A turn Stop's answer is "Background tasks still running · tap Stop again to stop them" when one is.
+- Stop for all background tasks (idle Main): a turn Stop leaves background tasks running, so while Main is idle with live ones the
+  host's live file carries their count (`tasks`) and the bridge lists `stop` beside `compact` in the idle SDK Main `session.state`.
+  There is no new state field, frame or relay feature (the hello is full at 64). Main still reads idle: `busy` is false and there is no
+  `turn_id`, so an app that shows Stop only for a busy turn with a `turn_id` (every older app) still hides it, and nothing says
+  "Working". The session panel counts N from the `session.agents` snapshot it already holds (`backgroundStopCount`: SDK Main rows with
+  `background`, live or `unknown` but stoppable; the sheet lists at most 50 rows, so N can undercount) and shows "Stop background
+  tasks (N)" when Main is idle, `can('stop')` and N > 0. It sends the usual signed `stop` with the session id as `turn_id` (a value
+  the schema already takes). `checkSdkMainTurnControl` accepts an idle stop only when the host says tasks are live and `turn_id` is
+  the session id; a busy turn still takes only its epoch. It runs at the bridge and again at the host, which verifies the signature,
+  claims the control id (a replay finds it taken), rechecks that Main is still idle, in that session, with tasks, and then calls
+  `stopTask` on every live task its tracker holds, rows past the 50 included. If a turn began in between the epoch has moved and the
+  answer is `turn_mismatch` with nothing stopped. The answer is "Stopped N background tasks.", or "Couldn't stop N." when a call
+  fails. A turn Stop that leaves tasks running answers "Background tasks still running · tap Stop again to stop them". An older app
+  has no such button: its fallback is to ask Main in chat to stop its background tasks, which Main can do with its own tools.
+- Stop on SDK Main: the same signed `session.control {action:'agent_stop', agent_id}`. The bridge judges it against the held SDK
+  Main snapshot (`checkSdkMainAgentStop`: live, `stoppable`, `can_stop`, Main's session), writes it to `.main-control` with the epoch
+  like Stop and Compact, and the host runs `query.stopTask(id)` after it has verified the owner's signature and rechecked the
+  epoch. The answer is "Stopping."; the row turns `killed` when the SDK's `task_notification` (stopped) arrives. A throw or 15 s
+  with no answer is `worker_unavailable`. Main declares `perTaskStopAffordance`, so the turn Stop no longer kills background tasks.
 - Counts (review F1): `chipLabel()` names the kind like the CLI's pill (2.1.312): the kind when every live task is one
   kind ("3 agents", "2 shells"), "tasks" when mixed. A shell or monitor is never called an agent. The "N active" beside
   the Agents heading (a polite live region) counts the Agents group only; shells and monitors have their own count.

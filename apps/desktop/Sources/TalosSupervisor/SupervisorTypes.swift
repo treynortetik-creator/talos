@@ -214,6 +214,8 @@ extension Supervisor {
   public enum Event: Equatable, Sendable {
     case needsYou(NeedsYou)
     case openTerminal
+    /// Main settled on the SDK after a switch and the helper is stopped (an earlier give-up): the app asks the helper to start it (#1814).
+    case sdkStartWanted
     /// Main is signed out: the app opens the Sign in to Claude again window (never a terminal).
     case openSignIn
     case humanConfirmed(sessionId: String)
@@ -300,6 +302,8 @@ extension Supervisor {
     public var mainWaitsOnSdkHost = false
     /// Main runs on the SDK and the SDK host reports it up (the bridge's live file, `MainSdkLive`), read by the tick. False on a pane runtime.
     public var sdkMainUp = false
+    /// The SDK gave up and Main went back to its pane while the config still says sdk (#1814): Main runs as a pane, whatever the config reads.
+    public var mainFellBack = false
   }
 
   struct Holder: Equatable {

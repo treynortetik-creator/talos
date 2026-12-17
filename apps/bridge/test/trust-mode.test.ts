@@ -347,7 +347,7 @@ describe('the twenty-thread limit', () => {
     expect(text(r)).toMatch(/Warning: this makes 21 active agent threads, more than 20/)
   })
 
-  test('on: the 21st is made, and the schema limit of 40 threads still stops the agent with a plain message', async () => {
+  test('on: the 21st is made, and the limit of 40 active threads still stops the agent with a plain message', async () => {
     h = await startHarness({ relay: RELAY, config: ((c: { threads: unknown[] }) => ON(agentThreads(20)(c))) as never })
     await ownerAsked(h)
     const before = h.bridge.ctx.config.config.threads.length
@@ -356,6 +356,6 @@ describe('the twenty-thread limit', () => {
       out.push(text(await h.bridge.callTool('create_thread', { name: `Topic ${i}` })))
     expect(out.slice(0, 40 - before).every((t) => /created thread/.test(t))).toBe(true)
     expect(h.bridge.ctx.config.config.threads.length).toBe(40)
-    expect(out.at(-1)).toMatch(/at most 40 threads in all/)
+    expect(out.at(-1)).toMatch(/at most 40 threads, including archived ones; delete an archived thread to make room/)
   })
 })

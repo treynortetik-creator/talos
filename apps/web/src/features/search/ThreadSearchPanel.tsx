@@ -96,7 +96,7 @@ export function ThreadSearchPanel({
     const count =
       state.hits.length === 0
         ? `Nothing found for “${q}”.`
-        : state.total >= 1000
+        : !state.offline && state.total >= 1000 // offline the count is exact: every cached match was counted
           ? 'Over 1,000 matches'
           : `${state.total} ${state.total === 1 ? 'match' : 'matches'}`
     statusText = state.offline

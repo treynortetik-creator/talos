@@ -179,7 +179,7 @@ def _skip_dir(name):
 
 
 def _is_note(name):
-    return name.endswith(".md") and name not in NEVER_NOTES and not name.startswith("_")
+    return name.endswith(".md") and name not in NEVER_NOTES and not name.startswith(("_", "."))
 
 
 def scan(wiki):

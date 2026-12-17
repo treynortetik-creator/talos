@@ -53,7 +53,10 @@ public enum NyxEntry {
   /// Why the helper's own files cannot be trusted to run as written, or nil. The rule of the `talos-app` entry's check: the bun may not sit in a
   /// shared temp folder, and the bun, the bunfig and the helper must all be outside every folder a session can write (`writable`; nil: only the
   /// shared temp folders count).
-  public static func problem(trusted: OsSandbox.TrustedBridge?, writable: [String]?) -> String? {
+  /// `talosHome`, `agent` and `lock` are the other words the entry quotes: with all of them given, nil means `build` can write the line.
+  public static func problem(
+    trusted: OsSandbox.TrustedBridge?, writable: [String]?, talosHome: String? = nil, agent: String? = nil, lock: (launcher: String, cwd: String)? = nil
+  ) -> String? {
     guard let trusted else { return "Talos can't confirm which bridge this computer runs (the guards aren't installed)." }
     if trusted.bunInTemp { return "Talos's program is in a shared temp folder, so Talos will not run Nyx's helper from it." }
     let roots = writable ?? OsSandboxFolder.tempRoots()
@@ -61,17 +64,21 @@ public enum NyxEntry {
     where OsSandboxFolder.inWritable(file, roots) {
       return "Talos's \(what) is in a folder a session can write, so Talos will not run Nyx's helper from it."
     }
+    let quoted: [(String, String?)] = [
+      ("lock launcher path", lock?.launcher), ("lock folder path", lock?.cwd), ("bun path", trusted.bun), ("bunfig path", bunfig(trusted)),
+      ("helper path", helper(trusted)), ("Talos home path", talosHome), ("agent name", agent),
+    ]
+    for (what, word) in quoted {
+      if let word, let c = ShellLine.readChar(word) {
+        return "Talos's \(what) has a character a shell reads (\(jsonString(String(c)))), so Talos will not run Nyx's helper from it."
+      }
+    }
     return nil
   }
 
   private static func bunfig(_ t: OsSandbox.TrustedBridge) -> String { (t.bridgeDir as NSString).appendingPathComponent("bunfig.toml") }
   private static func helper(_ t: OsSandbox.TrustedBridge) -> String {
     (t.bridgeDir as NSString).appendingPathComponent("src/nyx-agents/header-helper.ts")
-  }
-
-  /// Characters a shell would read: a word with one is not put in the entry.
-  private static func shellReads(_ w: String) -> Bool {
-    w.unicodeScalars.contains { $0.properties.isWhitespace || ";&|<>$`\\\"'*?(){}[]!#~".unicodeScalars.contains($0) }
   }
 
   private static func origin(_ url: String) -> String? {
@@ -84,19 +91,20 @@ public enum NyxEntry {
   }
 
   /// The entry for `agent`, or nil when no address is saved or it does not parse, the agent is not approved, `problem` says no, or a word of the
-  /// command would be read by a shell. `lock` is the extra lock's launcher and folder: Claude Code runs the helper through them there, as for any
+  /// command would be read by a shell (a plain space is quoted). `lock` is the extra lock's launcher and folder: Claude Code runs the helper through them there, as for any
   /// locked helper. `writable`: the folders a session can write (a locked start's own list; nil: the shared temp folders).
   public static func build(
     talosHome: String, agent: String, lock: (launcher: String, cwd: String)? = nil, trusted: OsSandbox.TrustedBridge?, writable: [String]? = nil
   ) -> [String: Any]? {
     guard let url = savedUrl(talosHome: talosHome), let trusted, isApproved(talosHome: talosHome, agent: agent) else { return nil }
-    if problem(trusted: trusted, writable: writable) != nil { return nil }
+    if problem(trusted: trusted, writable: writable, talosHome: talosHome, agent: agent, lock: lock) != nil { return nil }
     guard let origin = origin(url) else { return nil }
     let words =
       (lock.map { [$0.launcher, $0.cwd, "--"] } ?? [])
       + [trusted.bun, "--no-env-file", "--config=" + bunfig(trusted), helper(trusted), "--home", talosHome, "--agent", agent]
-    if words.contains(where: shellReads) { return nil }
-    return ["type": "http", "url": origin + "/mcp", "headersHelper": words.joined(separator: " ")]
+    let quoted = words.compactMap(ShellLine.quote)
+    if quoted.count != words.count { return nil }
+    return ["type": "http", "url": origin + "/mcp", "headersHelper": quoted.joined(separator: " ")]
   }
 
   private static func jsonString(_ s: String) -> String {

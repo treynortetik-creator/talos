@@ -33,7 +33,7 @@ export function DeliveryNoteView({
         <>
           {' '}
           <a
-            href={pdf ? pdfViewerUrl(att.media_id) : `${mediaUrl(att.media_id)}?c=2`}
+            href={pdf ? pdfViewerUrl(att.media_id, att.size) : `${mediaUrl(att.media_id)}?c=2`}
             target={pdf && isNativeShell() ? '_self' : '_blank'}
             rel="noopener noreferrer"
             className="underline"

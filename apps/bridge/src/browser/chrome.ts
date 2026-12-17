@@ -167,6 +167,7 @@ export class ChromeKeeper {
   private attempt = 0
   private stopped = true
   private why: string | null = null
+  private missing = false
   private listeners: Array<() => void> = []
   private exited: Promise<void> = Promise.resolve()
 
@@ -186,8 +187,19 @@ export class ChromeKeeper {
   get reason(): string | null {
     return this.why
   }
+  /** There is no browser on this computer to start (as opposed to one that would not start). */
+  get notInstalled(): boolean {
+    return this.missing
+  }
   onChange(fn: () => void): void {
     this.listeners.push(fn)
+  }
+
+  /** The browser was just installed: looks for it now instead of after the back-off. Does nothing while stopped or running. */
+  recheck(): void {
+    if (this.stopped || this.running || this.child) return
+    this.clear()
+    void this.look()
   }
 
   start(): void {
@@ -270,7 +282,10 @@ export class ChromeKeeper {
   private set(running: Running | null): void {
     const was = this.running !== null
     this.running = running
-    if (running) this.why = null
+    if (running) {
+      this.why = null
+      this.missing = false
+    }
     if (was !== (running !== null)) for (const fn of this.listeners) fn()
   }
 
@@ -362,8 +377,9 @@ export class ChromeKeeper {
 
   private launch(): void {
     const binary = this.d.binary()
+    this.missing = !binary
     if (!binary) {
-      this.fail('Chrome for Testing is not installed on this computer.')
+      this.fail("The browser isn't installed on this computer yet.")
       return void this.retry()
     }
     mkdirSync(this.d.profileDir, { recursive: true, mode: 0o700 })

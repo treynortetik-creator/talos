@@ -363,4 +363,28 @@ describe('appleThreadKey / setNativeViewing: the ref the page tells the shell', 
     await flush()
     expect(told).toHaveLength(n)
   })
+  it('keeps a new unread banner when an older read finishes looking up its thread', async () => {
+    const w = world({ native: true })
+    const delivered = new Set<string>()
+    w.scope.Capacitor!.Plugins.TalosPush.clearDelivered = async (arg: unknown) => {
+      for (const tag of (arg as { tags: string[] }).tags) delivered.delete(tag)
+    }
+    const lookup = Promise.withResolvers<string>()
+    const stop = startReadSync(
+      w.client,
+      w.scope,
+      () => NOW,
+      () => lookup.promise,
+    )
+    try {
+      w.set({ unread: { general: 2, inbox: 1, severance: 0 } })
+      delivered.add(`thread:${REF}`) // a newer APNs reply
+      w.set({ unread: { general: 2, inbox: 1, severance: 1 } })
+      lookup.resolve(REF)
+      await flush()
+      expect(delivered.has(`thread:${REF}`)).toBe(true)
+    } finally {
+      stop()
+    }
+  })
 })

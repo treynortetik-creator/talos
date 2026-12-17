@@ -27,7 +27,7 @@ export async function runnerTick(this: ScheduleService): Promise<void> {
   const d = await this.ensure()
   if (d.state !== 'ready') return
   // Start-up could not sweep when its first discovery went unanswered: finish that once discovery has recovered.
-  if (!this.sweptOrphans) await this.sweepOrphans()
+  if (!this.sweptOrphans || this.orphansPending) await this.sweepOrphans()
   if (!this.managed()) {
     if (!this.lastGood) await this.refresh()
     if (!this.managed()) return // no offers while Chronos's own timers could double-fire (S3.7)
@@ -159,7 +159,9 @@ export async function offer(
       const released = this.sidecar.releaseOffer(runId, SEND_FAILED_WHY, this.now())
       const tries = this.sidecar.offerByRun(runId)?.skips ?? 1
       // No try left (or the release could not be saved, so none will come): the owner is told, never left with a silent miss.
-      if (!released || tries >= MAX_SKIPS_PER_SLOT)
+      if (!released || tries >= MAX_SKIPS_PER_SLOT) {
+        // the owner is told it did not start: a send that threw but did land must not be claimed behind that report
+        this.sidecar.giveUpOffer(runId)
         await this.slotNotStarted({
           key: `send|${id}|${ds ?? ''}`,
           id,
@@ -169,6 +171,7 @@ export async function offer(
           tries,
           why: SEND_FAILED_WHY,
         })
+      }
     }
     throw e
   }
@@ -436,13 +439,18 @@ export async function sweepOrphans(this: ScheduleService) {
     return
   }
   this.sweptOrphans = true
+  this.orphansPending = false
   this.instances.prune(this.now())
   for (const o of orphans) {
     // Close only a claim whose owner is provably gone. A live bridge (a second agent folder, a test, a restart overlap)
-    // keeps its run; an owner we cannot tell about is left to Chronos's stale_claim_min.
+    // keeps its run and is looked at again each tick until it is gone; an owner we cannot tell about is left to Chronos's stale_claim_min.
     // Chronos 0.3.1 does not send bridge_instance; the sidecar remembers who claimed the run
     const owner = o.bridgeInstance || this.sidecar.inflightOf(o.runId)?.instance || ''
-    if (this.instances.stateOf(owner) !== 'gone') continue
+    const state = this.instances.stateOf(owner)
+    if (state !== 'gone') {
+      if (state === 'alive') this.orphansPending = true // only an alive owner can still turn gone: look again on a later tick
+      continue
+    }
     await this.closeRun(o.id, o.ds, o.runId, 'session_ended', 'The session restarted mid-run.')
   }
   // runs the sidecar still calls open whose Chronos claim is already gone are closed in the note too
@@ -488,7 +496,31 @@ export async function closeRun(
   report: string,
 ) {
   const r = await this.adapter.finish(id, { runId, status, report })
-  if (!r.ok && r.reason === 'late') return // Chronos already recorded the outcome of this run.
+  if (!r.ok && r.reason === 'late') {
+    // Chronos already recorded the outcome of this run. If the agent's finish was sent and its answer lost, close the run
+    // here with that outcome; with no such record the run is left alone (another finish got there first).
+    const n = this.sidecar.note(runId)
+    if (n?.finish_sent && !this.sidecar.inflightOf(runId)?.closed) {
+      this.closeInflight(runId, n.finish_sent.status)
+      const started = Date.parse(n.started_at)
+      this.sidecar.setNote(
+        runId,
+        {
+          id,
+          ds,
+          status: n.finish_sent.status,
+          summary: n.finish_sent.summary,
+          finish_sent: undefined,
+          finished_at: this.iso(),
+          duration_s: Math.max(0, Math.round((this.now() - (Number.isNaN(started) ? this.now() : started)) / 1000)),
+        },
+        this.now(),
+      )
+      this.wakeRuns.delete(runId)
+      await this.refresh()
+    }
+    return
+  }
   this.closeInflight(runId, status)
   // a "running long" line must not outlive the run that said it
   const stale = this.sidecar.note(runId)?.summary === RUNNING_LONG_TEXT

@@ -232,11 +232,24 @@ PROBE_MAX_AGE_H = 20
 
 
 def _probe_notes(agent_dir):
+    """Up to 15 notes to time a rerank on. Only the speed is measured, but the notes are still READ, so a personal/ folder is not
+    walked and a confidential or archived note is not picked (scripts/_notepriv.py: no rule to ask means none is picked)."""
     found = []
     for root, dirs, files in os.walk(agent_dir):
-        dirs[:] = [d for d in dirs if not d.startswith(".") and d != "node_modules"]
+        dirs[:] = [d for d in dirs if not d.startswith(".") and d != "node_modules" and d.lower() != "personal"]
         found += [os.path.join(root, f) for f in files if f.endswith(".md")]
-    return sorted(found)[:15]
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        import _notepriv
+        picked = []
+        for f in sorted(found):
+            if not _notepriv.is_private_file(f):
+                picked.append(f)
+            if len(picked) >= 15:
+                break
+        return picked
+    except ImportError:
+        return []
 
 
 def time_cold(query, paths):

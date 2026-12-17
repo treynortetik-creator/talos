@@ -14,11 +14,11 @@ export const BROWSER_OPEN_WAIT_MS = 20_000
 export function createSocketBrowser(c: SocketCtx): BrowserClient {
   const none = () => () => {}
   return {
-    async open({ viewId, maxW, maxH }) {
+    async open({ viewId, maxW, maxH, install }) {
       let answeredIn = false
       await sendSigned(
         c,
-        { type: 'browser.open', view_id: viewId, max_w: maxW, max_h: maxH },
+        { type: 'browser.open', view_id: viewId, max_w: maxW, max_h: maxH, ...(install ? { install: true } : {}) },
         (done) => {
           const answer = (f: { view_id: string }) => {
             if (f.view_id !== viewId) return
@@ -28,6 +28,7 @@ export function createSocketBrowser(c: SocketCtx): BrowserClient {
           const offs = [
             c.client.onFrame('browser.frame', answer),
             c.client.onFrame('browser.tabs', answer),
+            c.client.onFrame('browser.install', answer),
             c.client.onFrame('browser.closed', answer),
           ]
           return () => {

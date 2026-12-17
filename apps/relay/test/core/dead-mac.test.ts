@@ -787,6 +787,60 @@ describe('the dead-Mac report is all or nothing (review findings on #1135)', () 
     expect(rows(r)).toBe(0)
     expect(rec.lines.filter((l) => l.level === 'error')).toHaveLength(1)
   })
+  it('a frame whose try counter cannot be written is still dropped after 24 sweeps', async () => {
+    const rec = recordingLog()
+    const { c, r, app } = await world(rec.log)
+    const sent = await app.sendMessage('general', 'counter never written')
+    await app.expectFrame('ack', (f) => f.ref === sent.id)
+    failReceiptWrites(r)
+    r.runtime.store.db.exec(`CREATE TEMP TRIGGER fail_counter BEFORE INSERT ON core_dedup
+      WHEN NEW.key LIKE 'ndtry:%' BEGIN SELECT RAISE(ABORT, 'injected write failure'); END`)
+    c.set(c.now() + 8 * DAY)
+    for (let i = 1; i < 24; i++) {
+      r.runtime.hub.sweep()
+      expect(rows(r)).toBe(1)
+      c.set(c.now() + HOUR)
+    }
+    r.runtime.hub.sweep() // the 24th failed try, counted in memory
+    expect(rows(r)).toBe(0)
+    expect(rec.lines.filter((l) => l.level === 'error')).toHaveLength(1)
+  })
+
+  it('after a restart with a full disk, a stored try count still counts toward the limit', async () => {
+    const rec = recordingLog()
+    const { c, r, app } = await world(rec.log)
+    const sent = await app.sendMessage('general', 'stored count survives')
+    await app.expectFrame('ack', (f) => f.ref === sent.id)
+    r.runtime.store.remember(`ndtry:${String(sent.id)}`, 20) // 20 tries before the restart; memory holds none
+    failReceiptWrites(r)
+    r.runtime.store.db.exec(`CREATE TEMP TRIGGER fail_counter BEFORE INSERT ON core_dedup
+      WHEN NEW.key LIKE 'ndtry:%' BEGIN SELECT RAISE(ABORT, 'injected write failure'); END`)
+    c.set(c.now() + 8 * DAY)
+    for (let i = 1; i < 4; i++) {
+      r.runtime.hub.sweep()
+      expect(rows(r)).toBe(1)
+      c.set(c.now() + HOUR)
+    }
+    r.runtime.hub.sweep() // 21, 22, 23, then the 24th
+    expect(rows(r)).toBe(0)
+  })
+
+  it('a later success clears the stored try counter', async () => {
+    const { c, r, app } = await world()
+    const sent = await app.sendMessage('general', 'counter cleared')
+    await app.expectFrame('ack', (f) => f.ref === sent.id)
+    failReceiptWrites(r)
+    c.set(c.now() + 8 * DAY)
+    r.runtime.hub.sweep()
+    const key = (
+      r.runtime.store.db.prepare("select key from core_dedup where key like 'ndtry:%'").get() as { key: string }
+    ).key
+    expect(r.runtime.store.seen(key)).toBe(1)
+    r.runtime.store.db.exec('DROP TRIGGER fail_receipt')
+    c.set(c.now() + HOUR)
+    r.runtime.hub.sweep()
+    expect(r.runtime.store.seen(key)).toBeUndefined()
+  })
 })
 
 describe('a refused day-6 warning backs off (review findings on #1137)', () => {

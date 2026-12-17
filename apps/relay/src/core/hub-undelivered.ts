@@ -72,6 +72,9 @@ function agentGotIt(ctx: UndeliveredCtx, msgId: string): boolean {
   }
 }
 
+/** Failed reports counted per frame in memory, for a store whose counter row cannot be written. */
+const failedReports = new WeakMap<object, Map<string, number>>()
+
 export const undeliveredFrames = {
   /** The card an owner frame decides (a `card.resolve`, or an Approve tapped on a notification), if it decides one. */
   decisionCard(this: UndeliveredCtx, type: string, f: Record<string, unknown>): string | undefined {
@@ -147,10 +150,12 @@ export const undeliveredFrames = {
             )
             after.push(() => this.fanOut(stored))
           }
+          store.db.prepare('delete from core_dedup where key = ?').run(`ndtry:${row.frame_id}`) // the counter has done its job: this try worked
           store.remember(`nd:${row.frame_id}`, 0) // last: the mark and the reports stand or fall together
           return true
         })
         if (!report()) continue
+        failedReports.get(store)?.delete(row.frame_id)
       } catch (e) {
         // The store would not take the writes (all rolled back): keep the frame through the sweep so the next one can
         // report it, but only NOT_DELIVERED_MAX_TRIES times, so a write that can never succeed does not hold the frame
@@ -161,6 +166,7 @@ export const undeliveredFrames = {
             { err: errName(e), type: row.type, tries },
             'dead-mac report never recorded: frame dropped by the sweep',
           )
+          failedReports.get(store)?.delete(row.frame_id)
         } else {
           failed.push(row.frame_id)
           this.d.log.warn({ err: errName(e), tries }, 'dead-mac receipt write failed')
@@ -175,18 +181,35 @@ export const undeliveredFrames = {
         }
       }
     }
+    // A frame that left the due list some other way (the Mac took it late) no longer needs its in-memory count.
+    const mine = failedReports.get(store)
+    if (mine) for (const id of [...mine.keys()]) if (!failed.includes(id)) mine.delete(id)
     return failed
   },
 
-  /** Counts one more failed report of a frame (persisted, so a restart keeps the count); 0 when the count cannot be stored. */
+  /**
+   * Counts one more failed report of a frame. The count is stored (a restart keeps it) and also held in memory, and the larger of
+   * the two is used: a disk too full to write the receipt cannot write the counter either, and the frame must still run out.
+   */
   countFailedReport(this: UndeliveredCtx, frameId: string): number {
+    const mine = failedReports.get(this.d.store) ?? new Map<string, number>()
+    failedReports.set(this.d.store, mine)
+    const inMemory = (mine.get(frameId) ?? 0) + 1
+    mine.set(frameId, inMemory)
+    let stored = 0
     try {
-      const n = (this.d.store.seen(`ndtry:${frameId}`) ?? 0) + 1
-      this.d.store.remember(`ndtry:${frameId}`, n)
-      return n
+      stored = this.d.store.seen(`ndtry:${frameId}`) ?? 0
     } catch {
-      return 0
+      // an unreadable counter counts as none; the memory count still bounds the frame
     }
+    const n = Math.max(stored + 1, inMemory)
+    mine.set(frameId, n)
+    try {
+      this.d.store.remember(`ndtry:${frameId}`, n)
+    } catch {
+      // the counter cannot be written: the larger of stored and memory still decides
+    }
+    return n
   },
 
   /**

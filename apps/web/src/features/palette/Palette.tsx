@@ -1,7 +1,6 @@
 // The Cmd+K palette (and the Cmd+J Needs-you list, which is the same box with another list). One component for the desktop dialog and the
 // phone's full-screen sheet. It only ever OPENS things: a Needs-you card opens at /card/:id, and the answer is that card's own buttons.
 
-import { fixedBuiltinCommands } from '@talos-app/protocol'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useLocation, useMatch, useNavigate } from 'react-router'
 import { useStore } from 'zustand'
@@ -19,16 +18,31 @@ import {
 } from '../../ui/index.ts'
 import { openBugReport } from '../bugreport/store.ts'
 import { useAwaitingOwner } from '../cards/useAwaitingOwner.ts'
-import { commandBlock, filterCommands } from '../session/logic.ts'
+import { sdkMainControls } from '../session/logic.ts'
 import { useSessionController } from '../session/store.ts'
 import { ThreadEditor } from '../threads/manage/ThreadEditor.tsx'
 import { useVisibleThreads } from '../threads/useThreads.ts'
 import { type ActionCtx, runAction } from './actions.ts'
 import { paletteAllowed } from './allowed.ts'
 import { buildItems, type PaletteItem } from './items.ts'
-import { usePalette } from './store.ts'
+import { backPage, openPage, ROOT_VIEW, returnFocusTarget, usePalette } from './store.ts'
 import { swallowEnterUntilKeyUp } from './swallow.ts'
 import { PALETTE_TEXT } from './text.ts'
+import { useLook } from './useLook.ts'
+import { useSlashCommands } from './useSlashCommands.ts'
+
+/** The visible way back out of a page (Backspace on an empty box does the same). */
+function BackButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="min-h-11 self-start px-3 text-sm font-medium text-text-2 underline focus-visible:outline-2 focus-visible:outline-focus"
+    >
+      {PALETTE_TEXT.back}
+    </button>
+  )
+}
 
 export function Palette({
   phone = false,
@@ -63,12 +77,21 @@ export function Palette({
   const inventory = useStore(ctl.store, (s) => s.inventory)
   const modOnline = useStore(ctl.store, (s) => s.modOnline)
   const ownSession = onThread !== null && ctl.ownSession(onThread)
+  // a thread with its own session lists that session's commands (the composer picker's rule), not Main's
+  const threadInv = useStore(ctl.store, () => (onThread !== null ? ctl.threadInventory(onThread) : undefined))
+  const mainControls = useStore(ctl.store, (s) => sdkMainControls(s.state)) && !ownSession
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(0)
   const [note, setNote] = useState('')
+  const [view, setView] = useState(ROOT_VIEW)
+  const { look, applyLook } = useLook(setNote)
   const listId = useId()
+  // which opening is on screen, and which opening has a command in flight: a second pick waits, a late answer from another opening is dropped
+  const opening = useRef(0)
+  const pendingFor = useRef<number | null>(null)
   // set by an arrow key only: a pointer hover moves the highlight without scrolling the list under the pointer
   const reveal = useRef(false)
+  const inputRef = useRef<HTMLInputElement>(null)
 
   // A new route ends it: an opened card or thread is on screen, the box is not.
   // biome-ignore lint/correctness/useExhaustiveDependencies: only a route change closes it
@@ -78,19 +101,11 @@ export function Palette({
     setQuery('')
     setActive(0)
     setNote('')
+    opening.current += 1
+    setView(ROOT_VIEW)
   }, [mode])
 
-  // Commands are listed for a query that starts with `/` only; the blocked rule is the composer picker's own (commandBlock).
-  const commands = useMemo(
-    () =>
-      query.trim().startsWith('/')
-        ? filterCommands(inventory?.commands ?? fixedBuiltinCommands(), query.trim(), 8).map((cmd) => ({
-            cmd,
-            ...commandBlock(cmd, modOnline && !ownSession, inventory?.commands ?? fixedBuiltinCommands()),
-          }))
-        : [],
-    [inventory, query, modOnline, ownSession],
-  )
+  const commands = useSlashCommands({ query, ownSession, threadInv, inventory, modOnline, mainControls })
   const items = useMemo(
     () =>
       mode === 'palette' || mode === 'needs'
@@ -107,9 +122,12 @@ export function Palette({
             commands,
             hasSession,
             hasSidebar,
+            phone,
+            page: view.page,
+            look,
           })
         : [],
-    [mode, query, keymap, macApp, mac, phone, threads, cards, onThread, commands, hasSession, hasSidebar],
+    [mode, query, keymap, macApp, mac, phone, threads, cards, onThread, commands, hasSession, hasSidebar, view, look],
   )
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new query starts at the top
   useEffect(() => setActive(0), [query])
@@ -125,12 +143,40 @@ export function Palette({
   const run = (it: PaletteItem | undefined, viaKey = false) => {
     if (!it) return
     const r = it.run
+    if (r.type === 'page') {
+      setView((v) => openPage(v, r.page, query))
+      setQuery('')
+      setActive(0) // an empty box does not change, so the [query] effect would not reset the highlight
+      return
+    }
+    if (r.type === 'look') return applyLook(r.set)
     if (r.type === 'slash') {
       if (!onThread) return
       if (it.disabled) return void setNote(`${it.hint ?? ''}.`) // say why, send nothing
       if (viaKey) swallowEnterUntilKeyUp()
+      const mine = opening.current
+      if (pendingFor.current === mine) return // a second click or Enter while it is still sending
+      pendingFor.current = mine
+      const args = query.trim().split(/\s+/).slice(1).join(' ')
       setNote('Sending…')
-      void ctl.runPalette(onThread, { source: r.cmd.source, name: r.cmd.name, args: '' }).then((o) => setNote(o.text))
+      void (async () => {
+        try {
+          const o = await ctl.runPalette(onThread, { source: r.cmd.source, name: r.cmd.name, args })
+          if (opening.current !== mine) return // another opening is on screen now
+          // a command that needs an argument (/model, /effort): keep typing instead of failing
+          if (o.kind === 'error' && o.local && o.code === 'args_invalid' && !args) {
+            setQuery(`/${r.cmd.name} `)
+            setNote(o.text) // the composer's hint says what to type
+            inputRef.current?.focus() // a mouse pick left focus on the row
+            return
+          }
+          setNote(o.text)
+        } catch {
+          if (opening.current === mine) setNote(PALETTE_TEXT.runFailed)
+        } finally {
+          if (pendingFor.current === mine) pendingFor.current = null
+        }
+      })()
       return
     }
     // A palette item that opens another box (New thread, the Needs-you list) swaps the mode and keeps where focus goes back to.
@@ -159,10 +205,22 @@ export function Palette({
   }
 
   // Escape: text clears first, an empty box closes (ui/keys.ts); a held, modified or input-method Esc closes nothing
+  const goBack = () => {
+    const back = backPage(view)
+    setView(back.view)
+    setQuery(back.query)
+    setActive(0)
+    inputRef.current?.focus() // the Back button must not strand focus
+  }
   const escKeys = searchBoxKeys({ value: query, onClear: () => setQuery(''), onClose: close })
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (isImeKey(e.nativeEvent) || e.keyCode === 229) return // an input method is still choosing
     if (e.key === 'Escape') return escKeys(e)
+    // Backspace on an empty box goes back one page, and the query typed before it comes back
+    if (e.key === 'Backspace' && query === '' && view.parents.length > 0) {
+      e.preventDefault()
+      return goBack()
+    }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
       if (items.length === 0) return
@@ -197,8 +255,7 @@ export function Palette({
         data-palette=""
         onCloseAutoFocus={(e) => {
           e.preventDefault()
-          const back = usePalette.getState().returnTo
-          if (back?.isConnected) back.focus()
+          returnFocusTarget()?.focus()
         }}
         className={cn(
           'flex flex-col gap-2 p-3',
@@ -217,7 +274,9 @@ export function Palette({
         >
           {PALETTE_TEXT.close}
         </button>
+        {view.parents.length > 0 && <BackButton onClick={goBack} />}
         <input
+          ref={inputRef}
           autoFocus
           role="combobox"
           aria-expanded="true"
@@ -246,6 +305,7 @@ export function Palette({
               role="option"
               tabIndex={-1}
               aria-selected={n === Math.min(active, items.length - 1)}
+              onPointerDown={(e) => e.preventDefault()} // a click on a row keeps focus in the box (the slash picker's rule)
               onMouseMove={() => setActive(n)}
               onClick={() => run(it)}
               aria-disabled={it.disabled ? true : undefined}

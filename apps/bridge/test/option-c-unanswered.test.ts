@@ -5,6 +5,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { MsgId } from '@talos-app/protocol'
 import { Bridge } from '../src/bridge.ts'
 import { loadEnv } from '../src/config.ts'
 import { pgidOf } from '../src/hub/server.ts'
@@ -135,6 +136,47 @@ async function untilRow(hub: Harness) {
 }
 
 describe('a worker that ends after claiming', () => {
+  test('the unanswered notice has an id the relay accepts, and its claims settle at once', async () => {
+    const { hub } = await claimed()
+    writeWorkers(hub.home, { state: 'parked' })
+    await ticks(hub)
+    const row = hub.bridge.ctx.store
+      .page({ thread_id: 'trip', limit: 50 })
+      .messages.find((m) => m.author === 'system' && m.text?.includes(ROW))
+    expect(MsgId.safeParse(row?.id).success).toBe(true)
+    expect(
+      (hub.bridge.ctx.store as unknown as { db: { query: (q: string) => { all: () => unknown[] } } }).db
+        .query('SELECT 1 FROM claim_settled')
+        .all().length,
+    ).toBeGreaterThan(0)
+  })
+
+  test('a stopped thread’s unanswered notice survives a rejected history write', async () => {
+    const { hub } = await claimed()
+    const store = hub.bridge.ctx.store
+    const insert = store.addMessage.bind(store)
+    let refused = 0
+    store.addMessage = (...args) => {
+      if (args[0].author === 'system' && args[0].text?.includes(ROW)) {
+        refused++
+        throw new Error('temporary history write failure')
+      }
+      return insert(...args)
+    }
+    writeWorkers(hub.home, { state: 'parked' })
+    await ticks(hub)
+    expect(rows(hub)).toEqual([])
+    expect(refused).toBeGreaterThan(0)
+    store.addMessage = insert
+    const restarted = new ThreadRouter(hub.bridge.ctx, async () => {})
+    try {
+      restarted.tick(() => {})
+      expect(rows(hub)).toHaveLength(1)
+    } finally {
+      restarted.close()
+    }
+  })
+
   test('a card accepted in a child thread leaves the parent message unanswered', async () => {
     const { hub } = await claimed()
     const ctx = hub.bridge.ctx
@@ -412,6 +454,25 @@ describe('an approval the worker read and then did not finish', () => {
         .map((m) => m.text ?? '')
     return { hub, me, startedAt, id, notes, state: () => hub.bridge.ctx.ledger.get(id)?.state }
   }
+
+  test('an undelivered final result can still be recovered after the worker stops', async () => {
+    const t = await approvedAndRead()
+    const db = t.hub.bridge.ctx.store.db
+    db.run(`CREATE TEMP TRIGGER fail_result BEFORE INSERT ON outbox
+      WHEN NEW.type = 'card.update' AND json_extract(NEW.json, '$.state') = 'done'
+      BEGIN SELECT RAISE(FAIL, 'outbox write failed'); END`)
+    try {
+      const result = await (worker as Bridge).callTool('card_result', { card_id: t.id, ok: true, text: 'Booked.' })
+      expect(result.isError).toBe(true)
+      expect(result.content[0]?.text).toContain('outbox write failed')
+    } finally {
+      db.run('DROP TRIGGER fail_result')
+    }
+    writeWorkers(t.hub.home, { state: 'failed' })
+    await ticks(t.hub, 3)
+    expect(t.hub.bridge.router?.store.openClaims()).toHaveLength(0)
+    expect(t.state()).toBe('failed')
+  })
 
   test('the run ends with the card unfinished: it ends as "may have run", the owner is told once', async () => {
     const t = await approvedAndRead()

@@ -11,6 +11,7 @@ import {
   WAKE_COMMAND_MAX,
 } from '@talos-app/protocol'
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
+import { isFooterRow } from '../supervisor/box-frame.ts'
 import { keyRefusal } from '../supervisor/key-guard.ts'
 import { inputBox, stripEscapes } from '../supervisor/screen.ts'
 import { sessionOfTarget } from '../term/wiring.ts'
@@ -39,6 +40,8 @@ export const TYPED_WORDS = {
   signInElsewhere: 'Sign in to a server from its Sign in card or the Tools tab.',
   enterFailed: "Couldn't press Enter in the session, so the command was not run. The line was cleared.",
   commandPending: 'An earlier command for this thread is still waiting to be read. Try again in a moment.',
+  enterFailedUncleared:
+    "Couldn't press Enter in the session, so the command was not run. The line may still be in the terminal: open it and check before pressing Enter.",
   inputNotClear: "The session's input isn't clear: open the terminal to check.",
   interactive: "Opened in the session's terminal: finish it there.",
   typed: (line: string) => `Typed ${line} into the session.`,
@@ -58,7 +61,25 @@ const ANSI = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u00
 // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping them is the point
 const CTRL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g
 const BOX_ONLY = /^[\s─-╿]*$/
-const CHROME = /for shortcuts|esc to interrupt|bypass permissions|accept edits|shift\+tab/i
+// The running-turn row Claude Code draws above its box: `✻ Pondering… (12s · esc to interrupt)`, or just the parenthesised part
+// (`(12s · esc to interrupt · ctrl+t to hide todos)`). Any glyph and verb, any timer/token parts around the hint; the row is a
+// glyph, a short verb, then ONE closing parenthesis group made of short ` · ` parts of which one is the hint. A sentence that
+// only mentions the hint, or has words after the group, is output and is kept.
+const TURN_GROUP = /^\(([^()]{1,120})\)$/
+const TURN_LEAD = /^\s*(?:[^\p{L}\p{N}\s(]\S*\s+[^()]{0,60}?\s*)?(\([^()]*\))\s*$/u
+function isTurnRow(row: string): boolean {
+  const group = TURN_LEAD.exec(row)?.[1]
+  const inner = group ? TURN_GROUP.exec(group)?.[1] : undefined
+  if (!inner) return false
+  const parts = inner.split(' · ').map((p) => p.trim())
+  return parts.includes('esc to interrupt') && parts.every((p) => p.length <= 40)
+}
+// A one-part row is a footer only when it is a mode or the shortcuts hint: `Not logged in` alone can be a result line.
+function isStatusRow(row: string): boolean {
+  if (!isFooterRow(row)) return false
+  const t = row.trim()
+  return /\s{2,}| · /.test(t) || /^(?:· )?(?:⏸|⏵⏵|\? for shortcuts)/.test(t)
+}
 const PROMPT = /^\s*[│|]\s*>/
 
 /** Clip to at most `max` UTF-16 units without cutting a surrogate pair in half. */
@@ -80,7 +101,7 @@ export function printedRows(rows: readonly string[], line: string): string[] {
   const end = box && box[0] - 1 > from ? box[0] - 1 : clean.length
   return clean
     .slice(from + 1, end)
-    .filter((r) => r.trim() !== '' && !BOX_ONLY.test(r) && !CHROME.test(r) && !PROMPT.test(r))
+    .filter((r) => r.trim() !== '' && !BOX_ONLY.test(r) && !isStatusRow(r) && !isTurnRow(r) && !PROMPT.test(r))
     .map((r) => clip(r.trim(), MAX_LINE))
 }
 
@@ -129,6 +150,39 @@ export async function findPane(ctx: BridgeContext, io: PaneIO, thread: string): 
   return paneId ? { session, paneId, main: lead === undefined } : null
 }
 
+const paneTails = new WeakMap<object, Map<string, Promise<unknown>>>()
+
+/**
+ * Runs `fn` after every earlier `fn` for the same pane has finished, whatever became of it. `fn` may call `hold` with a
+ * promise that never rejects (the caller turns a failure into a value first): the pane then stays taken until it
+ * settles too, so a later command cannot type while this one's result is still being read. Only typed commands queue
+ * here: other writers to the pane (terminal keys, key-guard answers) are not part of it.
+ */
+function withPane<T>(io: object, key: string, fn: (hold: (p: Promise<unknown>) => void) => Promise<T>): Promise<T> {
+  const tails = paneTails.get(io) ?? new Map<string, Promise<unknown>>()
+  paneTails.set(io, tails)
+  const prev = tails.get(key) ?? Promise.resolve()
+  let held: Promise<unknown> = Promise.resolve()
+  const hold = (p: Promise<unknown>) => {
+    held = p
+  }
+  const run = prev.then(
+    () => fn(hold),
+    () => fn(hold),
+  )
+  const tail = run.then(
+    () => held,
+    () => held,
+  )
+  tails.set(key, tail)
+  void tail.then(() => {
+    if (tails.get(key) === tail) tails.delete(key)
+  })
+  return run
+}
+
+type ReadOutcome = { rows: string[] | null } | { error: Error }
+
 export type TypedOutcome = {
   result: { ok: boolean; code?: 'worker_unavailable' | 'internal' | 'args_invalid'; text: string }
   /** Reads what the pane printed and posts the one row. Run after the result is recorded; never rejects. */
@@ -157,24 +211,49 @@ export async function typeCommand(
   const plan = io ? await findPane(ctx, io, f.thread_id) : null
   if (!io || !plan) return { result: { ok: false, code: 'worker_unavailable', text: TYPED_WORDS.notRunning } }
   const { session, paneId } = plan
-  const escaped = await io.captureEscaped(session, paneId)
-  // the mod belongs to Main: its busy flag speaks for Main's pane only
-  if ((plan.main && ctx.mod.liveState()?.busy === true) || (escaped && paneShowsTurn(escaped)))
-    return { result: { ok: false, code: 'worker_unavailable', text: TYPED_WORDS.busy } }
-  // only into Claude Code's own input box, empty, with no prompt or menu open; anything unreadable is a refusal
-  if (keyRefusal(escaped, { type: 'box', holds: 'empty' }) !== null)
-    return { result: { ok: false, code: 'worker_unavailable', text: TYPED_WORDS.inputNotClear } }
-  const before = await io.capture(session, paneId)
-  const line = typedCommandLine(f.command, f.args)
-  const enc = new TextEncoder()
-  // the line, then Enter as its own write: a program reads one chunk as a paste
-  if (!(await io.write(session, paneId, enc.encode(line))))
-    return { result: { ok: false, code: 'internal', text: TYPED_WORDS.typeFailed } }
-  if (!(await io.write(session, paneId, enc.encode('\r')))) {
-    await io.write(session, paneId, Uint8Array.of(0x15)) // Ctrl+U: the typed line must not stay in the box
-    return { result: { ok: false, code: 'internal', text: TYPED_WORDS.enterFailed } }
-  }
   const interactive = isInteractiveBuiltin(f.command, f.args ?? '')
+  // the input check, the line, its Enter and the read of what it printed are one unit per pane: two commands never interleave
+  // their writes, and the next one does not type until this one's result has been read (or the read has failed)
+  const typed = await withPane<TypedOutcome | { line: string; read: Promise<ReadOutcome> | null }>(
+    io,
+    `${session}\0${paneId}`,
+    async (hold) => {
+      const escaped = await io.captureEscaped(session, paneId)
+      // the mod belongs to Main: its busy flag speaks for Main's pane only
+      if ((plan.main && ctx.mod.liveState()?.busy === true) || (escaped && paneShowsTurn(escaped)))
+        return { result: { ok: false, code: 'worker_unavailable', text: TYPED_WORDS.busy } }
+      // only into Claude Code's own input box, empty, with no prompt or menu open; anything unreadable is a refusal
+      if (keyRefusal(escaped, { type: 'box', holds: 'empty' }) !== null)
+        return { result: { ok: false, code: 'worker_unavailable', text: TYPED_WORDS.inputNotClear } }
+      const before = await io.capture(session, paneId)
+      const line = typedCommandLine(f.command, f.args)
+      const enc = new TextEncoder()
+      // the line, then Enter as its own write: a program reads one chunk as a paste
+      if (!(await io.write(session, paneId, enc.encode(line))))
+        return { result: { ok: false, code: 'internal', text: TYPED_WORDS.typeFailed } }
+      if (!(await io.write(session, paneId, enc.encode('\r')))) {
+        // Ctrl+U: the typed line must not stay in the box; when even that fails, the owner is told it may still be there
+        const cleared = await io.write(session, paneId, Uint8Array.of(0x15))
+        return {
+          result: {
+            ok: false,
+            code: 'internal',
+            text: cleared ? TYPED_WORDS.enterFailed : TYPED_WORDS.enterFailedUncleared,
+          },
+        }
+      }
+      // an interactive command prints nothing to read; any other starts reading now, and the pane stays taken until it is done
+      if (interactive) return { line, read: null }
+      const read = settle(ctx, io, plan, before, line).then(
+        (rows): ReadOutcome => ({ rows }),
+        (e): ReadOutcome => ({ error: e as Error }),
+      )
+      hold(read)
+      return { line, read }
+    },
+  )
+  if ('result' in typed) return typed
+  const { line, read } = typed
   const post = (text: string, open: boolean) =>
     postSystemNotice(ctx, text, {
       thread: threadRef(ctx, f.thread_id),
@@ -185,9 +264,10 @@ export async function typeCommand(
     result: { ok: true, text: TYPED_WORDS.typed(line) },
     after: async () => {
       try {
-        if (interactive) return void (await post(TYPED_WORDS.interactive, true))
-        const rows = await settle(ctx, io, plan, before, line)
-        await post(TYPED_WORDS.ran(f.command, printedText(rows ?? [], line)), false)
+        if (!read) return void (await post(TYPED_WORDS.interactive, true))
+        const out = await read
+        if ('error' in out) throw out.error
+        await post(TYPED_WORDS.ran(f.command, printedText(out.rows ?? [], line)), false)
       } catch (e) {
         ctx.log.warn('typed command row not posted', { error: (e as Error).message })
       }

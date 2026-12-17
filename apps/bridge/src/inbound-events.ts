@@ -7,6 +7,7 @@ import type { Inbound } from './inbound.ts'
 import type { Item, Of } from './inbound-shared.ts'
 import { hookDigestNotification, hookEventNotification, shareItemNotification } from './notify.ts'
 import { fileShare } from './share/inbox-file.ts'
+import { saveReplyRecord } from './slack-reply-records.ts'
 
 export const eventsFrames = {
   /**
@@ -86,6 +87,13 @@ export const eventsFrames = {
   async onHookEvent(this: Inbound, it: Item, f: Of<'hook.event'>) {
     const { ctx } = this
     const thread = ctx.config.thread(f.event.thread) ? threadRef(ctx, f.event.thread) : defaultThreadRef(ctx)
+    // a Slack bot event can be answered (#1812): its record is written BEFORE the agent hears of it, so a fast reply never finds it missing.
+    // The thread is the one the event resolved to here, not the one the relay named. A record that cannot be kept loses only the reply.
+    try {
+      saveReplyRecord(ctx.store, ctx.clock.now(), f.event, thread.id)
+    } catch (e) {
+      ctx.log.warn('slack reply record not kept', { error: (e as Error).message })
+    }
     await ctx.emit(hookEventNotification({ thread, event: f.event, delivery: f.delivery }))
     this.noteHandedOver([it.frame.id])
     this.done(it)

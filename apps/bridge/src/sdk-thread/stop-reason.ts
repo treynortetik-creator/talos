@@ -140,3 +140,15 @@ export function emptyTaskNotification(m: SdkMessage): boolean {
 /** The line the owner reads when Talos ends a child that went quiet while a message waited: nothing the owner did, and the message is delivered. */
 export const steerSilenceLine = (agent: string): string =>
   `${agent} went quiet while your message was waiting, so Talos restarted its session to deliver it.`
+
+/** The line for a turn cut because a park's wait for it ran out (the pane engine's `turnCut` says the same, worker-notices.ts). */
+export function turnCutLine(why: string): string {
+  const verb = why === 'restart' || why === 'update' ? 'restart' : 'park'
+  return `This thread's session was still in a turn when it had to ${verb}, and the turn ran past its time limit, so Talos cut it.`
+}
+
+/** What the owner reads when the live-session cap parks a thread: if it had a /loop or scheduled job (they live only in its session) they ended with it; otherwise nothing. */
+export const capLoopLine = (agent: string, hadLoop: boolean): string | null =>
+  hadLoop
+    ? `${agent}'s /loop or scheduled job ended because Talos reached its live-session cap and parked this thread. Send a message to wake it, then start the loop again.`
+    : null

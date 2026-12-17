@@ -92,6 +92,7 @@ describe('AGENT_TOOLS', () => {
       'sessions',
       'screen',
       'browser',
+      'library',
     ])
     expect(mainGroups([...AGENT_TOOL_GROUPS, 'brand_new']) as string[]).toContain('brand_new')
     const listed = new Set(toolsFor({ scheduler: 'auto' }).map((t) => t.name))
@@ -153,6 +154,7 @@ describe('a worker is held to its own thread, tool by tool (callTool -> workerRe
     'set_status',
     'read_thread',
     'handoff',
+    'slack_reply',
     'schedule_propose',
     'config_propose',
     'create_thread',
@@ -160,7 +162,8 @@ describe('a worker is held to its own thread, tool by tool (callTool -> workerRe
   ]
   // Every tool a worker has must be classified here, so a new worker tool cannot arrive unchecked.
   // memory_note_read takes no thread id and reads one note of the owner's memory scope (memory-note-read.test.ts)
-  const READ_ONLY_TOOLS = ['list_threads', 'read_inbound', 'memory_note_read']
+  // slack_whoami takes a connection id, not a thread id; the main bridge checks the connection posts to the session's thread (slack-reply-worker.test.ts)
+  const READ_ONLY_TOOLS = ['list_threads', 'read_inbound', 'memory_note_read', 'slack_whoami']
   const CARD_TOOLS = ['card_result']
   // main's Schedules service answers these over the hub, as the thread the connection proved (thread-schedules.test.ts)
   // wake_me takes no thread id either: the hub sets it for the proven thread (schedules/wake-me.test.ts, "scope")

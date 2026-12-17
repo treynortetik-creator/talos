@@ -1,6 +1,7 @@
 // The ONLY place that touches push, share, external links, haptics or install state (spec builder rule 9). A native
 // iPhone wrapper (Phase 2) swaps this adapter and nothing else. Seam: ownership passes to WP6.
 import { HttpsUrl } from '@talos-app/protocol'
+import { useSyncExternalStore } from 'react'
 
 export type PushPermission = 'granted' | 'denied' | 'default' | 'unsupported'
 export type InstallState = 'installed' | 'browser' | 'unknown'
@@ -15,11 +16,30 @@ export function chatSoundsOn() {
   }
 }
 
+const soundSubs = new Set<() => void>()
+if (typeof window !== 'undefined')
+  window.addEventListener('storage', (e) => {
+    if (e.key === null || e.key === soundKey) for (const s of soundSubs) s()
+  })
+
+/** The chat-sounds switch, kept in step with storage (another tab, or "Restore this device's defaults"). */
+export function useChatSounds(): boolean {
+  return useSyncExternalStore(
+    (cb) => {
+      soundSubs.add(cb)
+      return () => void soundSubs.delete(cb)
+    },
+    chatSoundsOn,
+    () => false,
+  )
+}
+
 export function setChatSounds(on: boolean) {
   try {
     if (on) localStorage.setItem(soundKey, 'on')
     else localStorage.removeItem(soundKey)
   } catch {}
+  for (const s of soundSubs) s()
   if (on) unlockChatAudio()
 }
 

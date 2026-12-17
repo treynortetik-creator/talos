@@ -35,6 +35,7 @@ import { isSessionErrorCard } from './router/session-error-cards.ts'
 import { isThreadOfferCard } from './router/thread-offers.ts'
 import { isUpdateResendCard } from './router/update-resend.ts'
 import { isScreenAllowCard } from './screen-consent.ts'
+import { isSlackSendCard } from './slack-reply-card.ts'
 
 export const cardsFrames = {
   /**
@@ -362,6 +363,18 @@ export const cardsFrames = {
       this.fire(cardUpdateFrame(nowMs, { card_id: f.card_id, state: 'resolved', resolution: out.resolution }))
       await (ctx.peerAddressAsk?.onResolved(row, f.action, it.frame.type) ?? Promise.resolve()).catch((e) =>
         ctx.log.warn('peer address card not applied', { card: f.card_id, error: (e as Error).message }),
+      )
+      this.closeDecided(f.card_id, nowMs, out.resolution)
+      return this.done(it)
+    } else if (row.actor === 'bridge' && isSlackSendCard(row.binding)) {
+      // "Reply in Slack as <bot>": the BRIDGE sends the approved text, only on the owner's own signed tap (slack-reply.ts). Dispatched
+      // before the catch-all below, and only for a card the bridge made: an agent's own message card that carries `slack_send` never sends.
+      // The agent is told the outcome in a notice, never asked to act.
+      this.fire(cardUpdateFrame(nowMs, { card_id: f.card_id, state: 'resolved', resolution: out.resolution }))
+      // not awaited: a post can wait up to 45 s (a timeout, or Slack's Retry-After), and the lanes must not stand still for it. A stop
+      // in between leaves the durable mark that recovery reads (slack-reply.ts)
+      void (ctx.slackReply?.onResolved(row, f.action, out.approved) ?? Promise.resolve()).catch((e) =>
+        ctx.log.warn('slack reply card not applied', { card: f.card_id, error: (e as Error).message }),
       )
       this.closeDecided(f.card_id, nowMs, out.resolution)
       return this.done(it)

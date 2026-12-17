@@ -222,7 +222,10 @@ describe('main_take from the line', () => {
     await park(B1, 'And a hotel') // a new list now: the replay must NOT take it on the old hash
     ;(h as Harness).relay.sendToBridge(f as never)
     await pump(() => expect(results(f.control_id as string).length).toBeGreaterThan(1), 6_000)
-    expect(results(f.control_id as string)[1]).toEqual(first)
+    // a replay is a new delivery (#717): same control_id and outcome, its own id and ts
+    const { id: _i, ts: _t, ...again } = results(f.control_id as string)[1] as Record<string, unknown>
+    const { id: _i0, ts: _t0, ...was } = first as Record<string, unknown>
+    expect(again).toEqual(was)
     await idle()
     expect(mainGot(A1)).toHaveLength(1)
     expect(mainGot(B1)).toHaveLength(0)

@@ -297,7 +297,7 @@ export function createExplainer(o: ExplainerOptions): Explainer & { close(): voi
 /** `TALOS_EXPLAINER=off` (also 0, false, no) turns the explainer off; it is on by default when a `claude` is on PATH. */
 export function resolveExplainerClaude(env: Record<string, string | undefined>): string | undefined {
   if (/^(off|0|false|no)$/i.test((env.TALOS_EXPLAINER ?? '').trim())) return undefined
-  return resolveClaude(env.PATH)
+  return resolveClaude(env.PATH, undefined, env.HOME) // the installer's ~/.local/bin too, like the live launch (#1822)
 }
 
 /** The explainer the live bridge uses, or undefined (switched off, or no claude found): cards are then exactly as before. */

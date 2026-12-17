@@ -26,6 +26,7 @@ import { NativeActWire, NativeGrant, NativeGrantRevoke } from './push-rich.ts'
 import { RELAY_DESCRIPTOR_PATH, RelayDescriptor } from './relay-descriptor.ts'
 import { SetupSpec } from './setup.ts'
 import { SharePostBody, ShareScope, ShareToken } from './share.ts'
+import { SlackBotConnection, SlackBotListItem } from './slack-reply.ts'
 
 const Opaque = z.record(z.string(), z.unknown())
 const Empty = z.object({})
@@ -633,6 +634,24 @@ export const routes = {
     owner: 'WP3',
     res: HookDigestFrame,
     note: 'query: since=<ISO>',
+  },
+  bridgeSlackBot: {
+    id: 'bridgeSlackBot',
+    method: 'GET',
+    path: '/bridge/slack-bot/:conn_id',
+    auth: 'bridge-sig',
+    owner: 'WP3',
+    res: SlackBotConnection,
+    note: 'a Slack bot connection and the ids the relay learned; 404 with the body {"error":"not_a_bot_connection"} when gone or not a bot connection (only that body means gone; a relay without the route answers a plain 404, listed as slack-bot-read/1 in ready.features); never a browser route',
+  },
+  bridgeSlackBots: {
+    id: 'bridgeSlackBots',
+    method: 'GET',
+    path: '/bridge/slack-bots',
+    auth: 'bridge-sig',
+    owner: 'WP3',
+    res: z.array(SlackBotListItem),
+    note: "the owner's Slack bot connections, no learned ids",
   },
   bridgeEnroll: {
     id: 'bridgeEnroll',

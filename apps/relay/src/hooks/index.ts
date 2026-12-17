@@ -1,7 +1,10 @@
 // WP3: /hook/* endpoint and pipeline, claim routes, connections + inbox API, bridge raw/digest, pollers, quiet window.
+
+import { SLACK_BOT_READ_FEATURE } from '@talos-app/protocol'
 import { Hono } from 'hono'
-import { takeRate } from '../auth/contract.ts'
+import { giveRate, takeRate } from '../auth/contract.ts'
 import { clientIp } from '../auth/util.ts'
+import { registerRelayFeature } from '../core/features.ts'
 import { FrameRejected } from '../core/hub.ts'
 import { hookGate } from '../core/upload-gate.ts'
 import type { AppEnv, RelayServices } from '../services.ts'
@@ -137,9 +140,23 @@ function hookRoutes(): Hono<AppEnv> {
         readBody: () =>
           readGated(rt, c.req.raw, ip, c.req.param('integration') === 'peer' ? PEER_BODY_MAX_BYTES : MAX_BODY_BYTES),
         // Spec 5.4: 120/min per connection, 600/min in total. Charged only for verified deliveries.
-        admit: (connId) => {
+        admit: (connId, kind) => {
+          // Events the pre-filter drops, and events only the previous secret signs, each have a small bucket of their own
+          // and never touch the delivery budget the owner's real messages use.
+          if (kind === 'drop') return takeRate(c, 'hook_drop', connId).ok ? 'ok' : 'conn'
+          if (kind === 'old_secret') {
+            if (!takeRate(c, 'hook_conn_old', connId).ok) return 'conn'
+            if (takeRate(c, 'hook').ok) return 'ok'
+            giveRate(c, 'hook_conn_old', connId)
+            return 'global'
+          }
+          // A refusal by either limit must leave the other budget as it was: a connection over its own limit may not
+          // drain the relay-wide budget, and a delivery the relay-wide limit refuses (which a drop-when-over-limit
+          // source never retries) may not spend its connection's budget.
           if (!takeRate(c, 'hook_conn', connId).ok) return 'conn'
-          return takeRate(c, 'hook').ok ? 'ok' : 'global'
+          if (takeRate(c, 'hook').ok) return 'ok'
+          giveRate(c, 'hook_conn', connId)
+          return 'global'
         },
       }),
     )
@@ -176,5 +193,6 @@ export function register(services: RelayServices): void {
   services.bus.onBridgeFrame('inbox.update', (f) => void applyInboxUpdate(rt, f, 'bridge').catch(failed))
   // Any ack from the Mac means it has the frame (delivered or consumed).
   services.bus.onBridgeFrame('ack', (f) => markDelivered(rt, f.ref))
+  registerRelayFeature(SLACK_BOT_READ_FEATURE) // the two bridge-signed Slack bot reads (bridge.ts): a bridge deletes a token only on this relay's own 404
   startTicking(rt)
 }

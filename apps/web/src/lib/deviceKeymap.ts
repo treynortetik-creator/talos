@@ -1,6 +1,13 @@
 import { useMemo, useSyncExternalStore } from 'react'
 import { supportedChord } from './captureChord.ts'
-import { type Chord, chordMatches, DEFAULT_KEYMAP, type Overrides, resolveKeymapChecked } from './keymap.ts'
+import {
+  type Chord,
+  chordMatches,
+  DEFAULT_KEYMAP,
+  isMacPlatform,
+  type Overrides,
+  resolveKeymapChecked,
+} from './keymap.ts'
 
 const KEY = 'talos.keymap.v1'
 const CHANGE = 'keymap:changed'
@@ -31,7 +38,7 @@ function read(raw: string | null): Overrides {
     const value = JSON.parse(raw ?? '{}')
     for (const { id, scope } of DEFAULT_KEYMAP) {
       const chord = value?.[id]
-      if (chord === null || supportedChord(chord, scope)) overrides[id] = chord
+      if (chord === null || supportedChord(chord, scope, isMacPlatform())) overrides[id] = chord
     }
   } catch {
     // Use the defaults when a preference cannot be read.

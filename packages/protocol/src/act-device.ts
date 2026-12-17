@@ -68,13 +68,14 @@ export const APP_SIGNED_PAYLOADS = [
   'session_error',
   'peer_address',
   'screen_allow',
+  'slack_send',
 ] as const
 
 /**
  * True for a card a notification cannot approve whatever signed the tap: a menu card (its answer is a chosen button, which
  * one Approve cannot say), a permission card the app shows no Allow on (a repeated request id), and the bridge's own cards
  * that need the app's signed frame (a screen consent, which the Mac app verifies itself; a permission-mode change;
- * talos-app commands; and the bridge's resend and address questions). Every card kind an agent can make is answerable.
+ * talos-app commands; the bridge's resend and address questions; and a Slack reply, whose approved text a notification cannot show in full). Every card kind an agent can make is answerable.
  */
 export function actCertAppOnly(card: Omit<PermissionAllowView, 'state'>): boolean {
   if (card.kind === 'dialog' || card.fields.some((f) => f.key === CLI_FIELD_KEY)) return true

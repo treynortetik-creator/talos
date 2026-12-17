@@ -130,6 +130,9 @@ export class ModLink {
   private badKeys = 0
   private readonly approving: () => string[]
   private readonly agents: ModAgents
+  /** SDK Main's own tasks (no mod): fed from the host's hand-off file (session/sdk-main-agents.ts), sent the same way. */
+  private readonly mainAgents: ModAgents
+  private mainAgentsLive = false
 
   constructor(deps: {
     clock: Clock
@@ -155,6 +158,7 @@ export class ModLink {
       },
     }
     this.agents = new ModAgents(this.clock, this.log, (s) => this.sink.agents?.(s))
+    this.mainAgents = new ModAgents(this.clock, this.log, (s) => this.sink.agents?.(s))
     this.key = this.newKey()
     this.keys.write(this.key) // a throw here (unwritable home) stops the bridge from starting, which is the safe side
   }
@@ -168,6 +172,7 @@ export class ModLink {
     if (this.lapseTimer !== undefined) this.clock.clearTimeout(this.lapseTimer)
     this.lapseTimer = undefined
     this.agents.close()
+    this.mainAgents.close()
   }
 
   /** A mod synced inside the live window (a hello counts: the mod must follow it with a sync). */
@@ -286,6 +291,22 @@ export class ModLink {
   /** The relay (re)connected with `agents/1`: send the held snapshot again now (docs/SUBAGENTS.md 5.3). */
   resendAgents(): void {
     this.agents.resend()
+    this.mainAgents.resend()
+  }
+
+  /** SDK Main's snapshot as the host last wrote it (a fresh file: its rows are live). */
+  takeMainAgents(raw: unknown): void {
+    this.mainAgentsLive = true
+    this.mainAgents.onSync(raw)
+  }
+  /** SDK Main's file went stale or away: one `unknown` snapshot, and no Stop until it is fresh again. */
+  lapseMainAgents(): void {
+    this.mainAgentsLive = false
+    this.mainAgents.onLapse()
+  }
+  /** SDK Main's held snapshot while its file is fresh (checkSdkMainAgentStop's `agents`). */
+  liveMainAgents(): AgentsSnapshotT | undefined {
+    return this.mainAgentsLive ? this.mainAgents.last() : undefined
   }
 
   // ---- internals -------------------------------------------------------------------------------------------------

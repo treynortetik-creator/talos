@@ -1,10 +1,13 @@
 // Main's lifecycle on a fake terminal host and a fake clock. The "agent" is a real process in its own group (so the group
 // signalling is real), and its exit is reported the way the tmux host reports one.
 import { afterEach, describe, expect, it } from 'bun:test'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import type { MainLaunchConfig, MainStatus } from '@talos-app/protocol'
 import { buildMainEnv } from '../../src/supervisor/launch-env.ts'
 import { MainSupervisor } from '../../src/supervisor/main.ts'
+import { followMainMode, rememberMainMode, restoredPaneArgs } from '../../src/supervisor/main-permission-state.ts'
 import { groupAlive, systemIdentity } from '../../src/supervisor/proc.ts'
 import { PtyHostError } from '../../src/supervisor/tmux-host.ts'
 
@@ -918,11 +921,19 @@ describe('Main on Linux: another session, and a Main that stops answering', () =
     x.bridgeWrites()
     await step(1)
     expect(x.status().phase).toBe('running')
+    // a pane supervisor's stuck is not the SDK host's: it never says sdkStuck (the phone's "not answering" is the SDK's alone, #1786)
+    const extrasSeen: unknown[] = []
+    const inner = d.publish as (s: unknown, e?: unknown) => void
+    d.publish = (s: unknown, e?: unknown) => {
+      extrasSeen.push(e)
+      inner(s, e)
+    }
     listed = false
     await step(10)
     expect(x.status().needsYou).toBeUndefined()
     await step(10)
     expect(x.status().needsYou).toEqual({ kind: 'stuck' })
+    expect(extrasSeen.some((e) => (e as { sdkStuck?: boolean } | undefined)?.sdkStuck)).toBe(false)
     listed = true
     await step(10)
     expect(x.status().needsYou).toBeUndefined()
@@ -1005,6 +1016,30 @@ describe('Main on Linux: another session, and a Main that stops answering', () =
     expect(x.cfg.session.id).toBe(moved)
     expect(x.host.markers.session).toBe(moved)
     expect(x.audit).toContain('session_followed')
+  })
+  it('the owner’s narrower mode follows a session id the pane reports after /clear, so a restart is not Bypass all', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'talos-panemode-'))
+    try {
+      const a = '11111111-aaaa-bbbb-cccc-000000000001'
+      const b = '22222222-3333-4444-5555-666666666666'
+      const args = ['--permission-mode', 'bypassPermissions']
+      const x = setup({ session: { id: a, previousIds: [] }, args }, { TALOS_APP_HOME: home })
+      const d = (x.sup as unknown as { d: Record<string, unknown> }).d
+      d.paneModeFollow = (dir: string, env: Record<string, string>, from: string, to: string) =>
+        followMainMode(resolve(dir, env.TALOS_APP_HOME ?? '/nowhere'), from, to, { audit: () => {} })
+      d.listAgents = async () => [{ kind: 'interactive', pid: x.host.pid, sessionId: b, status: 'idle', cwd: '/agent' }]
+      rememberMainMode(home, a, 'default') // the owner narrowed Main to Ask me under session A
+      await x.sup.start()
+      await x.advance(1)
+      await new Promise((r) => setTimeout(r, 30))
+      await x.advance(0)
+      expect(x.cfg.session.id).toBe(b)
+      const env = { TALOS_APP_HOME: home }
+      const next = restoredPaneArgs(home, b, args, '/agent', env, () => {})
+      expect(next).toEqual(['--permission-mode=default'])
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
   })
   it('our own Main, missed by a failed adopt, is never blocked as another session', async () => {
     const x = setup({ session: { id: 'abc', previousIds: [] } })

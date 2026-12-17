@@ -11,6 +11,9 @@ export function fleetFallbackLine(n: Notification): string | undefined {
     : undefined
 }
 
+/** 'notice' / 'quiet', or a decision taken when the notice is about to be posted. */
+export type Asked = 'notice' | 'quiet' | (() => 'notice' | 'quiet')
+
 /**
  * The system row after Main is given a message the thread's session did not take. `asked`: the owner chose it on the card, so the row says
  * so ('notice'), or says nothing because another message of the same tap already did ('quiet'). Without it (a schedule run or a fleet job,
@@ -21,8 +24,10 @@ export async function postFallbackNotice(
   thread: string,
   reason: ErrorCodeT,
   fleetWait: string | undefined,
-  asked?: 'notice' | 'quiet',
+  askedOrLater?: Asked,
 ) {
+  // a repeat decides now, after Main has the message: one that failed before it got here has not used the take's line up
+  const asked = typeof askedOrLater === 'function' ? askedOrLater() : askedOrLater
   if (asked === 'quiet') return
   try {
     await postSystemNotice(

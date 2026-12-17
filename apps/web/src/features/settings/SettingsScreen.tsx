@@ -1,5 +1,5 @@
 import { MEMORY_ROOTS_FEATURE, SHARE_FEATURE } from '@talos-app/protocol'
-import { type ComponentType, lazy, Suspense, useMemo } from 'react'
+import { type ComponentType, lazy, Suspense, useEffect, useMemo } from 'react'
 import { Navigate, useLocation, useNavigate, useParams } from 'react-router'
 import { useTalos } from '../../lib/client.ts'
 import { useFeature } from '../../lib/v2Client.ts'
@@ -34,6 +34,7 @@ import { OpenSourceLicenses } from './OpenSourceLicenses.tsx'
 import { NOT_CONNECTED_LINE, useWriteBlock } from './offline.ts'
 import { ShortcutsSection } from './ShortcutsSection.tsx'
 import { AccountSection, AppearanceSection, ApprovalsSection, NotificationsSection } from './sections.tsx'
+import { SETTING_ANCHORS } from './settingsIndex.ts'
 import { useMediaQuery } from './useMedia.ts'
 
 // The section IDs are also the old bookmarks. Keep those routes independent of the words in the list.
@@ -186,6 +187,31 @@ const panelLabels: Record<string, string> = {
   'work-wording': 'Work system wording and retention',
 }
 
+/** Opening a setting from the palette lands on its control: wait for the section to load, then scroll to it and focus it. */
+function useFocusAnchor(hash: string, sectionKey: string) {
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the link or the open section changes
+  useEffect(() => {
+    const id = decodeURIComponent(hash.slice(1))
+    // Only the palette's anchors: other links (the Mac app's #devices) keep their own scrolling and focus.
+    if (!SETTING_ANCHORS.has(id)) return
+    let tries = 0
+    let timer = 0
+    const find = () => {
+      const el = document.getElementById(id)
+      const target = el?.matches('input,button,select,textarea,[tabindex]')
+        ? el
+        : (el?.querySelector<HTMLElement>('input:checked,[role=radio][aria-checked=true]') ??
+          el?.querySelector<HTMLElement>('input,button,select,[role=radio]'))
+      if (target) {
+        target.focus()
+        el?.scrollIntoView?.({ block: 'center' })
+      } else if (++tries < 20) timer = window.setTimeout(find, 50)
+    }
+    find()
+    return () => window.clearTimeout(timer)
+  }, [hash, sectionKey])
+}
+
 export function SettingsScreen() {
   const { section } = useParams()
   const nav = useNavigate()
@@ -197,6 +223,7 @@ export function SettingsScreen() {
   const { search, hash } = useLocation()
   const params = new URLSearchParams(search)
   const group = SETTINGS_GROUPS.find((g) => g.id === section)
+  useFocusAnchor(hash, `${section}/${params.get('section')}`)
   const oldSection = section === 'connection' ? 'health' : section
   const oldGroup = SETTINGS_GROUPS.find((g) => g.sections.includes(oldSection ?? ''))
   const activeId = params.get('section') ?? group?.sections[0]

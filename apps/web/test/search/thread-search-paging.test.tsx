@@ -107,3 +107,26 @@ it('offers a fresh search, not a retry of the dead cursor, when the Mac says the
   await vi.waitFor(() => expect(search).toHaveBeenCalledTimes(3))
   expect(search.mock.calls.map(([args]) => args.cursor)).toEqual([null, 'page2', null])
 })
+
+it('250 matches paged to the 200-hit relevance cap end without a false "results changed" or a loop back (#1834)', async () => {
+  const c = setup()
+  const sample = resultsOf('01-relevance', 0).hits[0]
+  const hits = Array.from({ length: 200 }, () => SearchHit.parse({ ...sample, message_id: newId('m') }))
+  const search = vi
+    .fn()
+    .mockResolvedValueOnce({ hits: hits.slice(0, 50), nextCursor: 'p2', totalEstimate: 250 })
+    .mockResolvedValueOnce({ hits: hits.slice(50, 100), nextCursor: 'p3', totalEstimate: 250 })
+    .mockResolvedValueOnce({ hits: hits.slice(100, 150), nextCursor: 'p4', totalEstimate: 250 })
+    .mockResolvedValueOnce({ hits: hits.slice(150, 200), nextCursor: null, totalEstimate: 250 })
+  Object.assign(c, { search: { search } })
+  renderWith(<ThreadSearchPanel threadId="general" threadName="General" onClose={() => {}} />, c)
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'invoice' } })
+  expect(await screen.findAllByTestId('hit-row')).toHaveLength(50)
+  for (const n of [100, 150, 200]) {
+    fireEvent.click(screen.getByRole('button', { name: 'Show more results' }))
+    await vi.waitFor(() => expect(screen.getAllByTestId('hit-row')).toHaveLength(n))
+  }
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Refresh results' })).toBeNull()
+  expect(search.mock.calls.map(([args]) => args.cursor)).toEqual([null, 'p2', 'p3', 'p4'])
+})

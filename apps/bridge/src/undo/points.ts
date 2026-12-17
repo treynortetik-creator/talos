@@ -14,6 +14,7 @@ import { existsSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { type RunAsync, runCommandAsync } from '../run-command.ts'
+import { addColumnIfMissing } from '../sqlite-add-column.ts'
 import { hasRealGit } from '../talos-python.ts'
 import { overlaps } from './busy.ts'
 import type { IgnoredStat } from './ignored-digest.ts'
@@ -84,10 +85,9 @@ export class UndoPoints {
   constructor(private readonly db: Database) {
     db.exec(SCHEMA)
     // what git ignored when the point was taken (snapshot.ts): rows from before it have none, and offer no deletions
-    const cols = db.query('PRAGMA table_info(undo_points)').all() as Array<{ name: string }>
-    if (!cols.some((c) => c.name === 'ignored_json')) db.exec('ALTER TABLE undo_points ADD COLUMN ignored_json TEXT')
+    addColumnIfMissing(db, 'undo_points', 'ignored_json', 'TEXT')
     // why a point was not saved, when the card should say (rows from before it have none)
-    if (!cols.some((c) => c.name === 'why')) db.exec('ALTER TABLE undo_points ADD COLUMN why TEXT')
+    addColumnIfMissing(db, 'undo_points', 'why', 'TEXT')
   }
 
   /**

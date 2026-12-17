@@ -4,6 +4,7 @@ import { Database } from 'bun:sqlite'
 import type { MessageT } from '@talos-app/protocol'
 import { installSearchIndex } from './search/install.ts'
 import { isShareOnly } from './share-only.ts'
+import { addColumnIfMissing } from './sqlite-add-column.ts'
 import { applyDurableSync } from './sqlite-sync.ts'
 import { applySqliteTestSeam } from './sqlite-test-seam.ts'
 
@@ -128,13 +129,9 @@ export class HistoryStore {
     this.db.exec('PRAGMA busy_timeout = 5000')
     this.db.exec(SCHEMA)
     // outbox rows from before the attempt counter existed
-    const cols = this.db.query('PRAGMA table_info(outbox)').all() as Array<{ name: string }>
-    if (!cols.some((c) => c.name === 'attempts'))
-      this.db.exec('ALTER TABLE outbox ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0')
+    addColumnIfMissing(this.db, 'outbox', 'attempts', 'INTEGER NOT NULL DEFAULT 0')
     // cards from before Schedules: every old row was minted by the agent (docs/SCHEDULES.md S3.4)
-    const cardCols = this.db.query('PRAGMA table_info(cards)').all() as Array<{ name: string }>
-    if (!cardCols.some((c) => c.name === 'actor'))
-      this.db.exec("ALTER TABLE cards ADD COLUMN actor TEXT NOT NULL DEFAULT 'agent'")
+    addColumnIfMissing(this.db, 'cards', 'actor', "TEXT NOT NULL DEFAULT 'agent'")
   }
 
   private isClosed = false
@@ -252,6 +249,23 @@ export class HistoryStore {
   deleteMessage(id: string) {
     const r = this.db.query('DELETE FROM messages WHERE id = ?').run(id)
     if (r.changes > 0 && this.listeners.length) this.told({ op: 'prune', before_iso: new Date(0).toISOString() })
+  }
+
+  /**
+   * Forgets one thread: its messages, cards and shown app views (with their requests). Returns the message count. Only rows keyed
+   * by that thread id; the outbox and the seen-ids are shared and stay. Listeners hear it as a prune, so the search index drops
+   * what no longer exists.
+   */
+  deleteThread(threadId: string): number {
+    const q = (sql: string) => this.db.query(sql).run(threadId).changes
+    const gone = this.db.transaction(() => {
+      q('DELETE FROM app_requests WHERE view_id IN (SELECT view_id FROM app_views WHERE thread_id = ?)')
+      q('DELETE FROM app_views WHERE thread_id = ?')
+      q('DELETE FROM cards WHERE thread_id = ?')
+      return q('DELETE FROM messages WHERE thread_id = ?')
+    })()
+    if (gone > 0 && this.listeners.length) this.told({ op: 'prune', before_iso: new Date(0).toISOString() })
+    return gone
   }
 
   setSeq(id: string, seq: number) {
@@ -419,7 +433,13 @@ export class HistoryStore {
           .all(q.thread_id, cur.ord, place, place) as Array<{ id: string }>
       ).map((r) => r.id),
     )
-    const wide = this.timelinePage({ ...q, beforeSeq: place + 1, limit: q.limit + skip.size })
+    // A page never ends inside a group, so when the next group is wider than the page the wide page may hold only the
+    // cursor's own group: widen until something older than the cursor shows up or nothing is left.
+    let wide = this.timelinePage({ ...q, beforeSeq: place + 1, limit: q.limit + skip.size })
+    for (let widen = q.limit + skip.size; wide.hasMore && wide.messages.every((m) => skip.has(m.id)); ) {
+      widen *= 2
+      wide = this.timelinePage({ ...q, beforeSeq: place + 1, limit: widen })
+    }
     const kept = wide.messages.filter((m) => !skip.has(m.id))
     const messages = kept.slice(-q.limit)
     return { messages, hasMore: wide.hasMore || kept.length > q.limit }

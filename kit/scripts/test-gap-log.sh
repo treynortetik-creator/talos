@@ -21,7 +21,7 @@ mkagent() {   # $1 = dir, $2 = "stub" to put a recall.py that only records its e
   local F="$1"; rm -rf "$F"; mkdir -p "$F/scripts/memory" "$F/hooks" "$F/wiki/concepts" "$F/wiki/personal" "$F/memory"
   : > "$F/.talos-version"
   cp "$KIT"/scripts/_*.py "$F/scripts/"; cp "$KIT/scripts/gap_log.py" "$F/scripts/" 2>/dev/null
-  cp "$KIT"/scripts/memory/*.py "$F/scripts/memory/"; cp "$KIT/hooks/_talos_common.py" "$F/hooks/"
+  cp "$KIT"/scripts/memory/*.py "$F/scripts/memory/"; cp "$KIT/hooks/_talos_common.py" "$KIT/hooks/_talos_noteprivacy.py" "$F/hooks/"
   cp -R "$KIT/scripts/dream" "$F/scripts/dream"; rm -rf "$F/scripts/dream/tests"
   if [ "${2:-}" = stub ]; then
     printf 'import json, os, sys\nopen(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "env-seen.txt"), "w").write(os.environ.get("TALOS_NO_GAPLOG", "unset"))\nprint(json.dumps({"semantic": "live", "batch": {}}))\n' > "$F/scripts/recall.py"

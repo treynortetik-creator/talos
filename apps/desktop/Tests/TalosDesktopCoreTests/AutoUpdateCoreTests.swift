@@ -397,4 +397,21 @@ struct AutoUpdateCoreTests {
     let local = AutoUpdate.settle(pending: p, result: .init(ok: false, why: "local-commits", restored: false), running: "1.4.0", helperAlive: false)
     #expect(local == .failed(.localCommits, restoreCheckout: true))
   }
+
+  // MARK: the kit warning (#1893)
+
+  @Test func theResultKeepsTheKitWarningTheApplyScriptWrote() throws {
+    let line = #"{"v":1,"ok":true,"step":"swap","kit_warning":"kit release 1.2.2-cli is sealed with other content; bump kit/VERSION to ship the change"}"#
+    let r = try JSONDecoder().decode(AutoUpdate.Result.self, from: Data(line.utf8))
+    #expect(r.ok)
+    #expect(r.kit_warning == "kit release 1.2.2-cli is sealed with other content; bump kit/VERSION to ship the change")
+    let plain = try JSONDecoder().decode(AutoUpdate.Result.self, from: Data(#"{"v":1,"ok":true,"step":"swap"}"#.utf8))
+    #expect(plain.kit_warning == nil, "no warning: nothing to say")
+  }
+
+  @Test func theOwnersKitLineIsPlainWordsWhateverTheReason() {
+    let line = AutoUpdate.kitWarningLine("1.5.0")
+    #expect(line == "Updated to 1.5.0, but your agent's tools could not be updated, so it keeps the previous ones. Talos will try again with the next update.")
+    #expect(AutoUpdate.kitWarningLine("1.5.0\nx") == AutoUpdate.kitWarningLine("1.5.0 x"), "one line")
+  }
 }

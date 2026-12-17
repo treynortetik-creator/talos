@@ -6,11 +6,12 @@
 // Mac online and says so when it is not, exactly as the row menu does.
 import type { ThreadT } from '@talos-app/protocol'
 import { Button } from '../../ui/index.ts'
+import { withArchiveToggled } from './archiveTree.ts'
 import { useThreadPatch } from './manage/useThreadPatch.ts'
 
 export function ArchivedBanner({ thread }: { thread: ThreadT }) {
   const { macOnline, busy, err, apply } = useThreadPatch()
-  const restore = () => void apply((latest) => latest.map((t) => (t.id === thread.id ? { ...t, archived: false } : t)))
+  const restore = () => void apply((latest) => withArchiveToggled(latest, thread.id))
   const note = err ?? (!macOnline ? 'Your Mac has to be online for this.' : null)
   return (
     <section

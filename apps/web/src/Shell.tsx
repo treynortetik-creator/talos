@@ -148,8 +148,19 @@ export function Shell() {
   // The boxes this opens stay out of an open dialog and the approval sheet (a New thread editor must not be wiped by Cmd+K).
   const handlers = useMemo(
     () => ({
-      onAction: (entry: KeyEntry) =>
-        DIALOG_GUARDED.has(entry.id) && dialogOpen(approving) ? true : runAction(entry.act, ctx),
+      onAction: (entry: KeyEntry) => {
+        if (DIALOG_GUARDED.has(entry.id) && dialogOpen(approving)) return true
+        // A route change closes the palette and unmounts the New thread editor with its draft: navigation waits until it is closed.
+        // Only the New thread editor holds a draft that a route change throws away; the other boxes keep nothing the owner typed.
+        // `topCard` is a `ui` entry that navigates too (to the top card).
+        const navigates =
+          entry.act.kind === 'thread' ||
+          entry.act.kind === 'threadStep' ||
+          entry.act.kind === 'nav' ||
+          (entry.act.kind === 'ui' && entry.act.name === 'topCard')
+        if (navigates && usePalette.getState().mode === 'new') return true
+        return runAction(entry.act, ctx)
+      },
     }),
     [ctx, approving],
   )

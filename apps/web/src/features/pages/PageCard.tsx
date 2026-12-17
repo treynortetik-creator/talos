@@ -4,8 +4,8 @@
 // The message is not trusted for anything but which page to ask about: a thread session can mint `page`, so it could name
 // another thread's page under a made-up title. The card therefore shows nothing until GET /api/pages/:id answers, and only
 // when that page belongs to this message's thread; everything it shows (the title, which version, who can open it) is the
-// relay's, never the message's. A page the relay no longer has says so (without the message's title). A version the page no
-// longer lists says this message is about an older one; the card still shows the current page, inline and full screen, in the
+// relay's, never the message's. A page the relay no longer has says so (without the message's title). A version that is no
+// longer the current one says this message is about an older one; the card still shows the current page, inline and full screen, in the
 // sandboxed frame the relay serves at /p/<id>/frame (an opaque origin, no network), with Open in new tab (/p/<id>, the relay's
 // wrapper) and Download (/p/<id>/download, only where the relay has that route). The drawing is HtmlFrameCard, the same card a reply's .html file gets. Share stays
 // off until coworker sign-in exists (phase 3).
@@ -27,7 +27,10 @@ import {
 
 export const PAGE_CARD_TEXT = {
   kicker: 'Page',
-  version: (n: number) => `Version ${n}`,
+  // The relay keeps only the newest ten versions and has no running count, so the card never states a version number: it says
+  // whether the page shows its newest version, and how many versions are kept.
+  version: (kept: number, newest: boolean) =>
+    `${newest ? 'Newest version' : 'Earlier version restored'} \u00b7 ${kept} kept`,
   older: 'This message is about an older version. The card shows the current one.',
   share: 'Share',
   shareLater: 'Coworker sharing comes later.',
@@ -106,7 +109,7 @@ function Card({
   className?: string | undefined
 }) {
   const downloadable = useDownloadable(page.id)
-  const older = !page.versions.some((v) => v.hash === version)
+  const older = version !== page.current
   const shareId = `share-later-${page.id}`
   return (
     <article
@@ -118,7 +121,9 @@ function Card({
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <span className="text-xs font-semibold tracking-wide text-text-2 uppercase">{PAGE_CARD_TEXT.kicker}</span>
           <h3 className="m-0 truncate text-base font-semibold">{page.title}</h3>
-          <span className="text-xs text-text-2">{PAGE_CARD_TEXT.version(page.versions.length)}</span>
+          <span className="text-xs text-text-2">
+            {PAGE_CARD_TEXT.version(page.versions.length, page.versions[0]?.hash === page.current)}
+          </span>
         </div>
         <span data-chip="share" className="shrink-0 rounded-pill border border-line px-2 py-0.5 text-xs text-text-2">
           {pageShareLabel(page.share, nowMs)}
@@ -127,6 +132,7 @@ function Card({
       <HtmlFrameCard
         name={page.title}
         published
+        pin={{ id: page.id, kind: 'page', title: page.title }}
         frameSrc={pageFrameUrl(page.id)}
         newTabHref={pagePageUrl(page.id)}
         downloadHref={downloadable ? pageDownloadUrl(page.id) : undefined}

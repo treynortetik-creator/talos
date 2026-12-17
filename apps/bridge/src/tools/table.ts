@@ -11,6 +11,7 @@ import { configPropose, settingsRead } from './config.ts'
 import { type AgentToolGroup, READ_THREAD_TOOLS, type ToolRecord } from './define.ts'
 import { fleetSendTool, fleetStatusTool } from './fleet.ts'
 import { handoffTool } from './handoff.ts'
+import { libraryPinned } from './library-pinned.ts'
 import { memoryNoteReadTool } from './memory-note-read.ts'
 import { inboxRaw, inboxTriage, setStatus } from './misc.ts'
 import { talosModHello, talosModSync } from './mod.ts'
@@ -23,6 +24,7 @@ import { schedulePropose, scheduleRerun, scheduleRunDone, scheduleRunStart, sche
 import { SCREEN_TOOL_RECORDS } from './screen.ts'
 import { attach, reply } from './send.ts'
 import { threadSession } from './sessions.ts'
+import { slackReplyTool, slackWhoamiTool } from './slack.ts'
 import { setThreadInstructions } from './thread-instructions.ts'
 import { archiveThread, createThread, listThreads, readThread } from './threads.ts'
 import { wakeMe } from './wake-me.ts'
@@ -53,11 +55,14 @@ export const TOOL_RECORDS: readonly ToolRecord[] = [
   setThreadInstructions,
   retryAttachmentTool,
   publishPage,
+  libraryPinned,
   ...APP_TOOL_RECORDS,
   readInboundTool,
   memoryNoteReadTool,
   handoffTool,
   peerSendTool,
+  slackReplyTool,
+  slackWhoamiTool,
   fleetSendTool,
   fleetStatusTool,
   threadSession,
@@ -94,6 +99,8 @@ export const PAGE_BRIDGE_TOOLS = inGroup('pages')
 export const SCREEN_BRIDGE_TOOLS = inGroup('screen')
 /** The offer to import the owner's Chrome logins into the browser panel (main session of a live bridge). */
 export const BROWSER_BRIDGE_TOOLS = inGroup('browser')
+/** What the owner pinned in the app's Library (`library_pinned`): read only. */
+export const LIBRARY_BRIDGE_TOOLS = inGroup('library')
 /** Tools a scheduled headless job may call. */
 export const HEADLESS_BRIDGE_TOOLS = where((t) => t.headless)
 /** Tools a worker-mode `talos-app` server lists. */

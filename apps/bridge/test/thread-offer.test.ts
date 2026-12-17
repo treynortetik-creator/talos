@@ -275,6 +275,83 @@ describe('a message the thread did not take is parked and offered, never given t
     expect(c.primary_label).toBe('Have Main take it')
     expect(c.kill_label).toBe('Drop it')
   })
+
+  test('3b the thread was switched back on: the offer is no longer "switched off", so no daily re-offer', async () => {
+    await hub({ quiet: true })
+    await router().route(owner(A1))
+    const mode = (session: 'shared' | 'dedicated') =>
+      ctx().config.update((cf) => ({
+        ...cf,
+        threads: cf.threads.map((x) => (x.id === 'trip' ? { ...x, session } : x)),
+      }))
+    mode('shared')
+    ;(h as Harness).bridge.optionCTick()
+    await oneCard()
+    await idle()
+    expect(store().offer(A1)?.reason).toBe('switched_off')
+    mode('dedicated')
+    ;(h as Harness).bridge.optionCTick()
+    await idle()
+    clock.advance(24 * HOUR + 60_000)
+    ;(h as Harness).bridge.optionCTick()
+    await idle()
+    expect(store().offer(A1)?.reason).not.toBe('switched_off')
+    const shown = cards()
+    const last = shown[shown.length - 1] as CardT
+    expect(last.kill_label).toBe('Keep waiting')
+    expect(`${last.title} ${last.body}`).not.toContain('switched off')
+    clock.advance(24 * HOUR + 60_000)
+    ;(h as Harness).bridge.optionCTick()
+    await idle()
+    expect(cards()).toHaveLength(shown.length)
+  })
+
+  test('3c the sub-thread was archived while its message waited: the lead is still dedicated, but waiting still cannot work, so the reason stays', async () => {
+    await hub({ quiet: true })
+    workers('parked', {})
+    await router().route(owner(P1, 'Pack the bags', { thread_id: 'packing', chat_id: 'packing' }))
+    ctx().config.update((cf) => ({
+      ...cf,
+      threads: cf.threads.map((x) => (x.id === 'packing' ? { ...x, archived: true } : x)),
+    }))
+    ;(h as Harness).bridge.optionCTick()
+    const c = await oneCard()
+    await idle()
+    expect(`${c.title} ${c.body}`).toContain('this thread is switched off')
+    for (let i = 0; i < 4; i++) {
+      clock.advance(5_000)
+      workers('parked', {})
+      ;(h as Harness).bridge.optionCTick()
+      await idle()
+    }
+    expect(store().offer(P1)?.reason).toBe('switched_off')
+    const shown = cards()
+    expect(shown[shown.length - 1]?.kill_label).toBe('Drop it')
+    expect(`${shown[shown.length - 1]?.title}`).toContain('switched off')
+  })
+
+  test('3d a message parked for its files and then switched off comes back as "files", not "deadline", after switch-on', async () => {
+    await hub({ quiet: true })
+    const media = join((h as Harness).home, 'media')
+    mkdirSync(media, { recursive: true })
+    await router().route(owner(F1, 'See the photo', { kind: 'file', file_path: join(media, 'md_gone.png') }))
+    await oneCard()
+    await idle()
+    expect(store().offer(F1)?.reason).toBe('files')
+    const mode = (session: 'shared' | 'dedicated') =>
+      ctx().config.update((cf) => ({
+        ...cf,
+        threads: cf.threads.map((x) => (x.id === 'trip' ? { ...x, session } : x)),
+      }))
+    mode('shared')
+    ;(h as Harness).bridge.optionCTick()
+    await idle()
+    expect(store().offer(F1)?.reason).toBe('switched_off')
+    mode('dedicated')
+    ;(h as Harness).bridge.optionCTick()
+    await idle()
+    expect(store().offer(F1)?.reason).toBe('files')
+  })
 })
 
 // ---- 4: restart ----------------------------------------------------------------------------------------------------------------
@@ -944,6 +1021,32 @@ describe('Keep waiting on a message parked while the session was busy', () => {
     ;(h as Harness).bridge.optionCTick()
     await idle()
     expect(wakeAt()).toBe(after) // once
+  })
+
+  test('a second message parked while the same session was busy gets its own fresh pointer when the turn ends', async () => {
+    await hub({ quiet: true })
+    workers('busy', {})
+    await router().route(owner(A1))
+    await pastDeadline()
+    const c = await oneCard()
+    await tap(c, 'kill') // Keep waiting
+    await idle()
+    clock.advance(5_000)
+    workers('live', {})
+    ;(h as Harness).bridge.optionCTick()
+    await idle()
+    expect(store().claim(A1, 'worker:trip', clock.now())).toBe(true) // the session reads A1
+    workers('busy', {})
+    await router().route(owner(B1, 'Second'))
+    await pastDeadline()
+    await idle()
+    expect(store().offer(B1)).toBeDefined()
+    const before = readWake((h as Harness).home, 'trip')?.at
+    clock.advance(5_000)
+    workers('live', {}) // the turn ended: same session id and start
+    ;(h as Harness).bridge.optionCTick()
+    await idle()
+    expect(readWake((h as Harness).home, 'trip')?.at).not.toBe(before)
   })
 })
 

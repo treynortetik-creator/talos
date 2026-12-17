@@ -36,7 +36,13 @@ function dayKey(ms: number, timeZone: string): string {
 
 export function buildHome(
   s: Input,
-  o: { nowMs: number; timeZone: string; localSnoozed: ReadonlyMap<string, number> },
+  o: {
+    nowMs: number
+    /** The relay's clock, for whether a card has expired (`cardExpiryMs` is the relay's); `nowMs` when absent. */
+    cardNowMs?: number
+    timeZone: string
+    localSnoozed: ReadonlyMap<string, number>
+  },
 ): HomeModel {
   const thread = (id: string) => s.threads.find((t) => t.id === id)
   const snoozed = (id: string) => (o.localSnoozed.get(id) ?? 0) > o.nowMs
@@ -50,7 +56,7 @@ export function buildHome(
     .map((card) => ({ kind: 'card', id: card.id, card, thread: thread(card.thread_id), at: card.created_at }))
 
   const pending = s.cards
-    .filter((c) => awaitsOwner(c, o.nowMs) && !snoozed(c.id))
+    .filter((c) => awaitsOwner(c, o.cardNowMs ?? o.nowMs) && !snoozed(c.id))
     .sort((a, b) => Date.parse(a.expires_at) - Date.parse(b.expires_at))
   const needs: HomeRow[] = pending.map((card) => ({
     kind: 'card',
@@ -115,7 +121,7 @@ export function buildHome(
       .filter((i) => i.state === 'snoozed')
       .map((item): HomeRow => ({ kind: 'snoozed', id: item.id, item, at: item.snooze_until ?? item.ts })),
     ...s.cards
-      .filter((c) => c.state === 'pending' && !isAltered(c) && snoozed(c.id))
+      .filter((c) => awaitsOwner(c, o.nowMs) && snoozed(c.id))
       .map(
         (card): HomeRow => ({ kind: 'card', id: card.id, card, thread: thread(card.thread_id), at: card.created_at }),
       ),

@@ -214,4 +214,22 @@ describe('bridge routes', () => {
     expect(s.events()[0]?.state).toBe('new')
     expect(framesOf(s.f.bus.toAppsLog, 'inbox.update').map((f) => f.state)).toEqual(['snoozed', 'new'])
   })
+
+  it('sends the updated inbox priority in the morning digest', async () => {
+    const s = setup({
+      config: (c) => {
+        c.quiet_window = { start: '22:00', end: '07:00' }
+        c.timezone = 'UTC'
+      },
+    })
+    s.f.clock.set(Date.parse('2026-10-28T23:00:00Z'))
+    await seed(s, [{ title: 'Review', priority: 'low' }])
+    const event_id = s.events()[0]?.event_id
+    await s.f.bus.injectAppFrame(upd({ event_id, priority: 'high' }))
+    expect(s.events()[0]?.priority).toBe('high')
+    s.f.clock.set(Date.parse('2026-10-29T07:00:00Z'))
+    await s.tick()
+    const digest = framesOf(s.f.bus.toBridgeLog, 'hook.digest')
+    expect(digest[0]?.events).toMatchObject([{ id: event_id, priority: 'high' }])
+  })
 })

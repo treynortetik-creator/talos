@@ -391,6 +391,15 @@ export class WorkerSlots {
   /** The owner's stop: a turn cut or a restart asked for before it is never run, and the time is kept (see staleWake). */
   ownerStopped(w: WorkerRuntime): void {
     ;[w.cut, w.afterPark, w.stoppedAtMs] = [null, null, this.m.wallMs()]
+    w.owed = NOTHING_OWED // a pointer still held back (a draft, a dialog) is not delivered by starting the session again
+  }
+
+  /** The owner's stop ends a start still waiting for a free slot: nothing is parked to make room for it later. True when there was one. */
+  dropHeld(w: WorkerRuntime): boolean {
+    if (!w.held) return false
+    w.held = null
+    w.owed = NOTHING_OWED
+    return true
   }
 
   /** A resume or restart written before the owner's stop (the later word) is not carried out. No time on the wake: it is not stale. */

@@ -40,8 +40,15 @@ export function NameField({
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !e.repeat && !isImeKey(e.nativeEvent)) onEnter()
         }}
+        aria-invalid={form.nameIssue ? true : undefined}
+        aria-describedby={form.nameIssue ? 'thread-name-issue' : undefined}
         className="mt-1"
       />
+      {form.nameIssue && (
+        <p id="thread-name-issue" role="alert" data-testid="thread-name-issue" className="m-0 mt-1 text-sm text-danger">
+          {form.nameIssue}
+        </p>
+      )}
     </div>
   )
 }

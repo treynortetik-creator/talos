@@ -506,6 +506,15 @@ export const SETTINGS_TABLE = defineSettingsTable({
     },
     default: [],
   },
+  // Library pins (library-pins.ts): the owner's own list, pinned from a chat card. The agent reads it (`library_pinned`) and has no
+  // rule to write it, so a proposal for it is refused by name.
+  library_pins: {
+    phone: 'leaf',
+    agent: false,
+    risk: 'low',
+    refusedByName: true,
+    default: [],
+  },
   // "Always allow" for Claude Code tool rules (always-allow-tools.ts): the owner's only. The bridge stores a rule from his signed tap on a
   // permission card; Settings > Always allowed removes one (a signed patch of the whole list). The agent has no rule here, so a
   // proposal for it is refused by name; it is also a CONFIG_TRUST_KEYS key, so no config card can ever carry it.
@@ -708,6 +717,25 @@ export const SETTINGS_TABLE = defineSettingsTable({
     risk: 'mac',
     default: undefined,
   },
+  // Slack bot connections that can reply (#1812): the status the running bridge writes for the page. Nobody sets it: not a phone, not the
+  // app, not the owner's patch, not the agent (refused by name). Devices read it: the page shows the row only when the key is there.
+  slack_reply: {
+    phone: false,
+    agent: false,
+    risk: 'mac',
+    refusedByName: true,
+    default: undefined,
+  },
+  // "Let my agent reply in Slack without asking" (#1812): per connection, off by default. The owner's signed patch from the connection page
+  // sets it; the agent is refused by name and it is a trust key, so no card or peer can turn it on. It lets a reply go out as the bot
+  // with no card, so it is high.
+  slack_auto_reply: {
+    phone: 'leaf',
+    agent: false,
+    risk: 'high',
+    refusedByName: true,
+    default: undefined,
+  },
   // Linked agents: the owner's other installs (peer.ts). Set at the computer only (never from a phone, never by the agent). `devices:
   // false`: each URL may carry a token, so the relay uses it and never hands it back. No stand-in is sent: devices need no names yet.
   peers: {
@@ -717,6 +745,16 @@ export const SETTINGS_TABLE = defineSettingsTable({
     refusedByName: true,
     devices: false,
     default: [],
+  },
+  // The ids of deleted threads (patches.ts withDeletedThreads): the Mac writes it itself when a signed patch deletes an archived
+  // thread, and no thread is made under one again. Not a setting: a patch naming it is refused, and the agent has no row. Devices do
+  // read it (ids are no secret): an app picks a new thread's id away from these.
+  deleted_threads: {
+    phone: false,
+    agent: false,
+    risk: 'mac',
+    refusedByName: true,
+    default: undefined,
   },
 } as const)
 
@@ -804,9 +842,13 @@ export const THREAD_SESSION_OPT_ROWS = {
 /**
  * Registry view: the per-thread options that open something a session is fenced from (`high` or `mac`), as setting paths (`threads.session_opts.<key>`). A risk table or app-control check reads these with the views derived from `SETTINGS_TABLE`.
  */
-export const HIGH_RISK_SETTING_PATHS: readonly string[] = Object.entries(THREAD_SESSION_OPT_ROWS)
-  .filter(([, r]) => (['high', 'mac'] as readonly string[]).includes(r.risk))
-  .map(([k]) => `threads.session_opts.${k}`)
+export const HIGH_RISK_SETTING_PATHS: readonly string[] = [
+  ...Object.entries(THREAD_SESSION_OPT_ROWS)
+    .filter(([, r]) => (['high', 'mac'] as readonly string[]).includes(r.risk))
+    .map(([k]) => `threads.session_opts.${k}`),
+  // a config setting that lets something go out with no card (#1812)
+  'slack_auto_reply',
+]
 
 type ThreadsLike = { threads?: unknown }
 const listOf = (v: unknown): ReadonlyArray<unknown> => (Array.isArray(v) ? v : [])

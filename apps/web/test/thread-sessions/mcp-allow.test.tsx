@@ -99,14 +99,14 @@ describe('the MCP servers control', () => {
     expect(tripOpts.mcp_allow).toBeNull()
   })
 
-  it('adds servers by name (a connector name with a space too) and removes them, one signed patch each', async () => {
+  it('adds servers by name and removes them, one signed patch each', async () => {
     const { client, box } = await mount({ mcp_allow: ['github'] })
     expect(within(box).getByRole('list', { name: 'Allowed tools' }).textContent).toMatch(/github/)
     const add = within(box).getByLabelText('Add a tool')
-    await userEvent.type(add, 'claude.ai Gmail{Enter}')
-    await waitFor(() => expect(list(client)).toEqual(['github', 'claude.ai Gmail']))
+    await userEvent.type(add, 'slack{Enter}')
+    await waitFor(() => expect(list(client)).toEqual(['github', 'slack']))
     await userEvent.click(within(box).getByRole('button', { name: 'Remove github' }))
-    await waitFor(() => expect(list(client)).toEqual(['claude.ai Gmail']))
+    await waitFor(() => expect(list(client)).toEqual(['slack']))
     expect((patches(client).at(-1) as { osig?: string }).osig).toBeTruthy()
   })
 
@@ -117,12 +117,19 @@ describe('the MCP servers control', () => {
       ['github', /already on the list/],
       ['talos-app', /always allowed/],
       ['a,b', /up to 80 characters/],
+      ['claude.ai Gmail', /can't be given to a thread's own session/],
+      ['Claude.ai Gmail', /can't be given to a thread's own session/],
     ] as const) {
       await userEvent.clear(add)
       await userEvent.type(add, `${text}{Enter}`)
       expect((await within(box).findByRole('alert')).textContent).toMatch(said)
     }
     expect(patches(client)).toHaveLength(0)
+  })
+
+  it('does not suggest a Claude account connector in the hint', async () => {
+    const { box } = await mount({ mcp_allow: [] })
+    expect(box.textContent).not.toMatch(/claude\.ai/i)
   })
 
   it('is read-only with the Mac offline', async () => {

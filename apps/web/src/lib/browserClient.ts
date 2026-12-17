@@ -14,9 +14,9 @@ export type BrowserInputHooks = {
 export interface BrowserClient {
   /**
    * Signs and sends `browser.open` and resolves once the Mac answered it (its first `browser.frame` or `browser.tabs`, or a
-   * `browser.closed`); rejects with `TalosClientError` when offline, not pinned or refused, or after 20 s of silence.
+   * `browser.install` or `browser.closed`); rejects with `TalosClientError` when offline, not pinned or refused, or after 20 s of silence.
    */
-  open(args: { viewId: string; maxW: number; maxH: number }): Promise<void>
+  open(args: { viewId: string; maxW: number; maxH: number; install?: true }): Promise<void>
   /** Signs and sends `browser.close`. Fire and forget. */
   close(viewId: string): Promise<void>
   /** The credit (`browser.ack{upto}`): frames up to `upto` are drawn. Unsigned, best effort, never throws. */

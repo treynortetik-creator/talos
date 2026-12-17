@@ -373,4 +373,50 @@ describe('reference links in a large file', () => {
       [1, 'End'],
     ])
   })
+  it('explains retention removal when the Mac refuses a Markdown fetch', async () => {
+    const att = mk('old.md', 'file', 'text/markdown')
+    const handlers = new Map<string, (f: unknown) => void>()
+    const fetchMedia = vi.fn()
+    const c = {
+      onFrame: (type: string, cb: (f: unknown) => void) => {
+        handlers.set(type, cb)
+        return () => handlers.delete(type)
+      },
+      fetchMedia,
+    } as unknown as TalosClient
+    vi.stubGlobal('fetch', async () => new Response(null, { status: 410 }))
+    render(
+      <ClientProvider client={c}>
+        <MarkdownFileCard att={att} />
+      </ClientProvider>,
+    )
+    await screen.findByTestId('media-fetching')
+    expect(fetchMedia).toHaveBeenCalledWith(att.media_id)
+    act(() =>
+      handlers.get('error')?.({
+        type: 'error',
+        media_id: att.media_id,
+        code: 'media_removed',
+        message: 'Removed from this Mac after 30 days.',
+      }),
+    )
+    expect(screen.getByRole('status').textContent).toContain('removed from your Mac after 30 days')
+  })
+})
+
+describe('outline matches the drawn headings', () => {
+  const dom = (html: string) => new DOMParser().parseFromString(html, 'text/html')
+  it('Contents lists an underlined heading that starts with a digit', () => {
+    const src = '2025 Roadmap\n============\n\ntext\n\nQ1 goals\n--------\n'
+    expect(dom(renderMarkdown(src)).querySelectorAll('h1,h2')).toHaveLength(2)
+    expect(splitDoc(src).headings.map((h) => h.text)).toEqual(['2025 Roadmap', 'Q1 goals'])
+  })
+  it('a numbered list item is not an underlined heading', () => {
+    expect(splitDoc('1. item\n---\n').headings).toEqual([])
+  })
+  it('Contents keeps headings after a line that starts with an inline ```code```', () => {
+    const src = '# One\n\n```js``` is how you start a fence.\n\n## Two\n\n## Three\n'
+    expect(dom(renderMarkdown(src)).querySelectorAll('h1,h2')).toHaveLength(3)
+    expect(splitDoc(src).headings.map((h) => h.text)).toEqual(['One', 'Two', 'Three'])
+  })
 })

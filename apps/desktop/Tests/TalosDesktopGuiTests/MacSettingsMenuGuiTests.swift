@@ -32,6 +32,40 @@ struct TopMenuGuiTests {
     #expect(m.items.map(\.title) == ["Talos", "Edit", "View", "Window", "Help"])
   }
 
+  // #1866: every top-level title has a submenu with enabled items (Edit, View and Help were the ones that would not open), and a
+  // menu being tracked is never replaced by the repair, which is what ended the click.
+  @Test func everyTopMenuHasASubmenuWithRealItems() throws {
+    _ = NSApplication.shared
+    let built = menu(Rec()).build()
+    for top in built.items {
+      let sub = try #require(top.submenu, "\(top.title) has no submenu")
+      #expect(!sub.items.isEmpty, "\(top.title) is empty")
+      #expect(top.isEnabled)
+      #expect(sub.items.contains { !$0.isSeparatorItem }, "\(top.title) has only separators")
+    }
+    #expect(built.items.first { $0.title == "View" }?.submenu?.items.first?.title == "Reload")
+    #expect(built.items.first { $0.title == "Help" }?.submenu?.items.first?.title == "Talos Help")
+  }
+
+  @Test func aTrackedTopMenuIsNotReplacedUntilItCloses() async throws {
+    _ = NSApplication.shared
+    let am = menu(Rec())
+    am.install()
+    am.keepInstalled()
+    let installed = try #require(NSApp.mainMenu)
+    // something else swaps the items out while the owner holds a menu open
+    NotificationCenter.default.post(name: NSMenu.didBeginTrackingNotification, object: installed)
+    let help = try #require(installed.items.first { $0.title == "Help" }?.submenu)
+    help.removeAllItems()
+    help.addItem(NSMenuItem(title: "Stock", action: nil, keyEquivalent: ""))
+    am.repairSoon()
+    try await Task.sleep(nanoseconds: UInt64(400_000_000 * waitScale))
+    #expect(NSApp.mainMenu === installed, "an open menu was replaced under the owner's click")
+    NotificationCenter.default.post(name: NSMenu.didEndTrackingNotification, object: installed)
+    try await Task.sleep(nanoseconds: UInt64(400_000_000 * waitScale))
+    #expect(am.isInstalledIntact, "closed: the menu is put right")
+  }
+
   @Test func settingsIsThereWithCommandCommaAndOpensSettings() throws {
     _ = NSApplication.shared
     let rec = Rec()

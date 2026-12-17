@@ -174,9 +174,10 @@ export function ShareTokensPanel({
         Share from other apps
       </h2>
       <p className="m-0 text-sm text-text-2">
-        In the Talos iPhone app, turn on the share sheet switch below. In Safari or the Home Screen app, an iPhone can't
-        add Talos to the share sheet, so use a Shortcut instead. What you share arrives in Inbox as something to look
-        at, not as an instruction. On Android and desktop Chrome, install Talos and pick it in the share sheet.
+        {shell ? 'In the Talos iPhone app, turn on the share sheet switch below. ' : ''}In Safari or the Home Screen
+        app, an iPhone can't add Talos to the share sheet, so use a Shortcut instead. What you share arrives in Inbox as
+        something to look at, not as an instruction. On Android and desktop Chrome, install Talos and pick it in the
+        share sheet.
       </p>
       {error && (
         <p role="alert" className="m-0 text-danger">

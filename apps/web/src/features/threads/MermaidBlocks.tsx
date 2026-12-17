@@ -1,7 +1,7 @@
 // Adapted from t3code apps/web/src/components/chat/{MarkdownMermaidCodeBlock,MermaidDiagram}.tsx, commit 9abb7287.
 // MIT, Copyright (c) 2026 T3 Tools Inc. See THIRD_PARTY_NOTICES.md.
 import { Code, Copy, Workflow, X } from 'lucide-react'
-import { type RefObject, useEffect, useRef, useState } from 'react'
+import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { announceCopy } from '../../lib/announceCopy.ts'
 
@@ -58,7 +58,8 @@ function MermaidBlock({ pre, source }: Slot) {
     }
   }, [source])
   const diagram = !!url && !showCode
-  useEffect(() => {
+  // a layout effect: the code is hidden in the same paint that first shows the picture, never one frame after it
+  useLayoutEffect(() => {
     pre.hidden = diagram
     return () => {
       pre.hidden = false

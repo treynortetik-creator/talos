@@ -14,6 +14,9 @@ public enum UpdateStatus: Equatable, Sendable {
   case ready(version: String)
   /// Ready, but a session is working or someone is typing. `why` is the raw look (`UpdateWaitReason` log tokens); the window says it plainly.
   case waitingForQuiet(version: String, why: [String])
+  /// #1873: an attempt stopped before anything moved (the app's own state, or a turn that began) and Talos tries again later. `why` is one plain
+  /// clause. It replaces the "Getting ready" of the attempt, so the window never shows a spinner for work that is not running.
+  case postponed(version: String, why: String)
   /// The relay (the server the phone talks to) is on an older build than the update.
   /// `why`: the quiet rule's raw reasons when a session is busy as well (the window says both).
   case relayBehind(version: String, relay: String, app: String, why: [String] = [])
@@ -91,7 +94,7 @@ public enum UpdateStatus: Equatable, Sendable {
   /// An update is downloaded and verified and not yet installed: the menu item turns into "Update to ...".
   public var pendingVersion: String? {
     switch self {
-    case .ready(let v), .waitingForQuiet(let v, _), .relayBehind(let v, _, _, _), .waitingForTurn(let v, _, _, _): return v
+    case .ready(let v), .waitingForQuiet(let v, _), .postponed(let v, _), .relayBehind(let v, _, _, _), .waitingForTurn(let v, _, _, _): return v
     default: return nil
     }
   }
@@ -164,6 +167,10 @@ public enum UpdateStatus: Equatable, Sendable {
         headline: "Waiting for a quiet moment",
         detail:
           "Talos \(UpdateStatus.one(v)) is ready, but \(UpdateStatus.quietReason(why)). Talos updates when nothing is going on, and if your agents are still working after \(Int(AutoUpdate.graceWindow / 60)) minutes it installs anyway. Your main agent restarts; threads keep working, except one in the background helper, whose current turn is cut off. Install does not wait.")
+    case .postponed(let v, let why):
+      return Words(
+        headline: "Update to Talos \(UpdateStatus.one(v)) postponed",
+        detail: "\(UpdateStatus.one(why)) Talos tries again later, less often each time. Press Update now to try right away.")
     case .relayBehind(let v, let relay, let app, let why):
       let also = why.isEmpty ? "" : " Talos is also waiting for a quiet moment: \(UpdateStatus.quietReason(why))."
       return Words(headline: "Waiting for the Talos server", detail: AutoUpdate.relayBehindLine(version: v, relay: relay, app: app) + also)
@@ -325,7 +332,7 @@ public enum AboutCopy {
   /// Update now is offered while an update waits for the owner (ready, or waiting for a quiet moment or the relay); not once it is going in.
   public static func offersUpdateNow(_ s: UpdateStatus) -> Bool {
     switch s {
-    case .ready, .waitingForQuiet, .relayBehind: return true
+    case .ready, .waitingForQuiet, .postponed, .relayBehind: return true
     default: return false
     }
   }

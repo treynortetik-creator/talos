@@ -85,6 +85,16 @@ function panel(r: ReturnType<typeof relay>, scope: unknown) {
 const sheetSwitch = () => screen.findByRole('switch', { name: /iPhone share sheet/i })
 
 describe('iPhone share sheet switch', () => {
+  it('mentions the share sheet switch only where the switch exists', async () => {
+    panel(relay(), {})
+    await screen.findByText(/No share links yet/)
+    expect(document.body.textContent).not.toMatch(/share sheet switch below/)
+    cleanup()
+    panel(relay(), shell().scope)
+    await sheetSwitch()
+    expect(document.body.textContent).toMatch(/share sheet switch below/)
+  })
+
   it('is absent in a browser and in a shell build without the plugin', async () => {
     panel(relay(), {})
     await screen.findByText(/No share links yet/)

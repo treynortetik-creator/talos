@@ -31,7 +31,7 @@ public enum OsSandbox {
     "desktop-settings-handoff.json", "desktop-settings-handoff.json.taken", // the Mac app's settings hand-off (the bridge writes it, the app applies it) and its take-aside name
     "desktop-session-handoff.json", "desktop-session-handoff.json.taken", // the session-id hand-off (the SDK host writes it) and its take-aside name: a leftover is applied
     "signin.json", "signin-answer.json", "signin-app.json", "signin-answer.json.taken",
-    "supervisor-control", "supervisor-stopped", "restart-proofs-used.json", "restart-proof-mark.json", "restart-actor.json", "run/main-sdk-wake", "run/main-sdk-turn", "run/main-sdk-switch", "run/main-sdk-switch-first", "run/main-sdk-switch-told", "run/main-app-pane", "run/main-sdk-live", "run/talos-helper-record.json", "run/main-command", "run/main-command-answer", "run/mcp-signin-needs", "run/mcp-signin-thread-needs", "supervisor.json",
+    "supervisor-control", "supervisor-stopped", "restart-proofs-used.json", "restart-proof-mark.json", "restart-actor.json", "run/main-sdk-wake", "run/main-sdk-turn", "run/main-sdk-switch", "run/main-sdk-switch-first", "run/main-sdk-switch-told", "run/main-app-pane", "run/main-sdk-live", "run/talos-helper-record.json", "run/talos-main-agents.json", "run/talos-main-sdk-fellback", "run/main-command", "run/main-command-answer", "run/mcp-signin-needs", "run/mcp-signin-thread-needs", "run/mcp-signin-raised", "supervisor.json",
     "launch", "workers", "workers.json", "sdk-workers.json", "threads", dirName,
   ]
   /// Names under the Talos home no command may read (HOME_NEVER): the signing keys, the secret store, the supervisor's control files.
@@ -41,7 +41,7 @@ public enum OsSandbox {
     "agent-request.json", "mcp-added.json", "permission-mode-request.json", "main-restart-check.json", "relay-redeploy-request.json", "relay-redeploy-result.json",
     "secrets",
     "signin.json", "signin-answer.json", "signin-app.json", "signin-answer.json.taken",
-    "supervisor-control", "supervisor-stopped", "restart-proofs-used.json", "restart-proof-mark.json", "restart-actor.json", "run/main-sdk-wake", "run/main-sdk-turn", "run/main-sdk-switch", "run/main-sdk-switch-first", "run/main-sdk-switch-told", "run/main-app-pane", "run/main-sdk-live", "run/talos-helper-record.json", "run/main-command", "run/main-command-answer", "run/mcp-signin-needs", "run/mcp-signin-thread-needs",
+    "supervisor-control", "supervisor-stopped", "restart-proofs-used.json", "restart-proof-mark.json", "restart-actor.json", "run/main-sdk-wake", "run/main-sdk-turn", "run/main-sdk-switch", "run/main-sdk-switch-first", "run/main-sdk-switch-told", "run/main-app-pane", "run/main-sdk-live", "run/talos-helper-record.json", "run/talos-main-agents.json", "run/talos-main-sdk-fellback", "run/main-command", "run/main-command-answer", "run/mcp-signin-needs", "run/mcp-signin-thread-needs", "run/mcp-signin-raised",
     "sdk-host/login-env.json", "workers",
   ]
   /// The files in each `workers/<thread>/` that pass between the supervisor and the bridge or configure the session (WORKER_FILES and the

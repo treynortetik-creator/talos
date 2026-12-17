@@ -40,7 +40,7 @@ export async function searchPages(c: pg.PoolClient, q: string, place?: string | 
                 + case when exists (select 1 from unnest(p.aliases) a where lower(a) = lower($1)) then 2 else 0 end)::numeric, 3) desc,
                case p.place when 'company' then 0 when 'team' then 1 else 2 end,
                coalesce(p.checked_date, p.source_date) desc nulls last,
-               p.updated_at desc
+               p.updated_at desc, p.id
       limit $3 offset $5`, [q, place ?? null, limit, opts.pagesOnly ?? false, opts.offset ?? 0]);
   const hits: Hit[] = r.rows.map((x) => ({ ...x, disagree: false }));
   markConflicts(hits);

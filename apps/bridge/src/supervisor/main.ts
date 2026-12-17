@@ -686,10 +686,10 @@ export class MainSupervisor {
     if ('error' in cfg || cfg.agentDir !== l.agentDir) return
     if (l.expectsWarning && l.answeredAt === null) return
     this.d.saveSessionId(reported)
+    this.d.paneModeFollow?.(l.agentDir, this.envOf(l), l.sessionId, reported)
     l.turnMarked = false // a new id starts without a turn; the poll records it once its transcript is there
     this.d.audit('session_followed', { from: l.sessionId, to: reported })
-    l.sessionId = reported
-    l.resumeId = reported
+    l.sessionId = l.resumeId = reported
     this.lastSessionId = reported
     await this.d.host.setMarker('session', reported)
   }

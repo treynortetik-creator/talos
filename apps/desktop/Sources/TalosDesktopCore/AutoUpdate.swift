@@ -75,6 +75,13 @@ public enum AutoUpdate {
     "Talos updated to \(oneLine(version)). The relay updates separately."
   }
 
+  /// The update went through but the apply script's kit step said something (`kit_warning`, #1893): a second plain line, so the owner knows the
+  /// agent still has the tools it had. The raw reason ("sealed with other content; bump kit/VERSION", "no python3 for the kit release", ...) is
+  /// for the audit row only: every reason, known or not, is this one line, and the update tries the kit again at the next update.
+  public static func kitWarningLine(_ version: String) -> String {
+    "Updated to \(oneLine(version)), but your agent's tools could not be updated, so it keeps the previous ones. Talos will try again with the next update."
+  }
+
   /// Automatic updates are off and this app is newer than the agent's code (#1458): said once; the update window offers Finish update.
   public static func finishUpdateLine(_ version: String) -> String {
     "Talos \(oneLine(version)) is installed, but your agent still runs the code of an older version. Open the Talos update window and press "
@@ -165,6 +172,11 @@ public enum AutoUpdate {
 
   /// The most an update that cannot start (the app or Main is not in a state to restart) waits between tries: it doubles from `postponeFor`.
   public static let gateBackoffCap: Double = 6 * 3600
+
+  /// #1873: the clause the window gives for a postponed attempt (`UpdateStatus.postponed`).
+  public static func postponedWhy(notHealthy: Bool) -> String {
+    notHealthy ? "Your agent isn\u{2019}t running normally." : "Your main agent might not come back after a restart."
+  }
 
   /// Said once when the update cannot go in because of the app's own state (`reason`: not healthy, or Main may not come back).
   public static func gateLine(_ version: String, notHealthy: Bool) -> String {
@@ -296,6 +308,8 @@ public enum AutoUpdate {
     /// after the swap; the commit it already runs is the proof instead (`healthyAfterUpdate`). nil (an older record): not on it.
     public var bridge_on_target: Bool?
     public var helper_on_target: Bool?
+    /// What Main ran as when the swap began (`sdk` or `cli`): a release that was reached from Main on the SDK is not healthy on a pane the SDK fell back to (`healthyAfterUpdate`).
+    public var main_runtime: String?
     public var started_at: String
     public init(
       version: String, old_version: String, checkout: String, old_ref: String, old_head: String, helper_pid: Int32, started_at: String,
@@ -319,10 +333,14 @@ public enum AutoUpdate {
     /// A `Failure` raw value when not ok.
     public var why: String?
     public var restored: Bool?
-    public init(ok: Bool, why: String? = nil, restored: Bool? = nil) {
+    /// One line the apply script wrote when the kit step had a problem it did not let block the update (ok stays true). #1893: it was
+    /// read and thrown away, so a kit that never reached the Mac went unseen.
+    public var kit_warning: String?
+    public init(ok: Bool, why: String? = nil, restored: Bool? = nil, kit_warning: String? = nil) {
       self.ok = ok
       self.why = why
       self.restored = restored
+      self.kit_warning = kit_warning
     }
   }
 
@@ -404,8 +422,10 @@ public enum AutoUpdate {
   /// is live on the relay with the release's commit, and the bridge, the helper and SDK Main's child all started after the swap (#1449).
   public static func healthyAfterUpdate(
     mainRunning: Bool, bridge: BridgeStatus?, now: Date, pidAlive: (Int32) -> Bool, commit: String, since: Date, bridgeUnderMain: Bool,
-    sdk: SdkProof? = nil, bridgeWasOnTarget: Bool = false, helperWasOnTarget: Bool = false
+    sdk: SdkProof? = nil, bridgeWasOnTarget: Bool = false, helperWasOnTarget: Bool = false, fellBackFromSdk: Bool = false
   ) -> Bool {
+    // Main was on the SDK when the update began and the SDK has given up since: the pane that runs now proves nothing about the release's SDK Main
+    if fellBackFromSdk { return false }
     if let sdk {
       guard sdk.mainUp, let b = bridge, b.health(now: now, pidAlive: pidAlive) == .healthy else { return false }
       guard let c = b.bridgeCommit, c.count >= 7, commit.lowercased().hasPrefix(c.lowercased()) else { return false }
@@ -424,11 +444,11 @@ public enum AutoUpdate {
 
   /// What the old app recorded before the swap about components already on `commit` (`Pending.bridge_on_target`, `helper_on_target`), read from
   /// the pending record's bytes. Only a record for this very release counts: any other, or an unreadable one, proves nothing.
-  public static func priorProof(_ pending: Data?, commit: String) -> (bridge: Bool, helper: Bool) {
+  public static func priorProof(_ pending: Data?, commit: String) -> (bridge: Bool, helper: Bool, onSdk: Bool) {
     guard let pending, pending.count < 8192, let p = try? JSONDecoder().decode(Pending.self, from: pending), let c = p.commit, c.count >= 7,
       c.lowercased() == commit.lowercased()
-    else { return (false, false) }
-    return (p.bridge_on_target == true, p.helper_on_target == true)
+    else { return (false, false, false) }
+    return (p.bridge_on_target == true, p.helper_on_target == true, p.main_runtime == "sdk")
   }
 
   /// The line when the background helper could not be restarted onto the release (#1449): the update goes back, and the owner is told.
@@ -480,14 +500,14 @@ public struct QuietWait: Equatable, Sendable {
 
 /// Live background work under a session's pane: anything there other than claude and what claude runs for itself (its MCP servers,
 /// its own helpers). A shell that claude started is the Bash tool, a command still running (in the background or not), and so is
-/// everything under it; anything under the pane that is not claude's is too.
+/// everything under it; anything under the pane that is not claude's is too. Claude's own long-lived git helper is not (`isIdleHelper`).
 public enum BackgroundWork {
   public struct Proc: Equatable, Sendable {
     public var pid: Int32
     public var ppid: Int32
     /// The executable's own name (the kernel's `p_comm`, at most 16 bytes).
     public var name: String
-    /// Read only for the names that can be claude (`wantsArgv`); nil otherwise.
+    /// Read only for the names `wantsArgv` lists (a runtime that may be claude, a version name, a shell, git); nil otherwise.
     public var argv: [String]?
     public init(pid: Int32, ppid: Int32, name: String, argv: [String]? = nil) {
       self.pid = pid
@@ -514,8 +534,35 @@ public enum BackgroundWork {
     return parts.count >= 2 && parts.allSatisfy { !$0.isEmpty && $0.allSatisfy(\.isASCII) && $0.allSatisfy(\.isNumber) }
   }
 
-  /// Whether the process table reads this process's argv: a runtime that may be running claude, or a native install's version name.
-  public static func wantsArgv(_ name: String) -> Bool { runtimes.contains(base(name)) || isVersionName(base(name)) }
+  /// Whether the process table reads this process's argv: a runtime that may be running claude, a native install's version name, or a
+  /// shell or git (whose argv tells claude's own long-lived helper from a command that is work: `isIdleHelper`).
+  public static func wantsArgv(_ name: String) -> Bool {
+    runtimes.contains(base(name)) || isVersionName(base(name)) || shells.contains(base(name)) || base(name) == "git"
+  }
+
+  /// The `sh -c` script of claude's git helper wrapper, as read from Claude Code 2.1.345.
+  static let helperScript = "exec 3<&0; \"$@\" & watcher=$!; (read -r _ <&3; kill 0) & stopper=$!; wait $watcher; kill $stopper"
+
+  /// Claude's own git helper (#1803): a `sh -c 'exec 3<&0; "$@" & watcher=$! ...'` wrapper around `git ... fsmonitor--daemon run`, or that
+  /// git itself. It lives for as long as the session and does nothing for the turn, so it is never work: held as work it kept the switch to
+  /// the SDK, Main's inbound, a park and the update waiting for ever. One rule for all of them (`offenders`). Only a process whose argv was read.
+  public static func isIdleHelper(_ p: Proc) -> Bool {
+    guard let argv = p.argv else { return false }
+    if base(p.name) == "git" { return runsFsmonitorDaemon(argv) }
+    // The wrapper: `sh -c '<claude's script>' sh <git> <args...>`. The script must be claude's own, word for word (`helperScript`): a
+    // script that merely starts like it can run anything beside the git, and the subtree is skipped. A changed script reads as work.
+    guard isShell(p), argv.count >= 5, argv[1] == "-c", argv[2] == helperScript, argv[3] == "sh" else { return false }
+    return runsFsmonitorDaemon(Array(argv.dropFirst(4)))
+  }
+
+  /// `git [-c key=value ...] fsmonitor--daemon run`: argv[0] is git, only `-c key=value` pairs come before the subcommand, and the
+  /// subcommand is exactly `fsmonitor--daemon run` (no other verb such as `stop`, and no further argument).
+  static func runsFsmonitorDaemon(_ argv: [String]) -> Bool {
+    guard let first = argv.first, base(first) == "git" else { return false }
+    var i = 1
+    while i + 1 < argv.count, argv[i] == "-c" { i += 2 }
+    return Array(argv[i...]) == ["fsmonitor--daemon", "run"]
+  }
 
   public static func isClaude(_ p: Proc) -> Bool {
     if base(p.name) == "claude" { return true }
@@ -539,10 +586,10 @@ public enum BackgroundWork {
     let byPid = Dictionary(table.map { ($0.pid, $0) }, uniquingKeysWith: { a, _ in a })
     var out: [Proc] = []
     func underClaude(_ c: Proc) {
-      for k in kids[c.pid] ?? [] where isShell(k) || isClaude(k) { out.append(k) }
+      for k in kids[c.pid] ?? [] where (isShell(k) || isClaude(k)) && !isIdleHelper(k) { out.append(k) }
     }
     func underPane(_ p: Proc) {
-      for k in kids[p.pid] ?? [] {
+      for k in kids[p.pid] ?? [] where !isIdleHelper(k) {
         if isClaude(k) { underClaude(k) } else if isShell(k) { underPane(k) } else { out.append(k) }
       }
     }

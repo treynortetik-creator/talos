@@ -152,6 +152,7 @@
             "session_models": ["default", "opus", "sonnet", "haiku"],
             "memory_browser": true,
             "media_keep_days": null,
+            "library_pins": [],
             "memory": {},
             "dev": {
               "thread_fence": true,
@@ -461,6 +462,7 @@
             "session_models": ["default", "opus", "sonnet", "haiku"],
             "memory_browser": true,
             "media_keep_days": null,
+            "library_pins": [],
             "memory": {},
             "dev": {
               "thread_fence": true,
@@ -910,6 +912,7 @@
             "session_models": ["default", "opus", "sonnet", "haiku"],
             "memory_browser": true,
             "media_keep_days": null,
+            "library_pins": [],
             "memory": {},
             "dev": {
               "thread_fence": true,
@@ -1319,6 +1322,7 @@
             "session_models": ["default", "opus", "sonnet", "haiku"],
             "memory_browser": true,
             "media_keep_days": null,
+            "library_pins": [],
             "memory": {},
             "dev": {
               "thread_fence": true,
@@ -1800,6 +1804,7 @@
             "session_models": ["default", "opus", "sonnet", "haiku"],
             "memory_browser": true,
             "media_keep_days": null,
+            "library_pins": [],
             "memory": {},
             "dev": {
               "thread_fence": true,
@@ -2131,6 +2136,7 @@
             "session_models": ["default", "opus", "sonnet", "haiku"],
             "memory_browser": true,
             "media_keep_days": null,
+            "library_pins": [],
             "memory": {},
             "dev": {
               "thread_fence": true,
@@ -2375,6 +2381,7 @@
             "session_models": ["default", "opus", "sonnet", "haiku"],
             "memory_browser": true,
             "media_keep_days": null,
+            "library_pins": [],
             "memory": {},
             "dev": {
               "thread_fence": true,
@@ -2575,6 +2582,7 @@
             "session_models": ["default", "opus", "sonnet", "haiku"],
             "memory_browser": true,
             "media_keep_days": null,
+            "library_pins": [],
             "memory": {},
             "dev": {
               "thread_fence": true,
@@ -3115,6 +3123,7 @@
             "session_models": ["default", "opus", "sonnet", "haiku"],
             "memory_browser": true,
             "media_keep_days": null,
+            "library_pins": [],
             "memory": {},
             "dev": {
               "thread_fence": true,
@@ -3520,6 +3529,7 @@
             "session_models": ["default", "opus", "sonnet", "haiku"],
             "memory_browser": true,
             "media_keep_days": null,
+            "library_pins": [],
             "memory": {},
             "dev": {
               "thread_fence": true,
@@ -3845,6 +3855,7 @@
             "session_models": ["default", "opus", "sonnet", "haiku"],
             "memory_browser": true,
             "media_keep_days": null,
+            "library_pins": [],
             "memory": {},
             "dev": {
               "thread_fence": true,

@@ -12,6 +12,7 @@ import {
   newId,
   parentThread,
   spokenText,
+  VOICE_FOLLOW_UP_FAILED_TEXT,
   wantVoiceReply,
 } from '@talos-app/protocol'
 import { detachedCall } from '../call-note.ts'
@@ -107,6 +108,19 @@ export type UnansweredSnapshot = ReadonlySet<string> & { readonly [snapshotBrand
  */
 export const snapshotUnanswered = (ctx: BridgeContext, threadId: string): UnansweredSnapshot =>
   ctx.seen.unansweredIds(threadId) as unknown as UnansweredSnapshot
+
+/**
+ * Settle the saved pending ids once a card or change has been accepted. The saved list is a raw store write that can throw
+ * (the history file busy or read-only); the action already happened, so a failure here is logged, never returned as a tool
+ * error (the agent would retry and post a second card). A read failure inside `answered` finds nothing and settles nothing.
+ */
+export function settleAnswered(ctx: BridgeContext, threadId: string, settles: UnansweredSnapshot): void {
+  try {
+    ctx.seen.answered(threadId, settles)
+  } catch (e) {
+    ctx.log.warn('answer receipt not saved', { error: (e as Error).message })
+  }
+}
 
 /**
  * Sends the message and records it. Returns the status text for the tool result. `extra.settles` is required: the snapshot of
@@ -375,7 +389,7 @@ export async function deliverVoiceFollowUp(
   try {
     await post({
       kind: 'text',
-      text: 'The spoken version could not be delivered. The text reply is available above.',
+      text: VOICE_FOLLOW_UP_FAILED_TEXT,
       attachments: [],
     })
   } catch (e) {

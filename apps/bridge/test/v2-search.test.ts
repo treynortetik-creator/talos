@@ -7,7 +7,9 @@ import { join } from 'node:path'
 import { type FrameOf, type MessageT, newId, newUlid, parseFrame } from '@talos-app/protocol'
 import { mkFrame } from '@talos-app/testkit'
 import { HistoryStore, openHistory } from '../src/history-store.ts'
+import { SENTINEL_CLOSE, SENTINEL_OPEN } from '../src/search/columns.ts'
 import { createSearchService, indexerFor } from '../src/search/install.ts'
+import { windowOf } from '../src/search/query.ts'
 import { ReadError } from '../src/v2-seams.ts'
 import { type Harness, sleep, startHarness, tempHome } from './helpers.ts'
 
@@ -878,6 +880,50 @@ test('a trailing emoji stays whole at the snippet limit', async () => {
   const [hit] = (await createSearchService(s).query(q('pear'))).hits
   expect(hit?.snippet).toBe('pear ' + 'a'.repeat(294) + '…')
   expect(hit?.marks).toEqual([[0, 4]])
+})
+
+const CLUSTERS = ['🇺🇸', '👨‍👩‍👧', '👍🏽']
+
+test.each(CLUSTERS)('a multi-code-point character (%s) is never split at the end of a snippet', async (cluster) => {
+  for (let k = 1; k < cluster.length; k++) {
+    const s = open()
+    // `cluster` straddles the 300-unit limit by k units
+    s.addMessage(msg({ text: 'pear ' + 'a'.repeat(300 - 5 - k) + cluster + ' tail' }))
+    const [hit] = (await createSearchService(s).query(q('pear'))).hits
+    expect(hit?.snippet).toBe('pear ' + 'a'.repeat(300 - 5 - k) + '…')
+    expect(hit?.marks).toEqual([[0, 4]])
+  }
+})
+
+test.each(CLUSTERS)('a multi-code-point character (%s) is never split at the start of a snippet', async (cluster) => {
+  for (let k = 1; k < cluster.length; k++) {
+    const s = open()
+    // the 60-unit lead-in begins k units into `cluster`
+    const m = 59 + k - cluster.length
+    s.addMessage(msg({ text: `${'a'.repeat(40)}${cluster}${'a'.repeat(m)}.pear tail` }))
+    const [hit] = (await createSearchService(s).query(q('pear'))).hits
+    expect(hit?.snippet.startsWith(`…${cluster}`)).toBe(true)
+    const [x, y] = hit?.marks[0] ?? [0, 0]
+    expect(hit?.snippet.slice(x, y)).toBe('pear')
+  }
+})
+
+test('a snippet with many highlights never ends in a lone surrogate or half a character', () => {
+  const marked = Array.from({ length: 98 }, () => `${SENTINEL_OPEN}go${SENTINEL_CLOSE}`).join(' ')
+  for (const pad of [0, 1, 2, 3, 4, 5, 6, 7]) {
+    const { snippet } = windowOf(`${marked} ${'x'.repeat(pad)}${'👍🏽🇺🇸👨‍👩‍👧'.repeat(10)}`)
+    expect(/[\ud800-\udbff]$/.test(snippet.replace(/…$/, ''))).toBe(false)
+  }
+})
+
+test('a window start inside a character that began over 32 units earlier keeps that character whole', () => {
+  // a family joined by ZWJs, then a long run of combining marks on its last member: one character far wider than 32 units
+  const wide = `👨‍👩‍👧${'\u0301'.repeat(80)}`
+  const text = `${'a'.repeat(10)} ${wide}${'b'.repeat(12)}${SENTINEL_OPEN}pear${SENTINEL_CLOSE} tail`
+  const { snippet, marks } = windowOf(text)
+  expect(snippet.startsWith(`…${wide}`)).toBe(true)
+  const [x, y] = marks[0] ?? [0, 0]
+  expect(snippet.slice(x, y)).toBe('pear')
 })
 
 test('a second restart after search table loss recovers message and file contents', async () => {

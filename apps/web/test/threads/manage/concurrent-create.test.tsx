@@ -27,7 +27,7 @@ it('keeps the name for retry if a competing sync confirms a different creation',
   )
 })
 
-it('does not accept a competing creation with the same name and different notifications', async () => {
+it('does not accept a competing creation with the same name and different notifications, and a second Create is refused as a taken name', async () => {
   const client = setup()
   const apply = client.patchConfig.bind(client)
   vi.spyOn(client, 'patchConfig').mockImplementationOnce(async (patch) => {
@@ -41,13 +41,15 @@ it('does not accept a competing creation with the same name and different notifi
   const name = screen.getByLabelText('Name') as HTMLInputElement
   fireEvent.change(name, { target: { value: 'Lunar notes' } })
   fireEvent.click(screen.getByRole('button', { name: 'Create thread' }))
-  expect((await screen.findByRole('alert')).textContent).toMatch(/try again/i)
+  // the other creation now holds the name: the form says so (no duplicate row is made) and stays open with the typed name
+  await vi.waitFor(() =>
+    expect(screen.getByTestId('thread-name-issue').textContent).toMatch(/already called "Lunar notes"/),
+  )
   expect(close).not.toHaveBeenCalled()
   expect(name.value).toBe('Lunar notes')
 
   fireEvent.click(screen.getByRole('button', { name: 'Create thread' }))
-  await vi.waitFor(() => expect(close).toHaveBeenCalledWith(false))
+  expect(close).not.toHaveBeenCalled()
   const created = client.store.getState().threads.filter((t) => t.name === 'Lunar notes')
-  expect(created.map((t) => t.notify)).toEqual(['off', 'all'])
-  expect(new Set(created.map((t) => t.id)).size).toBe(2)
+  expect(created.map((t) => t.notify)).toEqual(['off'])
 })

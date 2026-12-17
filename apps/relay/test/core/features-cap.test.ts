@@ -17,6 +17,7 @@ import {
   ReadyFrame,
   readyFeaturesFor,
   SHARE_FEATURE,
+  SLACK_BOT_READ_FEATURE,
   signChallenge,
   THREAD_TRACE_PAGE_FEATURE,
   UNDO_FEATURE,
@@ -282,5 +283,19 @@ describe('the relay feature list past 20 (ready-64/1)', () => {
       .app()
       .connect()
     expect(appReady.features).toContain(THREAD_TRACE_PAGE_FEATURE)
+  })
+})
+
+describe('the Slack bot read feature (#1812)', () => {
+  it('is in a wide ready, within the cap, and an older bridge keeps its frozen twenty', async () => {
+    const wide = await (async () => (await helloWith(['schedules/1', READY_WIDE_FEATURE])).sent)()
+    const features = (wide.find((f) => f.type === 'ready')?.features ?? []) as string[]
+    expect(features).toContain(SLACK_BOT_READ_FEATURE)
+    expect(features.length).toBeLessThanOrEqual(FEATURES_MAX)
+    await relay?.stop()
+    relay = null
+    const old = (await helloWith(['schedules/1'])).sent.find((f) => f.type === 'ready')?.features as string[]
+    expect(old).toHaveLength(FEATURES_MAX_V1)
+    expect(old).not.toContain(SLACK_BOT_READ_FEATURE)
   })
 })

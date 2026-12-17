@@ -1,0 +1,347 @@
+title: Weekly sync with Dana
+date: 2026-03-02
+tags: [work, meetings]
+%%
+title: "Q&A: what's next for the garden"
+created: 2026-04-11
+status: draft
+%%
+title: Recipe - grandma's lentil soup
+tags:
+  - cooking
+  - family
+%%
+description: Meeting notes: Q3 planning, budget and hires
+date: 2026-07-01
+%%
+author: @me
+title: Scratch
+%%
+title: Standup 10:30
+time: 10:30
+%%
+title: [Draft] Move to Lisbon
+status: draft
+%%
+rating: *****
+title: The Bear S3
+%%
+title: C# async notes
+tags: [code, dotnet]
+%%
+tags:
+- reading
+- 2026
+title: Books to read
+%%
+aliases: ["Mom's birthday", "Birthday - Mom"]
+date: 2026-05-14
+%%
+title: Car service
+due date: 2026-09-01
+cost: 340
+%%
+título: Viaje a Sevilla
+fecha: 2026-10-03
+%%
+title: Ideas
+confidential: false
+%%
+title: Old phone setup
+archived: no
+%%
+status: living
+updated: 2026-11-30
+source: [[phone-setup]]
+%%
+title: Tax 2025
+status: in progress
+related:
+  - "[[receipts]]"
+  - "[[accountant]]"
+%%
+summary: >
+  Long-running notes about the house renovation,
+  including quotes and contractor contacts.
+status: living
+%%
+title: Running log
+cssclass: wide
+%%
+title: Kids' school contacts
+tags: family, school
+%%
+description: "Notes from the call: next steps"
+%%
+title: Book club — November
+host: Priya
+book: "Piranesi"
+%%
+title: Home network
+ip: 192.168.1.1
+wifi: guest only
+%%
+title: Habit tracker
+habits: {reading: yes, gym: no}
+%%
+title: Vet visit
+pet: Miso
+weight: 4.2kg
+next: 2027-01-15
+%%
+title: Quotes I like
+source: https://example.com/quotes?a=1&b=2
+%%
+title: Interview prep
+company: Acme, Inc.
+stage: onsite
+%%
+title: Grocery list
+%%
+created: 2026-02-02T09:15:00
+modified: 2026-02-03T18:40:12+01:00
+%%
+title: Notes on "Thinking, Fast and Slow"
+%%
+title: 2026 goals
+status: stub
+%%
+title: Dentist
+when: Tue 3pm
+where: Main St.
+%%
+title: Project Falcon kickoff
+attendees:
+  - name: Sam
+    role: PM
+  - name: Lee
+    role: eng
+%%
+title: Password manager migration
+done: false
+%%
+title: Workout plan
+days: [mon, wed, fri]
+%%
+title: Weird spacing note
+tags:   [a,  b]
+%%
+title: Holiday cards
+list:
+    - Aunt Rose
+    - The Parks
+%%
+title: Lunch spots
+# TODO add more
+area: downtown
+%%
+title: Bike repair
+status: done
+%%
+title: Podcast ideas
+status: someday
+%%
+title: Electricity bill dispute
+status: waiting
+ref: "#44812"
+%%
+title: Emoji test 🎉
+mood: 😊
+%%
+title: German vocab
+words: Haus, Baum, Fenster
+%%
+title: Flight to NYC
+flight: UA 123
+seat: 14C
+%%
+title: Doctor notes
+type: health
+%%
+title: Coffee experiments
+grind: 18
+ratio: "1:16"
+%%
+title: Meeting w/ landlord
+issue: leak in bathroom: getting worse
+%%
+title: Camping checklist
+items:
+- tent
+- stove
+- headlamp
+%%
+title: Startup ideas
+score: 7/10
+%%
+title: Movie night
+picks: The Thing; Alien; Arrival
+%%
+title: Language exchange
+partner: Yuki (Tokyo)
+%%
+id: 20260312-1405
+title: Zettel on habits
+%%
+title: Moving boxes
+count: 42
+%%
+title: Insurance
+policy no: AB-12345
+renewal: 2027-03-01
+%%
+title: Annual review
+period: 2026
+status: final
+%%
+title: Draft email to team
+to: team@example.com
+%%
+title: Climbing grades
+v-scale: V3
+%%
+title: 'Single-quoted title'
+%%
+title: Daily log
+weather: rainy, 12°C
+%%
+title: Ticket notes
+priority: P2
+assignee:
+%%
+title: Shopping
+budget: $200
+%%
+title: Hike — Mt Tam
+distance: 12 km
+elevation: 600m
+%%
+title: Old project notes
+status: complete
+%%
+title: Reading list (fiction)
+%%
+title: Linux tips
+command: "grep -rn 'foo' ."
+%%
+title: Spanish class
+level: B1
+teacher: Ana
+%%
+title: Car loan
+rate: 4.9%
+%%
+title: Wedding planning
+date: 2027-06-12
+venue: TBD
+%%
+title: Questions for the doctor?
+%%
+title: Bookmarks
+links:
+  - https://example.org
+  - https://example.net
+%%
+title: Song lyrics draft
+key: G major
+bpm: 96
+%%
+title: Fridge inventory
+updated: today
+%%
+title: Ideas (unsorted)
+%%
+title: Gift ideas: Dad
+%%
+title: Night shift schedule
+shift: 22:00-06:00
+%%
+title: Home lab
+os: Ubuntu 24.04
+ram: 32GB
+%%
+title: Bread
+hydration: 75%
+starter: yes
+%%
+title: Bills
+autopay: on
+%%
+title: Book notes
+rating: 4
+finished: true
+%%
+title: Old apartment
+moved out: 2025-08-31
+%%
+title: Plants
+watering: every 3 days
+%%
+title: Laptop
+warranty: until 2027
+%%
+title: Volunteering
+org: Food bank
+hours: 4
+%%
+title: Q4 OKRs
+owner: me
+status: active
+%%
+title: Snippets
+lang: python
+%%
+title: Lecture 5 — Thermodynamics
+course: PHYS 201
+%%
+title: Running shoes
+brand: "Hoka"
+km: 512
+%%
+title: Draft
+publish: false
+%%
+title: Family tree
+generations: 4
+%%
+title: Cleaning rota
+week: A
+%%
+title: Event: Sam's farewell
+%%
+title: Thoughts on remote work
+%%
+title: Tea
+favourite: sencha
+%%
+title: Accessibility notes
+wcag: 2.2 AA
+%%
+title: Board games
+own:
+  - Catan
+  - Wingspan
+want:
+  - Root
+%%
+title: Moving checklist
+status: living
+confidential: no
+archived: false
+%%
+title: Code review notes
+pr: "#1234"
+%%
+title: Journal
+mood: ok
+energy: 3/5
+%%
+title: Old notes
+status: retired-ish
+%%
+title: Photography
+camera: Fuji X-T4
+lens: 23mm f/2
+%%
+title: Night sky
+moon: waxing

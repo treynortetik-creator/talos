@@ -15,6 +15,7 @@ import {
   agentsForSession,
   agentsSnapshotBytes,
   agentsSnapshotFromEngine,
+  backgroundStopCount,
   CappedAgentsSnapshot,
   CONSUMABLE_FRAME_TYPES,
   canStopAgent,
@@ -459,6 +460,23 @@ describe('shared helpers', () => {
     source: SessionStateT['source'] = 'mod',
     session_id = 'sess_1',
   ): SessionStateT => ({ session_id, source, capabilities: caps, rate_limits: [], surfaces: [], at: AT })
+  it('backgroundStopCount: live or unknown-but-stoppable background rows of this SDK Main session', () => {
+    const main = { ...st(['compact', 'stop'], 'hooks'), scope: 'main' as const }
+    const rows = [
+      row({ id: '1', kind: 'shell', type: 'shell', background: true }),
+      row({ id: '2', kind: 'shell', type: 'shell', background: true, status: 'unknown' }),
+      row({ id: '3', background: true, status: 'waiting' }),
+      row({ id: '4', background: false }), // a foreground subagent
+      row({ id: '5', kind: 'shell', type: 'shell', background: true, status: 'completed', stoppable: false }),
+      row({ id: '6', kind: 'shell', type: 'shell', background: true, stoppable: false }),
+    ]
+    expect(backgroundStopCount(snap(rows), main)).toBe(3)
+    expect(backgroundStopCount(snap(rows, { can_stop: false }), main)).toBe(0)
+    expect(backgroundStopCount({ ...snap(rows), session_id: 'sess_other' }, main)).toBe(0)
+    expect(backgroundStopCount(snap(rows), st(['compact'], 'mod'))).toBe(0) // not SDK Main's state
+    expect(backgroundStopCount(snap(rows), undefined)).toBe(0)
+    expect(backgroundStopCount(undefined, main)).toBe(0)
+  })
   it('canStopAgent: can_stop snapshot of THIS session, row stoppable and live, a live mod state', () => {
     const s = snap([row(), row({ id: 'off', stoppable: false }), row({ id: 'done', status: 'completed' })])
     expect(canStopAgent(s, 'a1', st(['stop']))).toBe(true)
@@ -471,6 +489,35 @@ describe('shared helpers', () => {
     expect(canStopAgent(s, 'missing', st(['stop']))).toBe(false)
     expect(canStopAgent(undefined, 'a1', st(['stop']))).toBe(false)
     expect(canStopAgent(s, 'a1', undefined)).toBe(false)
+  })
+  const mainState = (
+    caps: SessionStateT['capabilities'] = ['compact'],
+    over: Partial<SessionStateT> = {},
+  ): SessionStateT => ({
+    ...st(caps, 'hooks'),
+    scope: 'main',
+    ...over,
+  })
+  it('canStopAgent accepts SDK Main rows with a live stoppable row', () => {
+    const s = snap([row()])
+    expect(canStopAgent(s, 'a1', mainState(['compact']))).toBe(true)
+    expect(canStopAgent(s, 'a1', mainState(['stop']))).toBe(true)
+    expect(canStopAgent({ ...s, can_stop: false }, 'a1', mainState())).toBe(false)
+    expect(canStopAgent(s, 'a1', mainState([]))).toBe(false) // no epoch yet: Main offers nothing
+    expect(canStopAgent(s, 'a1', mainState(['compact'], { session_id: 'sess_other' }))).toBe(false)
+    expect(canStopAgent(s, 'a1', { ...mainState(), scope: { thread_id: 'th_aaaaaaaaaaaaaaaaaaaa' } })).toBe(false)
+    expect(canStopAgent(s, 'a1', { ...mainState(), source: 'statusline' })).toBe(false)
+  })
+  it('canStopAgent still refuses an ended or unstoppable row on SDK Main, but accepts an unknown one the host marks stoppable', () => {
+    const s = snap([
+      row({ id: 'off', stoppable: false }),
+      row({ id: 'done', status: 'completed' }),
+      row({ id: 'u', status: 'unknown', stoppable: false }),
+      row({ id: 'quiet', status: 'unknown', stoppable: true }),
+    ])
+    for (const id of ['off', 'done', 'u', 'missing']) expect(canStopAgent(s, id, mainState())).toBe(false)
+    expect(canStopAgent(s, 'quiet', mainState())).toBe(true)
+    expect(canStopAgent(s, 'quiet', st(['stop']))).toBe(false) // a mod's unknown row is never stoppable
   })
   it('agentsForSession: a snapshot of another session than the state is not drawn', () => {
     const s = snap([row()])

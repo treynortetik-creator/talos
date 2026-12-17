@@ -376,7 +376,11 @@ struct GraceUpdateTests {
     #expect(r.audit().contains("auto_update healthy version=1.5.0"), "\(r.audit())")
     #expect(!r.log().contains("--rollback") && r.head() == r.b)
     next.tick()
-    #expect(r.posts.get().last?.hasPrefix("Talos updated to 1.5.0") == true, "\(r.posts.get())")
+    // the rig's checkout has no kit, so the swap's kit step warned (#1893): that is the third line, after the "updated" line
+    let posts = r.posts.get()
+    #expect(posts.count == 3, "\(posts)")
+    #expect(posts[1].hasPrefix("Talos updated to 1.5.0"), "\(posts)")
+    #expect(posts[2].hasPrefix("Updated to 1.5.0, but your agent's tools could not be updated"), "\(posts)")
   }
 
   /// It cannot pass falsely: a bridge on the release's commit by the time of the check, but NOT when the old app looked (it ran older code and

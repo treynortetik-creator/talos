@@ -14,6 +14,7 @@ import { CURTAIN_TITLE, CurtainSheet } from '../curtain/CurtainSheet.tsx'
 import { useCurtainAvailable } from '../curtain/entry.tsx'
 import { usePaneMenuItems } from '../panes/Panes.tsx'
 import { ThreadEditor } from './manage/ThreadEditor.tsx'
+import { useThreadLimit } from './manage/threadLimit.ts'
 import { focusMenuItem, menuNavigation } from './menu-navigation.ts'
 import { overviewPath, useLegacySettingsLink } from './overview/paths.ts'
 
@@ -194,6 +195,8 @@ export function NewThread({
   const btn = useRef<HTMLButtonElement>(null)
   // After a thread is made the caller decides what comes next (often opening it), so focus is left alone then.
   const made = useRef(false)
+  const limit = useThreadLimit()
+  const hint = limit.full ? `Add a thread. ${limit.note}` : compact ? 'Add a thread' : undefined
   return (
     <>
       <button
@@ -201,7 +204,7 @@ export function NewThread({
         type="button"
         data-testid={compact ? 'new-thread' : 'new-thread-bottom'}
         aria-label={compact ? 'Add a thread' : undefined}
-        title={compact ? 'Add a thread' : undefined}
+        title={hint}
         onClick={() => {
           made.current = false
           setOpen(true)

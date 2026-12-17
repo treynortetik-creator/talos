@@ -55,6 +55,7 @@ describe('CONFIG_TRUST_KEYS', () => {
       'always_allow_tools',
       'settings_lock',
       'dev.thread_fence',
+      'slack_auto_reply',
       'threads',
     ])
   })

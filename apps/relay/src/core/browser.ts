@@ -188,7 +188,7 @@ export class BrowserRouter {
     this.h.sendBridge(raw)
   }
 
-  /** `browser.frame`, `browser.tabs` or `browser.closed` from the Mac: only to the socket the id is bound to. */
+  /** `browser.frame`, `browser.tabs`, `browser.install` or `browser.closed` from the Mac: only to the socket the id is bound to. */
   onBridge(frame: { type: string; view_id: string; seq?: number; jpeg?: string }, raw: Record<string, unknown>): void {
     const sub = this.subs.get(frame.view_id)
     if (!sub) return // an id nobody opened here, or one already ended: dropped
@@ -199,7 +199,7 @@ export class BrowserRouter {
       this.drop(frame.view_id)
       return
     }
-    if (frame.type === 'browser.tabs') {
+    if (frame.type === 'browser.tabs' || frame.type === 'browser.install') {
       h.sendToApp(sub.socketId, raw) // no picture: no credit, no window
       return
     }

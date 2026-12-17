@@ -18,6 +18,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import {
+  GAZETTEER_FORMAT,
   gazetteerPath,
   loadGazetteer,
   MAX_POINTERS,
@@ -151,6 +152,25 @@ describe('the matcher gives what the hook gives', () => {
     expect(loadGazetteer(join(tmp, 'bad.json'))).toBeNull()
     writeFileSync(join(tmp, 'v2.json'), JSON.stringify({ version: 2, notes: [] }))
     expect(loadGazetteer(join(tmp, 'v2.json'))).toBeNull()
+  })
+  test('a gazetteer of another format is refused by the matcher and by the hook (#2021 R2-2), a current one is read by both', () => {
+    const text = 'ask about Mara Quill'
+    const good = readFileSync(gazFile, 'utf8')
+    const parsed = JSON.parse(good) as Record<string, unknown>
+    expect(parsed.format).toBe(GAZETTEER_FORMAT) // the builder and the readers agree on the current format
+    expect(hookPaths(text, 'fmt-ok')).toEqual(['wiki/people/mara-quill.md'])
+    try {
+      for (const [i, format] of [2, 4, undefined, '3'].entries()) {
+        const old = join(tmp, `old-${i}.json`)
+        writeFileSync(old, JSON.stringify({ ...parsed, format }))
+        expect(loadGazetteer(old), `ts, format ${String(format)}`).toBeNull()
+        writeFileSync(gazFile, JSON.stringify({ ...parsed, format }))
+        expect(hookPaths(text, `fmt-${i}`), `hook, format ${String(format)}`).toEqual([])
+      }
+    } finally {
+      writeFileSync(gazFile, good)
+    }
+    expect(hookPaths(text, 'fmt-again')).toEqual(['wiki/people/mara-quill.md'])
   })
   test('the fixture covers what it should', () => {
     expect(cases.length).toBeGreaterThanOrEqual(25)
@@ -337,18 +357,28 @@ describe('the sanitizer and the date give what the hook gives', () => {
       '---\ntitle: A\n---\nupdated: 2026-11-03',
       'no frontmatter\nupdated: 2026-11-03',
       '---\n\ntitle: A\nupdated: 2026-02-03\n---\n',
+      '\ufeff---\ntitle: A\nupdated: 2026-11-04\n---\nbody',
+      '\ufeff---  \r\ntitle: A\r\ncreated: 2026-05-06\r\n---\r\nbody',
     ]
     const dir = join(agent, 'wiki', 'dates')
     mkdirSync(dir, { recursive: true })
     for (const [i, t] of texts.entries()) writeFileSync(join(dir, `d${i}.md`), t)
     const r = py([
       '-c',
-      "import sys, json, importlib.util as u; sys.path.insert(0,'hooks'); sp=u.spec_from_file_location('mr','hooks/memory-reflex.py'); m=u.module_from_spec(sp); sp.loader.exec_module(m); print(json.dumps([m.note_date('wiki/dates/d%d.md' % i) for i in range(5)]))",
+      "import sys, json, importlib.util as u; sys.path.insert(0,'hooks'); sp=u.spec_from_file_location('mr','hooks/memory-reflex.py'); m=u.module_from_spec(sp); sp.loader.exec_module(m); print(json.dumps([m.note_date('wiki/dates/d%d.md' % i) for i in range(7)]))",
     ])
     expect(r.status, r.stderr).toBe(0)
     const fromPython = JSON.parse(r.stdout) as string[]
     expect(texts.map(noteDate)).toEqual(fromPython)
-    expect(fromPython).toEqual(['updated 2026-11-03', 'created 2026-09-01', 'undated', 'undated', 'updated 2026-02-03'])
+    expect(fromPython).toEqual([
+      'updated 2026-11-03',
+      'created 2026-09-01',
+      'undated',
+      'undated',
+      'updated 2026-02-03',
+      'updated 2026-11-04',
+      'created 2026-05-06',
+    ])
   })
   test('edit distance of exactly one', () => {
     expect([

@@ -413,6 +413,12 @@ not yet read or an app page. Nothing is removed in the hour after the setting ch
 thread what the change will remove. A removed file's sidecar stays, so the app says "removed after N days" instead of an
 error, and each sweep that removes something logs one `media retention removed` line (files, bytes, the oldest date).
 
+Library pins (#1819): the owner pins a page or file from its card in a chat (Pin in Library) or unpins it in the Library's Pinned
+section. The list is config `library_pins` (id, kind `file` or `page`, title, path, pinned_at; newest first, at most 200; a 201st pin is refused in the app, nothing is evicted), written by
+the app's signed `config.patch`, so every device shows the same list. The agent cannot write it (a proposal is refused by name); it
+reads it with the `library_pinned` tool, which answers `{"pinned": [{id, title, path, pinned_at}]}` and is allowed in scheduled jobs.
+`path` is where the app opens it: `/media/<id>` for a file, `/p/<id>` for a published page.
+
 Unsent outbox rows are retried on every reconnect. A reply, a card and a card update are kept until the relay takes them,
 however long it is away; one is given up on only when it is over 30 days old and the relay has been offered it 20 times
 with no answer either way. Any other row, and the bridge's own notices, are given up on after 7 days. A row the relay refuses for good, or one too large to
@@ -689,7 +695,7 @@ list `custom-themes/1`. Everything else is refused by name or by the closed list
   A new thread is `threads.<new_id>`: the bridge fills in the rest (an agent thread at the end of the list, notify all,
   dated when it is applied; its icon and topic show on the card). Past 20 active agent threads a proposal
   still goes ahead, and the agent is told in a warning to check with the owner (Pantheon 2026-11-15; trust mode skips the
-  warning); 40 threads in all, archived ones included, is the config's own limit and still refuses. One proposal counts its own
+  warning); 40 threads in all, archived ones included, is the limit and still refuses (the schema reads up to 500; #1825 lifts the total cap later). One proposal counts its own
   new threads and any thread it brings back from the archive against both. Archiving a
   dedicated thread adds a second line to the card, `own session: dedicated → shared`, because the write switches it off; the
   undo lists both. Archiving is for agent-made threads

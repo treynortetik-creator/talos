@@ -64,7 +64,7 @@ export function watchForBanner(
       const m = [...rows].reverse().find((row) => row.author === 'agent' && !priorIds.has(row.id))
       if (!m || fired.has(m.id)) continue
       const time = Date.parse(m.created_at)
-      if (!Number.isFinite(time) || now() - time > FRESH_REPLY_MS) continue
+      if (!Number.isFinite(time) || now() + (s.clockOffset ?? 0) - time > FRESH_REPLY_MS) continue
       fired.add(m.id)
       found.push({
         time,

@@ -263,3 +263,26 @@
     color: var(--text);
   }
 }
+
+/* Increase contrast (macOS Accessibility, Windows contrast preference): secondary text, borders and accent text move toward the
+   ink. Declared last so each block wins over its twin above; a custom theme's own inline colours still win over these. */
+@media (prefers-contrast: more) {
+  :root[data-brand="talos"],
+  :root[data-brand="talos"][data-theme="light"] {
+    --text-2: #3b2e22; /* 11:1 on cream */
+    --line: #6e5c47; /* 5:1 on cream */
+    --accent-text: #7a2f08;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root[data-brand="talos"]:not([data-theme="light"]) {
+      --text-2: #dccfba; /* 12:1 on black */
+      --line: #8c7b66; /* 4.7:1 on black */
+      --accent-text: #f29a62;
+    }
+  }
+  :root[data-brand="talos"][data-theme="dark"] {
+    --text-2: #dccfba;
+    --line: #8c7b66;
+    --accent-text: #f29a62;
+  }
+}

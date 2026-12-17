@@ -5,6 +5,7 @@ items from the queue; it never writes a note.
 An open `- [ ]` item leaves the queue (its text goes to memory/dream/QUEUE-cleared-<date>.md with the reason; its `dq:` key stays
 in QUEUE.md so the same finding is not queued again) when:
   - its target note is now frozen (common.is_frozen: a status, or the configured folders and ages)         -> AUTO-REJECTED
+  - a note it names is now confidential or archived (never brought up unasked: the item, with its quotes, leaves the queue)  -> AUTO-REJECTED
   - its target note, its quoted text, its `old:` text (when the item has one), or for a link item the note it was to
     be added to, is gone, or the link is already there                            -> AUTO-RESOLVED
   - it repeats an earlier open item with the same `dq:` key                       -> DEDUPED (the earlier one stays)
@@ -28,6 +29,7 @@ QUOTE_RE = re.compile(r'^  - quote ([AB]) \((.+?):[^:)]*\): "(.*)"\s*$')
 OLD_RE = re.compile(r'^  - old: "(.*)"\s*$')
 FROM_RE = re.compile(r"^  - from: \[\[([^\]]+)\]\](?: -> \[\[([^\]]+)\]\])?")
 CLEARED_NOTE = "cleared-dedup-keys"
+PRIVATE_WORDS = "now private"
 
 
 def split_items(lines):
@@ -74,6 +76,8 @@ def check_item(block, slugs):
             return "AUTO-RESOLVED", "already fixed: the note the link was to go in no longer exists"
         if len(paths) != 1 or not to:
             return None
+        if C.is_private_note(paths[0]):
+            return "AUTO-REJECTED", "target is %s (confidential or archived)" % PRIVATE_WORDS
         text = C.readable_text(C.rel(paths[0]), wiki_only=True)
         if text is None:
             return None
@@ -84,6 +88,8 @@ def check_item(block, slugs):
         return None
     for which, f, q in quotes:
         rel = f.replace(os.sep, "/")
+        if rel.startswith(C.WIKI_REL + "/") and rel.endswith(".md") and not C.is_personal_path(os.path.join(C.ROOT, rel)) and C.is_private_note(rel):
+            return "AUTO-REJECTED", "target is %s (confidential or archived)" % PRIVATE_WORDS
         if not C.allowed_input(rel):                         # private, odd or outside: never opened, the item stays
             return None
         text = C.readable_text(rel)
@@ -117,8 +123,11 @@ def recheck_text(qtext):
             seen.add(key)
         if not r:
             continue
+        text = "\n".join(lines[s:e])
+        if PRIVATE_WORDS in r[1]:          # the log keeps no quote or claim from a note that is now confidential or archived
+            text = "%s: (the note is now confidential or archived; the details are not kept)%s" % (m.group(0), "  <!-- dq:%s -->" % key if key else "")
         cleared.append({"run": m.group(3), "id": m.group(2), "type": m.group(1), "verdict": r[0], "reason": r[1],
-                        "key": "" if r[0] == "DEDUPED" else key, "text": "\n".join(lines[s:e])})
+                        "key": "" if r[0] == "DEDUPED" else key, "text": text})
         drop.update(range(s, e))
     if not cleared:
         return qtext, []

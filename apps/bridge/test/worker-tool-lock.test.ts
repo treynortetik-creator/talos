@@ -27,6 +27,7 @@ const HOW = {
   config_propose: 'locked',
   create_thread: 'locked',
   handoff: 'locked',
+  slack_reply: 'locked',
   read_thread: 'locked',
   publish_page: 'locked',
   card_result: 'card',
@@ -39,6 +40,7 @@ const HOW = {
   wake_me: 'via-main',
   settings_read: 'via-main',
   set_thread_instructions: 'via-main',
+  slack_whoami: 'via-main',
   restart_main: 'lead-only',
   fleet_send: 'lead-only',
   fleet_status: 'lead-only',
@@ -284,7 +286,13 @@ describe('every tool a worker is given is held to its own thread', () => {
     for (const name of named('via-main')) {
       test(`${name} is forwarded to the main bridge over the socket, with no thread in it (the scoping is the next describe)`, async () => {
         const { ctx, rpcs, touched } = fakeCtx()
-        const r = await callTool(ctx, name, { run_id: 'r1', ok: true, summary: 's', id: 'job' })
+        const r = await callTool(ctx, name, {
+          run_id: 'r1',
+          ok: true,
+          summary: 's',
+          id: 'job',
+          connection: 'cn_0123456789abcdefghijAB',
+        })
         expect(r.isError).toBeFalsy()
         expect(rpcs).toHaveLength(1)
         expect(rpcs[0]?.tool).toBe(name)

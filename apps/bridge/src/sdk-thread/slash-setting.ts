@@ -9,15 +9,25 @@ import type { SlashAnswer } from './slash.ts'
 export interface SlashSettings {
   setModel(model: string | null): Promise<void>
   setEffort(level: string | null): Promise<void>
+  /** The model Main starts with next time (the saved one), or null for the default. */
+  savedModel(): string | null
+  /** The model the live session runs now: the one last set, else the one the CLI reported when it started; undefined when it runs the default and none was reported. */
+  liveModel(): string | undefined
 }
 
 const WORDS = {
   badModel: 'Pick a model, such as /model sonnet.',
   badEffort: `Pick an effort level: ${DOCUMENTED_EFFORTS.join(', ')} or auto.`,
   model: (m: string) => `Set model to ${m}. It stays set across restarts.`,
-  modelDefault: 'Set model to the default. It stays set across restarts.',
+  modelDefault: 'Set model to the default. Nothing is saved: a restart resumes with the model this session last used.',
   effort: (l: string) => `Set effort to ${l}. It stays set across restarts.`,
   effortAuto: 'Set effort to automatic. It stays set across restarts.',
+  modelKept: (m: string) => `Model: ${m}. Main keeps it after a restart.`,
+  modelDiffers: (live: string, saved: string) => `Model now: ${live}. Saved for the next start: ${saved}.`,
+  modelNothingSaved: (live: string | null) =>
+    `Model now: ${live ?? 'the default'}. Nothing is saved: a restart resumes with the model this session last used.`,
+  modelUnread: (live: string | null) =>
+    `Model now: ${live ?? 'the default'}. Couldn't read the saved model, so what the next start uses is not known.`,
   failed: (what: string) => `Couldn't change the ${what}. Nothing was saved.`,
 }
 
@@ -45,4 +55,17 @@ export async function answerSetting(
     return { ok: false, text: WORDS.failed('effort') }
   }
   return { ok: true, text: auto ? WORDS.effortAuto : WORDS.effort(args) }
+}
+
+/** The answer to a bare `/model` on a host that keeps the model: the model running now and the saved one Main restarts with (the CLI's own text calls it this session only). */
+export function answerModelNow(settings: SlashSettings): SlashAnswer {
+  const live = settings.liveModel() ?? null
+  let saved: string | null
+  try {
+    saved = settings.savedModel()
+  } catch {
+    return { ok: true, text: WORDS.modelUnread(live) }
+  }
+  if (!saved) return { ok: true, text: WORDS.modelNothingSaved(live) }
+  return { ok: true, text: live === null || live === saved ? WORDS.modelKept(saved) : WORDS.modelDiffers(live, saved) }
 }

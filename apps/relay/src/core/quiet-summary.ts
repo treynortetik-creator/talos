@@ -22,7 +22,14 @@ const MAX_TRIES = 5
 const MAX_CARD_IDS = 200
 
 /** `replies` is the total; `by` splits it per thread (older saved state has no `by`: its replies are all unattributed). */
-export type QuietHeld = { replies: number; by: Record<string, number>; cards: string[]; tries: number }
+export type QuietHeld = {
+  replies: number
+  by: Record<string, number>
+  /** Of `by`, the replies that ended waiting on the owner (kept only when there are some). */
+  ny?: Record<string, number>
+  cards: string[]
+  tries: number
+}
 
 const empty = (): QuietHeld => ({ replies: 0, by: {}, cards: [], tries: 0 })
 /** The key for a reply that named no thread. It is not capped by unread, since there is nothing to compare it to. */
@@ -34,12 +41,18 @@ export function readQuietHeld(store: Store): QuietHeld {
   if (!raw) return empty()
   try {
     const v = JSON.parse(raw) as Partial<QuietHeld>
-    const by: Record<string, number> = {}
-    if (v.by && typeof v.by === 'object' && !Array.isArray(v.by))
-      for (const [k, n] of Object.entries(v.by).slice(0, 500)) if (whole(n) > 0) by[k] = whole(n)
+    const counts = (o: unknown): Record<string, number> => {
+      const out: Record<string, number> = {}
+      if (o && typeof o === 'object' && !Array.isArray(o))
+        for (const [k, n] of Object.entries(o).slice(0, 500)) if (whole(n) > 0) out[k] = whole(n)
+      return out
+    }
+    const by = counts(v.by)
+    const ny = counts(v.ny)
     return {
       replies: whole(v.replies),
       by,
+      ...(Object.keys(ny).length ? { ny } : {}),
       cards: Array.isArray(v.cards)
         ? v.cards.filter((x): x is string => typeof x === 'string').slice(0, MAX_CARD_IDS)
         : [],
@@ -72,6 +85,7 @@ export function holdForSummary(store: Store, intent: PushIntent, cfg: AgentConfi
     h.replies += 1
     const key = intent.thread_id ?? NO_THREAD
     h.by[key] = (h.by[key] ?? 0) + 1
+    if (needsYou) h.ny = { ...h.ny, [key]: (h.ny?.[key] ?? 0) + 1 }
   } else if (intent.card_id && !h.cards.includes(intent.card_id) && h.cards.length < MAX_CARD_IDS)
     h.cards.push(intent.card_id)
   else return
@@ -172,8 +186,10 @@ export class QuietSummary {
         continue
       }
       const t = cfg.threads.find((x) => x.id === id)
-      if (t?.notify === 'off' || t?.notify === 'needs_you') continue
-      total += Math.min(n, ownValue(unread, id) ?? 0)
+      if (t?.notify === 'off') continue
+      // a thread now set to "needs you only" is still told about the replies that were waiting on the owner
+      const count = t?.notify === 'needs_you' ? Math.min(n, ownValue(held.ny ?? {}, id) ?? 0) : n
+      total += Math.min(count, ownValue(unread, id) ?? 0)
     }
     return total
   }
@@ -183,9 +199,12 @@ export class QuietSummary {
     const cur = readQuietHeld(this.d.store)
     const by: Record<string, number> = {}
     for (const [k, n] of Object.entries(cur.by)) if (n - (sent.by[k] ?? 0) > 0) by[k] = n - (sent.by[k] ?? 0)
+    const ny: Record<string, number> = {}
+    for (const [k, n] of Object.entries(cur.ny ?? {})) if (n - (sent.ny?.[k] ?? 0) > 0) ny[k] = n - (sent.ny?.[k] ?? 0)
     writeQuietHeld(this.d.store, {
       replies: Math.max(0, cur.replies - sent.replies),
       by,
+      ...(Object.keys(ny).length ? { ny } : {}),
       cards: cur.cards.filter((id) => !sent.cards.includes(id)),
       tries: 0,
     })

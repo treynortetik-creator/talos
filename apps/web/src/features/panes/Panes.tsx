@@ -54,7 +54,7 @@ export function PaneToolbar({ threadId, cramped = false }: { threadId: string; c
   const wide = useMediaQuery(PANES_QUERY)
   // a header too narrow to name its panes shows none here: they are rows in the thread menu (usePaneMenuItems)
   if (wide && cramped) return null
-  return wide ? <WideToolbar threadId={threadId} /> : <NarrowFiles threadId={threadId} />
+  return wide ? <WideToolbar threadId={threadId} /> : <NarrowFiles threadId={threadId} iconOnly={cramped} />
 }
 
 /** The panes as rows of the thread menu, for a header too narrow to show them by name (owner, 2026-11-15). */
@@ -72,15 +72,22 @@ export function usePaneMenuItems(
 }
 
 /** A tablet: no room for a column beside the chat, so the Library is a sheet, as on a phone. */
-function NarrowFiles({ threadId }: { threadId: string }) {
+function NarrowFiles({ threadId, iconOnly }: { threadId: string; iconOnly: boolean }) {
   const [open, setOpen] = useState(false)
   const button =
     'inline-flex h-9 items-center gap-1.5 rounded-button border border-line px-2.5 text-sm text-text-2 hover:bg-surface-2 hover:text-text'
   return (
     <>
-      <button type="button" aria-haspopup="dialog" onClick={() => setOpen(true)} className={button}>
+      <button
+        type="button"
+        aria-haspopup="dialog"
+        aria-label={iconOnly ? TITLES.library : undefined}
+        title={iconOnly ? TITLES.library : undefined}
+        onClick={() => setOpen(true)}
+        className={button}
+      >
         {ICONS.library({ width: 15, height: 15 })}
-        {TITLES.library}
+        {iconOnly ? null : TITLES.library}
       </button>
       <LibrarySheet threadId={threadId} open={open} onOpenChange={setOpen} />
     </>

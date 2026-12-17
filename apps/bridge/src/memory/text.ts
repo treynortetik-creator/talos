@@ -4,9 +4,10 @@ import { type MemoryLinkT, type RawLink, scanLinks } from '@talos-app/protocol'
 
 /** The frontmatter block at the top of a note, and the body after it. */
 export function splitFrontmatter(text: string): { front: string; body: string } {
-  const m = /^---[ \t]*\r?\n(?:---[ \t]*(?:\r?\n|$)|([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$))/.exec(text)
+  const t = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text // a byte-order mark before the fence is not text
+  const m = /^---[ \t]*\r?\n(?:---[ \t]*(?:\r?\n|$)|([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$))/.exec(t)
   if (!m) return { front: '', body: text }
-  return { front: m[1] ?? '', body: text.slice(m[0].length) }
+  return { front: m[1] ?? '', body: t.slice(m[0].length) }
 }
 
 /** The first `# ` heading outside a fenced code block. */

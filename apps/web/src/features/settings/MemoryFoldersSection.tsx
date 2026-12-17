@@ -63,8 +63,10 @@ export function MemoryFoldersSection({ readOnly }: SectionProps) {
         if (old) {
           // pending edits = ticks that differ from the previous listing's choice; reapply them for folders still present
           const was = new Set(old.chosen.filter((n) => old.folders.some((f) => f.name === n)))
-          for (const n of mine) if (!was.has(n) && d.folders.some((f) => f.name === n)) next.add(n)
           for (const n of was) if (!mine.has(n)) next.delete(n)
+          // the owner's new ticks go on top of the newer choice only up to the limit the relay and the Mac enforce
+          for (const n of mine)
+            if (!was.has(n) && next.size < MEMORY_ROOTS_MAX && d.folders.some((f) => f.name === n)) next.add(n)
         }
         setData(d)
         setPicked(next)
@@ -80,7 +82,7 @@ export function MemoryFoldersSection({ readOnly }: SectionProps) {
     }
   }, [feature, mf])
 
-  const shown = data ? data.chosen.filter((n) => data.folders.some((f) => f.name === n)) : []
+  const shown = data ? [...new Set(data.chosen)].filter((n) => data.folders.some((f) => f.name === n)) : []
   const changed = data !== null && (picked.size !== shown.length || shown.some((n) => !picked.has(n)))
   const save = async () => {
     if (!mf || !data) return
@@ -95,11 +97,21 @@ export function MemoryFoldersSection({ readOnly }: SectionProps) {
       const now = new Set(listed(fresh))
       if (!fresh.error && (was.size !== now.size || [...was].some((n) => !now.has(n)))) {
         const next = new Set(now)
-        for (const n of picked) if (!was.has(n)) next.add(n)
         for (const n of was) if (!picked.has(n)) next.delete(n)
+        let dropped = false
+        for (const n of picked)
+          if (!was.has(n) && fresh.folders.some((f) => f.name === n)) {
+            if (next.size < MEMORY_ROOTS_MAX) next.add(n)
+            else dropped = true
+          }
         setData(fresh)
         setPicked(new Set([...next].filter((n) => fresh.folders.some((f) => f.name === n))))
-        setNote({ text: MEMORY_FOLDERS_TEXT.changedElsewhere, bad: true })
+        setNote({
+          text: dropped
+            ? `${MEMORY_FOLDERS_TEXT.changedElsewhere} ${MEMORY_FOLDERS_TEXT.limit}`
+            : MEMORY_FOLDERS_TEXT.changedElsewhere,
+          bad: true,
+        })
         return
       }
       const d = await mf.set([...picked])

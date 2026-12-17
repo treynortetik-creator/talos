@@ -12,6 +12,7 @@ import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { cn } from '../../ui/cn.ts'
 import { Popover, PopoverAnchor, PopoverContent } from '../../ui/index.ts'
 import { EDGE_PX } from '../phone/edgeSwipe.ts'
+import { withArchiveToggled } from './archiveTree.ts'
 import { useThreadPatch } from './manage/useThreadPatch.ts'
 import { notifyAfterUnmute, rememberNotify } from './prevNotify.ts'
 import { readUpTo } from './readSeq.ts'
@@ -116,7 +117,7 @@ export function ThreadRowMenu({
     }
   }
   const onArchive = async (fromSwipe = false): Promise<boolean> => {
-    const ok = await apply((latest) => latest.map((t) => (t.id === thread.id ? { ...t, archived: !t.archived } : t)))
+    const ok = await apply((latest) => withArchiveToggled(latest, thread.id))
     if (ok && !fromSwipe) setOpen(false)
     return ok
   }

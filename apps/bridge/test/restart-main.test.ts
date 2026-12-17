@@ -17,7 +17,13 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { AgentRequestFile, MAIN_RESTART_CHECK_FILE, MAIN_RESTART_REASONS, newUlid } from '@talos-app/protocol'
+import {
+  AgentRequestFile,
+  MAIN_RESTART_CHECK_FILE,
+  MAIN_RESTART_REASONS,
+  NEEDS_YOU_MAIN_STUCK,
+  newUlid,
+} from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { agentRequestWhy } from '../src/agent-recover.ts'
 import { Bridge } from '../src/bridge.ts'
@@ -703,6 +709,18 @@ describe('the reader and `last`', () => {
     expect(yes).toStartWith(`Main would come back after a restart: yes. ${YES_CHECKED_SENTENCE}`)
     write(h, { will_return: false, reasons: ['too_soon'] })
     expect(checkText(readRestartCheck(h, Date.now()))).not.toContain(YES_CHECKED_SENTENCE)
+  })
+
+  test('a stuck Main (needs_you "not answering") does not hold a restart back: the app\'s own answer decides; a dialog still does (#1786)', () => {
+    const h = home()
+    write(h, { needs_you: { kind: NEEDS_YOU_MAIN_STUCK, since: at } })
+    const r = readRestartCheck(h, Date.now())
+    expect(r.yes).toBe(true)
+    expect(checkText(r)).not.toContain('waiting at')
+    write(h, { will_return: false, reasons: ['someone_typing'], needs_you: { kind: NEEDS_YOU_MAIN_STUCK, since: at } })
+    expect(readRestartCheck(h, Date.now()).sentences).toEqual([REASON_SENTENCES.someone_typing])
+    write(h, { needs_you: { kind: 'folder trust', since: at } })
+    expect(readRestartCheck(h, Date.now()).yes).toBe(false)
   })
 
   test("Main's own needs_you is a reason for no, and says which dialog and since when, even when the app said yes", () => {

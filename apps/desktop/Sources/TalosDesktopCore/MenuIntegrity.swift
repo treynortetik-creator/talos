@@ -107,6 +107,46 @@ public struct MenuRepairBudget: Sendable {
   }
 }
 
+/// Which menus the owner is holding open. AppKit posts begin and end per menu, and a submenu can open inside the menu bar's
+/// tracking, so this counts open menus by identity rather than keeping one flag (an inner end must not look like the outer one).
+/// A missed end must not freeze repairs for good: each event renews a `limit` window, and a menu with no event for that long
+/// counts as closed. `reset` (the app lost focus) closes everything. The clock is handed in so the rules are tested without AppKit.
+@MainActor
+public final class MenuTrackingState {
+  public static let defaultLimit: TimeInterval = 30
+  private let clock: () -> Date
+  private let limit: TimeInterval
+  private var open: Set<ObjectIdentifier> = []
+  private var lastEvent: Date?
+
+  public init(clock: @escaping () -> Date, limit: TimeInterval = MenuTrackingState.defaultLimit) {
+    self.clock = clock
+    self.limit = limit
+  }
+
+  public func began(_ menu: ObjectIdentifier) {
+    open.insert(menu)
+    lastEvent = clock()
+  }
+
+  public func ended(_ menu: ObjectIdentifier) {
+    open.remove(menu)
+    lastEvent = clock()
+  }
+
+  public func reset() {
+    open.removeAll()
+    lastEvent = nil
+  }
+
+  public var isTracking: Bool {
+    guard !open.isEmpty, let last = lastEvent else { return false }
+    if clock().timeIntervalSince(last) < limit { return true }
+    reset()
+    return false
+  }
+}
+
 /// What happens between "the menu was changed" and "the menu is ours again": one check shortly after the first notification,
 /// however many arrive; a repair when the check finds the menu replaced and the budget allows; and when the budget refuses,
 /// exactly one more check at the moment the oldest install ages out, so a refused repair waits instead of being dropped. The
@@ -117,6 +157,7 @@ public final class MenuRepairScheduler {
   private let clock: () -> Date
   private let later: (TimeInterval, @escaping @MainActor () -> Void) -> Void
   private let isIntact: () -> Bool
+  private let isTracking: () -> Bool
   private let install: () -> Void
   private let refused: (_ limit: Int, _ window: TimeInterval) -> Void
   private var scheduled = false
@@ -126,6 +167,7 @@ public final class MenuRepairScheduler {
     clock: @escaping () -> Date,
     later: @escaping (TimeInterval, @escaping @MainActor () -> Void) -> Void,
     isIntact: @escaping () -> Bool,
+    isTracking: @escaping () -> Bool = { false },
     install: @escaping () -> Void,
     refused: @escaping (_ limit: Int, _ window: TimeInterval) -> Void
   ) {
@@ -133,6 +175,7 @@ public final class MenuRepairScheduler {
     self.clock = clock
     self.later = later
     self.isIntact = isIntact
+    self.isTracking = isTracking
     self.install = install
     self.refused = refused
   }
@@ -146,6 +189,9 @@ public final class MenuRepairScheduler {
 
   private func check() {
     scheduled = false
+    // A menu title is open: AppKit edits Edit, View and Help as they open, and a new `NSApp.mainMenu` would end the owner's click
+    // (#1866). Do nothing and schedule nothing; the end of tracking calls `repairSoon` again.
+    guard !isTracking() else { return }
     guard !isIntact() else { return }
     let now = clock()
     switch budget.request(at: now) {

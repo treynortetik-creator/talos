@@ -169,6 +169,16 @@ owner switches it on.
   1.5.0: <why>. It's still on 1.4.0." A failure is said once per version and reason, and that version is not tried again for a
   day. A swap that has not said how it ended after 30 minutes is stopped (its process, known by pid and start time), the
   checkout goes back and the line is posted. Every step is a row in the Mac app's log (`auto_update ...`).
+  When the swap went through but the kit step had a problem (the sealed kit release could not be made, or the kit changed without a new
+  `kit/VERSION`), the result's `kit_warning` is written as the row `auto_update kit_warning level=warn version=... why=...` and the owner gets a
+  second plain line after "Talos updated to ...": "Updated to <v>, but your agent's tools could not be updated, so it keeps the previous
+  ones. Talos will try again with the next update." (the raw reason is in the audit row only). The update still counts as done. To keep the second case from happening, `scripts/kit-version-check.py` (run by
+  `scripts/kit-version-bump.test.ts` in CI and the push gate's plan) is red when `kit/` differs from the last release and `kit/VERSION` is the
+  same as at that release: the first kit change after a release raises `kit/VERSION` once, later ones ride along. The last release is the
+  newest `mac-v<X.Y.Z>` tag reachable from HEAD (the public repository's tag, so usually absent here), else the newest package.json
+  "Version" commit before HEAD. With no release to compare with, CI and a release run fail (exit 2); the push gate warns and passes.
+  The last word is `scripts/publish-public.sh`: on a release parent it runs the same check on the parent release's `kit/` (the public
+  tree that really shipped) against the export, and refuses to stage the snapshot when they differ and `kit/VERSION` is the same.
 - **Check for Updates.** The Talos menu (under About) and the menu bar menu have "Check for Updates...", which runs the check now
   and opens a small window (`UpdateWindow`) that shows the updater's live step (`UpdateStatus`): checking, downloading, up to date,
   waiting for the relay (both builds, and what to do), waiting for a quiet moment (and why), getting ready, restarting the agent,

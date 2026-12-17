@@ -68,6 +68,24 @@ struct SdkRestartGuiTests {
     #expect(calls.list == [["/bin/launchctl", "kickstart", "-k", "gui/\(getuid())/com.talos.supervise"]])
   }
 
+  /// #1814 R1-4: with the SDK given up and Main back on its pane (the config still says sdk), Restart must take the pane's branch, not the
+  /// helper kickstart. `restart()` picks the branch by `mainOnSdkNow`, so that is what is pinned.
+  @Test func whileFallenBackToThePaneMainIsNotOnTheSdkForRestart() throws {
+    let calls = Calls()
+    let m = try model(calls: calls)
+    #expect(m.mainOnSdkNow, "control: the config says sdk and nothing fell back")
+    let run = m.workersHome + "/run"
+    try FileManager.default.createDirectory(atPath: run, withIntermediateDirectories: true)
+    try Data("1".utf8).write(to: URL(fileURLWithPath: run + "/talos-main-sdk-fellback"))
+    m.supervisor.q.sync {
+      m.supervisor.readMainRuntime()
+      m.supervisor.publish()
+    }
+    #expect(m.supervisor.status.mainFellBack)
+    #expect(!m.mainOnSdkNow, "Restart acts on the pane that runs")
+    try? FileManager.default.removeItem(atPath: run + "/talos-main-sdk-fellback")
+  }
+
   @Test func aFailedKickstartIsSaid() async throws {
     let calls = Calls()
     let m = try model(live: liveJSON(busy: false), status: 113, calls: calls)

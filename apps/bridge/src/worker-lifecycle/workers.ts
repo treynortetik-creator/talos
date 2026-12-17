@@ -605,6 +605,7 @@ export class WorkerManager {
       ;[w.entry, this.dirty] = [status.ownerStopped(w.entry), true]
       this.slots.ownerStopped(w) // a turn cut or a restart asked for earlier is never run (a later one is)
     }
+    if (endAs === 'off' && why === 'owner' && this.slots.dropHeld(w)) this.dirty = true // a start waiting for a slot ends with the stop
     if (s === 'parked' || s === 'off' || s === 'failed') {
       if (endAs === 'off' && s !== 'off') this.move(w, 'off')
       return

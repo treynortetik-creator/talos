@@ -16,7 +16,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { recheckSettings } from '../../src/hub/server.ts'
+import { recheckSettings } from '../../src/hub/settings-recheck.ts'
 import {
   CONFIG_ALWAYS_DENIED,
   CONFIG_ASK_WHEN_FENCE_OFF,

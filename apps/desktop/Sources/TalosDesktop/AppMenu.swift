@@ -133,6 +133,9 @@ final class AppMenu: NSObject, NSMenuItemValidation {
   private var expected: [[String]]?
   private var mainMenuWatch: NSKeyValueObservation?
   private var pollTimer: Timer?
+  /// The menus the owner holds open; repairs wait while any is (a new `NSApp.mainMenu` ends the click, #1866).
+  private let tracking = MenuTrackingState(clock: { Date() })
+  var isTracking: Bool { tracking.isTracking }
   /// Decides when to look, when to reinstall and when to wait; the rules live in Core so they are tested without AppKit.
   private lazy var scheduler = MenuRepairScheduler(
     clock: { Date() },
@@ -141,6 +144,7 @@ final class AppMenu: NSObject, NSMenuItemValidation {
       RunLoop.main.add(t, forMode: .common)
     },
     isIntact: { [weak self] in self?.isInstalledIntact ?? true },
+    isTracking: { [weak self] in self?.isTracking ?? false },
     install: { [weak self] in self?.install() },
     refused: { limit, window in
       Self.log.error("top menu was rebuilt \(limit) times in \(Int(window)) s; leaving it alone until that passes")
@@ -177,6 +181,24 @@ final class AppMenu: NSObject, NSMenuItemValidation {
     RunLoop.main.add(poll, forMode: .common)
     pollTimer = poll
     let nc = NotificationCenter.default
+    observers.append(
+      nc.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { [weak self] note in
+        let id = note.object.map { ObjectIdentifier($0 as AnyObject) }
+        MainActor.assumeIsolated { if let id { self?.tracking.began(id) } }
+      })
+    observers.append(
+      nc.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main) { [weak self] note in
+        let id = note.object.map { ObjectIdentifier($0 as AnyObject) }
+        MainActor.assumeIsolated {
+          if let id { self?.tracking.ended(id) }
+          self?.repairSoon()
+        }
+      })
+    // Focus moving away ends any tracking, so a lost end notification cannot hold repairs back.
+    observers.append(
+      nc.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated { self?.tracking.reset() }
+      })
     for name in [
       NSApplication.didBecomeActiveNotification, NSWindow.didBecomeKeyNotification, NSMenu.didAddItemNotification,
       NSMenu.didRemoveItemNotification,

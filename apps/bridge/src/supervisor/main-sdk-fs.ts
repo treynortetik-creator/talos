@@ -1,0 +1,50 @@
+// Small reads of the machine that SDK Main's host makes (split out of main-sdk.ts, which is at its size cap).
+import { Database } from 'bun:sqlite'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { seedConfig } from '../config-seed.ts'
+import { isDirectory } from '../fsutil.ts'
+import type { MainDeps } from './main-deps.ts'
+
+export function ownerRequestPending(home: string) {
+  // Questions also have ledger cards. Worker-raised cards belong to the worker.
+  let db: Database | undefined
+  try {
+    db = new Database(join(home, 'history.sqlite'), { readonly: true })
+    return !!db
+      .query(
+        "SELECT 1 FROM cards c WHERE state='pending' AND NOT EXISTS (SELECT 1 FROM card_raisers r WHERE r.card_id=c.id) LIMIT 1",
+      )
+      .get()
+  } catch {
+    return true
+  } finally {
+    db?.close()
+  }
+}
+
+/** The previous child's process record (pid and start time), or undefined when there is none; a record that does not hold up throws. */
+export function readProcessRecord(file: string): { pid: number; start: string } | undefined {
+  let raw: string
+  try {
+    raw = readFileSync(file, 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+    throw error
+  }
+  const proc = JSON.parse(raw)
+  if (!Number.isSafeInteger(proc?.pid) || proc.pid <= 1 || typeof proc.start !== 'string' || !proc.start)
+    throw new Error('Main could not verify the previous session’s process record.')
+  return { pid: proc.pid, start: proc.start }
+}
+
+/** A first run that skipped `talos-app init`: the settings are made as init makes them (never over an existing file), before the bridge;
+ * only on a home that is there: a mistyped or stale TALOS_APP_HOME is refused by name, never made. */
+export function readyMainHome(bridgeHome: string, d: Pick<MainDeps, 'audit' | 'wallMs'>) {
+  if (!isDirectory(bridgeHome)) {
+    d.audit('main_home_missing', { path: bridgeHome })
+    throw new Error(`Main did not start: the Talos folder ${bridgeHome} does not exist`)
+  }
+  if (seedConfig(join(bridgeHome, 'config.json'), { sdkDefault: true, nowMs: d.wallMs() }))
+    d.audit('main_config_seeded', { file: 'config.json' })
+}

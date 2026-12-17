@@ -9,7 +9,8 @@ import { connectCdp } from './cdp.ts'
 import { BROWSER_PORT, ChromeKeeper } from './chrome.ts'
 import { findChromeForTesting } from './find-chrome.ts'
 import { ChromeImportCards, type ChromeImportSeams } from './import-cards.ts'
-import { BrowserService } from './view.ts'
+import { BrowserInstaller, installTarget } from './install.ts'
+import { type BrowserDeps, BrowserService } from './view.ts'
 
 /** What the wiring needs of the keeper (a test hands in its own). */
 export type ChromeLike = {
@@ -17,6 +18,10 @@ export type ChromeLike = {
   readonly wsUrl: string | null
   /** Why there is no browser, in plain words. */
   readonly reason?: string | null
+  /** There is no browser on this computer to start. */
+  readonly notInstalled?: boolean
+  /** Look for the browser now (it was just installed). */
+  recheck?(): void
   start(): void
   stop(): Promise<void>
   onChange(fn: () => void): void
@@ -25,6 +30,8 @@ export type ChromeLike = {
 export type BrowserWiringOptions = {
   /** Test seam: the browser's keeper (a real Chrome in production). */
   keeper?: ChromeLike
+  /** Test seam: what installs the browser (the Mac's own installer by default). */
+  installer?: NonNullable<BrowserDeps['installer']>
   /** Test seam: another Chrome folder and a keychain of the test's own for the login import. */
   chromeImport?: ChromeImportSeams
 }
@@ -34,7 +41,7 @@ export function browserPlace(
   env: Pick<BridgeEnv, 'home' | 'userHome' | 'testRoot' | 'browserChrome'>,
   platform: string = process.platform,
   home: string = defaultHome(),
-): { binary: () => string | null; profileDir: string; port: number } | null {
+): { binary: () => string | null; profileDir: string; port: number; browsersDir?: string } | null {
   const named = env.browserChrome
   if (named === 'off') return null
   const own = env.home === home && !env.testRoot
@@ -44,6 +51,8 @@ export function browserPlace(
     // the profile the agent's browser tools have used all along, beside the app's folder
     profileDir: own ? join(env.home, '..', 'browser', 'profile') : join(env.home, 'browser', 'profile'),
     port: own ? BROWSER_PORT : 0,
+    // where an install would put Chrome for Testing: only when it is the one this bridge looks for (not a binary the owner named)
+    ...(named ? {} : { browsersDir: join(env.userHome, 'Library', 'Application Support', 'Talos', 'browsers') }),
   }
 }
 
@@ -66,8 +75,9 @@ export function createBrowserService(
   o: BrowserWiringOptions | undefined,
 ): BrowserService | undefined {
   let keeper = o?.keeper
+  let installer = o?.installer
   if (!keeper) {
-    const make = (at: NonNullable<ReturnType<typeof browserPlace>>) =>
+    const make = ({ browsersDir: _, ...at }: NonNullable<ReturnType<typeof browserPlace>>) =>
       new ChromeKeeper({ clock: ctx.clock, log: ctx.log, ...at })
     const place = browserPlace(env)
     if (!place) {
@@ -75,6 +85,9 @@ export function createBrowserService(
       return undefined
     }
     keeper = make(place)
+    const target = installTarget(process.platform, process.arch)
+    if (place.browsersDir && target)
+      installer = new BrowserInstaller({ clock: ctx.clock, log: ctx.log, cacheDir: place.browsersDir, target })
   }
   const chrome = keeper
   const service = new BrowserService({
@@ -82,6 +95,7 @@ export function createBrowserService(
     log: ctx.log,
     send: (frame) => ctx.transport.sendEphemeral(frame),
     chrome,
+    ...(installer ? { installer } : {}),
     connect: (url) => connectCdp(url, { clock: ctx.clock }),
     deviceOk: (id) => ctx.devices.pinnedKey(id) !== undefined,
     dispose: () => {

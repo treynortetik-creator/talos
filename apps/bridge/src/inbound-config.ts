@@ -9,6 +9,7 @@ import type { Item, Of } from './inbound-shared.ts'
 import { systemNotification } from './notify.ts'
 import { recordOwnerFolders } from './supervisor/owner-folders.ts'
 import { describeDefaultChange, describeThreadChanges } from './thread-changes.ts'
+import { forgetThreads, removedThreadIds } from './thread-forget.ts'
 import { keptInboxThreadIds, removeGoneInboxes } from './worker/inbox.ts'
 
 export const configFrames = {
@@ -19,12 +20,30 @@ export const configFrames = {
     if (typeof rawPatch !== 'object' || rawPatch === null || Array.isArray(rawPatch))
       return this.reject(it, 'bad_frame', 'patch must be an object')
     const before = ctx.config.config
+    // a thread with a card still waiting for the owner is not deleted: the card would stay on the devices with nobody to answer it
+    const left = new Set(
+      Array.isArray((rawPatch as { threads?: unknown }).threads)
+        ? (rawPatch as { threads: unknown[] }).threads.map((t) => (t as { id?: unknown } | null)?.id)
+        : before.threads.map((t) => t.id),
+    )
+    const waiting = ctx.ledger.list('pending')
+    for (const t of before.threads) {
+      if (left.has(t.id)) continue
+      if (waiting.some((c) => c.thread_id === t.id))
+        return this.reject(
+          it,
+          'bad_frame',
+          `can't delete thread "${t.id}": it has cards waiting. Answer or dismiss its waiting cards first`,
+        )
+    }
     const r = ctx.config.applyPatch(f.base_rev, rawPatch as Record<string, unknown>, ctx.clock.now())
     if (!r.ok) {
       ctx.log.warn('config.patch rejected', { code: r.code })
-      // a stale base_rev means the app is behind: send the current config so it refreshes before retrying
+      this.reject(it, r.code, r.message)
+      // a stale base_rev means the app is behind: send the current config so it refreshes before retrying. After the refusal,
+      // never before: a newer config.sync that names no patch settles an app's waiting save as done (socket-frames-threads).
       if (r.code === 'config_conflict') this.fire(configSyncFrame(ctx.clock.now(), ctx.config.config))
-      return this.reject(it, r.code, r.message)
+      return
     }
     this.fire(configSyncFrame(ctx.clock.now(), r.config, f.id))
     ctx.config.markSynced(r.config)
@@ -41,6 +60,13 @@ export const configFrames = {
     emitConfigEvents(ctx.log, before, r.config, 'owner')
     // a thread removed from the config keeps no copies of the owner's files (an archived one keeps them)
     removeGoneInboxes(ctx.paths.inbox, keptInboxThreadIds(r.config))
+    // a thread the owner deleted (an archived one the patch left out; the config refused any other) loses its stored history too
+    const gone = removedThreadIds(before.threads, r.config.threads)
+    if (gone.length) {
+      for (const l of forgetThreads(ctx.paths.home, ctx.store, gone))
+        ctx.log.warn('deleted thread: something was left behind', l)
+      ctx.log.info('threads deleted', { count: gone.length })
+    }
     // Thread edits change where the agent should post (docs/THREADS.md): tell it once, after the write.
     const told = [
       describeThreadChanges(before.threads, r.config.threads),

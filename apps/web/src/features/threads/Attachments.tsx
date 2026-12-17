@@ -6,6 +6,7 @@ import { createContext, type ReactNode, useCallback, useContext, useEffect, useM
 import { formatBytes, formatDuration } from '../../lib/format.ts'
 import { cn } from '../../ui/cn.ts'
 import { IconFile, IconPause, IconPlay } from '../../ui/icons.tsx'
+import { fileTarget, PinButton } from '../files/pins.tsx'
 import { HtmlFrameCard } from '../pages/HtmlFrameCard.tsx'
 import { AudioLine, useAudioLine } from './AudioLines.tsx'
 import { type AudioItem, audioPlayer, savedPosition, useAudio } from './audioPlayer.ts'
@@ -388,6 +389,7 @@ export function HtmlPageCard({ att }: { att: AttachmentRefT }) {
   return (
     <HtmlFrameCard
       name={att.name}
+      pin={fileTarget(att)}
       frameSrc={url}
       // top-level safe, as in the overlay: the relay serves the page with `sandbox allow-scripts`, an opaque origin
       newTabHref={url}
@@ -567,6 +569,8 @@ export function FileChip({ att, preview }: { att: AttachmentRefT; preview?: (url
         <span className="text-text-2">{formatBytes(att.size)}</span>
         <span className="text-text-2">· {d.busyLabel ? 'Preparing…' : d.verb}</span>
       </a>
+      {/* a card with its own preview (the PDF's) already has the button */}
+      {!preview && <PinButton target={fileTarget(att)} />}
       <DeliveryNoteView note={d.note} att={att} />
     </>
   )

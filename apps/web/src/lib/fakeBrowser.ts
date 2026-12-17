@@ -30,6 +30,15 @@ export type FakeBrowser = BrowserClient & {
   failNextInput(code?: string): void
   /** The next open is answered with `browser.closed{why}`, with the Mac's reason when one is given. */
   refuseNext(why: BrowserClosedWhy, reason?: string): void
+  /** The made-up Mac has no browser yet, and can install one of about this many megabytes: an open without `install` is refused
+   *  with `installable_mb`; one with it starts a made-up install, driven by `installProgress`, `finishInstall` and `failInstall`. */
+  needInstall(mb: number): void
+  /** The made-up install has got this far (`browser.install{pct}`). */
+  installProgress(pct: number): void
+  /** The made-up install is done: the pending view opens (tabs and pictures). */
+  finishInstall(): void
+  /** The made-up install failed: `browser.closed{refused, reason, installable_mb}`. */
+  failInstall(reason: string): void
   /** While true the made-up browser draws nothing new (a slow Mac). */
   holdFrames: boolean
 }
@@ -60,6 +69,18 @@ export function createFakeBrowser(d: {
   let failNext: string | null = null
   let refuse: { why: BrowserClosedWhy; reason?: string } | null = null
   let hold = false
+  let installable: number | null = null
+  let installing: string | null = null
+  const begin = (viewId: string) => {
+    open = viewId
+    lastN = 0
+    seq = 0
+    tabs = []
+    active = newTab(FAKE_HOME).id
+    sendTabs()
+    sendFrame()
+    sendFrame()
+  }
 
   const urlOf = (t: Tab) => t.history[t.at] as string
   const current = () => tabs.find((t) => t.id === active) as Tab
@@ -148,28 +169,63 @@ export function createFakeBrowser(d: {
     refuseNext(why, reason) {
       refuse = { why, ...(reason ? { reason } : {}) }
     },
-    async open({ viewId, maxW, maxH }) {
+    needInstall(mb) {
+      installable = mb
+    },
+    installProgress(pct) {
+      if (installing) d.emit('browser.install', { view_id: installing, pct })
+    },
+    finishInstall() {
+      const id = installing
+      installing = null
+      installable = null
+      if (id) begin(id)
+    },
+    failInstall(reason) {
+      const id = installing
+      installing = null
+      if (id) {
+        d.emit('browser.install', { view_id: id, pct: 0, installable_mb: installable })
+        d.emit('browser.closed', { view_id: id, why: 'refused', reason })
+      }
+    },
+    async open({ viewId, maxW, maxH, install }) {
       if (!d.macOnline()) throw new TalosClientError('mac_offline', 'your Mac is offline')
-      sent.push({ type: 'browser.open', view_id: viewId, max_w: maxW, max_h: maxH })
+      sent.push({
+        type: 'browser.open',
+        view_id: viewId,
+        max_w: maxW,
+        max_h: maxH,
+        ...(install ? { install: true } : {}),
+      })
       await Promise.resolve()
+      if (installable !== null) {
+        if (!install) {
+          // the offer rides ahead of the close, as the Mac sends it (an older page drops it; the close keeps its old shape)
+          d.emit('browser.install', { view_id: viewId, pct: 0, installable_mb: installable })
+          d.emit('browser.closed', {
+            view_id: viewId,
+            why: 'refused',
+            reason: "The browser isn't installed on this Mac yet.",
+          })
+          return
+        }
+        installing = viewId
+        d.emit('browser.install', { view_id: viewId, pct: 0 })
+        return
+      }
       if (refuse) {
         const said = refuse
         refuse = null
         d.emit('browser.closed', { view_id: viewId, ...said })
         return
       }
-      open = viewId
-      lastN = 0
-      seq = 0
-      tabs = []
-      active = newTab(FAKE_HOME).id
-      sendTabs()
-      sendFrame()
-      sendFrame()
+      begin(viewId)
     },
     async close(viewId) {
       sent.push({ type: 'browser.close', view_id: viewId })
       if (viewId === open) open = null
+      if (viewId === installing) installing = null
       await Promise.resolve()
     },
     ack(viewId, upto) {

@@ -36,7 +36,9 @@ export type BrowserViewState =
       w: number
       h: number
     }
-  | { phase: 'ended'; words: string }
+  /** The Mac is installing the browser for this view: it opens by itself when that is done. */
+  | { phase: 'installing'; pct: number }
+  | { phase: 'ended'; words: string /** The Mac can install the browser: about this many MB. */; installMb?: number }
 
 type FrameIn = FrameOf<'browser.frame'>
 
@@ -72,6 +74,8 @@ export class BrowserSession {
   private waiting: FrameIn | null = null
   private drawing = false
   private openingLost = 0
+  /** The Mac's offer for this view (`browser.install` with `installable_mb`, sent ahead of its close): about this many MB. */
+  private offerMb: number | undefined
   /** The keys sent down and not yet up. */
   private held = new HeldKeys()
   /** The newest frame that could not be decoded, tried again every REDRAW_MS until it is drawn, replaced or the view ends. */
@@ -101,8 +105,8 @@ export class BrowserSession {
   }
 
   /** The owner opened the panel, or tapped Open again: one open, one view. `maxW` and `maxH` are the box the picture is shown in. */
-  async start(maxW: number, maxH: number): Promise<void> {
-    if (this.view.phase === 'opening' || this.view.phase === 'watching') return
+  async start(maxW: number, maxH: number, install = false): Promise<void> {
+    if (this.view.phase === 'opening' || this.view.phase === 'watching' || this.view.phase === 'installing') return
     const browser = this.d.client.browser
     const viewId = `bv_${newUlid()}`
     const gen = ++this.gen
@@ -111,6 +115,7 @@ export class BrowserSession {
     this.lastSeq = 0
     this.waiting = null
     this.openingLost = 0
+    this.offerMb = undefined
     this.input = null
     this.setInput({ waiting: 0, notSent: 0 })
     this.set({ phase: 'opening' })
@@ -119,14 +124,20 @@ export class BrowserSession {
     this.offs = [
       client.onFrame('browser.frame', (f) => f.view_id === viewId && this.onFrame(f)),
       client.onFrame('browser.tabs', (f) => f.view_id === viewId && this.onTabs(f.tabs)),
-      client.onFrame('browser.closed', (f) => f.view_id === viewId && this.onClosed(f.why, f.reason)),
+      client.onFrame('browser.install', (f) => f.view_id === viewId && this.onInstall(f.pct, f.installable_mb)),
+      client.onFrame('browser.closed', (f) => f.view_id === viewId && this.onClosed(f.why, f.reason, this.offerMb)),
     ]
     try {
       if (this.leaving.size > 0) {
         await Promise.all(this.leaving)
         if (gen !== this.gen) return
       }
-      await browser.open({ viewId, maxW: openSize(maxW), maxH: openSize(maxH) })
+      await browser.open({
+        viewId,
+        maxW: openSize(maxW),
+        maxH: openSize(maxH),
+        ...(install ? { install: true as const } : {}),
+      })
     } catch (e) {
       if (gen !== this.gen) return
       this.fail(openErrorWords(e))
@@ -146,7 +157,7 @@ export class BrowserSession {
   /** Leaving the screen ends the view (the Mac is told). */
   dispose(): void {
     const id = this.viewId
-    const live = this.view.phase === 'watching' || this.view.phase === 'opening'
+    const live = this.view.phase === 'watching' || this.view.phase === 'opening' || this.view.phase === 'installing'
     this.gen++
     this.finish(id, live)
     this.teardown()
@@ -217,7 +228,7 @@ export class BrowserSession {
 
   /** The page's connection went away: the relay closed the view with it. */
   connectionLost(): void {
-    if (this.view.phase !== 'watching' && this.view.phase !== 'opening') return
+    if (this.view.phase !== 'watching' && this.view.phase !== 'opening' && this.view.phase !== 'installing') return
     this.onClosed('socket_closed')
   }
 
@@ -250,8 +261,19 @@ export class BrowserSession {
 
   // ---- frames --------------------------------------------------------------------------------------------------------
 
+  /** The Mac is installing the browser: the percent so far. The view opens by itself when its first picture or tab arrives. */
+  private onInstall(pct: number, offerMb?: number) {
+    // the offer is a hint for the close that follows, not progress
+    if (offerMb !== undefined) {
+      this.offerMb = offerMb
+      return
+    }
+    if (this.view.phase !== 'opening' && this.view.phase !== 'installing') return
+    this.set({ phase: 'installing', pct })
+  }
+
   private onAnswered() {
-    if (this.view.phase !== 'opening') return
+    if (this.view.phase !== 'opening' && this.view.phase !== 'installing') return
     this.startInput()
     this.set({ phase: 'watching', url: '', title: '', tabs: [], w: 0, h: 0 })
   }
@@ -359,15 +381,20 @@ export class BrowserSession {
     this.failed = null
   }
 
-  private onClosed(why: string, reason?: string) {
+  private onClosed(why: string, reason?: string, installableMb?: number) {
     if (this.view.phase === 'ended' || this.view.phase === 'idle') return
     // a Mac that closed on a missing number right after the relay held one back closed over the speed
-    const words = why === 'refused' && this.input?.slowed() ? BROWSER_WORDS.tooFast : closedWords(why, reason)
+    const words =
+      why === 'refused' && this.input?.slowed() ? BROWSER_WORDS.tooFast : closedWords(why, reason, installableMb)
     const lost = this.stopInput()
     this.teardown()
     this.viewId = null
     this.gen++
-    this.set({ phase: 'ended', words: [words, notSentWords(lost.notSent)].filter(Boolean).join(' ') })
+    this.set({
+      phase: 'ended',
+      words: [words, notSentWords(lost.notSent)].filter(Boolean).join(' '),
+      ...(installableMb ? { installMb: installableMb } : {}),
+    })
   }
 
   private fail(words: string) {

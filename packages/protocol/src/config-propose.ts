@@ -12,7 +12,8 @@ import { z } from 'zod'
 import { isAlwaysKind } from './always-allow.ts'
 import { type AgentConfigT, trustOn } from './config.ts'
 import { isInheritedName, ThreadId } from './ids.ts'
-import { type CardT, Thread, type ThreadT } from './models.ts'
+import { type CardT, MAX_THREADS, Thread, type ThreadT } from './models.ts'
+import { countedThreads, threadLimitWords } from './patches.ts'
 import {
   AGENT_REFUSED_NAMES,
   AGENT_RULES,
@@ -62,15 +63,14 @@ export const AGENT_CONFIG_REFUSED = AGENT_REFUSED_NAMES
 export const MAX_CONFIG_CHANGES = 6
 /**
  * Agent-made threads past which a proposal carries a warning (Pantheon 2026-11-15: a warning, not a refusal; trust mode skips
- * it), and threads in all, archived ones included, which is the config's own limit and still refuses.
+ * it). `MAX_THREADS` (patches.ts) is the limit that still refuses; archived threads do not count toward it.
  */
 export const MAX_AGENT_THREADS = 20
-export const MAX_THREADS_TOTAL = 40
 /**
  * Lines one proposal may hold in all, folded ones included: a parent archived with every other thread the config can hold under
  * it, each line with the session switch archiving it can bring, still fits.
  */
-export const MAX_CONFIG_LINES = 2 * MAX_THREADS_TOTAL
+export const MAX_CONFIG_LINES = 2 * MAX_THREADS
 
 type RowPath = Exclude<AgentSettingPath, 'threads'>
 type Risk = 'low' | 'high'
@@ -138,6 +138,7 @@ export const CONFIG_TRUST_KEYS = [
   'always_allow_tools',
   'settings_lock',
   'dev.thread_fence',
+  'slack_auto_reply',
   'threads',
 ] as const
 export const isConfigTrustPath = (path: string): boolean =>
@@ -154,6 +155,7 @@ export const BRIDGE_PAYLOAD_KEYS = [
   'screen_allow',
   'action_rule',
   'peer_address',
+  'slack_send',
 ] as const
 
 /** The key of the command field a card of talos-app commands carries (the bridge runs them only on a signed tap in the app). */
@@ -197,7 +199,7 @@ export function cardOffersAlways(
   if (c.fields.some((f) => f.key === CLI_FIELD_KEY)) return false
   const p = c.payload as Record<string, unknown> | null | undefined
   if (typeof p === 'object' && p !== null) {
-    for (const k of ['permission_mode', 'update_resend', 'screen_allow', 'peer_address'])
+    for (const k of ['permission_mode', 'update_resend', 'screen_allow', 'peer_address', 'slack_send'])
       if (typeof p[k] === 'object' && p[k] !== null) return false
     const rule = p.action_rule as { kind?: unknown } | null | undefined
     if (typeof rule === 'object' && rule !== null && typeof rule.kind !== 'string') return false
@@ -521,11 +523,12 @@ function targetIssue(
     if (id.startsWith('talos__')) return 'ids starting with "talos__" are reserved for the app; pick another'
     if (isInheritedName(id)) return `id "${id}" is a name every object already has; pick another`
     if (threadOf(current, id)) return `thread "${id}" already exists`
+    if (current.deleted_threads?.includes(id))
+      return `thread id "${id}" belonged to a thread that was deleted; pick another`
     // Past twenty agent threads: a warning, not a refusal (trust mode skips it); the config's own limit (the schema's 40
     // threads in all) still refuses.
     if (!trustOn(current) && agentActive() >= MAX_AGENT_THREADS) batch.warnings.push(manyThreads(agentActive() + 1))
-    if (batch.base.threads.length + batch.total >= MAX_THREADS_TOTAL)
-      return `at most ${MAX_THREADS_TOTAL} threads in all, archived ones included, so archiving does not make room`
+    if (countedThreads(batch.base.threads) + batch.total >= MAX_THREADS) return threadLimitWords()
     const v = value as NewThreadValue
     // main's front doors are never dedicated, whatever a new thread of that id asks (as sessionRefusal does for an existing one)
     if (v.session === 'dedicated' && (NEVER_DEDICATED_THREADS as readonly string[]).includes(id))

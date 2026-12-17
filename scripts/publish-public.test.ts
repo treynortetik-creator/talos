@@ -1,17 +1,24 @@
 // scripts/publish-public.sh: the fresh public snapshot up to the push and never past it. Each test builds a small source
 // repository holding copies of the scripts (they find each other next to themselves) and a local bare "public" repository,
 // so nothing here touches a real remote. The private list is a rule file in the source's scripts/ folder, never tracked.
-// gate-reads: scripts/publish-public.sh scripts/export-public.sh scripts/check-no-personal.sh scripts/denylist.generic.txt
+// gate-reads: scripts/publish-public.sh scripts/export-public.sh scripts/check-no-personal.sh scripts/denylist.generic.txt scripts/kit-version-check.py kit/scripts/plugin-release.py
 import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { t as scaled } from '../packages/testkit/src/time-factor.ts'
 import { gateTestEnv } from './gate-test-env'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const SCRIPTS = ['publish-public.sh', 'export-public.sh', 'check-no-personal.sh', 'denylist.generic.txt']
+const SCRIPTS = [
+  'publish-public.sh',
+  'export-public.sh',
+  'check-no-personal.sh',
+  'denylist.generic.txt',
+  'kit-version-check.py',
+]
 const env = gateTestEnv({
   GIT_CONFIG_GLOBAL: '/dev/null',
   GIT_CONFIG_NOSYSTEM: '1',
@@ -144,12 +151,12 @@ describe('publish-public.sh', () => {
     const r = publish(w)
     const out = `${r.stdout}${r.stderr}`
     expect(r.status, out).toBe(0)
-    expect(out).toContain('added 6, changed 1, removed 1')
+    expect(out).toContain('added 7, changed 1, removed 1')
     expect(out).toMatch(/removed:\n {5}old\/gone\.ts/)
     // every new file, under its top-level folder with a count, and all of it before the push commands
-    expect(out).toContain('NEW since the last public snapshot, by top-level folder (6 files):')
+    expect(out).toContain('NEW since the last public snapshot, by top-level folder (7 files):')
     expect(out).toMatch(/ {5}apps\/ {2}1 new\n {7}apps\/web\/new\.ts\n/)
-    expect(out).toMatch(/ {5}scripts\/ {2}4 new\n( {7}scripts\/\S+\n){4}/)
+    expect(out).toMatch(/ {5}scripts\/ {2}5 new\n( {7}scripts\/\S+\n){5}/)
     expect(out).toMatch(/ {5}\(top level\) {2}1 new\n {7}\.gitignore\n/)
     expect(out.indexOf('NEW since')).toBeLessThan(out.indexOf('push origin HEAD'))
     expect(out).not.toMatch(/ {7}README\.md/) // changed, not new
@@ -719,7 +726,7 @@ describe('publish-public.sh', () => {
       },
     })
     expect(ok.status, `${ok.stdout}${ok.stderr}`).toBe(0)
-    expect(ok.stdout).toContain('added 7, changed 0, removed 0')
+    expect(ok.stdout).toContain('added 8, changed 0, removed 0')
     expect(git(join(w2.work, 'public'), 'config', '--local', 'user.name')).toBe('Talos Maintainers')
   })
 
@@ -874,4 +881,124 @@ describe('publish-public.sh: the snapshot descends from the previous release, no
     expect(r.stdout).not.toContain('Staged in')
     expect(git(w.root, '--git-dir', w.bare, 'for-each-ref')).toBe(refs)
   })
+})
+
+describe('publish-public.sh: the kit against the release it follows (#1893)', () => {
+  // The real plugin-release.py and the two helpers it imports (standard library only), plus one hook a release carries
+  const kitScripts = ['plugin-release.py', '_talos_git.py', '_rooted.py']
+  const kitFiles = (version: string, hook: string): Record<string, string> => ({
+    'kit/VERSION': `${version}\n`,
+    'kit/hooks/guard.py': hook,
+    ...Object.fromEntries(
+      kitScripts.map((f) => [`kit/scripts/${f}`, readFileSync(join(here, '..', 'kit', 'scripts', f), 'utf8')]),
+    ),
+  })
+  // A release on the public repository (tag only, main stays), carrying a kit of this version
+  const releaseWithKit = (w: ReturnType<typeof world>, tag: string, version: string, hook: string) => {
+    const dir = mkdtempSync(join(w.root, 'rel-'))
+    git(w.root, 'clone', '-q', w.bare, dir)
+    for (const [p, t] of Object.entries(kitFiles(version, hook))) put(dir, p, t)
+    git(dir, 'add', '-A')
+    git(dir, 'commit', '-q', '-m', `release ${tag}`)
+    git(dir, 'tag', tag)
+    git(dir, 'push', '-q', 'origin', `refs/tags/${tag}`)
+  }
+  const run = (w: ReturnType<typeof world>) =>
+    spawnSync('bash', [join(w.src, 'scripts', 'publish-public.sh'), '--parent', 'mac-v1.2.0', w.bare, w.work], {
+      cwd: w.src,
+      env: { ...env, ...defaultGh(w) },
+      encoding: 'utf8',
+    })
+
+  it(
+    "refuses when the kit changed and kit/VERSION is the parent release's, and stages nothing",
+    () => {
+      const w = world({ sourceExtra: kitFiles('1.2.3', 'print("changed")\n') })
+      releaseWithKit(w, 'mac-v1.2.0', '1.2.3', 'print("released")\n')
+      const r = run(w)
+      expect(r.status, `${r.stdout}${r.stderr}`).toBe(2)
+      expect(`${r.stdout}${r.stderr}`).toContain('kit check against mac-v1.2.0')
+      expect(r.stderr).toContain('kit/VERSION is still 1.2.3')
+      expect(r.stderr).toContain('hooks/guard.py')
+      expect(r.stderr).toContain('Nothing was staged')
+      expect(git(join(w.work, 'public'), 'status', '--porcelain')).toBe('')
+    },
+    scaled(60_000),
+  )
+
+  it(
+    'passes once kit/VERSION is raised, and when the kit is the same under the same version',
+    () => {
+      const bumped = world({ sourceExtra: kitFiles('1.2.4', 'print("changed")\n') })
+      releaseWithKit(bumped, 'mac-v1.2.0', '1.2.3', 'print("released")\n')
+      const a = run(bumped)
+      expect(a.status, `${a.stdout}${a.stderr}`).toBe(0)
+      expect(a.stdout).toContain('kit/VERSION 1.2.3 at the parent release (its released tree), 1.2.4 now')
+      const same = world({ sourceExtra: kitFiles('1.2.3', 'print("released")\n') })
+      releaseWithKit(same, 'mac-v1.2.0', '1.2.3', 'print("released")\n')
+      const b = run(same)
+      expect(b.status, `${b.stdout}${b.stderr}`).toBe(0)
+    },
+    scaled(60_000),
+  )
+
+  it(
+    'a kit the check cannot stage (no plugin-release.py in the export) refuses too: never a quiet pass',
+    () => {
+      const files = kitFiles('1.2.3', 'print("changed")\n')
+      delete files['kit/scripts/plugin-release.py']
+      const w = world({ sourceExtra: files })
+      releaseWithKit(w, 'mac-v1.2.0', '1.2.3', 'print("released")\n')
+      const r = run(w)
+      expect(r.status, `${r.stdout}${r.stderr}`).toBe(2)
+      expect(r.stderr).toContain('cannot check')
+    },
+    scaled(60_000),
+  )
+
+  it(
+    'a parent with no kit/ has nothing to compare with: the publish goes on',
+    () => {
+      const w = world({ sourceExtra: kitFiles('1.2.3', 'print("changed")\n') })
+      const dir = mkdtempSync(join(w.root, 'rel-'))
+      git(w.root, 'clone', '-q', w.bare, dir)
+      put(dir, 'release.txt', 'old\n')
+      git(dir, 'add', '-A')
+      git(dir, 'commit', '-q', '-m', 'release')
+      git(dir, 'tag', 'mac-v1.2.0')
+      git(dir, 'push', '-q', 'origin', 'refs/tags/mac-v1.2.0')
+      const r = run(w)
+      expect(r.status, `${r.stdout}${r.stderr}`).toBe(0)
+      expect(r.stdout).not.toContain('kit check against')
+      expect(r.stdout).toContain('publish-public: kit check skipped: mac-v1.2.0 has no kit/')
+    },
+    scaled(60_000),
+  )
+
+  it(
+    "the check is main's copy, not the published commit's: an older five-green commit with a check that passes everything is still refused on drift",
+    () => {
+      const real = readFileSync(join(here, 'kit-version-check.py'), 'utf8')
+      const w = world({
+        sourceExtra: {
+          ...kitFiles('1.2.3', 'print("changed")\n'),
+          'scripts/kit-version-check.py': 'import sys\nsys.exit(0)\n',
+        },
+      })
+      const c1 = git(w.src, 'rev-parse', 'HEAD')
+      put(w.src, 'scripts/kit-version-check.py', real) // main moves on: the real check lands after the commit being published
+      git(w.src, 'add', '-A')
+      git(w.src, 'commit', '-q', '-m', 'the real check')
+      const c2 = git(w.src, 'rev-parse', 'HEAD')
+      git(w.src, 'push', '-q', 'origin', 'HEAD:main')
+      git(w.src, 'checkout', '-q', '--detach', c1)
+      git(w.root, '--git-dir', join(w.root, 'src.git'), 'update-ref', 'refs/heads/green', c2)
+      releaseWithKit(w, 'mac-v1.2.0', '1.2.3', 'print("released")\n')
+      const r = run(w)
+      expect(r.status, `${r.stdout}${r.stderr}`).toBe(2)
+      expect(r.stderr).toContain('kit/VERSION is still 1.2.3')
+      expect(r.stdout).toContain('kit check against mac-v1.2.0')
+    },
+    scaled(60_000),
+  )
 })

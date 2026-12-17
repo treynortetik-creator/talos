@@ -456,3 +456,29 @@ describe('each window keeps the time it was reported', () => {
     })
   })
 })
+
+describe('HUNT: a restarted bridge resuming the same session', () => {
+  test('the new probe replaces a weekly figure left in the file from before the restart, even when an event for another window arrives first', async () => {
+    const x = rig()
+    // yesterday's bridge recorded weekly at 20%
+    x.rec.onMessage('trip', SID, rateEvent('seven_day', 0.2), null)
+    x.clock.advance(20 * 3600_000)
+    // the bridge restarts; the same session resumes: init asks the probe, a five_hour event comes back before it answers
+    const fresh = x.make()
+    let release: (v: unknown) => void = () => {}
+    const q = probeQuery(() => new Promise((r) => (release = r)))
+    fresh.onMessage('trip', SID, initMsg(), q)
+    x.clock.advance(500)
+    fresh.onMessage('trip', SID, rateEvent('five_hour', 0.3), null)
+    release({
+      rate_limits_available: true,
+      rate_limits: {
+        five_hour: { utilization: 30, resets_at: '2096-01-02T03:04:05Z' },
+        seven_day: { utilization: 85, resets_at: '2096-01-08T00:00:00Z' },
+      },
+    })
+    await flush()
+    // the probe is the only figure for the weekly window since the restart: 85%, not the 20% from 20 hours ago
+    expect(x.file().rate_limits.seven_day.used_percentage).toBe(85)
+  })
+})

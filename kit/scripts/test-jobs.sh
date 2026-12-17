@@ -360,7 +360,8 @@ mkplist "$SB/rt" 0.2.2
 # 8c2. weekly-wiki-check.sh, the command the wiki-lint job runs (no Claude): clean on a tidy wiki, says what needs attention
 # on a broken one, changes nothing, and fails only for a folder that is no agent
 W="$SB/wcheck"; mkdir -p "$W/scripts" "$W/wiki" "$W/memory"
-cp "$KIT/scripts/weekly-wiki-check.sh" "$KIT/scripts/wiki-lint.py" "$KIT/scripts/_agent_root.py" "$W/scripts/"
+cp "$KIT/scripts/weekly-wiki-check.sh" "$KIT/scripts/wiki-lint.py" "$KIT/scripts/_agent_root.py" "$KIT/scripts/_notepriv.py" "$W/scripts/"
+mkdir -p "$W/hooks"; cp "$KIT/hooks/_talos_noteprivacy.py" "$W/hooks/"          # the privacy rule the report asks (no rule beside it: it names nothing)
 # a new agent's wiki, written here: $KIT/wiki is the kit's starter only in the kit repo; in an agent folder (where the
 # install gate runs this suite) it holds the owner's own notes, and this check must not depend on them
 printf '# Index\n\n## Start here\n*(empty on purpose)*\n' > "$W/wiki/_index.md"

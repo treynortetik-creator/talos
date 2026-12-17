@@ -68,9 +68,16 @@ from collections import defaultdict
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, os.path.join(HERE, "memory"))
+sys.path.insert(0, HERE)
 import corpus  # noqa: E402  (stdlib only)
 from rerank_when import DECISION_WORDS, QUESTION_WORDS, is_question_shaped, rerank_decision, rerank_force  # noqa: E402,F401
 from recall_defuse import defuse, defuse_inline  # noqa: E402  (note text is cleaned before it is printed)
+try:
+    from _notepriv import front_of  # noqa: E402  (the one frontmatter splitter: a BOM, CRLF or spaces after the fence still open the block)
+except ImportError:       # a lone copy of this file: the same shapes, by pattern (a search must keep working)
+    def front_of(text):
+        m = re.match(r"^\ufeff?(?:[ \t]*\r?\n)*---[ \t]*\r?\n(.*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)", text or "", re.S)
+        return m.group(1) if m else ""
 import recall_rank  # noqa: E402  (dating, recency, keyword share, confidence: scripts/memory/recall_rank.py)
 import recall_entity  # noqa: E402  (the entity arm: scripts/memory/recall_entity.py)
 import recall_lock  # noqa: E402  (one search at a time: scripts/memory/recall_lock.py)
@@ -458,10 +465,10 @@ def load_inbound():
 def note_card(path):
     """(type, one-line description) from a note's frontmatter; ("", "") when it has none."""
     typ = desc = ""
-    m = re.match(r"^---\s*\n(.*?)\n---\s*(\n|$)", text_of(path)[:6000], re.S)
-    if m:
-        t = re.search(r"(?m)^type:[ \t]*(.*?)\s*$", m.group(1))
-        d = re.search(r"(?m)^description:[ \t]*(.*?)\s*$", m.group(1))
+    fm = front_of(text_of(path)[:6000])
+    if fm:
+        t = re.search(r"(?m)^type:[ \t]*(.*?)\s*$", fm)
+        d = re.search(r"(?m)^description:[ \t]*(.*?)\s*$", fm)
         typ = t.group(1).strip("\"' ") if t else ""
         desc = d.group(1).strip("\"' ") if d else ""
     desc = _LINK_RE.sub(lambda mm: link_slug(mm.group(1)), desc)       # show names, not raw [[ ]]
@@ -497,13 +504,13 @@ def superseded_info(path):
         return _SUPERSEDED[path]
     info = None
     try:
-        m = re.match(r"^---\s*\n(.*?)\n---\s*(\n|$)", text_of(path)[:6000], re.S)
-        if m:
-            st = re.search(r"(?m)^status:[ \t]*(.*?)\s*$", m.group(1))
-            by = re.search(r"(?m)^superseded_by:[ \t]*(.*?)\s*$", m.group(1))
+        fm = front_of(text_of(path)[:6000])
+        if fm:
+            st = re.search(r"(?m)^status:[ \t]*(.*?)\s*$", fm)
+            by = re.search(r"(?m)^superseded_by:[ \t]*(.*?)\s*$", fm)
             raw = by.group(1).strip() if by else ""
             if by and not raw:      # a block list: the first `- item` line under the key
-                item = re.search(r"(?m)^superseded_by:[ \t]*\n[ \t]*-[ \t]+(.*?)\s*$", m.group(1))
+                item = re.search(r"(?m)^superseded_by:[ \t]*\n[ \t]*-[ \t]+(.*?)\s*$", fm)
                 raw = item.group(1).strip() if item else ""
             has_by = raw.strip("\"' ").lower() not in _EMPTY_MARK
             if has_by or (st and st.group(1).strip("\"' ").lower() == "superseded"):

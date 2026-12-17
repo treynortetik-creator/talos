@@ -1,6 +1,9 @@
 // What the palette lists. Pure: the Palette component feeds it the live threads, cards and commands.
 import type { CardT, InventoryCommandT } from '@talos-app/protocol'
 import { type ActionSpec, chordLabel, isActive, type KeyEntry, numberedThreads } from '../../lib/keymap.ts'
+import { SETTINGS_INDEX, settingMatches, settingsLink } from '../settings/settingsIndex.ts'
+import { type AppearanceNow, type AppearanceSet, appearanceChoices, PAGE_ENTRIES } from './appearance.ts'
+import type { PalettePage } from './store.ts'
 import { PALETTE_TEXT } from './text.ts'
 
 export type PaletteRun =
@@ -8,6 +11,9 @@ export type PaletteRun =
   | { type: 'search'; q: string }
   | { type: 'card'; id: string }
   | { type: 'slash'; cmd: InventoryCommandT }
+  | { type: 'page'; page: Exclude<PalettePage, 'root'> }
+  /** A looks choice: applied on the spot, and the box stays open so the next one can be tried. */
+  | { type: 'look'; set: AppearanceSet }
 
 export type PaletteItem = {
   id: string
@@ -57,6 +63,11 @@ export type ItemInput = {
   hasSession: boolean
   /** Whether the sidebar exists at this width. */
   hasSidebar: boolean
+  /** A phone: settings that are for a computer are left out. */
+  phone?: boolean
+  /** The page on screen (default: the root list) and what the looks are set to now. */
+  page?: PalettePage
+  look?: AppearanceNow
 }
 
 const norm = (s: string) => s.toLowerCase()
@@ -67,6 +78,21 @@ export function buildItems(i: ItemInput): PaletteItem[] {
     entry && i.showKeys && isActive(entry, i.macApp) ? chordLabel(entry.chord, i.mac) : ''
   const byId = new Map(i.keymap.map((e) => [e.id, e]))
   const threadName = new Map(i.threads.map((t) => [t.id, t.name]))
+
+  const look = i.look ? appearanceChoices(i.look) : []
+  const lookItem = (c: (typeof look)[number]): PaletteItem => ({
+    id: c.id,
+    label: c.label,
+    ...(c.current ? { hint: PALETTE_TEXT.current } : {}),
+    shortcut: '',
+    group: PALETTE_TEXT.appearanceGroup,
+    run: { type: 'look', set: c.set },
+  })
+  // inside a page: just its choices, narrowed by what is typed
+  if (i.mode === 'palette' && i.page && i.page !== 'root') {
+    const inPage = look.filter((c) => c.page === i.page).map(lookItem)
+    return q ? inPage.filter((it) => norm(it.label).includes(q)) : inPage
+  }
 
   let items: PaletteItem[]
   if (i.mode === 'needs') {
@@ -125,14 +151,49 @@ export function buildItems(i: ItemInput): PaletteItem[] {
             run: { type: 'slash', cmd },
           }))
         : []
+    // Single settings are listed only for a typed query: a blank palette stays short.
+    const settings: PaletteItem[] = q
+      ? SETTINGS_INDEX.filter(
+          (e) => !(e.computerOnly && i.phone) && (e.offered?.() ?? true) && settingMatches(e, q),
+        ).map((e) => ({
+          id: `setting-${e.anchor}`,
+          label: e.label,
+          hint: `Settings · ${e.where}`,
+          shortcut: '',
+          group: PALETTE_TEXT.settingsGroup,
+          run: { type: 'act', act: { kind: 'nav', to: settingsLink(e) } },
+        }))
+      : []
     // Search messages stays last: it is what you get when nothing else matches.
     const search = own.filter((x) => x.id === 'searchMessages')
-    items = [...own.filter((x) => x.id !== 'searchMessages'), ...threads, ...cmds, ...search]
+    const pages: PaletteItem[] = look.length
+      ? PAGE_ENTRIES.map((p) => ({
+          id: `page-${p.page}`,
+          label: p.label,
+          shortcut: '',
+          group: PALETTE_TEXT.appearanceGroup,
+          run: { type: 'page', page: p.page },
+        }))
+      : []
+    // the choices inside the pages are also found from the root: typing "dark" offers "Theme: Dark"
+    const nested: PaletteItem[] = q ? look.map(lookItem) : []
+    items = [
+      ...own.filter((x) => x.id !== 'searchMessages'),
+      ...pages,
+      ...threads,
+      ...cmds,
+      ...settings,
+      ...nested,
+      ...search,
+    ]
   }
 
   if (!q) return items
   const hit = (it: PaletteItem) =>
-    it.id === 'searchMessages' || it.id.startsWith('slash-') || norm(`${it.label} ${it.hint ?? ''}`).includes(q)
+    it.id === 'searchMessages' ||
+    it.id.startsWith('slash-') ||
+    it.id.startsWith('setting-') ||
+    norm(`${it.label} ${it.hint ?? ''}`).includes(q)
   const rank = (it: PaletteItem) => (norm(it.label).startsWith(q) ? 0 : 1)
   return items
     .filter(hit)

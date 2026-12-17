@@ -669,6 +669,23 @@ test('a send that threw may have landed: its retry carries the same run id, so i
   expect(runIds.length).toBe(2)
 })
 
+test('a run whose third send threw (and was reported failed) can no longer be claimed by a session that got it', async () => {
+  h = await startSched({ now: BEFORE_0730, jobs: [draft()] })
+  const runIds: string[] = []
+  h.bridge.setEmit(async (note) => {
+    if (note.meta.kind !== 'schedule_run') return
+    runIds.push(note.meta.run_id as string)
+    throw new Error('connection reset after write')
+  })
+  await h.advance(90_000)
+  await h.advance(60_000)
+  await h.advance(60_000)
+  expect(runIds.length).toBe(3)
+  // the owner was told it did not start; a session that did receive it must not run it behind that report
+  expect(await h.agent.start(runIds[2] as string)).not.toBe('GO')
+  expect(stateFiles(h).some((f) => f.startsWith('ran-daily-digest'))).toBe(false)
+})
+
 test('three rejected sends end the run as failed and tell the owner through the failure path', async () => {
   h = await startSched({ now: BEFORE_0730, jobs: [draft()] })
   let attempts = 0

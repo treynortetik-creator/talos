@@ -110,5 +110,7 @@ struct MainSdkLiveTests {
     #expect(o["active"] as? String == "sdk" && o["pane_pid"] as? Int == 0 && o["at"] as? Int64 == Int64(now))
     let c = try #require(try JSONSerialization.jsonObject(with: MainAppPane.encode(active: .cli, panePid: 77, atMs: now)) as? [String: Any])
     #expect(c["active"] as? String == "cli" && c["pane_pid"] as? Int == 77)
+    // #1814: the heartbeat says this app falls back to its pane when the SDK gives up (the bridge stays silent about that only while it reads this)
+    #expect(o["fallback"] as? Int == 1 && c["fallback"] as? Int == 1)
   }
 }

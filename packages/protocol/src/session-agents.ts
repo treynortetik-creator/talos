@@ -260,26 +260,59 @@ export function agentsForSession(
 }
 
 /**
- * Whether the app may show Stop for a row: the snapshot says the mod can stop (`can_stop`) and belongs to the current
+ * SDK Main's own session.state: hooks-sourced, scope main, and it offers a turn Stop or Compact (the bridge gives it no
+ * capability while it has no epoch). SDK Main has no mod, so this is the live state that stands in for a mod's.
+ */
+export function isSdkMainState(state: SessionStateT | undefined): boolean {
+  return (
+    state?.scope === 'main' &&
+    state.source === 'hooks' &&
+    (state.capabilities.includes('stop') || state.capabilities.includes('compact'))
+  )
+}
+
+/**
+ * The row `rowId` of a snapshot that is `can_stop`, of THIS session, stoppable and live. Undefined: nothing may be stopped.
+ * `allowUnknown` (SDK Main only): an `unknown` row the host itself still marks stoppable counts too. SDK Main's host marks a row
+ * unknown when it has heard nothing of it for a while, and its turn Stop no longer kills background tasks, so Stop must still reach it.
+ */
+export function stoppableAgentRow(
+  snap: AgentsSnapshotT | undefined,
+  sessionId: string | undefined,
+  rowId: string,
+  allowUnknown = false,
+): AgentRowT | undefined {
+  if (!snap?.can_stop || snap.session_id !== sessionId) return undefined
+  const row = snap.rows.find((r) => r.id === rowId)
+  return row?.stoppable && (isLiveAgentStatus(row.status) || (allowUnknown && row.status === 'unknown'))
+    ? row
+    : undefined
+}
+
+/**
+ * How many background tasks an idle Stop would stop, counted from the snapshot the app already holds: Main's own rows with
+ * `background` that are live, or `unknown` but still stoppable (a child that lives). Zero for a snapshot of another session, one
+ * that cannot stop, or a state that is not SDK Main's. The sheet lists at most AGENT_LIMITS.rows rows, so this can undercount.
+ */
+export function backgroundStopCount(snap: AgentsSnapshotT | undefined, state: SessionStateT | undefined): number {
+  if (!isSdkMainState(state) || !snap?.can_stop || snap.session_id !== state?.session_id) return 0
+  return snap.rows.filter((r) => r.background && r.stoppable && (isLiveAgentStatus(r.status) || r.status === 'unknown'))
+    .length
+}
+
+/**
+ * Whether the app may show Stop for a row: the snapshot says its source can stop (`can_stop`) and belongs to the current
  * session; the row is in it, stoppable and live; and the state is a live mod's (source 'mod' with capabilities: the
- * bridge's "mod offline" state has none). The bridge checks again (checkSessionControl) before anything is queued.
+ * bridge's "mod offline" state has none) or SDK Main's own (isSdkMainState). The bridge checks again before anything is
+ * queued (checkSessionControl for a mod, checkSdkMainAgentStop for SDK Main).
  */
 export function canStopAgent(
   snap: AgentsSnapshotT | undefined,
   rowId: string,
   state: SessionStateT | undefined,
 ): boolean {
-  const row = snap?.rows.find((r) => r.id === rowId)
-  return (
-    !!snap &&
-    !!row &&
-    snap.can_stop &&
-    row.stoppable &&
-    isLiveAgentStatus(row.status) &&
-    state?.source === 'mod' &&
-    state.capabilities.length > 0 &&
-    state.session_id === snap.session_id
-  )
+  const live = (state?.source === 'mod' && state.capabilities.length > 0) || isSdkMainState(state)
+  return live && stoppableAgentRow(snap, state?.session_id, rowId, isSdkMainState(state)) !== undefined
 }
 
 // ---- lenient engine parsing (the mod's merge of $.agent.list(), its hooks and the tee) ---------------------------

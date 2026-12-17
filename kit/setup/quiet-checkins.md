@@ -106,7 +106,7 @@ Terminal and allow it. A scheduled run cannot answer that prompt. Two back ends:
 Any other command works if it prints either an ICS document or a JSON list such as
 `[{"title": "Dentist", "start": "2026-10-28T17:30:00+00:00", "uid": "optional-stable-id", "all_day": false}]`.
 `start` without an offset is read in your timezone; a bare date (`2026-10-30`) is an all-day event. The range is in the
-environment as `WATCHER_FROM` and `WATCHER_TO` (YYYY-MM-DD). A 60-second limit applies.
+environment as `WATCHER_FROM` and `WATCHER_TO` (YYYY-MM-DD, local dates in your timezone). A 60-second limit applies.
 
 If a command fails, the next check-in says so once ("Calendar source problem: ...") and stays quiet about that same
 failure afterwards. It does not repeat until the failure text changes or the source recovers.

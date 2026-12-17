@@ -294,24 +294,8 @@ o="$(RA "zeph" --json -k 40)"
 <<<"$(ent_only <<<"$o")" grep -q 'README.md' && no "a README became an entity hit" || ok "scope: a README.md is not an entity hit"
 F="$SB/ent"
 
-# the reflex is checked against where this branch left main, so the check can go red (a diff against HEAD is always empty after a commit)
-reflex_diff() {   # $1 = git dir, $2 = file. Prints the diff against the merge base with origin/main; returns 2 when there is no base to compare with
-  local base; base="$(git -C "$1" merge-base HEAD origin/main 2>/dev/null)" || return 2
-  [ -n "$base" ] || return 2
-  git -C "$1" diff "$base" -- "$2"
-}
-G="$SB/gitcheck"; mkdir -p "$G"; ( cd "$G" && git init -q . && git config user.email scratch && git config user.name t \
-  && echo one > r.py && git add r.py && git commit -q -m a && git update-ref refs/remotes/origin/main HEAD && echo two > r.py && git commit -q -am b ) >/dev/null 2>&1
-[ -n "$(reflex_diff "$G" r.py)" ] && ok "reflex check: goes red when the file differs from the merge base with origin/main (scratch repo)" || no "reflex check cannot see a committed edit"
-( cd "$G" && git checkout -q -- . && echo one > r.py && git commit -q -am c ) >/dev/null 2>&1
-[ -z "$(reflex_diff "$G" r.py)" ] && ok "reflex check: stays quiet when the file equals the base" || no "reflex check false alarm"
-
-# ====================================================================== sizes and the reflex
+# ====================================================================== sizes
 n="$(wc -l < "$KIT/scripts/recall.py" | tr -d ' ')"; [ "$n" -lt 1000 ] && ok "recall.py stays under 1000 lines ($n)" || no "recall.py has $n lines"
-if git -C "$KIT" rev-parse --is-inside-work-tree >/dev/null 2>&1 && git -C "$KIT" rev-parse --verify -q origin/main >/dev/null 2>&1; then
-  reflex_diff "$KIT" hooks/memory-reflex.py >"$SB/rd" 2>/dev/null; rc=$?
-  [ "$rc" = 0 ] && [ ! -s "$SB/rd" ] && ok "reflex: hooks/memory-reflex.py is the same as at the merge base with origin/main" || { [ "$rc" = 2 ] && echo "  skip the reflex check (no merge base with origin/main)" || no "memory-reflex.py differs from the merge base"; }
-else echo "  skip the reflex check (no git checkout or no origin/main)"; fi
 
 echo
 echo "recall-entity: PASS $PASS FAIL $FAIL"

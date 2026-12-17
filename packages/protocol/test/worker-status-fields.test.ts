@@ -9,9 +9,11 @@ import {
   MainRestartCheckFile,
   NEEDS_YOU_COMPUTER_USE,
   NEEDS_YOU_MAC_PLACE,
+  NEEDS_YOU_MAIN_STUCK,
   NEEDS_YOU_USAGE_LIMIT,
   needsYouStep,
   readWorkersFile,
+  WORKER_NEEDS_YOU_KINDS,
   WorkerEntry,
   WorkersFile,
 } from '../src/index.ts'
@@ -107,6 +109,14 @@ describe('the needs_you kinds that are never "answer it": the usage limit and co
     expect(MainRestartCheckFile.parse({ ...base, needs_you: { kind: 'usage limit', since } }).needs_you?.kind).toBe(
       'usage limit',
     )
+  })
+
+  it('the stuck-Main kind is known (named, not "a prompt") and its step never tells the owner to answer (#1786)', () => {
+    expect(WORKER_NEEDS_YOU_KINDS).toContain(NEEDS_YOU_MAIN_STUCK)
+    const step = needsYouStep(NEEDS_YOU_MAIN_STUCK)
+    expect(step).toContain('at the Mac')
+    expect(step?.toLowerCase()).not.toMatch(/answer|approve|accept|confirm/)
+    expect(needsYouStep(NEEDS_YOU_MAIN_STUCK, 'on the PC')).toContain('on the PC')
   })
 
   it('have a step that says Esc and never "answer"; any other kind, unknown or not a string, has none', () => {

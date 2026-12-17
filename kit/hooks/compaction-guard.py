@@ -29,6 +29,7 @@ Never blocks, never writes outside <state>. FAILS OPEN, ALWAYS. Kill switch: com
 """
 import os
 import json
+import datetime
 import re
 import stat
 import sys
@@ -276,7 +277,8 @@ def feedback_memories(days):
 
 
 def corrections():
-    days = {time.strftime("%Y-%m-%d", time.localtime(time.time() - 86400 * i)) for i in range(CORR_DAYS)}
+    today = datetime.date.fromtimestamp(time.time())     # calendar days, not 24 h steps: a DST day is 23 or 25 hours long
+    days = {(today - datetime.timedelta(days=i)).isoformat() for i in range(CORR_DAYS)}
     items = []                                  # (day, mtime, position, text); newest first after the sort
     pos = 0
     for rel in LEARNINGS:

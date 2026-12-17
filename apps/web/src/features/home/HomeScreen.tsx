@@ -27,7 +27,7 @@ import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
 import { BugHeaderButton } from '../bugreport/BugButton.tsx'
 import { isAltered, killedWord, resultOverdue } from '../cards/logic.ts'
 import { NavScope } from '../cards/nav.tsx'
-import { revealHidden, useNow } from '../cards/util.ts'
+import { revealHidden, useNow, useRelayNow } from '../cards/util.ts'
 import type { HomeScreenProps } from '../contracts.ts'
 import { HealthBanner } from '../health/HealthBanner.tsx'
 import { useMacMascotState } from '../health/useMacMascotState.ts'
@@ -191,6 +191,7 @@ export function HomeScreen(_props: HomeScreenProps) {
 function HomeScreenInner({ navigate }: { navigate: NavigateFunction }) {
   const client = useTalosClient()
   const now = useNow(30_000)
+  const relayNow = useRelayNow(30_000) // card expiry is on the relay's clock
   const cards = useTalos((s) => s.cards)
   const threads = useTalos((s) => s.threads)
   const statuses = useTalos((s) => s.statuses)
@@ -208,8 +209,12 @@ function HomeScreenInner({ navigate }: { navigate: NavigateFunction }) {
   const [menuFor, setMenuFor] = useState<HomeRow | null>(null)
 
   const model = useMemo(
-    () => buildHome({ cards, threads, statuses, unread, inbox }, { nowMs: now, timeZone, localSnoozed }),
-    [cards, threads, statuses, unread, inbox, now, timeZone, localSnoozed],
+    () =>
+      buildHome(
+        { cards, threads, statuses, unread, inbox },
+        { nowMs: now, cardNowMs: relayNow, timeZone, localSnoozed },
+      ),
+    [cards, threads, statuses, unread, inbox, now, relayNow, timeZone, localSnoozed],
   )
 
   const q = query.trim().toLowerCase()

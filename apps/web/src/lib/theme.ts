@@ -236,6 +236,8 @@ export function applyThemeTokens(
 const STOCK_KEY = 'talos-stock-theme'
 export type AppliedTheme = StockThemeId | Theme
 let memoryStock: AppliedTheme = 'talos'
+/** True when this tab's last pick could not be written to storage, so `memoryStock` is the only copy of it. */
+let unsaved = false
 let parsed: { raw: string; value: AppliedTheme } | null = null
 
 const isStockId = (v: unknown): v is StockThemeId => STOCK_THEME_IDS.some((id) => id === v)
@@ -254,7 +256,8 @@ const same = (a: AppliedTheme, b: AppliedTheme) => JSON.stringify(a) === JSON.st
 export function getStockTheme(): AppliedTheme {
   try {
     const raw = localStorage.getItem(STOCK_KEY)
-    if (raw === null) return memoryStock
+    // Readable storage with no key means talos (another tab chose it); memory speaks only for a pick storage refused.
+    if (raw === null) return unsaved ? memoryStock : 'talos'
     if (isStockId(raw)) return raw
     if (parsed?.raw !== raw) parsed = { raw, value: stockThemeFromConfig(JSON.parse(raw)) } // same object while unchanged
     return parsed.value
@@ -289,7 +292,10 @@ export function setStockTheme(t: AppliedTheme) {
   try {
     if (t === 'talos') localStorage.removeItem(STOCK_KEY)
     else localStorage.setItem(STOCK_KEY, typeof t === 'string' ? t : JSON.stringify(t))
-  } catch {}
+    unsaved = false
+  } catch {
+    unsaved = true
+  }
   applyTheme()
   for (const s of subs) s()
 }
@@ -323,9 +329,15 @@ export function stockThemeResetActive(): boolean {
   return deviceReset
 }
 /** The owner's own pick (Settings): an ordinary choice, and it ends any reset on this device. */
-export function pickStockTheme(id: AppliedTheme) {
+export function pickStockTheme(id: AppliedTheme): boolean {
+  const wasReset = deviceReset
   deviceReset = false
   setStockTheme(id)
+  return wasReset
+}
+/** Puts a reset back when the pick that ended it was refused (the value `pickStockTheme` returned). */
+export function restoreStockThemeReset(wasReset: boolean) {
+  if (wasReset) deviceReset = true
 }
 
 /** `?theme=default` in the address: reset, then take the parameter out of the address. Call before the first paint. */

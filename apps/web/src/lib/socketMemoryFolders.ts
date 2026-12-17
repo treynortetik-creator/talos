@@ -28,16 +28,18 @@ export function toMemoryFolders(f: Record<string, unknown>, sent?: readonly stri
     if (!isName(o?.name) || !Number.isInteger(o.notes) || (o.notes as number) < 0) refuse()
     return { name: o.name as string, notes: o.notes as number }
   })
+  // two roots may share a folder, so the Mac can list it twice: each folder is chosen once
+  const once = [...new Set(chosen as string[])]
   const error = typeof f.error === 'string' ? f.error.slice(0, 300) : undefined
   if (sent) {
-    const got = [...(chosen as string[])].sort()
+    const got = [...once].sort()
     const want = [...new Set(sent)].sort()
     // a refused save comes back with the Mac's own line; a save must come back exactly as sent
     if (!error && (f.saved !== true || got.length !== want.length || got.some((n, i) => n !== want[i]))) refuse()
   }
   return {
     folders: list,
-    chosen: chosen as string[],
+    chosen: once,
     enabled: f.enabled === true,
     saved: f.saved === true,
     ...(error ? { error } : {}),

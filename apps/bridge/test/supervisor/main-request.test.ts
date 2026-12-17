@@ -13,6 +13,7 @@ import {
   MAIN_RESTART_CHECK_FILE,
   MainRestartCheckFile,
   type MainStatus,
+  NEEDS_YOU_MAIN_STUCK,
   newUlid,
   signOwnerFrame,
 } from '@talos-app/protocol'
@@ -528,6 +529,23 @@ describe('main-restart-check.json (main-restart-check.ts)', () => {
     }
     await x.tick()
     expect(x.file().needs_you).toMatchObject({ kind: 'usage limit', resets_at: '2026-11-16T08:00:00.000Z' })
+  })
+  it("the SDK host's stuck is written as needs_you for the phone (#1786) and goes when Main answers; a pane supervisor's stuck is not", async () => {
+    const x = setup()
+    await x.tick()
+    expect(x.file().needs_you).toBeUndefined()
+    // a pane supervisor (Linux, Windows): its stuck has no outage gate, so it never reaches the phone as a wait
+    x.status = { ...x.status, phase: 'running', needsYou: { kind: 'stuck' } }
+    await x.tick()
+    expect(x.file().needs_you).toBeUndefined()
+    // the SDK host says its own stuck in the extras
+    x.extras = { sdkStuck: true }
+    await x.tick()
+    expect(x.file().needs_you).toMatchObject({ kind: NEEDS_YOU_MAIN_STUCK })
+    x.status = { ...x.status, needsYou: undefined }
+    x.extras = undefined
+    await x.tick()
+    expect(x.file().needs_you).toBeUndefined()
   })
   it('the reasons, in the protocol’s order; the hourly cap is restart_limit, never budget_spent', () => {
     const base: CheckInputs = {

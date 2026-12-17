@@ -5,6 +5,7 @@ import type { AttachmentRefT } from '@talos-app/protocol'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { IconArrowDown, IconClose, IconCopy, IconExpand } from '../../ui/icons.tsx'
 import { OVERLAY_BOX_CLASS, useFrameOverlay } from '../../ui/SandboxedFrame.tsx'
+import { fileTarget, PinButton } from '../files/pins.tsx'
 import { DelimitedTable } from './DelimitedTable.tsx'
 import { MediaStatus } from './MediaStatus.tsx'
 import { mediaHref, mediaUrl, removedAfterDays, useMediaGate } from './media.ts'
@@ -196,7 +197,7 @@ export function TextFileCard({ att, fallback }: { att: AttachmentRefT; fallback:
     <figure className="m-0 overflow-hidden rounded-card border border-line" data-testid="text-card">
       <figcaption className="flex items-center justify-between gap-2 border-b border-line bg-surface-2 py-1 pl-3 pr-1 font-mono text-xs text-text-2">
         <span className="min-w-0 truncate">{att.name}</span>
-        <div className="flex shrink-0 items-center">
+        <div className="flex shrink-0 flex-wrap items-center justify-end">
           <span role="status" className="px-1">
             {copy === 'copied' ? TEXT.copied : copy === 'failed' ? TEXT.copyFailed : ''}
           </span>
@@ -221,6 +222,7 @@ export function TextFileCard({ att, fallback }: { att: AttachmentRefT; fallback:
               <span className="hidden sm:inline">{TEXT.download}</span>
             </a>
           )}
+          <PinButton target={fileTarget(att)} />
           <button
             ref={expandRef}
             type="button"

@@ -142,6 +142,15 @@ md.inline.ruler.after('escape', 'math_inline', (state, silent) => {
       end += 2
       continue
     }
+    // A code span wins over maths: skip a backtick run to its matching closer.
+    if (c === 0x60) {
+      let run = end
+      while (src.charCodeAt(run) === 0x60) run++
+      const ticks = src.slice(end, run)
+      const close = src.indexOf(ticks, run)
+      end = close === -1 ? run : close + ticks.length
+      continue
+    }
     if (c === 0x24 && (!display || src.charCodeAt(end + 1) === 0x24)) break
     end++
   }
@@ -177,6 +186,9 @@ md.block.ruler.before(
     if (body.trimEnd().endsWith('$$') && body.trim().length > 2) {
       body = body.trimEnd().slice(0, -2)
       closed = true
+    } else if (body.includes('$$')) {
+      // "$$x$$ text": a formula inside a line, not an opener. math_inline handles it.
+      return false
     } else {
       while (++next < endLine) {
         const line = state.src.slice(state.bMarks[next]! + state.tShift[next]!, state.eMarks[next]!)
@@ -455,7 +467,13 @@ function hookOnce() {
     }
     // `style` is for MathML only; on anything else it goes. MathML nodes get their lengths and style checked.
     if (MATHML_SET.has(node.localName)) cleanMathNode(node)
-    else if (node.hasAttribute('style')) node.removeAttribute('style')
+    else if (node.hasAttribute('style')) {
+      // Table column alignment becomes a fixed class; every other style goes.
+      const align = /^\s*text-align\s*:\s*(left|center|right)\s*;?\s*$/i.exec(node.getAttribute('style') ?? '')
+      node.removeAttribute('style')
+      if (align && (node.tagName === 'TH' || node.tagName === 'TD'))
+        node.classList.add(`md-align-${align[1]!.toLowerCase()}`)
+    }
     if (node.tagName === 'A') {
       const href = node.getAttribute('href') ?? ''
       if (!/^(?:https?:|mailto:)/i.test(href)) {

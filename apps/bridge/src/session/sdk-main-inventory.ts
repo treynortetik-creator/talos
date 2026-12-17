@@ -18,9 +18,14 @@ export const MAIN_INVENTORY_BEAT_MS = 60_000
 
 export { commandsOfMessage } from '../sdk-thread/command-inventory.ts' // shared with the thread runner (sdk-thread/command-share.ts)
 
-/** Host side: the list Main's session has now, for the run `epoch`. */
-export function writeMainInventory(home: string, epoch: string, inventory: SessionInventoryT): void {
-  writeJsonAtomic(join(home, MAIN_INVENTORY_FILE), { epoch, inventory }, 0o600)
+/** Host side: the list Main's session has now, for the run `epoch`. False when it could not be written. */
+export function writeMainInventory(home: string, epoch: string, inventory: SessionInventoryT): boolean {
+  try {
+    writeJsonAtomic(join(home, MAIN_INVENTORY_FILE), { epoch, inventory }, 0o600)
+    return true
+  } catch {
+    return false
+  }
 }
 
 /** Bridge side: the list of the run `epoch`, or nothing (no file, another run's, or one that does not fit the type). */

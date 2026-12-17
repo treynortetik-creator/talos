@@ -1,6 +1,7 @@
 // `permission_mode`: Main changes how it asks permission (Auto, Ask me, Bypass all) when the owner asked it to. The work is in
 // ../permission-mode.ts; this is the record and who may call it. Main's live bridge only, on a Mac only (the setting is the Talos app's).
 
+import { touchThread } from '../context.ts'
 import {
   isPermissionMode,
   livePermissionRequest,
@@ -14,6 +15,7 @@ import { ownerHost } from '../platform.ts'
 import { ownerAskedQuietly, SETTINGS_LOCKED } from '../trust.ts'
 import { fail, ok, str } from './common.ts'
 import { NOT_FOR_WORKERS, type ToolRecord } from './define.ts'
+import { settleAnswered, snapshotUnanswered } from './send.ts'
 
 const WHY_MAX = 80
 
@@ -54,6 +56,9 @@ export const permissionMode: ToolRecord = {
     ctx.config.refresh()
     if (!ctx.config.thread(threadId) || ctx.config.thread(threadId)?.archived)
       return fail(`Unknown thread "${threadId}". Valid thread ids: ${ctx.config.threadIds().join(', ')}`)
+    // The change may be all Main sends: mark the owner's message seen, and settle it once the change is made (#1809).
+    const settles = snapshotUnanswered(ctx, threadId)
+    touchThread(ctx, threadId)
     const why = (str(args.why) ?? '').trim().slice(0, WHY_MAX)
     if (ctx.config.config.settings_lock === true) return fail(SETTINGS_LOCKED)
     const refusal = sdkBypassRefusal(ctx, mode)
@@ -64,11 +69,18 @@ export const permissionMode: ToolRecord = {
     // on that thread alone), else he is asked on a card.
     if (mode !== 'ask' && !ownerAskedQuietly(ctx, threadId)) {
       const r = await (ctx.permissionModeConsent?.ask(mode, threadId) ??
-        Promise.resolve({ ok: false, text: PERMISSION_MODE_TEXT.cantAsk(PERMISSION_MODE_TEXT.noService) }))
+        Promise.resolve({
+          ok: false,
+          posted: false,
+          text: PERMISSION_MODE_TEXT.cantAsk(PERMISSION_MODE_TEXT.noService),
+        }))
+      // A card now waiting in the thread (just posted, or already pending) is an answer to the owner's message.
+      if (r.posted) settleAnswered(ctx, threadId, settles)
       return fail(r.text)
     }
     const w = writePermissionModeRequest(ctx, mode)
     if (!w.ok) return fail(w.text)
+    settleAnswered(ctx, threadId, settles)
     ctx.log.info('permission mode requested', { mode, thread: threadId, why })
     return ok(ctx.env.mainSdk ? livePermissionRequest(mode) : PERMISSION_MODE_TEXT.done(mode))
   },

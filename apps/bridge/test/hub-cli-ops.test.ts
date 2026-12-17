@@ -68,6 +68,7 @@ describe('the operation table', () => {
         'reply',
         'share_mint',
         'share_revoke',
+        'slack_bot_token',
       ].sort(),
     )
     for (const bad of ['sign', 'rotate', 'sign_bytes', 'key', 'load_key', 'raw']) expect(CLI_OPS[bad]).toBeUndefined()

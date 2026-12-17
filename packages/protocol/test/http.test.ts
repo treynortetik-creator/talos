@@ -57,6 +57,8 @@ const SPEC_ROUTES = [
   'GET /bridge/media/:id',
   'GET /bridge/raw/:event_id',
   'GET /bridge/digest',
+  'GET /bridge/slack-bot/:conn_id',
+  'GET /bridge/slack-bots',
   'POST /bridge/enroll',
   'POST /bridge/rotate',
   'POST /bridge/join', // join an invite: unsigned, the one-time code is the credential

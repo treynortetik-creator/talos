@@ -89,6 +89,11 @@ function send(ctx: BridgeContext, frame: Of<'agent.recover.result'>): void {
     .catch((e) => ctx.log.warn('agent recover result not sent', { error: (e as Error).message }))
 }
 
+/** The stored result in a new envelope (its first id was acked): same control id and outcome. */
+function fresh(ctx: BridgeContext, s: Of<'agent.recover.result'>): Of<'agent.recover.result'> {
+  return { ...s, id: newUlid(), ts: new Date(ctx.clock.now()).toISOString() }
+}
+
 function record(ctx: BridgeContext, controlId: string, r: Result): void {
   const frame: Of<'agent.recover.result'> = {
     v: 1,
@@ -120,7 +125,7 @@ function record(ctx: BridgeContext, controlId: string, r: Result): void {
 /** A replayed frame whose first run already finished: the stored result goes out again. */
 export function resendAgentRecover(ctx: BridgeContext, controlId: string): void {
   const s = stored(ctx, controlId)
-  if (s && s !== 'pending') send(ctx, s)
+  if (s && s !== 'pending') send(ctx, fresh(ctx, s))
 }
 
 /**
@@ -141,7 +146,7 @@ export async function onAgentRecover(
         ok: false,
         text: 'The bridge restarted and could not confirm this Main request. Check Main before trying again.',
       })
-    } else send(ctx, previous)
+    } else send(ctx, fresh(ctx, previous))
     finish()
     return
   }

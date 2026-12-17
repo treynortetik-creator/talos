@@ -148,6 +148,17 @@ describe('github notification poller in the relay', () => {
     expect(out).toEqual({ ok: true, detail: 'Checked just now. 1 new item(s).' })
     expect(s.events()).toHaveLength(1)
   })
+
+  it('counts only new inbox items when Test rereads a notification', async () => {
+    const body = JSON.stringify([notif('1', 'mention', 'Already here')])
+    const fx = scripted([{ body }, { body }])
+    const s = setup({ fetch: fx.f })
+    const c = await githubConn(s)
+    expect(s.events()).toHaveLength(1)
+    const res = await s.api('POST', `/api/connections/${c.id}/test`, {})
+    expect(s.events()).toHaveLength(1)
+    expect(await res.json()).toEqual({ ok: true, detail: 'Checked just now. 0 new item(s).' })
+  })
 })
 
 describe('rss poller in the relay', () => {
@@ -293,6 +304,77 @@ it('a Test during a failing poll reports the provider failure', async () => {
   s.f.clock.advance(3600_000)
   const tick = s.tick()
   await started.promise
+  const check = s.api('POST', `/api/connections/${c.id}/test`, {})
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  answer.resolve(new Response(null, { status: 401 }))
+  await tick
+  expect(await (await check).json()).toMatchObject({ ok: false })
+})
+
+it('resumes scheduled polling after a credential read failure is repaired', async () => {
+  const fx = scripted([{ body: '[]' }, { body: JSON.stringify([notif('2', 'mention', 'After repair')]) }])
+  const s = setup({ fetch: fx.f })
+  const c = await githubConn(s)
+  const db = s.f.db
+  const original = db.prepare('select creds_enc from hooks_connections where id = ?').pluck().get(c.id)
+  const set = db.prepare('update hooks_connections set creds_enc = ? where id = ?')
+  set.run(Buffer.from([0]), c.id)
+  s.f.clock.advance(3600_000)
+  await s.tick().catch(() => {})
+  set.run(original, c.id)
+  s.f.clock.advance(2 * 3600_000)
+  await s.tick()
+  expect(s.eventBodies().map((e) => e.title)).toEqual(['After repair'])
+})
+
+it('leaves the inbox unchanged when a scheduled poll completes after pause', async () => {
+  let startedResolve = () => {}
+  const started = { promise: new Promise<void>((r) => (startedResolve = r)), resolve: () => startedResolve() }
+  let answerResolve: (r: Response) => void = () => {}
+  const answer = {
+    promise: new Promise<Response>((r) => (answerResolve = r)),
+    resolve: (r: Response) => answerResolve(r),
+  }
+  let calls = 0
+  const s = setup({
+    fetch: async () => {
+      if (++calls === 1) return new Response('[]')
+      started.resolve()
+      return answer.promise
+    },
+  })
+  const c = await githubConn(s)
+  s.f.clock.advance(3600_000)
+  const tick = s.tick()
+  await started.promise
+  const paused = await s.api('PATCH', `/api/connections/${c.id}`, { status: 'paused' })
+  expect(await paused.json()).toMatchObject({ status: 'paused' })
+  answer.resolve(new Response(JSON.stringify([notif('3', 'mention', 'After pause')])))
+  await tick
+  expect(s.eventBodies().map((e) => e.title)).toEqual([])
+})
+
+it('a Test that joins a scheduled poll paused mid-flight still reports the provider failure', async () => {
+  let startedResolve = () => {}
+  const started = { promise: new Promise<void>((r) => (startedResolve = r)), resolve: () => startedResolve() }
+  let answerResolve: (r: Response) => void = () => {}
+  const answer = {
+    promise: new Promise<Response>((r) => (answerResolve = r)),
+    resolve: (r: Response) => answerResolve(r),
+  }
+  let calls = 0
+  const s = setup({
+    fetch: async () => {
+      if (++calls === 1) return new Response('[]')
+      started.resolve()
+      return answer.promise
+    },
+  })
+  const c = await githubConn(s)
+  s.f.clock.advance(3600_000)
+  const tick = s.tick()
+  await started.promise
+  await s.api('PATCH', `/api/connections/${c.id}`, { status: 'paused' })
   const check = s.api('POST', `/api/connections/${c.id}/test`, {})
   await new Promise<void>((resolve) => setImmediate(resolve))
   answer.resolve(new Response(null, { status: 401 }))

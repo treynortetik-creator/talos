@@ -66,6 +66,8 @@ export interface AuthContract {
    * ignore it. Test implementations may omit it (never limited).
    */
   takeRate?(c: Context<AppEnv>, name: string, key?: string): { ok: true } | { ok: false; retryAfterS: number }
+  /** Gives back one token a `takeRate` took, for a caller whose other bucket then refused the same request. */
+  giveRate?(c: Context<AppEnv>, name: string, key?: string): void
   /**
    * True when the request carries a live session cookie of a device the Mac pinned and the owner has not revoked. A pure read:
    * no sliding expiry, no Set-Cookie, no last-used stamp, no cached session, nothing ended (BYOR phase 4, the attest route's
@@ -86,6 +88,11 @@ export interface AuthContract {
    * phone loses its feed instead of keeping a socket opened before the revoke. Test implementations may omit it.
    */
   sessionActive?(session: Session | null): boolean
+  /**
+   * The device the session row has now. A socket keeps the session as it was when it opened, and device/verify attaches the
+   * device afterwards, so the hub re-reads it for a pairing-only socket. Test implementations may omit it (the copy is used).
+   */
+  sessionDeviceId?(session: Session | null): string | null
   /** Why this session ended ('expired', 'revoked', 'logged_out', ...), or null when unknown. Sent with the 4401 close. */
   sessionEndReason?(session: Session | null): string | null
   /**
@@ -146,9 +153,12 @@ export const takeRate = (
   name: string,
   key?: string,
 ): { ok: true } | { ok: false; retryAfterS: number } => impl.takeRate?.(c, name, key) ?? { ok: true }
+export const giveRate = (c: Context<AppEnv>, name: string, key?: string): void => impl.giveRate?.(c, name, key)
 export const peekPairedSession = (c: Context<AppEnv>): boolean => impl.peekPairedSession?.(c) ?? false
 export const getSession: AuthContract['getSession'] = (c) => impl.getSession(c)
 export const sessionPinned = (session: Session | null): boolean => impl.sessionPinned?.(session) ?? true
+export const sessionDeviceId = (session: Session | null): string | null =>
+  impl.sessionDeviceId?.(session) ?? session?.deviceId ?? null
 export const sessionEndReason = (session: Session | null): string | null => impl.sessionEndReason?.(session) ?? null
 export const sessionActive = (session: Session | null): boolean => impl.sessionActive?.(session) ?? true
 export const noteDeviceUse = (deviceId: string | null): void => impl.noteDeviceUse?.(deviceId)

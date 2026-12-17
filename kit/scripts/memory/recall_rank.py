@@ -24,13 +24,20 @@ import datetime
 import math
 import os
 import re
+import sys
 import time
 import unicodedata
 from collections import defaultdict
 
 DAILY_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})\.md$")
 NAME_RE = re.compile(r"(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)")
-FM_RE = re.compile(r"^---\s*\n(.*?)\n---\s*(\n|$)", re.S)
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+try:
+    from _notepriv import front_of  # noqa: E402  (the one frontmatter splitter: a BOM, CRLF or spaces after the fence still open the block)
+except ImportError:       # a lone copy of this file: the same shapes, by pattern (ranking must keep working)
+    def front_of(text):
+        m = re.match(r"^\ufeff?(?:[ \t]*\r?\n)*---[ \t]*\r?\n(.*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)", text or "", re.S)
+        return m.group(1) if m else ""
 _CACHE = {}          # path -> (date, basis)
 SHARE = {}           # query -> {path: share of the query's idf weight}, filled by the keyword arm
 
@@ -79,9 +86,9 @@ def event_time(path, text, now=None):
         if d and d <= now:  # a future date in a name is a deadline, not when the note was written: fall through
             out = (d, "filename")
     if out is None:
-        fm = FM_RE.match(text[:4000])
+        fm = front_of(text[:4000])
         for field in (("updated", "created") if fm else ()):
-            m = re.search(r"(?m)^%s:[ \t]*[\"']?(\d{4})-(\d{2})-(\d{2})" % field, fm.group(1))
+            m = re.search(r"(?m)^%s:[ \t]*[\"']?(\d{4})-(\d{2})-(\d{2})" % field, fm)
             d = _date(*m.groups(), now) if m else None
             if d:
                 out = (d, "frontmatter")

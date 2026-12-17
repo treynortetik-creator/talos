@@ -144,6 +144,55 @@ describe('a view through the relay is never stored, queued or pushed', () => {
   })
 })
 
+describe('installing the browser through the relay', () => {
+  it('an open with install:true reaches the Mac as sent; its progress and its closed reach only the asking socket, never stored', async () => {
+    const x = await setup()
+    const { r, bridge, app } = x
+    const other = r.app('other')
+    await r.hello(other)
+    const append = vi.spyOn(r.relay.runtime.store, 'appendEvent')
+    const id = viewId()
+    const o = await open(r, id, { install: true })
+    await r.appSend(app, o)
+    expect(ofType(r, 'bridge', 'browser.open')).toEqual([o])
+    const mark = r.log.length
+    await r.bridgeSend(bridge, frame('browser.install', { view_id: id, pct: 0 }))
+    await r.bridgeSend(bridge, frame('browser.install', { view_id: id, pct: 55 }))
+    expect(ofType(r, 'app', 'browser.install', mark).map((f) => f.pct)).toEqual([0, 55])
+    expect(sent(r, 'other', mark)).toEqual([])
+    // the first progress is an answer: the 30 s wait for the Mac's first word no longer ends the view
+    expect(views(x)).toBe(1)
+    await r.bridgeSend(bridge, frame('browser.closed', { view_id: id, why: 'refused', reason: 'Could not install.' }))
+    expect(ofType(r, 'app', 'browser.closed', mark)).toMatchObject([{ reason: 'Could not install.' }])
+    expect(views(x)).toBe(0)
+    expect(append).not.toHaveBeenCalled()
+  })
+
+  it('the offer (browser.install with installable_mb) then the closed both reach the asker in that order, and the offer counts as the answer', async () => {
+    const x = await setup()
+    const { r, bridge, app } = x
+    const id = viewId()
+    await r.appSend(app, await open(r, id))
+    const mark = r.log.length
+    await r.bridgeSend(bridge, frame('browser.install', { view_id: id, pct: 0, installable_mb: 202 }))
+    // answered: the 30 s wait is over and the view is still the relay's until the closed arrives
+    expect(views(x)).toBe(1)
+    await r.bridgeSend(bridge, frame('browser.closed', { view_id: id, why: 'refused', reason: 'Not installed.' }))
+    expect(browserFrames(r, 'app', mark).map((f) => f.type)).toEqual(['browser.install', 'browser.closed'])
+    expect(ofType(r, 'app', 'browser.install', mark)[0]).toMatchObject({ installable_mb: 202 })
+    expect(ofType(r, 'app', 'browser.closed', mark)[0]).not.toHaveProperty('installable_mb')
+    expect(views(x)).toBe(0)
+  })
+
+  it('a browser.install for an id nobody opened is dropped', async () => {
+    const x = await setup()
+    const { r, bridge } = x
+    const mark = r.log.length
+    await r.bridgeSend(bridge, frame('browser.install', { view_id: viewId(), pct: 10 }))
+    expect(sent(r, 'app', mark)).toEqual([])
+  })
+})
+
 describe("the socket's general frame budget does not hold back the browser", () => {
   it('a long run of credits and inputs is passed on at once, not paced at the 30 a second of every other frame', async () => {
     const x = await setup()

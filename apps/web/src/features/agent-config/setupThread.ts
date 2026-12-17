@@ -1,7 +1,7 @@
 // "Set up my agent": starts or resumes the optional setup interview in one Setup thread. The thread id is fixed, so
 // there is one per agent however many times Start is tapped, and two taps at once share one run. The interview itself is
 // the kit's talos-interview skill; this only makes the thread and sends the one message that asks the agent to begin.
-import type { ThreadT } from '@talos-app/protocol'
+import { type ThreadT, threadNameTaken } from '@talos-app/protocol'
 import { type TalosClient, TalosClientError } from '../../lib/client.ts'
 import { wireThreads } from '../threads/manage/useThreadPatch.ts'
 
@@ -10,6 +10,12 @@ import { wireThreads } from '../threads/manage/useThreadPatch.ts'
 // has renamed it to.
 export const SETUP_THREAD_ID = 'talos__setup'
 const SETUP_THREAD_NAME = 'Setup'
+/** "Setup", or "Setup 2" and on when the owner already has a thread of that name: two threads may not share a name. */
+const setupName = (threads: readonly ThreadT[]): string => {
+  let name = SETUP_THREAD_NAME
+  for (let n = 2; threadNameTaken(threads, name); n++) name = `${SETUP_THREAD_NAME} ${n}`
+  return name
+}
 export const SETUP_KICKOFF = 'Set up my agent. Start the setup interview, or pick it up where we left off.'
 
 export type SetupStart = { threadId: typeof SETUP_THREAD_ID; created: boolean; asked: boolean }
@@ -32,7 +38,7 @@ async function ensureThread(client: TalosClient): Promise<boolean> {
           ...latest,
           {
             id: SETUP_THREAD_ID,
-            name: SETUP_THREAD_NAME,
+            name: setupName(latest),
             kind: 'fixed',
             order: latest.length,
             notify: 'all',

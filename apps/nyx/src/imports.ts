@@ -633,7 +633,13 @@ export class ImportService {
   }
 
   private run(userId: string, r: Row) {
-    const p = this.runCommit(userId, r).finally(() => { this.inflight.delete(r.id); });
+    // A live commit keeps its heartbeat fresh while it plans and while a batch is slow, so no sweep takes it for a dead one.
+    const beat = setInterval(() => { void withUser(this.pool, userId, (c) => c.query('update nyx.imports set heartbeat_at = now() where id = $1', [r.id])).catch(() => {}); }, 30_000);
+    beat.unref();
+    const p: Promise<ReturnType<ImportService['runJson']>> = this.runCommit(userId, r).finally(() => {
+      clearInterval(beat);
+      if (this.inflight.get(r.id) === p) this.inflight.delete(r.id); // only this run's own entry
+    });
     this.inflight.set(r.id, p);
     return p;
   }
@@ -668,14 +674,16 @@ export class ImportService {
         if (clean) allow.add(it.path); else await fsp.rm(f, { force: true });
       }
       const plan = await buildPlanOffThread(root, await watching.existing(), { now: Number(r.plan_at ?? Date.now()), sections: true, ext: NOTE_EXT, allow });
-      const created0 = plan.items.filter((i) => i.action === 'create').length;
-      const updated0 = plan.items.filter((i) => i.action === 'update').length;
       await applyPlan(plan, watching);
       if (watching.died) throw new DiedError();
       if (watching.threw) return await giveBack('unavailable', 'Nyx could not finish the import just now. Nothing is lost or doubled: commit again.', 503);
       const prev = r.summary!;
-      const priorCreated = Math.max(0, prev.counts.new - created0);
-      const priorUpdated = Math.max(0, prev.counts.changed - updated0);
+      // What an earlier, interrupted run of THIS import wrote is in the ledger (nyx.import_pages), not the gap between the preview and the new plan: the gap
+      // is also what another import or an edit did to those pages since the preview, and none of that is this import's work.
+      const ledger = (await withUser(this.pool, userId, (c) => c.query('select kind, n from nyx.import_ledger_counts($1)', [id]))).rows as { kind: string; n: number }[];
+      const ledgered = (...kinds: string[]) => ledger.filter((l) => kinds.includes(l.kind)).reduce((a, l) => a + l.n, 0);
+      const priorCreated = Math.max(0, ledgered('created') - watching.creates);
+      const priorUpdated = Math.max(0, ledgered('changed', 'revived') - watching.updates);
       const result: ImportResult = {
         created: watching.creates + priorCreated, updated: watching.updates + priorUpdated,
         unchanged: Math.max(0, plan.counts.unchanged - priorCreated - priorUpdated),
@@ -802,11 +810,13 @@ export class ImportService {
   /** A commit whose server stopped is finished by whoever finds it first. Returns how many it took over. */
   async resumeStuck(staleSeconds = STALE_COMMIT_SECONDS): Promise<number> {
     const rows = (await withUser(this.pool, null, async (c) => (await c.query('select * from nyx.import_claim_stuck($1)', [staleSeconds])).rows)) as { id: string; user_id: string }[];
+    let took = 0;
     for (const s of rows) {
+      if (this.inflight.has(s.id)) continue; // this server is still running it: the claim only renewed its heartbeat
       const r = await this.load(s.user_id, s.id);
-      if (r && r.state === 'committing') await this.run(s.user_id, r).catch(() => {});
+      if (r && r.state === 'committing') { took++; await this.run(s.user_id, r).catch(() => {}); }
     }
-    return rows.length;
+    return took;
   }
 
   /** Runs the sweep at start and every hour, and looks for stuck commits every two minutes. The timers never keep the process alive. */

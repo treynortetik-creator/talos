@@ -79,14 +79,17 @@ export default function BrowserScreen({ embedded = false }: { embedded?: boolean
     session.connectionLost()
   }, [connection, session])
 
-  const open = useCallback(() => {
-    if (unavailable) return
-    const box = rootRef.current?.getBoundingClientRect()
-    const scale = typeof window === 'undefined' ? 1 : Math.min(2, window.devicePixelRatio || 1)
-    setInput({ waiting: 0, notSent: 0 })
-    setKeyboard(false)
-    void session.start((box?.width || 1280) * scale, (box?.height || 800) * scale)
-  }, [session, unavailable])
+  const open = useCallback(
+    (install = false) => {
+      if (unavailable) return
+      const box = rootRef.current?.getBoundingClientRect()
+      const scale = typeof window === 'undefined' ? 1 : Math.min(2, window.devicePixelRatio || 1)
+      setInput({ waiting: 0, notSent: 0 })
+      setKeyboard(false)
+      void session.start((box?.width || 1280) * scale, (box?.height || 800) * scale, install)
+    },
+    [session, unavailable],
+  )
 
   // The panel opens the view once, when it is first shown, the connection is up and the Mac can show it (and again when the
   // connection dropped before the first picture). After Close or an end, opening again is a tap.
@@ -144,11 +147,21 @@ export default function BrowserScreen({ embedded = false }: { embedded?: boolean
         />
       ) : (
         <StateCard
-          words={unavailable ?? (view.phase === 'ended' ? view.words : null)}
+          words={
+            unavailable ??
+            (view.phase === 'ended'
+              ? view.words
+              : view.phase === 'installing'
+                ? BROWSER_WORDS.installing(view.pct)
+                : null)
+          }
           again={view.phase === 'ended'}
+          installing={view.phase === 'installing' && unavailable === null ? view.pct : null}
+          installMb={view.phase === 'ended' ? (view.installMb ?? null) : null}
           disabled={unavailable !== null}
           embedded={embedded}
-          onOpen={open}
+          onOpen={() => open()}
+          onInstall={() => open(true)}
         />
       )}
       <BrowserStage
@@ -178,16 +191,24 @@ export default function BrowserScreen({ embedded = false }: { embedded?: boolean
 function StateCard({
   words,
   again,
+  installing,
+  installMb,
   disabled,
   embedded,
   onOpen,
+  onInstall,
 }: {
   words: string | null
   again: boolean
+  /** The percent of the install the Mac is running for this view; null when none is. */
+  installing: number | null
+  /** The browser is missing and the Mac can install it: about this many MB. */
+  installMb: number | null
   disabled: boolean
   /** In the pane column: the pane's own title bar names it. */
   embedded: boolean
   onOpen(): void
+  onInstall(): void
 }) {
   return (
     <section
@@ -209,14 +230,37 @@ function StateCard({
           {words}
         </p>
       )}
-      <Button
-        data-testid="browser-open"
-        aria-disabled={disabled}
-        className={cn(disabled && 'opacity-50')}
-        onClick={onOpen}
-      >
-        {again ? BROWSER_WORDS.openAgain : BROWSER_WORDS.open}
-      </Button>
+      {installing !== null ? (
+        <div
+          role="progressbar"
+          aria-label={BROWSER_WORDS.installing(installing)}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={installing}
+          data-testid="browser-install-progress"
+          className="h-2 w-full overflow-hidden rounded-full bg-line"
+        >
+          <div className="h-full bg-accent transition-[width]" style={{ width: `${installing}%` }} />
+        </div>
+      ) : installMb !== null ? (
+        <Button
+          data-testid="browser-install"
+          aria-disabled={disabled}
+          className={cn(disabled && 'opacity-50')}
+          onClick={onInstall}
+        >
+          {BROWSER_WORDS.installButton(installMb)}
+        </Button>
+      ) : (
+        <Button
+          data-testid="browser-open"
+          aria-disabled={disabled}
+          className={cn(disabled && 'opacity-50')}
+          onClick={onOpen}
+        >
+          {again ? BROWSER_WORDS.openAgain : BROWSER_WORDS.open}
+        </Button>
+      )}
     </section>
   )
 }

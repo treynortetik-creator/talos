@@ -93,7 +93,7 @@ for i in ("talos-morning-brief","talos-state-sweep"):
     assert d[i]["restricted"] is True and "Bash" not in d[i]["allowed_tools"] and not any("{{" in t for t in d[i]["allowed_tools"]), i
     assert any(sys.argv[2] in t for t in d[i]["allowed_tools"] if t.startswith("Bash(")), i
 PY
-python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))["notify"].endswith("notify/macos.sh") else 1)' "$CHRONOS_CONFIG" && [ -x "$XDG_CONFIG_HOME/talos/notify/macos.sh" ] \
+python3 -c 'import json,shlex,sys; sys.exit(0 if shlex.split(json.load(open(sys.argv[1]))["notify"])[-1].endswith("notify/macos.sh") else 1)' "$CHRONOS_CONFIG" && [ -x "$XDG_CONFIG_HOME/talos/notify/macos.sh" ] \
   && ok "--notify macos installs the wrapper and sets Chronos's notify" || no "notify not wired"
 grep -q 'chronos-session-start.py' "$A/.claude/settings.json" && ok "the Chronos session hook is registered in the agent's settings" || no "session hook not registered"
 { <<<"$out" grep -q '   chronos: chronos 0.2.2 installed' && ! <<<"$out" grep -q 'empty jobs.json'; } \

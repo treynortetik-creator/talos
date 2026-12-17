@@ -112,7 +112,17 @@ export function ScheduleForm(p: Props) {
   const createId = useRef<{ name: string; id: string } | null>(null)
   const sending = useRef(false)
   const reviewCard = useCardFor(review?.ref ?? null)
-  const up = <K extends keyof FormState>(k: K, v: FormState[K]) => setF((x) => ({ ...x, [k]: v }))
+  const up = <K extends keyof FormState>(k: K, v: FormState[K]) => {
+    setF((x) => ({ ...x, [k]: v }))
+    // an error about a field goes away once the owner has typed a value there; Save re-checks everything anyway
+    const errKey = k === 'name' || k === 'prompt' ? k : null
+    if (errKey && typeof v === 'string' && v.trim() !== '' && utf8Len(v) <= (k === 'prompt' ? PROMPT_CAP_BYTES : 60))
+      setErrors((e) => {
+        if (!(errKey in e)) return e
+        const { [errKey]: _gone, ...rest } = e
+        return rest
+      })
+  }
   const bytes = utf8Len(f.prompt)
   const overCap = bytes > PROMPT_CAP_BYTES
   const readOnlyPrompt = p.mode === 'edit' && p.detail.prompt_truncated

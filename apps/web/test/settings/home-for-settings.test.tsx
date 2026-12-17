@@ -382,13 +382,15 @@ describe('Thread settings', () => {
     expect(screen.queryByTestId('thread-switches')).toBeNull()
   })
 
-  it('has no Default thread checkbox, and says archive is the only way to remove a thread (O8)', () => {
+  it('has no Default thread checkbox, and says archiving hides it and deleting an archived thread frees its place (O8)', () => {
     const client = setup()
     withTrip(client)
     open(client, 'trip')
     expect(screen.queryByText('Default thread')).toBeNull()
     expect(screen.queryByRole('checkbox')).toBeNull()
-    expect(screen.getByTestId('archive-only-note').textContent).toMatch(/Archive only/)
+    expect(screen.getByTestId('archive-only-note').textContent).toMatch(
+      /Archiving hides it; delete it once it is archived to free its place/,
+    )
   })
 
   it('nothing in the sheet can change the default thread any more', async () => {

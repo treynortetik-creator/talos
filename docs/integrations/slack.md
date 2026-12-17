@@ -58,9 +58,14 @@ is not learned. An event Slack delivered for a person rather than the bot (an ap
 as `not_bot`, so your own messages never land on an agent's connection. So give an agent's Slack app bot scopes only:
 an app with user scopes too may have events delivered for the person, which a bot connection refuses. Saving a new bot
 user id or Signing Secret later makes the connection learn its bot again from the next event (and your connection
-holds bots' messages back again for a day meanwhile). If the new secret belongs to a different app, the old secret still verifies
-for 24 hours; should an event from the old app arrive first, its bot is learned and the new app's events show as
-`other_bot`. Save the new app's bot user id to fix that.
+holds bots' messages back again for a day meanwhile). If the new secret belongs to a different app, the old secret still
+verifies for 24 hours, but while the connection has no bot learned it will not learn one from an event that only the
+old secret verifies: that event is acknowledged and dropped, and shows in Recent deliveries as `old_secret_unlearned`
+(at most one row a minute; the events still count toward the connection's rate limit). The check is made against the
+secret saved at that moment, so an event that was already in flight when you saved the new secret is held to it too. To
+recover, wait for the new app's first event (signed with the new secret), which is learned as normal, or save the new
+app's bot user id at once. Should a bot of the old app still have been learned (for example before this check existed),
+save the new app's bot user id and the connection learns again.
 
 ## Set up
 

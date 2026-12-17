@@ -56,7 +56,7 @@ describe('the page card', () => {
     const c = await screen.findByTestId('page-card')
     expect(urls[0]).toBe(`/api/pages/${ID}`)
     expect(within(c).getByRole('heading').textContent).toBe('Trip budget (final)') // not the message's "Trip budget"
-    expect(c.textContent).toContain('Version 3')
+    expect(c.textContent).toContain('Newest version')
     expect(chip()).toBe(PAGES_TEXT.share.you)
     expect(screen.queryByTestId('page-older')).toBeNull()
   })
@@ -94,6 +94,13 @@ describe('the page card', () => {
     relay(() => Response.json(info()))
     show({ ...REF, version: H('9') })
     expect((await screen.findByTestId('page-older')).textContent).toBe(PAGE_CARD_TEXT.older)
+  })
+
+  it('a message about a kept version that is no longer current says it is about an older one', async () => {
+    relay(() => Response.json(info({ current: H('a') })))
+    show()
+    expect((await screen.findByTestId('page-older')).textContent).toBe(PAGE_CARD_TEXT.older)
+    expect(card().textContent).toContain('Earlier version restored')
   })
 
   it('Share is off until coworker sharing exists, and says why', async () => {

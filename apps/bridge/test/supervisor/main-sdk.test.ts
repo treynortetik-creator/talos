@@ -9,8 +9,10 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import {
   AGENT_REFUSED_NAMES,
+  apiSourceOf,
   createDeviceKey,
   MAIN_RESTART,
+  mainBeatOf,
   newId,
   newUlid,
   resolveConfigChanges,
@@ -57,6 +59,7 @@ import { releaseLock, takeLock } from '../../src/supervisor/lock.ts'
 import type { MainDeps } from '../../src/supervisor/main-deps.ts'
 import { MainRuntime } from '../../src/supervisor/main-runtime.ts'
 import { MAIN_INIT_MS, MainSdkHost } from '../../src/supervisor/main-sdk.ts'
+import { mainStateText } from '../../src/supervisor/main-state.ts'
 import { systemIdentity } from '../../src/supervisor/proc.ts'
 import { restartActorWiring } from '../../src/supervisor/restart-wiring.ts'
 import { checkTakeover, procOf, readBridgePid } from '../../src/supervisor/takeover.ts'
@@ -1489,6 +1492,541 @@ it('keeps republishing Claude unreachable while the outage lasts, so run/main-st
   await w.host.stop()
 })
 
+// #1898: the SDK reports a dropped connect late, so Main checks the API host itself once a turn has been silent for a while.
+type Tried = Array<{ host: string; port: number; tls: boolean }>
+async function silentTurn(answers: boolean[], env?: Record<string, string>) {
+  const w = world()
+  if (env) {
+    ;(w.cfg as Record<string, unknown>).env = env
+    w.save()
+  }
+  const tried: Tried = []
+  const published: Array<boolean | undefined> = []
+  const events: Array<{ kind: string; text?: string }> = []
+  w.deps.publish = (_s, x) => published.push(x?.apiUnreachable)
+  w.deps.tell = (e) => events.push(e as never)
+  // a test may set `hold.next` to make the following connect wait for it
+  const hold: { next?: () => Promise<boolean> } = {}
+  w.deps.reachConnect = async (target) => {
+    tried.push(target)
+    return hold.next ? hold.next() : (answers.shift() ?? false)
+  }
+  await w.host.start()
+  raiseMainWake(w.home)
+  await w.host.tick()
+  await flush()
+  return { w, tried, published, events, hold, t0: w.deps.now() }
+}
+const tickAt = async (w: ReturnType<typeof world>, at: number) => {
+  w.advanceTo(at)
+  await w.host.tick()
+  await flush()
+}
+
+it('marks Claude unreachable after two failed connect checks in a row, 15 s and 20 s into the silence, and clears it on the first output (#1898)', async () => {
+  const { w, tried, published, t0 } = await silentTurn([false, false])
+  await tickAt(w, t0 + 14)
+  expect(tried).toHaveLength(0)
+  await tickAt(w, t0 + 15)
+  expect(tried).toEqual([{ host: 'api.anthropic.com', port: 443, tls: true }])
+  // one failure is not enough: a slow link or the moment after a wake would flicker
+  expect(published).not.toContain(true)
+  await tickAt(w, t0 + 19)
+  expect(tried).toHaveLength(1)
+  await tickAt(w, t0 + 20)
+  expect(tried).toHaveLength(2)
+  expect(published.at(-1)).toBe(true)
+  w.sdk.last().assistant('Back')
+  await flush()
+  expect(published.at(-1)).toBe(false)
+  await w.host.stop()
+})
+
+it('never marks unreachable when one failed check is followed by a success (#1898)', async () => {
+  const { w, tried, published, t0 } = await silentTurn([false, true])
+  await tickAt(w, t0 + 15)
+  await tickAt(w, t0 + 20)
+  await tickAt(w, t0 + 300)
+  expect(tried).toHaveLength(2)
+  expect(published).not.toContain(true)
+  await w.host.stop()
+})
+
+it('never marks unreachable while the connect check succeeds, even after ten minutes of silence (#1898)', async () => {
+  const { w, tried, published, t0 } = await silentTurn([true])
+  await tickAt(w, t0 + 15)
+  await tickAt(w, t0 + 615)
+  expect(tried).toHaveLength(1)
+  expect(published).not.toContain(true)
+  await w.host.stop()
+})
+
+it('rechecks every 10 s once marked, and clears the mark when a connect succeeds (#1898)', async () => {
+  const { w, tried, published, t0 } = await silentTurn([false, false, false, true])
+  await tickAt(w, t0 + 15)
+  await tickAt(w, t0 + 20)
+  expect(published.at(-1)).toBe(true)
+  await tickAt(w, t0 + 29)
+  expect(tried).toHaveLength(2)
+  await tickAt(w, t0 + 30)
+  expect(tried).toHaveLength(3)
+  expect(published.at(-1)).toBe(true)
+  await tickAt(w, t0 + 40)
+  expect(tried).toHaveLength(4)
+  expect(published.at(-1)).toBe(false)
+  await tickAt(w, t0 + 200)
+  expect(tried).toHaveLength(4)
+  await w.host.stop()
+})
+
+it('a successful connect check leaves a mark the SDK set from its own retry (#1898)', async () => {
+  const { w, tried, published, t0 } = await silentTurn([true])
+  w.sdk.last().say(retry(null))
+  await flush()
+  expect(published.at(-1)).toBe(true)
+  await tickAt(w, t0 + 15)
+  expect(tried).toHaveLength(1)
+  expect(published.at(-1)).toBe(true)
+  expect(published.slice(published.indexOf(true))).not.toContain(false)
+  await w.host.stop()
+})
+
+it('a mark the connect check made goes when the turn ends without output (#1898)', async () => {
+  const { w, published, t0 } = await silentTurn([false, false])
+  await tickAt(w, t0 + 15)
+  await tickAt(w, t0 + 20)
+  expect(published.at(-1)).toBe(true)
+  w.sdk.last().exit(1)
+  await flush()
+  await tickAt(w, t0 + 21)
+  expect(published.at(-1)).toBe(false)
+  await w.host.stop()
+})
+
+// #1786 (b): an outage has nothing for the owner to do, so it raises no Needs-you item; a real stuck does, and clears when Main answers.
+// A subagent's output ends a mark in api() but is not Main's own output, so it leaves the stuck clock's last event where it was.
+const subagentSays = (w: ReturnType<typeof world>) =>
+  w.sdk.last().say({
+    type: 'assistant',
+    parent_tool_use_id: 'toolu_sub',
+    message: { role: 'assistant', content: [{ type: 'text', text: 'from a subagent' }] },
+  } as never)
+const quietLoop = async (w: ReturnType<typeof world>, from: number, to: number, step = 5) => {
+  for (let at = from; at <= to; at += step) await tickAt(w, at)
+}
+
+it('raises no stuck for a whole outage, however long, while Claude is unreachable (#1786)', async () => {
+  const { w, events, t0 } = await silentTurn([])
+  w.sdk.last().say(retry(null)) // Main's own connection error: only that source holds stuck back (#2022)
+  await flush()
+  await quietLoop(w, t0 + 5, t0 + 600)
+  expect(w.host.status().needsYou).toBeUndefined()
+  expect(events.filter((e) => e.kind === 'needs_you')).toHaveLength(0)
+  await w.host.stop()
+})
+
+it('starts a fresh stuck clock when the outage clears, so recovery never raises stuck at once (#1786)', async () => {
+  // Main's own connection error from the start, ended by Claude's output at 230 s (a connect check only takes back its own mark)
+  const { w, published, events, t0 } = await silentTurn(Array(50).fill(true))
+  w.sdk.last().say(retry(null))
+  await flush()
+  await quietLoop(w, t0 + 5, t0 + 225)
+  expect(published.at(-1)).toBe(true)
+  w.advanceTo(t0 + 230)
+  subagentSays(w)
+  await flush()
+  await tickAt(w, t0 + 230)
+  expect(published.at(-1)).toBe(false)
+  // the turn is 230 s old and silent, but the clock restarted at the clear: the blank-stage limit counts from there
+  await quietLoop(w, t0 + 231, t0 + 230 + MAIN_RESTART.model_stall_blank_s - 2, 1)
+  expect(w.host.status().needsYou).toBeUndefined()
+  // (the tick after the clear is where the clock restarts)
+  await tickAt(w, t0 + 230 + MAIN_RESTART.model_stall_blank_s + 2)
+  // a real stuck: the API is reachable and Main stayed silent past the limit
+  expect(w.host.status().needsYou).toEqual({ kind: 'stuck' })
+  expect(events.filter((e) => e.kind === 'needs_you')).toHaveLength(1)
+  await w.host.stop()
+})
+
+it('withdraws a stuck raised just before the API was marked unreachable (#1786)', async () => {
+  const { w, t0 } = await silentTurn([true])
+  await quietLoop(w, t0 + 5, t0 + MAIN_RESTART.model_stall_blank_s + 1)
+  expect(w.host.status().needsYou).toEqual({ kind: 'stuck' })
+  const seen: unknown[] = []
+  w.deps.publish = (s, x) => seen.push({ stuck: s.needsYou?.kind === 'stuck', down: x?.apiUnreachable })
+  w.sdk.last().say(retry(null))
+  await flush()
+  // at once, in the same publish that says unreachable: no tick in between
+  expect(w.host.status().needsYou).toBeUndefined()
+  expect(seen.at(-1)).toEqual({ stuck: false, down: true })
+  await w.host.stop()
+})
+
+it('a probe-only unreachable mark does not withdraw a stuck; one Main reported itself does (#2022)', async () => {
+  // probe only: the connect check fails twice (marks at about 20 s), Main's own connection never errors
+  const p = await silentTurn([false, false])
+  await quietLoop(p.w, p.t0 + 5, p.t0 + MAIN_RESTART.model_stall_blank_s + 1)
+  expect(p.published.at(-1)).toBe(true) // the label shows
+  expect(p.w.host.status().needsYou).toEqual({ kind: 'stuck' }) // and stuck raised on its normal timer
+  const seen: Array<{ stuck: boolean; down?: boolean; source?: string }> = []
+  p.w.deps.publish = (s, x) =>
+    seen.push({ stuck: s.needsYou?.kind === 'stuck', down: x?.apiUnreachable, source: x?.apiSource })
+  await tickAt(p.w, p.w.deps.now() + 5) // a republish while the probe mark is up
+  expect(p.w.host.status().needsYou).toEqual({ kind: 'stuck' })
+  expect(seen.at(-1)).toEqual({ stuck: true, down: true, source: 'probe' })
+  await p.w.host.stop()
+
+  // Main's own api_retry connection error: the stuck is withdrawn in the same publish (the #1786(b) behaviour)
+  const m = await silentTurn([true])
+  await quietLoop(m.w, m.t0 + 5, m.t0 + MAIN_RESTART.model_stall_blank_s + 1)
+  expect(m.w.host.status().needsYou).toEqual({ kind: 'stuck' })
+  const seenM: Array<{ stuck: boolean; down?: boolean; source?: string }> = []
+  m.w.deps.publish = (s, x) =>
+    seenM.push({ stuck: s.needsYou?.kind === 'stuck', down: x?.apiUnreachable, source: x?.apiSource })
+  m.w.sdk.last().say(retry(null))
+  await flush()
+  expect(m.w.host.status().needsYou).toBeUndefined()
+  expect(seenM.at(-1)).toEqual({ stuck: false, down: true, source: 'main' })
+  await m.w.host.stop()
+})
+
+it('a stuck raised under a connect-check mark is withdrawn at once when Main reports its own connection error (#2022)', async () => {
+  const { w, t0, file, probeMark } = await probedTurn()
+  await probeMark()
+  await tickAt(w, t0 + MAIN_RESTART.model_stall_blank_s)
+  expect(w.host.status().needsYou).toEqual({ kind: 'stuck' })
+  expect(apiSourceOf(file())).toBe('probe')
+  w.sdk.last().say(retry(null)) // the source becomes Main
+  await flush()
+  expect(w.host.status().needsYou).toBeUndefined() // publish() withdraws it in the same step
+  expect(apiSourceOf(file())).toBe('main')
+  await tickAt(w, t0 + MAIN_RESTART.model_stall_blank_s + 60)
+  expect(w.host.status().needsYou).toBeUndefined() // and stalled() now holds
+  await w.host.stop()
+})
+
+it('the SDK host publishes its stuck with extras.sdkStuck, and not otherwise (#1786)', async () => {
+  const { w, t0 } = await silentTurn([true])
+  const seen: Array<boolean | undefined> = []
+  w.deps.publish = (s, x) => seen.push(s.needsYou?.kind === 'stuck' ? x?.sdkStuck : undefined)
+  await quietLoop(w, t0 + 5, t0 + MAIN_RESTART.model_stall_blank_s + 6)
+  expect(seen.filter((v) => v !== undefined)).not.toHaveLength(0)
+  expect(seen.filter((v) => v !== undefined)).toEqual(seen.filter((v) => v === true))
+  await w.host.stop()
+})
+
+it('republishes a stuck every few seconds so a reader can tell it is current, and clears on output (#1786)', async () => {
+  const { w, t0 } = await silentTurn([true])
+  const stamps: number[] = []
+  w.deps.publish = (s) => {
+    if (s.needsYou?.kind === 'stuck') stamps.push(w.deps.now())
+  }
+  await quietLoop(w, t0 + 5, t0 + MAIN_RESTART.model_stall_blank_s + 1)
+  const raised = w.deps.now()
+  await quietLoop(w, raised + 1, raised + 120, 1)
+  expect(stamps.length).toBeGreaterThan(10)
+  for (let i = 1; i < stamps.length; i++) expect((stamps[i] ?? 0) - (stamps[i - 1] ?? 0)).toBeLessThanOrEqual(5)
+  w.sdk.last().assistant('Back')
+  await flush()
+  expect(w.host.status().needsYou).toBeUndefined()
+  await w.host.stop()
+})
+
+it('checks the proxy host when HTTPS_PROXY is set (#1898)', async () => {
+  const { w, tried, published, t0 } = await silentTurn([false, false], {
+    HTTPS_PROXY: 'http://proxy.example.test:3128',
+  })
+  await tickAt(w, t0 + 15)
+  await tickAt(w, t0 + 20)
+  expect(tried).toEqual(Array(2).fill({ host: 'proxy.example.test', port: 3128, tls: false }))
+  expect(published.at(-1)).toBe(true)
+  await w.host.stop()
+})
+
+// Main also loads the settings files and Claude Code applies their `env` block: a proxy set there is the route Main takes (#1898).
+const userSettings = (w: ReturnType<typeof world>, text: string) => {
+  mkdirSync(join(w.home, '.claude'), { recursive: true })
+  writeFileSync(join(w.home, '.claude', 'settings.json'), text)
+}
+async function silentTurnWithSettings(text: string, answers: boolean[]) {
+  const w = world()
+  userSettings(w, text)
+  const tried: Tried = []
+  const published: Array<boolean | undefined> = []
+  w.deps.publish = (_s, x) => published.push(x?.apiUnreachable)
+  w.deps.reachConnect = async (target) => {
+    tried.push(target)
+    return answers.shift() ?? false
+  }
+  await w.host.start()
+  raiseMainWake(w.home)
+  await w.host.tick()
+  await flush()
+  return { w, tried, published, t0: w.deps.now() }
+}
+
+it('checks the proxy named only in a settings file env block, not the direct host (#1898)', async () => {
+  const text = JSON.stringify({ env: { HTTPS_PROXY: 'http://settings-proxy.example.test:8080' } })
+  const { w, tried, published, t0 } = await silentTurnWithSettings(text, [false, false])
+  await tickAt(w, t0 + 15)
+  await tickAt(w, t0 + 20)
+  expect(tried).toEqual(Array(2).fill({ host: 'settings-proxy.example.test', port: 8080, tls: false }))
+  expect(published.at(-1)).toBe(true)
+  await w.host.stop()
+})
+
+it('makes no connect check when a settings file Main loads cannot be read (#1898)', async () => {
+  const { w, tried, published, t0 } = await silentTurnWithSettings('{ not json', [false, false])
+  await tickAt(w, t0 + 15)
+  await tickAt(w, t0 + 100)
+  expect(tried).toHaveLength(0)
+  expect(published).not.toContain(true)
+  await w.host.stop()
+})
+
+it('makes no connect check for a provider it cannot judge or a proxy kind it does not know (#1898)', async () => {
+  const skipped: Array<Record<string, string>> = [
+    { CLAUDE_CODE_USE_BEDROCK: '1' },
+    { HTTPS_PROXY: 'socks5://proxy.example.test:1080' },
+    { HTTP_PROXY: 'http://proxy.example.test:3128' },
+  ]
+  for (const env of skipped) {
+    const { w, tried, published, t0 } = await silentTurn([false, false], env)
+    await tickAt(w, t0 + 15)
+    await tickAt(w, t0 + 100)
+    expect(tried).toHaveLength(0)
+    expect(published).not.toContain(true)
+    await w.host.stop()
+  }
+})
+
+it('makes no connect check while no turn is outstanding (#1898)', async () => {
+  const w = world()
+  const tried: Tried = []
+  w.deps.reachConnect = async (target) => {
+    tried.push(target)
+    return false
+  }
+  await w.host.start()
+  await tickAt(w, w.deps.now() + 100)
+  expect(tried).toHaveLength(0)
+  raiseMainWake(w.home)
+  await w.host.tick()
+  await flush()
+  w.sdk.last().finishTurn()
+  await flush()
+  await tickAt(w, w.deps.now() + 100)
+  expect(tried).toHaveLength(0)
+  await w.host.stop()
+})
+
+it("counts the 60 s owner notice from the connect check's mark, not from the SDK's later retry (#1898)", async () => {
+  const { w, events, t0 } = await silentTurn([false, false, false, false, false])
+  await tickAt(w, t0 + 15)
+  await tickAt(w, t0 + 20)
+  w.sdk.last().say(retry(null))
+  await flush()
+  await tickAt(w, t0 + 79)
+  expect(events.filter((e) => e.kind === 'sdk_line')).toHaveLength(0)
+  await tickAt(w, t0 + 81)
+  const lines = events.filter((e) => e.kind === 'sdk_line')
+  expect(lines).toHaveLength(1)
+  expect(lines[0]?.text).toMatch(/reach Claude/)
+  await w.host.stop()
+})
+
+// #2022: who said Claude is unreachable decides what the mark does. Main's own connection error is a real outage (stuck is held);
+// the connect check alone may be wrong on this machine (stuck keeps its timer, and output from Claude proves it wrong).
+async function probedTurn(answers: boolean[] = []) {
+  const r = await silentTurn(answers)
+  const extras: Array<{ apiUnreachable?: boolean; apiSource?: 'main' | 'probe' } | undefined> = []
+  const was = r.w.deps.publish
+  r.w.deps.publish = (st, x) => {
+    was(st, x)
+    extras.push(x)
+  }
+  /** What run/main-state would hold after the last publish. */
+  const file = () => mainStateText(r.w.host.status(), extras.at(-1))
+  const probeMark = async () => {
+    await tickAt(r.w, r.t0 + 15)
+    await tickAt(r.w, r.t0 + 20)
+  }
+  return { ...r, file, probeMark }
+}
+
+it('a mark only the connect check made writes api_source=probe as a third line, and the beat word is still api_unreachable (#2022)', async () => {
+  const { w, file, probeMark } = await probedTurn()
+  await probeMark()
+  expect(file()).toBe('main=running\napi=unreachable\napi_source=probe\n')
+  expect(apiSourceOf(file())).toBe('probe')
+  expect(mainBeatOf(file())).toBe('api_unreachable')
+  await w.host.stop()
+})
+
+it('a mark the SDK reported writes no third line (#2022)', async () => {
+  const { w, file } = await probedTurn()
+  w.sdk.last().say(retry(null))
+  await flush()
+  expect(file()).toBe('main=running\napi=unreachable\n')
+  expect(apiSourceOf(file())).toBe('main')
+  await w.host.stop()
+})
+
+it('a stuck notice still raises on its normal timer while only the connect check says unreachable (#2022)', async () => {
+  const { w, t0, file, probeMark } = await probedTurn()
+  await probeMark()
+  await tickAt(w, t0 + MAIN_RESTART.model_stall_blank_s - 1)
+  expect(w.host.status().needsYou).toBeUndefined()
+  await tickAt(w, t0 + MAIN_RESTART.model_stall_blank_s)
+  expect(w.host.status().needsYou).toEqual({ kind: 'stuck' })
+  expect(apiSourceOf(file())).toBe('probe') // the label is still showing beside it
+  await w.host.stop()
+})
+
+it('holds stuck back while Main itself reports the connection error, and a clear starts a fresh full timer (#2022)', async () => {
+  const { w, t0, file } = await probedTurn()
+  w.sdk.last().say(retry(null))
+  await flush()
+  await tickAt(w, t0 + MAIN_RESTART.model_stall_blank_s + 100)
+  expect(w.host.status().needsYou).toBeUndefined()
+  const clearedAt = t0 + MAIN_RESTART.model_stall_blank_s + 100
+  subagentSays(w)
+  await flush()
+  expect(file()).toBe('main=running\n')
+  await tickAt(w, clearedAt) // the first look after the clear is where #1786's clock restarts
+  await tickAt(w, clearedAt + MAIN_RESTART.model_stall_blank_s - 1)
+  expect(w.host.status().needsYou).toBeUndefined()
+  await tickAt(w, clearedAt + MAIN_RESTART.model_stall_blank_s)
+  expect(w.host.status().needsYou).toEqual({ kind: 'stuck' })
+  await w.host.stop()
+})
+
+it('drops a connect-check mark at once when Claude answers, stops checking for the rest of the process, and says so once (#2022)', async () => {
+  const { w, tried, t0, file, probeMark } = await probedTurn()
+  await probeMark()
+  expect(tried.length).toBeGreaterThan(0)
+  w.sdk.last().assistant('Here I am')
+  await flush()
+  expect(file()).toBe('main=running\n')
+  const seen = tried.length
+  await tickAt(w, t0 + 900)
+  await tickAt(w, t0 + 2000)
+  expect(tried).toHaveLength(seen)
+  expect(file()).toBe('main=running\n')
+  w.sdk.last().assistant('Still here')
+  await flush()
+  await tickAt(w, t0 + 4000)
+  expect(tried).toHaveLength(seen)
+  expect(w.audit.filter((e) => e === 'main_reach_probe_distrusted')).toHaveLength(1)
+  await w.host.stop()
+})
+
+// R1-1: only Claude's own output (a stream event, an assistant message without an error) proves the check wrong; a local tool result,
+// tool progress or the result of an interrupt clears the mark but leaves the check on.
+for (const [name, msg] of [
+  [
+    'a local tool result',
+    {
+      type: 'user',
+      parent_tool_use_id: null,
+      message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'ok' }] },
+    },
+  ],
+  [
+    'tool progress',
+    {
+      type: 'tool_progress',
+      parent_tool_use_id: null,
+      tool_use_id: 'toolu_1',
+      tool_name: 'Bash',
+      elapsed_time_seconds: 3,
+    },
+  ],
+  [
+    'an assistant message that carries an error',
+    {
+      type: 'assistant',
+      parent_tool_use_id: null,
+      error: 'unknown',
+      message: { role: 'assistant', content: [{ type: 'text', text: 'x' }] },
+    },
+  ],
+] as const) {
+  it(`${name} clears a connect-check mark but leaves the check on (#2022)`, async () => {
+    const { w, tried, t0, file, probeMark } = await probedTurn()
+    await probeMark()
+    w.sdk.last().say(msg as never)
+    await flush()
+    expect(file()).toBe('main=running\n')
+    expect(w.audit).not.toContain('main_reach_probe_distrusted')
+    const seen = tried.length
+    await tickAt(w, t0 + 20 + 16)
+    expect(tried.length).toBeGreaterThan(seen)
+    await w.host.stop()
+  })
+}
+
+it('the result of an interrupt leaves the connect check on (#2022)', async () => {
+  const { w, file, probeMark } = await probedTurn()
+  await probeMark()
+  w.sdk.last().finishTurn({ subtype: 'error_during_execution' })
+  await flush()
+  expect(file()).toBe('main=running\n')
+  expect(w.audit).not.toContain('main_reach_probe_distrusted')
+  await w.host.stop()
+})
+
+it('a stream event from Claude also switches the connect check off (#2022)', async () => {
+  const { w, file, probeMark } = await probedTurn()
+  await probeMark()
+  w.sdk
+    .last()
+    .say({ type: 'stream_event', parent_tool_use_id: null, event: { delta: { type: 'text_delta' } } } as never)
+  await flush()
+  expect(file()).toBe('main=running\n')
+  expect(w.audit.filter((e) => e === 'main_reach_probe_distrusted')).toHaveLength(1)
+  await w.host.stop()
+})
+
+// R1-2: a connect already in flight when the check is switched off must not mark again, even when the output that switched it off
+// was a subagent's (which does not reset the check)
+it('a connect in flight when the check is switched off cannot mark again (#2022)', async () => {
+  const { w, hold, t0, file, probeMark } = await probedTurn()
+  await probeMark()
+  let finish: (ok: boolean) => void = () => {}
+  hold.next = () =>
+    new Promise<boolean>((r) => {
+      finish = r
+    })
+  await tickAt(w, t0 + 30) // the recheck is now waiting for its answer
+  w.sdk.last().say({
+    type: 'assistant',
+    parent_tool_use_id: 'toolu_sub',
+    message: { role: 'assistant', content: [{ type: 'text', text: 'from a subagent' }] },
+  } as never)
+  await flush()
+  expect(w.audit).toContain('main_reach_probe_distrusted')
+  expect(file()).toBe('main=running\n')
+  finish(false)
+  await flush()
+  await tickAt(w, t0 + 31)
+  expect(file()).toBe('main=running\n')
+  await w.host.stop()
+})
+
+it('Main reporting its own error while the connect check has marked it makes the source main and holds stuck (#2022)', async () => {
+  const { w, t0, file, probeMark } = await probedTurn()
+  await probeMark()
+  expect(apiSourceOf(file())).toBe('probe')
+  w.sdk.last().say(retry(null))
+  await flush()
+  expect(file()).toBe('main=running\napi=unreachable\n')
+  expect(apiSourceOf(file())).toBe('main')
+  await tickAt(w, t0 + MAIN_RESTART.model_stall_blank_s + 100)
+  expect(w.host.status().needsYou).toBeUndefined()
+  await w.host.stop()
+})
+
 it('times an unseen owner message from its first delivery until Main reads it', async () => {
   const w = world()
   const db = openHistory(join(w.home, 'history.sqlite'))
@@ -2863,9 +3401,8 @@ it('Main’s /mcp keeps its own answer while the catch exists', async () => {
 })
 
 // The SDK's own list is the gate; a built-in the terminal opens a menu for is typed and the CLI answers it in words. Only a sign-out is refused.
-it('Main types bare /model, /config, /agents and /output-style, and the CLI’s words are the answer', async () => {
+it('Main types bare /config, /agents and /output-style, and the CLI’s words are the answer (bare /model is Talos’s own, #1706)', async () => {
   for (const [line, words] of [
-    ['/model', 'Current model: sonnet'],
     ['/config', 'Config: theme dark'],
     ['/agents', 'Agents: general-purpose'],
     ['/output-style', 'Output style: default'],
@@ -3131,6 +3668,21 @@ it('refreshes the shared list when the SDK pushes a new one (commands_changed)',
   await w.host.stop({ quiet: true })
 })
 
+it('keeps the shared list valid for the bridge once a turn has started and ended (#1772)', async () => {
+  const w = world(true, { commands: [{ name: 'mine-this' }] })
+  await w.host.attachOrStart(true)
+  expect(await listed(w, 'mine-this')).toBe(true)
+  const before = w.host['epoch']
+  w.sdk
+    .last()
+    .say({ type: 'assistant', parent_tool_use_id: null, message: { role: 'assistant', content: [] } } as never)
+  w.sdk.last().say({ type: 'result', subtype: 'success', session_id: w.id })
+  await flush()
+  expect(w.host['epoch']).not.toBe(before) // the turn renewed the epoch
+  expect(listedNames(w)).toContain('mine-this') // and the list under the new epoch is still there
+  await w.host.stop({ quiet: true })
+})
+
 it('shares the init message’s names when the session cannot be asked for its list', async () => {
   const w = world(true, { commands: [{ name: 'mine-this' }] })
   await w.host.attachOrStart(true)
@@ -3293,6 +3845,38 @@ it('/effort x on Main sets the live effort, saves it, and a restart starts with 
   await again.start()
   expect(w.sdk.last().options.effort).toBe('max')
   await again.stop({ quiet: true })
+})
+
+it('a bare /model on Main says the saved model and that it stays, not the CLI’s "this session only" (#1706)', async () => {
+  const w = world(true)
+  await w.host.attachOrStart(true)
+  expect((await mainCommand(w, '/model sonnet')).ok).toBe(true)
+  const said = await mainCommand(w, '/model')
+  expect(said.text).toContain('sonnet')
+  expect(said.text).toContain('after a restart')
+  expect(said.text).not.toContain('this session only')
+  await w.host.stop({ quiet: true })
+})
+
+it('a bare /model on Main with nothing saved names the model the CLI runs, and after /model default no stale one (#1706)', async () => {
+  const w = world(true)
+  w.cfg.args = ['--dangerously-load-development-channels', 'server:talos-app']
+  w.save()
+  await w.host.attachOrStart(true)
+  w.sdk.last().say({ type: 'system', subtype: 'init', model: 'claude-opus-5-5' } as never)
+  const first = await mainCommand(w, '/model')
+  expect(first.text).toContain('claude-opus-5-5')
+  expect(first.text).toContain('Nothing is saved')
+  expect(first.text).not.toContain('this session only')
+  expect((await mainCommand(w, '/model sonnet')).ok).toBe(true)
+  expect((await mainCommand(w, '/model')).text).toContain('Main keeps it after a restart')
+  const dflt = await mainCommand(w, '/model default')
+  expect(dflt.text).not.toContain('stays set across restarts')
+  const after = await mainCommand(w, '/model')
+  expect(after.text).toContain('the default')
+  expect(after.text).not.toContain('claude-opus-5-5')
+  expect(after.text).toContain('last used')
+  await w.host.stop({ quiet: true })
 })
 
 it('/effort x on Main puts the live effort back when the value cannot be saved, and /effort auto drops the saved one', async () => {
@@ -3549,4 +4133,25 @@ it('keeps a null thread entry from crashing fleet runtime selection', async () =
   expect(readSupervisorConfig(w.home, w.home)).toMatchObject({ runtime: 'cli' })
   writeJsonAtomic(join(w.home, 'config.json'), { ...config, threads: [null, ...config.threads] })
   expect(readSupervisorConfig(w.home, w.home)).toMatchObject({ runtime: 'cli' })
+})
+
+it('a turn cut by a restart is continued even when the CLI takes six minutes to load the conversation', async () => {
+  const w = world()
+  await haltMidTurn(w)
+  // the next supervisor starts right away; loading the long conversation takes six minutes (MAIN_INIT_MS's own example)
+  const slow: typeof w.sdk.queryFn = (a) => {
+    const q = w.sdk.queryFn(a)
+    const real = q.initializationResult.bind(q)
+    q.initializationResult = async () => {
+      const r = await real()
+      await w.advance(6 * 60)
+      return r
+    }
+    return q
+  }
+  const next = new MainSdkHost(w.deps, w.home, slow)
+  await next.start()
+  await flush()
+  expect(continued(w)).toBe(true)
+  await next.stop({ quiet: true })
 })

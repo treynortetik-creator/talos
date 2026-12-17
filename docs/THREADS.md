@@ -1,6 +1,6 @@
 # Thread management
 
-Create, rename, reorder, recolor, re-icon, archive and restore threads from the app, and pick the default thread. Every
+Create, rename, reorder, recolor, re-icon, archive, restore and delete (archived ones only) threads from the app, and pick the default thread. Every
 edit is one owner-signed `config.patch` (docs/PROTOCOL.md, docs/SECURITY.md): the bridge verifies the device signature,
 checks the allowlist (`threads`, `default_thread`), validates the merged config and writes `config.json` atomically. The
 relay can't forge or alter an edit. There are no extra approval steps.
@@ -181,3 +181,26 @@ cards and the bridge's own tools).
 
 - A sub-thread's own folder or parent that the app can't read (a hand edit) reads as unset, so the app may show the parent's
   folder or the thread at the top level. The Mac app's reading is the one that counts.
+
+## Limit and Delete
+
+At most 40 threads may exist (the inbox counts) and, for now, archived threads count too: an archived thread is deleted to make room
+(#1825 lifts that once web bundles from before #1816 are gone; they read at most 40 threads, so the Mac does not write more yet,
+though the schema already reads up to 500). `BRIDGE_TOTAL_CAP_ENFORCED` is the one switch. When the limit is hit the New thread sheet
+says so right beside the disabled Create button ("You have 40 threads, including archived ones. Delete an archived thread to make
+room."), and the + button's tooltip says it too.
+
+An ARCHIVED thread can be deleted from its settings, after a confirm card that names it. Delete is the owner-signed `config.patch`
+with the thread left out (the same path as archive). The Mac refuses, in words, a patch that leaves out the inbox, Main (`general`),
+the default thread, a thread that is not archived, one another thread is still under, or one with a card still waiting for the owner. When it applies one, it removes the thread's
+messages, cards and app views from history and its `workers/<id>` folder under the Talos home (a link in it is removed, not followed),
+and its inbox copies and Always allow rules go with it as for any thread removed from the config. It also removes what the bridge keeps by that id: wake-me timers, held routes, offers and raisers, restart records and a few
+per-thread notes; a scheduled job that posted there is paused with a notice on its next refresh (its result thread counts as gone only when its id is in `deleted_threads`; one that is merely missing from the
+config pauses nothing). The id goes into `deleted_threads` in config.json, which only the Mac writes, and no thread is made
+under it again (the app, the agent's `create_thread` and the config check all refuse it), so nothing left behind is inherited. The
+per-thread folder is `<talos home>/workers/<id>`, the bridge's own state, never the thread's working folder. Undo points and the peer
+ledger keep their own retention. It never touches the thread's working
+folder, the owner's files, or Claude Code's own session store. An archived thread has no running session (archiving turns its own
+session off), so nothing live is left behind. The app offers Delete only when the config the Mac sends carries `deleted_threads` (an empty list
+when none): only a Mac that guards, cleans up and keeps the ids sends it, and an older Mac or relay leaves it out. The hello has no free
+slot for a feature name, so this is the capability signal.

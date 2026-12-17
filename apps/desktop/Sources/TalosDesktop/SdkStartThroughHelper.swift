@@ -12,8 +12,15 @@ extension SupervisorController {
     return SdkMainStop.helperStopped(FileManager.default.contents(atPath: workersHome + "/" + SdkMainStop.statusFile))
   }
 
+  /// The ask is recorded with the start attempt on file RIGHT NOW (this thread, before the helper is sent anything), so a give-up of an earlier
+  /// attempt is never taken for this one's, and this one's own is never taken for an earlier one's.
+  private func noteSdkStartAsked() {
+    supervisor.noteSdkStartAsked(startId: SdkMainStop.anyStartId(of: FileManager.default.contents(atPath: workersHome + "/" + SdkMainStop.statusFile)))
+  }
+
   /// What the setup's Start again and its start wait call: the app's own start, and on the SDK also the helper's. False = it did not start.
   func startFromPress() -> Bool {
+    noteSdkStartAsked()  // before the start: a give-up from before this press must not send Main back to its pane
     let ok = start()
     if ok { startSdkMainThroughHelper() }
     return ok
@@ -34,6 +41,7 @@ extension SupervisorController {
   /// Sends `talos-app supervise start` when Main runs on the SDK. A start that cannot be sent says so (`notice`), never silence.
   func startSdkMainThroughHelper(asOwner: Bool = false, finished: (@MainActor () -> Void)? = nil) {
     sdkStartRefusal = nil
+    noteSdkStartAsked()  // before anything is sent: the attempt on file now is the old one
     guard mainOnSdkNow else { return finished?() ?? () }
     let cfg = supervisor.currentConfig()
     SuperviseAgentHost.shared.askToStartSdkMain(config: cfg, home: Self.talosHome(cfg: cfg, env: launchEnv), asOwner: asOwner) { [weak self] ok, note in

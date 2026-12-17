@@ -127,7 +127,10 @@ export function startReadSync(
     // the iPhone's copies are keyed by what Apple saw; a thread whose key cannot be learned is skipped, not guessed
     // `ready` reaches the store before the frame listeners, so the waits are read after the lookups, not before
     void Promise.all(threads.map(async (t) => ({ t, key: await keyFor(t) }))).then((found) => {
-      const keys = found.filter((f) => !isWaiting(f.t)).map((f) => f.key)
+      // The lookup is async: a reply may have arrived (or the session ended) meanwhile. Clear only what is still read.
+      if (!live()) return
+      const unreadNow = client.store.getState().unread
+      const keys = found.filter((f) => !isWaiting(f.t) && (unreadNow[f.t] ?? 0) === 0).map((f) => f.key)
       const tags = [...keys.filter((k): k is string => k !== null).map((k) => `thread:${k}`), ...cardTags]
       clearNativeDelivered(tags, scope)
     })
@@ -178,7 +181,7 @@ export function startReadSync(
       return
     }
     if (status !== 'authed' || s.connection !== 'online' || s.readySeq === undefined) return
-    setBadge(appBadgeCount(s, now()))
+    setBadge(appBadgeCount(s, now() + (s.clockOffset ?? 0)))
   }
 
   const setBadge = (badge: number) => {

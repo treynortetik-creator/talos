@@ -1,13 +1,14 @@
 import { join, resolve } from 'node:path'
+import type { MainStatus } from '@talos-app/protocol'
 import { removeFile } from '../fsutil.ts'
-import { holdMainInbound, MAIN_SWITCH_REFRESH_MS, MAIN_TURN_FILE } from '../main-wake.ts'
+import { appWillFallBack, holdMainInbound, MAIN_SWITCH_REFRESH_MS, MAIN_TURN_FILE } from '../main-wake.ts'
 import type { MainAskCards } from '../sdk-thread/main-asks.ts'
 import type { SdkQueryFn } from '../sdk-thread/port.ts'
 import { holdMainTerminalHandover, mainTerminalRequested } from '../sdk-thread/terminal-flip.ts'
 import { escHintShown } from '../worker-lifecycle/index.ts'
 import { APP_PANE_WAIT_LINE, AppPaneMain, type PaneMain } from './app-pane-main.ts'
 import { type MainDeps, MainSupervisor } from './main.ts'
-import { restoredPaneArgs } from './main-permission-state.ts'
+import { followMainMode, restoredPaneArgs } from './main-permission-state.ts'
 import { MainSdkHost } from './main-sdk.ts'
 import { switchRefusal } from './main-sdk-config-dir.ts'
 import { NoPaneHost } from './no-pane-host.ts'
@@ -34,6 +35,8 @@ export class MainRuntime {
   private heldAt = 0
   private fleetRefusalReported = false
   private halted = false
+  /** A Mac: the SDK gave up and Main moved to the app's pane side. No SDK start comes of the config alone until an explicit start (or a config that says cli). */
+  private gaveUp = false
   constructor(
     private readonly home: string,
     private readonly d: MainDeps,
@@ -48,6 +51,7 @@ export class MainRuntime {
         ...d,
         paneArgs: (args, dir, env, id) =>
           restoredPaneArgs(resolve(dir, env.TALOS_APP_HOME ?? home), id, args, dir, env, d.tell),
+        paneModeFollow: (dir, env, from, to) => followMainMode(resolve(dir, env.TALOS_APP_HOME ?? home), from, to, d),
       })
     this.sdk = new MainSdkHost(
       d,
@@ -89,7 +93,7 @@ export class MainRuntime {
   private canFallBack() {
     return !this.mac && !(this.d.host instanceof NoPaneHost)
   }
-  /** The SDK could not resume Main's conversation where no pane can take over: Main stays stopped, and the owner is told once what to do. */
+  /** The SDK could not resume Main's conversation where no pane can take over: Main stays stopped, and the owner is told once what to do. On a Mac the app speaks (it falls back to its pane). */
   private resumeMissingSaid?: string
   private sayResumeMissing() {
     const c = this.d.config()
@@ -98,10 +102,40 @@ export class MainRuntime {
       return
     this.resumeMissingSaid = id
     this.d.audit('main_sdk_resume_missing_stopped')
+    if (this.mac && appWillFallBack(this.bridgeHome(), this.d.wallMs())) return // a live app that falls back to its pane says so itself (#1814): no second, conflicting line
     this.d.tell?.({
       kind: 'sdk_line',
-      text: 'Main could not resume this conversation under the SDK, so it stays stopped. Switch Main back to Terminal in Settings, then start it again.',
+      // the Mac app has a Settings screen; a Linux or WSL host with no tmux has none and cannot run a pane (#1815)
+      text: this.mac
+        ? 'Main could not resume this conversation under the SDK, so it stays stopped. Switch Main back to Terminal in Settings, then start it again.'
+        : "Main could not resume this conversation under the SDK, so it stays stopped: the conversation is not in the SDK's Claude config folder. Set CLAUDE_CONFIG_DIR in the env of supervisor.json to the folder it lives in, or install tmux 3.2 or newer and restart Talos so Main can run in a terminal.",
     })
+  }
+  private forgetGaveUp() {
+    this.gaveUp = false
+    if (this.appPane) this.appPane.gaveUp = undefined
+  }
+  /**
+   * A Mac: the SDK ended for good (crash loop, clean-exit loop, failed start). The stdio bridge it hosts is still up and bridge.pid names it, which the
+   * app's pane start would take for another Claude: it is closed here, and Main goes to the app's pane side with the stop kept in the status (the app
+   * reads it to fall back). A signed-out start is not a give-up: it waits on a fresh token. Any later SDK start must pass `paneGone` again, and the SDK host is no longer ticked, so it cannot retry beside the pane.
+   */
+  private async settleGaveUp() {
+    const s = this.sdk.status()
+    const ends = ['crash_loop', 'clean_exit_loop', 'start_failed']
+    if (
+      !this.mac ||
+      this.active !== this.sdk ||
+      s.phase !== 'stopped' ||
+      !s.stopReason ||
+      !ends.includes(s.stopReason) ||
+      this.sdk.signedOut()
+    )
+      return
+    this.d.audit('main_sdk_gave_up_to_app_pane', { reason: s.stopReason })
+    this.gaveUp = true
+    this.releaseHold()
+    await this.waitForAppPane(false, s)
   }
   private desired() {
     const c = this.d.config()
@@ -109,6 +143,7 @@ export class MainRuntime {
     if (c.sdkRefusedForFleetLead && !this.fleetRefusalReported) this.d.audit('main_sdk_fleet_lead_refused')
     this.fleetRefusalReported = !!c.sdkRefusedForFleetLead
     if (c.runtime !== 'sdk') {
+      this.forgetGaveUp()
       this.sdk.missingFor = null
       return this.cli
     }
@@ -189,11 +224,14 @@ export class MainRuntime {
       if (this.mac && !(allow && (await this.paneGone()))) return this.waitForAppPane(allow)
       this.active = this.sdk
       await this.sdk.attachOrStart(allow)
+      await this.settleGaveUp()
     })
   }
   start(opts: { anyway?: boolean } = {}) {
     return this.serial(async () => {
       this.ownerStopped = false
+      this.forgetGaveUp()
+      this.resumeMissingSaid = undefined // a later identical failure is a new one for the owner (#1815)
       if (this.appPane) this.appPane.ownerStopped = false // never a stale stopped line on a later switch back (Opus R1-2)
       if (
         this.active.status().panePid === null &&
@@ -208,7 +246,10 @@ export class MainRuntime {
         await this.sdk.bridge.close()
         await this.cli.start(opts)
         this.clearCutMarkerOnPane()
-      } else await this.sdk.start()
+      } else {
+        await this.sdk.start()
+        await this.settleGaveUp()
+      }
     })
   }
   stop(opts: { quiet?: boolean } = {}) {
@@ -223,10 +264,11 @@ export class MainRuntime {
   private paneGone() {
     return this.mac ? this.mac.paneGone() : Promise.resolve(true)
   }
-  private async waitForAppPane(wanted: boolean) {
+  private async waitForAppPane(wanted: boolean, gaveUp?: MainStatus) {
     await this.sdk.bridge.close()
     this.active = this.cli
     if (this.appPane) {
+      this.appPane.gaveUp = gaveUp
       this.appPane.waiting = wanted
       this.appPane.ownerStopped = !wanted && this.ownerStopped
     }
@@ -234,6 +276,7 @@ export class MainRuntime {
   }
   tick() {
     return this.serial(async () => {
+      this.sdk.checkAppSpoke()
       const desired = this.desired()
       if (desired !== this.sdk) this.refusedWhy = undefined
       this.sayResumeMissing()
@@ -259,7 +302,7 @@ export class MainRuntime {
       }
       if (this.mac && this.active === this.cli && !this.switching) {
         // cli to sdk on a Mac: nothing of ours stops. The SDK starts once the app's pane is gone, never before.
-        const wants = desired === this.sdk && !this.ownerStopped
+        const wants = desired === this.sdk && !this.ownerStopped && !this.gaveUp
         if (wants && (await this.paneGone())) {
           this.d.audit('main_runtime_sdk_after_app_pane')
           this.active = this.sdk
@@ -306,7 +349,24 @@ export class MainRuntime {
           await this.active.stop({ quiet: true })
         }
       }
+      // the SDK start failed and left its host stopped (not the owner's Stop), and the owner now wants the pane: the pane becomes
+      // the active host here and now. The stopped SDK host is not ticked: a message that arrives in this tick would restart it (the
+      // retry after a refused start), beside the pane, and launchEnv() and clientActivities() would keep reporting SDK Main (#1815)
+      if (
+        !this.switching &&
+        desired === this.cli &&
+        this.active === this.sdk &&
+        this.sdk.status().phase === 'stopped' &&
+        this.sdk.status().stopReason !== 'user'
+      ) {
+        this.active = this.cli
+        this.releaseHold()
+        await this.sdk.bridge.close()
+        await this.cli.start()
+        return this.clearCutMarkerOnPane()
+      }
       await this.active.tick()
+      await this.settleGaveUp()
       this.saySoStopped()
       if (this.switching && this.active.status().phase === 'stopped') {
         this.switching = false

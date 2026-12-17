@@ -51,6 +51,11 @@ function mount(opts: {
 }
 
 describe('Lock Talos settings', () => {
+  it('help text has no literal backticks', () => {
+    mount({ feature: true })
+    expect(document.body.textContent).not.toContain('`')
+  })
+
   it('is not offered to a bridge that does not read it', () => {
     mount({ feature: false })
     expect(screen.queryByText(SETTINGS_LOCK_LABEL)).toBeNull()

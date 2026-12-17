@@ -36,3 +36,15 @@ export const API_UNREACHABLE_LINE = 'api=unreachable'
  * error; #1786). The thread's queued row says this instead of "Busy with another task", in these words (80 characters at most).
  */
 export const API_UNREACHABLE_LABEL = "Can't reach Claude right now · your message will go when it's back"
+
+/**
+ * The optional third line of run/main-state: the unreachable mark came from the supervisor's own connect check alone, and Main itself
+ * reported no connection error. Missing, or any other value, means Main reported it (the SDK's connection error).
+ */
+export const API_SOURCE_PROBE_LINE = 'api_source=probe'
+
+/** Who marked Claude unreachable: 'probe' only when line 2 is `API_UNREACHABLE_LINE` and line 3 is `API_SOURCE_PROBE_LINE`, each trimmed as mainBeatOf trims. */
+export function apiSourceOf(text: string | undefined): 'main' | 'probe' {
+  const lines = (text ?? '').split('\n')
+  return lines[1]?.trim() === API_UNREACHABLE_LINE && lines[2]?.trim() === API_SOURCE_PROBE_LINE ? 'probe' : 'main'
+}

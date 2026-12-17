@@ -58,7 +58,8 @@ function record(ctx: BridgeContext, controlId: string, r: { ok: boolean; text: s
 /** A replayed frame whose first run already finished: the stored result goes out again. */
 export function resendPluginAdd(ctx: BridgeContext, controlId: string): void {
   const s = stored(ctx, controlId)
-  if (s) send(ctx, s)
+  // a fresh envelope: the stored frame's id was acked once, and a durable row under it would be sent as an old frame again
+  if (s) send(ctx, { ...s, id: newUlid(), ts: new Date(ctx.clock.now()).toISOString() })
 }
 
 /** `finish` consumes the frame once the result is recorded. */

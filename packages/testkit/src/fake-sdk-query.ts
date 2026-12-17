@@ -26,6 +26,8 @@ export type FakeSdkOptions = {
   account?: Record<string, unknown> | null
   /** `interrupt()` never answers (a wedged child). */
   interruptNever?: boolean
+  /** `stopTask()`: absent answers at once; 'throw' rejects; 'hang' never answers; 'none' leaves the method off (an old SDK). */
+  stopTask?: 'throw' | 'hang' | 'none'
   /** `initializationResult()` never answers (a child that hangs while it starts). */
   initNever?: boolean
   /** The commands the session lists: in the init message (`slash_commands`) and from `supportedCommands()`. Absent: none listed. */
@@ -125,6 +127,14 @@ export class FakeSdkChild {
       (typeof options.sessionId === 'string' && options.sessionId) ||
       fresh()
     this.partial = options.includePartialMessages === true
+    this.stopTask =
+      o.stopTask === 'none'
+        ? undefined
+        : async (taskId: string) => {
+            this.stoppedTasks.push(taskId)
+            if (o.stopTask === 'throw') throw new Error('the task could not be stopped')
+            if (o.stopTask === 'hang') return new Promise<void>(() => {})
+          }
     const ac = options.abortController as AbortController | undefined
     if (ac) {
       const onAbort = () => {
@@ -323,6 +333,10 @@ export class FakeSdkChild {
     if (this.o.interruptEndsTurn !== false && this.open) this.finishTurn({ subtype: 'error_during_execution' })
     return undefined
   }
+
+  /** Every task id `stopTask()` was asked to stop. The method is absent (undefined) when the option says 'none'. */
+  readonly stoppedTasks: string[] = []
+  readonly stopTask: ((taskId: string) => Promise<void>) | undefined
 
   async supportedCommands(): Promise<Array<{ name: string; description: string; argumentHint: string }>> {
     return (this.o.commands ?? []).map((c) => ({ description: '', argumentHint: '', ...c }))

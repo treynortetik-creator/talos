@@ -9,7 +9,7 @@ import { AdvancedFilters, defaultToggles, effectiveToggles } from './filters.ts'
 import { listInbox } from './inbox.ts'
 import { handleHookRequest, idle, integrationEnabled } from './ingest.ts'
 import { deletePeerConn } from './peer.ts'
-import { pollConnection, pollSoon, saveState, stateOf } from './poller.ts'
+import { type PollOutcome, pollConnection, pollSoon, saveState, stateOf } from './poller.ts'
 import { knownThreads } from './route.ts'
 import { runtimeFor } from './runtime.ts'
 import {
@@ -18,6 +18,8 @@ import {
   deleteConn,
   getConn,
   insertConn,
+  keptSince,
+  lastDeliveryId,
   listConns,
   rotateSecret,
   saveCreds,
@@ -144,6 +146,14 @@ function missingRequired(spec: SetupSpecT, have: Set<string>): string | null {
 
 /** Linked agents (peer) are set up from the Mac, not through this API. A `peer` row made here would get a secret P2 later trusts. */
 const PEER_REFUSAL = { error: 'peer_from_mac', detail: 'Linked agents are set up from the Mac.' } as const
+
+/** One poll, drained; the count is what the inbox kept (after dedup and filtering), not the notifications read. */
+async function pollAndCount(r: HooksRuntime, conn: ConnRow, opts: { join?: boolean } = {}): Promise<PollOutcome> {
+  const mark = lastDeliveryId(r, conn.id)
+  const polled = await pollConnection(r, conn, opts)
+  await idle(r)
+  return polled.ok ? { ok: true, count: keptSince(r, conn.id, mark) } : polled
+}
 
 export function apiRoutes(): Hono<AppEnv> {
   const app = new Hono<AppEnv>()
@@ -357,6 +367,7 @@ export function apiRoutes(): Hono<AppEnv> {
       (split.extra.bot_user_id || (vf && split.secrets[vf] && split.secrets[vf] !== before))
     ) {
       delete latest.bot_app_id
+      delete latest.team_id // learned again with the bot
       if (!split.extra.bot_user_id) delete latest.bot_user_id
       latest.bot_relearn_at = String(r.now()) // the owner side holds bots back again while it relearns (identity.ts)
     }
@@ -370,8 +381,7 @@ export function apiRoutes(): Hono<AppEnv> {
     })
     if (!mod.poll) return c.json({ ok: true })
     pollSoon(r, conn.id, conn.integration === 'rss' && latest.feed_url !== previous?.feed_url)
-    const out = await pollConnection(r, getConn(r, conn.id) as ConnRow)
-    await idle(r)
+    const out = await pollAndCount(r, getConn(r, conn.id) as ConnRow)
     // A replacement the vendor refuses (401/403) must not displace a credential that was working: put the prior
     // credentials and schedule back, unless another save landed meanwhile.
     if (
@@ -397,8 +407,7 @@ export function apiRoutes(): Hono<AppEnv> {
     if (!integrationEnabled(r, conn.integration))
       return c.json({ ok: false, detail: 'This integration is switched off.' })
     if (mod.poll) {
-      const out = await pollConnection(r, conn, { join: true })
-      await idle(r)
+      const out = await pollAndCount(r, conn, { join: true })
       return c.json(
         out.ok ? { ok: true, detail: `Checked just now. ${out.count} new item(s).` } : { ok: false, detail: out.error },
       )

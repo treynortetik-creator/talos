@@ -130,7 +130,7 @@ function setup(pane: PaneIO | undefined, o: Setup = {}) {
     log: { debug() {}, info() {}, warn() {}, error() {}, security() {} },
     config: {
       config: {
-        session_models: ['default'],
+        session_models: ['default', 'haiku'],
         default_thread: 'general',
         dedicated: { enabled: true },
         threads: THREADS,
@@ -774,6 +774,48 @@ describe('type_command on Main running on the SDK (#1469)', () => {
     expect(t.result(c.id)).toMatchObject({ ok: false, text: 'Pick a model.' })
   })
 
+  test.each([
+    ['opus', 'model_not_allowed', 'That model is not in your model list.'],
+    ['x y', 'args_invalid', 'Pick a model.'],
+  ])(
+    'a typed /model %s outside the owner model list is refused by the bridge: Main is never asked (#1657)',
+    async (args, code, text) => {
+      const pane = panes()
+      const asked: string[] = []
+      const t = setup(pane.io, {
+        main: {
+          home: mainHome(),
+          answer: (r) => {
+            asked.push(r.text)
+            return { ok: true, text: `Set model to ${args}. It stays set across restarts.` }
+          },
+        },
+      })
+      const c = t.run({ thread_id: 'general', command: 'model', args })
+      await waitFor(() => c.finished(), 4000, 'result')
+      expect(t.result(c.id)).toMatchObject({ ok: false, code, text })
+      expect(asked).toEqual([])
+      expect(pane.writes).toEqual([])
+    },
+  )
+
+  test('a typed /model on the owner model list still reaches Main (#1657)', async () => {
+    const asked: string[] = []
+    const t = setup(panes().io, {
+      main: {
+        home: mainHome(),
+        answer: (r) => {
+          asked.push(r.text)
+          return { ok: true, text: 'Set model to haiku.' }
+        },
+      },
+    })
+    const c = t.run({ thread_id: 'general', command: 'model', args: 'haiku' })
+    await waitFor(() => c.finished(), 4000, 'result')
+    expect(asked).toEqual(['/model haiku'])
+    expect(t.result(c.id)).toMatchObject({ ok: true, text: 'Set model to haiku.' })
+  })
+
   test('a host refusal comes back as a refusal result (the owner keeps the text), with its own words', async () => {
     const t = setup(panes().io, {
       main: { home: mainHome(), answer: () => ({ ok: false, text: 'The session has no MCP server called nope.' }) },
@@ -858,4 +900,153 @@ test('a repeated command whose capture never changes omits the previous result',
   t.run({ command: 'context' })
   await waitFor(() => t.rows.length > 0, 4000, 'result row')
   expect(t.rows[0]).not.toContain('Previous token count: 100')
+})
+
+test('a failed Enter followed by a failed cleanup does not claim the draft was cleared', async () => {
+  const pane = fakePane({ rows: [] }, () => [])
+  const t = setup({
+    ...pane.io,
+    write: async (session, id, bytes) =>
+      bytes[0] === 13 || bytes[0] === 21 ? false : pane.io.write(session, id, bytes),
+  })
+  const c = t.run({ command: 'compact' })
+  await waitFor(() => c.finished(), 4000, 'failure result')
+  expect(pane.writes).toEqual(['/compact'])
+  expect(t.result(c.id)).toMatchObject({ ok: false })
+  expect(t.result(c.id)?.text).not.toContain('The line was cleared')
+})
+
+test('concurrent commands for one pane submit each accepted line separately', async () => {
+  const pane = fakePane({ rows: [] }, (line) => [`> ${line}`, 'done'])
+  const t = setup(pane.io)
+  const names = ['context', 'compact']
+  const requests = names.map((command) => t.run({ command }))
+  await waitFor(() => requests.every((c) => c.finished()), 4000, 'both results')
+  const accepted = names.filter((_, i) => t.result(requests[i]!.id)?.ok)
+  expect(accepted.length).toBeGreaterThan(0)
+  expect(pane.writes.join('').split('\r').slice(0, -1).sort()).toEqual(accepted.map((name) => `/${name}`).sort())
+})
+
+test('one command result never carries the next command output on a pane that scrolls', async () => {
+  const history: string[] = []
+  const pane = fakePane({ rows: [] }, (line) => {
+    history.push(`> ${line}`, `output of ${line}`)
+    return [...history]
+  })
+  // a pane that answers slowly: without the hold, the second command types while the first one's read is still waiting
+  const slow = async (s: string, id: string) => {
+    await new Promise((r) => setTimeout(r, 20))
+    return pane.io.capture(s, id)
+  }
+  const t = setup({ ...pane.io, capture: slow })
+  const reqs = ['context', 'compact'].map((command) => t.run({ command }))
+  await waitFor(() => reqs.every((c) => c.finished()) && t.rows.length >= 2, 4000, 'both rows')
+  const first = t.rows.find((r) => r.includes('/context'))!
+  expect(first).toContain('output of /context')
+  expect(first).not.toContain('/compact')
+  expect(first).not.toContain('output of /compact')
+})
+
+test('a pane read that throws frees the pane: the next command still types and posts', async () => {
+  const pane = fakePane({ rows: [] }, (line) => [`> ${line}`, `output of ${line}`])
+  let enters = 0
+  let failed = false
+  const t = setup({
+    ...pane.io,
+    write: async (s, id, bytes) => {
+      if (bytes[0] === 0x0d) enters++
+      return pane.io.write(s, id, bytes)
+    },
+    // the first read after the first Enter (the result read) fails once
+    capture: async (s, id) => {
+      if (enters === 1 && !failed) {
+        failed = true
+        throw new Error('tmux gone')
+      }
+      return pane.io.capture(s, id)
+    },
+  })
+  const reqs = ['context', 'compact'].map((command) => t.run({ command }))
+  await waitFor(
+    () => reqs.every((c) => c.finished()) && pane.writes.length >= 4 && t.rows.length >= 1,
+    4000,
+    'second row',
+  )
+  expect(failed).toBe(true)
+  expect(pane.writes).toEqual(['/context', '\r', '/compact', '\r'])
+  expect(t.rows.at(-1)).toContain('output of /compact')
+})
+
+test('command output can describe accept edits mode', async () => {
+  const output = 'Configured permission mode: accept edits'
+  const pane = fakePane({ rows: [] }, (line) => ['❯ ' + line, output, '? for shortcuts'])
+  const t = setup(pane.io)
+  t.run({ command: 'context' })
+  await waitFor(() => t.rows.length > 0, 4000, 'result row')
+  expect(t.rows[0]).toContain(output)
+})
+
+describe('printedRows: footer rows and prose', () => {
+  // footer rows as Claude Code draws them (the first two are real captures in supervisor/dialog-reader.test.ts and usage-limit.test.ts)
+  const FOOTERS = [
+    '  ⏸ manual mode on · ? for shortcuts',
+    '  ⏸ manual mode on · ? for shortcuts · ← for agents',
+    '  ⏸ manual mode on · esc to interrupt',
+    '  ⏸ manual mode on · 1 shell · esc to interrupt · ↓ to manage',
+    '  ⏸ plan mode on (shift+tab to cycle)',
+    '  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents',
+    '  ⏵⏵ accept edits on (shift+tab to cycle)',
+    '  ⏵⏵ bypass permissions on (shift+tab to cycle) · ⧉ canvas · esc to interrupt',
+    '  · 2 shells · ? for shortcuts',
+    '  ctrl+t to hide todos · ? for shortcuts',
+    '  ⏵⏵ auto-accept edits on',
+    '  ? for shortcuts',
+  ]
+  for (const footer of FOOTERS) {
+    test(`drops the footer row ${JSON.stringify(footer.trim())}`, () => {
+      expect(printedRows(['❯ /context', 'Context usage 12%', footer], '/context')).toEqual(['Context usage 12%'])
+    })
+  }
+  test('drops the running-turn status row', () => {
+    expect(
+      printedRows(['❯ /context', '✻ Pondering… (12s · esc to interrupt)', 'Context usage 12%'], '/context'),
+    ).toEqual(['Context usage 12%'])
+  })
+  for (const turn of [
+    '✻ Working… (esc to interrupt)',
+    '(12s · esc to interrupt · ctrl+t to hide todos)',
+    '✶ Thinking… (3s · ↓ 1.2k tokens · esc to interrupt)',
+    '* Cogitating… (1m 4s · esc to interrupt)',
+    '⏺ Churning (esc to interrupt)',
+    '✢ Brewing… (45s · ↑ 300 tokens · esc to interrupt · ctrl+t to hide tasks)',
+    '(esc to interrupt)',
+  ]) {
+    test(`drops the running-turn row ${JSON.stringify(turn)}`, () => {
+      expect(printedRows(['❯ /context', turn, 'Context usage 12%'], '/context')).toEqual(['Context usage 12%'])
+    })
+  }
+  for (const line of [
+    'Not logged in',
+    'esc to interrupt',
+    'ctrl+t to hide todos',
+    'Press esc to interrupt (12s) to stop',
+    'Hit esc (esc to interrupt) now to stop the turn',
+    '(esc to interrupt) stops the turn',
+  ]) {
+    test(`keeps the one-part or prose line ${JSON.stringify(line)}`, () => {
+      expect(printedRows(['❯ /context', line], '/context')).toEqual([line])
+    })
+  }
+  for (const prose of [
+    'Configured permission mode: accept edits',
+    'Press (esc to interrupt) to stop a running turn',
+    'Press esc to interrupt, or use (shift+tab to cycle)',
+    'Modes rotate when you press shift+tab to cycle',
+    'Use ? for shortcuts on the next screen',
+    'The plan mode on setting is stored per session',
+  ]) {
+    test(`keeps the result line ${JSON.stringify(prose)}`, () => {
+      expect(printedRows(['❯ /config', prose], '/config')).toEqual([prose])
+    })
+  }
 })
