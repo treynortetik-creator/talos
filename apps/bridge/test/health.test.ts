@@ -321,6 +321,11 @@ describe('Main state in the beat (the supervisor run/main-state, for the sign-in
     expect(JSON.stringify(beats(h).at(-1)?.raw)).not.toContain('screen text')
     put(h.home, 'main=running\n')
     await waitFor(() => lastBeat(h as Harness)?.main === 'running', 4000, 'running beat')
+    // Claude cannot be reached (#1786): the second line makes the beat's word api_unreachable, and its removal takes it back
+    put(h.home, 'main=running\napi=unreachable\n')
+    await waitFor(() => lastBeat(h as Harness)?.main === 'api_unreachable', 4000, 'api_unreachable beat')
+    put(h.home, 'main=running\n')
+    await waitFor(() => lastBeat(h as Harness)?.main === 'running', 4000, 'running again')
     put(h.home, 'main=signin\n', 20_000) // left behind by a supervisor that stopped
     await waitFor(() => lastBeat(h as Harness)?.main === undefined, 4000, 'stale: no state')
     put(h.home, 'main=sleeping\n')

@@ -28,7 +28,8 @@ export function saveConfigVersion(o: { configPath: string; dir: string; log?: Wa
     chmodSync(o.dir, 0o700) // a folder made earlier with looser bits is tightened on every write
     const all = readdirSync(o.dir)
       .filter((n) => NAME.test(n))
-      .map((n) => ({ n, t: statSync(join(o.dir, n)).mtimeMs }))
+      // the version just written is always the newest, whatever the clock says (it may have been set back since the older ones)
+      .map((n) => ({ n, t: n === name ? Number.POSITIVE_INFINITY : statSync(join(o.dir, n)).mtimeMs }))
       .sort((a, b) => b.t - a.t || (a.n < b.n ? 1 : a.n > b.n ? -1 : 0))
     for (const old of all.slice(CONFIG_HISTORY_KEEP)) rmSync(join(o.dir, old.n), { force: true })
   } catch (e) {

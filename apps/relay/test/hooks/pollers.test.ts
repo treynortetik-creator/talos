@@ -272,3 +272,30 @@ it('keeps a deleted connection out of poll storage after an in-flight response',
   expect(s.count('hooks_connections')).toBe(0)
   expect(s.count('hooks_poll_state')).toBe(0)
 })
+
+it('a Test during a failing poll reports the provider failure', async () => {
+  let startedResolve = () => {}
+  const started = { promise: new Promise<void>((r) => (startedResolve = r)), resolve: () => startedResolve() }
+  let answerResolve: (r: Response) => void = () => {}
+  const answer = {
+    promise: new Promise<Response>((r) => (answerResolve = r)),
+    resolve: (r: Response) => answerResolve(r),
+  }
+  let calls = 0
+  const s = setup({
+    fetch: async () => {
+      if (++calls === 1) return new Response('[]')
+      started.resolve()
+      return answer.promise
+    },
+  })
+  const c = await githubConn(s)
+  s.f.clock.advance(3600_000)
+  const tick = s.tick()
+  await started.promise
+  const check = s.api('POST', `/api/connections/${c.id}/test`, {})
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  answer.resolve(new Response(null, { status: 401 }))
+  await tick
+  expect(await (await check).json()).toMatchObject({ ok: false })
+})

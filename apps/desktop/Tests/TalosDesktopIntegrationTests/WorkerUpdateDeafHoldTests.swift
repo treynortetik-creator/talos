@@ -123,26 +123,4 @@ struct DeafThreadUpdateTests {
     }
   }
 
-  @Test func aThreadThatStaysHeldIsNamedToTheOwnerAfterThreeGiveUps() throws {
-    let switchFile = TestTemp.base + "talos-deafheld-\(UUID().uuidString.prefix(6))"
-    defer { unlink(switchFile) }
-    try WorkerUpdateDeafHoldTests.make(WorkerUpdateDeafHoldTests.delivered.merging(["FAKE_REAL_SWITCH": switchFile]) { _, b in b }) { r, log in
-      #expect(r.wait(10) { r.entry("trip")?.turn_started_at != nil }, "control: the pointer went in")
-      FileManager.default.createFile(atPath: switchFile, contents: nil)
-      #expect(r.wait(10) { log.all.count == 1 }, "\(log.all)")
-      let ur = try UpdRig()
-      let u = try Self.updater(ur, r)
-      for _ in 0..<3 {
-        ur.clock.edit { $0 += AutoUpdate.quietCap + 100 }
-        u.tick()
-        ur.clock.edit { $0 += AutoUpdate.checkEvery }
-        u.tick()
-      }
-      #expect(ur.spawns.get().isEmpty, "held: nothing installed")
-      let held = ur.posts.get().filter { $0.contains("has not installed") }
-      let name = r.mgr.displayName(ofThread: "trip")
-      #expect(held == [AutoUpdate.heldLine("1.5.0", clause: "your agent is busy", thread: name)], "\(ur.posts.get())")
-      #expect(held.first?.contains(name) == true)
-    }
-  }
 }

@@ -158,12 +158,12 @@ public enum UpdateStatus: Equatable, Sendable {
     case .ready(let v):
       return Words(
         headline: "Talos \(UpdateStatus.one(v)) is ready",
-        detail: "Install it now, or Talos installs it by itself when no agent is working.")
+        detail: "Install it now, or Talos installs it by itself. Your main agent restarts; threads keep working.")
     case .waitingForQuiet(let v, let why):
       return Words(
         headline: "Waiting for a quiet moment",
         detail:
-          "Talos \(UpdateStatus.one(v)) is ready, but \(UpdateStatus.quietReason(why)). Talos updates when nothing is going on, and keeps waiting for up to 2 hours. Install does not wait.")
+          "Talos \(UpdateStatus.one(v)) is ready, but \(UpdateStatus.quietReason(why)). Talos updates when nothing is going on, and if your agents are still working after \(Int(AutoUpdate.graceWindow / 60)) minutes it installs anyway. Your main agent restarts; threads keep working, except one in the background helper, whose current turn is cut off. Install does not wait.")
     case .relayBehind(let v, let relay, let app, let why):
       let also = why.isEmpty ? "" : " Talos is also waiting for a quiet moment: \(UpdateStatus.quietReason(why))."
       return Words(headline: "Waiting for the Talos server", detail: AutoUpdate.relayBehindLine(version: v, relay: relay, app: app) + also)

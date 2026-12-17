@@ -53,6 +53,8 @@ const listSignature = (home: string) =>
 
 export class AddedMcpSync {
   private applied = ''
+  /** How many live sets have been tried; the Tools list reads again when it moves (#1619). */
+  applyCount = 0
   private running = false
   /** The added list as Main's launch read it, and the one change already told about. */
   private readonly atStart: string
@@ -129,6 +131,7 @@ export class AddedMcpSync {
     if (!current()) return
     // marked even after a failure: one try per change, so a dead server does not repeat every tick; a new change, or a restart, tries again
     this.applied = sig
+    this.applyCount++
     this.d.audit('main_added_mcp', { servers: names.join(','), failed: failed.join(',') })
     if (failed.length > 0)
       this.d.say?.(`Main could not start these tools: ${failed.join(', ')}. Check them under Add a tool.`)

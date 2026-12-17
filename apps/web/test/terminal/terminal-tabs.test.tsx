@@ -344,7 +344,7 @@ describe('what stands in place of the terminal', () => {
     expect(views().at(-1)).toEqual({ type: 'terminal_view', rect, session: 'trip' })
   })
 
-  it('Main keeps the native view even when it has a note: the Mac app words those', () => {
+  it('pane Main keeps the native view even when it is not started: the Mac app words that', () => {
     mount()
     list([
       item({
@@ -352,12 +352,32 @@ describe('what stands in place of the terminal', () => {
         name: 'Main',
         state: 'not_started',
         key: '1',
-        panel: 'note',
+        panel: 'terminal',
         detail: 'Main has not started.',
       }),
     ])
     expect(screen.queryByTestId('terminal-panel')).toBeNull()
     expect(views().at(-1)).toEqual({ type: 'terminal_view', rect })
+  })
+
+  it('SDK Main (a note panel) closes the native view, shows the note and drops the typing footer', () => {
+    mount()
+    list([
+      item({
+        id: 'main',
+        name: 'Main',
+        state: 'live',
+        key: '1',
+        panel: 'note',
+        detail: 'Main runs inside the Talos app on this Mac, so it has no terminal.',
+      }),
+    ])
+    const panel = screen.getByTestId('terminal-panel')
+    expect(panel.dataset.panel).toBe('note')
+    expect(panel.textContent).toContain('so it has no terminal')
+    expect(views().at(-1)).toEqual({ type: 'terminal_view', rect: null })
+    expect(screen.queryByText(/Typing here goes to/)).toBeNull()
+    expect(screen.queryByText(/80 columns/)).toBeNull()
   })
 })
 

@@ -606,28 +606,21 @@ struct AutoUpdaterTests {
     let u = r.updater()
     u.tick()  // the check: ready
     #expect(r.audit().contains("auto_update ready version=1.5.0"), "\(r.audit())")
-    for _ in 0..<5 {
+    for _ in 0..<4 {  // inside the grace window (#1827): the first busy look says so, nothing moves
       r.clock.edit { $0 += 30 }
       u.tick()
     }
-    #expect(r.spawns.get().isEmpty, "nothing moves while a session is busy")
+    #expect(r.spawns.get().isEmpty, "nothing moves while a session is busy and the grace window runs")
     #expect(r.audit().contains("waiting version=1.5.0 why=thread t_one busy"))
+    #expect(r.posts.get() == [AutoUpdate.graceLine("1.5.0")], "the owner is told once: \(r.posts.get())")
     r.busy.set([])
     r.clock.edit { $0 += 30 }
     u.tick()
-    #expect(r.spawns.get().isEmpty, "one quiet look is not enough")
+    #expect(r.spawns.get().isEmpty && r.head() == r.a, "one quiet look is not enough")
     r.clock.edit { $0 += 30 }
-    u.tick()
-    #expect(r.posts.get() == ["Talos will update to 1.5.0 in 2 minutes; send anything to postpone."], "two quiet looks: the notice")
-    #expect(r.spawns.get().isEmpty && r.head() == r.a, "nothing moves during the notice")
-    for _ in 0..<3 {
-      r.clock.edit { $0 += 30 }
-      u.tick()
-    }
-    #expect(r.spawns.get().isEmpty, "the 2 minutes are not over")
-    r.clock.edit { $0 += 30 }
-    u.tick()  // 2 minutes: the prepare
+    u.tick()  // two quiet looks inside the window: the warning was the grace line, so the prepare follows at once (no second notice)
     #expect(r.head() == r.b && r.audit().contains("auto_update prepared commit="), "\(r.audit())")
+    #expect(r.posts.get() == [AutoUpdate.graceLine("1.5.0")], "no 2-minute notice after the grace line")
     #expect(r.spawns.get().isEmpty, "the last look first: two quiet looks after the prepare")
     r.clock.edit { $0 += 30 }
     u.tick()
@@ -709,41 +702,6 @@ struct AutoUpdaterTests {
     #expect(r.posts.get().count == 1, "the line once per version and reason")
   }
 
-  @Test func neverQuietGivesUpAtTwoHoursAndTriesAtTheNextCheck() throws {
-    let r = try Rig()
-    try r.publish()
-    r.busy.set(["main busy"])
-    let u = r.updater()
-    u.tick()
-    r.clock.edit { $0 += AutoUpdate.quietCap }
-    u.tick()
-    #expect(r.audit().contains("gave_up_waiting version=1.5.0"))
-    r.busy.set([])
-    r.clock.edit { $0 += 60 }
-    u.tick()
-    #expect(r.spawns.get().isEmpty && r.downloads.get() == 1, "not before the next check")
-    r.clock.edit { $0 += AutoUpdate.checkEvery }
-    u.tick()
-    #expect(r.downloads.get() == 2)
-  }
-
-  /// The update window offers Install while a version is pending. Giving up the wait deletes the download, so the offer must go with it:
-  /// Install on a download that is gone would do nothing at all.
-  @Test func givingUpTheWaitTakesTheInstallOfferAway() throws {
-    let r = try Rig()
-    try r.publish()
-    r.busy.set(["main busy"])
-    let u = r.updater()
-    u.tick()
-    #expect(u.status.pendingVersion == "1.5.0", "control: while it waits the window offers it: \(u.status)")
-    r.clock.edit { $0 += AutoUpdate.quietCap }
-    u.tick()
-    #expect(r.audit().contains("gave_up_waiting version=1.5.0"), "control: it gave up")
-    #expect(!FileManager.default.fileExists(atPath: r.home + "/auto-update/1.5.0"), "control: the download is gone")
-    #expect(u.status.pendingVersion == nil, "the window still offers an install of a download that is gone: \(u.status)")
-    #expect(u.status == .idle, "\(u.status)")
-  }
-
   @Test func switchedOffWhileWaitingDropsTheRelease() throws {
     let r = try Rig()
     try r.publish()
@@ -785,7 +743,8 @@ struct AutoUpdaterTests {
       r.clock.edit { $0 += 30 }
       u.tick()
     }
-    #expect(r.posts.get().first?.hasPrefix("Talos will update to 1.5.0 in 2 minutes") == true, "quiet: the notice goes out")
+    #expect(r.posts.get() == [AutoUpdate.graceLine("1.5.0")], "the window's own line was the warning")
+    #expect(r.head() == r.b, "quiet inside the window: it prepares at once")
   }
 
   /// A process named claude with an MCP-like child (a sleep) is not work; a Bash-tool-like child (a shell) is.
@@ -999,8 +958,9 @@ struct AutoUpdaterTests {
       r.clock.edit { $0 += 30 }
     }
     #expect(r.spawns.get().isEmpty && r.head() == r.a)
-    #expect(r.audit().contains("postponed version=1.5.0 why=Main would not come back from a restart"))
-    #expect(r.posts.get() == [AutoUpdate.noticeLine("1.5.0")])
+    #expect(r.audit().contains("postponed retry_s=1800 version=1.5.0 why=Main would not come back from a restart"), "\(r.audit())")
+    #expect(r.posts.get() == [AutoUpdate.gateLine("1.5.0", notHealthy: false)], "told once, before anything moved (#1827)")
+    #expect(!r.log().contains("pnpm"), "nothing was prepared")
   }
 
   @Test func anOldAppThatIsNotHealthyItselfPostponesWithoutALine() throws {
@@ -1014,8 +974,8 @@ struct AutoUpdaterTests {
     }
     #expect(r.spawns.get().isEmpty, "never swapped")
     #expect(r.head() == r.a && r.branch() == "main", "the checkout is back")
-    #expect(r.audit().contains("postponed version=1.5.0 why=this app is not healthy itself"))
-    #expect(r.posts.get() == [AutoUpdate.noticeLine("1.5.0")], "nothing said but the notice")
+    #expect(r.audit().contains("postponed retry_s=1800 version=1.5.0 why=this app is not healthy itself"))
+    #expect(r.posts.get() == [AutoUpdate.gateLine("1.5.0", notHealthy: true)], "nothing said but the one plain line (#1827)")
     r.healthyNow.set(true)
     r.clock.edit { $0 += AutoUpdate.postponeFor }
     r.driveToSwap(u)

@@ -122,4 +122,15 @@ describe('the session hand-off to the Mac app', () => {
     expect(existsSync(desktopJsonPath(w.user))).toBe(false)
     expect(readSupervisorConfig(w.home, w.user, undefined, () => {})).toMatchObject({ session: { id: NEW } })
   })
+
+  it('reads the saved session while the desktop handoff is pending', async () => {
+    const w = world()
+    writeFileSync(desktopJsonPath(w.user), JSON.stringify({ ...JSON.parse(w.desktop), main: { runtime: 'sdk' } }))
+    saveSessionId(w.home, NEW, w.user)
+    expect(handoff(w).id).toBe(NEW)
+    expect(readSupervisorConfig(w.home, w.user)).toMatchObject({ runtime: 'sdk', session: { id: NEW } })
+    // once the app has consumed the handoff, desktop.json speaks again
+    rmSync(w.file)
+    expect(readSupervisorConfig(w.home, w.user)).toMatchObject({ session: { id: OLD } })
+  })
 })

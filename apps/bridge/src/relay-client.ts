@@ -170,11 +170,15 @@ export class RelayClient {
     if (!opts?.keepKey) this.keyIndex = 0 // a redial for the features list stays on the key the relay just took
     // the close of the socket we are replacing must not schedule a reconnect of its own: restartNow connects once
     this.restarting = true
+    const old = this.ws
     try {
       await this.closeSocket(1000)
     } finally {
       this.restarting = false
     }
+    // A close that did not come in time is let go of: its late onclose, arriving while connect() reads the keys, must not
+    // pass the `this.ws !== ws` guard and tear down the next connection (#1615).
+    if (old && this.ws === old) this.ws = null
     if (this.stopped || this.superseded) return
     this.clearTimers()
     this.attempt = 0

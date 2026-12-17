@@ -478,7 +478,7 @@ struct KeyGuardTests {
   /// or format character refused whole. Every vector both ways, and each refused one also refused for the Enter (`box-ours`).
   @Test func unknownStatusPartsAreAllowedOnlyAsTheSharedTableSays() throws {
     let v = try Self.vectors().status_row_vectors.vectors
-    #expect(v.count == 163)
+    #expect(v.count == 167)
     for t in v {
       let rows = ["⏺ Done.", Self.rule, "❯ ", Self.rule] + t.rows
       #expect(KeyGuard.allows(rows, intent: .box(.empty)) == t.box_empty, "\(t.name)")

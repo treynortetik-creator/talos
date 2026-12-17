@@ -33,6 +33,7 @@ const OFFERED = [
   'findInThread',
   'sessionPanel',
   'sidebar',
+  'chatWidth',
   'threadPrev',
   'threadNext',
   'reportBug',

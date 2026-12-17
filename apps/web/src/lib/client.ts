@@ -21,8 +21,9 @@ import type {
   ThreadT,
   ThreadTraceResponseT,
 } from '@talos-app/protocol'
-import { createContext, createElement, type ReactNode, useContext, useEffect } from 'react'
+import { createContext, createElement, type ReactNode, useContext, useEffect, useRef } from 'react'
 import { type StoreApi, useStore } from 'zustand'
+import { shallow } from 'zustand/shallow'
 import type { BrowserClient } from './browserClient.ts'
 import { bindMcpSignInClient } from './mcpSignInBinding.ts'
 import { initialSchedulesSlice, type SchedulesClient, type SchedulesSlice } from './schedulesClient.ts'
@@ -319,6 +320,20 @@ export function useTalosClient(): TalosClient {
  */
 export function useTalos<T>(selector: (state: ClientState) => T): T {
   return useStore(useTalosClient().store, selector)
+}
+
+/**
+ * Like `useTalos`, but a selector that derives a list (a filter, a map) may build a new array on every call: the component
+ * re-renders only when an item differs by reference, so a change elsewhere in the store does not wake it.
+ */
+export function useTalosShallow<T>(selector: (state: ClientState) => T): T {
+  const last = useRef<T | undefined>(undefined)
+  return useStore(useTalosClient().store, (state) => {
+    const next = selector(state)
+    if (last.current !== undefined && shallow(last.current, next)) return last.current
+    last.current = next
+    return next
+  })
 }
 
 export const EMPTY_PRESENCE: PresenceT = { bridge_online: false, last_seen: null, queue_depth: 0 }

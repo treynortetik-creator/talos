@@ -34,6 +34,8 @@ ARG RAILWAY_GIT_COMMIT_SHA
 # Optional brand for the web build (a [data-brand] block in tokens.css and a public/brand folder); unset builds talos.
 ARG VITE_BRAND
 COPY scripts/version.mjs scripts/version.mjs
+# Settings → About reads the open-source notices from the repo root (apps/web OpenSourceLicenses.tsx, ?raw import).
+COPY THIRD_PARTY_NOTICES.md ./
 RUN export APP_VERSION="$(node scripts/version.mjs)" VITE_APP_VERSION="$(node scripts/version.mjs)" ${VITE_BRAND:+VITE_BRAND="$VITE_BRAND"} \
  && pnpm --filter @talos-app/web build && pnpm --filter @talos-app/relay build
 # A self-contained folder with only the relay's production dependencies (native module included). The workspace packages

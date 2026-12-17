@@ -72,10 +72,15 @@ export function recentActivity(
   messageLimit = limit,
 ): ActivityItem[] {
   const items: ActivityItem[] = []
-  for (const m of messages.slice(-messageLimit)) {
+  // walk back past system and empty rows until enough owner and agent lines are found
+  let taken = 0
+  for (let i = messages.length - 1; i >= 0 && taken < messageLimit; i--) {
+    const m = messages[i] as MessageT
     if (m.author !== 'owner' && m.author !== 'agent') continue
     const text = messageLine(m)
-    if (text) items.push({ key: `m-${m.id}`, at: m.created_at, who: m.author, text })
+    if (!text) continue
+    items.push({ key: `m-${m.id}`, at: m.created_at, who: m.author, text })
+    taken++
   }
   for (const s of jobs) {
     const r = s.last_run

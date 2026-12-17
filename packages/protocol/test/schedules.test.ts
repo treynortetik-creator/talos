@@ -327,3 +327,17 @@ describe('review fixes: protocol-first snapshot read, per-row Chronos parse, saf
     expect(ScheduleDraft.safeParse({ ...draft, name: 'Morning digest ☕' }).success).toBe(true)
   })
 })
+
+describe('a bare Bash in allowed_tools (#1781)', () => {
+  const WORDS = 'Bash needs a command prefix, like Bash(echo:*)'
+  it('a draft with a bare Bash is refused with the owner words, on allowed_tools', () => {
+    const r = ScheduleDraft.safeParse({ ...draft, allowed_tools: ['Read', 'Bash'] })
+    expect(r.success).toBe(false)
+    const issue = r.error?.issues.find((i) => i.path[0] === 'allowed_tools')
+    expect(issue?.message).toBe(WORDS)
+  })
+  it('Bash with a prefix, and other bare tools, are accepted', () => {
+    const r = ScheduleDraft.safeParse({ ...draft, allowed_tools: ['Bash(echo:*)', 'Read', 'Grep'] })
+    expect(r.success).toBe(true)
+  })
+})

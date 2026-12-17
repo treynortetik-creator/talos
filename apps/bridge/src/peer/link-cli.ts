@@ -96,6 +96,10 @@ export async function cmdPeerLink(e: LinkEnv, name: string, cap: number | undefi
   // must not hand the secret out twice
   if (existing?.link && (existing.link.state === 'done' || existing.link.taken || !existing.link.expired))
     return fail(io, used)
+  // the other side's accept links this install back when the code is collected: with no room for one more, that would half-link
+  // them, so say so before an inbox is made (the collect keeps its own check for a list that fills meanwhile)
+  const peers = e.config().load().peers
+  if (!peers.some((p) => p.name === name) && peers.length >= PEER_MAX) return fail(io, TOO_MANY(PEER_MAX))
   const http = await e.http()
   await e.secrets() // the key store must be usable now (the bridge stores the secret later)
   let made = false

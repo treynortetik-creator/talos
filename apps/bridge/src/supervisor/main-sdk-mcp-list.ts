@@ -12,6 +12,7 @@ export class MainMcpList {
   private readAt = 0
   private pending = false
   private reading = false
+  private seenApplied = 0
 
   constructor(
     private readonly d: {
@@ -20,11 +21,18 @@ export class MainMcpList {
       session: () => string | undefined
       wallMs: () => number
       current: () => SdkQuery | null
+      /** How many times a tool added from the app was set on the live session: a new one is read at once. */
+      applied?: () => number
     },
   ) {}
 
   /** A server still starting is read again soon; a settled list only now and then (a sign-in done elsewhere changes it). */
   tick(active: SdkQuery) {
+    const applied = this.d.applied?.() ?? 0
+    if (applied !== this.seenApplied && !this.reading) {
+      this.seenApplied = applied
+      return void this.publish(active)
+    }
     if (this.d.wallMs() - this.readAt > (this.pending ? 3_000 : 60_000)) void this.publish(active)
   }
 

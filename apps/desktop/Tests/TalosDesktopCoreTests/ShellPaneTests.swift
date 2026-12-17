@@ -325,7 +325,15 @@ struct ShellPaneReachTests {
     // local-chat.ts (#1254) is the no-relay chat's Unix socket, for the app's own native window (signed frames, a 0600 token): a file
     // path the page cannot dial, never a port. The bridge relies on the 0700 run dir, the 0600 socket and the bearer token; the peer's
     // uid is checked by the app, which verifies the server's uid before it sends anything (LocalChat.swift), not by the bridge.
-    #expect(listeners == ["hub/server.ts", "apps/direct-oauth.ts", "local-chat.ts"], "a new listener in the bridge: \(listeners)")
+    // hub/socket-bind.ts (#594) is the hub's own Unix socket bind, moved out of hub/server.ts: the same listener, on a file path
+    // (listened under its own name, made 0600, then renamed onto the hub path), never a port.
+    #expect(listeners == ["hub/server.ts", "hub/socket-bind.ts", "apps/direct-oauth.ts", "local-chat.ts"], "a new listener in the bridge: \(listeners)")
+    let bind = try Self.tsCode("apps/bridge/src/hub/socket-bind.ts")
+    func bindHits(_ p: String) -> Int { bind.ranges(of: try! Regex(p)).count }
+    #expect(bindHits(#"\.listen\s*\("#) == 1, "the hub socket bind listens exactly once")
+    #expect(bindHits(#"\bBun\.(serve|listen)\s*[<(]"#) == 0 && bindHits(#"\bcreateServer\s*\("#) == 0, "the hub socket bind opens no other server")
+    #expect(bindHits(#"\b(port|host|hostname)\b\s*[:,}=]"#) == 0 && bindHits(#"\.(port|host|hostname)\b"#) == 0 && bindHits(#"\[\s*['"](port|host|hostname)['"]"#) == 0, "the hub socket bind names no port or host")
+    #expect(bindHits(#"chmodSync\s*\(\s*own\s*,\s*0o600\s*\)"#) == 1, "the hub socket is made 0600 before it takes the shared path")
     let local = try Self.tsCode("apps/bridge/src/local-chat.ts")
     func hits(_ p: String) -> Int { local.ranges(of: try! Regex(p)).count }
     #expect(hits(#"\bBun\.serve\s*[<(]"#) == 1, "local chat opens exactly one Bun.serve")

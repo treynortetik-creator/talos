@@ -105,7 +105,7 @@ export function Composer({ threadId, placeholder }: { threadId: string; placehol
   }
   return (
     <div
-      className="composer-root relative mx-auto w-full max-w-[760px] shrink-0 px-3 pt-2 pb-[max(0.5rem,var(--safe-b))]"
+      className="composer-root relative mx-auto w-full max-w-[var(--chat-w,760px)] shrink-0 px-3 pt-2 pb-[max(0.5rem,var(--safe-b))]"
       data-testid="composer"
     >
       <SlashPicker picker={picker} onChoose={(it) => void choose(it)} />

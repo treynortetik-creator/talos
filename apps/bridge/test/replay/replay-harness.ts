@@ -2,6 +2,7 @@
 // frames at it. Records every frame the bridge sends, every notification the agent would see, and the Mac's own state
 // after. Ids made at random are renamed by first appearance, and the temp folder and keys are named, so the same
 // behaviour always prints the same text.
+import { spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -239,8 +240,20 @@ export function goldenMode(env: Record<string, string | undefined> = process.env
   return 'update'
 }
 
+/**
+ * The text the golden is stored as: the repo's own formatter's layout (short arrays on one line), so regenerating a golden
+ * on a clean tree changes nothing but what the code change changed. Falls back to plain JSON when biome is not installed.
+ */
+export function goldenText(value: unknown): string {
+  const plain = `${JSON.stringify(value, null, 2)}\n`
+  const biome = join(HERE, '../../../../node_modules/.bin/biome')
+  if (!existsSync(biome)) return plain
+  const r = spawnSync(biome, ['format', '--stdin-file-path=golden.json'], { input: plain, encoding: 'utf8' })
+  return r.status === 0 && r.stdout ? r.stdout : plain
+}
+
 /** Writes the sequences that ran over the file, keeping the stored ones that did not run (a filtered run). */
 export function saveGolden(name: string, ran: Record<string, unknown>, dir?: string): void {
   const kept = JSON.parse(readGolden(name, dir) ?? '{}') as Record<string, unknown>
-  writeFileSync(goldenPath(name, dir), `${JSON.stringify({ ...kept, ...ran }, null, 2)}\n`)
+  writeFileSync(goldenPath(name, dir), goldenText({ ...kept, ...ran }))
 }

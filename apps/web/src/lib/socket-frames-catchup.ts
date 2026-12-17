@@ -56,15 +56,18 @@ export function onReady(ctx: FrameContext, frame: FrameOf<'ready'>): void {
 
 export function onCatchupBatch(ctx: FrameContext, frame: FrameOf<'catchup.batch'>): void {
   const { set, dispatch, send, isRecord, applyStoredOwnerFrame, noteUnknown } = ctx
-  for (const raw of frame.frames) {
-    const p = parseFrame(raw, { direction: 'relay_to_app' })
-    if (p.ok) dispatch(p.frame, true)
-    else if (isRecord(raw) && raw.type === 'message') applyStoredOwnerFrame(raw)
-    else noteUnknown(unknownOfFrame(raw))
-  }
-  // The page itself is contiguous with what came before it, so it always counts. Anything else waits for the last page.
-  set((s) => ({ lastSeq: Math.max(s.lastSeq, frame.to_seq) }))
-  ctx.holdSeq(frame.more)
+  // One commit for the whole page: store subscribers (the timeline) repaint once, not once per replayed frame.
+  ctx.batch(() => {
+    for (const raw of frame.frames) {
+      const p = parseFrame(raw, { direction: 'relay_to_app' })
+      if (p.ok) dispatch(p.frame, true)
+      else if (isRecord(raw) && raw.type === 'message') applyStoredOwnerFrame(raw)
+      else noteUnknown(unknownOfFrame(raw))
+    }
+    // The page itself is contiguous with what came before it, so it always counts. Anything else waits for the last page.
+    set((s) => ({ lastSeq: Math.max(s.lastSeq, frame.to_seq) }))
+    ctx.holdSeq(frame.more)
+  })
   if (frame.more) send({ type: 'catchup.request', since_seq: frame.to_seq })
   return
 }

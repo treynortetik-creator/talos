@@ -908,8 +908,10 @@ export class Store {
     /** The card an owner frame decides, if it decides one. A decided card is kept while such a frame is still queued. */
     decisionCard?: (type: string, body: StoredFrame) => string | undefined
     keepFrames?: string[] // outbox frame ids whose report is not made yet: kept for a later sweep
+    /** The sweep's one "now"; defaults to the clock. */
+    now?: number
   }): { mediaIds: string[]; events: number; problemsDropped: number } {
-    const now = this.clock.now()
+    const now = args.now ?? this.clock.now()
     const cutoff = now - args.bufferMs
     const tx = this.db.transaction(() => {
       // Bug reports the Mac has not taken stay past the buffer, and so does each one's screenshot (held-problems.ts).

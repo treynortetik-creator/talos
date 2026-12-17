@@ -88,6 +88,8 @@ export function buildSdkThreadOptions(plan: LaunchPlan, deps: SdkOptionDeps): Op
   const extra: Record<string, string | null> = {}
   // --plugin-dir may repeat; extraArgs holds one value per flag, so each goes to the SDK's plugins list in order
   const plugins: { type: 'local'; path: string }[] = []
+  // --add-dir takes a list (`--add-dir <directories...>`): every value up to the next flag is one more directory
+  const addDirs: string[] = []
   const rest = argv.slice(1)
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i] as string
@@ -111,6 +113,9 @@ export function buildSdkThreadOptions(plan: LaunchPlan, deps: SdkOptionDeps): Op
     else if (a.startsWith('--append-system-prompt=')) appendText = a.slice('--append-system-prompt='.length)
     else if (a.startsWith('--system-prompt-snapshot=')) snapshot = a.slice('--system-prompt-snapshot='.length) !== 'off'
     else if (a === '--plugin-dir' && rest[i + 1] !== undefined) plugins.push({ type: 'local', path: next() })
+    else if (a === '--add-dir') {
+      while (rest[i + 1] !== undefined && !(rest[i + 1] as string).startsWith('--')) addDirs.push(next())
+    } else if (a.startsWith('--add-dir=')) addDirs.push(a.slice('--add-dir='.length))
     else if (a.startsWith('--plugin-dir=')) plugins.push({ type: 'local', path: a.slice('--plugin-dir='.length) })
     else if (a.startsWith('--')) {
       // anything else rides along as the CLI had it
@@ -202,6 +207,7 @@ export function buildSdkThreadOptions(plan: LaunchPlan, deps: SdkOptionDeps): Op
       ...(snapshot !== undefined ? { snapshot } : {}),
     },
     ...(plugins.length > 0 ? { plugins } : {}),
+    ...(addDirs.length > 0 ? { additionalDirectories: addDirs } : {}),
     ...(Object.keys(extra).length > 0 ? { extraArgs: extra } : {}),
   } as Options
 }

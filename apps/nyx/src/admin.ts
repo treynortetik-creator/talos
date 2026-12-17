@@ -44,8 +44,10 @@ export async function runAdmin(admin: pg.Pool, argv: string[], opts: { publicUrl
       return r.rows[0].id as string;
     };
     const team = async (n: string) => {
-      const r = await c.query('select id from nyx.teams where name = $1', [n]);
+      const r = await c.query('select id from nyx.teams where name = $1 limit 2', [n]);
       if (!r.rows[0]) throw new Error(`no such team: ${n}`);
+      // org-managed teams may share a display name (migration 041): never pick one of them by guess
+      if (r.rows.length > 1) throw new Error(`more than one team is called ${n}; nothing was changed`);
       return r.rows[0].id as string;
     };
     // Audit rows are written after RESET ROLE: the audit policy is for nyx_app only, and the admin login bypasses RLS.

@@ -497,7 +497,7 @@ export function ScheduleForm(p: Props) {
                   <Field
                     label="Allowed tools"
                     hint={placeWords(
-                      'One per line, like Read or Grep. The job can use exactly these. A tool like Bash or Edit can change things on your Mac.',
+                      'One per line, like Read or Grep. For Bash, name the command: Bash(prefix:*). The job can use exactly these. A tool like Bash or Edit can change things on your Mac.',
                       host,
                     )}
                     error={errors.tools}

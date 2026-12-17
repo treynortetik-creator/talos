@@ -67,8 +67,24 @@ export class DeviceStore {
     return Boolean(this.get(id)?.revoked_at)
   }
 
-  /** The public key of a pinned, not revoked device. */
+  /** Revocations received but not written (a full disk, an unreadable file): in memory only, so they outlive a reconnect. */
+  private readonly unsaved = new Set<string>()
+
+  markRevokeUnsaved(id: string): void {
+    this.unsaved.add(id)
+  }
+
+  isRevokeUnsaved(id: string): boolean {
+    return this.unsaved.has(id)
+  }
+
+  /** The public key of a pinned, not revoked device, and not one whose revoke is waiting to be written. */
   pinnedKey(id: string): JwkP256T | undefined {
+    return this.unsaved.has(id) ? undefined : this.pinnedKeyOnDisk(id)
+  }
+
+  /** As `pinnedKey`, by what devices.json says alone (a frame that came before the unsaved revoke keeps its place). */
+  pinnedKeyOnDisk(id: string): JwkP256T | undefined {
     const d = this.get(id)
     return d && !d.revoked_at && d.pubkey_jwk ? d.pubkey_jwk : undefined
   }
@@ -98,6 +114,7 @@ export class DeviceStore {
     const cur = f.devices.find((d) => d.id === id)
     const next: DeviceEntry = cur ? { ...cur, revoked_at: cur.revoked_at ?? at } : { id, name: id, revoked_at: at }
     this.write({ ...f, devices: [...f.devices.filter((d) => d.id !== id), next] })
+    this.unsaved.delete(id)
   }
 
   private write(f: DevicesFile) {

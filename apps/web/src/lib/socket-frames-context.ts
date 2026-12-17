@@ -12,6 +12,7 @@ export type FrameContext = {
   store: StoreApi<ClientState>
   set: (fn: (s: ClientState) => Partial<ClientState>) => void
   now: () => number
+  batch: (fn: () => void) => void
   lostIds: Set<string>
   ackedRefs: Map<string, { clientMsgId: string; threadId: string }>
   patchMessage: (id: string, fn: (m: MessageT) => MessageT) => void

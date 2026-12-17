@@ -1,12 +1,12 @@
 import { Database } from 'bun:sqlite'
 import { randomUUID } from 'node:crypto'
-import { readFileSync, statSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 import { MAIN_RESTART, type MainStatus, type MainStopReason } from '@talos-app/protocol'
 import { type Clock, realClock } from '../clock.ts'
 import { seedConfig } from '../config-seed.ts'
-import { readJsonFile, removeFile, writeJsonAtomic } from '../fsutil.ts'
+import { isDirectory, readJsonFile, removeFile, writeJsonAtomic } from '../fsutil.ts'
 import { MainQueueAge } from '../main-inbound.ts'
 import {
   MAIN_CONTEXT_FILE,
@@ -63,7 +63,7 @@ import { MainMcpList } from './main-sdk-mcp-list.ts'
 import { mainSdkOptions } from './main-sdk-options.ts'
 import { startRefusalLine } from './main-sdk-refusal.ts'
 import { type MainModel, mainSettings } from './main-sdk-settings.ts'
-import { MainStreamWatch } from './main-stream-watch.ts'
+import { API_UNREACHABLE_LINE, MainStreamWatch } from './main-stream-watch.ts'
 import { backoffDelay, CrashLoop, nextAttempt } from './restart-rules.ts'
 import { blockerText } from './takeover.ts'
 import { lastFlagValue } from './worker-policy.ts'
@@ -86,14 +86,6 @@ function ownerRequestPending(home: string) {
     return true
   } finally {
     db?.close()
-  }
-}
-
-function isHomeDir(path: string): boolean {
-  try {
-    return statSync(path).isDirectory()
-  } catch {
-    return false
   }
 }
 
@@ -156,6 +148,7 @@ export class MainSdkHost {
     session: () => this.state.sessionId ?? undefined,
     wallMs: () => this.d.wallMs(),
     current: () => this.child,
+    applied: () => this.addedMcp?.applyCount ?? 0,
   })
   private startedWallMs = 0
   private started = 0
@@ -205,7 +198,8 @@ export class MainSdkHost {
   private publishedAt = 0
   private publish() {
     try {
-      this.d.publish(this.status(), { signin: this.signedOut(), ...(this.account ? { account: this.account } : {}) })
+      const x = { signin: this.signedOut(), apiUnreachable: this.watch.apiDown }
+      this.d.publish(this.status(), { ...x, ...(this.account ? { account: this.account } : {}) })
       this.publishedAt = this.d.now()
     } catch {
       this.d.audit('publish_failed')
@@ -319,7 +313,7 @@ export class MainSdkHost {
       const bridgeHome = resolve(cfg.agentDir, env.TALOS_APP_HOME ?? this.home)
       // a first run that skipped `talos-app init`: the settings are made as init makes them (never over an existing file), before the bridge
       // only on a home that is there: a mistyped or stale TALOS_APP_HOME is refused by name, never made
-      if (!isHomeDir(bridgeHome)) {
+      if (!isDirectory(bridgeHome)) {
         this.d.audit('main_home_missing', { path: bridgeHome })
         throw new Error(`Main did not start: the Talos folder ${bridgeHome} does not exist`)
       }
@@ -652,6 +646,7 @@ export class MainSdkHost {
           }
         }
         this.trace?.append('main', msg)
+        if (this.watch.api(msg, this.d.wallMs())) this.publish()
         if (msg.parent_tool_use_id == null && this.watch.event(msg, this.d.now(), this.d.wallMs())) this.stuck(false)
         if (!this.seen && (msg.type === 'assistant' || msg.type === 'result')) {
           this.seen = true
@@ -744,8 +739,8 @@ export class MainSdkHost {
   }
   async tick() {
     if (this.halted) return
-    // Health expires run/main-state after 15 seconds, even while Main is waiting for sign-in.
-    if (this.signedOut() && this.d.now() - this.publishedAt >= 5) this.publish()
+    // Health expires run/main-state after 15 seconds, even while Main waits for sign-in or Claude cannot be reached.
+    if ((this.signedOut() || this.watch.apiDown) && this.d.now() - this.publishedAt >= 5) this.publish()
     if (this.process && this.d.wallMs() - this.liveAt >= MAIN_LIVE_REFRESH_MS) this.writeLive()
     if (this.heldWhy && this.state.phase === 'starting' && this.d.now() >= this.due) await this.launch()
     if (this.state.phase === 'blocked' && this.blockedStop) {
@@ -832,6 +827,7 @@ export class MainSdkHost {
       return
     }
     this.stuck(this.watch.stalled(this.busy, this.d.now(), this.d.wallMs(), this.queueAge?.oldest()))
+    if (this.watch.apiNoticeDue(this.d.wallMs())) this.d.tell?.({ kind: 'sdk_line', text: API_UNREACHABLE_LINE })
     const child = this.child
     if (child && this.state.sessionId && this.changingPermission !== child) {
       this.changingPermission = child

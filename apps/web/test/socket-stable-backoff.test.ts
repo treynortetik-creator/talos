@@ -59,7 +59,8 @@ function flap(upMs: number): number {
 describe('backoff reset', () => {
   it('a server that drops 10 s after ready keeps growing the wait, up to the cap', () => {
     const waits = [0, 1, 2, 3, 4, 5, 6].map(() => flap(10_000))
-    expect(waits).toEqual([1000, 2000, 4000, 8000, 16_000, 30_000, 30_000])
+    // the first redial after an established link is lost is the quick one (187.5 ms at the middle of the jitter)
+    expect(waits).toEqual([187.5, 2000, 4000, 8000, 16_000, 30_000, 30_000])
   })
 
   it('a server that says ready and hangs up at once is not redialled every second', () => {
@@ -69,11 +70,11 @@ describe('backoff reset', () => {
   })
 
   it('a link that stays up STABLE_MS starts the backoff over', () => {
-    expect([flap(5000), flap(5000), flap(5000)]).toEqual([1000, 2000, 4000])
+    expect([flap(5000), flap(5000), flap(5000)]).toEqual([187.5, 2000, 4000])
     last().up()
     vi.advanceTimersByTime(STABLE_MS)
     last().fail(1006)
-    expect(wait()).toBe(1000)
+    expect(wait()).toBe(187.5)
   })
 
   it('one millisecond short of STABLE_MS is not enough', () => {
@@ -94,8 +95,8 @@ describe('backoff reset', () => {
   })
 
   it('after a stable link the steps start from the bottom again', () => {
-    expect([flap(5000), flap(5000), flap(5000)]).toEqual([1000, 2000, 4000])
-    expect([flap(STABLE_MS), flap(1000), flap(1000)]).toEqual([1000, 2000, 4000])
+    expect([flap(5000), flap(5000), flap(5000)]).toEqual([187.5, 2000, 4000])
+    expect([flap(STABLE_MS), flap(1000), flap(1000)]).toEqual([187.5, 2000, 4000])
   })
 })
 
@@ -127,7 +128,7 @@ describe('sleep and clock jumps', () => {
     vi.advanceTimersByTime(STABLE_MS) // now past 00:00 the next local day
     expect(new Date().getDate()).toBe(26)
     last().fail(1006)
-    expect(wait()).toBe(1000)
+    expect(wait()).toBe(187.5)
   })
 })
 
@@ -157,12 +158,12 @@ describe('the timer ends with the socket', () => {
     last().up()
     vi.advanceTimersByTime(2000) // the old timer's moment passes
     last().fail(1006)
-    expect(wait()).toBe(4000)
+    expect(wait()).toBe(187.5) // reconnect() is a person's Retry: the ladder starts over
   })
 })
 
-describe('explicit dials do not reset the backoff', () => {
-  it('reconnect() dials at once and keeps the grown step', () => {
+describe('explicit dials', () => {
+  it('reconnect() dials at once and starts the wait over', () => {
     flap(1000)
     flap(1000)
     last().fail(1006) // never ready
@@ -170,7 +171,7 @@ describe('explicit dials do not reset the backoff', () => {
     client.reconnect()
     expect(sockets).toHaveLength(before + 1)
     last().fail(1006)
-    expect(wait()).toBeGreaterThan(2000)
+    expect(wait()).toBe(1000)
   })
 
   it('coming to the front with no socket dials at once and keeps the grown step', () => {
@@ -182,5 +183,37 @@ describe('explicit dials do not reset the backoff', () => {
     expect(sockets).toHaveLength(before + 1)
     last().fail(1006)
     expect(wait()).toBeGreaterThan(2000)
+  })
+})
+
+describe('a blip, and a person tapping Retry', () => {
+  it('the first redial after an established link is lost comes within 250 ms', () => {
+    last().up()
+    vi.advanceTimersByTime(10_000)
+    last().fail(1006)
+    expect(wait()).toBeGreaterThanOrEqual(125)
+    expect(wait()).toBeLessThanOrEqual(250)
+  })
+
+  it('a link that never came up still starts at the normal first wait', () => {
+    last().fail(1006)
+    expect(wait()).toBe(1000)
+  })
+
+  it('a link that keeps saying ready and hanging up is not redialled fast for ever', () => {
+    const waits = Array.from({ length: 4 }, () => flap(0))
+    expect(waits[0]).toBeLessThanOrEqual(250)
+    expect(waits[1]).toBeGreaterThanOrEqual(1000)
+  })
+
+  it('Retry starts the wait over from the short end', () => {
+    flap(0)
+    flap(0)
+    flap(0)
+    last().fail(1006)
+    expect(wait()).toBeGreaterThan(2000)
+    client.reconnect()
+    last().fail(1006)
+    expect(wait()).toBe(1000)
   })
 })

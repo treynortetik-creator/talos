@@ -194,6 +194,7 @@ describe('hook request becomes the existing permission card', () => {
       direction: 'from_bridge',
     })
     expect(done.result?.ok).toBe(true)
+    expect(done.result?.text).toBe('Answered') // never names Claude Code: a tap was sent (#1782)
   })
 
   test('Deny returns deny', async () => {

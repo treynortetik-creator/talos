@@ -34,6 +34,7 @@ export type ActionSpec =
         | 'findInThread'
         | 'sessionPanel'
         | 'sidebar'
+        | 'chatWidth'
         | 'bugReport'
         | 'close'
     }
@@ -104,6 +105,7 @@ export const DEFAULT_KEYMAP: readonly KeyEntry[] = [
   e('findInThread', 'Search this thread', 'Threads', { code: 'KeyF' }, { kind: 'ui', name: 'findInThread' }),
   e('sessionPanel', 'Agent panel', 'Panels', { code: 'Period' }, { kind: 'ui', name: 'sessionPanel' }),
   e('sidebar', 'Fold or unfold the sidebar', 'Panels', { code: 'Backslash' }, { kind: 'ui', name: 'sidebar' }),
+  e('chatWidth', 'Change chat width', 'App', null, { kind: 'ui', name: 'chatWidth' }),
   e('reportBug', 'Report a bug', 'App', null, { kind: 'ui', name: 'bugReport' }),
   e('close', 'Close', 'App', { code: 'Escape', mod: false }, { kind: 'ui', name: 'close' }, { repeat: false }),
 ]

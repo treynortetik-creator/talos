@@ -190,7 +190,7 @@ export function createSocketConnection(c: SocketCtx) {
         setMeta({ authFailed: true, authReason: ev.reason ? ev.reason : null })
         return
       }
-      scheduleReconnect(c)
+      scheduleReconnect(c, wasReady)
       // An expired session is refused with HTTP 401 before the upgrade, which a browser only reports as close code 1006.
       if (!wasReady && c.attempt >= 2) void probeSession(c)
     }

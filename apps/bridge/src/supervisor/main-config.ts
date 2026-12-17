@@ -1,6 +1,13 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
-import { type AgentConfigT, DOCUMENTED_EFFORTS, type MainLaunchConfig, ModelValue } from '@talos-app/protocol'
+import {
+  type AgentConfigT,
+  DESKTOP_SESSION_HANDOFF_FILE,
+  DesktopSessionHandoff,
+  DOCUMENTED_EFFORTS,
+  type MainLaunchConfig,
+  ModelValue,
+} from '@talos-app/protocol'
 import { desktopJsonPath, macAppHome, readDesktopSettings } from '../app-managed.ts'
 import { readJsonFile } from '../fsutil.ts'
 import { fleetLeadThread } from '../peer/fleet.ts'
@@ -8,17 +15,34 @@ import { readSdkDefault } from '../sdk-thread/default-runtime.ts'
 import { withFlagValue } from './flag-value.ts'
 import { superviseHost } from './host-platform.ts'
 import { isSessionId } from './launch-approval.ts'
-import { modeOf } from './worker-policy.ts'
+import { lastFlagValue, modeOf } from './worker-policy.ts'
 
 /** The arguments with the phone's saved model and effort put on them (`default` and `auto` leave the flag out). */
-function phoneFlags(args: string[], phone: Record<string, unknown>): string[] {
+// Said once per run for each override: the config is read on every tick.
+const saidOverride = new Set<string>()
+
+function phoneFlags(args: string[], phone: Record<string, unknown>, warn: (message: string) => void): string[] {
   let out = args
+  const note = (flag: '--model' | '--effort', saved: string) => {
+    const own = lastFlagValue(args, flag)
+    if (own === undefined || own === (saved === 'default' || saved === 'auto' ? undefined : saved)) return
+    const key = `${flag}|${own}|${saved}`
+    if (saidOverride.has(key)) return
+    saidOverride.add(key)
+    warn(
+      `main_flags (set from the phone) overrides ${flag} ${own} in "args" with ${saved}; edit or remove main_flags in supervisor.json to use your own`,
+    )
+  }
   const model = phone.model
-  if (typeof model === 'string' && ModelValue.safeParse(model).success)
+  if (typeof model === 'string' && ModelValue.safeParse(model).success) {
+    note('--model', model)
     out = withFlagValue(out, '--model', model === 'default' ? null : model)
+  }
   const effort = phone.effort
-  if (typeof effort === 'string' && (effort === 'auto' || (DOCUMENTED_EFFORTS as readonly string[]).includes(effort)))
+  if (typeof effort === 'string' && (effort === 'auto' || (DOCUMENTED_EFFORTS as readonly string[]).includes(effort))) {
+    note('--effort', effort)
     out = withFlagValue(out, '--effort', effort === 'auto' ? null : effort)
+  }
   return out
 }
 
@@ -124,7 +148,9 @@ export function readSupervisorConfig(
   // Linux: `workers: false` leaves no thread to lead. A Mac has no such switch (the app's MainRuntimeChoice knows none), so only config.json says
   // the app's home on a Mac has no workers switch (MainRuntimeChoice.swift); a second home keeps the Linux rule
   const noWorkers = !macDesktop && o.workers === false
-  const fleetMain = marked && (noWorkers || !fleetLeadThread(config))
+  const fleetMain =
+    marked &&
+    (noWorkers || !fleetLeadThread({ ...config, threads: config.threads.filter((t) => t && typeof t === 'object') }))
   const args = (o.args as string[] | undefined) ?? ['--dangerously-load-development-channels', 'server:talos-app']
   // The Mac owns its launch settings in desktop.json. An independent supervisor with its own
   // launch arguments or agent folder keeps that choice. Only the explicit permission mode crosses over.
@@ -146,7 +172,7 @@ export function readSupervisorConfig(
     o.main_flags && typeof o.main_flags === 'object' && !Array.isArray(o.main_flags)
       ? (o.main_flags as Record<string, unknown>)
       : {}
-  const finalArgs = phoneFlags(args, phone)
+  const finalArgs = phoneFlags(args, phone, warn)
   return {
     runtime: fleetMain ? 'cli' : runtime,
     ...(fleetMain && explicit && runtime === 'sdk' ? { sdkRefusedForFleetLead: true } : {}),
@@ -159,10 +185,24 @@ export function readSupervisorConfig(
     autoConfirmRestart: (o.auto_confirm_restart as boolean | undefined) ?? true,
     startOnLaunch: (o.start_on_launch as boolean | undefined) ?? true,
     workers: o.workers !== false,
-    session: app?.session ?? {
+    session: (macDesktop && app?.session ? pendingSession(home, app.session) : app?.session) ?? {
       id: (session.id as string | null | undefined) ?? null,
       previousIds: (session.previous_ids as string[] | undefined) ?? [],
       conversationSeen: session.conversation_seen === true || session.had_turn === true,
     },
   }
+}
+
+/**
+ * The session the app will hold once it applies the handoff the bridge left in the Talos home: that handoff while it still replaces the
+ * desktop record's session (or the record has none), else the desktop record itself, which is then the app's own word.
+ */
+function pendingSession<S extends { id: string | null }>(home: string, desktopSession: S) {
+  const pending = DesktopSessionHandoff.safeParse(readJsonFile(join(home, DESKTOP_SESSION_HANDOFF_FILE)))
+  if (!pending.success) return desktopSession
+  const p = pending.data
+  if (desktopSession.id && p.id !== desktopSession.id && !p.previous_ids.includes(desktopSession.id))
+    return desktopSession
+  if (desktopSession.id === p.id && p.conversation_seen !== p.id) return desktopSession
+  return { id: p.id, previousIds: p.previous_ids, conversationSeen: p.conversation_seen === p.id }
 }

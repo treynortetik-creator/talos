@@ -144,6 +144,10 @@ public enum UpdateWaitReason: Equatable, Sendable {
     }
   }
 
+  /// #1827: what still holds an update after the grace window or an Update now: only the owner's own hands (keys in an attached client, a message
+  /// just sent). Agents at work, and unsent text (a copy is kept), do not.
+  public var holdsPastGrace: Bool { self == .mainKeys || self == .ownerWrote }
+
   /// Something runs in the background under a thread, with no thread named.
   public var isThreadBackground: Bool { logToken.hasPrefix(Self.threadBackgroundPrefix) }
 

@@ -71,11 +71,38 @@ struct TerminalSessionsTests {
     let items = TerminalSessions.items(entries: es, workers: f)
     #expect(items.first { $0.id == "q" }?.state == "needs_you")
     let main = items[0]
-    #expect(main.state == "failed" && main.panel == "note" && main.detail == "Main crashed.")
+    #expect(main.state == "failed" && main.panel == "terminal" && main.detail == "Main crashed.")
     #expect(TerminalSessions.stateWord(.notStarted) == "not_started")
     let every: [SwitcherEntry.Badge] = [.live, .working, .idle, .starting, .parked, .stopping, .failed, .needsYou, .notStarted, .unknown]
     let words = ["live", "working", "idle", "starting", "parked", "stopping", "failed", "needs_you", "not_started", "unknown"]
     #expect(every.map(TerminalSessions.stateWord) == words, "the words TERMINAL_SESSION_STATES lists, one per badge")
+  }
+
+  @Test func sdkMainIsLiveWithANotePanelNotATerminal() {
+    let sentence =
+      "Main runs inside the Talos app on this Mac, so it has no terminal. Talk to it in its thread; the Agent panel shows what it is doing."
+    let main = SessionSwitcher.MainFacts(state: .running, hasScreen: true, onSdk: true)
+    let items = TerminalSessions.items(entries: SessionSwitcher.entries(main: main, workers: nil), workers: nil)
+    #expect(items.first?.state == "live")
+    #expect(items.first?.panel == "note")
+    #expect(items.first?.detail == sentence)
+  }
+
+  @Test func paneMainKeepsTheTerminalPanelEvenWithNoScreenSoTheNativeViewWordsIt() {
+    for state in [SessionSwitcher.MainState.notStarted, .notSetUp, .starting] {
+      let main = SessionSwitcher.MainFacts(state: state, hasScreen: false)
+      let items = TerminalSessions.items(entries: SessionSwitcher.entries(main: main, workers: nil), workers: nil)
+      #expect(items.first?.panel == "terminal", "\(state)")
+    }
+  }
+
+  @Test func theSdkNoteIsOnlyForAnSdkMainAndNeverAThread() {
+    let sdk = SessionSwitcher.entries(main: .init(state: .running, hasScreen: true, onSdk: true), workers: nil)
+    #expect(SessionSwitcher.sdkMainNote(sdk)?.hasPrefix("Main runs inside the Talos app") == true)
+    #expect(SessionSwitcher.sdkMainNote(SessionSwitcher.entries(main: running, workers: nil)) == nil)
+    let stopped = SessionSwitcher.entries(main: .init(state: .notStarted, hasScreen: false, onSdk: true), workers: nil)
+    #expect(SessionSwitcher.sdkMainNote(stopped)?.contains("isn't running right now") == true)
+    #expect(SessionSwitcher.sdkMainNote([]) == nil)
   }
 
   @Test func onlyNineTabsGetAKeyAndATenthStillListsWithoutOne() {

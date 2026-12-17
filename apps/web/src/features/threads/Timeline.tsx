@@ -2,7 +2,7 @@ import type { CardT, InboxItemT, MessageT } from '@talos-app/protocol'
 import { cardExpiryMs, ownValue, REWIND_FEATURE } from '@talos-app/protocol'
 import { Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from 'zustand'
-import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
+import { TalosClientError, useTalos, useTalosClient, useTalosShallow } from '../../lib/client.ts'
 import { dayLabel } from '../../lib/format.ts'
 import { byPlace, placeSeqOf } from '../../lib/historyPlace.ts'
 import { editingInside } from '../../lib/keyboardViewport.ts'
@@ -144,8 +144,8 @@ export function oldestStoredKey(rows: Row[]): string | undefined {
 /** The thread's rows: its messages plus its cards, ordered by `orderTimelineRows`. */
 export function useTimelineRows(threadId: string): { rows: Row[]; messages: MessageT[]; cards: CardT[] } {
   const messages = useTalos((s) => ownValue(s.messages, threadId)) ?? EMPTY
-  const allCards = useTalos((s) => s.cards)
-  const cards = useMemo(() => allCards.filter((c) => c.thread_id === threadId), [allCards, threadId])
+  // Shallow-equal: a card changing in another thread leaves this thread's list as it was, so this timeline stays put.
+  const cards = useTalosShallow((s) => s.cards.filter((c) => c.thread_id === threadId))
   // A pending card passes its expiry with no frame to say so: the signature changes when one does, so the rows re-sort.
   const now = useNow()
   const lapsed = cards.map((c) => (c.state === 'pending' && cardExpiryMs(c) <= now ? 1 : 0)).join('')

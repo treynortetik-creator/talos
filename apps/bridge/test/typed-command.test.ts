@@ -839,3 +839,23 @@ test('typing add-dir preserves spaces inside a quoted directory name', async () 
   expect(t.result(c.id)).toMatchObject({ ok: true })
   expect(pane.writes).toEqual(['/add-dir ' + args, '\r'])
 })
+
+test('a command result excludes the next terminal input draft', async () => {
+  const draft = DRAFT.map(stripEscapes)
+  const box = inputBox(draft)!
+  const pane = fakePane({ rows: [] }, (line) => [`❯ ${line}`, 'Context usage: 42%', ...draft.slice(box[0] - 1)])
+  const t = setup(pane.io)
+  t.run({ command: 'context' })
+  await waitFor(() => t.rows.length > 0, 4000, 'result row')
+  expect(t.rows[0]).toContain('Context usage: 42%')
+  expect(t.rows[0]).not.toContain('hello draft')
+})
+
+test('a repeated command whose capture never changes omits the previous result', async () => {
+  const previous = ['> /context', 'Previous token count: 100']
+  const pane = fakePane({ rows: previous }, () => previous)
+  const t = setup(pane.io)
+  t.run({ command: 'context' })
+  await waitFor(() => t.rows.length > 0, 4000, 'result row')
+  expect(t.rows[0]).not.toContain('Previous token count: 100')
+})

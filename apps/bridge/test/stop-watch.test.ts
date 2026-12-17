@@ -790,3 +790,21 @@ describe('review fixes: only a pane that is working can be waiting on a reply', 
     expect(s.posts).toHaveLength(1)
   })
 })
+
+describe('a transcript that moves', () => {
+  test('the poll finds a thread question after its discovered transcript moves', () => {
+    const s = setup()
+    const old = join(s.claude, 'projects', 'old-project', `${SESSION}.jsonl`)
+    s.put(fixture('normal-end'), s.clock.now() - POLL, old)
+    s.poll()
+    expect(s.posts).toHaveLength(0)
+    rmSync(old)
+    const current = join(s.claude, 'projects', 'renamed-project', `${SESSION}.jsonl`)
+    const question = fixture('trailing-question').map((line) =>
+      JSON.stringify({ ...JSON.parse(line), sessionId: SESSION, timestamp: s.clock.iso() }),
+    )
+    s.put(question, s.clock.now(), current)
+    s.run(120_000)
+    expect(s.posts.map((p) => p.line.kind)).toEqual(['question'])
+  })
+})

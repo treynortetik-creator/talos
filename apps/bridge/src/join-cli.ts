@@ -711,9 +711,8 @@ async function joinLocked(
           heldPrev !== undefined && heldId !== undefined && heldKey?.swap_id === heldId
             ? { prev: heldPrev, id: heldId, key_id: heldKey.key_id }
             : null
-        // A rejoin can repair an address changed by init. The displaced key still belongs to its original host.
         const keyHost = keyMeta(p.bridgeKey)?.for_host
-        const rejoinHost = hostOf(prevUrl) === invite.host && keyHost !== invite.host ? keyHost : undefined
+        const rejoinHost = keyHost !== undefined && keyHost !== hostOf(prevUrl) ? keyHost : undefined // kept for the host it was made for
         const swap: Swap = {
           kind: 'join',
           id: randomBytes(8).toString('hex'),

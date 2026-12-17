@@ -67,6 +67,11 @@ export function SaveRow({ form }: { form: ThreadForm }) {
       >
         Save
       </Button>
+      {form.dirty && (
+        <span className="text-xs text-text-2" data-testid="unsaved">
+          Not saved yet
+        </span>
+      )}
       {!form.macOnline && <span className="text-xs text-text-2">Changes need your Mac online.</span>}
       {form.err && (
         <p role="alert" className="m-0 text-sm text-danger">

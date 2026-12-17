@@ -90,7 +90,7 @@ describe('a digest that leaves events out', () => {
     const first = framesOf(s.f.bus.toBridgeLog, 'hook.digest')[0] as Digest
     const listed = first.events.filter((e) => !e.title.startsWith('+'))
     expect(listed).toHaveLength(199)
-    expect(first.events.at(-1)?.title).toBe('+6 more low-priority items')
+    expect(first.events.at(-1)?.title).toBe('+6 more high-priority items')
     const sentIds = new Set(listed.map((e) => e.id))
     const allIds = s.events().map((r) => r.event_id as string)
     const leftOut = allIds.filter((id) => !sentIds.has(id))
@@ -176,5 +176,22 @@ describe('a digest that leaves events out', () => {
     const row = s.events().find((r) => r.event_id === bad)
     expect(row?.bridge_frame_id).toBe(digests[0]?.id)
     expect(row?.digested_at).not.toBeNull()
+  })
+
+  it('does not describe deferred high-priority items as low priority', async () => {
+    const s = quietWork('buffer', bigWork())
+    const c = await s.create('slack')
+    s.f.clock.set(NIGHT)
+    for (let i = 0; i < 120; i++) {
+      await s.send('slack', c.id, c.secret, { title: 'Urgent', id: String(i) }, { id: String(i) })
+    }
+    await s.drain()
+    expect(s.events()).toHaveLength(120)
+    expect(s.events().every((row) => row.priority === 'high')).toBe(true)
+    s.f.clock.set(MORNING)
+    await s.tick()
+    expect(s.events().some((row) => row.digested_at === null)).toBe(true)
+    const digest = framesOf(s.f.bus.toBridgeLog, 'hook.digest')[0] as Digest
+    expect(digest.events.at(-1)?.title).not.toContain('low-priority')
   })
 })

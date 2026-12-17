@@ -57,6 +57,11 @@ struct TmuxDoubt {
   var stopOthers: StopOthers?
   /// Talos ended another agent during this run of the app: one that appears again is said to be started again.
   var stoppedOthers = false
+  /// When a Blocked card last looked again at whether it still has holders (`blockedLookTick`).
+  var blockedLookAt: Double = 0
+  var blockedFullAt: Double = 0
+  /// The last "the attach found nothing" line written (one per distinct cause, not one per look).
+  var attachMissTold: String?
   /// The owner chose Start anyway on an earlier session: the next attach takes it as ours.
   var attachAnyway = false
   /// The set of the owner's own Claudes open in the folder that was already told.
@@ -73,10 +78,15 @@ extension Supervisor {
     case .unknown:
       doubt.attachUnknown = true
       return false
-    case .notRunning: return false
+    case .notRunning:
+      noteAttachMiss("not_running")
+      return false
     case .running: break
     }
-    guard let pid = host.childPid else { return false }
+    guard let pid = host.childPid else {
+      noteAttachMiss("no_pane_pid")
+      return false
+    }
     let snap = probe.snapshot(pid)
     // A session at our socket is ours only when Talos started it for this folder: its launch marker is there and its pane runs in the agent
     // folder. An old kit's session on the same socket has neither; attaching to it would put two agents in one folder. A marker tmux did not
@@ -139,6 +149,15 @@ extension Supervisor {
     emit(.attached(pid: pid))
     publish()
     return true
+  }
+
+  /// #1827: why an attach found no agent, in the log before any cold start (host kind and cause), once per cause: the next Blocked over a live pane
+  /// is then provable from the log alone.
+  func noteAttachMiss(_ why: String) {
+    let key = "\(host.kind)|\(why)"
+    guard doubt.attachMissTold != key else { return }
+    doubt.attachMissTold = key
+    audit("attach_missed", ["host": "\(host.kind)", "why": why])
   }
 
   /// One look per tick at an attach tmux did not answer, then the same decision `attachOrStart` makes.

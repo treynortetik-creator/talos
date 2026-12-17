@@ -529,6 +529,26 @@ describe('a code that cannot be used', () => {
     expect(readInboundPeers(a.home)[0]?.link?.taken).toBeUndefined()
   })
 
+  test('a full outgoing list cannot issue a code for a new two-way link', async () => {
+    await pair()
+    new ConfigFile(join(a.home, 'config.json')).update((c) => ({
+      ...c,
+      peers: Array.from({ length: PEER_MAX }, (_, i) => ({
+        name: `other${i}`,
+        daily_cap: 50,
+        url: peerInboxUrl('https://other.example.com', `cn_${String(i).repeat(22)}`),
+      })),
+    }))
+    const offered = await cli(a, ['peer', 'link', 'work'])
+    if (offered.code === 0) {
+      const accepted = await cli(b, ['peer', 'accept', codeOf(offered.out), '--name', 'home'])
+      expect(accepted.code, accepted.err).toBe(0)
+      await pollUntil(a, () => rowsOf(a).includes(FULL('work')), 'issuer refused the link')
+      expect(cfg(b).peers.some((p) => p.name === 'home')).toBe(true)
+    }
+    expect(offered.code).not.toBe(0)
+  })
+
   test('the relay cannot be reached at the redeem: B leaves nothing behind and says only the host', async () => {
     await pair()
     const code = codeOf((await cli(a, ['peer', 'link', 'work'])).out)

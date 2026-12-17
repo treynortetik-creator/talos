@@ -52,6 +52,12 @@ public enum HelperRecord {
 }
 
 extension SdkHelperRestarter {
+  /// #1871: the running helper is the process its own record names, and that record's commit is `head` (so a restart would change nothing).
+  public func runsCommit(head: String, record: Data?) -> Bool {
+    guard case .running(let pid) = SuperviseAgentRunner.state(uid: uid, via: run), let rec = HelperRecord.parse(record), rec.pid == Int32(pid) else { return false }
+    return head.lowercased().hasPrefix(rec.commit) || rec.commit.hasPrefix(head.lowercased())
+  }
+
   /// The running helper has no record, a record of another process, or one of other code than `head`: kickstart it (once per commit).
   /// nil when it runs `head`, or is not running (nothing old to replace).
   public func restartIfStale(head: String, record: Data?) -> (from: String, answer: AutoUpdate.MainRestart)? {

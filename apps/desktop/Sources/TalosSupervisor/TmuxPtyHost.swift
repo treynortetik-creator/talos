@@ -156,6 +156,21 @@ public final class TmuxPtyHost: PtyHost, @unchecked Sendable {
     if panes.count == 1 { setPane(panes[0]) } else if panes.count > 1 { lock.withLock { lookupUnresolved = true } }
   }
 
+  /// The session exists and its recorded pane does not: the session's one live pane is ours. Forgets the recorded id first. False: nothing
+  /// found, several panes (never guessed) or tmux did not answer.
+  func relocatePane() -> Bool {
+    lock.withLock { paneId = nil }
+    let list = tmux(baseCommands.listPanes(), timeout: lookTimeout())
+    guard list.ok else {
+      lock.withLock { lookupUnresolved = !trustsGone(list) }
+      return false
+    }
+    let panes = list.out.split(separator: "\n").map(String.init).filter(TmuxCommands.isPaneId)
+    guard panes.count == 1 else { return false }
+    setPane(panes[0])
+    return true
+  }
+
   /// After a new-window that did not answer: the session's panes that are alive and started after this launch began. Exactly one is ours; any
   /// other count (none readable, several) stays unresolved, never "none": a second window must not open beside the agent.
   private func loadPaneAfterNewWindow() {
@@ -604,7 +619,10 @@ public final class TmuxPtyHost: PtyHost, @unchecked Sendable {
     case .yes: break
     }
     loadPane()
-    let read = boundedPane()
+    var read = boundedPane()
+    // #1827: the session is there, but the pane the option names is not (a stale @talos_pane, say after the pane was made again): looked for
+    // once by the session's own panes before "not running", which would let the app start a second agent beside the live one
+    if case .gone = read, relocatePane() { read = boundedPane() }
     if case .unknown = read { return .unknown }
     guard case .state(let s) = read else { return .notRunning }
     guard !s.dead, let pid = s.pid else {

@@ -21,6 +21,11 @@ import type { Store } from './store.ts'
 // (docs/V2-FEATURES.md V1.3, which lifted this module's own map into it).
 const ALERT_REPEAT_MS = 24 * 3600_000
 const HOLD_POLL_MS = 60_000
+/** Templates a scheduler alert can hold; each is kept as a seen id (`sh:<template>`) so a restart does not lose it. */
+const HOLDABLE: PushIntent['template'][] = ['schedule_failed', 'scheduler_stuck']
+/** The seq written under a held marker: 1 while held, 0 (rememberSeen) once sent. */
+const HELD = 1
+const heldKey = (t: PushIntent['template']) => `sh:${t}`
 
 type OwnerType = (typeof SCHEDULE_OWNER_FRAME_TYPES)[number] | (typeof HEARTBEAT_OWNER_FRAME_TYPES)[number]
 const ANSWERS = ['schedules.snapshot', 'schedule.detail', 'heartbeat.test_result'] as const
@@ -73,6 +78,7 @@ export class ScheduleRouter {
   /** A same-process restart: the alerts held when it stopped (or added while stopped) are looked at again. */
   start(): void {
     this.stopped = false
+    for (const t of HOLDABLE) if (this.h.store.seen(heldKey(t)) === HELD) this.held.add(t)
     if (this.held.size) this.armHoldPoll()
   }
 
@@ -234,6 +240,7 @@ export class ScheduleRouter {
   /** Held through the quiet window like hooks (SPEC 7.4): one push per template once the window ends. */
   private hold(template: PushIntent['template']): void {
     this.held.add(template)
+    this.h.store.remember(heldKey(template), HELD)
     this.armHoldPoll()
   }
 
@@ -248,6 +255,7 @@ export class ScheduleRouter {
       }
       const templates = [...this.held]
       this.held.clear()
+      for (const template of templates) this.h.store.rememberSeen(heldKey(template))
       if (!this.h.anyVisible()) for (const template of templates) this.h.notify({ template })
     }
     this.holdTimer = this.h.timers.later(poll, this.h.holdPollMs ?? HOLD_POLL_MS)

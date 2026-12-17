@@ -1,0 +1,195 @@
+// Plain words for a permission card about one of Talos's own tools (`mcp__talos-app__<tool>`). The card's bound title and body stay
+// as the protocol composes them (an app that checks them must keep matching); this only changes what the owner reads, and only when the
+// words show the WHOLE call: a name outside the closed list, an input that is not a plain object, a part that would be cut or dropped,
+// or anything the raw card marks as hidden returns undefined and the raw card stays. Every shown part goes through
+// permissionVisibleText, so a line break or an odd space is marked as it is on the raw preview. Pure.
+import {
+  AGENT_SETTING_PATHS,
+  type CardT,
+  describeValue,
+  labelOfPath,
+  type PermissionRequestT,
+  permissionHiddenReasons,
+  permissionRequestOf,
+  permissionVisibleText,
+  TALOS_TOOL_NAMES,
+  TALOS_TOOL_PREFIX,
+} from '@talos-app/protocol'
+import { hasDuplicateJsonKey } from './jsonDupKeys.ts'
+
+const TITLE_VALUE_MAX = 60
+const LINE_MAX = 200
+const FIELDS_MAX = 8
+
+/** A short plain title for each tool the bridge registers (TALOS_TOOL_NAMES; a bridge test keeps the two lists equal). */
+const TITLES: Record<string, string> = {
+  app_result: 'Report what an app did',
+  app_show: 'Show an app',
+  archive_thread: 'Archive a thread',
+  attach: 'Attach a file to a reply',
+  browser_import_logins: 'Import logins from your browser',
+  card: 'Show you a card',
+  card_result: 'Report what a card did',
+  config_propose: 'Change a Talos setting',
+  create_thread: 'Create a thread',
+  fleet_send: 'Send a message to another agent',
+  fleet_status: 'Read the status of your agents',
+  handoff: 'Hand a task to another agent',
+  inbox_raw: 'Read an inbox message',
+  inbox_triage: 'Sort your inbox',
+  list_apps: 'List your apps',
+  list_threads: 'List your threads',
+  memory_note_read: 'Read a memory note',
+  peer_send: 'Send a message to a linked agent',
+  permission_mode: 'Change the permission mode',
+  publish_page: 'Publish a page',
+  read_inbound: 'Read new messages',
+  read_thread: 'Read a thread',
+  reply: 'Reply in a thread',
+  restart_main: 'Restart the main agent',
+  retry_attachment: 'Retry an attachment',
+  schedule_propose: 'Propose a scheduled job',
+  schedule_rerun: 'Run a scheduled job again',
+  schedule_run_done: 'Finish a scheduled run',
+  schedule_run_start: 'Start a scheduled run',
+  schedules_list: 'List your scheduled jobs',
+  screen_apps: 'List the apps on screen',
+  screen_click: 'Click on the screen',
+  screen_key: 'Press a key',
+  screen_open_app: 'Open an app',
+  screen_scroll: 'Scroll the screen',
+  screen_shot: 'Take a screenshot',
+  screen_type: 'Type on the screen',
+  set_status: 'Set the status line',
+  set_thread_instructions: "Change a thread's instructions",
+  settings_read: 'Read your Talos settings',
+  talos_mod_hello: 'Greet the Talos mod',
+  talos_mod_sync: 'Sync with the Talos mod',
+  thread_session: 'Change how a thread runs',
+  wake_me: 'Schedule a wake-up',
+}
+
+export type TalosToolWords = { title: string; lines: string[] }
+
+/** A shown part: marked like the raw preview, and undefined when it is longer than `max` (never cut). */
+const part = (text: string, max: number): string | undefined => {
+  const t = permissionVisibleText(text)
+  return [...t].length <= max ? t : undefined
+}
+
+/** The JSON text of a value: strings keep their quotes, null is `null`, numbers and booleans stay bare. Undefined when it has none. */
+const jsonOf = (v: unknown): string | undefined => {
+  try {
+    return JSON.stringify(v)
+  } catch {
+    return undefined
+  }
+}
+
+const parse = (preview: string): Record<string, unknown> | undefined => {
+  try {
+    const v: unknown = JSON.parse(preview)
+    if (typeof v !== 'object' || v === null || Array.isArray(v)) return undefined
+    return hasDuplicateJsonKey(preview) ? undefined : (v as Record<string, unknown>)
+  } catch {
+    return undefined
+  }
+}
+
+/** The label of each setting row, when exactly one row has it (a shared label would name two settings the same). */
+const ROW_LABELS: ReadonlyMap<string, string> = (() => {
+  const count = new Map<string, number>()
+  for (const p of AGENT_SETTING_PATHS)
+    if (p !== 'threads') count.set(labelOfPath(p), (count.get(labelOfPath(p)) ?? 0) + 1)
+  return new Map(
+    AGENT_SETTING_PATHS.filter((p) => p !== 'threads' && count.get(labelOfPath(p)) === 1).map((p) => [
+      p,
+      labelOfPath(p),
+    ]),
+  )
+})()
+
+/** The settings card's name for a path: only a setting row with a label of its own; a thread or unknown path keeps its raw path. */
+const nameOf = (path: string): string => ROW_LABELS.get(path) ?? path
+
+/**
+ * The settings card's words for a value, or undefined to show its JSON text. Used only when they differ from the plain value and from
+ * the JSON text, and no other probe value reads the same (two values with one description would hide which one is meant).
+ */
+function valueWords(path: string, value: unknown, json: string): string | undefined {
+  if (!ROW_LABELS.has(path)) return undefined
+  try {
+    const said = describeValue(path, value)
+    if (typeof said !== 'string' || said === '' || said === String(value) || said === json) return undefined
+    if (said.includes('undefined')) return undefined // the settings words for a value the setting cannot hold
+    // a description that is itself a value of this setting (and reads the same) belongs to that other value too
+    if (describeValue(path, said) === said) return undefined
+    for (const other of [null, true, false, '', 0, 1, 'true', 'false', 'null', String(value), Number(value)]) {
+      if (jsonOf(other) !== json && describeValue(path, other) === said) return undefined
+    }
+    return said
+  } catch {
+    return undefined
+  }
+}
+
+function configWords(input: Record<string, unknown>): TalosToolWords | undefined {
+  const known = new Set(['thread_id', 'reason', 'changes'])
+  if (Object.keys(input).some((k) => !known.has(k))) return undefined
+  const changes = input.changes
+  if (!Array.isArray(changes) || changes.length === 0 || changes.length > FIELDS_MAX) return undefined
+  const rows: Array<{ name: string; value: string }> = []
+  for (const c of changes) {
+    if (typeof c !== 'object' || c === null || Array.isArray(c)) return undefined
+    const o = c as Record<string, unknown>
+    if (Object.keys(o).some((k) => k !== 'path' && k !== 'value') || typeof o.path !== 'string') return undefined
+    const json = jsonOf(o.value)
+    if (json === undefined) return undefined
+    rows.push({ name: nameOf(o.path), value: valueWords(o.path, o.value, json) ?? json })
+  }
+  const lines: string[] = []
+  for (const r of rows) lines.push(`${permissionVisibleText(r.name)} → ${permissionVisibleText(r.value)}`)
+  for (const [key, label] of [
+    ['reason', 'Why'],
+    ['thread_id', 'In thread'],
+  ] as const) {
+    const raw = input[key]
+    if (raw === undefined) continue
+    if (typeof raw !== 'string') return undefined
+    lines.push(`${label}: ${permissionVisibleText(jsonOf(raw) ?? '')}`)
+  }
+  if (lines.some((l) => [...l].length > LINE_MAX)) return undefined
+  if (rows.length !== 1) return { title: `Change ${rows.length} Talos settings`, lines }
+  const name = part(rows[0]?.name ?? '', TITLE_VALUE_MAX)
+  const value = part(rows[0]?.value ?? '', TITLE_VALUE_MAX)
+  if (name === undefined || value === undefined) return undefined
+  return { title: `Change a Talos setting: ${name} → ${value}`, lines }
+}
+
+/** Plain title and summary lines for a call of a Talos-own tool that they show whole, or undefined (the raw card stays). */
+export function talosToolWords(request: PermissionRequestT): TalosToolWords | undefined {
+  if (!request.tool_name.startsWith(TALOS_TOOL_PREFIX)) return undefined
+  const tool = request.tool_name.slice(TALOS_TOOL_PREFIX.length)
+  if (!TALOS_TOOL_NAMES.includes(tool) || !Object.hasOwn(TITLES, tool)) return undefined
+  if (permissionHiddenReasons(request).length > 0) return undefined
+  const input = parse(request.input_preview)
+  if (!input) return undefined
+  if (tool === 'config_propose') return configWords(input)
+  const entries = Object.entries(input)
+  if (entries.length > FIELDS_MAX) return undefined
+  const lines: string[] = []
+  for (const [k, v] of entries) {
+    const json = jsonOf(v)
+    if (json === undefined) return undefined
+    const line = `${permissionVisibleText(k)}: ${permissionVisibleText(json)}`
+    if ([...line].length > LINE_MAX) return undefined
+    lines.push(line)
+  }
+  return { title: TITLES[tool] as string, lines: lines.length > 0 ? lines : ['No details.'] }
+}
+
+/** The words for a permission card (checked as the protocol composes it), or undefined for another card or tool. */
+export function talosToolWordsOf(card: CardT): TalosToolWords | undefined {
+  const r = permissionRequestOf(card)
+  return r ? talosToolWords(r) : undefined
+}

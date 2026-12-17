@@ -76,3 +76,33 @@ test('a worker reaches a bridge not yet restarted, at the old place, for one rel
   await waitFor(() => legacy.count() === 1, 2000, 'the old place, used')
   a.close()
 })
+
+test(
+  'stopping the previous hub keeps its replacement reachable in the same home',
+  async () => {
+    h = await startHarness()
+    const old = h.bridge.hub!
+    await waitFor(() => existsSync(old.path))
+    const { HubServer } = await import('../src/hub/server.ts')
+    const next = new HubServer(h.bridge.ctx, { store: h.bridge.router!.store })
+    const { createConnection } = await import('node:net')
+    const reachable = () =>
+      new Promise<boolean>((resolve) => {
+        const socket = createConnection(next.path)
+        socket.once('connect', () => {
+          socket.destroy()
+          resolve(true)
+        })
+        socket.once('error', () => resolve(false))
+      })
+    try {
+      await next.start()
+      expect(await reachable()).toBe(true)
+      await old.close()
+      expect(await reachable()).toBe(true)
+    } finally {
+      await next.close()
+    }
+  },
+  t(30_000),
+)

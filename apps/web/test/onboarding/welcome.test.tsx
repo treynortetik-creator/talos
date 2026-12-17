@@ -30,7 +30,8 @@ it.each([
   [null, 'Checking…'],
   [{ ...ready, claude: { found: false, tooOld: null } }, 'Install'],
   [{ ...ready, claude: { found: true, tooOld: true } }, 'Update'],
-  [{ ...ready, claude: { found: true, tooOld: null } }, 'Checking…'],
+  [{ ...ready, claude: { found: true, tooOld: null } }, 'Needs attention'],
+  [{ ...ready, claude: { found: true, tooOld: null }, account: { ...ready.account, signedIn: null } }, 'Checking…'],
   [{ ...ready, account: { signedIn: false, planLabel: null, problem: null } }, 'Sign in'],
   [
     { ...ready, account: { signedIn: true, planLabel: null, problem: 'Remove the provider setting.' } },
@@ -41,6 +42,14 @@ it.each([
   expect(screen.getByText(label)).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Start' }))
   expect(start).not.toHaveBeenCalled()
+})
+
+it('a finished probe that could not read Claude’s version says so and what to do, not Checking…', () => {
+  show({ ...ready, claude: { found: true, tooOld: null } })
+  expect(screen.queryByText('Checking…')).toBeNull()
+  expect(screen.getByText(/could not read its version/)).toBeTruthy()
+  expect(screen.getByText(/claude --version/)).toBeTruthy()
+  expect((screen.getByRole('button', { name: 'Start' }) as HTMLButtonElement).disabled).toBe(true)
 })
 
 it('shows install progress without enabling Start, even with a previous ready report', () => {

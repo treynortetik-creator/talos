@@ -27,6 +27,9 @@ describe('the state line', () => {
     for (const phase of ['starting', 'cleaning_up', 'waiting_to_restart'] as const)
       expect(mainStateText(st({ phase }))).toBe('main=starting\n')
     expect(mainStateText(st({ phase: 'stopped' }))).toBe('main=stopped\n')
+    // Claude could not be reached (#1786): only a running Main says so; the other phases keep their own word
+    expect(mainStateText(st({ phase: 'running' }), { apiUnreachable: true })).toBe('main=running\napi=unreachable\n')
+    expect(mainStateText(st({ phase: 'stopped' }), { apiUnreachable: true })).toBe('main=stopped\n')
     expect(mainStateText(st({ phase: 'blocked' }))).toBe('main=stopped\n')
   })
   it('sign-in wins over everything; a login dialog is sign-in too', () => {

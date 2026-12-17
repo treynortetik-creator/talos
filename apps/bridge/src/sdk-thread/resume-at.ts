@@ -27,6 +27,7 @@ function isClaudeTranscriptConversationLine(entry: unknown): entry is ClaudeHist
 interface ClaudeHistoryMessage {
   readonly type: string
   readonly uuid: string
+  readonly isQueuedCommand?: unknown
   readonly message: { readonly content: unknown; readonly model?: unknown }
 }
 
@@ -88,6 +89,9 @@ export function claudeResumeSessionAt(messages: ReadonlyArray<ClaudeHistoryMessa
   while (end > 0 && isFailedRequest(messages[end - 1])) {
     end = claudeMessagesBeforeTrailingAborts(messages, end - 1)
   }
+  // A steer taken mid-turn is stored only as a queued_command attachment, so the CLI cannot resume at it.
+  // Ported from t3code 756baf87a (MIT, Copyright (c) 2026 T3 Tools Inc.).
+  if (end < messages.length) while (end > 0 && messages[end - 1]!.isQueuedCommand === true) end--
   return end === messages.length ? undefined : messages[end - 1]?.uuid
 }
 

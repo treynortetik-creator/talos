@@ -12,6 +12,7 @@ import {
   clipUnits,
   newId,
   payloadHash,
+  threadSessionMode,
   UNDO_FEATURE,
   UndoCardPayload,
   type UndoCardPayloadT,
@@ -24,7 +25,8 @@ import { cardCreateFrame, cardUpdateFrame } from '../frames-out.ts'
 import { say } from '../owner-words.ts'
 import { assertFrameFits } from '../transport.ts'
 import { firstWords } from '../worker/handoff.ts'
-import { overlaps, refreshSchedules, sessionActivity } from './busy.ts'
+import { overlaps, refreshSchedules, sessionActivity, sessionsInFolder } from './busy.ts'
+import { otherWriters, sharedFolderLine } from './isolation.ts'
 import { type UndoPointRow, UndoPoints } from './points.ts'
 import { planRestore, type RestoreSeams } from './restore.ts'
 import { NAMES_DIFFER } from './snapshot.ts'
@@ -156,6 +158,16 @@ export class UndoCards {
             .map((p) => `  ${p.length > NAME_SHOWN ? `${clipUnits(p, NAME_SHOWN)}…` : p}`)
             .join('\n')}${paths.length > shown ? `\n  and ${paths.length - shown} more` : ''}`
         : ''
+    // other sessions that can write in this folder lose their edits too: say who could (never which files)
+    const cfg = ctx.config.config
+    const sharedLine = sharedFolderLine(
+      otherWriters(
+        sessionsInFolder(ctx, row.root, row.thread_id),
+        row.thread_id,
+        threadSessionMode(cfg, row.thread_id) === 'dedicated',
+      ),
+      new Map(cfg.threads.map((t) => [t.id, t.name])),
+    )
     const body = [
       "Puts the files back the way they were before this message's turn. The chat is not rewound.",
       activity.state === 'unknown'
@@ -164,6 +176,7 @@ export class UndoCards {
       plan.kind === 'git'
         ? `This undoes the whole repository at ${plan.root}, not only this session's folder: every edit made there since then goes back, whoever made it.`
         : `This undoes the folder ${plan.root}.`,
+      sharedLine,
       // every explanation comes before the lists, so a long list can never push one past the body's limit
       noDeletesLine(plan.noDeletes),
       plan.warning && plan.extra.length

@@ -15,6 +15,8 @@ import {
 } from '@talos-app/protocol'
 import { useSyncExternalStore } from 'react'
 
+import { applyChatWidth, CHAT_WIDTH_KEY, notifyChatWidth } from './chatWidth.ts'
+
 export type ThemeChoice = 'system' | 'light' | 'dark'
 const KEY = 'talos-theme'
 const SIZE_KEY = 'talos-text-size'
@@ -114,6 +116,7 @@ export function useCodeType(): { font: CodeFont; size: number } {
 export function applyTheme(choice: ThemeChoice = getTheme(), size: TextSize = getTextSize()) {
   const root = document.documentElement
   applyCodeType()
+  applyChatWidth()
   if (size === 'default') root.style.removeProperty('font-size')
   else root.style.fontSize = `${TEXT_SIZE_PERCENT[size]}%`
   if (choice === 'system') root.removeAttribute('data-theme')
@@ -142,12 +145,20 @@ export function setTextSize(size: TextSize) {
 }
 
 /** localStorage keys that hold a device appearance setting (null, from a clear, counts too). */
-const APPEARANCE_KEYS = new Set([KEY, SIZE_KEY, 'talos-code-font', 'talos-code-size', 'talos-stock-theme'])
+const APPEARANCE_KEYS = new Set([
+  KEY,
+  SIZE_KEY,
+  'talos-code-font',
+  'talos-code-size',
+  'talos-stock-theme',
+  CHAT_WIDTH_KEY,
+])
 export const isAppearanceKey = (key: string | null) => key === null || APPEARANCE_KEYS.has(key)
 
 /** Another tab changed an appearance key: paint this tab's root from storage and tell the controls reading it. */
 export function repaintFromStorage() {
   applyTheme()
+  notifyChatWidth()
   for (const s of subs) s()
 }
 

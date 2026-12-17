@@ -134,14 +134,22 @@ export async function wakeSnoozed(rt: HooksRuntime): Promise<number> {
   let n = 0
   for (const r of due) {
     if (r.snooze_until && Date.parse(r.snooze_until) > rt.now()) continue
-    // Only wake a row that is still snoozed with the deadline we selected; the app may have changed it meanwhile.
+    // Tell the apps first (once per deadline), then wake the row. A failed durable send leaves the row snoozed, so the next tick
+    // sends it again; the once key makes a send that did commit a no-op. The broadcast awaits between the check and the update; an app change there leaves the update a no-op.
+    const still = db
+      .prepare("select 1 from hooks_events where event_id = ? and state = 'snoozed' and snooze_until is ?")
+      .get(r.event_id, r.snooze_until)
+    if (!still) continue // the app changed it meanwhile
+    await bus.toApps(frame(rt, 'inbox.update', { event_id: r.event_id, state: 'new' }), {
+      durable: true,
+      once: `snooze-wake:${r.event_id}:${r.snooze_until ?? ''}`,
+    })
     const res = db
       .prepare(
         "update hooks_events set state = 'new', snooze_until = null where event_id = ? and state = 'snoozed' and snooze_until is ?",
       )
       .run(r.event_id, r.snooze_until)
     if (!res.changes) continue
-    await bus.toApps(frame(rt, 'inbox.update', { event_id: r.event_id, state: 'new' }), { durable: true })
     n++
   }
   return n

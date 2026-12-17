@@ -311,6 +311,34 @@ describe('Stop in the message box (#1544)', () => {
     expect(seen).toEqual({ general: true, side: false })
   })
 
+  it('R4-2: an old unanswered owner note in one thread does not claim a tmux turn when the newest owner message was answered elsewhere', async () => {
+    const seen: Record<string, boolean> = {}
+    for (const thread of ['general', 'side']) {
+      const c = boot(thread)
+      await ask(c, 'general', '2026-10-01T00:00:00.000Z') // old, never answered
+      await ask(c, 'side', '2026-10-28T15:00:00.000Z') // newer, then answered by the agent below
+      await act(async () => {
+        const agent = {
+          id: 'm_agent',
+          thread_id: 'side',
+          author: 'agent',
+          kind: 'text',
+          text: 'done',
+          format: 'plain',
+          attachments: [],
+          via: 'app',
+          seq: 2,
+          created_at: '2026-10-28T15:01:00.000Z',
+        } as unknown as MessageT
+        c.store.setState((st) => ({ ...st, messages: { ...st.messages, side: [...(st.messages.side ?? []), agent] } }))
+      })
+      await emit(c, tmuxMain())
+      seen[thread] = stopBtn() !== null
+      cleanup()
+    }
+    expect(seen).toEqual({ general: false, side: false })
+  })
+
   it('R3-2: SDK Main busy with no turn thread (a card, schedule or hook wake, or before read_inbound): no Stop anywhere, Esc sends nothing', async () => {
     for (const thread of ['general', 'side']) {
       const c = boot(thread)

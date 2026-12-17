@@ -27,16 +27,27 @@ export function useThreadForm(thread: ThreadT | undefined, defaultName?: string,
   const seed = useRef({ name, icon, color, topic, notify })
   // the newest notification pick: an older request settling later must not roll back or overwrite a newer selection
   const notifyPick = useRef(0)
+  // The name field itself: a Create or Save tapped right after the last key must send what the field holds, not the state
+  // of the render before it (#1625).
+  const nameEl = useRef<HTMLInputElement>(null)
+  const [, redraw] = useState(0) // the seed is a ref: a save redraws so `dirty` is read again
   const trimmed = name.trim()
   const nameOk = trimmed.length >= 1 && trimmed.length <= 40
+  // A rename (or any field) typed but not saved yet: the page says so instead of looking saved (#1625).
+  const dirty =
+    !!thread &&
+    (trimmed !== seed.current.name ||
+      icon !== seed.current.icon ||
+      color !== seed.current.color ||
+      topic.trim() !== seed.current.topic.trim())
   const full = !thread && threads.length >= MAX_THREADS
 
-  const fields = (t: ThreadT): ThreadT => {
+  const fields = (t: ThreadT, typed: string): ThreadT => {
     // a thread being created has no seed to compare with: everything goes
     const was = thread ? seed.current : undefined
     const changed = (k: keyof typeof seed.current, v: string) => !was || was[k] !== v
     const out: ThreadT = { ...t }
-    if (!system && changed('name', trimmed)) out.name = trimmed
+    if (!system && changed('name', typed)) out.name = typed
     if (!was || was.notify !== notify) out.notify = notify
     if (rich) {
       if (changed('icon', icon)) {
@@ -59,11 +70,12 @@ export function useThreadForm(thread: ThreadT | undefined, defaultName?: string,
 
   /** Saves the draft; resolves the saved thread's id, or null when nothing was saved (invalid, or the Mac refused). */
   const save = async (): Promise<string | null> => {
-    if (!nameOk && !system) return null
+    const typed = (nameEl.current?.value ?? name).trim()
+    if (!(typed.length >= 1 && typed.length <= 40) && !system) return null
     let created: ThreadT | undefined
     const ok = await apply((latest) => {
-      if (thread) return latest.map((t) => (t.id === thread.id ? fields(t) : t))
-      created = fields(newThread(trimmed, latest, new Date().toISOString()))
+      if (thread) return latest.map((t) => (t.id === thread.id ? fields(t, typed) : t))
+      created = fields(newThread(typed, latest, new Date().toISOString()), typed)
       if (parentId) created = { ...created, parent_id: parentId, session: 'dedicated' }
       return [...latest, created]
     })
@@ -85,7 +97,8 @@ export function useThreadForm(thread: ThreadT | undefined, defaultName?: string,
       }
     }
     // saved: what was sent is the new starting point, so a later Save on the same page does not send it again
-    seed.current = { name: trimmed, icon, color, topic: topic.trim(), notify }
+    seed.current = { name: typed, icon, color, topic: topic.trim(), notify }
+    redraw((n) => n + 1)
     if (rich) setDescription(id, '') // the note now lives in config, where the agent can read it
     return id
   }
@@ -122,6 +135,8 @@ export function useThreadForm(thread: ThreadT | undefined, defaultName?: string,
     notify,
     pickNotify,
     notifyErr,
+    nameEl,
+    dirty,
     trimmed,
     nameOk,
     full,

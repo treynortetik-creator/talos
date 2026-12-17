@@ -4,6 +4,8 @@
 // This is the live status for screen readers (role="status" on the text only, so "Stopping…" is not read again); the thin bar
 // above the message box (WorkingRow) is silent.
 import { useTalosClient } from '../../lib/client.ts'
+import { liveActivity } from '../curtain/logic.ts'
+import { useCurtain, useCurtainListed } from '../curtain/useCurtain.ts'
 import { offerStopError, offerStopped } from './StoppedStrip.tsx'
 import { useAgentName } from './useThreads.ts'
 import { useThreadState, useWorkingStop } from './WorkingRow.tsx'
@@ -14,6 +16,10 @@ export function WorkingLineView(p: {
   showStop: boolean
   /** A stop request is in flight. */
   busy: boolean
+  /** What the agent is doing now ("Running npm test"): one line, from the trace. Without it the line says only "working…". */
+  activity?: string
+  /** The step waits for the owner's answer: the dot stops pulsing. */
+  waiting?: boolean
   /** `hadFocus`: the keyboard was on Stop, which goes with the turn, so focus has to be put somewhere. */
   onStop: (hadFocus: boolean) => void
 }) {
@@ -21,9 +27,13 @@ export function WorkingLineView(p: {
     // overflow-anchor: none: the line coming or going is never the browser's scroll anchor, so an owner scrolled up stays put
     // (macOS 26 WebKit moved the view 22 px on its coming, under load, with no script write).
     <div data-testid="stop-line" className="flex items-center gap-3 px-4 py-1 [overflow-anchor:none]">
-      <span aria-hidden="true" className="size-2 shrink-0 rounded-pill bg-accent motion-safe:animate-pulse" />
-      <span role="status" className="min-w-0 flex-1 text-sm text-text-2">
+      <span
+        aria-hidden="true"
+        className={`size-2 shrink-0 rounded-pill bg-accent ${p.waiting ? '' : 'motion-safe:animate-pulse'}`}
+      />
+      <span role="status" className="min-w-0 flex-1 truncate text-sm text-text-2">
         {p.agent} is working…
+        {p.activity ? <span data-testid="stop-line-activity"> {p.activity}</span> : null}
       </span>
       {p.showStop && (
         <button
@@ -50,9 +60,28 @@ export function WorkingLine({ threadId }: { threadId: string }) {
   const state = useThreadState(threadId)
   const w = useWorkingStop(threadId)
   if (state !== 'working') return null
+  return <WorkingLineLive threadId={threadId} agent={agent} w={w} client={client} />
+}
+
+/** Only mounted while the thread works: it polls the trace tail (the sheet's own read) for the newest step. */
+function WorkingLineLive({
+  threadId,
+  agent,
+  w,
+  client,
+}: {
+  threadId: string
+  agent: string
+  w: ReturnType<typeof useWorkingStop>
+  client: ReturnType<typeof useTalosClient>
+}) {
+  const listed = useCurtainListed()
+  const { state: trace } = useCurtain(threadId, listed)
+  const act = trace.phase === 'ready' ? liveActivity(trace.items, trace.live) : undefined
   return (
     <WorkingLineView
       agent={agent}
+      {...(act ? { activity: act.text, waiting: act.waiting } : {})}
       showStop={w.showStop}
       busy={w.busy}
       onStop={(focus) => {

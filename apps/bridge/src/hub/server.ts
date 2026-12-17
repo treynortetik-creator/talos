@@ -55,6 +55,7 @@ import type { WorkerStore } from '../worker/store.ts'
 import { cliParityRefusal } from './cli-parity.ts'
 import { LookNudges } from './look-nudge.ts'
 import { peerPidField } from './peer-pid.ts'
+import { type BoundSocket, listenOwned, unlinkIfBound } from './socket-bind.ts'
 import { type FenceDeps, workerFrameProblem } from './worker-fence.ts'
 import { dropPage, FILE_TOOLS, type PageUp, runFileTool } from './worker-files.ts'
 
@@ -123,6 +124,8 @@ function sameText(a: string, b: string): boolean {
 
 export class HubServer {
   private server: Server | undefined
+  /** The socket file this instance bound, as (dev, ino): a close removes the path only while it still is this file. */
+  private bound: BoundSocket | undefined
   private conns = new Set<Conn>()
   private readonly workers: WorkersReader
   private readonly pgid: (pid: number) => number | undefined
@@ -171,14 +174,7 @@ export class HubServer {
     for (const old of [p, this.ctx.paths.hubSockLegacy])
       if (existsSync(old) && lstatSync(old).isSocket()) unlinkSync(old)
     const server = createServer((sock) => this.onConn(sock))
-    await new Promise<void>((resolve, reject) => {
-      server.once('error', reject)
-      server.listen(p, () => {
-        server.off('error', reject)
-        resolve()
-      })
-    })
-    chmodSync(p, 0o600)
+    this.bound = await listenOwned(server, dir, p)
     server.on('error', (e) => this.ctx.log.warn('hub socket error', { error: e.message }))
     this.server = server
     this.ctx.log.info('hub socket up')
@@ -186,12 +182,14 @@ export class HubServer {
 
   async close(): Promise<void> {
     const s = this.server
+    const bound = this.bound
     this.server = undefined
+    this.bound = undefined
     for (const c of this.conns) c.sock.destroy()
     this.conns.clear()
     if (s) await new Promise<void>((r) => s.close(() => r()))
     try {
-      if (existsSync(this.path) && lstatSync(this.path).isSocket()) unlinkSync(this.path)
+      unlinkIfBound(this.path, bound)
     } catch {
       // gone already
     }

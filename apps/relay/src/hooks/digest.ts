@@ -42,12 +42,15 @@ function pickDigestEvents(
   const chosen = take.map((x) => eventOf(rt, x.r))
   const first = eventOf(rt, left[0]?.r as EventRow)
   const count = left.length
+  // Name the band only when every left-out row is in it: a deferred high-priority row must not be called low priority.
+  const bands = new Set(left.map((x) => x.r.priority))
+  const only = bands.size === 1 ? [...bands][0] : undefined
   const more: NormalizedEventT = {
     id: newId('e'),
     source: first.source,
     connection: first.connection,
     kind: 'generic.event',
-    title: `+${count} more low-priority items`,
+    title: `+${count} more ${only ? `${only}-priority ` : ''}items`,
     summary: `${count} more items arrived during the quiet window and are not listed here. They are in the Inbox and come in the next digest.`,
     actor: { name: 'Talos' },
     ts: rt.iso(rt.now()),

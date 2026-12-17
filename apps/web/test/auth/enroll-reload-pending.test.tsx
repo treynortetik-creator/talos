@@ -1,5 +1,7 @@
 // #850: a reload while the computer still asks to confirm must come back to the pending confirmation (same four words), and
 // the approval then opens Talos. The real EnrollPage; only the passkey call and the network are stubbed.
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { newEnrollCode } from '@talos-app/protocol'
 import { act, cleanup, render, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router'
@@ -117,6 +119,28 @@ describe('reload while waiting for the computer', () => {
     renderPage()
     expect(screen.queryByText('Check your computer')).toBeNull()
     expect(screen.getByRole('heading', { name: 'Your computer has not answered' })).toBeTruthy()
+  })
+
+  it('#1538: a saved deadline far in the future is capped at one wait from now', async () => {
+    await toConfirm()
+    cleanup()
+    const key = 'talos.enroll.pending'
+    const saved = JSON.parse(sessionStorage.getItem(key) as string)
+    sessionStorage.setItem(key, JSON.stringify({ ...saved, deadline: Date.now() + 3 * 3600_000 }))
+    renderPage()
+    expect(screen.getByTestId('fingerprint')).toBeTruthy()
+    await act(async () => {
+      vi.advanceTimersByTime(CONFIRM_WAIT_MS + 1000)
+    })
+    expect(screen.queryByText('Check your computer')).toBeNull()
+    expect(screen.getByRole('heading', { name: 'Your computer has not answered' })).toBeTruthy()
+  })
+
+  it('#1538: the page waits less than the Mac app offers the four words for (web CONFIRM_WAIT_MS vs Swift defaultPinWait)', () => {
+    const swift = readFileSync(join(__dirname, '../../../desktop/Sources/TalosDesktopCore/EnrollOutput.swift'), 'utf8')
+    const macSeconds = Number(/static let defaultPinWait: TimeInterval = (\d+)/.exec(swift)?.[1])
+    expect(macSeconds).toBeGreaterThan(0)
+    expect(CONFIRM_WAIT_MS).toBeLessThan(macSeconds * 1000)
   })
 
   it('a reload mid-wait gives up at the original deadline, not a fresh one', async () => {

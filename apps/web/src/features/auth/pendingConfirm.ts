@@ -30,7 +30,13 @@ export function readPending(code: string | null, now: number = Date.now()): Pend
     const p = JSON.parse(sessionStorage.getItem(PENDING_KEY) ?? 'null')
     if (p?.id !== digest(code) || !Array.isArray(p.words) || typeof p.deviceId !== 'string') return null
     if (p.kind === 'confirm' && typeof p.deadline === 'number' && now < p.deadline)
-      return { kind: 'confirm', words: p.words, deviceId: p.deviceId, deadline: p.deadline }
+      // never later than one wait from now: a clock that went back, or a rewritten entry, must not outlast the Mac's own give-up
+      return {
+        kind: 'confirm',
+        words: p.words,
+        deviceId: p.deviceId,
+        deadline: Math.min(p.deadline, now + CONFIRM_WAIT_MS),
+      }
     return { kind: 'timeout', words: p.words, deviceId: p.deviceId }
   } catch {}
   return null

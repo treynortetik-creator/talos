@@ -537,3 +537,13 @@ test('a successful owner rerun closes the outstanding repair before Main can rer
   }
   expect(h.notesOf('schedule_run')).toHaveLength(2)
 })
+
+test('repair wake includes the last line of a long session report', async () => {
+  h = await startSched({ now: BEFORE_0730, jobs: [draft()] })
+  const tail = 'Final error E42'
+  const run = await firstFailure(h, `${'progress\n'.repeat(700)}${tail}`)
+  const stored = h.box.api<{ report: string }>(['run-result', 'daily-digest', run])
+  expect(stored.report.endsWith(tail)).toBe(true)
+  await waitFor(() => wakes(h).length === 1, 10_000, 'repair wake')
+  expect(wakes(h)[0]?.content.includes(tail)).toBe(true)
+})

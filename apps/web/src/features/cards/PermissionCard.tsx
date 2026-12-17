@@ -42,6 +42,7 @@ import { cn } from '../../ui/cn.ts'
 import { IconAlert } from '../../ui/icons.tsx'
 import { Button } from '../../ui/index.ts'
 import { Textarea } from '../../ui/textarea.tsx'
+import { talosToolWordsOf } from './talosToolWords.ts'
 import type { PermissionReview } from './usePermissionReview.ts'
 import { useVisualViewport } from './useVisualViewport.ts'
 import { formatExpiry, revealHidden } from './util.ts'
@@ -114,9 +115,13 @@ export function PermissionCardLive(props: Props) {
     (shown.kind === 'ready' && shown.explain.mismatch)
   const sessionWords = sessionWordsOf(card, allowable, mismatch, props.onAllowSession)
   const plan = allowable ? proposedPlan(card) : undefined
+  // Talos's own tools read in plain words on the compact card; the whole call stays behind Details
+  const words = allowable && !plan ? talosToolWordsOf(card) : undefined
   const call = (
     <>
-      <p className="mt-2 text-xs font-semibold uppercase tracking-[var(--tracking-caps)] text-text-2">The call</p>
+      <p className="mt-2 text-xs font-semibold uppercase tracking-[var(--tracking-caps)] text-text-2">
+        {words ? 'What it will do' : 'The call'}
+      </p>
       {allowable ? (
         // the compact card: the start of the call; the whole of it is behind Details
         <div className="mt-1 rounded-button bg-surface-2 p-2 font-mono text-sm text-text">
@@ -124,7 +129,7 @@ export function PermissionCardLive(props: Props) {
             data-testid="permission-preview"
             className="block whitespace-pre-wrap [overflow-wrap:anywhere] break-all"
           >
-            {revealHidden(preview)}
+            {revealHidden(words ? words.lines.join('\n') : preview)}
           </span>
         </div>
       ) : (
@@ -156,7 +161,7 @@ export function PermissionCardLive(props: Props) {
     >
       {header}
       <h3 id={titleId} className="mt-1 text-lg font-medium text-text">
-        {plan ? 'Review the plan' : revealHidden(card.title)}
+        {plan ? 'Review the plan' : revealHidden(words?.title ?? card.title)}
       </h3>
       <ExplainBlock shown={shown} />
       {plan ? (

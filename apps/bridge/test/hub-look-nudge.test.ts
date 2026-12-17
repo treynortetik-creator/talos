@@ -142,6 +142,19 @@ describe('the hub nudges the supervisor after a refused hello', () => {
     record(hh, 'live', { pane: pgidOf(process.pid) as number })
     expect(hello(hh)).toBeNull()
   })
+
+  test('a transient look-file write failure allows the next hello to request repair', async () => {
+    const clock = fakeClock(new Date().toISOString())
+    const hh = await hub(clock)
+    record(hh, 'parked', { now: clock.now() })
+    const path = lookPath(hh)
+    mkdirSync(path)
+    expect(hello(hh)).not.toBeNull()
+    rmSync(path, { recursive: true })
+    clock.advance(5_000)
+    expect(hello(hh)).not.toBeNull()
+    expect(existsSync(path)).toBe(true)
+  })
 })
 
 describe('a refused worker asks again, slower, with one line per change', () => {

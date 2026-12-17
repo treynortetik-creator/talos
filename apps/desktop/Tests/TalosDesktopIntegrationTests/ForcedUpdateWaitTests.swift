@@ -55,18 +55,30 @@ struct ForcedUpdateWaitTests {
     #expect(r.audit().contains("auto_update draft result=keep"))
   }
 
-  @Test func theWindowSaysTheDraftWillBeKeptWhileATurnStillRuns() throws {
+  @Test func theWindowSaysTheDraftWillBeKeptWhileTheOwnerIsStillTyping() throws {
     let r = try Rig()
     let d = Drafts()
-    r.busy.set([AutoUpdate.mainDraftReason, "main running"])
+    r.busy.set([AutoUpdate.mainDraftReason, "main keys"])  // only the owner's own hands hold an Update now (#1827)
     let u = try Self.ready(r, d, real: false)
     u.updateNow()
     u.queue.sync {}
-    #expect(u.status == .waitingForTurn(version: "1.5.0", why: ["main running"], draft: .keep), "\(u.status)")
+    #expect(u.status == .waitingForTurn(version: "1.5.0", why: ["main keys"], draft: .keep), "\(u.status)")
     let w = u.status.words
-    #expect(w.headline == "Waiting for your agent to finish its turn")
+    #expect(w.headline == "Waiting: you are typing")
     #expect(w.detail.contains("Talos will keep a copy of your unsent text"))
     #expect(d.kept.get() == 0, "nothing is saved while it waits")
+  }
+
+  /// #1827: a running turn no longer holds an Update now: the copy of the draft is saved and the update goes.
+  @Test func updateNowGoesPastARunningTurnAndSavesTheDraftCopy() throws {
+    let r = try Rig()
+    let d = Drafts()
+    r.busy.set([AutoUpdate.mainDraftReason, "main running"])
+    let u = try Self.ready(r, d)
+    u.updateNow()
+    u.queue.sync {}
+    for _ in 0..<6 { Self.step(r, u) }
+    #expect(r.spawns.get().count == 1 && d.kept.get() == 1, "\(u.status)\n\(r.audit())")
   }
 
   @Test func aDraftThatCannotBeKeptIsSaidBeforehandAndTheUpdateStillGoesAndTheOwnerIsToldAfterToo() throws {
@@ -74,11 +86,11 @@ struct ForcedUpdateWaitTests {
     let d = Drafts()
     d.plan.set(.cannotKeep)
     d.keepAnswer.set(.cannotKeep)
-    r.busy.set([AutoUpdate.mainDraftReason, "main running"])
+    r.busy.set([AutoUpdate.mainDraftReason, "main keys"])
     let u = try Self.ready(r, d)
     u.updateNow()
     u.queue.sync {}
-    #expect(u.status == .waitingForTurn(version: "1.5.0", why: ["main running"], draft: .cannotKeep))
+    #expect(u.status == .waitingForTurn(version: "1.5.0", why: ["main keys"], draft: .cannotKeep))
     #expect(u.status.words.detail.contains("couldn\u{2019}t keep a copy of your unsent text"))
     r.busy.set([AutoUpdate.mainDraftReason])
     for _ in 0..<6 { Self.step(r, u) }
@@ -95,17 +107,6 @@ struct ForcedUpdateWaitTests {
     #expect(r.spawns.get().isEmpty && d.kept.get() == 0)
     #expect(!r.posts.get().contains(AutoUpdate.noticeLine("1.5.0")), "no notice while a draft is there")
     if case .waitingForQuiet = u.status {} else { Issue.record("expected waiting for a quiet moment, got \(u.status)") }
-  }
-
-  @Test func aTurnStillBlocksUpdateNowEvenWithADraft() throws {
-    let r = try Rig()
-    let d = Drafts()
-    r.busy.set([AutoUpdate.mainDraftReason, "main running"])
-    let u = try Self.ready(r, d)
-    u.updateNow()
-    u.queue.sync {}
-    for _ in 0..<8 { Self.step(r, u) }
-    #expect(r.spawns.get().isEmpty && r.head() == r.a, "a running turn is never cut off")
   }
 
   // MARK: the reasons
@@ -135,21 +136,18 @@ struct ForcedUpdateWaitTests {
   @Test func eachWaitingReasonIsLoggedOnceAndAgainOnlyWhenItChanges() throws {
     let r = try Rig()
     let d = Drafts()
-    r.busy.set(["main running"])
+    r.busy.set(["main keys"])
     let u = try Self.ready(r, d, real: false)
     u.updateNow()
     u.queue.sync {}
     for _ in 0..<5 { Self.step(r, u) }
-    func count(_ s: String) -> Int { r.audit().components(separatedBy: "update_now_waiting").count - 1 + 0 * s.count }
-    #expect(count("") == 1, "five looks, one reason, one line:\n\(r.audit())")
-    r.busy.set(["background work under main"])
+    func count() -> Int { r.audit().components(separatedBy: "update_now_waiting").count - 1 }
+    #expect(count() == 1, "five looks, one reason, one line:\n\(r.audit())")
+    r.busy.set(["the owner wrote"])
     for _ in 0..<3 { Self.step(r, u) }
-    #expect(count("") == 2)
-    #expect(u.status.words.headline == "Waiting for background work")
-    r.busy.set(["main keys"])
-    Self.step(r, u)
-    #expect(count("") == 3 && u.status.words.headline == "Waiting: you are typing")
-    #expect(r.audit().contains("why=main running") && r.audit().contains("why=background work under main"))
+    #expect(count() == 2)
+    #expect(u.status.words.headline == "Waiting: you are typing")
+    #expect(r.audit().contains("why=main keys") && r.audit().contains("why=the owner wrote"))
   }
 
   // MARK: an update that settles shows or drops the copy (R1-2)

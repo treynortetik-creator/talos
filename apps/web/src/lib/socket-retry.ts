@@ -20,7 +20,10 @@ export async function probeSession(c: SocketCtx) {
   }
 }
 
-export function scheduleReconnect(c: SocketCtx) {
+/** The first redial after a link that was up is lost: quick, so a blip heals before anyone sees it (T3: 250 ms, jittered). */
+const QUICK_REDIAL_MS = 250
+
+export function scheduleReconnect(c: SocketCtx, wasReady = false) {
   if (c.closed) return
   if (c.retryTimer) clearTimeout(c.retryTimer)
   if (!c.isOnline()) {
@@ -32,7 +35,12 @@ export function scheduleReconnect(c: SocketCtx) {
   // that does not grow the backoff and does not show "unreachable".
   const restarting = c.now() < c.restartUntil
   c.set(() => ({ connection: restarting ? 'connecting' : 'unreachable' }))
-  const delay = restarting ? 250 + c.rnd() * 500 : Math.min(c.maxMs, c.baseMs * 2 ** c.attempt) * (0.75 + c.rnd() * 0.5)
+  const quick = !restarting && wasReady && c.attempt === 0
+  const delay = restarting
+    ? 250 + c.rnd() * 500
+    : quick
+      ? QUICK_REDIAL_MS * (0.5 + c.rnd() / 2)
+      : Math.min(c.maxMs, c.baseMs * 2 ** c.attempt) * (0.75 + c.rnd() * 0.5)
   if (!restarting) c.attempt++
   c.setMeta({ retryAt: c.now() + delay })
   c.retryTimer = setTimeout(() => {

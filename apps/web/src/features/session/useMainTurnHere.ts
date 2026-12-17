@@ -17,14 +17,23 @@ export function useMainTurnHere(threadId: string): boolean {
   const sdkMain = useStore(ctl.store, (s) => s.state?.scope === 'main')
   const turnThread = useStore(ctl.store, (s) => s.state?.turn_thread_id)
   const newest = useTalos((s) => {
-    let best: { thread: string; at: string } | undefined
+    // the newest owner message across Main's threads, answered or not: the turn is this thread's only when that message is
+    // still the thread's last row (an old unanswered note elsewhere never claims a turn a newer, answered message started)
+    let best: { thread: string; at: string; last: boolean } | undefined
     for (const [id, rows] of Object.entries(s.messages)) {
       if (s.config && leadThreadFor(s.config, id) !== undefined) continue // a thread with its own session is not Main's
-      const last = rows.at(-1)
-      if (last?.author !== 'owner') continue
-      if (!best || last.created_at > best.at) best = { thread: id, at: last.created_at }
+      const lastRow = rows.at(-1)
+      let own: (typeof rows)[number] | undefined
+      for (let i = rows.length - 1; i >= 0; i--) {
+        if (rows[i]?.author === 'owner') {
+          own = rows[i]
+          break
+        }
+      }
+      if (!own) continue
+      if (!best || own.created_at > best.at) best = { thread: id, at: own.created_at, last: lastRow === own }
     }
-    return best?.thread
+    return best?.last ? best.thread : undefined
   })
   if (!modBusy && !sdkBusy) return false
   if (turnThread !== undefined) return turnThread === threadId

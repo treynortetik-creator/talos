@@ -280,13 +280,33 @@ async function connect(
     }
   }
   let mirrorLeft = false
+  let disconnected = false // a disconnect finished while this ran
+  const lastCheckGone = (): boolean => {
+    try {
+      return !connectFileExists(env.home)
+    } catch {
+      return false
+    }
+  }
   // Older bridges (a rolled-back one, an older app) read the fixed item `relay` only: it mirrors the token the file now names.
   try {
     // Each pass copies the token the file names now; it is done when the file names the same ref after the write. Another connect
     // landing meanwhile (a stale set of ours, or its own) makes a further pass; a disconnect that finished meanwhile (no file at
     // all) wins: the copy is removed. A file with no ref is an old-format one, whose token is the fixed item itself.
     // The copy for older versions goes when nothing true can be put there; a delete that fails leaves a token, which is said by name.
+    // True when no file is at the connection path. A stat error other than "not there" is said on its own line, and counts as present.
+    const fileGone = (): boolean => {
+      try {
+        return !connectFileExists(env.home)
+      } catch (e) {
+        io.out(
+          `Note: the connection file could not be checked (${(e as Error).message}), so the copy of the token for older Talos versions was left as it is.`,
+        )
+        return false
+      }
+    }
     const removeMirror = async (why: string): Promise<void> => {
+      disconnected = true
       try {
         await store.delete(RAILWAY_SERVICE, RAILWAY_ACCOUNT)
         io.out(`Note: ${why}, so the copy of the token for older Talos versions was removed too.`)
@@ -304,12 +324,16 @@ async function connect(
         const t = await store.get(RAILWAY_SERVICE, refAccount(named))
         if (t !== undefined) await store.set(RAILWAY_SERVICE, RAILWAY_ACCOUNT, t)
         else await removeMirror('the connection names a token that is not stored')
-      } else if (!connectFileExists(env.home)) {
+      } else if (fileGone()) {
         await removeMirror('the relay was disconnected while this ran')
       }
       settled = readRawRef(env.home) === named
     }
-    if (!settled) throw new Error('the connection kept changing')
+    // Gave up on a connection that kept changing: if the file is gone by now, the disconnect won and the copy goes too.
+    if (!settled) {
+      if (fileGone()) await removeMirror('the relay was disconnected while this ran')
+      else throw new Error('the connection kept changing')
+    }
   } catch {
     io.out(
       'Note: the copy of the token that older Talos versions read could not be written. This version is not affected.',
@@ -318,6 +342,12 @@ async function connect(
   if (stuck.length > 0) {
     io.err(
       `talos-app: relay connect is incomplete: ${stuck.map((p) => basename(p)).join(', ')} (kept from the relay connected before) could not be removed from ${env.home}. Check the folder's permissions, then run this again.`,
+    )
+    return 1
+  }
+  if (disconnected && lastCheckGone()) {
+    io.err(
+      'talos-app: the relay is not connected: it was disconnected while this ran. Run talos-app relay connect again.',
     )
     return 1
   }

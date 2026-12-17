@@ -166,6 +166,7 @@ export function sendStatus(this: ScheduleService, snap: ScheduleSnapshotT) {
   const healthSig = JSON.stringify([
     snap.health.state,
     snap.health.paused_all,
+    snap.health.tz,
     snap.health.issues.map((i) => [i.code, i.schedule_id]),
   ])
   const stuck = snap.health.state === 'stuck'

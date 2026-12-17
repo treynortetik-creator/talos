@@ -13,14 +13,7 @@
 import type { Database } from 'bun:sqlite'
 import { lstatSync, readFileSync, statfsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import {
-  DISK_LOW_BYTES,
-  type Frame,
-  type HealthBeatT,
-  type MainStateT,
-  mainStateOf,
-  newUlid,
-} from '@talos-app/protocol'
+import { DISK_LOW_BYTES, type Frame, type HealthBeatT, type MainStateT, mainBeatOf, newUlid } from '@talos-app/protocol'
 import { readInstallStatus } from '../claude-install-status.ts'
 import type { BridgeContext } from '../context.ts'
 import { mediaByAge } from '../media-retention.ts'
@@ -248,7 +241,7 @@ export class HealthMonitor implements HealthService {
       // a plain small file only (a FIFO would block the bridge), and fresh: not old, and not from the future (a clock that
       // stepped back after sleep would keep an old state fresh)
       if (!st.isFile() || st.size > 1024 || age > MAIN_STATE_FRESH_MS || age < -2_000) return {}
-      const main = mainStateOf(readFileSync(f, 'utf8'))
+      const main = mainBeatOf(readFileSync(f, 'utf8'))
       return main ? { main } : {}
     } catch {
       return {}

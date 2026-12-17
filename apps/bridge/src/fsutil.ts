@@ -164,3 +164,12 @@ export function fileMode(path: string): number | undefined {
     return undefined
   }
 }
+
+/** Whether `path` is a directory (a missing path, or one that cannot be read, is not). */
+export function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory()
+  } catch {
+    return false
+  }
+}

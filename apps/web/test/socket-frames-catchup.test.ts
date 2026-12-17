@@ -44,6 +44,30 @@ describe('catch-up frames', () => {
     expect(rig.client.store.getState().serverSeq).toBe(40)
   })
 
+  it('a catch-up batch of many frames notifies store subscribers once, rows stay in seq order', async () => {
+    const ids = Array.from({ length: 50 }, () => newId('m'))
+    let notified = 0
+    const off = rig.client.store.subscribe(() => {
+      notified++
+    })
+    rig.relay.sendToApps(
+      mkFrame('catchup.batch', {
+        from_seq: 0,
+        to_seq: 100,
+        more: false,
+        // newest first on purpose: the rows must still end up in seq order
+        frames: [...ids]
+          .map((id, i) => ({ id, seq: i + 1 }))
+          .reverse()
+          .map(({ id, seq }) => ({ ...mkFrame('reply', { message: row(id, seq) }), ...STAMP(seq) })),
+      }),
+    )
+    await waitFor(() => rig.client.store.getState().lastSeq === 100, 2000, 'to_seq')
+    off()
+    expect(rig.client.store.getState().messages.general?.map((m) => m.id)).toEqual(ids)
+    expect(notified).toBe(1)
+  })
+
   it('catchup.batch applies its stored frames without counting them unread, and lastSeq reaches to_seq', async () => {
     const id = newId('m')
     rig.relay.sendToApps(

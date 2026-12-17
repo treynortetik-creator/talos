@@ -101,6 +101,30 @@ public enum TmuxServerCheck {
   }
 }
 
+/// #1827: a tmux that failed its start-up probe while a server of ours runs (a pane Main from before an update may be alive in it). Time-outs
+/// were already kept; any other failure of the OWNER's tmux is now too: dropping to the app's own terminal would make "is the agent running"
+/// always no, and the cold start would find Main's own claude holding the channels. The bundled tmux crashing stays what it was (Main moves to
+/// the SDK). The failure is always in the audit log, with whether it was kept.
+public enum TmuxRescue {
+  public static func keeps(_ check: TmuxHealth.Check, bundled: Bool, ownServerRuns: Bool) -> Bool {
+    !check.works && ownServerRuns && (check.timedOut || !bundled)
+  }
+
+  /// True: use `tmux` for this launch. Writes the `tmux_probe_failed` line for a failure that is not the bundled one's (that one has its own).
+  public static func apply(_ check: TmuxHealth.Check, tmux: String, bundledDir: String?, ownServerRuns: Bool, auditPath: String) -> Bool {
+    guard !check.works else { return false }
+    let bundled = TmuxHealth.isBundled(tmux, dir: bundledDir)
+    let kept = keeps(check, bundled: bundled, ownServerRuns: ownServerRuns)
+    if !bundled {
+      let words = (check.reason ?? "unknown").replacingOccurrences(of: " ", with: "_")
+      AuditLog.append(
+        "\(ISO8601DateFormatter().string(from: Date())) app tmux_probe_failed reason=\(words) timed_out=\(check.timedOut ? 1 : 0) own_server=\(ownServerRuns ? 1 : 0) kept=\(kept ? 1 : 0)\n",
+        to: auditPath)
+    }
+    return kept
+  }
+}
+
 /// What the app does when the bundled tmux does not start: Main goes to the SDK by itself (`sdk_default: true`, the switch the bridge and
 /// the supervisor both read), and the owner is told once in one plain line.
 public enum TmuxFallback {

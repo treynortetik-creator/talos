@@ -101,13 +101,31 @@ export class QuietWatch {
       const sk = stretchKey(where, session, stretch)
       if (this.sending.has(sk)) continue
       const keys = ids.map(quietKey)
-      for (const key of keys) {
-        this.d.mark(key) // BEFORE the post
-        this.done.add(key)
+      // the message markers and the stretch marker are one decision: if any write fails, none of them stays, so the next poll tries again
+      const marked: string[] = []
+      let skip = false
+      try {
+        for (const key of keys) {
+          this.d.mark(key) // BEFORE the post
+          marked.push(key)
+        }
+        // several messages read at different times in ONE quiet stretch of one session give one row
+        if (this.d.seen(sk)) skip = true
+        else {
+          this.d.mark(sk)
+          marked.push(sk)
+        }
+      } catch (err) {
+        this.d.warn?.('quiet notice not recorded', { error: (err as Error).message })
+        try {
+          this.d.unmark(marked)
+        } catch (undoError) {
+          this.d.warn?.('quiet notice could not be reset', { error: (undoError as Error).message })
+        }
+        continue
       }
-      // several messages read at different times in ONE quiet stretch of one session give one row
-      if (this.d.seen(sk)) continue
-      this.d.mark(sk)
+      for (const key of keys) this.done.add(key)
+      if (skip) continue
       this.sending.add(sk)
       void this.d
         .post(where, session, lines)

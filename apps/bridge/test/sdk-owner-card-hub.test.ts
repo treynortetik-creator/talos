@@ -793,9 +793,7 @@ describe('R1: multi-select, partial unblock, relay refusal and the ack, through 
     c.write({ t: 'perm_ack', id: 'sdk-m', taken: true })
     for (const card of all)
       await eventually(() =>
-        expect(updatesOf(x, card.id).some((u) => u.state === 'done' && u.result?.text === 'Sent to Claude Code')).toBe(
-          true,
-        ),
+        expect(updatesOf(x, card.id).some((u) => u.state === 'done' && u.result?.text === 'Answer sent')).toBe(true),
       )
   })
 

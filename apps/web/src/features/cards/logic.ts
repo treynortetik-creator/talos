@@ -95,7 +95,7 @@ const DONE_VERB: Record<CardT['kind'], string> = {
   decision: 'Approved',
   generic: 'Done',
   schedule: 'Saved',
-  permission: 'Sent',
+  permission: 'Answered',
   app_action: 'Done',
   config: 'Changed',
   dialog: 'Answered',
@@ -116,6 +116,16 @@ const FAIL_VERB: Record<CardT['kind'], string> = {
   config: 'change it',
   dialog: 'answer',
   undo: 'undo it',
+}
+
+/** The word for a card the owner killed: "Cancelled" when the button they tapped said Cancel, else "Killed" (#1623). */
+export function killedWord(card: Pick<CardT, 'kill_label'>): string {
+  return /^cancel/i.test(card.kill_label.trim()) ? 'Cancelled' : 'Killed'
+}
+
+/** The done word of an approved card: the button's own verb when it saved (a publish card that only writes a file). */
+function doneWord(card: CardT): string {
+  return /^save\b/i.test(card.primary_label.trim()) ? 'Saved' : verbFor(DONE_VERB, card.kind)
 }
 
 /** The verb for a kind, or the generic card's verb for a kind this build does not know (own keys only: "constructor" is unknown). */
@@ -175,7 +185,7 @@ function macCollapseLine(card: CardT, o: { agent: string; timeZone?: string; now
     case 'resolved':
     case 'done': {
       const r = card.resolution
-      if (r?.action === 'kill') return `✕ Killed${at(r.at)}`
+      if (r?.action === 'kill') return `✕ ${killedWord(card)}${at(r.at)}`
       if (r?.action === 'revise') return `↻ Asked ${o.agent} to change it${at(r.at)}`
       if (r?.action === 'expired') return expired()
       if (card.state === 'resolved') {
@@ -185,7 +195,7 @@ function macCollapseLine(card: CardT, o: { agent: string; timeZone?: string; now
       if (card.result && !card.result.ok) return `⚠ Couldn't ${verbFor(FAIL_VERB, card.kind)} · Ask ${o.agent} to retry`
       // Nothing says it was approved (no approval on record, no result): never claim it was sent.
       if (r?.action !== 'primary' && !card.result) return '✓ Finished'
-      return `✓ ${verbFor(DONE_VERB, card.kind)}${at(card.result?.at ?? r?.at)}`
+      return `✓ ${doneWord(card)}${at(card.result?.at ?? r?.at)}`
     }
   }
 }

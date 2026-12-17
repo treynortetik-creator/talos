@@ -38,6 +38,8 @@ final class EmbeddedTerminal: NSObject, LocalProcessTerminalViewDelegate {
     var sessionExists: () -> Bool
     /// What a thread's tab shows (not used for Main, which keeps `host` above).
     var thread: (String) -> ThreadTarget = { _ in .gone }
+    /// Set when Main runs on the SDK: the sentence to show instead of any terminal.
+    var mainSdkNote: () -> String? = { nil }
 
     @MainActor static func live() -> Source {
       func model() -> SupervisorController? { TerminalWindowController.shared.supervisorModel }
@@ -53,7 +55,8 @@ final class EmbeddedTerminal: NSObject, LocalProcessTerminalViewDelegate {
         thread: { id in
           let c = TerminalWindowController.shared
           return EmbeddedTerminal.threadTarget(id, snapshot: c.switcherSnapshot(), attach: { c.attachArgv(for: $0) })
-        })
+        },
+        mainSdkNote: { SessionSwitcher.sdkMainNote(TerminalWindowController.shared.switcherSnapshot()?.entries ?? []) })
     }
   }
 
@@ -161,6 +164,8 @@ final class EmbeddedTerminal: NSObject, LocalProcessTerminalViewDelegate {
   func tick() {
     guard isOpen else { return }
     if session != TerminalSessions.mainId { return tickThread() }
+    // SDK Main has no pane: never attach (a stale tmux "agent" session is not Main), say what it is.
+    if let text = source.mainSdkNote() { return say(.note(text)) }
     switch source.host() {
     case .none:
       say(TerminalPane.choose(configured: false, hasLiveChild: false, sessionExists: false))

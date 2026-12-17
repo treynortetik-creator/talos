@@ -152,6 +152,7 @@ export function createSocketDispatch(c: SocketCtx) {
   const frameCtx: FrameContext = {
     store,
     set,
+    batch: c.batch,
     now,
     lostIds,
     ackedRefs: c.ackedRefs,

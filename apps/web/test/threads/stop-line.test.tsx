@@ -495,3 +495,22 @@ describe('the Stopped strip', () => {
     await waitFor(() => expect(screen.queryByTestId('stop-line-error')).toBeNull())
   })
 })
+
+describe('WorkingLineView activity', () => {
+  it('shows the current step after the working text, and stops pulsing while the step waits for an answer', () => {
+    const { rerender } = render(
+      <WorkingLineView agent="Atlas" showStop={false} busy={false} activity="Running npm test" onStop={() => {}} />,
+    )
+    expect(screen.getByRole('status').textContent).toContain('Atlas is working…')
+    expect(screen.getByTestId('stop-line-activity').textContent).toContain('Running npm test')
+    expect(document.querySelector('[class*="animate-pulse"]')).not.toBeNull()
+    rerender(
+      <WorkingLineView agent="Atlas" showStop={false} busy={false} activity="Running x" waiting onStop={() => {}} />,
+    )
+    expect(document.querySelector('[class*="animate-pulse"]')).toBeNull()
+  })
+  it('without an activity the line is today’s text', () => {
+    render(<WorkingLineView agent="Atlas" showStop={false} busy={false} onStop={() => {}} />)
+    expect(screen.queryByTestId('stop-line-activity')).toBeNull()
+  })
+})

@@ -67,7 +67,7 @@ struct UpdateCheckCoreTests {
     for (raw, plain) in cases {
       let text = UpdateStatus.waitingForQuiet(version: "0.1.5", why: [raw]).words.detail
       #expect(text.contains(plain), "\(raw)")
-      #expect(text.contains("2 hours"))
+      #expect(text.contains("3 minutes"))
       #expect(text.contains("Install does not wait"))
       #expect(!text.contains("pid"), "log words stay in the log")
     }

@@ -125,6 +125,8 @@ export class SessionWait {
   private async scan(): Promise<void> {
     const { store, clock } = this.d
     const now = clock.now()
+    // `since` and `resets_at` are the Mac's clock: shifted by the offset its last hello measured, they are on ours (#1614)
+    const skew = Number(store.getState('mac_clock_skew_ms') ?? 0) || 0
     const status = this.status
     // The Mac is not reporting: nothing is known to be waiting now, and nothing is forgotten either (it may come back still waiting).
     if (!status || !status.supervisor_online) return
@@ -141,7 +143,7 @@ export class SessionWait {
     for (const w of waits) {
       const n = w.needs
       if (!n) continue
-      const since = Date.parse(n.since)
+      const since = Date.parse(n.since) + skew
       if (!Number.isFinite(since)) continue
       const key = keyOf(w.keyId, n.since)
       live.add(key)
@@ -150,7 +152,7 @@ export class SessionWait {
       // a thread whose notifications are off: the combined push carries no thread, so the rule is applied here
       if (cfg.threads.find((t) => t.id === w.thread)?.notify === 'off') continue
       if (n.kind === NEEDS_YOU_USAGE_LIMIT && n.resets_at) {
-        const reset = Date.parse(n.resets_at)
+        const reset = Date.parse(n.resets_at) + skew
         if (Number.isFinite(reset) && reset > now && reset - now < SESSION_WAIT_PUSH_MS) continue
       }
       const flag = store.getState(key)
@@ -182,7 +184,7 @@ export class SessionWait {
     // not get a time-sensitive "waiting on you" hours after the wait ended.
     let until = now + PUSH_LIVES_MS
     for (const w of due) {
-      const reset = w.needs.resets_at ? Date.parse(w.needs.resets_at) : Number.NaN
+      const reset = w.needs.resets_at ? Date.parse(w.needs.resets_at) + skew : Number.NaN
       if (Number.isFinite(reset) && reset > now) until = Math.min(until, reset)
     }
     const expires_at = new Date(until).toISOString()

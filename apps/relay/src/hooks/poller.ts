@@ -7,7 +7,8 @@ import { type RouteInput, routeEvents } from './route.ts'
 import { addDelivery, credsFor, getConn, listConns, updateConn } from './store.ts'
 import { type ConnRow, type HooksRuntime, POLL_PAUSE_AFTER } from './types.ts'
 
-const running = new WeakMap<HooksRuntime, Map<string, symbol>>()
+type InFlight = { token: symbol; done: Promise<PollOutcome> }
+const running = new WeakMap<HooksRuntime, Map<string, InFlight>>()
 const BACKOFF_CAP_S = 3600
 
 type PollState = { cursor: string | null; next_at: number; fail_count: number }
@@ -46,16 +47,33 @@ function scrub(message: string, secrets: Record<string, string>): string {
 
 export type PollOutcome = { ok: true; count: number } | { ok: false; error: string }
 
-/** One poll of one connection. Never throws. */
-export async function pollConnection(rt: HooksRuntime, conn: ConnRow): Promise<PollOutcome> {
+/**
+ * One poll of one connection. Never throws. While a poll of the connection is already running, a second call returns at once
+ * with nothing found, unless it passes `join` (Test): it then waits for the running poll and reports that poll's outcome.
+ */
+export function pollConnection(rt: HooksRuntime, conn: ConnRow, opts: { join?: boolean } = {}): Promise<PollOutcome> {
   const mod = rt.module(conn.integration)
-  if (!mod.poll || !integrationEnabled(rt, conn.integration)) return { ok: true, count: 0 }
-  const active = running.get(rt) ?? new Map<string, symbol>()
+  if (!mod.poll || !integrationEnabled(rt, conn.integration)) return Promise.resolve({ ok: true, count: 0 })
+  const active = running.get(rt) ?? new Map<string, InFlight>()
   running.set(rt, active)
-  if (active.has(conn.id)) return { ok: true, count: 0 }
+  const inFlight = active.get(conn.id)
+  if (inFlight) return opts.join ? inFlight.done : Promise.resolve({ ok: true, count: 0 })
   const token = Symbol()
-  active.set(conn.id, token)
-  const current = () => active.get(conn.id) === token && getConn(rt, conn.id) !== null
+  // Registered before the poll starts: a poll that fails before its first await still finds its entry to remove.
+  const entry: InFlight = { token, done: Promise.resolve({ ok: true, count: 0 }) }
+  active.set(conn.id, entry)
+  entry.done = pollOnce(rt, conn, active, token)
+  return entry.done
+}
+
+async function pollOnce(
+  rt: HooksRuntime,
+  conn: ConnRow,
+  active: Map<string, InFlight>,
+  token: symbol,
+): Promise<PollOutcome> {
+  const mod = rt.module(conn.integration)
+  const current = () => active.get(conn.id)?.token === token && getConn(rt, conn.id) !== null
   const secrets = credsFor(rt, conn.id)
   const state = stateOf(rt, conn.id)
   try {
@@ -66,7 +84,7 @@ export async function pollConnection(rt: HooksRuntime, conn: ConnRow): Promise<P
       now: rt.now(),
       fetch: rt.opts.fetch ?? globalThis.fetch,
     }
-    const res = await mod.poll(ctx)
+    const res = await (mod.poll as NonNullable<typeof mod.poll>)(ctx)
     if (!current()) return { ok: true, count: 0 }
     const stored = await ingestPolled(rt, conn, res.deliveries)
     if (!current()) return { ok: true, count: stored }
@@ -92,7 +110,7 @@ export async function pollConnection(rt: HooksRuntime, conn: ConnRow): Promise<P
     if (fails >= POLL_PAUSE_AFTER) await pauseAfterFailures(rt, conn, msg)
     return { ok: false, error: msg }
   } finally {
-    if (active.get(conn.id) === token) active.delete(conn.id)
+    if (active.get(conn.id)?.token === token) active.delete(conn.id)
   }
 }
 

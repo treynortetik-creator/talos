@@ -431,6 +431,14 @@ export const ScheduleDetail = z.strictObject({
   runs: z.array(ScheduleLastRun).max(10),
 })
 
+/** The words for a bare `Bash` entry, which the scheduler refuses because it would allow every command. */
+export const BARE_BASH_WORDS = 'Bash needs a command prefix, like Bash(echo:*)'
+/** One allowed-tools entry. A bare `Bash` is refused here, as Chronos refuses it, so the form can say why on that field. */
+const ToolEntry = z
+  .string()
+  .max(200)
+  .refine((s) => s.trim() !== 'Bash', BARE_BASH_WORDS)
+
 /** Owner-editable fields only. kind is always 'claude'. Strict, no defaults (SPEC 3.5). */
 export const ScheduleDraft = z.strictObject({
   id: ScheduleId,
@@ -441,7 +449,7 @@ export const ScheduleDraft = z.strictObject({
   enabled: z.boolean(),
   runner: ScheduleRunnerEditable,
   permissions: z.enum(['full', 'restricted']),
-  allowed_tools: z.array(z.string().max(200)).max(40),
+  allowed_tools: z.array(ToolEntry).max(40),
   model: z.string().max(80).nullable(),
   notify: ScheduleNotify,
   thread_id: ThreadId.nullable(), // Talos-only, stripped before the scheduler (S3.4)

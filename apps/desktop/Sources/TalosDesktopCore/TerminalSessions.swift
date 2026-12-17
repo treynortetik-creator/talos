@@ -70,6 +70,9 @@ public enum TerminalSessions {
         panel = "note"
         detail = text
       }
+      // A pane Main's states are worded by the native view over the page's space, so its panel stays "terminal"; only an SDK Main
+      // (no pane at all) gets the page's note.
+      if e.kind == .main, !e.onSdk, panel == "note" { panel = "terminal" }
       out.append(
         Item(
           id: e.id, name: clamp(e.title, units: 80), state: stateWord(e.badge), key: out.count < 9 ? String(out.count + 1) : nil,

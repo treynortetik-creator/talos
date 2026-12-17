@@ -345,3 +345,18 @@ describe('overlay: a note belongs to its own run', () => {
     expect((snap.schedules[0] as unknown as { last_run: { status: string } }).last_run.status).toBe('ok')
   })
 })
+
+test('a timezone change reaches the app on an otherwise quiet refresh', async () => {
+  const sent: Array<{ health: { tz: string } }> = []
+  const service: Fake = {
+    statusSig: null,
+    pendingAlerts: [],
+    now: () => NOW,
+    ctx: { transport: { sendEphemeral: (frame: (typeof sent)[number]) => sent.push(frame) } },
+  }
+  const snapshot = snapOf()
+  snapshot.health.tz = 'UTC'
+  sendStatus.call(service, snapshot)
+  sendStatus.call(service, { ...snapshot, health: { ...snapshot.health, tz: 'Europe/Paris' } })
+  expect(sent.map((frame) => frame.health.tz)).toEqual(['Europe/Paris'])
+})

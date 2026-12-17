@@ -57,6 +57,17 @@ describe('the asked instant', () => {
   })
 })
 
+describe('impossible dates', () => {
+  test('Feb 31 / Apr 31 are refused as not a real time, with or without an offset', () => {
+    for (const at of ['2026-02-31T09:00Z', '2026-04-31T09:00-04:00', '2026-02-31T09:00', '2026-02-29T09:00']) {
+      const r = askedInstant({ at }, Date.parse('2026-02-01T00:00:00Z'), NY)
+      expect(r.ok).toBe(false)
+      if (!r.ok) expect(r.error).toContain('not a real time')
+    }
+    expect(askedInstant({ at: '2028-02-29T09:00Z' }, 0, NY).ok).toBe(true)
+  })
+})
+
 describe('the note', () => {
   test('one visible line: newlines and tabs become spaces, hidden and bidi characters are shown as escapes', () => {
     const r = cleanNote(`Check\nthe\tbuild${String.fromCodePoint(0x202e)}evil${String.fromCodePoint(0x200b)}`)

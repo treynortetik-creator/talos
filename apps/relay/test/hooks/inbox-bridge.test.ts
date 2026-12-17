@@ -193,4 +193,25 @@ describe('bridge routes', () => {
     expect(finished).toBeDefined()
     expect(s.events().find((row) => row.event_id === finished)?.state).toBe('done')
   })
+
+  it('retries a snooze wake-up after the durable app broadcast fails', async () => {
+    const s = setup()
+    await seed(s, [{ title: 'Due', priority: 'high' }])
+    const event_id = s.events()[0]?.event_id
+    const snooze_until = new Date(s.f.clock.now() + 60_000).toISOString()
+    await s.f.bus.injectAppFrame(upd({ event_id, state: 'snoozed', snooze_until }))
+    s.f.clock.advance(61_000)
+    const send = s.f.bus.toApps.bind(s.f.bus)
+    s.f.bus.toApps = async () => {
+      throw new Error('durable write failed')
+    }
+    try {
+      await s.tick().catch(() => {})
+    } finally {
+      s.f.bus.toApps = send
+    }
+    await s.tick()
+    expect(s.events()[0]?.state).toBe('new')
+    expect(framesOf(s.f.bus.toAppsLog, 'inbox.update').map((f) => f.state)).toEqual(['snoozed', 'new'])
+  })
 })

@@ -459,3 +459,22 @@ describe('the last pane lines, in the app only', () => {
     expect(sentLines(x)).toHaveLength(0)
   })
 })
+
+test('quiet notice recovers when recording its idle stretch fails once', async () => {
+  const x = await start()
+  writeWorkers(x)
+  claimed(x, 'quiet-owner', 9)
+  const db = x.bridge.ctx.store.db
+  db.exec(
+    "CREATE TEMP TRIGGER fail_stretch BEFORE INSERT ON kv WHEN NEW.key LIKE 'quiet_notice:trip:%' BEGIN SELECT RAISE(ABORT, 'stretch write failed'); END",
+  )
+  try {
+    tick(x)
+  } catch (err) {
+    expect(String(err)).toContain('stretch write failed')
+  }
+  db.exec('DROP TRIGGER fail_stretch')
+  tick(x)
+  tick(x)
+  expect(noticesIn(x)).toHaveLength(1)
+})

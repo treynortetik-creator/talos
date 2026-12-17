@@ -25,7 +25,7 @@ import { Mascot } from '../../ui/Mascot.tsx'
 import { Meander } from '../../ui/Meander.tsx'
 import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
 import { BugHeaderButton } from '../bugreport/BugButton.tsx'
-import { isAltered, resultOverdue } from '../cards/logic.ts'
+import { isAltered, killedWord, resultOverdue } from '../cards/logic.ts'
 import { NavScope } from '../cards/nav.tsx'
 import { revealHidden, useNow } from '../cards/util.ts'
 import type { HomeScreenProps } from '../contracts.ts'
@@ -73,7 +73,7 @@ function rowStatus(row: HomeRow, nowMs: number): Status {
     // Killed and revised read the same whether the Mac closed the card (done) or an older Mac left it resolved.
     const action = card.resolution?.action
     if ((card.state === 'done' || card.state === 'resolved') && (action === 'kill' || action === 'revise'))
-      return { word: action === 'kill' ? 'Killed' : 'Revised', tone: 'text-text-2' }
+      return { word: action === 'kill' ? killedWord(card) : 'Revised', tone: 'text-text-2' }
     switch (card.state) {
       case 'pending':
         if (isAltered(card)) return { word: "Can't verify", tone: 'text-danger' }

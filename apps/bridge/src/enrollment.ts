@@ -31,6 +31,8 @@ export function cleanDeviceName(name: string): string {
 
 export class Enrollment {
   readonly files: EnrollFiles
+  /** Devices whose revocation could not be saved and that the owner was told about, so a replay does not tell him again. */
+  private readonly unsavedTold = new Set<string>()
 
   constructor(
     private readonly ctx: BridgeContext,
@@ -93,7 +95,30 @@ export class Enrollment {
 
   /** `device.revoked` from the app: mark devices.json the same way the CLI does. */
   async onRevoked(frame: Revoked): Promise<void> {
-    this.ctx.devices.revoke(frame.device_id, new Date(this.ctx.clock.now()).toISOString())
+    const { ctx } = this
+    try {
+      ctx.devices.revoke(frame.device_id, new Date(ctx.clock.now()).toISOString())
+    } catch (e) {
+      // Still not on disk: the frame stays unacked and the relay replays it. The owner hears of it once per device.
+      ctx.devices.markRevokeUnsaved(frame.device_id)
+      ctx.term?.endDevice(frame.device_id) // no disk write needed to end a view
+      ctx.browser?.endDevice(frame.device_id)
+      if (!this.unsavedTold.has(frame.device_id)) {
+        try {
+          await postSystemNotice(
+            ctx,
+            `Revoking device ${frame.device_id} could not be saved on this computer. Until it is, Talos refuses that device here and has closed its views. It tries again when the relay reconnects or Talos restarts. Check that the disk has room and that devices.json is readable.`,
+            { toAgent: true },
+          )
+          this.unsavedTold.add(frame.device_id) // told only once it was posted: the same disk can refuse the notice
+        } catch (err) {
+          ctx.log.warn('revoke-unsaved notice not posted', { error: (err as Error).message })
+        }
+      }
+      throw e
+    }
+    ctx.term?.endDevice(frame.device_id)
+    ctx.browser?.endDevice(frame.device_id)
     await postSystemNotice(this.ctx, `Device revoked: ${frame.device_id}.`, { toAgent: true })
   }
 

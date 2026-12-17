@@ -1,7 +1,7 @@
 // The connection file names its own stored token (relay-connect.json `credential_ref`; the token is the key store item `relay:<ref>`),
 // so overlapping connects can never leave one connect's token next to the other's kind (#1023).
 import { describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fakeClock } from '@talos-app/testkit'
 import { loadEnv } from '../../src/config.ts'
@@ -280,6 +280,34 @@ describe('a ref per connect', () => {
     expect(existsSync(file(w.home))).toBe(false)
     expect(w.secrets.data.has(item(w, 'relay'))).toBe(false)
     expect(r.all).toContain('disconnected while this ran')
+    // #1587: no connection is left, so it does not say "Connected" and does not exit 0
+    expect(r.all).not.toContain('Connected:')
+    expect(r.all).toContain('not connected')
+    expect(r.code).not.toBe(0)
+  })
+  test('a disconnect that races the last mirror pass still removes the fixed item (#1587)', async () => {
+    const w = world()
+    let sets = 0
+    const set = w.secrets.set.bind(w.secrets)
+    w.secrets.set = async (service, account, value) => {
+      if (account === 'relay') {
+        sets++
+        if (sets < 5) {
+          // another connect lands each time: the file names a new ref
+          const ref = `racing${sets}Ref0123456789abcdef`
+          const f = JSON.parse(readFileSync(file(w.home), 'utf8')) as Record<string, unknown>
+          w.secrets.data.set(item(w, `relay:${ref}`), FAKE_ACCOUNT_TOKEN)
+          writeOwnFile(file(w.home), { ...f, kind: 'account', credential_ref: ref })
+        } else if (sets === 5) unlinkSync(file(w.home)) // and the disconnect finishes on the last pass
+      }
+      await set(service, account, value)
+    }
+    const r = await cli(w, ['relay', 'connect'], { secret: FAKE_PROJECT_TOKEN, answers: ['y'] })
+    expect(sets).toBe(5)
+    expect(existsSync(file(w.home))).toBe(false)
+    expect(w.secrets.data.has(item(w, 'relay'))).toBe(false)
+    expect(r.all).not.toContain('Connected:')
+    expect(r.code).not.toBe(0)
   })
   test('a redo whose new ref has no item yet settles on the next ref the file names (#1560)', async () => {
     const w = world()

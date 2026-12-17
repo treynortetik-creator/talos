@@ -141,6 +141,8 @@ export class Inbound {
   private readonly lanes = new KeyedChain()
   private collecting: false | 'empty' | 'replay' = false
   private collected: Item[] = []
+  /** Devices whose revocation could not be written on arrival (since the last `ready`): their later messages are refused. */
+  private readonly unwrittenRevokes = new Set<string>()
   private settleTimer: unknown = null
   private maxTimer: unknown = null
   private sigNotices: number[] = []
@@ -183,6 +185,7 @@ export class Inbound {
     this.flushCollected()
     this.collecting = serverSeq === 0 ? 'empty' : 'replay'
     this.collected = []
+    this.unwrittenRevokes.clear()
     this.maxTimer = this.ctx.clock.setTimeout(() => this.flushCollected(), this.opts.maxSettleMs ?? 2000)
     this.armSettle()
   }
@@ -298,14 +301,19 @@ export class Inbound {
     // can be blocked behind the agent). The queued handler below still posts the notice and acks; revoking twice is a no-op.
     // No seen-id skip: a redelivered old revoke can only hit the id it named, and a revoked id is a permanent tombstone
     // (devices.pin refuses it), so a device enrolled again always has a NEW id and is never touched.
+    let revokeUnwritten = false
     if (frame.type === 'device.revoked') {
       try {
         ctx.devices.revoke(frame.device_id, new Date(ctx.clock.now()).toISOString())
-        ctx.term?.endDevice(frame.device_id) // its terminal views end with it
-        ctx.browser?.endDevice(frame.device_id)
       } catch (e) {
+        revokeUnwritten = true
+        this.unwrittenRevokes.add(frame.device_id)
+        ctx.devices.markRevokeUnsaved(frame.device_id) // refused until written, across reconnects
         ctx.log.error('early device revoke failed', { error: (e as Error).message })
       }
+      // ending a view needs no disk write: its terminal and browser views end with the device, written or not
+      ctx.term?.endDevice(frame.device_id)
+      ctx.browser?.endDevice(frame.device_id)
     }
     switch (frame.type) {
       case 'ack':
@@ -342,7 +350,14 @@ export class Inbound {
       if (consumable) this.ack(frame.id, 'delivered')
     }
     const item: Item = { raw, frame, receivedAt: ctx.clock.now() }
-    if (this.collecting && consumable) {
+    // Set either way: a frame that came before the revoke keeps its place (verifyOwner reads this flag, not the set)
+    item.afterRevoke =
+      typeof raw.device_id === 'string' &&
+      (this.unwrittenRevokes.has(raw.device_id) || ctx.devices.isRevokeUnsaved(raw.device_id))
+    // A delivered-only frame (config.patch, device.*) keeps its place behind anything already held: run now, it would
+    // jump ahead of a message the owner sent first. A revoke was already applied above, on arrival; one that could not be
+    // written is not held, because its handler is the retry and signed reads are answered until it is written.
+    if (this.collecting && (consumable || (this.collected.length && !revokeUnwritten))) {
       // A lone fresh message on a relay with no history has no backlog to wait for.
       const firstChat =
         this.collecting === 'empty' && !this.collected.length && frame.type === 'message' && !this.isStale(item)
@@ -456,13 +471,14 @@ export class Inbound {
   /**
    * Whether this frame ends a run of backlog messages: the ones the agent must hear in the order the owner acted in. That is an
    * owner decision or control (FRAME_TABLE `signed: 'owner'` among the consumables: card.resolve, session.control,
-   * thread.session.control, agent.recover, undo.request, plugin.add.request, and a message that is not a second copy) and a
-   * notification tap (native.act). Integration frames (hook.event, hook.digest, share.item, problem.item, peer.message) and a second
-   * copy of a message (it only finds the first one seen) do not.
+   * thread.session.control, agent.recover, undo.request, plugin.add.request, and a message that is not a second copy), a
+   * notification tap (native.act) and a settings or device frame (config.patch, device.*). Integration frames (hook.event,
+   * hook.digest, share.item, problem.item, peer.message) and a second copy of a message (it only finds the first one
+   * seen) do not.
    */
   private splitsRun(it: Item, dupes: Set<Item>): boolean {
     const type = it.frame.type
-    if (type === 'native.act') return true
+    if (type === 'native.act' || OTHER_DURABLE.has(type)) return true
     if (!FRAME_SETS.owner.has(type) || !CONSUMABLE.has(type)) return false
     if (type !== 'message') return true
     // a Run is judged on its own age and never folded into a note: it is told after the run it sits in, as it always was
@@ -644,9 +660,18 @@ export class Inbound {
     const parsed = DeviceId.safeParse(rawDevice)
     if (!parsed.success) return { ok: false, reason: 'bad_device_id' }
     const deviceId = parsed.data
-    const jwk = devices.pinnedKey(deviceId)
+    // Revoked, but the write failed, so devices.json still pins it. A frame that came after that revoke is refused, whatever
+    // its type. One that never passed through onFrame's item (a term, browser or read frame) has no flag, and pinnedKey
+    // itself refuses a device whose revoke is unsaved. A frame flagged false came before the revoke and keeps its place.
+    if (it.afterRevoke) return { ok: false, reason: 'device_revoked', deviceId }
+    const jwk = it.afterRevoke === false ? devices.pinnedKeyOnDisk(deviceId) : devices.pinnedKey(deviceId)
     if (!jwk)
-      return { ok: false, reason: devices.isRevoked(deviceId) ? 'device_revoked' : 'device_not_pinned', deviceId }
+      return {
+        ok: false,
+        reason:
+          devices.isRevoked(deviceId) || devices.isRevokeUnsaved(deviceId) ? 'device_revoked' : 'device_not_pinned',
+        deviceId,
+      }
     if (!(await verifyOwnerFrame(it.raw, jwk))) return { ok: false, reason: 'bad_signature', deviceId }
     const ts = Date.parse(it.frame.ts)
     const now = ctx.clock.now()

@@ -3,7 +3,8 @@ import Foundation
 /// The Mac app's own updater, the parts that decide (the live half is TalosSupervisor's `AutoUpdater`). On launch and about every hour,
 /// while `desktop.json` `auto_update` is on: the signed manifest is fetched from the feed and checked against the pinned key
 /// (`ReleaseManifest`); a newer release's zip is downloaded and checked (its sha256 here, then install.sh `--check-only`: codesign,
-/// Gatekeeper and the Developer ID team); then it waits for quiet (`QuietWait`, `BackgroundWork`) for at most 2 hours, and hands the
+/// Gatekeeper and the Developer ID team); then it waits for quiet (`QuietWait`, `BackgroundWork`) and, when agents are mid-turn, gives them `graceWindow` before it installs and
+/// restarts them anyway (#1827), and hands the
 /// rest to `auto-update-apply.sh`, which moves the bridge checkout to the release's commit and swaps the app through install.sh.
 public enum AutoUpdate {
   /// The feed when `update_feed_url` is not set: the public repo's newest release. The trust check never looks at it.
@@ -14,8 +15,11 @@ public enum AutoUpdate {
   /// `checkJitter` either way (random per check) so a fleet does not ask the feed in the same second.
   public static let checkEvery: Double = 3600
   public static let checkJitter: Double = 600
-  /// The longest a downloaded release waits for quiet; after it, the next check tries again.
+  /// The longest the owner's Update now waits for typing to stop (an automatic update no longer gives up: #1827 forces it after `graceWindow`).
   public static let quietCap: Double = 2 * 3600
+  /// #1827: when an update is due and an agent is mid-turn, the owner is told and the turns get this long (3 minutes) to end; then the update
+  /// installs and restarts even if they have not. All idle sooner: it goes at once. Typing in a client, or a message from the owner, still holds it.
+  public static let graceWindow: Double = 180
   /// A key in an attached client this recently: the owner may be typing.
   public static let keysQuiet: Double = 120
   /// The launch catch-up only (#1484): a thread session's draft, keys or busy read that has held on one unchanged pane, with no key in an
@@ -121,14 +125,6 @@ public enum AutoUpdate {
   public static func pausedLine(_ version: String, old: String) -> String {
     "Talos \(oneLine(version)) didn\u{2019}t start properly on this Mac, so updates to it are paused for a week. Still on \(oneLine(old))."
   }
-  /// The wait for quiet gave up `heldTellAfter` times in a row for one version: said once, so a held update is never silent.
-  public static let heldTellAfter = 3
-  /// `thread`: the display name of a thread that held it, when one did.
-  public static func heldLine(_ version: String, clause: String, thread: String? = nil) -> String {
-    let head = "Talos \(oneLine(version)) has been ready for hours but has not installed"
-    guard let thread else { return head + ": \(oneLine(clause)). It installs by itself once your agent is quiet." }
-    return head + ": the thread \u{201C}\(oneLine(thread))\u{201D} never goes quiet. If it is stuck (Talos can\u{2019}t type into it), restart that thread and the update goes in."
-  }
   public static func triedLine(_ version: String, old: String) -> String {
     "Talos couldn\u{2019}t update to \(oneLine(version)) a short while ago. It tries again within a day. Still on \(oneLine(old))."
   }
@@ -159,6 +155,26 @@ public enum AutoUpdate {
     "Talos \(oneLine(version)) didn't start properly, and going back to \(oneLine(old)) failed. The previous version is kept as "
       + ".Talos.app.previous beside Talos.app in your Applications folder; the update is paused for a week."
   }
+
+  /// The grace window's warning (`graceWindow`): what really happens. Main restarts; a thread on the Mac keeps working through the swap; a thread
+  /// running in the background helper has its current turn cut off (and resent, or the owner told).
+  public static func graceLine(_ version: String) -> String {
+    "Talos \(oneLine(version)) is ready. It installs in \(Int(graceWindow / 60)) minutes, or sooner if your agents are idle. Your main agent restarts. "
+      + "Threads keep working, except a thread that runs in the background helper: its current turn is cut off, and Talos sends it again or tells you."
+  }
+
+  /// The most an update that cannot start (the app or Main is not in a state to restart) waits between tries: it doubles from `postponeFor`.
+  public static let gateBackoffCap: Double = 6 * 3600
+
+  /// Said once when the update cannot go in because of the app's own state (`reason`: not healthy, or Main may not come back).
+  public static func gateLine(_ version: String, notHealthy: Bool) -> String {
+    let why = notHealthy ? "your agent isn\u{2019}t running normally" : "your main agent might not come back after a restart"
+    return "Talos \(oneLine(version)) is ready, but it can\u{2019}t install right now because \(why). Talos tries again later, less often each time. "
+      + "Check the Talos window; once that is fixed, Check for Updates installs it."
+  }
+
+  /// One line into each thread the update really restarted in the middle of a turn (a thread in the background helper), from the new app.
+  public static func restartedLine(_ version: String) -> String { "Updated to \(oneLine(version)), your agent restarted." }
 
   public static func noticeLine(_ version: String) -> String {
     "Talos will update to \(oneLine(version)) in 2 minutes; send anything to postpone."
@@ -275,6 +291,11 @@ public enum AutoUpdate {
     /// The update failed and the check that the app and the code went back together did not pass: the record stays, the owner has been
     /// told, and nothing looks again until the owner presses Try again (a restart keeps it too).
     public var repair: Bool?
+    /// #1871: what the OLD app saw right before the swap started: the live bridge already ran the release's commit, and the background helper
+    /// already ran it (the kit had been put on that commit by hand). Such a component is not restarted by the update, so it cannot show a start
+    /// after the swap; the commit it already runs is the proof instead (`healthyAfterUpdate`). nil (an older record): not on it.
+    public var bridge_on_target: Bool?
+    public var helper_on_target: Bool?
     public var started_at: String
     public init(
       version: String, old_version: String, checkout: String, old_ref: String, old_head: String, helper_pid: Int32, started_at: String,
@@ -383,19 +404,31 @@ public enum AutoUpdate {
   /// is live on the relay with the release's commit, and the bridge, the helper and SDK Main's child all started after the swap (#1449).
   public static func healthyAfterUpdate(
     mainRunning: Bool, bridge: BridgeStatus?, now: Date, pidAlive: (Int32) -> Bool, commit: String, since: Date, bridgeUnderMain: Bool,
-    sdk: SdkProof? = nil
+    sdk: SdkProof? = nil, bridgeWasOnTarget: Bool = false, helperWasOnTarget: Bool = false
   ) -> Bool {
     if let sdk {
       guard sdk.mainUp, let b = bridge, b.health(now: now, pidAlive: pidAlive) == .healthy else { return false }
       guard let c = b.bridgeCommit, c.count >= 7, commit.lowercased().hasPrefix(c.lowercased()) else { return false }
-      guard let started = b.startedAt, started > since else { return false }
-      guard let h = sdk.helperStart, h > since, let m = sdk.mainStart, m > since else { return false }
+      // a component that already ran the release's commit before the swap is not restarted by it (#1871): its commit is the proof, as above.
+      // SDK Main's child then must at least have been started by that helper (not before it).
+      guard let started = b.startedAt, started > since || bridgeWasOnTarget else { return false }
+      guard let h = sdk.helperStart, h > since || helperWasOnTarget, let m = sdk.mainStart, m > since || (helperWasOnTarget && m >= h)
+      else { return false }
       return true
     }
     guard healthy(mainRunning: mainRunning, bridge: bridge, now: now, pidAlive: pidAlive), let b = bridge, bridgeUnderMain else { return false }
     guard let c = b.bridgeCommit, c.count >= 7, commit.lowercased().hasPrefix(c.lowercased()) else { return false }
-    guard let started = b.startedAt, started > since else { return false }
+    guard let started = b.startedAt, started > since || bridgeWasOnTarget else { return false }
     return true
+  }
+
+  /// What the old app recorded before the swap about components already on `commit` (`Pending.bridge_on_target`, `helper_on_target`), read from
+  /// the pending record's bytes. Only a record for this very release counts: any other, or an unreadable one, proves nothing.
+  public static func priorProof(_ pending: Data?, commit: String) -> (bridge: Bool, helper: Bool) {
+    guard let pending, pending.count < 8192, let p = try? JSONDecoder().decode(Pending.self, from: pending), let c = p.commit, c.count >= 7,
+      c.lowercased() == commit.lowercased()
+    else { return (false, false) }
+    return (p.bridge_on_target == true, p.helper_on_target == true)
   }
 
   /// The line when the background helper could not be restarted onto the release (#1449): the update goes back, and the owner is told.

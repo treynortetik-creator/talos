@@ -10,7 +10,11 @@ import { droppedFiles } from './uploadError.ts'
 const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files')
 const touchOnly = () => {
   try {
-    return window.matchMedia?.('(pointer: coarse)').matches === true
+    // A computer whose primary pointer reads coarse (a VM, a remote desktop) still has a mouse: any fine pointer keeps drops on (#1690).
+    return (
+      window.matchMedia?.('(pointer: coarse)').matches === true &&
+      window.matchMedia?.('(any-pointer: fine)').matches !== true
+    )
   } catch {
     return false
   }

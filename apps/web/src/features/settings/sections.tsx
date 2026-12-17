@@ -43,6 +43,7 @@ import { friendlyPatchError } from '../threads/manage/useThreadPatch.ts'
 import { NOTIFY_LABEL } from '../threads/threadMeta.ts'
 import { useAgentName } from '../threads/useThreads.ts'
 import { AlwaysAllowedSection } from './AlwaysAllowedSection.tsx'
+import { ChatWidthRow } from './ChatWidthRow.tsx'
 import { DeviceRow } from './DeviceRow.tsx'
 import { ExtraLockSwitch } from './ExtraLockSwitch.tsx'
 import { SettingsLockSwitch } from './SettingsLockSwitch.tsx'
@@ -844,6 +845,7 @@ export function AppearanceSection(p: SectionProps) {
         ))}
       </div>
       <p className="m-0 text-sm text-text-2">On this device. Makes the whole app bigger or smaller.</p>
+      <ChatWidthRow />
       <CodeTypeRow />
       <h3 className="m-0 mt-2 text-base font-medium">Icon tiles</h3>
       <div role="radiogroup" aria-label="Icon tiles" className="flex flex-wrap gap-2">

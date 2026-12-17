@@ -128,28 +128,6 @@ struct AutoUpdaterCheckNowTests {
     #expect(!r.on.get())
   }
 
-  /// Install this update ends with its own try: a wait that gives up drops the download, and the setting being off holds from then on (no
-  /// later check, fetch or install happens by itself).
-  @Test func installThisUpdateThatGivesUpLeavesUpdatesOff() throws {
-    let r = try Rig()
-    try r.publish()
-    r.on.set(false)
-    r.busy.set(["main busy"])
-    let u = r.updater()
-    u.installOnce()
-    u.queue.sync {}
-    #expect(r.downloads.get() == 1)
-    r.clock.edit { $0 += AutoUpdate.quietCap }
-    u.tick()
-    #expect(r.audit().contains("gave_up_waiting version=1.5.0"))
-    r.busy.set([])
-    r.clock.edit { $0 += AutoUpdate.checkEvery + 60 }
-    u.tick()
-    u.tick()
-    #expect(r.downloads.get() == 1 && r.spawns.get().isEmpty, "switched off: nothing more by itself")
-    #expect(u.status == .off || u.status == .idle, "\(u.status)")
-  }
-
   // MARK: the window's live state
 
   @Test func theWindowSeesCheckingDownloadingThenReady() throws {
@@ -318,10 +296,9 @@ struct AutoUpdaterCheckNowTests {
     u.tick()
   }
 
-  /// Update now while Main is mid-turn moves NOTHING: the code folder stays on the old commit under the old app, no package is installed,
-  /// no swap starts. When the turn ends it takes the same 2 quiet looks in a row as the automatic path, and only then the prepare and the
-  /// swap come together (no 2-minute notice: the owner asked).
-  @Test func updateNowWhileMainIsMidTurnMovesNothingThenTakesTwoQuietLooksThenPreparesAndSwaps() throws {
+  /// #1827: Update now while Main is mid-turn goes at once: the owner asked, so the grace window is skipped and the turn does not hold it. The
+  /// owner's own hands still do (see GraceUpdateTests).
+  @Test func updateNowWhileMainIsMidTurnPreparesAndSwapsWithoutWaitingForTheTurn() throws {
     let r = try Rig()
     try r.publish()
     r.busy.set(["main running"])  // a turn is running
@@ -330,83 +307,67 @@ struct AutoUpdaterCheckNowTests {
     #expect(u.status.pendingVersion == "1.5.0")
     u.updateNow()
     u.queue.sync {}
-    #expect(u.status == .waitingForTurn(version: "1.5.0", why: ["main running"]), "the window says so: \(u.status)")
     #expect(r.audit().contains("auto_update update_now version=1.5.0"))
-    for _ in 0..<8 {
-      Self.step(r, u)
-      #expect(r.head() == r.a && r.branch() == "main", "the clone has not moved")
-      #expect(!r.log().contains("pnpm"), "no package was installed")
-      #expect(r.spawns.get().isEmpty)
-    }
-    r.busy.set([])  // the turn ends
-    Self.step(r, u)  // quiet look 1 of 2
-    #expect(r.head() == r.a && r.spawns.get().isEmpty, "one quiet look is not enough")
-    Self.step(r, u)  // quiet look 2: the prepare
-    #expect(r.head() == r.b, "now the clone moves")
-    #expect(r.log().contains("pnpm"))
-    #expect(r.spawns.get().isEmpty, "and the swap is not started in the same breath: two more quiet looks")
+    Self.step(r, u)  // the prepare: the turn does not hold it
+    #expect(r.head() == r.b && r.log().contains("pnpm"), "the clone moves: \(u.status)\n\(r.audit())")
     Self.step(r, u)
-    Self.step(r, u)
-    #expect(r.spawns.get().count == 1, "swapped")
+    #expect(r.spawns.get().count == 1, "swapped, the turn still running: \(u.status)")
     #expect(!r.posts.get().contains(AutoUpdate.noticeLine("1.5.0")), "no 2-minute notice: the owner just asked")
-    #expect(u.status == .restarting(version: "1.5.0"))
   }
 
-  /// A turn that starts again while the prepare ran puts the folder back and goes on waiting: nothing stays moved.
-  @Test func aTurnThatStartsDuringTheLastLooksPutsTheFolderBackAndTheUpdateKeepsWaiting() throws {
+  /// A turn that starts while the prepare ran no longer undoes it for an Update now: the owner's ask stands.
+  @Test func aTurnThatStartsDuringTheLastLooksDoesNotHoldAnUpdateNow() throws {
     let r = try Rig()
     try r.publish()
     let u = r.updater(realSwap: true)
     u.tick()
     u.updateNow()
     u.queue.sync {}
-    Self.step(r, u)
     Self.step(r, u)
     #expect(r.head() == r.b, "prepared")
     r.busy.set(["main running"])  // a turn begins
     Self.step(r, u)
-    #expect(r.head() == r.a && r.branch() == "main", "the folder is back")
-    #expect(r.spawns.get().isEmpty && u.status == .waitingForTurn(version: "1.5.0"))
-    r.busy.set([])
-    for _ in 0..<4 { Self.step(r, u) }
-    #expect(r.spawns.get().count == 1, "and it goes in once the turn has ended")
+    #expect(r.spawns.get().count == 1, "it goes in anyway: \(u.status)\n\(r.audit())")
   }
 
-  @Test func updateNowOnAQuietMacStillTakesTwoQuietLooks() throws {
+  /// #1827: an Update now on a quiet Mac does not wait for a second look: the prepare comes at once, the swap after one more look.
+  @Test func updateNowOnAQuietMacPreparesAtOnceAndSwapsOnTheNextLook() throws {
     let r = try Rig()
     try r.publish()
     let u = r.updater(realSwap: true)
     u.tick()
     u.updateNow()
     u.queue.sync {}
-    #expect(r.head() == r.a && r.spawns.get().isEmpty)
-    for _ in 0..<4 { Self.step(r, u) }
+    #expect(r.head() == r.b && r.spawns.get().isEmpty, "prepared at once: \(u.status)")
+    Self.step(r, u)
     #expect(r.spawns.get().count == 1 && !r.posts.get().contains(AutoUpdate.noticeLine("1.5.0")))
   }
 
-  /// The owner typing (a message of theirs since the last look) is not quiet either, and starts the 2 looks over.
+  /// The owner typing (keys in a client, or a message since the last look) still holds an Update now; one quiet look after it goes.
   @Test func updateNowWaitsWhileTheOwnerIsTyping() throws {
     let r = try Rig()
     try r.publish()
+    r.busy.set(["main keys"])
     let u = r.updater(realSwap: true)
     u.tick()
     u.updateNow()
     u.queue.sync {}
-    Self.step(r, u)  // quiet look 1
-    r.owner.set("2026-11-19T22:10:00Z")  // they wrote
     Self.step(r, u)
-    #expect(r.head() == r.a, "that look was not quiet: the streak starts over")
     Self.step(r, u)
-    #expect(r.head() == r.a, "one quiet look since")
+    #expect(r.head() == r.a, "keys in a client hold it")
+    r.busy.set([])
+    r.owner.set("2026-11-19T22:10:00Z")  // and they wrote
     Self.step(r, u)
-    #expect(r.head() == r.b, "two quiet looks since they wrote: now it prepares")
+    #expect(r.head() == r.a, "that look was not quiet: they wrote since the last one")
+    Self.step(r, u)
+    #expect(r.head() == r.b, "one quiet look since they wrote: now it prepares")
   }
 
   /// A forced wait does not go on for ever: after 2 hours it gives up, says so, and nothing was ever moved.
   @Test func aForcedUpdateThatNeverGetsQuietGivesUpAtTwoHoursWithNothingMoved() throws {
     let r = try Rig()
     try r.publish()
-    r.busy.set(["main running"])
+    r.busy.set(["main keys"])  // only the owner's own hands hold an Update now (#1827)
     let u = r.updater(realSwap: true)
     u.tick()
     u.updateNow()
@@ -431,11 +392,11 @@ struct AutoUpdaterCheckNowTests {
     var cycles = 0
     while cycles < 60 {
       if case .failed = u.status { break }
-      Self.step(r, u)  // quiet look 1
-      Self.step(r, u)  // quiet look 2: the prepare moves the clone
-      r.busy.set(["main running"])  // and a turn begins
-      Self.step(r, u)  // the last look is busy: the folder is put back
+      r.busy.set(["main keys"])  // the owner starts typing while the clone is prepared (the press itself prepared a quiet Mac at once)
+      Self.step(r, u)  // the last look is not quiet: the folder is put back
       r.busy.set([])
+      Self.step(r, u)  // after a bounce the quiet looks count again: look 1
+      Self.step(r, u)  // look 2: the prepare moves the clone again
       r.clock.edit { $0 += 240 }  // a few minutes pass
       cycles += 1
     }
@@ -501,7 +462,7 @@ struct AutoUpdaterCheckNowTests {
       r.clock.edit { $0 += 30 }
     }
     #expect(r.spawns.get().isEmpty, "never swapped")
-    #expect(r.audit().contains("postponed version=1.5.0 why=this app is not healthy itself"), "\(r.audit())")
+    #expect(r.audit().contains("postponed retry_s=1800 version=1.5.0 why=this app is not healthy itself"), "\(r.audit())")
   }
 
   @Test func theAutomaticUpdateStillPostponesWhenTheSdkMainIsDown() throws {
@@ -514,7 +475,7 @@ struct AutoUpdaterCheckNowTests {
       r.clock.edit { $0 += 30 }
     }
     #expect(r.spawns.get().isEmpty, "never swapped")
-    #expect(r.audit().contains("postponed version=1.5.0 why=this app is not healthy itself"))
+    #expect(r.audit().contains("postponed retry_s=1800 version=1.5.0 why=this app is not healthy itself"))
   }
 
   @Test func updateNowStillStopsWhenThisAppIsNotHealthy() throws {
@@ -535,8 +496,8 @@ struct AutoUpdaterCheckNowTests {
     u.queue.sync {}
     if case .failed = u.status { Issue.record("still failed after Check again: \(u.status)") }
     #expect(u.status.pendingVersion == "1.5.0", "\(u.status)")
-    // and the permission was not kept: a busy Mac waits again
-    r.busy.set(["main running"])
+    // and the permission was not kept: typing holds it again
+    r.busy.set(["main keys"])
     for _ in 0..<6 {
       r.clock.edit { $0 += 30 + AutoUpdate.postponeFor }
       u.tick()

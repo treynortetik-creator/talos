@@ -133,6 +133,7 @@ extension SupervisorController {
       env: { box.manager?.loginEnvironment() ?? env })
     hooks.catchupLook = looks.catchup
     hooks.threadName = { id in box.manager?.displayName(ofThread: id) ?? id }
+    hooks.postToThread = { id, text in sup.postToThread(id, text: text) != .failed }
     let look = cloneLook()
     hooks.unacceptedClone = {
       if case .ask(let clone) = look() { return clone }
@@ -153,6 +154,7 @@ extension SupervisorController {
     // after an update: the bridge must run the release's commit, have started after the swap, and be this app's Main's own (its
     // process the supervisor's child or below it, on a tmux host and a direct one alike)
     hooks.healthyAfterUpdate = { commit, since in
+      let prior = AutoUpdate.priorProof(FileManager.default.contents(atPath: home + "/" + AutoUpdate.folder + "/pending.json"), commit: commit)
       let b = status()
       let main = sup.status.childPid
       let under = b.map { AutoUpdateWiring.descends($0.pid, from: main) } ?? false
@@ -165,7 +167,8 @@ extension SupervisorController {
         : nil
       return AutoUpdate.healthyAfterUpdate(
         mainRunning: sup.status.phase == .running, bridge: b, now: Date(), pidAlive: { kill($0, 0) == 0 || errno == EPERM },
-        commit: commit, since: Date(timeIntervalSince1970: since), bridgeUnderMain: under, sdk: sdk)
+        commit: commit, since: Date(timeIntervalSince1970: since), bridgeUnderMain: under, sdk: sdk,
+        bridgeWasOnTarget: prior.bridge, helperWasOnTarget: prior.helper)
     }
     hooks.bridgeNotOn = { head in AutoUpdate.bridgeOnOlderCode(status(), commit: head) }
     // on the SDK nothing of this app runs Main: the launchd helper is kickstarted instead (#1449), once per commit
@@ -176,6 +179,7 @@ extension SupervisorController {
     // #1806: a kit put in place by hand leaves the SDK helper on the code it started with; at launch it is kicked onto the kit's head
     hooks.restartStaleHelper = { head in helper.restartIfStale(head: head, record: HelperRecord.read(home: home)) }
     hooks.helperBusy = { HelperRecord.sdkBusy(home: home) }
+    hooks.helperRunsCommit = { head in sup.status.mainRuntime == .sdk && helper.runsCommit(head: head, record: HelperRecord.read(home: home)) }
     hooks.helperStartedAfter = { since in sup.status.mainRuntime == .sdk ? true : helper.startedAfter(Date(timeIntervalSince1970: since)) }
     hooks.sdkMainUp = { sup.status.mainRuntime == .sdk && sup.status.sdkMainUp }
     // on the SDK this app never restarts Main: the launchd helper must be loaded and running, or the restart after the swap has nothing

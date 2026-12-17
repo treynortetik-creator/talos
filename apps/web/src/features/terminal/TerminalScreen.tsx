@@ -233,8 +233,9 @@ function Screen({ bridge }: { bridge: ShellBridge }) {
     rememberTab(id)
     if (focus) queueMicrotask(() => tabs.current.get(id)?.focus())
   }, [])
-  // Main keeps its native notes (not started, no tmux) in the native view; a thread's panels are the page's.
-  const shown = current.id === 'main' || current.panel === 'terminal'
+  // The terminal space is the native view's. A pane Main always lists as "terminal" (the Mac words its states itself); an SDK Main,
+  // which has no pane, lists as a "note" the page shows.
+  const shown = current.panel === 'terminal'
 
   // The Mac switched the tab itself (Ctrl+digit while its terminal had the keyboard): follow it.
   const selectRequest = useTerminalSessions((s) => s.selectRequest)

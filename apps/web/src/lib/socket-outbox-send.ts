@@ -43,6 +43,8 @@ export function createOutboxSend(c: SocketCtx) {
         `run_stale_${e.clientMsgId}`,
         e.threadId,
       )
+      // It will never go: told once, and out of the queue (and its count), so a reload does not post the notice again as new.
+      void c.dropFromOutbox(e.id).catch(() => {})
       return
     }
     c.markFailed(e.clientMsgId, 'retry')

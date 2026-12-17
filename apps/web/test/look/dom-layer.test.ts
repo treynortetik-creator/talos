@@ -200,6 +200,52 @@ describe('taps during the switch', () => {
     expect(click.defaultPrevented).toBe(true)
   })
 
+  // jsdom has no hit-testing: elementFromPoint is stubbed to say what is under the tap once the switch has ended.
+  const under = (el: Element | null) => {
+    document.elementFromPoint = () => el
+  }
+  const up = (target: Element, type = 'pointerup') =>
+    target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 300, clientY: 700 }))
+
+  it('a tap on the layer that lands over the message box ends the switch and puts the caret in the box (#1790)', () => {
+    vi.useFakeTimers()
+    const { root, layer, taps } = made()
+    const box = document.createElement('textarea')
+    root.appendChild(box)
+    under(box)
+    up(layer)
+    expect(taps).toHaveBeenCalledTimes(1)
+    expect(document.activeElement).toBe(box)
+    box.value = 'hello'
+    expect(box.value).toBe('hello') // typing now goes to the box
+    vi.advanceTimersByTime(400) // the tap's swallow window closes
+  })
+
+  it('the same tap on the growing live view focuses the box too', () => {
+    vi.useFakeTimers()
+    const { root, dom } = made()
+    const box = document.createElement('textarea')
+    root.appendChild(box)
+    dom.arrive({ x: 100, y: 100, w: 300, h: 200 }, 280)
+    under(box)
+    up(box)
+    expect(document.activeElement).toBe(box)
+    dom.end()
+    vi.advanceTimersByTime(400)
+  })
+
+  it('a tap over a button still only ends the switch: the button is not pressed or focused', () => {
+    vi.useFakeTimers()
+    const { root, layer, taps } = made()
+    const button = document.createElement('button')
+    root.appendChild(button)
+    under(button)
+    up(layer)
+    expect(taps).toHaveBeenCalledTimes(1)
+    expect(document.activeElement).not.toBe(button)
+    vi.advanceTimersByTime(400)
+  })
+
   it('the live screen, while it grows, takes no tap either: the layer under it does', () => {
     const { root, dom } = made()
     dom.arrive({ x: 100, y: 100, w: 300, h: 200 }, 280)

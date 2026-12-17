@@ -254,3 +254,100 @@ struct WebWindowTests {
     #expect(asked == 1, "a signed-in page makes no new code")
   }
 }
+
+/// A web view whose script answers on a schedule: each entry is one `evaluateJavaScript` call, true = answers, false = never.
+@MainActor
+final class ScriptedWebView: WKWebView {
+  var answers: [Bool] = []
+  var calls = 0
+  override func evaluateJavaScript(_ js: String, completionHandler: (@MainActor @Sendable (Any?, (any Error)?) -> Void)? = nil) {
+    let answer = calls < answers.count ? answers[calls] : false
+    calls += 1
+    if answer { completionHandler?(1, nil) }
+  }
+}
+
+/// Stands in for WebKit's private kill call: records that `retire` reached it.
+final class KillRecordingWebView: WKWebView {
+  var kills = 0
+  @objc(_killWebContentProcess) func recordKill() { kills += 1 }
+}
+
+/// A view from a WebKit that no longer has the private kill call.
+final class NoKillWebView: WKWebView {
+  override func responds(to s: Selector!) -> Bool { s == NSSelectorFromString("_killWebContentProcess") ? false : super.responds(to: s) }
+}
+
+@MainActor
+@Suite("WebWindow watchdog (#1868)", .serialized, .guiExclusive, .enabled(if: guiTestsEnabled))
+struct WebWindowWatchdogTests {
+  func rig(answers: [Bool]) -> (WebController, ScriptedWebView, () -> [WKWebView]) {
+    _ = NSApplication.shared
+    let c = WebController()
+    c.configure(relay: RelayOrigin("https://relay.example.com")!)
+    c.prepare()
+    let wv = ScriptedWebView(frame: .zero, configuration: WKWebViewConfiguration())
+    wv.answers = answers
+    c.useWebViewForTest(wv, windowVisible: true)
+    var retired: [WKWebView] = []
+    c.retireWebView = { retired.append($0) }
+    c.hangSleep = { _ in }  // no real waiting: the judge's two windows pass at once
+    return (c, wv, { retired })
+  }
+
+  @Test func aPageThatMissesTheFirstCheckAndAnswersTheSecondIsNotReplaced() async {
+    let (c, wv, retired) = rig(answers: [false, true])
+    await c.heartbeatForTest()
+    #expect(wv.calls == 2)
+    #expect(retired().isEmpty)
+    #expect(c.currentWebViewForTest === wv)
+  }
+
+  @Test func anIdlePageThatAnswersSlowlyIsNotReplaced() async {
+    let (c, wv, retired) = rig(answers: [true])
+    await c.heartbeatForTest()
+    #expect(retired().isEmpty)
+    #expect(c.currentWebViewForTest === wv)
+  }
+
+  @Test func aPageDeadOnBothChecksIsReplacedAndTheOldViewIsTornDown() async {
+    let (c, wv, retired) = rig(answers: [false, false])
+    await c.heartbeatForTest()
+    #expect(retired().count == 1 && retired().first === wv, "the old view is retired exactly once")
+    #expect(c.currentWebViewForTest !== wv)
+  }
+
+  @Test func retireAsksWebKitToKillTheWebProcessWhenTheViewCanDoIt() {
+    let wv = KillRecordingWebView(frame: .zero, configuration: WKWebViewConfiguration())
+    var lines: [String] = []
+    wv.retire(log: { lines.append($0) })
+    #expect(wv.kills == 1)
+    #expect(lines.isEmpty)
+  }
+
+  @Test func aRealWebViewStillAnswersToTheKillCallInThisWebKit() {
+    #expect(WKWebView(frame: .zero, configuration: WKWebViewConfiguration()).responds(to: NSSelectorFromString("_killWebContentProcess")))
+  }
+
+  @Test func retireLogsOneLineWhenTheViewCannotKillItsProcess() {
+    let wv = NoKillWebView(frame: .zero, configuration: WKWebViewConfiguration())
+    var lines: [String] = []
+    wv.retire(log: { lines.append($0) })
+    #expect(lines == ["webview_kill_unavailable"])
+  }
+
+  @Test func onlyTheCurrentViewIsHeardByTheBridge() {
+    let (c, wv, _) = rig(answers: [])
+    #expect(c.isCurrentView(wv))
+    #expect(!c.isCurrentView(nil))
+    c.replaceWebViewForTest()
+    #expect(!c.isCurrentView(wv), "a retired page can no longer set pageReady or signedIn")
+    #expect(c.isCurrentView(c.currentWebViewForTest))
+  }
+
+  @Test func anyReplacementTearsTheOldViewDown() async {
+    let (c, wv, retired) = rig(answers: [])
+    c.replaceWebViewForTest()
+    #expect(retired().count == 1 && retired().first === wv)
+  }
+}

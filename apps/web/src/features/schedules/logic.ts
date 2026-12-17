@@ -816,5 +816,7 @@ export const utf8Len = (s: string) => new TextEncoder().encode(s).length
 /** Which field a `schedule_invalid` path belongs to ("draft.name", "set.prompt", "when.time"). */
 export function fieldOfPath(path: string): string {
   const parts = path.split('.').filter((p) => p !== 'draft' && p !== 'set' && p !== 'change')
-  return parts[0] ?? path
+  const head = parts[0] ?? path
+  // the form's own names for two fields whose protocol names differ
+  return head === 'allowed_tools' ? 'tools' : head === 'catchup_min' ? 'catchup' : head
 }

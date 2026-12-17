@@ -178,9 +178,7 @@ describe('a phone answer is the agent’s answer', () => {
       answers: { 0: 'Blue' },
     })
     await eventually(() =>
-      expect(updates(x, card.id).some((u) => u.state === 'done' && u.result?.text === 'Sent to Claude Code')).toBe(
-        true,
-      ),
+      expect(updates(x, card.id).some((u) => u.state === 'done' && u.result?.text === 'Answer sent')).toBe(true),
     )
   })
 
@@ -308,7 +306,7 @@ describe('a question answered at the terminal sends nothing', () => {
     expect(await call.result).toBeNull()
     await eventually(() => expect(x.bridge.ctx.ledger.get(second.id)?.state).toBe('expired'))
     expect(call.lines).toHaveLength(0)
-    expect(updates(x, first.id).some((u) => u.state === 'done' && u.result?.text === 'Sent to Claude Code')).toBe(false)
+    expect(updates(x, first.id).some((u) => u.state === 'done' && u.result?.text === 'Answer sent')).toBe(false)
   })
 })
 
@@ -331,7 +329,7 @@ describe('everything else is as it was', () => {
 
   test('the strings are in the table: the fixed words are not written in question.ts', () => {
     const src = readFileSync(join(import.meta.dir, '..', 'src', 'permission', 'question.ts'), 'utf8')
-    expect(src).not.toMatch(/No answer yet|carry on with other work|Sent to Claude Code/)
+    expect(src).not.toMatch(/No answer yet|carry on with other work|Answer sent|Sent to Claude Code/)
   })
 })
 

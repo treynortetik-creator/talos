@@ -272,6 +272,13 @@ final class TerminalWindowController: NSObject, NSWindowDelegate, LocalProcessTe
       return
     }
     infoBox.isHidden = true
+    if let text = SessionSwitcher.sdkMainNote(entries) {
+      // SDK Main has no pane: show what it is, never start a viewer
+      note?.isHidden = false
+      note?.stringValue = text
+      removeViewer()
+      return
+    }
     guard model.hostKind == .tmux, let argv = model.tmuxAttach else {
       showDirect(model, in: holder)  // no tmux 3.2+: the agent runs in a pty Talos owns; mirror it here
       return

@@ -5,12 +5,14 @@
 //   main=no_bridge         Main is up but the supervisor confirmed its bridge is not live (`bridge_not_live`): not pairable, and a
 //                           reader that does not know the word shows it as unknown (never as running)
 //   main=starting           spawned, restarting, or cleaning up after an exit
+//   second line `api=unreachable`, after main=running: Claude's API cannot be reached from this computer (the SDK keeps retrying a
+//                           connection error). Only the bridge's health beat reads it; the first line stays `main=running`
 //   main=stopped            stopped (by the owner, a crash loop, a start that failed)
 //   main=signin             Claude Code is not signed in, or its token was refused: the tray offers "Sign in"
 //   main=waiting:<kind>     a screen the supervisor does not answer on its own (theme, security_notes, trust, mcp_consent, dev_channels, api_key,
 //                           bypass, usage_limit, unknown); for `unknown` a second line holds the first 200 characters of the screen
 import { join } from 'node:path'
-import type { MainStatus } from '@talos-app/protocol'
+import { API_UNREACHABLE_LINE, type MainStatus } from '@talos-app/protocol'
 import { writeFileAtomic } from '../fsutil.ts'
 import type { AccountProblemCode } from '../sdk-thread/checks.ts'
 
@@ -32,6 +34,8 @@ export type MainWaitingKind =
 export interface MainStateExtras {
   /** Claude Code said it is not signed in, or a token was refused (a 401 at start). */
   signin?: boolean
+  /** SDK Main only: Claude's API cannot be reached (a connection error the SDK is retrying). Said only while Main is running. */
+  apiUnreachable?: boolean
   /** A first-start screen the supervisor saw and did not answer, by kind. */
   waiting?: MainWaitingKind
   /** What the SDK said about the account at the last start (SDK Main only): written to run/main-account for the health beat. */
@@ -43,6 +47,7 @@ export interface MainStateExtras {
 /** The file's text: one line, and a second for `waiting:unknown`. */
 export function mainStateText(s: MainStatus, x: MainStateExtras = {}): string {
   const line = mainStateLine(s, x)
+  if (line === 'main=running' && x.apiUnreachable) return `${line}\n${API_UNREACHABLE_LINE}\n`
   if (line !== 'main=waiting:unknown') return `${line}\n`
   const excerpt = screenExcerpt(x.screen ?? [])
   return excerpt ? `${line}\n${excerpt}\n` : `${line}\n`
@@ -63,7 +68,8 @@ function mainStateLine(s: MainStatus, x: MainStateExtras): string {
   if (n?.kind === 'start_stalled') return 'main=waiting:unknown'
   switch (s.phase) {
     case 'running':
-      return n?.kind === 'bridge_not_live' ? 'main=no_bridge' : 'main=running'
+      if (n?.kind === 'bridge_not_live') return 'main=no_bridge'
+      return 'main=running'
     case 'starting':
     case 'cleaning_up':
     case 'waiting_to_restart':

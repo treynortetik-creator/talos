@@ -14,7 +14,7 @@ import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
 import { keyRefusal } from '../supervisor/key-guard.ts'
 import { inputBox, stripEscapes } from '../supervisor/screen.ts'
 import { sessionOfTarget } from '../term/wiring.ts'
-import { configSdkIds, writeControl } from '../worker/files.ts'
+import { configSdkIds, readControl, readWake, writeControl } from '../worker/files.ts'
 import { askMainCommand } from './sdk-main-command.ts'
 
 /** The pane of a tmux session, as far as typing a command needs it (a real tmux in production, a fake in tests). */
@@ -38,6 +38,7 @@ export const TYPED_WORDS = {
   tooLong: 'That command is too long to send.',
   signInElsewhere: 'Sign in to a server from its Sign in card or the Tools tab.',
   enterFailed: "Couldn't press Enter in the session, so the command was not run. The line was cleared.",
+  commandPending: 'An earlier command for this thread is still waiting to be read. Try again in a moment.',
   inputNotClear: "The session's input isn't clear: open the terminal to check.",
   interactive: "Opened in the session's terminal: finish it there.",
   typed: (line: string) => `Typed ${line} into the session.`,
@@ -74,8 +75,11 @@ export function printedRows(rows: readonly string[], line: string): string[] {
   const from = clean.findLastIndex((r) => r.match(/^\s*[>❯]\s*(.*)$/u)?.[1] === line)
   // the typed line is not on the screen: what is there may be older output, so none of it is shown
   if (from < 0) return []
+  // the live input box (its draft and footer below it) is the composer, never the command's output
+  const box = inputBox(clean)
+  const end = box && box[0] - 1 > from ? box[0] - 1 : clean.length
   return clean
-    .slice(from + 1)
+    .slice(from + 1, end)
     .filter((r) => r.trim() !== '' && !BOX_ONLY.test(r) && !CHROME.test(r) && !PROMPT.test(r))
     .map((r) => clip(r.trim(), MAX_LINE))
 }
@@ -198,6 +202,10 @@ export async function typeCommand(
 function sendToSdkThread(ctx: BridgeContext, f: { thread_id: string; command: string; args?: string }): TypedOutcome {
   const line = typedCommandLine(f.command, f.args)
   if (line.length > WAKE_COMMAND_MAX) return { result: { ok: false, code: 'args_invalid', text: TYPED_WORDS.tooLong } }
+  // one control slot per thread, and a write replaces it: an acknowledged command still unread is never overwritten
+  const waiting = readControl(ctx.paths.home, f.thread_id) ?? readWake(ctx.paths.home, f.thread_id)
+  if (waiting && waiting.action !== 'pointer')
+    return { result: { ok: false, code: 'worker_unavailable', text: TYPED_WORDS.commandPending } }
   try {
     writeControl(
       ctx.paths.home,
@@ -277,5 +285,6 @@ async function settle(
       break
     prev = key
   }
-  return rows
+  // a screen still identical to the one before the Enter has no fresh output: never show the earlier command's result as this one's
+  return rows && rows.join('\n') === (before?.join('\n') ?? null) ? null : rows
 }

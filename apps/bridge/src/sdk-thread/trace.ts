@@ -21,6 +21,7 @@ import {
   writeSync,
 } from 'node:fs'
 import { join } from 'node:path'
+import type { SDKResultMessage } from '@anthropic-ai/claude-agent-sdk'
 import {
   type SdkApprovalDecisionT,
   type SdkTraceItemT,
@@ -32,6 +33,7 @@ import {
 import { ensureDir, writeFileAtomic } from '../fsutil.ts'
 import { CHANNEL_TOOLS } from '../supervisor/worker-allow.ts'
 import type { Clock } from './port.ts'
+import { terminalStatusFromResult } from './stop-reason.ts'
 import { makeTextCoalescer, type TextUpdate } from './text-coalescer.ts'
 
 export type TraceEvent = SdkTraceItemT
@@ -241,9 +243,11 @@ export function traceParts(msg: unknown): Part[] {
     })
   } else if (m.type === 'result') {
     const u = (m.usage && typeof m.usage === 'object' ? m.usage : {}) as Record<string, unknown>
+    // the same reading as the stop line: a success envelope with HTTP 429, an overload or a failing terminal reason is a failed turn
+    const failed = m.is_error === true || terminalStatusFromResult(m as unknown as SDKResultMessage) === 'failed'
     out.push({
       type: 'turn_result',
-      status: m.is_error === true ? 'failed' : 'completed',
+      status: failed ? 'failed' : 'completed',
       subtype: String(m.subtype ?? ''),
       isError: m.is_error === true,
       permissionDenials: deniedToolNames(m),

@@ -189,7 +189,8 @@ export function toRow(e: TraceRaw, asks: Map<string, Ask>, names: Map<string, st
         chip: e.answers ? { text: 'Answered', tone: 'ok' } : { text: 'Waiting for you', tone: 'wait' },
       }
     case 'turn_result': {
-      const failed = e.isError === true
+      // older events carry only isError; newer ones also say so in their normalized status
+      const failed = e.isError === true || e.status === 'failed'
       return {
         ...base,
         kind: 'turn',
@@ -260,6 +261,50 @@ export function toRows(items: readonly TraceRaw[], live: readonly TraceRaw[]): R
     ...collapseAsks(items).map((e) => toRow(e, asks, names)),
     ...live.map((e, index) => toRow(e, asks, names, index)),
   ]
+}
+
+// ---- the working line's one-liner ----
+
+const ACTIVITY_CHARS = 80
+const FILE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
+const baseName = (p: string) => p.split('/').filter(Boolean).pop() ?? p
+
+function verbFor(name: string, input: unknown): string {
+  const what = toolSummary(input)
+  if (name === 'Bash') return what ? `Running ${what}` : 'Running a command'
+  if (name === 'Read') return what ? `Reading ${what}` : 'Reading a file'
+  if (FILE_TOOLS.has(name)) return what ? `Editing ${baseName(what)}` : 'Editing a file'
+  if (name === 'Grep' || name === 'Glob') return what ? `Searching ${what}` : 'Searching'
+  if (name === 'WebFetch') return what ? `Fetching ${what}` : 'Fetching a page'
+  if (name === 'WebSearch') return what ? `Searching the web for ${what}` : 'Searching the web'
+  return `Using ${name}`
+}
+
+/**
+ * What the agent is doing right now, for the working line: the streaming reply, else the newest tool call without a result yet.
+ * `waiting`: that call is waiting for the owner's answer (the line stops pulsing). Nothing when the trace says nothing usable.
+ * Label order after pingdotgg/t3code apps/web/src/components/chat/MessagesTimeline.logic.ts (MIT, Copyright (c) 2026 T3 Tools Inc.).
+ */
+export function liveActivity(
+  items: readonly TraceRaw[],
+  live: readonly TraceRaw[],
+): { text: string; waiting: boolean } | undefined {
+  const asks = askStates(items)
+  const waiting = [...asks.values()].includes('pending')
+  if (live.some((e) => e.type === 'assistant_message' && str(e.text))) return { text: 'Writing the reply', waiting }
+  const done = new Set<string>()
+  for (const e of items) {
+    const id = str(e.toolUseId)
+    if (e.type === 'tool' && id && !str(e.toolName)) done.add(id)
+  }
+  for (let i = items.length - 1; i >= 0; i--) {
+    const e = items[i] as TraceRaw
+    const id = str(e.toolUseId)
+    const name = str(e.toolName)
+    if (e.type !== 'tool' || !name || (id && done.has(id))) continue
+    return { text: cap(verbFor(name, e.input), ACTIVITY_CHARS - 1).text, waiting }
+  }
+  return undefined
 }
 
 // ---- the sheet's state ----

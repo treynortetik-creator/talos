@@ -1,6 +1,7 @@
 import { type InboxItemT, MsgId } from '@talos-app/protocol'
 import { Suspense, useEffect, useRef, useState } from 'react'
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
+import { headerEndPad, useChatWidth } from '../../lib/chatWidth.ts'
 import { useTalos } from '../../lib/client.ts'
 import { useThreadStatus } from '../../lib/threadStatus.ts'
 import { IconBack } from '../../ui/icons.tsx'
@@ -29,6 +30,7 @@ import { rowShowsSession, useSessionWords } from '../thread-sessions/useSessionW
 import { WaitingLine } from '../thread-sessions/WaitingLine.tsx'
 import { ArchivedBanner } from './ArchivedBanner.tsx'
 import { Banners } from './Banners.tsx'
+import { ChatWidthButton } from './ChatWidthButton.tsx'
 import { HeaderStatusLabel } from './HeaderStatusLabel.tsx'
 import { ItemSheet } from './ItemSheet.tsx'
 import { NeedsYouChip } from './NeedsYouChip.tsx'
@@ -67,6 +69,7 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
   useEffect(() => {
     if (highlightCard && rawChosen) setCurtainView(threadId, 'chat')
   }, [highlightCard, rawChosen, threadId])
+  const chatWidth = useChatWidth()
   const threads = useTalos((s) => s.threads)
   const thread = threads.find((t) => t.id === threadId)
   const status = useThreadStatus(threadId)
@@ -133,10 +136,10 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
         ) : (
           <>
             {/* The right padding keeps the title and menu clear of the usage chip in the corner while this column is too narrow
-              to have room for it beside the 760 px reading column. */}
+              to have room for it beside the reading column: always at Wide and Full width, and below 64rem at Comfortable (760 px). */}
             <header
               ref={headerRef}
-              className="kb-hide-short flex items-center gap-1 pt-[env(safe-area-inset-top)] pr-32 pl-2 @min-[64rem]:pr-2"
+              className={`kb-hide-short flex items-center gap-1 pt-[env(safe-area-inset-top)] pl-2 ${headerEndPad(chatWidth)}`}
             >
               <button
                 type="button"
@@ -175,6 +178,7 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
                   )}
                 </div>
                 <NeedsYouChip threadId={threadId} />
+                <ChatWidthButton />
               </div>
               {browseTurns}
               <PaneToolbar threadId={threadId} cramped={cramped} />

@@ -12,7 +12,8 @@ import type {
   MessageT,
   OwnerAttachmentRef,
 } from '@talos-app/protocol'
-import { createStore, type StoreApi } from 'zustand/vanilla'
+import type { StoreApi } from 'zustand/vanilla'
+import { createBatchedStore } from './batchedStore.ts'
 import {
   type ClientState,
   initialClientState,
@@ -55,6 +56,8 @@ export type SocketCtx = {
   store: StoreApi<ClientState>
   meta: ReturnType<typeof createMetaStore>
   set: (fn: (s: ClientState) => Partial<ClientState>) => void
+  /** Runs `fn`; store subscribers hear of everything it changed once, after it, and not at all if nothing changed. */
+  batch: (fn: () => void) => void
   setMeta: (p: Partial<ConnectionMeta>) => void
 
   listeners: Map<string, Set<(f: never) => void>>
@@ -336,7 +339,7 @@ export type SocketCtx = {
 export function createSocketCtx(opts: SocketClientOptions): SocketCtx {
   const { storage } = opts
   const now = opts.now ?? Date.now
-  const store = createStore<ClientState>(() => initialClientState())
+  const { store, batch } = createBatchedStore(initialClientState)
   const meta = createMetaStore()
   const configWaiters: SocketCtx['configWaiters'] = new Map()
   const c = {
@@ -357,6 +360,7 @@ export function createSocketCtx(opts: SocketClientOptions): SocketCtx {
     store,
     meta,
     set: (fn: (s: ClientState) => Partial<ClientState>) => store.setState((s) => ({ ...s, ...fn(s) })),
+    batch,
     setMeta: (p: Partial<ConnectionMeta>) => meta.setState((m) => ({ ...m, ...p })),
     listeners: new Map(),
     pending: new Map(),

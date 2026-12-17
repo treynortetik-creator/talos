@@ -1403,6 +1403,92 @@ it('raises one stuck notice when a running stream falls silent and clears it on 
   await w.host.stop()
 })
 
+const retry = (status: number | null, n = 1) => ({
+  type: 'system',
+  subtype: 'api_retry',
+  attempt: n,
+  max_retries: 10,
+  retry_delay_ms: 500,
+  error_status: status,
+  error: 'unknown',
+  uuid: `00000000-0000-4000-8000-00000000000${n}`,
+  session_id: '11111111-2222-3333-4444-555555555555',
+})
+
+it('a connection failure the SDK retries is published as Claude unreachable, noticed once after 60 s, and clears when Claude answers (#1786)', async () => {
+  const w = world()
+  const published: Array<boolean | undefined> = []
+  const events: Array<{ kind: string; text?: string }> = []
+  w.deps.publish = (_s, x) => published.push(x?.apiUnreachable)
+  w.deps.tell = (e) => events.push(e as never)
+  await w.host.start()
+  raiseMainWake(w.home)
+  await w.host.tick()
+  await flush()
+  // an HTTP status (an overload) is the server answering: not "unreachable"
+  w.sdk.last().say(retry(529))
+  await flush()
+  expect(published.at(-1)).not.toBe(true)
+  w.sdk.last().say(retry(null, 2))
+  await flush()
+  expect(published.at(-1)).toBe(true)
+  const t0 = w.deps.now()
+  w.advanceTo(t0 + 59)
+  await w.host.tick()
+  expect(events.filter((e) => e.kind === 'sdk_line')).toHaveLength(0)
+  w.advanceTo(t0 + 61)
+  await w.host.tick()
+  w.advanceTo(t0 + 600)
+  await w.host.tick()
+  const lines = events.filter((e) => e.kind === 'sdk_line')
+  expect(lines).toHaveLength(1)
+  expect(lines[0]?.text).toMatch(/reach Claude/)
+  expect(lines[0]?.text).not.toMatch(/busy/i)
+  // the cause is known, so no second "not answering" notice rides on it
+  expect(w.host.status().needsYou).toBeUndefined()
+  w.sdk.last().assistant('Back')
+  await flush()
+  expect(published.at(-1)).toBe(false)
+  await w.host.stop()
+})
+
+it('keeps republishing Claude unreachable while the outage lasts, so run/main-state stays fresh, and stops when Claude answers (#1786)', async () => {
+  const w = world()
+  const stamps: number[] = []
+  const flags: Array<boolean | undefined> = []
+  w.deps.publish = (_s, x) => {
+    stamps.push(w.deps.now())
+    flags.push(x?.apiUnreachable)
+  }
+  await w.host.start()
+  raiseMainWake(w.home)
+  await w.host.tick()
+  await flush()
+  w.sdk.last().say(retry(null))
+  await flush()
+  const t0 = w.deps.now()
+  // health drops run/main-state after 15 s: a publish must have happened within that window at each look
+  let s = 0
+  for (const at of [30, 90]) {
+    for (; s < at; s++) {
+      w.advanceTo(t0 + s + 1)
+      await w.host.tick()
+    }
+    expect(w.deps.now() - (stamps.at(-1) ?? 0)).toBeLessThan(15)
+    expect(flags.at(-1)).toBe(true)
+  }
+  w.sdk.last().assistant('Back')
+  await flush()
+  expect(flags.at(-1)).toBe(false)
+  const after = stamps.length
+  w.advanceTo(w.deps.now() + 60)
+  await w.host.tick()
+  w.advanceTo(w.deps.now() + 60)
+  await w.host.tick()
+  expect(stamps.length).toBe(after)
+  await w.host.stop()
+})
+
 it('times an unseen owner message from its first delivery until Main reads it', async () => {
   const w = world()
   const db = openHistory(join(w.home, 'history.sqlite'))
@@ -3150,6 +3236,26 @@ it('/model x on Main puts the live model back when the value cannot be saved', a
   await w.host.stop({ quiet: true })
 })
 
+it('/model x on Main that saved but could not read the file back keeps the saved model and says it is set (#1550)', async () => {
+  const w = world(true)
+  await w.host.attachOrStart(true)
+  const child = w.sdk.last()
+  const read = w.deps.config
+  const save = w.deps.saveFlag
+  w.deps.saveFlag = (flag, value) => {
+    save?.(flag, value)
+    w.deps.config = () => ({ error: 'unreadable' }) // the read right after the write fails
+  }
+  expect((await mainCommand(w, '/model haiku')).ok).toBe(true)
+  expect(child.models).toEqual(['haiku']) // the live model is not put back
+  expect(fileOf(w).main_flags).toEqual({ model: 'haiku' })
+  w.deps.config = read // the file reads again: Main is already on the saved model, so no restart
+  await w.advance(10)
+  expect(w.audit).not.toContain('main_sdk_model_changed')
+  expect(w.sdk.children).toHaveLength(1)
+  await w.host.stop({ quiet: true })
+})
+
 it('/model x on Main saves nothing when Main restarted while the model was being changed', async () => {
   const w = world(true)
   await w.host.attachOrStart(true)
@@ -3220,6 +3326,24 @@ it('a saved /model keeps the owner’s own arguments and rides on top of them; a
   expect(args).toContain('server:talos-app')
   expect(read({ model: 'a b;c', effort: 'turbo' })).toEqual(w.cfg.args) // nothing unchecked reaches the arguments
   expect(read('x')).toEqual(w.cfg.args)
+})
+
+it('a saved /model or /effort that overrides a flag the owner wrote in args is said once (#1550)', () => {
+  const w = world(true)
+  writeFileSync(join(w.home, 'supervisor.json'), JSON.stringify({ ...w.cfg, main_flags: { model: 'opus-warn-test' } }))
+  const said: string[] = []
+  const read = () => readSupervisorConfig(w.home, w.home, undefined, (m) => said.push(m))
+  read()
+  read() // read again on every tick: not said again
+  expect(said).toHaveLength(1)
+  expect(said[0]).toContain('main_flags')
+  expect(said[0]).toContain('--model sonnet')
+  expect(said[0]).toContain('opus-warn-test')
+  // nothing to say when args carries no such flag or the saved value is the one in args
+  said.length = 0
+  writeFileSync(join(w.home, 'supervisor.json'), JSON.stringify({ ...w.cfg, main_flags: { model: 'sonnet' } }))
+  read()
+  expect(said).toEqual([])
 })
 
 it('on a Mac-style home a saved /model never pins desktop.json’s permission mode into supervisor.json', async () => {
@@ -3400,4 +3524,29 @@ it('named Remote Control does not prevent SDK startup', async () => {
   } finally {
     await w.host.stop()
   }
+})
+
+it('starts SDK Main with two directories in one add-dir argument', async () => {
+  const w = world()
+  const dirs = ['notes', 'reports'].map((name) => join(w.home, name))
+  for (const dir of dirs) mkdirSync(dir)
+  w.cfg.args = ['--add-dir', ...dirs]
+  w.save()
+  try {
+    await w.host.start()
+    expect(w.host.status()).toMatchObject({ phase: 'running' })
+  } finally {
+    await w.host.stop()
+  }
+})
+
+it('keeps a null thread entry from crashing fleet runtime selection', async () => {
+  const w = world()
+  const config = loadExampleConfig('default')
+  const lead = config.threads.find((thread) => thread.id === config.default_thread)!
+  lead.session_opts = { model: 'sonnet', idle_park_min: 30, ...lead.session_opts, fleet_lead: true }
+  writeJsonAtomic(join(w.home, 'config.json'), config)
+  expect(readSupervisorConfig(w.home, w.home)).toMatchObject({ runtime: 'cli' })
+  writeJsonAtomic(join(w.home, 'config.json'), { ...config, threads: [null, ...config.threads] })
+  expect(readSupervisorConfig(w.home, w.home)).toMatchObject({ runtime: 'cli' })
 })

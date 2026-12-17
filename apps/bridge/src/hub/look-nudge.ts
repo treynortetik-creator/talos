@@ -31,9 +31,9 @@ export class LookNudges {
     const now = ctx.clock.now()
     const before = this.last.get(h.thread_id)
     if (before !== undefined && now >= before && now - before < LOOK_NUDGE_EVERY_MS) return false
-    this.last.set(h.thread_id, now)
     try {
       writeLook(ctx.paths.home, h.thread_id)
+      this.last.set(h.thread_id, now) // only a nudge that was written counts: a failed write leaves the next hello free to ask
     } catch (e) {
       ctx.log.warn('hub: look nudge not written', { thread: h.thread_id, error: (e as Error).message })
       return false

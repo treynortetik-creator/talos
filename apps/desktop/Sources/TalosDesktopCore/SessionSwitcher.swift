@@ -34,6 +34,8 @@ public struct SwitcherEntry: Equatable, Sendable, Identifiable {
   public let detail: String
   /// Whether a pane may exist to look at.
   public let canAttach: Bool
+  /// Main only: it runs on the SDK inside the app, so no terminal pane exists for it.
+  public var onSdk = false
 }
 
 /// What the window's right-hand side shows for the picked entry.
@@ -63,10 +65,13 @@ public enum SessionSwitcher {
     public var hasScreen: Bool
     /// What Main's supervisor says it needs the owner for, nil when nothing.
     public var needsYou: String?
-    public init(state: MainState, hasScreen: Bool, needsYou: String? = nil) {
+    /// Main runs on the SDK inside the app: there is no terminal pane for it, whatever `hasScreen` says.
+    public var onSdk: Bool
+    public init(state: MainState, hasScreen: Bool, needsYou: String? = nil, onSdk: Bool = false) {
       self.state = state
       self.hasScreen = hasScreen
       self.needsYou = needsYou
+      self.onSdk = onSdk
     }
   }
 
@@ -103,19 +108,37 @@ public enum SessionSwitcher {
       detail = "Main is waiting on you: \(m.needsYou ?? "")."
     } else {
       switch m.state {
-      case .running: (badge, detail) = (.live, "Main is running.")
+      case .running:
+        (badge, detail) = (
+          .live,
+          m.onSdk
+            ? "Main runs inside the Talos app on this Mac, so it has no terminal. Talk to it in its thread; the Agent panel shows what it is doing."
+            : "Main is running."
+        )
       case .starting: (badge, detail) = (.starting, "Main is starting.")
       case .stopping: (badge, detail) = (.stopping, "Main is stopping.")
       case .stopped(let failure):
         badge = failure == nil ? .parked : .failed
         detail = failure ?? "Main is stopped."
-      case .notStarted: (badge, detail) = (.notStarted, "Main hasn't started yet. Menu bar item → Start your agent.")
+      case .notStarted:
+        (badge, detail) = (
+          .notStarted,
+          m.onSdk
+            ? "Main runs inside the Talos app on this Mac and isn't running right now. Menu bar item → Start your agent."
+            : "Main hasn't started yet. Menu bar item → Start your agent."
+        )
       case .notSetUp: (badge, detail) = (.notStarted, "Talos isn't set up yet. Menu → Set up Talos…")
       }
     }
     return SwitcherEntry(
       id: mainId, kind: .main, title: "Main", badge: badge, tmuxSession: TmuxCommands.mainSession, cwd: nil, detail: detail,
-      canAttach: m.hasScreen)
+      canAttach: m.hasScreen && !m.onSdk, onSdk: m.onSdk)
+  }
+
+  /// The sentence to show instead of a terminal when Main runs on the SDK; nil for a pane Main (its view words its own states).
+  public static func sdkMainNote(_ entries: [SwitcherEntry]) -> String? {
+    guard let m = entries.first(where: { $0.kind == .main && $0.id == mainId }), m.onSdk else { return nil }
+    return m.detail
   }
 
   static func threadBadge(_ e: WorkersFile.Entry, waiting: String?) -> SwitcherEntry.Badge {

@@ -470,7 +470,7 @@ public final class Supervisor: @unchecked Sendable {
       clearDeadBotPid()  // a pid file that names no one is not a holder: removed, not read as one
       let blockers = TakeoverCheck.check(gatherTakeover(env: env, claude: claude))
       if !blockers.isEmpty {
-        if retriesRestart(.channelsHeld) { return }
+        if adoptsOwnPane(blockers) || retriesRestart(.channelsHeld) { return }
         enterBlocked(blockers)
         return
       }

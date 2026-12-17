@@ -43,11 +43,22 @@ export function swallowRestOfTap(doc: Document, ms = 350): void {
   const timer = setTimeout(off, ms)
 }
 
+/** A tap that ended the switch is not passed on, but a tap that landed in a text box must still put the caret there: the owner
+ *  switches thread and clicks the message box at once, and would otherwise type into nothing. Run after the switch has ended,
+ *  so the box is the live one beneath (its keyboard rises at the end of the turn, not in the middle). Only text fields; a
+ *  button or link under the tap stays swallowed. */
+export function focusFieldAt(doc: Document, x: number, y: number): void {
+  const el = typeof doc.elementFromPoint === 'function' ? doc.elementFromPoint(x, y) : null
+  if (el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && el.type === 'text')) el.focus()
+}
+
 export function createDom(o: DomOptions): Dom {
   // a tap ends the switch at once, the title's zoom included; the zoom otherwise runs on past the layer (headerZoom.ts)
-  const onTap = () => {
+  const onTap = (e: Event) => {
     endHeaderZoom()
     o.onTap?.()
+    const p = e as Partial<PointerEvent>
+    if (typeof p.clientX === 'number' && typeof p.clientY === 'number') focusFieldAt(o.doc, p.clientX, p.clientY)
   }
   let layer: HTMLElement | null = null
   let picture: HTMLElement | null = null
@@ -89,7 +100,7 @@ export function createDom(o: DomOptions): Dom {
       layer.addEventListener('pointerup', (e) => {
         e.stopPropagation()
         swallowRestOfTap(layer?.ownerDocument ?? o.doc)
-        onTap()
+        onTap(e)
       })
       picture = made.picture
     },
@@ -142,7 +153,7 @@ export function createDom(o: DomOptions): Dom {
         if (!inView(e)) return
         block(e)
         swallowRestOfTap(doc)
-        onTap()
+        onTap(e)
       }
       for (const t of types) doc.addEventListener(t, block, { capture: true, passive: false })
       doc.addEventListener('pointerup', tap, { capture: true })

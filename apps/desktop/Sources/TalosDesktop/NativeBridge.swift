@@ -6,6 +6,8 @@ import WebKit
 @MainActor
 protocol NativeBridgeDelegate: AnyObject {
   func nativeMessage(_ m: WebToNative)
+  /// False for a view that has been replaced.
+  func isCurrentView(_ v: WKWebView?) -> Bool
 }
 
 /// The one `WKScriptMessageHandlerWithReply` named `talos` (DESKTOP-SPEC 5.3). A message is dropped unless it comes from
@@ -25,7 +27,7 @@ final class NativeBridge: NSObject, WKScriptMessageHandlerWithReply {
     replyHandler: @escaping @MainActor @Sendable (Any?, String?) -> Void
   ) {
     replyHandler(nil, nil)  // there is nothing to answer; the page learns state from native -> web messages
-    guard accept(message.frameInfo, mainFrameURL: message.webView?.url), let m = WebToNative.decode(message.body) else {
+    guard delegate?.isCurrentView(message.webView) ?? true, accept(message.frameInfo, mainFrameURL: message.webView?.url), let m = WebToNative.decode(message.body) else {
       dropped += 1
       return
     }

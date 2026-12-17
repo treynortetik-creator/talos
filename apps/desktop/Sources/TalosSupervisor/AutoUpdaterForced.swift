@@ -46,7 +46,7 @@ extension AutoUpdater {
       quiet = false
       forcedOwner = ownerNow
     }
-    switch forcedWait.look(quiet: quiet, now: now, cap: options.quietCap) {  // Update now keeps its hard 2 hours: a turn that keeps bouncing it must end the wait
+    switch forcedWait.look(quiet: quiet, now: now, cap: options.quietCap, looks: graceOver && !forcedBounced ? 1 : AutoUpdate.quietLooks) {  // Update now keeps its hard 2 hours: a turn that keeps bouncing it must end the wait
     case .go:
       prepare(ready, owner: ownerNow)
     case .wait:
@@ -79,6 +79,8 @@ extension AutoUpdater {
     let theirs = all.filter { UpdateWaitReason(logToken: $0).isThread }
     let main = all.filter { !UpdateWaitReason(logToken: $0).isThread }
     forcedThreads.busy = theirs.compactMap { UpdateWaitReason(logToken: $0).threadId }
+    // #1827: past the grace window (or Restart now) only the owner's own hands hold it; the agents at work are what it restarts
+    if graceOver { return ((main + theirs).filter { UpdateWaitReason(logToken: $0).holdsPastGrace }, []) }
     return forcedThreads.skip ? (main, []) : (main + theirs, theirs)
   }
 
@@ -117,20 +119,6 @@ extension AutoUpdater {
     }
     draftWatch.overridden = true
     return why.filter { $0 != UpdateWaitReason.mainDraft.logToken }
-  }
-
-  /// How long the automatic path waits for quiet. While only a draft in Main's box blocks it, the cap is stretched so the draft's own
-  /// 2 hours (counted from its first look) plus the quiet looks fit inside it; any other blocker keeps the plain cap.
-  /// Two more rules, so a release never gives up at the moment the machine is quiet: a look that is quiet is never past the cap (it is
-  /// the start of the quiet looks, and they get to finish), and a postponement (`notBefore`) stretches the cap to its end plus the time
-  /// the quiet looks need. The 2 hours count from when the release was ready, a postponement included.
-  func autoWaitCap(_ raw: [String], since: Double?, notBefore: Double, quiet: Bool) -> Double {
-    if quiet { return .infinity }
-    let looks = Double(AutoUpdate.quietLooks + 1) * options.quietPoll
-    var cap = options.quietCap
-    if let since { cap = max(cap, notBefore - since + looks) }
-    guard !raw.isEmpty, raw.allSatisfy({ $0 == UpdateWaitReason.mainDraft.logToken }), let t = draftWatch.track, let since else { return cap }
-    return max(cap, t.at - since + options.draftStaleAfter + looks)
   }
 
   /// Right before the swap: Update now, or an automatic update that went past a draft unchanged for 2 hours, saves the signed copy (and
@@ -209,22 +197,5 @@ extension AutoUpdater {
       audit("update_interrupted", ["result": "not_written"])  // the update stops here: cutting threads off with no list would lose their messages
       return false
     }
-  }
-
-  /// The automatic wait for quiet ended at its cap: the log says so, the download goes, the window stops offering it. A version held this
-  /// many times in a row (the next cycle fetches it again and waits again) is told to the owner once, with what held it (#1588).
-  func gaveUpWaiting(_ ready: Ready, why: [String]) {
-    let version = ready.manifest.version
-    audit("gave_up_waiting", ["version": version, "why": why.isEmpty ? UpdateWaitReason.notQuiet.logToken : why.joined(separator: "; ")])
-    draftWatch = DraftWatch()
-    dropDownload(ready)
-    // the download is gone, so the window must stop offering to install it (a failure line already shown stays)
-    if status.pendingVersion != nil { setStatus(.idle) }
-    let count = (gaveUpRun?.version == version ? gaveUpRun?.count ?? 0 : 0) + 1
-    gaveUpRun = (version, count)
-    guard count == AutoUpdate.heldTellAfter else { return }
-    audit("held_told", ["version": version, "times": String(count)])
-    let thread = why.lazy.compactMap { UpdateWaitReason(logToken: $0).threadId }.first.map(hooks.threadName)
-    hooks.post(AutoUpdate.heldLine(version, clause: UpdateWaitReason.words(for: why).clause, thread: thread))
   }
 }

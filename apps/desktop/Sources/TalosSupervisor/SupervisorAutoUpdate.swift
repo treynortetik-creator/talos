@@ -88,6 +88,9 @@ extension Supervisor {
       guard holdsSessionLock, !ownerStopped else { return .notNeeded }
       guard !clientsMayBeTyping() else { return .notYet }
       guard restartCheckVerdict(clock.now()).willReturn else { return .refused }
+      // #1827: a pane adopted while another copy of the app still held the session lock was never taken as this supervisor's own; it is now, or the
+      // stop below could not signal it, the old agent would outlive it, and the start after it would find "another agent" holding the channels
+      if let l = launch, l.kind == .attached { signaller.own(l.childPid, leaderStart: l.leaderStart) }
       updateRestartedFor = commit
       audit("update_restart_main", ["commit": String(commit.prefix(12))])
       restartCold()

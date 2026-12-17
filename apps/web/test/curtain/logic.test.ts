@@ -6,6 +6,7 @@ import {
   curtainReducer,
   hasHole,
   initialCurtain,
+  liveActivity,
   mergeItems,
   RESULT_SHOW_CHARS,
   toolSummary,
@@ -239,5 +240,49 @@ describe('a hole in a forward page', () => {
   it('an empty page and a read from the start have none to check', () => {
     expect(hasHole(5, [])).toBe(false)
     expect(hasHole(0, at(3, 4))).toBe(false)
+  })
+})
+
+describe('liveActivity: what the working line says now', () => {
+  it('names the tool call still running, in plain words', () => {
+    const items = [
+      it_(1, { type: 'user_message', text: 'go' }),
+      it_(2, { type: 'tool', toolUseId: 'a', toolName: 'Bash', input: { command: 'npm test' } }),
+    ]
+    expect(liveActivity(items, [])).toEqual({ text: 'Running npm test', waiting: false })
+  })
+  it('says Reading / Editing for file tools and falls back to the tool name', () => {
+    const t = (name: string, input: unknown) => [it_(1, { type: 'tool', toolUseId: 'a', toolName: name, input })]
+    expect(liveActivity(t('Read', { file_path: '/src/x.ts' }), [])?.text).toBe('Reading /src/x.ts')
+    expect(liveActivity(t('Edit', { file_path: '/src/Timeline.tsx' }), [])?.text).toBe('Editing Timeline.tsx')
+    expect(liveActivity(t('Frobnicate', {}), [])?.text).toBe('Using Frobnicate')
+  })
+  it('moves on once the call has a result, and says Writing the reply while text streams', () => {
+    const done = [
+      it_(1, { type: 'tool', toolUseId: 'a', toolName: 'Bash', input: { command: 'ls' } }),
+      it_(2, { type: 'tool', toolUseId: 'a', toolName: null, output: 'x' }),
+    ]
+    expect(liveActivity(done, [])).toBeUndefined()
+    const live = [it_(3, { type: 'assistant_message', streaming: true, text: 'Hel' })]
+    expect(liveActivity(done, live)?.text).toBe('Writing the reply')
+  })
+  it('flags waiting while an approval is pending, and caps a long line to one line', () => {
+    const items = [
+      it_(1, {
+        type: 'tool',
+        toolUseId: 'a',
+        toolName: 'Bash',
+        input: { command: `echo ${'y'.repeat(300)}` },
+        approval: 'pending',
+      }),
+    ]
+    const a = liveActivity(items, [])
+    expect(a?.waiting).toBe(true)
+    expect([...(a?.text ?? '')].length).toBeLessThanOrEqual(80)
+    expect(a?.text.endsWith('…')).toBe(true)
+  })
+  it('has nothing for an unreadable trace', () => {
+    expect(liveActivity([], [])).toBeUndefined()
+    expect(liveActivity([it_(1, { type: 'tool', toolUseId: 'a' })], [])).toBeUndefined()
   })
 })

@@ -14,6 +14,8 @@ export type Item = {
   /** An undo.request taken off its lane to be refused; `requeued`: the handler found nothing to refuse and gave it back. */
   refuseOnly?: boolean
   requeued?: boolean
+  /** Arrived after a revocation of its device that could not be written to devices.json. */
+  afterRevoke?: boolean
 }
 
 export type OwnerCheck = { ok: true; deviceId: string } | { ok: false; reason: string; deviceId?: string }

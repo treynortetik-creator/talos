@@ -93,21 +93,18 @@ struct StaleDraftUpdateTests {
     #expect(r.spawns.get().isEmpty && d.kept.get() == 0)
   }
 
-  @Test func anotherBlockerStillHoldsItEvenWhenTheDraftIsOldEnough() throws {
+  /// #1827: a turn no longer holds an automatic update past its grace window; the owner's own hands still do.
+  @Test func aTurnDoesNotHoldItPastTheGraceWindowButTheOwnersHandsDo() throws {
     let r = try Rig()
     let d = Draft()
-    r.busy.set([AutoUpdate.mainDraftReason, "main running"])
+    r.busy.set([AutoUpdate.mainDraftReason, "main running", "the owner wrote"])
     let u = try Self.ready(r, d)
     Self.advance(r, u, 3600)
-    Self.settle(r, u, 4)
-    #expect(r.spawns.get().isEmpty && d.kept.get() == 0, "a turn still holds it: \(u.status)")
-    r.busy.set([AutoUpdate.mainDraftReason, "the owner wrote"])
-    Self.advance(r, u, 3000)  // the owner's activity holds it as well
-    Self.settle(r, u, 4)
-    #expect(r.spawns.get().isEmpty && d.kept.get() == 0, "\(u.status)")
-    r.busy.set([AutoUpdate.mainDraftReason])  // only the draft is left, and it turns 2 hours old
-    Self.settle(r, u, 30)
-    #expect(r.spawns.get().count == 1, "\(u.status)\n\(r.audit())")
+    Self.settle(r, u, 12)
+    #expect(r.spawns.get().isEmpty && d.kept.get() == 0, "the owner's activity holds it: \(u.status)")
+    r.busy.set([AutoUpdate.mainDraftReason, "main running"])
+    Self.settle(r, u, 12)  // the window runs out, then it goes with a copy of the draft
+    #expect(r.spawns.get().count == 1 && d.kept.get() == 1, "\(u.status)\n\(r.audit())")
   }
 
   @Test func theOptionShortensTheTwoHours() throws {
@@ -207,14 +204,4 @@ struct StaleDraftUpdateTests {
     #expect(!r.posts.get().contains(AutoUpdate.noticeLine("1.5.0")) && r.spawns.get().isEmpty, "still waiting, not looping")
   }
 
-  @Test func givingUpStartsTheDraftCountAgain() throws {
-    let r = try Rig()
-    let d = Draft()
-    r.busy.set([AutoUpdate.mainDraftReason, "main running"])  // a turn: the plain cap applies
-    let u = try Self.ready(r, d)
-    #expect(u.draftWatch.track != nil)
-    Self.advance(r, u, 7300)
-    #expect(r.audit().contains("gave_up_waiting"), "\(r.audit())")
-    #expect(u.draftWatch.track == nil, "the count is not carried into the next release")
-  }
 }

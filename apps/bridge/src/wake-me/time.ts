@@ -58,6 +58,13 @@ export function afterRepeat(ms: number, zone: string): number | undefined {
 const LOCAL = /^(\d{4}-\d{2}-\d{2})T([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d)(?:\.\d{1,9})?)?$/
 const WITH_ZONE = /^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/
 
+/** Whether `YYYY-MM-DD` names a real calendar day (Date.parse rolls Feb 31 into March; this does not). */
+function realDay(ymd: string): boolean {
+  const [y, m, d] = ymd.split('-').map(Number) as [number, number, number]
+  const t = new Date(Date.UTC(y, m - 1, d))
+  return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d
+}
+
 export type Asked = { ok: true; ms: number; note?: string } | { ok: false; error: string }
 
 /**
@@ -79,12 +86,14 @@ export function askedInstant(a: { at?: unknown; inMinutes?: unknown }, now: numb
   const s = a.at.trim()
   if (WITH_ZONE.test(s)) {
     const ms = Date.parse(s)
-    if (!Number.isFinite(ms))
+    if (!Number.isFinite(ms) || !realDay(s.slice(0, 10)))
       return { ok: false, error: `\`at\` is not a real time: ${JSON.stringify(s.slice(0, 40))}.` }
     return { ok: true, ms: ceilMin(ms) }
   }
   const m = LOCAL.exec(s)
   if (!m) return { ok: false, error: '`at` must be a time like 2026-12-24T09:00 (local) or 2026-12-24T16:00Z.' }
+  if (!realDay(m[1] as string))
+    return { ok: false, error: `\`at\` is not a real time: ${JSON.stringify(s.slice(0, 40))}.` }
   const seconds = m[4] !== undefined && m[4] !== '00'
   const found = instantsOf(`${m[1]}T${m[2]}:${m[3]}`, zone)
   if (found.length === 0)

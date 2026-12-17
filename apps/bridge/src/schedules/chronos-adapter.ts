@@ -453,6 +453,7 @@ export class ChronosAdapter implements SchedulerAdapter {
     this.features = [...probe.features]
   }
 
+  private beat: { ageS: number | null } | null = null
   snapshot(): Promise<ScheduleSnapshotT> {
     const now = this.clock()
     if (this.snap && now - this.snap.at < SINGLE_FLIGHT_MS) return this.snap.p
@@ -475,6 +476,7 @@ export class ChronosAdapter implements SchedulerAdapter {
       throw e
     }
     this.paths = this.pathsFrom(p.head.jobs_file, p.head.state_dir)
+    this.beat = { ageS: p.head.session_beat_age_s }
     const meta = this.o.meta
     this.ds.clear()
     const schedules = p.jobs.map((j) => {
@@ -501,6 +503,7 @@ export class ChronosAdapter implements SchedulerAdapter {
     const d = await this.call('detail', ['detail', id])
     if (errOf(d)) return null
     const x = d as ChronosDetailT
+    await this.snapshot().catch(() => undefined) // the detail reply has no session heartbeat: the list's (fresh) one keeps both views agreeing
     const enc = new TextEncoder()
     let prompt = x.prompt
     while (enc.encode(prompt).length > DETAIL_PROMPT_MAX_BYTES) prompt = prompt.slice(0, -1024)
@@ -512,6 +515,7 @@ export class ChronosAdapter implements SchedulerAdapter {
             thread_id: (this.o.meta?.threadOf(id) ?? null) as ScheduleT['thread_id'],
             memory: this.o.meta?.memoryOf?.(id) === true,
             offerAgeS: this.o.meta?.offerAgeS(id, x.schedule.ds) ?? null,
+            sessionBeatAgeS: this.beat?.ageS ?? null,
           }),
           etag: exposedEtag(x.schedule.etag, this.o.meta?.threadOf(id) ?? null),
         },

@@ -1,6 +1,6 @@
-// The `queued` and `working` status rows the relay derives itself: the 30 s "busy with another task" timer after the Mac
+// The `queued` and `working` status rows the relay derives itself: the 30 s "busy with another task" (or "can't reach Claude") timer after the Mac
 // takes a message, and the sweeps that put stale rows back to idle. Hub (hub.ts) owns one of these and forwards to it.
-import { threadSessionMode } from '@talos-app/protocol'
+import { API_UNREACHABLE_LABEL, threadSessionMode } from '@talos-app/protocol'
 import { bridgeMainPresence } from './features.ts'
 import { type HubDeps, QUEUED_AFTER_MS } from './hub-types.ts'
 import { mkFrame } from './util.ts'
@@ -11,6 +11,10 @@ export type StatusDeps = {
   fanOut(frame: Record<string, unknown>): void
   bridgeOnline(): boolean
 }
+
+const BUSY_LABEL = 'Busy with another task'
+/** The words of a derived `queued` row: Claude cannot be reached (the bridge's beat says so, #1786), or the agent is busy. */
+const queuedLabel = (main: string | undefined) => (main === 'api_unreachable' ? API_UNREACHABLE_LABEL : BUSY_LABEL)
 
 export class StatusTimers {
   private queuedTimers = new Map<string, { handle: unknown; threadId: string }>()
@@ -37,7 +41,7 @@ export class StatusTimers {
       const status = {
         thread_id: threadId,
         state: 'queued' as const,
-        label: 'Busy with another task',
+        label: queuedLabel(bridgeMainPresence(this.d.store).main),
         since: new Date(this.d.clock.now()).toISOString(),
       }
       this.d.store.setStatus(status, true)
@@ -65,6 +69,17 @@ export class StatusTimers {
     const t = this.queuedTimers.get(msgId)
     if (t) this.d.clock.clearTimeout(t.handle)
     this.queuedTimers.delete(msgId)
+  }
+  /** The bridge's beat changed what Main says (Claude reachable or not): the derived `queued` rows are worded to match. */
+  relabelQueued(): void {
+    const label = queuedLabel(bridgeMainPresence(this.d.store).main)
+    for (const threadId of this.waitingUnseen.keys()) {
+      const cur = this.d.store.getStatus(threadId)
+      if (!cur?.derived || cur.state !== 'queued' || cur.label === label) continue
+      const status = { thread_id: threadId, state: 'queued' as const, label, since: cur.since }
+      this.d.store.setStatus(status, true)
+      this.deps.fanOut(mkFrame(this.d.clock, 'status', status))
+    }
   }
   /** A reply means the message was handled: a derived `queued` row (ours, not the bridge's) goes idle. */
   clearDerivedQueued(threadId: string): void {

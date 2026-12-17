@@ -47,6 +47,18 @@ export function mintLink(rt: HooksRuntime, connId: string): MintResult {
 
 export type Refused = 'unknown_conn' | 'no_open_code' | 'already_used' | 'expired' | 'wrong_token' | 'race'
 
+/** Marks `replayed` on a spent (not open) code of the connection whose token is `given`, whether or not a newer code exists. */
+function flagSpentReplay(db: HooksRuntime['services']['db'], connId: string, given: Buffer): void {
+  const spent = db
+    .prepare("select code_id, token_hash from hooks_peer_links where conn_id = ? and state != 'open'")
+    .all(connId) as Array<{ code_id: string; token_hash: string }>
+  for (const r of spent) {
+    const h = Buffer.from(r.token_hash, 'hex')
+    if (h.length === given.length && timingSafeEqual(h, given))
+      db.prepare('update hooks_peer_links set replayed = 1 where code_id = ?').run(r.code_id)
+  }
+}
+
 /**
  * The redeem itself, in ONE transaction: the code is found by connection id, must be open and unexpired, and the token's hash is compared to the
  * stored hash in constant time (both are 32-byte digests). The state change `open -> redeemed` is a conditional update: of two racing redeems,
@@ -76,7 +88,10 @@ export function redeemLink(
       return { ok: false, why: 'already_used' }
     }
     const stored = Buffer.from(row.token_hash, 'hex')
-    if (stored.length !== given.length || !timingSafeEqual(stored, given)) return { ok: false, why: 'wrong_token' }
+    if (stored.length !== given.length || !timingSafeEqual(stored, given)) {
+      flagSpentReplay(db, a.connId, given) // a spent code tried again after a newer one was minted
+      return { ok: false, why: 'wrong_token' }
+    }
     const now = rt.now()
     if (row.expires_at <= now) return { ok: false, why: 'expired' }
     const secret = secretsFor(rt, conn.id)[0]
@@ -101,7 +116,8 @@ export function collectLink(rt: HooksRuntime, connId: string): PeerLinkStateT | 
       .get(connId) as Row | undefined
     if (!row) return null
     const now = rt.now()
-    const replayed = row.replayed === 1 ? ({ replayed: true } as const) : {}
+    const older = db.prepare('select 1 from hooks_peer_links where conn_id = ? and replayed = 1').get(connId)
+    const replayed = row.replayed === 1 || older ? ({ replayed: true } as const) : {}
     if (row.state === 'open') return { state: row.expires_at <= now ? 'expired' : 'open', ...replayed }
     if (row.state !== 'redeemed' || !row.back_url || !row.back_secret_enc) return { state: row.state, ...replayed }
     const secret = td.decode(crypto.decrypt(row.back_secret_enc, aad(row.code_id)))

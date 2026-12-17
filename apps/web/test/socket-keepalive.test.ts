@@ -150,7 +150,7 @@ describe('what an answer to the keepalive is worth for the stable reset', () => 
     vi.setSystemTime(Date.now() + 40_000) // the browser held the stable timer back
     advance(STABLE_MS - PING_MS) // it fires 70 s after ready
     last().fail(1006)
-    expect(wait()).toBe(1000)
+    expect(wait()).toBe(187.5)
   })
 
   it('no answer to the keepalive: the same late timer does not reset', () => {
@@ -206,6 +206,6 @@ describe('what an answer to the keepalive is worth for the stable reset', () => 
     vi.setSystemTime(Date.now() + 35_000)
     advance(STABLE_MS - PING_MS + 5000) // the window's timer is 65 s late
     last().fail(1006)
-    expect(wait()).toBe(1000)
+    expect(wait()).toBe(187.5)
   })
 })

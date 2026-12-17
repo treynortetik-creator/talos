@@ -20,6 +20,32 @@ struct DeafThreadTests {
     #expect(!DeafWatch.screenIsDeaf(try RealScreens.rows("draft-input", in: "real-2.1.318")))
   }
 
+  /// #1827 (a recheck of #1586): a working thread whose status row carries Claude Code's own update notice is never told as deaf, in any form the
+  /// repo has a capture or vector for: the real pane (Restart to update), the older words (Restart to apply), and the notice cut at the pane's
+  /// edge (Restart t…). An hour of looks, five seconds apart, raises nothing. Not sourced (no capture in the repo, so not tested): Claude Code's
+  /// failed-update row, an update-available row and a version row.
+  @Test func aWorkingThreadWithTheUpdateNoticeOnItsStatusRowIsNeverFlaggedDeaf() throws {
+    let real = try KeyGuardTests.capture("real-1586-agents-tray/bottom.txt")
+    #expect(real.contains { $0.contains("Update installed · Restart to update") }, "control: the notice is on the pane")
+    let words = ["Restart to update", "Restart to apply", "Restart t…"]
+    for restart in words {
+      let rows = real.map { $0.replacingOccurrences(of: "Restart to update", with: restart) }
+      #expect(rows.contains { $0.contains(restart) }, "control: \(restart)")
+      #expect(DeafWatch.look(rows) == .clear, "\(restart)")
+      var w = DeafWatch()
+      var raised: [DeafWatch.Step] = []
+      for i in 0..<720 {
+        let deaf: Bool
+        if case .deaf = DeafWatch.look(rows) { deaf = true } else { deaf = false }
+        raised += w.observe(deaf: deaf, awake: Double(i) * 5, wall: 1_000_000 + Double(i) * 5)
+      }
+      #expect(raised.isEmpty, "\(restart): \(raised)")
+    }
+    // the guard still refuses something else on that row: the check was not loosened
+    let strange = real.map { $0.replacingOccurrences(of: "Restart to update", with: "Restart to update · Approve? y/n") }
+    if case .deaf = DeafWatch.look(strange) {} else { Issue.record("a row with a word the guard does not know must still read deaf") }
+  }
+
   /// Only the screen's own reasons count: a failed read, the owner's draft, a dialog and the usage limit are other states with their own words.
   @Test func onlyTheScreensOwnReasonsCount() {
     for why in ["row_under_box", "no_input_box", "box_not_at_column_0"] { #expect(DeafWatch.isDeaf(why: why), "\(why)") }

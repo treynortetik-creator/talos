@@ -87,6 +87,72 @@ extension Supervisor {
     return doubt.attachUnknown  // tmux did not answer: the usual wait; anything else goes on to a start
   }
 
+  /// #1827: the agent that "holds the channels" is the pane of Talos's own session, started by an earlier version of this app (an update leaves
+  /// a tmux Main running across the swap). That is this agent, not another: it is attached to, never a Blocked screen. Only when every blocker
+  /// is a channels holder that is the pane's own process (or in its group) and `attachLocked` finds the launch marker and the agent folder
+  /// right; anything else stays a block. True: it was attached (or the attach itself put up its own Blocked card).
+  func adoptsOwnPane(_ blockers: [TakeoverCheck.Blocker]) -> Bool {
+    guard !blockers.isEmpty, blockers.allSatisfy({ $0.resource == .channels || $0.resource == .folderAgent }) else { return false }
+    // the panes that are ours: the host's own answer, and tmux asked directly about OUR session on OUR socket, whatever host was chosen
+    // (a probe that failed earlier leaves a terminal host that can never see a tmux pane)
+    let hostSees = host.attachState() == .running
+    var panes: [Int32] = hostSees ? (host.childPid.map { [$0] } ?? []) : []
+    let direct = ownPanePids()
+    panes += direct ?? []
+    guard !panes.isEmpty else {
+      audit(direct == nil ? "own_pane_check_failed" : "adopt_own_pane_missed", ["host": "\(host.kind)", "blockers": blockers.map { "\($0.sessionPid)" }.joined(separator: ",")])
+      return false
+    }
+    for b in blockers {
+      guard let s = probe.snapshot(b.sessionPid), panes.contains(where: { s.pid == $0 || s.pgid == $0 }) else { return false }
+    }
+    audit("adopt_own_pane", ["panes": panes.map { "\($0)" }.joined(separator: ","), "host": "\(host.kind)"])
+    if hostSees, attachLocked() { return true }
+    if case .blocked = phase { return true }  // `refuseAttach` already showed its own card
+    if doubt.attachUnknown {  // tmux answered slowly: the usual wait and retry of an unanswered attach (`attachOrStart`), never a final stop
+      doubt.attachRetry = true
+      doubt.startWaitSince = options.awake()
+      audit("attach_unanswered", [:])
+      publish()
+      return true
+    }
+    // This host cannot watch a tmux pane: not a card (the agent is ours), and never a second agent beside it. Said plainly; the next launch
+    // (with the probe working) attaches.
+    audit("own_pane_not_attachable", ["host": "\(host.kind)"])
+    fail(.startFailed(Self.ownPaneRunningLine))
+    return true
+  }
+
+  static let ownPaneRunningLine = "Your agent is already running in Talos's background terminal, but Talos could not connect to it just now. Quit and reopen Talos to connect."
+
+  /// The pane pids of this app's own session on its own tmux socket, asked of tmux directly (`list-panes -a` on every server of this user, the
+  /// ones on our socket and in our session kept). nil: tmux was not asked or did not answer.
+  func ownPanePids() -> [Int32]? {
+    guard let tmux = options.directTmuxPath ?? options.tmuxPath, let socket = options.ownTmuxSocket, let all = probe.tmuxPanes(tmux: tmux) else { return nil }
+    return all.filter { ($0.socket as NSString).lastPathComponent == socket && $0.session == options.name }.map(\.panePid)
+  }
+
+  /// A Blocked card whose holders are all gone goes on by itself (#1827): the start is looked at again every `blockedLookEvery` seconds, without
+  /// a word in the log until it changes, and begins when nothing holds it. Never while the owner's Stop-it is under way (its own tick does that),
+  /// never over a Telegram holder or one the owner must decide on (a session Talos would not attach to stays blocked: it is in the check's inputs).
+  func blockedLookTick(_ now: Double) {
+    guard doubt.stopOthers == nil, options.takeoverCheck, now - doubt.blockedLookAt >= Self.blockedLookEvery else { return }
+    doubt.blockedLookAt = now
+    // cheap first: while every holder is still there, the full check (a `claude agents` call) is made only once a minute
+    if case .blocked(let shown) = phase,
+      !shown.contains(where: { $0.holderPid > 1 && probe.snapshot($0.holderPid) == nil }), now - doubt.blockedFullAt < Self.blockedFullEvery
+    { return }
+    doubt.blockedFullAt = now
+    let env = launchEnv()
+    guard let claude = resolveClaude(env: env) else { return }
+    guard TakeoverCheck.check(gatherTakeover(env: env, claude: claude)).isEmpty else { return }
+    audit("blocked_cleared", [:])
+    startColdLocked()
+  }
+
+  static let blockedLookEvery: Double = 5
+  static let blockedFullEvery: Double = 60
+
   func enterBlocked(_ shown: [TakeoverCheck.Blocker]) {
     var blockers = shown
     if doubt.stoppedOthers {
@@ -139,7 +205,7 @@ extension Supervisor {
   /// One look per tick while the targets leave. Gone: the start goes on. Still there after the grace: one SIGKILL; after twice the grace
   /// the owner is told it would not leave and nothing more is sent.
   func stopOthersTick(_ now: Double) {
-    guard var s = doubt.stopOthers else { return }
+    guard var s = doubt.stopOthers else { return blockedLookTick(now) }
     let alive = s.targets.filter { t in
       guard let snap = probe.snapshot(t.pid), !snap.zombie else { return false }  // a dead one waiting to be collected runs nothing
       return abs(snap.startTime - t.startTime) <= 1

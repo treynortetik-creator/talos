@@ -36,6 +36,15 @@ export function snoozeUntil(now: Date, tz: string, quiet: QuietWindow): Date {
   // Started inside quiet hours: the protocol knows when they end, including when that wall time is skipped by a DST gap.
   const quietEnd = nextQuietEnd(now, quiet, tz)
   if (quietEnd.getTime() !== now.getTime()) return quietEnd
+  // Started before quiet hours: walk to the first minute inside them and let the protocol say when they end, so an end
+  // wall time skipped by a DST gap lands on the real end (03:00) and not on the same wall time a day later.
+  if (quiet) {
+    let s = Math.floor(now.getTime() / 60_000) * 60_000 + 60_000
+    for (let i = 0; i < 48 * 60; i++, s += 60_000) {
+      const end = nextQuietEnd(new Date(s), quiet, tz)
+      if (end.getTime() !== s) return end
+    }
+  }
   const target = quiet?.end ?? '08:00'
   const [h, m] = target.split(':').map(Number) as [number, number]
   const want = h * 60 + m

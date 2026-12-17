@@ -19,9 +19,14 @@ function world(holdPollMs?: number) {
     tracked.n++
     return later(fn, ms)
   }
-  const seen = new Map<string, number>()
+  const seen = new Map<string, { at: number; seq: number }>()
   const host = {
-    store: { seenAt: (k: string) => seen.get(k), rememberSeen: (k: string) => void seen.set(k, clock.now()) },
+    store: {
+      seenAt: (k: string) => seen.get(k)?.at,
+      rememberSeen: (k: string) => void seen.set(k, { at: clock.now(), seq: 0 }),
+      seen: (k: string) => seen.get(k)?.seq,
+      remember: (k: string, seq: number) => void seen.set(k, { at: clock.now(), seq }),
+    },
     clock,
     log: { debug() {}, info() {}, warn() {}, error() {} },
     fanOut() {},

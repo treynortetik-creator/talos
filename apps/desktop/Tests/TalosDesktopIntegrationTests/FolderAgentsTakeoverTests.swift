@@ -25,7 +25,9 @@ private final class OldSessionHost: PtyHost, @unchecked Sendable {
   init(_ base: PtyHost, pane: Int32, marker: String?, read: MarkerRead? = nil) {
     (self.base, self.pane, self.marker, self.read) = (base, pane, marker, read)
   }
-  func markerRead(_ key: String) -> MarkerRead { read ?? (marker.map { .set($0) } ?? .absent) }
+  /// When set, answers the marker read instead of `read`: a tmux that answers slowly once and then well.
+  var readSequence: (@Sendable () -> MarkerRead)?
+  func markerRead(_ key: String) -> MarkerRead { readSequence?() ?? read ?? (marker.map { .set($0) } ?? .absent) }
   var kind: HostKind { base.kind }
   func start(executable: String, args: [String], env: [String: String], cwd: String) throws {
     try base.start(executable: executable, args: args, env: env, cwd: cwd)
@@ -51,6 +53,12 @@ private final class OldSessionHost: PtyHost, @unchecked Sendable {
   }
   func setMarker(_ key: String, _ value: String) { base.setMarker(key, value) }
   func marker(_ key: String) -> String? { key == "talos_launch" ? marker : nil }
+}
+
+private final class Counter: @unchecked Sendable {
+  private let lock = NSLock()
+  private var n = 0
+  func next() -> Int { lock.withLock { n += 1; return n } }
 }
 
 @Suite("Another agent already in the folder", .serialized)
@@ -163,6 +171,163 @@ struct FolderAgentsTakeoverTests {
     r.sup.attachOrStart(allowColdStart: false)
     #expect(r.wait(10) { r.sup.drain(); return r.sup.status.childPid == pane }, "\(r.phase()), \(r.audit)")
     #expect(!r.audit.contains("attach_refused"))
+  }
+
+  // MARK: #1827: the agent an earlier version of this app started is not "another agent"
+
+  /// Dante's Mac after 0.1.33 to 0.1.34: Main's claude, started by the old app in its own pane, held the channels, and the new app's cold start
+  /// treated it as a stranger: Blocked, and nothing recovered it. The pane is Talos's own (its launch marker, the agent folder): it is attached to.
+  @Test func theOwnPaneAnEarlierVersionStartedIsAdoptedAndNeverBlocksTheStart() throws {
+    let r = try Rig(.direct, scenario: "dev-dialog.sh")
+    defer { r.teardown() }
+    let old = try spawnClaude(r, cwd: r.agentDir)
+    try r.registerAgent(pid: old, cwd: r.agentDir)
+    r.sup.detach()
+    r.wrapHost = { OldSessionHost($0, pane: old, marker: "abc") }
+    r.makeSupervisor()
+    r.start()  // the cold start, not the launch-time attach: the path that blocked
+    #expect(r.wait(10) { r.sup.drain(); return r.sup.status.childPid == old }, "\(r.phase()), \(r.audit)")
+    #expect(r.audit.contains("adopt_own_pane host=direct panes=\(old)"), Comment(rawValue: r.audit))
+    #expect(!r.audit.contains(" blocked ") && blockers(r.phase()) == nil && r.starts.isEmpty, Comment(rawValue: r.audit))
+    #expect(ProcessInspect.alive(old), "it is attached to, not ended")
+  }
+
+  /// The update's own restart of an adopted CLI Main (the new app, a pane the old version started, Main's own CLAUDE_CONFIG_DIR in its env): the old
+  /// agent is ended, one new start follows it, and no card is ever shown. The thread agent beside it (another pane) is left alone.
+  @Test func theUpdatesRestartOfAnAdoptedPaneEndsTheOldAgentStartsOnceAndNeverBlocks() throws {
+    let r = try Rig(.direct, scenario: "dev-dialog.sh")
+    defer { r.teardown() }
+    let cfg = r.home + "/.claude"
+    let old = try r.spawn(
+      ["/usr/bin/env", "CLAUDE_CONFIG_DIR=" + cfg, "/usr/bin/perl", "-e", "setpgrp(0,0); exec @ARGV", "/bin/bash", oldKitClaude, "--channels", "server:talos-app"],
+      cwd: r.agentDir, commandLineHas: "old-kit/claude")
+    try r.registerAgent(pid: old, cwd: r.agentDir)
+    let thread = try r.spawn(["/bin/bash", oldKitClaude], cwd: NSTemporaryDirectory())
+    r.sup.detach()
+    r.wrapHost = { OldSessionHost($0, pane: old, marker: "abc") }
+    r.makeSupervisor()
+    r.sup.attachOrStart(allowColdStart: false)
+    #expect(r.wait(10) { r.sup.drain(); return r.sup.status.childPid == old }, "\(r.phase()), \(r.audit)")
+    r.sup.drain()
+    let answer = r.sup.restartMain(onto: "0123456789abcdef0123456789abcdef01234567")
+    #expect(answer == .started || answer == .refused || answer == .notYet, "\(answer)")
+    #expect(r.wait(30) { r.sup.tickNow(); return !ProcessInspect.alive(old) }, "the old agent is ended: \(r.audit)")
+    #expect(r.wait(30) { r.sup.tickNow(); return r.starts.count == 1 && blockers(r.phase()) == nil }, "one start, no card: \(r.phase()), \(r.audit)")
+    #expect(!r.audit.contains(" blocked "), Comment(rawValue: r.audit))
+    #expect(ProcessInspect.alive(thread), "a thread's own agent is not Main's business")
+  }
+
+  /// #1827 (R2-2): an attach that finds nothing says so, with the host and the cause, before any cold start: the next Blocked over a live pane is
+  /// then provable from the log.
+  @Test func anAttachThatFoundNothingIsInTheLogWithItsHostAndCause() throws {
+    let r = try Rig(.direct, scenario: "dev-dialog.sh")
+    defer { r.teardown() }
+    r.sup.attachOrStart(allowColdStart: false)
+    r.sup.drain()
+    #expect(r.audit.contains("attach_missed host=direct why=not_running") || r.audit.contains("attach_missed why=not_running host="), Comment(rawValue: r.audit))
+  }
+
+  // The host is the app's own terminal (the tmux probe failed earlier), but a tmux server of ours runs Main's old pane. tmux is asked directly.
+  private func terminalHostWithOwnPane(_ r: Rig, panes: @escaping @Sendable (Int32) -> [TmuxPane]?) throws -> Int32 {
+    let old = try spawnClaude(r, cwd: r.agentDir)
+    try r.registerAgent(pid: old, cwd: r.agentDir)
+    r.tuneOptions = {
+      $0.directTmuxPath = "/usr/bin/true"
+      $0.ownTmuxSocket = "talos"
+    }
+    r.sup.detach()
+    r.makeSupervisor()
+    r.agentsProbe.panesOverride = { panes(old) }
+    return old
+  }
+
+  @Test func withATerminalHostAndOurServerRunningMainsOwnPaneIsNeverBlockedAndNoSecondAgentStarts() throws {
+    let r = try Rig(.direct, scenario: "dev-dialog.sh")
+    defer { r.teardown() }
+    let old = try terminalHostWithOwnPane(r) { [TmuxPane(socket: "/private/tmp/tmux-501/talos", session: "agent", panePid: $0, cwd: r.agentDir)] }
+    r.start()
+    #expect(r.wait(10) { r.sup.tickNow(); return r.audit.contains("own_pane_not_attachable") }, "\(r.phase()), \(r.audit)")
+    #expect(blockers(r.phase()) == nil && !r.audit.contains(" blocked "), Comment(rawValue: r.audit))
+    #expect(stopReason(r.phase()) != nil, "said plainly, not a card: \(r.phase())")
+    #expect(r.starts.isEmpty, "no second agent beside the live one")
+    #expect(ProcessInspect.alive(old), "and it is not ended")
+  }
+
+  @Test func aHolderThatIsNotOurSessionsPanePidStillBlocksOnATerminalHost() throws {
+    let r = try Rig(.direct, scenario: "dev-dialog.sh")
+    defer { r.teardown() }
+    _ = try terminalHostWithOwnPane(r) { _ in [TmuxPane(socket: "/private/tmp/tmux-501/talos", session: "agent", panePid: 2_999_999, cwd: r.agentDir)] }
+    r.start()
+    #expect(r.wait(10) { foundBlock(r, .channels) || foundBlock(r, .folderAgent) }, "\(r.phase()), \(r.audit)")
+    #expect(!r.audit.contains("adopt_own_pane"))
+  }
+
+  @Test func aPaneOnSomeoneElsesSocketOrSessionIsNotOurs() throws {
+    let r = try Rig(.direct, scenario: "dev-dialog.sh")
+    defer { r.teardown() }
+    _ = try terminalHostWithOwnPane(r) { [TmuxPane(socket: "/private/tmp/tmux-501/default", session: "agent", panePid: $0, cwd: r.agentDir), TmuxPane(socket: "/private/tmp/tmux-501/talos", session: "w-trip", panePid: $0, cwd: r.agentDir)] }
+    r.start()
+    #expect(r.wait(10) { foundBlock(r, .channels) || foundBlock(r, .folderAgent) }, "\(r.phase()), \(r.audit)")
+  }
+
+  @Test func ifTmuxCannotBeAskedDirectlyTodaysBlockedStandsAndTheLogSaysWhy() throws {
+    let r = try Rig(.direct, scenario: "dev-dialog.sh")
+    defer { r.teardown() }
+    _ = try terminalHostWithOwnPane(r) { _ in nil }
+    r.start()
+    #expect(r.wait(10) { foundBlock(r, .channels) || foundBlock(r, .folderAgent) }, "\(r.phase()), \(r.audit)")
+    #expect(r.audit.contains("own_pane_check_failed"), Comment(rawValue: r.audit))
+  }
+
+  /// R3-1: tmux answered slowly once (the marker read timed out) while the own pane is being adopted at a cold start: that is a wait and a retry,
+  /// like any unanswered attach, never the final "Quit and reopen Talos" stop.
+  @Test func aMarkerReadThatTimesOutOnceIsAWaitNotAFinalStop() throws {
+    let r = try Rig(.direct, scenario: "dev-dialog.sh")
+    defer { r.teardown() }
+    let old = try spawnClaude(r, cwd: r.agentDir)
+    try r.registerAgent(pid: old, cwd: r.agentDir)
+    r.sup.detach()
+    let calls = Counter()
+    r.wrapHost = {
+      let h = OldSessionHost($0, pane: old, marker: "abc")
+      h.readSequence = { calls.next() == 1 ? .unknown : .set("abc") }
+      return h
+    }
+    r.makeSupervisor()
+    r.start()
+    r.sup.drain()
+    #expect(stopReason(r.phase()) == nil, "no final stop: \(r.phase()), \(r.audit)")
+    #expect(!r.audit.contains("own_pane_not_attachable"), Comment(rawValue: r.audit))
+    #expect(r.wait(20) { r.sup.tickNow(); return r.sup.status.childPid == old }, "the next look attaches: \(r.phase()), \(r.audit)")
+    #expect(r.starts.isEmpty && blockers(r.phase()) == nil)
+  }
+
+  /// The guard that keeps it honest: a channels holder that is NOT the pane's own process is still another agent.
+  @Test func aChannelsHolderThatIsNotTheSessionsPaneStillBlocks() throws {
+    let r = try Rig(.direct, scenario: "dev-dialog.sh")
+    defer { r.teardown() }
+    let pane = try r.spawn(["/bin/bash", oldKitClaude], cwd: r.agentDir)
+    let stranger = try spawnClaude(r, cwd: r.agentDir)
+    try r.registerAgent(pid: stranger, cwd: r.agentDir)
+    r.sup.detach()
+    r.wrapHost = { OldSessionHost($0, pane: pane, marker: "abc") }
+    r.makeSupervisor()
+    r.start()
+    #expect(r.wait(10) { foundBlock(r, .channels) || foundBlock(r, .folderAgent) }, "\(r.phase()), \(r.audit)")
+    #expect(!r.audit.contains("adopt_own_pane") && r.sup.status.childPid != pane)
+  }
+
+  /// A Blocked card whose holders are all gone continues by itself on the next look, with nobody pressing anything.
+  @Test func aBlockedStartWhoseHoldersAreAllGoneContinuesByItself() throws {
+    let r = try Rig(.direct, scenario: "dev-dialog.sh")
+    defer { r.teardown() }
+    let old = try spawnClaude(r, cwd: r.agentDir)
+    r.start()
+    #expect(r.wait(10) { foundBlock(r, .folderAgent) }, "\(r.phase())")
+    #expect(r.starts.isEmpty)
+    kill(old, SIGKILL)  // ended by hand, as on Dante's Mac
+    #expect(r.wait(30) { r.sup.tickNow(); return r.starts.count == 1 && blockers(r.phase()) == nil }, "\(r.phase()), \(r.audit)")
+    #expect(r.audit.contains("blocked_cleared"), Comment(rawValue: r.audit))
   }
 
   // MARK: a leftover Telegram connector

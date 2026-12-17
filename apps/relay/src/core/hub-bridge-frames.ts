@@ -60,6 +60,7 @@ export type BridgeFramesCtx = {
   clearQueuedTimer(msgId: string): void
   clearThreadQueued(threadId: string): void
   clearDerivedQueued(threadId: string): void
+  relabelQueued(): void
 }
 
 export const bridgeFrames = {
@@ -179,7 +180,10 @@ export const bridgeFrames = {
         // WP-V1 (core/health.ts) reads it through a bridge handler; the relay keeps the last one (V2.3, rule 1)
         this.d.store.setState('health_beat', JSON.stringify(frame.beat))
         // Main's state is in presence (the app's sign-in banner): a change goes out at once
-        if (noteBridgeMain(this.d.store, frame.beat.main)) this.broadcastPresence()
+        if (noteBridgeMain(this.d.store, frame.beat.main)) {
+          this.broadcastPresence()
+          this.relabelQueued()
+        }
         return
       case 'history.page': {
         const ref = this.historyReqs.get(frame.request_id)

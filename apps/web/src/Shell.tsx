@@ -180,7 +180,7 @@ export function Shell() {
               className={cn(
                 'mx-auto min-h-0 w-full flex-1 overscroll-contain',
                 // the terminal wants the whole width; every other screen reads best in a column
-                onTerminal ? 'max-w-none' : 'max-w-[760px] lg:max-w-[760px]',
+                onTerminal ? 'max-w-none' : inThread ? 'max-w-[var(--chat-w,760px)]' : 'max-w-[760px] lg:max-w-[760px]',
                 'overflow-y-auto',
               )}
               id="main"

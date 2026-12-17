@@ -30,6 +30,7 @@ import { BugReportsSection, ReportProblem } from './BugReportsSection.tsx'
 import { DeveloperSection } from './DeveloperSection.tsx'
 import { MediaRetentionSection } from './MediaRetentionSection.tsx'
 import { MemoryFoldersSection } from './MemoryFoldersSection.tsx'
+import { OpenSourceLicenses } from './OpenSourceLicenses.tsx'
 import { NOT_CONNECTED_LINE, useWriteBlock } from './offline.ts'
 import { ShortcutsSection } from './ShortcutsSection.tsx'
 import { AccountSection, AppearanceSection, ApprovalsSection, NotificationsSection } from './sections.tsx'
@@ -138,8 +139,13 @@ export const WRITES_SYNCED_CONFIG = [
   'developer',
 ]
 
-function AboutSection() {
-  return <AboutBuild />
+export function AboutSection() {
+  return (
+    <div className="flex flex-col gap-6">
+      <AboutBuild />
+      <OpenSourceLicenses />
+    </div>
+  )
 }
 
 export function useSections(): Def[] {

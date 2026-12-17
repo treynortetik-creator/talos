@@ -373,9 +373,22 @@ export class StopWatch implements StopPort {
     }
     const now = this.d.clock.now()
     const hit = this.found.get(thread)
-    if (hit && hit.session === session && (hit.path || now - hit.at < 60_000)) return hit.path
+    if (hit && hit.session === session) {
+      // a path found earlier that is gone (the folder was renamed or the file moved) is looked for again, by session id
+      if (hit.path && !pathExists(hit.path)) this.found.delete(thread)
+      else if (hit.path || now - hit.at < 60_000) return hit.path
+    }
     const path = findTranscript(claudeDir, session)
     this.found.set(thread, { session, path, at: now })
     return path
+  }
+}
+
+function pathExists(path: string): boolean {
+  try {
+    statSync(path)
+    return true
+  } catch {
+    return false
   }
 }

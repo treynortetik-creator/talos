@@ -139,9 +139,11 @@ final class SupervisorController: ObservableObject {
     var has: [String]?
     let located = Self.locateTmux(env: env)
     var foundTmux = located.path
-    // The probe did not answer in time, which says nothing about tmux, and a server of ours is alive (a pane Main from before): this launch
+    // The probe did not answer in time (or the owner's tmux failed it some other way), and a server of ours is alive (a pane Main from before): this launch
     // attaches through tmux, as it always did, rather than leave that pane unwatched.
-    if foundTmux == nil, let c = located.check, c.timedOut, let t = located.tried, TmuxServerCheck.runs(socket: socket) { foundTmux = t }
+    if foundTmux == nil, let c = located.check, let t = located.tried,
+      TmuxRescue.apply(c, tmux: t, bundledDir: BundledTools.dir, ownServerRuns: !c.works && TmuxServerCheck.runs(socket: socket), auditPath: Self.auditPath)
+    { foundTmux = t }
     // The bundled tmux crashed on start (#1386): Main moves to the SDK by itself, and the owner gets one plain line (below, after the supervisor exists).
     var tmuxFallbackLine: String?
     if let c = located.check, !c.works, TmuxHealth.isBundled(located.tried ?? "", dir: BundledTools.dir) {
@@ -180,6 +182,7 @@ final class SupervisorController: ObservableObject {
     opts.readsSdkLive = true
     opts.configKnownUnreadable = start.unreadable
     opts.ownTmuxSocket = socket  // "is our tmux server alive?" is a ps look at this socket, whatever host the probe left us with
+    opts.directTmuxPath = foundTmux ?? located.tried  // asked for our own pane even when its probe failed
     opts.tmuxPath = foundTmux  // the takeover check asks every tmux server of this user which panes run in the agent folder
     opts.resetHold = { [box] on in box.manager?.holdForReset(on) }  // the thread sessions' manager holds still while the server is reset
     let sup = Supervisor(options: opts, host: host, probe: probe)

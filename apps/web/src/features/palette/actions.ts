@@ -1,5 +1,7 @@
 // The one dispatcher: the keyboard (Shell) and the palette both run a keymap entry's `act` through here.
 // Nothing here answers a card. Needs-you only OPENS /card/:id; the answer is that card's own buttons.
+
+import { cycleChatWidth } from '../../lib/chatWidth.ts'
 import { type ActionSpec, numberedThreads } from '../../lib/keymap.ts'
 import type { PaletteMode } from './store.ts'
 
@@ -60,6 +62,9 @@ export function runAction(act: ActionSpec, ctx: ActionCtx): boolean {
           return true
         case 'close':
           ctx.closeDetail()
+          return true
+        case 'chatWidth':
+          cycleChatWidth()
           return true
         case 'bugReport':
           ctx.openBugReport()

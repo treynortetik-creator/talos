@@ -1,5 +1,5 @@
 // Drop files on the chat -> the composer's attach flow; upload failures say why; paste image still attaches.
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Composer } from '../../src/features/composer/Composer.tsx'
 import { DropZone } from '../../src/features/composer/DropZone.tsx'
@@ -68,6 +68,21 @@ describe('drop to attach', () => {
     mount()
     fireEvent.dragEnter(screen.getByTestId('zone'), { dataTransfer: dt([]) })
     expect(screen.queryByTestId('drop-overlay')).toBeNull()
+  })
+
+  it('a computer with a mouse whose primary pointer reads coarse can still drop files (#1690)', () => {
+    vi.stubGlobal(
+      'matchMedia',
+      (q: string) =>
+        ({ matches: q === '(pointer: coarse)' || q === '(any-pointer: fine)', media: q }) as MediaQueryList,
+    )
+    const { client } = mount()
+    const up = vi.spyOn(client, 'uploadMedia')
+    const zone = screen.getByTestId('zone')
+    const ev = createEvent.drop(zone, { dataTransfer: dt([file('a.txt')]) })
+    fireEvent(zone, ev)
+    expect(ev.defaultPrevented).toBe(true) // else the browser navigates away to the file
+    expect(up).toHaveBeenCalled()
   })
 
   it('applies the same size limit as the + button', async () => {

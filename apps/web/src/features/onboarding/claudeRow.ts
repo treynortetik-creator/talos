@@ -18,6 +18,12 @@ export function claudeRow(report: ReadinessReport | null, computer: string, need
   if (needsSignIn || account.signedIn === false)
     return { status: 'Sign in', detail: account.problem ?? `Sign in to Claude on ${computer}.` }
   if (account.problem) return { status: 'Needs attention', detail: account.problem }
+  // The probe finished, found Claude and a signed-in account, but `--version` gave nothing readable: say so, never sit on Checking…
+  if (claude.tooOld === null && account.signedIn === true)
+    return {
+      status: 'Needs attention',
+      detail: `Talos found Claude on ${computer} but could not read its version. Run \`claude --version\` there; if it fails, reinstall or update Claude Code, then choose Check again.`,
+    }
   if (claude.tooOld !== false || !account.signedIn || !account.planLabel) return { status: 'Checking…' }
   return { status: 'Ready', detail: account.planLabel }
 }

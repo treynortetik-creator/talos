@@ -136,6 +136,7 @@ Watch paths (`apps/relay/test/deploy-watch.test.ts` reads this block and checks 
 /apps/bridge/package.json
 /e2e/package.json
 /scripts/version.mjs
+/THIRD_PARTY_NOTICES.md
 /.dockerignore
 ```
 

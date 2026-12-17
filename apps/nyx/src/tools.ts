@@ -385,9 +385,11 @@ export async function nyxPropose(c: pg.PoolClient, userId: string, a: Record<str
     if (a.new !== true) bad('give page_id, or new: true for a new page');
     if (place === 'team') {
       const name = str(a.team, 'team', true)!;
-      const t = (await c.query('select id from nyx.teams where lower(name) = lower($1) and id <> $2', [name, COMPANY_TEAM])).rows[0];
-      if (!t) bad('You are not in a team with that name.');
-      teamId = t.id;
+      const ts = (await c.query('select id from nyx.teams where lower(name) = lower($1) and id <> $2 limit 2', [name, COMPANY_TEAM])).rows;
+      if (!ts.length) bad('You are not in a team with that name.');
+      // org teams may share a display name (migration 041): never guess which one the proposal belongs to
+      if (ts.length > 1) bad('More than one of your teams has that name. Ask your admin to rename one, or propose from the web app.');
+      teamId = ts[0].id;
     }
     if (!str(ch.title, 'changes.title') || !str(ch.body, 'changes.body')) bad('a new page needs changes.title and changes.body');
   }

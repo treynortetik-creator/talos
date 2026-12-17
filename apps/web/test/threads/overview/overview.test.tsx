@@ -743,3 +743,23 @@ describe('saving a padded thread name', () => {
     expect(savedName()).toBe('Journey')
   })
 })
+
+describe('recent activity', () => {
+  it('keeps the latest owner activity visible after five system rows', () => {
+    const c = seed()
+    const rows = Array.from({ length: 6 }, (_, i) => ({
+      id: `m_01JBF3V7Q8K2M4N6P8R0S2T4A${i}`,
+      thread_id: 'trip',
+      author: i === 0 ? ('owner' as const) : ('system' as const),
+      kind: 'text' as const,
+      format: 'plain' as const,
+      attachments: [],
+      via: 'app' as const,
+      created_at: new Date(Date.UTC(2026, 9, 6, 12, i)).toISOString(),
+      text: i === 0 ? 'Book the train' : 'Status update',
+    }))
+    c.store.setState((s) => ({ messages: { ...s.messages, trip: rows } }))
+    page(c)
+    expect(screen.getByTestId('overview-recent-panel').textContent).toContain('Book the train')
+  })
+})

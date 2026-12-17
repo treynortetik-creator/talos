@@ -18,8 +18,11 @@ class Audio extends EventTarget {
   defaultPlaybackRate = 1
   failNext = false
   failAlways = false
+  /** A clip's play() is refused (no audio permission): the queue shows Play. */
+  refuse = false
   load() {}
   play() {
+    if (this.refuse && !this.src.startsWith('data:')) return Promise.reject(new DOMException('no', 'NotAllowedError'))
     if ((this.failNext || (this.failAlways && this.src.includes('bad'))) && !this.src.startsWith('data:')) {
       this.failNext = false
       return Promise.reject(new DOMException('bad clip', 'NotSupportedError'))
@@ -192,6 +195,31 @@ describe('DriveController', () => {
     t.advance(30_000)
     expect(t.spoken).toEqual([])
     expect(t.queue.store.getState().current?.url).toBe('/media/md_01JBF3V7Q8K2M4N6P8R0S2T4AA')
+  })
+
+  it('a blocked clip is dropped once the phone voice has read its reply: Play does not say it again', async () => {
+    const t = setup()
+    t.drive.watch()
+    t.drivingOn()
+    await t.queue.unlock()
+    t.audio.refuse = true
+    const textId = id()
+    t.push({ id: textId, seq: 10, text: 'The reply text.' })
+    t.push({
+      seq: 11,
+      kind: 'voice_note',
+      attachments: [voiceAtt('md_01JBF3V7Q8K2M4N6P8R0S2T4AF')],
+      reply_to: textId,
+    } as Partial<MessageT>)
+    await new Promise((r) => setTimeout(r, 20))
+    expect(t.queue.store.getState().blocked).toBe(true)
+    t.advance(21_000)
+    expect(t.spoken).toEqual(['The reply text.'])
+    t.audio.refuse = false
+    t.queue.play()
+    await new Promise((r) => setTimeout(r, 20))
+    const q = t.queue.store.getState()
+    expect({ playing: q.playing, current: q.current?.replyTo ?? null }).toEqual({ playing: false, current: null })
   })
 
   it('no voice within 20 s: the phone reads the plain text aloud', () => {

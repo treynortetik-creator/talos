@@ -397,7 +397,7 @@ export function apiRoutes(): Hono<AppEnv> {
     if (!integrationEnabled(r, conn.integration))
       return c.json({ ok: false, detail: 'This integration is switched off.' })
     if (mod.poll) {
-      const out = await pollConnection(r, conn)
+      const out = await pollConnection(r, conn, { join: true })
       await idle(r)
       return c.json(
         out.ok ? { ok: true, detail: `Checked just now. ${out.count} new item(s).` } : { ok: false, detail: out.error },

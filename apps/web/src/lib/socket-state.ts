@@ -9,6 +9,11 @@ import type { OutboxEntry } from './socket-types.ts'
 import { isUpdateNote } from './unknownFrames.ts'
 import { quietUnread } from './unreadUpdate.ts'
 
+/** The first change after a quiet spell is saved after this long. */
+const SAVE_DEBOUNCE_MS = 250
+/** While changes keep coming, the cache is written at most this often (T3 Code keeps an open thread's cache to one write per interval). */
+const SAVE_STEADY_MS = 5000
+
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v)
 
@@ -53,8 +58,28 @@ export function createSocketState(c: SocketCtx) {
   const { cacheLimit, listeners, meta, set, setMeta, storage, store } = c
 
   // ---- persistence of the render cache ------------------------------------------------------------------------
+  // The slices the last write saw, and when it ran: a store change that touched none of them (a connection tick, a typing
+  // indicator) writes nothing, and a busy stream writes at most once per SAVE_STEADY_MS (the newest state wins).
+  let lastWritten: ReadonlyArray<unknown> | null = null
+  let lastWriteAt = 0
+  const persistedSlices = (s: ClientState): ReadonlyArray<unknown> => [
+    s.messages,
+    s.threads,
+    s.config,
+    s.cards,
+    s.inbox,
+    s.unread,
+    s.readUpto,
+    s.statuses,
+    s.appStates,
+    s.lastSeq,
+  ]
   const writeSnapshot = (sync = false) => {
     const s = store.getState()
+    const slices = persistedSlices(s)
+    if (!sync && lastWritten?.every((v, i) => v === slices[i])) return
+    lastWritten = slices
+    lastWriteAt = Date.now()
     // fromEntries defines own keys, so a thread id such as `__proto__` cannot reach the prototype.
     const messages: Record<string, MessageT[]> = Object.fromEntries(
       Object.entries(s.messages).map(([t, list]) => [t, list.slice(-cacheLimit)]),
@@ -77,11 +102,15 @@ export function createSocketState(c: SocketCtx) {
   const scheduleSave = () => {
     // The store outlives close(): a state change after a sign-out or a 401 wipe must not write the chats back.
     if (c.closed || c.saveTimer) return
+    const slices = persistedSlices(store.getState())
+    if (lastWritten?.every((v, i) => v === slices[i])) return // nothing saved changed: no timer at all
+    // Quiet for a while: save soon (250 ms). Right after a write: wait until SAVE_STEADY_MS after it.
+    const wait = Math.max(SAVE_DEBOUNCE_MS, lastWriteAt + SAVE_STEADY_MS - Date.now())
     c.saveTimer = setTimeout(() => {
       c.saveTimer = null
       if (c.closed) return
       writeSnapshot()
-    }, 250)
+    }, wait)
   }
   /**
    * Write a pending snapshot now. The 250 ms timer is a debounce, not a promise: a reload, tab close or swipe-away inside

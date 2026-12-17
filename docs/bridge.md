@@ -15,6 +15,7 @@ apps/bridge/scripts/install.sh --agent-dir <agent folder> --relay-url https://<y
   an example (with your system time zone, and `sdk_default: true` when there is no `supervisor.json` yet, so a new install starts Main and threads on the SDK), `bridge.env`. Linux and WSL have no Settings switch for the runtime yet: to
   go back to the CLI, remove `sdk_default` from `config.json` (Main and threads) or set `"main": {"runtime": "cli"}` in
   `supervisor.json` (Main only), then restart Talos.
+- `main_flags` in `supervisor.json` (`model`, `effort`) is what `/model x` and `/effort x` on the phone save. While it is set it wins over any `--model` or `--effort` in `args`, including `default` and `auto`, which leave the flag out; the supervisor logs a warning once when it does. Remove `main_flags` to use your own flags.
 - Merges a `talos-app` server into `<agent folder>/.mcp.json` and leaves every other server alone. **Never** user scope
   (`~/.claude`): that would start a bridge in every Claude Code session you ever open.
 - Prints `BRIDGE_PUBKEY=...`. Put that line into the relay's environment and redeploy.

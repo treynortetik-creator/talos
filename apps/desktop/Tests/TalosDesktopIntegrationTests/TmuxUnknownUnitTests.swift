@@ -49,6 +49,34 @@ struct TmuxUnknownUnitTests {
     return s
   }
 
+  /// #1827 (B): the option names a pane that is gone (made again since), the session has one live pane: it is found, not "not running".
+  @Test func aStalePaneOptionDoesNotMakeALiveSessionNotRunning() {
+    let s = Script()
+    s.reply = { argv in
+      if argv.contains("show-option") || argv.contains("show-options") { return Script.ok("%1") }
+      if argv.contains("list-panes") { return Script.ok("%7\n") }
+      if argv.contains("display-message") {
+        return argv.contains("%7") ? Script.ok(self.row(pid: getpid()).replacingOccurrences(of: "%1", with: "%7")) : Script.fail("can't find pane: %1")
+      }
+      return Script.ok("")
+    }
+    let (h, _) = host(s)
+    #expect(h.attachState() == .running, "calls: \(s.calls.map(\.argv))")
+    #expect(h.childPid == getpid())
+  }
+
+  @Test func aStalePaneOptionWithSeveralLivePanesIsNeverGuessed() {
+    let s = Script()
+    s.reply = { argv in
+      if argv.contains("show-option") || argv.contains("show-options") { return Script.ok("%1") }
+      if argv.contains("list-panes") { return Script.ok("%7\n%8\n") }
+      if argv.contains("display-message") { return Script.fail("can't find pane: %1") }
+      return Script.ok("")
+    }
+    let (h, _) = host(s)
+    #expect(h.attachState() != .running)
+  }
+
   private func launchFiles(_ dir: String) -> Int { ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).count }
 
   // MARK: R1-1 the launch commands are three-valued

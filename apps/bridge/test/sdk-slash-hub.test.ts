@@ -177,3 +177,26 @@ describe('the phone’s compact action', () => {
     expect(wakeOf(t.home, 'work')).toBeNull()
   })
 })
+
+test('each acknowledged SDK slash command survives until the runner reads it', async () => {
+  const t = setup()
+  writeFileSync(
+    join(t.home, 'workers.json'),
+    JSON.stringify({
+      v: 1,
+      supervisor: { pid: 1, heartbeat_at: new Date(NOW).toISOString(), workers_supported: true, reads_control: true },
+      threads: {},
+    }),
+  )
+  const accepted: string[] = []
+  for (const args of ['keep the plan', 'keep the summary']) {
+    const id = t.run({ command: 'compact', args })
+    await Promise.resolve()
+    expect(t.result(id)).toBeDefined()
+    if ((t.result(id) as { ok?: boolean } | undefined)?.ok) accepted.push(`/compact ${args}`)
+  }
+  expect(accepted.length).toBeGreaterThan(0)
+  const received = []
+  for (let i = 0; i < accepted.length; i++) received.push(wakeOf(t.home, 'work')?.text)
+  expect(received).toEqual(accepted)
+})

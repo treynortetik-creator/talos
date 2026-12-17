@@ -426,6 +426,18 @@ describe('the undo card', () => {
     expect(res?.ok === false && res.why).toContain("the thread's session is busy")
   })
 
+  test("a dedicated thread whose folder is main's: the card says Main shares it; an isolated folder says nothing", async () => {
+    const shared = await setup({ dedicated: true, mainIsRepo: true })
+    modIdle(shared.hh)
+    workers(shared.hh, 'idle', shared.r)
+    const card = await propose(shared.hh, shared.id)
+    expect(card.body).toContain('This folder is shared with Main')
+    await shared.hh.stop()
+    h = undefined
+    const alone = await setup()
+    expect((await propose(alone.hh, alone.id)).body).not.toContain('shared with')
+  })
+
   test('untracked files Talos cannot prove new, and nothing else to put back: says so, never "nothing to undo"', async () => {
     const { hh, r, id } = await setup()
     writeFileSync(join(r, 'a.txt'), 'a\n') // the edit is undone by hand: only the new files are left

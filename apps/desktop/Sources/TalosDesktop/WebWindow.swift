@@ -329,13 +329,13 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
   }
 
   /// A web process that stopped answering can't be reloaded in place (OBSERVED: the load never starts), so the view is
-  /// replaced: a new view on the same configuration and data store gets a fresh web process; the old one is released.
+  /// replaced: a new view on the same configuration and data store gets a fresh web process, and the old view is retired
+  /// (#1868: a released view's process can linger for good, holding hundreds of MB beside the new one).
   private func replaceWebView() {
     guard let relay, let w = window else { return }
     let fresh = makeWebView()
     w.contentView = fresh
-    webView?.navigationDelegate = nil
-    webView?.uiDelegate = nil
+    if let old = webView { retireWebView(old) }
     webView = fresh
     pageReady = false
     replaced = true
@@ -344,9 +344,15 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     fresh.load(URLRequest(url: relay.url))
   }
 
+  /// Ends a replaced view: its page, its delegates and its web process. Tests swap it for a recorder.
+  var retireWebView: (WKWebView) -> Void = { $0.retire() }
+  /// The clock the hang check waits on; tests make it instant.
+  var hangSleep: @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) }
+
   /// A web-content crash while the window is hidden can go unannounced (OBSERVED: no delegate call reaches us, and a
-  /// pending script never answers). So every 1.5 s, when nothing is loading, the app asks the page for `1`; no answer within
-  /// 1 s twice in a row means the page is gone and it reloads. A healthy page answers in milliseconds.
+  /// pending script never answers). So every 1.5 s, when nothing is loading and no check is running, the app starts a hang
+  /// check (`PageHangJudge`: two probes 8 s apart, so a busy page that answers late is left alone). A healthy page answers
+  /// in milliseconds and frees the next tick; only a page silent for 18 s is replaced, so a dead one goes in about 19.5 s.
   private func startWatchdog() {
     watchdog?.invalidate()
     watchdog = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
@@ -354,34 +360,28 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     }
   }
 
-  private var missedBeats = 0
   private var beatInFlight = false
 
   private func heartbeat() {
     guard let wv = webView, !wv.isLoading, !beatInFlight else { return }
     beatInFlight = true
-    var answered = false
-    wv.evaluateJavaScript("1") { [weak self] _, error in
-      Task { @MainActor in
-        answered = true
-        guard let self else { return }
-        self.beatInFlight = false
-        if error == nil { self.missedBeats = 0 }
-      }
-    }
-    Task { @MainActor [weak self] in
-      try? await Task.sleep(nanoseconds: 1_000_000_000)
-      guard let self, !answered else { return }
-      self.beatInFlight = false
-      self.missedBeats += 1
-      if self.missedBeats >= 2 {
-        self.missedBeats = 0
-        self.pageReady = false
-        self.loadFailed = true
-        self.replaceWebView()
-      }
-    }
+    Task { @MainActor [weak self] in await self?.judgeHang(of: wv) }
   }
+
+  private func judgeHang(of wv: WKWebView) async {
+    let hung = await PageHangJudge.isHung(
+      send: { answered in wv.evaluateJavaScript("1") { _, _ in MainActor.assumeIsolated { answered() } } },
+      sleep: hangSleep)
+    beatInFlight = false
+    guard hung, webView === wv else { return }  // a view replaced meanwhile is not judged by the old answer
+    pageReady = false
+    loadFailed = true
+    replaceWebView()
+  }
+
+  func isCurrentView(_ v: WKWebView?) -> Bool { v != nil && v === webView }  // a retired page must not set pageReady/signedIn
+  func heartbeatForTest() async { if let wv = webView { await judgeHang(of: wv) } }
+  var currentWebViewForTest: WKWebView? { webView }
 
   /// Closing only hides the window; the page keeps running.
   func windowShouldClose(_ sender: NSWindow) -> Bool {

@@ -71,6 +71,13 @@ describe('ClaudeAdapterV2 native resume history', () => {
     assert.equal(claudeResumeSessionAt(messages), head)
   })
 
+  it('steps back over a steer stored only as a queued command before the abort rows', () => {
+    const steer = { ...entry('steer', 'user', 'Also do this'), isQueuedCommand: true }
+    const stop = entry('stop', 'user', '[Request interrupted by user]')
+    assert.equal(claudeResumeSessionAt([prompt, entry('reply', 'assistant', 'Working'), steer, stop]), 'reply')
+    assert.equal(claudeResumeSessionAt([prompt, steer]), undefined)
+  })
+
   it('recognizes history that ends on a failed request', () => {
     const failed = {
       uuid: 'failed',

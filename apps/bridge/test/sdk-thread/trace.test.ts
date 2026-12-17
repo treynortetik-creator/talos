@@ -301,3 +301,21 @@ describe('what the trace says about the session’s start and a refused tool', (
     expect(JSON.stringify(r)).not.toContain('secret words')
   })
 })
+
+describe('a turn the SDK reports as failed', () => {
+  it('shows a failed turn in Behind the curtain when the SDK reports HTTP 429', async () => {
+    const { toRow } = await import('../../../web/src/features/curtain/logic.ts')
+    const s = store(home())
+    s.append('trip', {
+      type: 'result',
+      subtype: 'success',
+      terminal_reason: 'completed',
+      is_error: false,
+      api_error_status: 429,
+    })
+    const [event] = s.page('trip', 0, 10).events
+    if (!event) throw new Error('missing turn result')
+    const row = toRow(event, new Map(), new Map())
+    expect(row.chip?.text).toBe('Failed')
+  })
+})

@@ -516,7 +516,7 @@ export class PermissionRelay {
         cardUpdateFrame(ctx.clock.now(), {
           card_id: row.id,
           state: 'done',
-          result: { ok: true, text: 'Sent to Claude Code', at: new Date(ctx.clock.now()).toISOString() },
+          result: { ok: true, text: 'Answered', at: new Date(ctx.clock.now()).toISOString() },
         }),
       )
       .catch((e) => ctx.log.warn('card.update not sent', { error: (e as Error).message }))

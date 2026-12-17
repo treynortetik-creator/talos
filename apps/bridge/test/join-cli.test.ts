@@ -1484,9 +1484,9 @@ console.log('done')
     )
     expect(r.ok).toBe(false)
     // rolled back (it was refused before): the old key and the h2 address are back, nothing half done
-    // the same key, now stamped for the address it is used with
+    // the same key, still stamped for the host it was made for
     expect(fields(home).public).toBe(JSON.parse(keyA).public)
-    expect(fields(home).for_host).toBe('h2.example.com')
+    expect(fields(home).for_host).toBe('a.example.com')
     expect(readFileSync(join(home, 'bridge.env'), 'utf8')).toBe(env0)
     expect(existsSync(join(home, 'join.swap'))).toBe(false)
     expect(existsSync(join(home, 'bridge.key.replaced'))).toBe(false)
@@ -1496,11 +1496,12 @@ console.log('done')
       home,
     })
     expect(ok.json.ok).toBe(true)
-    expect(fields(home, 'bridge.key.replaced').for_host).toBe('h2.example.com')
+    // key A was only ever enrolled at a, so that is the host it is kept for, not the intermediate h2
+    expect(fields(home, 'bridge.key.replaced').for_host).toBe('a.example.com')
     expect(fields(home, 'bridge.key.replaced').public).toBe(JSON.parse(keyA).public)
     const undo = await run(['join', '--undo', '--json'], { home })
-    expect(undo.json).toMatchObject({ ok: true, host: 'h2.example.com' })
-    expect(JSON.parse(readFileSync(join(home, 'bridge.key'), 'utf8')).public).toBe(JSON.parse(keyA).public)
+    expect(undo.json.ok).toBe(false) // h2 never enrolled key A, so undo does not claim it did
+    expect(JSON.parse(readFileSync(join(home, 'bridge.key'), 'utf8')).public).not.toBe(JSON.parse(keyA).public)
   })
 
   test('R4-2 an address in bridge.env that is not a URL stops a change of server before anything is written or sent', async () => {

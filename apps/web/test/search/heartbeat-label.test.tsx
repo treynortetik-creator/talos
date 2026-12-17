@@ -38,6 +38,28 @@ describe('thread list preview', () => {
   })
 })
 
+describe('thread list preview text (#1684)', () => {
+  it('keeps every character of a plain-text message', () => {
+    expect(lastLine(msg({ text: 'Renamed MAX_RETRIES in user_service.py' }))).toBe(
+      'Renamed MAX_RETRIES in user_service.py',
+    )
+    expect(lastLine(msg({ text: 'Fixed issue #42: 5 > 3, ~/notes' }))).toBe('Fixed issue #42: 5 > 3, ~/notes')
+  })
+  it('drops only markup in a markdown message', () => {
+    expect(
+      lastLine(msg({ format: 'markdown', text: '## *Title*\n> **bold** and `code`, see [docs](https://x.y)' })),
+    ).toBe('Title bold and code, see docs')
+    expect(lastLine(msg({ format: 'markdown', text: 'Renamed MAX_RETRIES in _user_service_.py, #42 and 5 > 3' }))).toBe(
+      'Renamed MAX_RETRIES in user_service.py, #42 and 5 > 3',
+    )
+  })
+  it('labels an app view row', () => {
+    expect(lastLine(msg({ author: 'app', kind: 'app', text: undefined, app: { label: 'Sales chart' } as never }))).toBe(
+      'Sales chart',
+    )
+  })
+})
+
 describe('search results', () => {
   it('attributes a heartbeat hit to "Heartbeat", not "System"', async () => {
     const hit: SearchHitT = {

@@ -429,6 +429,14 @@ export function createVoiceQueue(opts: {
     },
     removeReply(replyTo) {
       set({ pending: store.getState().pending.filter((i) => i.replyTo !== replyTo) })
+      // The clip that is loaded but not playing (Play is showing after a refused start) is dropped too: the phone voice
+      // has read this reply, and a later Play must not say it again.
+      const cur = store.getState().current
+      if (cur && cur.replyTo === replyTo && !store.getState().playing) {
+        audio.pause()
+        set({ blocked: false })
+        next()
+      }
     },
     skip() {
       if (!store.getState().current) return

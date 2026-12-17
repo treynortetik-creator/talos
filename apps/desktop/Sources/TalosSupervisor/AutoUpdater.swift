@@ -13,7 +13,8 @@ import TalosDesktopCore
 ///      install.sh --check-only: codesign, Gatekeeper, the Developer ID team), the bridge checkout checked clean and the release's
 ///      public commit fetched into it (nothing moves yet). All the slow work happens here, while the sessions may be busy. A refusal
 ///      is said once per version and reason, and a failed release is not tried again for a day; a fetch that fails is only logged.
-///   4. It waits for quiet (`look`: every session quiet, no background work), `quietLooks` looks in a row, for at most `quietCap`.
+///   4. It waits for quiet (`look`: every session quiet, no background work), `quietLooks` looks in a row; an agent still mid-turn gets
+///      `AutoUpdate.graceWindow` (AutoUpdaterGrace.swift), then the update goes anyway: it never gives up and waits again (#1827).
 ///   5. The 2-minute notice in the default thread. A message from the owner in it (`ownerActivity` changes) or a look that is not
 ///      quiet postpones the update by `postponeFor`; then it waits for quiet again.
 ///   6. `auto-update-apply.sh --prepare` (a copy) moves the checkout to the release's commit and installs its packages; the app waits.
@@ -84,6 +85,8 @@ public final class AutoUpdater: @unchecked Sendable {
     public var offerClone: @Sendable (_ clone: String, _ version: String) -> Void = { _, _ in }
     /// Why the Mac is not quiet now (empty: quiet): sessions and background work.
     public var look: @Sendable () -> [String]
+    /// #1827: one line into one thread (`talos-app post` to that thread). The updater tells each thread it restarted, once, after the update.
+    public var postToThread: @Sendable (_ thread: String, _ text: String) -> Bool = { _, _ in true }
     /// The launch catch-up's own look (#1484): `look`, except that a thread session's stale hold falls through. nil: `look`.
     public var catchupLook: (@Sendable () -> [String])?
     /// A fingerprint of the unsent text in Main's box as it reads now (never the text); nil when unreadable. Same fingerprint, same text.
@@ -122,6 +125,8 @@ public final class AutoUpdater: @unchecked Sendable {
     /// #1806: restarts the launchd helper if it runs other code than `head` (nil: nothing done); `helperBusy`: an SDK turn is running.
     public var restartStaleHelper: @Sendable (_ head: String) -> (from: String, answer: AutoUpdate.MainRestart)? = { _ in nil }
     public var helperBusy: @Sendable () -> Bool = { false }
+    /// #1871: the background helper already runs `commit` (its own record names it, and its process): recorded before the swap.
+    public var helperRunsCommit: @Sendable (_ commit: String) -> Bool = { _ in false }
     /// Before a swap: Main can be restarted onto the release afterwards (`Supervisor.mainCanRestartForUpdate`).
     public var mainCanRestart: @Sendable () -> Bool = { true }
     /// What an Update now would do with the unsent text in Main's box, asked while it waits (nothing is saved).
@@ -211,7 +216,14 @@ public final class AutoUpdater: @unchecked Sendable {
   /// What the update window shows now.
   public var status: UpdateStatus { statusLock.withLock { _status } }
   /// The owner pressed Update now: the quiet rule and the 2-minute notice are skipped for this update, the health gate is not.
-  var forced = false
+  var forced = false { didSet { if !forced { graceOver = false; graceStart = nil; forcedBounced = false } } }
+  /// #1827 (AutoUpdaterGrace.swift): since when (awake) an update has waited out its grace window, and whether the window is over (forced through).
+  var graceStart: Double?
+  var graceOver = false
+  var gateFails = 0  // pre-swap gate failures in a row (AutoUpdaterGrace.swift): the wait doubles; gateTold: the owner was told once
+  var gateTold = false
+  var restartedRetried = false
+  var forcedBounced = false  // the prepare was put back once: the quiet looks count again, so the 2-hour end of an Update now still comes
   /// The launch catch-up (AutoUpdaterCatchup.swift): looked at once per process, and the run in flight.
   var catchupTried = false
   var staleHelper: QuietWait? = QuietWait()  // #1806: the launch's one helper check; nil once done
@@ -225,8 +237,6 @@ public final class AutoUpdater: @unchecked Sendable {
   var forcedOwner: String?
   var forcedThreads = ForcedThreads()
   var draftWatch = DraftWatch()
-  /// The wait for quiet gave up this many times in a row for this version (`gaveUpWaiting`).
-  var gaveUpRun: (version: String, count: Int)?
   /// The reasons last logged while an Update now waits: logged again only when they change.
   var forcedWhySaid: String?
   /// Looks for an Update now when the updater's own timer is not running (Talos not set up, or its timer never started): without it the
@@ -345,6 +355,8 @@ public final class AutoUpdater: @unchecked Sendable {
         let now = self.hooks.awake()
         self.forced = true
         self.forcedThreads = ForcedThreads(pressedAt: now)
+        self.forcedThreads.skip = true  // #1827: Restart now only skips the grace window
+        self.graceOver = true
         self.forcedWait = QuietWait(since: now)
         self.forcedOwner = self.hooks.ownerActivity()
         self.forcedWhySaid = nil
@@ -356,7 +368,9 @@ public final class AutoUpdater: @unchecked Sendable {
       case .final:
         if !self.forced {  // the automatic path already moved the folder: it goes on with its own looks (a second press changes nothing)
           self.forced = true
+          self.graceOver = true
           self.forcedThreads = ForcedThreads(pressedAt: self.hooks.awake())
+          self.forcedThreads.skip = true
         }
       default:
         return
@@ -463,19 +477,19 @@ public final class AutoUpdater: @unchecked Sendable {
       let why = autoDraftFilter(raw, now: now)
       let first = wait.looked == 0
       publishWaiting(ready, why: why, looked: wait.looked + 1)
-      switch wait.look(quiet: why.isEmpty, now: now, cap: autoWaitCap(raw, since: wait.since, notBefore: notBefore, quiet: why.isEmpty)) {
+      switch wait.look(quiet: why.isEmpty, now: now, cap: .infinity) {  // never gives up: the grace window ends the wait
       case .go:
+        if graceStart != nil { return graceQuiet(ready) }  // the agents ended their turns inside the window: the warning was given
+        guard gateOK(ready) else { return }
         // the notice, and the owner's activity as it is now: any change in the next 2 minutes postpones
         let owner = hooks.ownerActivity()
         hooks.post(AutoUpdate.noticeLine(ready.manifest.version))
         audit("notice", ["version": ready.manifest.version])
         phase = .notice(ready, until: now + options.noticeFor, owner: owner)
-      case .wait:
+      case .wait, .gaveUp:
         if first, !why.isEmpty { audit("waiting", ["version": ready.manifest.version, "why": why.joined(separator: "; ")]) }
         phase = .waiting(ready, wait, notBefore: notBefore)
-      case .gaveUp:
-        gaveUpWaiting(ready, why: why)
-        phase = .idle(next: nextCheck(hooks.awake()))  // from now: the wait is longer than an interval, so not from the check
+        if why.contains(where: { $0 != UpdateWaitReason.mainDraft.logToken }), graceStep(ready, now: now) { return forcedLook(ready, now: now) }  // unsent text alone keeps its own 2-hour rule
       }
     case .notice(let ready, let until, let owner):
       if let why = interrupted(owner: owner) { return postpone(ready, why: why) }
@@ -485,6 +499,7 @@ public final class AutoUpdater: @unchecked Sendable {
         restore(ready, ref: ref)
         if forced {
           // a turn began while the prepare ran: the folder is back, and the forced update goes on waiting (nothing stays moved)
+          forcedBounced = true
           forcedWait.streak = 0  // the 2 hours still count from the press, however often a turn bounces it
           forcedOwner = hooks.ownerActivity()
           setStatus(.waitingForTurn(version: ready.manifest.version))
@@ -494,20 +509,18 @@ public final class AutoUpdater: @unchecked Sendable {
         return postpone(ready, why: why)
       }
       // the same rule as before the notice: `quietLooks` quiet looks in a row (`interrupted` has just made this one)
-      if case .go = wait.look(quiet: true, now: now, cap: .infinity) {
+      if case .go = wait.look(quiet: true, now: now, cap: .infinity, looks: graceOver ? 1 : AutoUpdate.quietLooks) {
         // this app must pass the health check itself right before the swap: one that does not (Main stopped, the relay or the
         // network down) could not tell a bad release from its own trouble. Postponed, nothing said; the next window tries again.
         let sdk = forced && hooks.sdkMainUp()
         guard sdk || hooks.healthy() else {
           restore(ready, ref: ref)
-          if forced { fail(AutoUpdate.notHealthyLine) }
-          return postpone(ready, why: [.appNotHealthy], say: false)
+          return gateBackoff(ready, notHealthy: true)
         }
         // and Main must be able to restart onto the release afterwards, or every good release would fail its health gate
         guard hooks.mainCanRestart() else {
           restore(ready, ref: ref)
-          if forced { fail(AutoUpdate.cannotRestartLine) }
-          return postpone(ready, why: [.mainWouldNotRestart], say: false)
+          return gateBackoff(ready, notHealthy: false)
         }
         guard keepBeforeSwap(ready) else {
           restore(ready, ref: ref)
@@ -530,6 +543,7 @@ public final class AutoUpdater: @unchecked Sendable {
     guard !FileManager.default.fileExists(atPath: path), let commit = p.commit, let since = ISOTime.parse(p.started_at) else { return }
     // Main left running across the swap (tmux keeps it) still runs the old bridge: it restarts onto the release first
     hooks.restartMainForUpdate(commit)
+    _ = hooks.restartHelperOnto(commit)  // #1827: the thread helper too, once per commit; it is kickstarted at once (a turn running in it is cut, as the design says); no proof waits on it
     guard hooks.healthyAfterUpdate(commit, since) else { return }
     let o: [String: Any] = ["v": 1, "version": v, "pid": Int(getpid()), "at": ISOTime.string(hooks.wall())]
     guard let d = try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys]) else { return }
@@ -794,6 +808,7 @@ public final class AutoUpdater: @unchecked Sendable {
   /// After the notice: the checkout moves to the release's commit and its packages install (the app waits), then the last look.
   func prepare(_ r: Ready, owner: String?) {
     let m = r.manifest
+    guard gateOK(r) else { return }  // before anything moves (the owner's Update now, and every other way in)
     phase = .idle(next: nextCheck(r.checkedAt))
     setStatus(.preparing(version: m.version))
     // a copy of the script: the checkout it moves may hold the original. Its --preflight comes before any git call of ours in the checkout
@@ -851,13 +866,16 @@ public final class AutoUpdater: @unchecked Sendable {
       return why == .checkoutConfig ? refuseMoved(m, pending: readPending()) : refuseApply(m, why)
     }
     if forced && hooks.sdkMainUp() { hooks.post(AutoUpdate.sdkRestartLine) }  // the preflight passed: only the spawn can still refuse
+    writeRestartedList(m.version)  // the background-helper threads in a turn right now; cleared if the spawn refuses
     guard var p = readPending(), let swapEnv = applyEnv(deps: true), let pid = hooks.spawn(argv, swapEnv, dir + "/apply.log") else {
+      clearRestartedList()
       restore(r, ref: ref)
       hooks.draftSettled(m.version, .neverStarted)  // nothing quit: the text is still in Main's box
       phase = .idle(next: nextCheck(r.checkedAt))
       return refuseApply(m, .install)
     }
     p.helper_pid = pid
+    p.bridge_on_target = !hooks.bridgeNotOn(m.gitSha); p.helper_on_target = hooks.helperRunsCommit(m.gitSha)  // #1871: seen now, before the swap
     p.helper_started = hooks.processStart(pid)
     // the 30-minute cap is the swap's own: it counts from here, not from the prepare before it
     p.started_at = ISOTime.string(hooks.wall())
@@ -889,7 +907,10 @@ public final class AutoUpdater: @unchecked Sendable {
   /// True when nothing is pending (any more). A pending update is settled at most once: its record goes when its line is posted.
   func settlePending(retryRepair: Bool = false) -> Bool {
     if let h = repairHold { return retryRepair ? repairAgain(h) : holdForRepair(h) }  // held in memory too: a disk that cannot be written
-    guard FileManager.default.contents(atPath: pendingPath) != nil else { return true }
+    guard FileManager.default.contents(atPath: pendingPath) != nil else {
+      if !restartedRetried, let v = options.appVersion { restartedRetried = true; settleRestartedThreads(version: v) }  // lines that failed once: one more try
+      return true
+    }
     guard let p = readPending() else {
       audit("pending_unreadable")
       removePending()
@@ -924,6 +945,7 @@ public final class AutoUpdater: @unchecked Sendable {
     case .updated:
       audit("updated", ["version": p.version, "from": p.old_version])
       hooks.post(AutoUpdate.updatedLine(p.version))
+      settleRestartedThreads(version: p.version, from: p.old_version)
       hooks.draftSettled(p.version, .updated)
       setStatus(.done(version: p.version))
     case .failed(let why, let restore):
@@ -932,6 +954,7 @@ public final class AutoUpdater: @unchecked Sendable {
         break
       }
       failedVersion = p.version
+      clearRestartedList()  // rolled back or never completed: nothing was restarted by this attempt
       back = checkedBack(p, restore: restore)
       audit("failed", ["version": p.version, "why": why.rawValue, "result": result == nil ? "none" : "read"])
       noteFailed(p.version)

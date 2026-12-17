@@ -24,6 +24,11 @@ describe('CardView: collapse lines', () => {
       { kind: 'publish', state: 'done', resolution: res('primary'), result: { ok: true, text: 'ok', at } },
       '✓ Published 08:41',
     ],
+    [
+      'done permission',
+      { kind: 'permission', state: 'done', resolution: res('primary'), result: { ok: true, text: 'Answered', at } },
+      '✓ Answered 08:41',
+    ],
     ['killed', { state: 'resolved', resolution: res('kill') }, '✕ Killed 08:41'],
     ['revise', { state: 'resolved', resolution: res('revise') }, '↻ Asked Talos to change it 08:41'],
     ['sending', { state: 'resolved', resolution: res('primary') }, '… Working on it 08:41'],

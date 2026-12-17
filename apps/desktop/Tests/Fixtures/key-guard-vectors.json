@@ -883,6 +883,37 @@
         "box_empty": true
       },
       {
+        "name": "issue 1827: Talos's row with its usage part (real 2.1.332 row) and the update notice at the edge (real 1586 pane)",
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 66%                                                            ✔ Update installed · Restart to update",
+          "  ⏵⏵ bypass permissions on (shift+tab to cycle)"
+        ],
+        "box_empty": true
+      },
+      {
+        "name": "issue 1827: Talos's row with the older restart words (Restart to apply)",
+        "rows": [
+          "  Talos: Opus 5.5                                                            ✔ Update installed · Restart to apply",
+          "  ⏵⏵ bypass permissions on (shift+tab to cycle) · ↓ to manage"
+        ],
+        "box_empty": true
+      },
+      {
+        "name": "issue 1827: Talos's row with its usage part and the notice cut at the edge",
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 66%                                                            ✔ Update installed · Restart t…"
+        ],
+        "box_empty": true
+      },
+      {
+        "name": "issue 1827: the notice on Talos's row twice is still refused",
+        "rows": [
+          "  Talos: Opus 5.5                                                            ✔ Update installed · Restart to update",
+          "  ⏵⏵ bypass permissions on (shift+tab to cycle) · ✔ Update installed · Restart to update"
+        ],
+        "box_empty": false
+      },
+      {
         "name": "issue 1586: an agent row with a token count part",
         "rows": [
           "  ⏺ main",

@@ -98,7 +98,8 @@ export function createClientSession(
       if (c.closed) return
       if (c.retryTimer) clearTimeout(c.retryTimer)
       c.retryTimer = null
-      // The backoff is not zeroed: a person's Retry dials at once, but a link that keeps failing keeps its wait (STABLE_MS).
+      // A person's Retry dials at once and starts the wait over from the short end (T3's retryNow does the same).
+      c.attempt = 0
       if (c.ws && c.ws.readyState !== WS?.CLOSED) {
         // Let go of before its close event: that handler ignores a socket that is no longer the current one, so what
         // it would have done (stop the ping, fail the requests still waiting on this socket) is done here.

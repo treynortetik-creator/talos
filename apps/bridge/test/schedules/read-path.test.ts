@@ -466,3 +466,14 @@ test('opening an existing job while the scheduler is off reports unavailability'
   const error = await h.app.expectFrame('error', (e) => e.ref === f.id)
   expect(error.code).toBe('scheduler_unavailable')
 })
+
+test('list and detail agree on why an offered session job is waiting', async () => {
+  h = await startSched({ now: '2026-10-05T11:29:00Z', jobs: [draft()] })
+  await h.advance(90_000)
+  await h.bridge.ctx.schedules!.refresh(true)
+  const { snapshot } = await snapshotOf(h)
+  expect(snapshot.schedules[0]?.wait_reason).toBe('offered')
+  const req = await h.app.getSchedule('daily-digest')
+  const reply = await h.app.expectFrame('schedule.detail', (f) => f.request_id === (req as unknown as Req).request_id)
+  expect(reply.detail.schedule.wait_reason).toBe('offered')
+})

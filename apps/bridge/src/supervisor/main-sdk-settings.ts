@@ -27,7 +27,15 @@ export function mainSettings(
   const save = (flag: '--model' | '--effort', value: string) => {
     if (host.current() !== active) throw new Error('Main restarted')
     d.saveFlag?.(flag, value)
-    if (flag === '--model') host.setModel(lastFlagValue(config().args, '--model'))
+    if (flag === '--model') {
+      // The value is saved now. A read that fails here must not undo it: Main's own model is the one just saved, so the tick
+      // watcher finds no difference and does not restart Main on a model the owner was told had failed.
+      let known: string | undefined = value === 'default' ? undefined : value
+      try {
+        known = lastFlagValue(config().args, '--model')
+      } catch {}
+      host.setModel(known)
+    }
   }
   return {
     setModel: async (model) => {

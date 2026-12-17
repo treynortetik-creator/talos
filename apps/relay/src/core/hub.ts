@@ -75,7 +75,6 @@ import type { Store, StoredFrame } from './store.ts'
 import { TermRouter } from './term.ts'
 import { DAY_MS, mkFrame } from './util.ts'
 
-// What other files import from hub.ts. The types and constants live in hub-types.ts, the helpers in hub-helpers.ts.
 export { type AppConn, type Conn, FrameRejected, type HubDeps, type Ref } from './hub-types.ts'
 
 export class Hub implements Bus {
@@ -341,6 +340,7 @@ export class Hub implements Bus {
       },
       armSessionStopped: () => this.armSessionStopped(),
       bridgeGone: () => runHooks(this.bridgeGoneHooks, this.d.log, 'bridge-gone hook failed'),
+      clearThreadLists: () => this.ephemeral.threadLists.clear(),
       noteSupersede: (by) => this.alarms.noteSupersede(by),
       noteStandby: (standby) => this.alarms.noteStandby(standby),
       setSuperseded: (on) => setBridgeSuperseded(this.d.store, on),
@@ -387,6 +387,7 @@ export class Hub implements Bus {
       clearQueuedTimer: (msgId) => this.status.clearQueuedTimer(msgId),
       clearThreadQueued: (threadId) => this.status.clearThreadQueued(threadId),
       clearDerivedQueued: (threadId) => this.status.clearDerivedQueued(threadId),
+      relabelQueued: () => this.status.relabelQueued(),
     }
   }
 
@@ -859,7 +860,6 @@ export class Hub implements Bus {
   }
 
   // ---- derived `queued` status (4.6) ------------------------------------------------------------------------------
-
   /** A session's turn ended: the 'working' rows it owned go idle (see StatusTimers.settleWorking). */
   settleWorking(scope: 'main' | { thread_id: string }): void {
     this.status.settleWorking(scope)
@@ -888,8 +888,7 @@ export class Hub implements Bus {
   }
 
   // ---- sweeper ----------------------------------------------------------------------------------------------------
-
-  /** Retention (spec 5.4): events, media files, seen ids older than the buffer window. */
+  // Retention (spec 5.4): events, media files, seen ids older than the buffer window.
   /** A history request the Mac never answered (offline mid-request, crash) must not stay in memory forever. */
   private pruneHistoryReqs(): void {
     const cutoff = this.d.clock.now() - HISTORY_REQ_TTL_MS
@@ -929,8 +928,8 @@ export class Hub implements Bus {
     this.twoStageBridge ||= this.d.store.getState(TWO_STAGE_KEY) === '1'
     return this.twoStageBridge
   }
-
   sweep(): void {
+    const now = this.d.clock.now() // one "now", before the report pass: the report covers all the delete takes (#1613)
     this.pruneHistoryReqs()
     this.ephemeral.prune()
     this.appRouter.prune()
@@ -947,6 +946,7 @@ export class Hub implements Bus {
       dedupMs: 8 * DAY_MS,
       decisionCard: (type, body) => this.decisionCard(type, body as Record<string, unknown>),
       keepFrames: unreported,
+      now,
     })
     this.d.media.removeFiles(res.mediaIds)
     if (res.problemsDropped) this.d.log.warn({ problems: res.problemsDropped }, 'bug reports dropped past the backstop')

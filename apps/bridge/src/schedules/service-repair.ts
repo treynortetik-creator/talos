@@ -41,16 +41,14 @@ async function logEndOf(this: ScheduleService, id: string, runId: string | undef
   let text = ''
   if (runId) {
     const note = this.sidecar.note(runId)
-    text = note?.report ?? ''
-    if (!text) {
-      // a background run's report is Chronos's, not the sidecar's
-      const a = this.adapter as { runResult?: (id: string, runId: string) => Promise<{ report: string | null } | null> }
-      try {
-        text = (await a.runResult?.(id, runId))?.report ?? ''
-      } catch (e) {
-        this.log('job report not read for the wake', { job: id, error: (e as Error).message })
-      }
+    // Chronos holds the whole report; the sidecar keeps only its first 4 KiB, which loses the end a repair reads
+    const a = this.adapter as { runResult?: (id: string, runId: string) => Promise<{ report: string | null } | null> }
+    try {
+      text = (await a.runResult?.(id, runId))?.report ?? ''
+    } catch (e) {
+      this.log('job report not read for the wake', { job: id, error: (e as Error).message })
     }
+    if (!text) text = note?.report ?? ''
     if (!text) text = note?.summary ?? ''
   }
   const clean = redact(text, { userHome: homedir(), appHome: this.ctx.paths.home })

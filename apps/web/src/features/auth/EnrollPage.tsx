@@ -174,7 +174,9 @@ export function EnrollPage() {
         if (me.device_pinned && me.device_id === deviceId) void finish(true)
       } catch {}
     }, 3000)
-    const giveUp = timedOut ? undefined : setTimeout(() => setStep(toTimeout), Math.max(0, deadline - Date.now()))
+    const giveUp = timedOut
+      ? undefined
+      : setTimeout(() => setStep(toTimeout), Math.min(CONFIRM_WAIT_MS, Math.max(0, deadline - Date.now())))
     return () => {
       alive = false
       off()

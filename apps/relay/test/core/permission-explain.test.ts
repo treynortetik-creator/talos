@@ -85,7 +85,7 @@ describe('the explanation never moves the card', () => {
       type: 'card.update',
       card_id: card.id,
       state: 'done',
-      result: { ok: true, text: 'Sent to Claude Code', at: new Date().toISOString() },
+      result: { ok: true, text: 'Answered', at: new Date().toISOString() },
     })
     await app.expectFrame('card.update', (f) => f.card_id === card.id && f.state === 'done')
     expect(storeCard()?.state).toBe('done')

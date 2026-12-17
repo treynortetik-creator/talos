@@ -31,6 +31,7 @@ export function NameField({
       </label>
       <Input
         id="thread-name"
+        ref={form.nameEl}
         value={form.name}
         maxLength={40}
         autoFocus={autoFocus ?? false}

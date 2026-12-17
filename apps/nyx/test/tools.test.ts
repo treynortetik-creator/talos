@@ -305,6 +305,22 @@ describe('proposals through the tools', () => {
     expect(rj.isError).toBe(false);
     expect((await db.admin.query('select title, version from nyx.pages where id=$1', [page])).rows[0]).toEqual({ title: 'Studio keys v2', version: 2 });
   });
+  it('a new team page for a team name that two of your org teams share is refused, not put in one of them (#1287)', async () => {
+    const ben = await connect('ben')
+    const ids: string[] = []
+    for (let i = 0; i < 2; i++) {
+      const t = (await db.admin.query("insert into nyx.teams (name, org_managed) values ('Research', true) returning id")).rows[0].id as string
+      await db.admin.query('insert into nyx.team_members (team_id, user_id, curator) values ($1,$2,true)', [t, w.ana])
+      await db.admin.query('insert into nyx.team_members (team_id, user_id, curator) values ($1,$2,false)', [t, w.ben])
+      ids.push(t)
+    }
+    const r = await call(ben, 'nyx_propose', { new: true, place: 'team', team: 'Research', changes: { title: 'Ambiguous page', body: 'hello' }, reason: 'gap', source: 'meeting', source_date: PAST })
+    expect(r.isError).toBe(true)
+    expect(r.text).toMatch(/more than one/i)
+    expect((await db.admin.query("select 1 from nyx.proposals where title = 'Ambiguous page'")).rowCount).toBe(0)
+    await db.admin.query('delete from nyx.team_members where team_id = any($1)', [ids])
+    await db.admin.query('delete from nyx.teams where id = any($1)', [ids])
+  })
   it('proposing a new page and proposing to mine are handled', async () => {
     const ben = await connect('ben'); const ana = await connect('ana');
     const np = await call(ben, 'nyx_propose', { new: true, place: 'team', team: 'Atlas', changes: { title: 'Fresh page', body: 'hello' }, reason: 'gap', source: 'meeting', source_date: PAST });

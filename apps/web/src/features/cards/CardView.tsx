@@ -74,6 +74,7 @@ import {
 import { alwaysToolShown, PermissionCardLive, sessionRulesShown } from './PermissionCard.tsx'
 import { pushApproveFallbackLine, runPushApprove } from './pushApprove.ts'
 import { ThemePreview, themeOfCard } from './ThemePreview.tsx'
+import { talosToolWordsOf } from './talosToolWords.ts'
 import { useClearUnsentOnReconnect } from './useClearUnsentOnReconnect.ts'
 import { useFocusStatusOnResolve } from './useFocusStatusOnResolve.ts'
 import { type PermissionReview, useDismissUnavailableReview, usePermissionReview } from './usePermissionReview.ts'
@@ -557,7 +558,7 @@ function CardView({
             {revealHidden(line)}
           </span>
           <span id={titleId} className="min-w-0 flex-1 truncate text-sm text-text-2">
-            {revealHidden(card.title)}
+            {revealHidden(talosToolWordsOf(card)?.title ?? card.title)}
           </span>
         </button>
         {pushApproved && macApproved(card) ? <PushApprovedLine title={card.title} /> : null}

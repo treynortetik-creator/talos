@@ -161,4 +161,32 @@ struct SessionSwitcherTests {
       WorkerNotice.line(screen: .loginExpired)
         == "This thread's session is waiting on a 'sign in' prompt: Claude Code is signed out. Choose Sign in to Claude again in the Talos menu on the Mac.")
   }
+
+  // MARK: Main on the SDK has no terminal
+
+  static let sdkRunningText =
+    "Main runs inside the Talos app on this Mac, so it has no terminal. Talk to it in its thread; the Agent panel shows what it is doing."
+  static let sdkNotRunningText =
+    "Main runs inside the Talos app on this Mac and isn't running right now. Menu bar item → Start your agent."
+
+  @Test func sdkMainRunningIsLiveWithNoTerminalToAttachEvenIfAScreenIsReported() {
+    let e = SessionSwitcher.mainEntry(.init(state: .running, hasScreen: true, onSdk: true))
+    #expect(e.badge == .live)
+    #expect(e.canAttach == false)
+    #expect(e.detail == Self.sdkRunningText)
+    #expect(SessionSwitcher.content(for: e, workers: nil) == .note(Self.sdkRunningText))
+  }
+
+  @Test func sdkMainNotRunningSaysSoInSdkWords() {
+    let e = SessionSwitcher.mainEntry(.init(state: .notStarted, hasScreen: false, onSdk: true))
+    #expect(e.badge == .notStarted)
+    #expect(e.detail == Self.sdkNotRunningText)
+  }
+
+  @Test func paneMainKeepsItsWordingBecauseOnSdkDefaultsToFalse() {
+    #expect(SessionSwitcher.MainFacts(state: .running, hasScreen: true).onSdk == false)
+    let e = SessionSwitcher.mainEntry(.init(state: .notStarted, hasScreen: false))
+    #expect(e.detail == "Main hasn't started yet. Menu bar item → Start your agent.")
+    #expect(SessionSwitcher.mainEntry(.init(state: .running, hasScreen: true)).canAttach)
+  }
 }

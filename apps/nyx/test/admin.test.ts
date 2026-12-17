@@ -53,6 +53,14 @@ describe('admin commands take effect at once for RLS', () => {
     await admin('disable-user', 'cleo', '--enable');
     expect(await readable(w.cleo, page)).toBe(true);
   });
+  it('a team name that two org teams share is refused, so add-member never picks one of them (#1287)', async () => {
+    const ids: string[] = []
+    for (let i = 0; i < 2; i++)
+      ids.push((await db.admin.query("insert into nyx.teams (name, org_managed) values ('Research', true) returning id")).rows[0].id as string)
+    await expect(admin('add-member', 'Research', 'ana')).rejects.toThrow(/more than one team/i)
+    expect((await db.admin.query('select 1 from nyx.team_members where team_id = any($1)', [ids])).rowCount).toBe(0)
+    await db.admin.query('delete from nyx.teams where id = any($1)', [ids])
+  })
   it('refuses unknown users and teams, and set-curator for a non-member', async () => {
     await expect(admin('remove-member', 'Atlas', 'nobody')).rejects.toThrow(/no such user/);
     await expect(admin('add-member', 'Nowhere', 'ben')).rejects.toThrow(/no such team/);

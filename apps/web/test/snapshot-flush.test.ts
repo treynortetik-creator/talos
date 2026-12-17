@@ -64,6 +64,7 @@ afterEach(async () => {
 // The 250 ms save debounce runs on a fake clock (setTimeout only: the sockets stay real, see beforeEach), so a test moves time
 // instead of sleeping. A wait that polls with setTimeout would stall, so a test waits on the store: `until` resolves on the change.
 const DEBOUNCE_PAST_MS = 350 // the save timer is 250 ms
+const STEADY_PAST_MS = 5500 // right after a write the next one waits 5 s
 const until = (cond: () => boolean) =>
   new Promise<void>((resolve) => {
     if (cond()) return resolve()
@@ -122,7 +123,7 @@ describe('snapshot flush on page exit', () => {
     await online()
     relay.sendToApps(reply(id, 'doomed'))
     await until(hasRow(id))
-    await vi.advanceTimersByTimeAsync(DEBOUNCE_PAST_MS) // saved
+    await vi.advanceTimersByTimeAsync(STEADY_PAST_MS) // saved (a write just ran, so the next waits the steady interval)
     expect(await snapshotIds()).toContain(id)
     client.store.setState((s) => ({
       messages: { ...s.messages, general: (s.messages.general ?? []).filter((m) => m.id !== id) },
@@ -181,5 +182,44 @@ describe('snapshot flush on page exit', () => {
     await vi.advanceTimersByTimeAsync(100)
     expect([...live]).toEqual([])
     expect(c.store.getState().connection).not.toBe('online')
+  })
+})
+
+// A busy thread must not re-serialize the whole cache four times a second (T3 Code keeps cache saves to one per interval,
+// newest wins, and writes nothing when nothing persisted changed).
+describe('snapshot save rate', () => {
+  it('a stream of rows is written at most once per steady interval, and a flush still writes the newest at once', async () => {
+    await online()
+    const puts: string[] = []
+    const realPut = storage.put.bind(storage)
+    storage.put = (store, key, v) => {
+      if (store === 'cache') puts.push(key)
+      return realPut(store, key, v)
+    }
+    for (let i = 0; i < 12; i++) {
+      const rid = newId('m')
+      relay.sendToApps(reply(rid, `row ${i}`))
+      await until(hasRow(rid))
+      await vi.advanceTimersByTimeAsync(300)
+    }
+    // 12 changes over 3.6 s: today one write per 250 ms window, now one write that started the burst at most
+    expect(puts.length).toBeLessThanOrEqual(1)
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(puts.length).toBeLessThanOrEqual(2)
+    expect((await snapshotIds()).length).toBeGreaterThanOrEqual(12)
+  })
+
+  it('a store change outside the saved slices writes nothing', async () => {
+    await online()
+    const puts: string[] = []
+    const realPut = storage.put.bind(storage)
+    storage.put = (store, key, v) => {
+      if (store === 'cache') puts.push(key)
+      return realPut(store, key, v)
+    }
+    client.store.setState({ connection: 'connecting' })
+    client.store.setState({ connection: 'online' })
+    await vi.advanceTimersByTimeAsync(DEBOUNCE_PAST_MS)
+    expect(puts).toEqual([])
   })
 })
