@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { IconBook, IconClose } from '../../ui/icons.tsx'
 import { Button, Sheet, SheetClose, SheetContent, SheetTitle } from '../../ui/index.ts'
 import { CURTAIN_TITLE, CurtainSheet } from '../curtain/CurtainSheet.tsx'
-import { useCurtainAvailable } from '../curtain/entry.tsx'
+import { useTraceId } from '../curtain/entry.tsx'
 import { keepOnOpenerTap } from '../phone/PhoneChrome.tsx'
 import { useMediaQuery } from '../settings/useMedia.ts'
 import { SessionPanel } from './SessionPanel.tsx'
@@ -27,7 +27,8 @@ export function SessionSheet({
 }) {
   const wide = useMediaQuery('(min-width: 1024px)')
   const [curtain, setCurtain] = useState(false)
-  const curtainOn = useCurtainAvailable(threadId)
+  const traceId = useTraceId(threadId)
+  const curtainOn = traceId !== undefined
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
@@ -56,7 +57,7 @@ export function SessionSheet({
           </SheetClose>
         </div>
         {status}
-        {/* the phone has no thread menu: an SDK thread's trace opens from here */}
+        {/* the phone has no thread menu: an SDK thread's trace, or Main's in General, opens from here */}
         {curtainOn && (
           <Button
             variant="outline"
@@ -69,7 +70,7 @@ export function SessionSheet({
           </Button>
         )}
         <SessionPanel threadId={threadId} />
-        {curtainOn && <CurtainSheet threadId={threadId} open={curtain} onOpenChange={setCurtain} />}
+        {traceId !== undefined && <CurtainSheet threadId={traceId} open={curtain} onOpenChange={setCurtain} />}
       </SheetContent>
     </Sheet>
   )

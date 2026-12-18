@@ -14,7 +14,11 @@
 # night without its run is never silent (one alert per kind and night, so a second failed night is said too). launchd fires on wake,
 # often before the network is back: each try has a time limit (CI_NIGHTLY_LIMIT_S, 120 s, the whole process group), and a failed try
 # is retried (CI_NIGHTLY_TRIES, 3, CI_NIGHTLY_PAUSE_S, 45 s apart). A LaunchAgent (it needs the user's HOME and gh login).
-# Exit: 0 dispatched (or already dispatched tonight), 64 usage, 1 nothing dispatched.
+# It stands aside while a release run of ci-runner.yml (a workflow_dispatch on main titled "CI runner release", the run-name of a dispatch
+# with release=true: gh run list shows no inputs; a push or PR title is its commit message or title, so event and branch are matched too) is queued or in progress: on the 0.1.38 night the 04:43 hostile run held the desktop lock against the release.
+# Nothing is dispatched, one line names the release run, the marker nightly-standaside/<kind>-<night> tells the watchdog and nightly-check
+# the night is covered, and there is no alert. The check failing is a failed try like any other (retried, then alerted), never a skip.
+# Exit: 0 dispatched (or already dispatched tonight, or stood aside), 64 usage, 1 nothing dispatched.
 set -u
 kind="${1:-}"
 case "$kind" in nightly | hostile) ;; *) echo "usage: ci-nightly.sh nightly|hostile" >&2; exit 64 ;; esac
@@ -68,20 +72,42 @@ dispatched_since_start() {
     --created ">=$started" --json databaseId --jq length </dev/null 2>/dev/null)" || return 1
   [ "${n:-0}" -gt 0 ] 2>/dev/null
 }
+# release_run: prints the url of a release run that is queued, waiting or in progress (nothing when none); on a gh failure prints its last
+# stderr line and fails. stderr never counts as an answer: only a line that is a run url does.
+release_run() {
+  local all rc err="$cache/.ci-nightly-list.err"
+  all="$(GH_TOKEN="$tok" limited "$limit" gh run list --repo "$repo" --workflow ci-runner.yml --limit 100 \
+    --json databaseId,status,displayTitle,url,event,headBranch --jq '.[] | select(.event == "workflow_dispatch" and .headBranch == "main" and .displayTitle == "CI runner release" and (.status == "queued" or .status == "in_progress" or .status == "waiting" or .status == "pending")) | .url' \
+    </dev/null 2>"$err")" || { rc=$?; tail -1 "$err" 2>/dev/null; return "$rc"; }
+  printf '%s\n' "$all" | grep -m1 -E '^https://' || :
+}
 done_ok() { # <what to log>
   said 0 "$1"
   rm -f "$cache/alerts/said/gh-nightly-$kind-"* # this night's and any earlier failed night's
   exit 0
 }
 while :; do
-  if out="$(GH_TOKEN="$tok" limited "$limit" gh workflow run ci-runner.yml --repo "$repo" --ref main -f nightly="$kind" </dev/null 2>&1)"; then
-    done_ok "$out"
+  sent=1
+  if rel="$(release_run)"; then
+    if [ -n "$rel" ]; then
+      mkdir -p "$cache/nightly-standaside" && : > "$cache/nightly-standaside/$kind-$night"
+      done_ok "stood aside, nothing dispatched: the release run $rel is queued or in progress"
+    fi
+    if out="$(GH_TOKEN="$tok" limited "$limit" gh workflow run ci-runner.yml --repo "$repo" --ref main -f nightly="$kind" </dev/null 2>&1)"; then
+      done_ok "$out"
+    else
+      rc=$?
+    fi
   else
-    rc=$?
+    rc=$? sent=0 out="the release runs could not be listed: $rel"
   fi
   if [ "$rc" = 142 ]; then
-    out="no answer from GitHub within $limit s"
-    ! dispatched_since_start || done_ok "dispatched (the answer timed out, but GitHub lists the run)"
+    if [ "$sent" = 1 ]; then
+      out="no answer from GitHub within $limit s"
+      ! dispatched_since_start || done_ok "dispatched (the answer timed out, but GitHub lists the run)"
+    else
+      out="no answer from GitHub within $limit s (listing the release runs)"
+    fi
   fi
   [ "$try" -lt "$tries" ] || break
   said 1 "try $try of $tries failed, again in $pause s: $(printf '%s' "$out" | tail -1)"

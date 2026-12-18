@@ -522,3 +522,47 @@ describe('off', () => {
     expect(s.err.join('\n')).toMatch(/bootout failed.*left as it is/)
   })
 })
+
+// The #2077 class (the home guard): the real launchctl only for the passwd user's own home. The stand-in for the real tool
+// (realLaunchctl) sits behind the same guard, so a regression turns these red without running launchctl.
+describe('the real launchctl and a home that is not your own', () => {
+  const realSetup = (own: boolean) => {
+    const s = setup()
+    const other = mkdtempSync(join(tmpdir(), 'relay-launchd-real-'))
+    dirs.push(other)
+    s.deps.realLaunchctl = s.deps.launchctl
+    s.deps.launchctl = undefined
+    s.deps.realHome = own ? s.userHome : other
+    return s
+  }
+  it('install is refused before anything is written, published or loaded', async () => {
+    const s = realSetup(false)
+    expect(await s.run(['install'])).toBe(1)
+    expect(s.ctlCalls()).toEqual([])
+    expect(s.calls.filter((c) => c.cmd === 'tailscale' && c.args[0] === 'serve' && c.args.length > 2)).toEqual([])
+    expect(existsSync(s.plist)).toBe(false)
+    expect(s.err.join('\n')).toContain('not your own')
+  })
+  it('off is refused before it unpublishes or boots anything out', async () => {
+    const s = realSetup(true)
+    expect(await s.run(['install'])).toBe(0) // installed and published from your own home first
+    s.calls.length = 0
+    s.deps.realHome = mkdtempSync(join(tmpdir(), 'relay-launchd-other-'))
+    dirs.push(s.deps.realHome)
+    expect(await s.run(['off'])).toBe(1)
+    expect(existsSync(s.plist)).toBe(true)
+    expect(s.ctlCalls()).toEqual([])
+    expect(s.calls.some((c) => c.args.includes('off'))).toBe(false)
+  })
+  it('status only reads, so it still asks launchd', async () => {
+    const s = realSetup(false)
+    await s.run(['status'])
+    expect(s.ctlCalls().length).toBeGreaterThan(0)
+    expect(s.ctlCalls().every((c) => c.startsWith('print '))).toBe(true)
+  })
+  it('the control: your own home goes through to launchctl', async () => {
+    const s = realSetup(true)
+    expect(await s.run(['install'])).toBe(0)
+    expect(s.ctlCalls()).toContain(`bootstrap gui/${UID} ${s.plist}`)
+  })
+})

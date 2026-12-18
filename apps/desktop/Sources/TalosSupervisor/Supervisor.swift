@@ -780,7 +780,8 @@ public final class Supervisor: @unchecked Sendable {
       runningArgs: recovery.confirmedArgs, devStartMode: launchStartMode,
       mainRuntime: options.readsMainRuntime ? mainRuntime.active : nil,
       mainRuntimeChange: options.readsMainRuntime && mainRuntime.desired != mainRuntime.active ? mainRuntime.desired : nil,
-      mainWaitsOnSdkHost: mainRuntime.waitsOnSdk, sdkMainUp: mainRuntime.sdkUp, mainFellBack: mainRuntime.fellBack)
+      mainWaitsOnSdkHost: mainRuntime.waitsOnSdk, sdkMainUp: mainRuntime.sdkUp, mainFellBack: mainRuntime.fellBack,
+      launchedAgentDir: launch.flatMap { $0.agentDir.isEmpty ? nil : $0.agentDir })
     statusLock.withLock { _status = s }
   }
 

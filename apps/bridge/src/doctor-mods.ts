@@ -4,13 +4,17 @@ import { createHash } from 'node:crypto'
 import { constants, existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { open } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type { Check } from './doctor-checks.ts'
 
 type Add = (level: Check['level'], name: string, detail: string) => void
 
 const CLAUDE_TIMEOUT_MS = 5000
 const TALOS_MOD = 'talos-app-mod'
-const MOD_MANIFEST = resolve(dirname(import.meta.path), '../../../plugins/talos-app-mod/.claude-plugin/plugin.json')
+const MOD_MANIFEST = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  '../../../plugins/talos-app-mod/.claude-plugin/plugin.json',
+)
 
 type RunResult = { ok: true; out: string } | { ok: false; why: string }
 

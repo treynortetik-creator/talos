@@ -43,7 +43,8 @@ function setup() {
     `#!/bin/bash
 echo "$*" >> "${T}/calls"
 case "$1 $2" in
-  "run list") [ -z "$GH_LIST_FAIL" ] || { echo "HTTP 502: bad gateway" >&2; exit 1; }; cat "${T}/runs.tsv" 2>/dev/null; exit 0 ;;
+  "run list") case "$*" in *databaseId*) cat "${T}/release-url" 2>/dev/null; exit 0 ;; esac # ci-nightly.sh's look for a release run: ${T}/release-url, else none
+    [ -z "$GH_LIST_FAIL" ] || { echo "HTTP 502: bad gateway" >&2; exit 1; }; cat "${T}/runs.tsv" 2>/dev/null; exit 0 ;;
   "workflow run") [ -z "$GH_RUN_FAIL" ] || { echo "HTTP 404: workflow ci-runner.yml not found" >&2; exit 1; }
     [ -z "$GH_RUN_SLOW_S" ] || sleep "$GH_RUN_SLOW_S"
     echo "https://github.com/owner/talos-app/actions/runs/777"; exit 0 ;;
@@ -313,6 +314,35 @@ describe('the lock the dispatch and its watchdog share (R1-2)', () => {
   })
 })
 
+describe('ci-nightly-watchdog.sh: a night that stood aside for a release run', () => {
+  it('its own call of ci-nightly.sh stands aside for a release run: said, never "dispatched", no alert', () => {
+    const s = setup()
+    s.runs() // no run tonight, so the watchdog calls ci-nightly.sh
+    writeFileSync(join(s.T, 'release-url'), 'https://github.com/owner/talos-app/actions/runs/4242\n')
+    const now = s.at(2, 45)
+    const r = s.run('nightly', now)
+    expect(r.code, r.err).toBe(0)
+    expect(s.dispatches()).toEqual([])
+    expect(s.alerts()).toEqual([])
+    const log = readFileSync(join(s.cache, 'logs/ci-nightly.log'), 'utf8')
+    expect(log).toContain('stood aside')
+    expect(log).not.toContain('dispatched it')
+  })
+
+  it('has no run on purpose: no dispatch and no alert, whatever GitHub lists', () => {
+    const s = setup()
+    s.runs()
+    const now = s.at(2, 45)
+    mkdirSync(join(s.cache, 'nightly-standaside'), { recursive: true })
+    writeFileSync(join(s.cache, 'nightly-standaside', `nightly-${day(now)}`), '')
+    const r = s.run('nightly', now)
+    expect(r.code, r.err).toBe(0)
+    expect(s.dispatches()).toEqual([])
+    expect(s.alerts()).toEqual([])
+    expect(r.out).toContain('stood aside')
+  })
+})
+
 describe('.github/workflows/ci-runner.yml run-name (R1-1)', () => {
   const yml = readFileSync(join(here, '..', '.github', 'workflows', 'ci-runner.yml'), 'utf8')
   const runName = yml.split('\n').find((l) => l.startsWith('run-name:')) ?? ''
@@ -326,6 +356,49 @@ describe('.github/workflows/ci-runner.yml run-name (R1-1)', () => {
     expect(runName).toContain(`github.event.schedule == '${hostileCron}' && 'hostile' || 'nightly'`)
     expect(runName).toContain("inputs.nightly == 'nightly' || inputs.nightly == 'hostile'")
     expect(runName).toContain("format('CI runner nightly={0}', inputs.nightly)") // the choice input only, never free text
+  })
+
+  // the run-name expression, run as JavaScript (its operators mean the same here) over the contexts it reads
+  const titleOf = (c: {
+    event: string
+    schedule?: string
+    inputs?: Record<string, unknown>
+    commit?: string
+    pr?: string
+  }) => {
+    const expr = runName.replace(/^run-name:\s*\$\{\{/, '').replace(/\}\}\s*$/, '')
+    const format = (f: string, ...a: unknown[]) => f.replace(/\{(\d)\}/g, (_m, i) => String(a[Number(i)]))
+    const github = {
+      event_name: c.event,
+      event: {
+        schedule: c.schedule,
+        head_commit: { message: c.commit },
+        pull_request: { title: c.pr },
+      },
+    }
+    return new Function('github', 'inputs', 'format', `return (${expr})`)(github, c.inputs ?? {}, format)
+  }
+
+  it('the release dispatch (-f ref=<sha> -f run_anyway=true -f release=true) is titled "CI runner release"', () => {
+    const inputs = { ref: 'a'.repeat(40), run_anyway: true, release: true, nightly: 'none', hostile: false }
+    expect(titleOf({ event: 'workflow_dispatch', inputs })).toBe('CI runner release')
+    // the nightly input still wins, and a dispatch without release keeps the workflow name
+    expect(titleOf({ event: 'workflow_dispatch', inputs: { ...inputs, nightly: 'hostile' } })).toBe(
+      'CI runner nightly=hostile',
+    )
+    expect(titleOf({ event: 'workflow_dispatch', inputs: { ...inputs, release: false } })).toBe('CI runner')
+    // a push or a PR is never titled so by the workflow; only its own commit message or title could say it
+    expect(titleOf({ event: 'push', commit: 'fix a thing' })).toBe('fix a thing')
+    expect(titleOf({ event: 'pull_request', pr: 'a PR' })).toBe('a PR')
+  })
+
+  it('titles a dispatch with release=true "CI runner release", after the nightly titles, as ci-nightly.sh matches', () => {
+    expect(runName).toContain("github.event_name == 'workflow_dispatch' && inputs.release && 'CI runner release'")
+    expect(runName.indexOf("format('CI runner nightly={0}', inputs.nightly)")).toBeLessThan(
+      runName.indexOf("'CI runner release'"),
+    )
+    expect(runName.indexOf("'CI runner release'")).toBeLessThan(runName.indexOf('github.event.head_commit.message'))
+    expect(readFileSync(nightlyScript, 'utf8')).toContain('"CI runner release"')
   })
 
   it('keeps today’s title for everything else: a commit message, a PR title, else the workflow name', () => {

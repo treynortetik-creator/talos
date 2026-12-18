@@ -324,7 +324,7 @@ extension AutoUpdater {
       if ownerNow != run.owner {
         why.append(UpdateWaitReason.ownerWrote.logToken)
         run.owner = ownerNow
-      } else if why.isEmpty {  // only a quiet look asks the app's own questions
+      } else if why.isEmpty, !skipsMainGates {  // only a quiet look asks the app's own questions; none when setup never finished and no Main is up (#1872)
         if !(hooks.healthy() || hooks.sdkMainUp()) { why.append(UpdateWaitReason.appNotHealthy.logToken) }
         if !hooks.mainCanRestart() { why.append(UpdateWaitReason.mainWouldNotRestart.logToken) }
       }
@@ -370,7 +370,10 @@ extension AutoUpdater {
       return
     }
     if !run.mainDone {
-      switch hooks.restartMainOnto(run.commit) {
+      var answer = hooks.restartMainOnto(run.commit)
+      // #1872: a Main sitting at sign-in (starting, never up) on a Mac whose setup never finished is no Main to wait for: as if none ran
+      if answer == .notYet, skipsMainGates { answer = .notNeeded }
+      switch answer {
       case .started:
         run.mainDone = true
         run.deadline = now + options.healthWait  // the proof's time starts when the restart was accepted

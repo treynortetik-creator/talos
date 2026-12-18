@@ -4,12 +4,13 @@
 // `talos` entry: a thin front door over the `talos-app` CLI. Every command is handed to the same handler `talos-app` uses,
 // with the same arguments, so the two never disagree. Only `commands` (the list below) and `doctor --json` are new here.
 import { spawnSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import type { CommandEffect, CommandRisk } from '@talos-app/protocol'
 import type { CliDeps, CliIO } from './cli-main.ts'
+import { passwdHome } from './own-home.ts'
 import { say } from './owner-words.ts'
 import { workerCliRefusal } from './worker/cli-refusal.ts'
 
@@ -580,32 +581,7 @@ export function kitVendorChoiceRefusal(
  */
 export const ACCOUNT_HOME_TEST: { home: string | null } = { home: null }
 
-/**
- * The account's home from the password database, read so that $HOME cannot change it: under Bun, os.userInfo().homedir and
- * os.homedir() follow $HOME (Fable on 2beef7b0, confirmed by a run). Linux: this uid's line in /etc/passwd, else
- * `/usr/bin/getent passwd <uid>` (an LDAP or sssd account); macOS: `/usr/bin/id -P`. Absolute paths and an empty environment, so
- * a program planted on PATH cannot answer. Null when it can't be read: the caller then refuses (fails closed).
- */
-export function passwdHome(): string | null {
-  const uid = process.getuid?.()
-  if (uid === undefined) return null
-  const field = (line: string | undefined, i: number): string | null => {
-    const f = (line ?? '').trim().split(':')
-    return f[i] ? (f[i] as string) : null
-  }
-  if (process.platform === 'darwin') {
-    const r = spawnSync('/usr/bin/id', ['-P'], { encoding: 'utf8', env: {} })
-    return r.status === 0 ? field(r.stdout, 8) : null
-  }
-  try {
-    for (const line of readFileSync('/etc/passwd', 'utf8').split('\n'))
-      if (line.split(':')[2] === String(uid)) return field(line, 5)
-  } catch {
-    // no readable /etc/passwd: ask the name service
-  }
-  const r = spawnSync('/usr/bin/getent', ['passwd', String(uid)], { encoding: 'utf8', env: {} })
-  return r.status === 0 ? field(r.stdout, 5) : null
-}
+export { passwdHome }
 export const accountHome = (): string | null => ACCOUNT_HOME_TEST.home ?? passwdHome()
 
 /** Runs the kit updater with the owner's terminal as its own. Returns its exit code; never loads the rest of the CLI. */

@@ -20,6 +20,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { MAIN_TMUX_SESSION, ThreadId, TMUX_SOCKET, type WorkerPort } from '@talos-app/protocol'
 import { mainClaudeDir } from '../claude-dir.ts'
 import { resolveOnPath } from '../claude-path.ts'
@@ -361,7 +362,7 @@ export async function cmdSupervise(env: BridgeEnv, args: string[], io: CliIO): P
   const [sub] = args
   if (sub === 'launchd') return (await import('./launchd.ts')).cmdSuperviseLaunchd(env, args.slice(1), io)
   if (sub === 'unit') {
-    io.out(systemdUnit(process.execPath, resolve(import.meta.dir, '../cli.ts'), home))
+    io.out(systemdUnit(process.execPath, resolve(dirname(fileURLToPath(import.meta.url)), '../cli.ts'), home))
     return 0
   }
   if (sub === 'status') {

@@ -207,7 +207,7 @@ export class PermissionRelay {
   /**
    * server.ts calls this once, with what it told Claude Code at start. Claude Code only sends prompts to a server that
    * declared `claude/channel/permission`, and cannot be asked again, so a relay turned on later does not work until restart.
-   * Not called (tests, headless): the relay then follows the saved setting alone.
+   * Not called (tests, headless, a worker, SDK Main: start-declaration.ts): the relay then follows the saved setting alone.
    */
   markDeclared(declared: boolean) {
     this.declaredAtStart = declared
@@ -256,9 +256,10 @@ export class PermissionRelay {
     return this.ctx.mode === 'live' && this.configured && this.declaredAtStart === false
   }
 
-  /** The relay works only for a live bridge that declared it at start AND whose owner still has it on. */
+  /** Only a live bridge that declared it at start, with the owner's switch on. SDK Main has none: hook cards (start-declaration.ts). */
   get enabled(): boolean {
-    return this.ctx.mode === 'live' && !this.ctx.superseded && this.configured && this.declaredAtStart !== false
+    const live = this.ctx.mode === 'live' && !this.ctx.superseded && !this.ctx.env.mainSdk
+    return live && this.configured && this.declaredAtStart !== false
   }
 
   /** The owner turned the relay off: every open permission card closes and can send nothing. Cheap; safe to call often. */

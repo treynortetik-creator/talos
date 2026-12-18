@@ -75,30 +75,28 @@ extension Supervisor {
 
   /// The bun a refresh runs with now: the first of the fixed list that is an executable file, by its real path.
   func chosenBun() -> String? {
-    let list = options.guardsBunCandidates ?? GuardsRefresh.bunCandidates(home: options.home)
-    for c in list where probe.isExecutable(c) {
-      if let r = Self.realPath(c), probe.isExecutable(r) { return r }
-    }
-    return nil
+    GuardsRefresh.chooseBun(
+      options.guardsBunCandidates ?? GuardsRefresh.bunCandidates(home: options.home), isExecutable: { probe.isExecutable($0) },
+      realPath: { Self.realPath($0) })
   }
 
   /// Folders no pin may be in: the Talos home, the agent folder, each thread's own folder (config.json), and the temp folders.
   func sessionFolders() -> [String] {
-    var out = [talosAppHome, config.expandedAgentDir(home: options.home)]
-    if let d = probe.readFile(talosAppHome + "/config.json") {
-      out += DedicatedSettings.parse(d).folders
-    }
-    return out.map { Self.realPath($0) ?? $0 } + options.guardsTmpRoots
+    GuardsRefresh.sessionFolders(
+      talosHome: talosAppHome, agentDir: config.expandedAgentDir(home: options.home), configJSON: probe.readFile(talosAppHome + "/config.json"),
+      tmpRoots: options.guardsTmpRoots, realPath: { Self.realPath($0) })
   }
 
   private func runGuardsRefresh(_ settings: Data) -> GuardsRefresh.Outcome {
-    guard let pins = GuardsRefresh.pins(settings: settings) else { return .failed("guards settings unreadable") }
-    guard let cli = Self.realPath(pins.cli), FileManager.default.fileExists(atPath: cli) else { return .failed("checkout missing") }
-    guard let bun = chosenBun() else { return .failed("bun not found") }
-    let unsafe = sessionFolders()
-    if GuardsRefresh.isUnder(cli, unsafe) { return .failed("checkout in a session folder") }
-    if GuardsRefresh.isUnder(bun, unsafe) { return .failed("bun in a session folder") }
-    let r = probe.guardsRefresh(command: [bun, cli], env: GuardsRefresh.childEnv(home: options.home, talosHome: talosAppHome))
+    let resolved = GuardsRefresh.resolveCommand(
+      settings: settings, bunCandidates: options.guardsBunCandidates ?? GuardsRefresh.bunCandidates(home: options.home),
+      unsafeRoots: sessionFolders(), isExecutable: { probe.isExecutable($0) }, realPath: { Self.realPath($0) },
+      fileExists: { FileManager.default.fileExists(atPath: $0) })
+    guard case .command(let command) = resolved else {
+      if case .failed(let why) = resolved { return .failed(why) }
+      return .failed("unreadable answer")
+    }
+    let r = probe.guardsRefresh(command: command, env: GuardsRefresh.childEnv(home: options.home, talosHome: talosAppHome))
     return GuardsRefresh.parse(status: r.status, timedOut: r.timedOut, stdout: r.stdout)
   }
 

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, resolve } from 'node:path'
+import { basename, dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type { Options } from '@anthropic-ai/claude-agent-sdk'
 import type { MainLaunchConfig } from '@talos-app/protocol'
 import { mainClaudeDir } from '../claude-dir.ts'
@@ -136,7 +137,7 @@ export function mainSdkOptions(
     const configured = JSON.parse(readFileSync(resolve(cfg.agentDir, mcpFile), 'utf8'))
     if (!configured?.mcpServers?.['talos-app']) throw new Error('Main’s MCP config needs the talos-app server.')
   } else {
-    const entry = mcpEntry(resolve(import.meta.dir, '../..'), home, cfg.agentDir)
+    const entry = mcpEntry(resolve(dirname(fileURLToPath(import.meta.url)), '../..'), home, cfg.agentDir)
     options.mcpServers = {
       'talos-app': { ...entry, env: { ...entry.env, TALOS_APP_BRIDGE: '1', ...bridgeRuntime } },
     }

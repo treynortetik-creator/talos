@@ -11,7 +11,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '../../ui/popover.tsx'
 import { TileGlyph } from '../../ui/TileGlyph.tsx'
 import { openBugReport } from '../bugreport/store.ts'
 import { CURTAIN_TITLE, CurtainSheet } from '../curtain/CurtainSheet.tsx'
-import { useCurtainAvailable } from '../curtain/entry.tsx'
+import { useTraceId } from '../curtain/entry.tsx'
 import { usePaneMenuItems } from '../panes/Panes.tsx'
 import { ThreadEditor } from './manage/ThreadEditor.tsx'
 import { useThreadLimit } from './manage/threadLimit.ts'
@@ -48,7 +48,8 @@ export function ThreadSettings({ thread, paneRows = false }: { thread: ThreadT; 
   const nav = useNavigate()
   const [menu, setMenu] = useState(false)
   const [curtain, setCurtain] = useState(false)
-  const curtainOn = useCurtainAvailable(thread.id)
+  const traceId = useTraceId(thread.id)
+  const curtainOn = traceId !== undefined
   const btn = useRef<HTMLButtonElement>(null)
   const list = useRef<HTMLDivElement>(null)
   useLegacySettingsLink(thread.id)
@@ -127,7 +128,7 @@ export function ThreadSettings({ thread, paneRows = false }: { thread: ThreadT; 
                   {p.label}
                 </button>
               ))}
-            {/* an SDK thread keeps a trace of what its session did */}
+            {/* an SDK thread, and General with SDK Main, keep a trace of what the session did */}
             {curtainOn && (
               <button
                 type="button"
@@ -170,8 +171,8 @@ export function ThreadSettings({ thread, paneRows = false }: { thread: ThreadT; 
           onCloseAutoFocus={backTo(btn)}
         />
       )}
-      {curtainOn && (
-        <CurtainSheet threadId={thread.id} open={curtain} onOpenChange={setCurtain} onCloseAutoFocus={backTo(btn)} />
+      {traceId !== undefined && (
+        <CurtainSheet threadId={traceId} open={curtain} onOpenChange={setCurtain} onCloseAutoFocus={backTo(btn)} />
       )}
     </>
   )

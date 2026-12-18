@@ -6,8 +6,10 @@
 import { chmodSync, existsSync, mkdirSync, rmSync } from 'node:fs'
 import { homedir, userInfo } from 'node:os'
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type { CliIO } from '../cli-main.ts'
 import type { BridgeEnv } from '../config.ts'
+import { notOwnHome, notOwnHomeLine, passwdHome } from '../own-home.ts'
 import { realFileSync } from '../real-file.ts'
 import { type LaunchctlRunner, noControl, readOr, runCtl, writeAtomic } from '../relay-local-core.ts'
 import { lockHolder } from './cli.ts'
@@ -44,6 +46,8 @@ export type SuperviseLaunchdDeps = {
   lockHeld?: (home: string) => boolean
   /** Where external volumes are mounted (`/Volumes`); a test points it at a temp folder. */
   volumesRoot?: string
+  /** Tests only: stands in for the real launchctl, home guard and all (so the guard is proved without ever running launchctl). */
+  realLaunchctl?: LaunchctlRunner
 }
 
 const xml = (label: string, v: string): string =>
@@ -278,7 +282,14 @@ export async function cmdSuperviseLaunchd(
   const logs = deps.logDir ?? join(userHome, 'Library/Logs/Talos')
   const path = join(unitDir, SUPERVISE_PLIST)
   const standInPath = join(unitDir, `${STAND_IN_LABEL}.plist`)
-  const ctl = deps.launchctl ?? ((a: readonly string[]) => runCtl(['launchctl', ...a]))
+  // the user database's home, never $HOME (under Bun, userInfo() follows $HOME); unreadable: the old answer, so the guard fails open
+  const realHome = deps.realHome ?? passwdHome() ?? userInfo().homedir
+  // the real launchctl changes a login session only for the passwd user's own home (#2077's class; status only reads)
+  if (!deps.launchctl && sub !== 'status' && notOwnHome(userHome, realHome)) {
+    io.err(notOwnHomeLine('talos-app supervise launchd', userHome))
+    return 1
+  }
+  const ctl = deps.launchctl ?? deps.realLaunchctl ?? ((a: readonly string[]) => runCtl(['launchctl', ...a]))
   const target = `gui/${deps.uid ?? process.getuid?.() ?? 501}`
   const svc = `${target}/${SUPERVISE_LABEL}`
   const standIn = `${target}/${STAND_IN_LABEL}`
@@ -292,7 +303,6 @@ export async function cmdSuperviseLaunchd(
   // #1277: the label is global to the user, a plist file is not. Only an install whose plist is the REAL user's
   // (~/Library/LaunchAgents of the passwd entry, never $HOME) may replace a job loaded from another file (a scratch plist, even a deleted
   // one); every other HOME (a scratch one, a test, a sandbox) leaves that job alone.
-  const realHome = deps.realHome ?? userInfo().homedir
   const isOwners = real(path) === real(join(realHome, 'Library/LaunchAgents', SUPERVISE_PLIST))
   /** The plist file the loaded job came from, when it differs from this caller's plist; undefined when it matches or is not said. */
   const loadedElsewhere = async (): Promise<string | undefined> => {
@@ -356,7 +366,7 @@ export async function cmdSuperviseLaunchd(
 
   // ---- install ----
   const bun = deps.bun ?? process.execPath
-  const cli = deps.cli ?? resolve(import.meta.dir, '../cli.ts')
+  const cli = deps.cli ?? resolve(dirname(fileURLToPath(import.meta.url)), '../cli.ts')
   for (const [what, p] of [
     ['this checkout', cli],
     ['the Talos home', home],

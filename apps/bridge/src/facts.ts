@@ -6,7 +6,8 @@
 // never guessed. Each source that can wait (the relay, GitHub, the key store) gets 5 seconds, all at once, so the whole command is back in
 // about 5 seconds even when everything is down. No secret, token, keyed address or message or card text ever reaches the output.
 import { existsSync, lstatSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { desktopJsonPath, readDesktopSettings } from './app-managed.ts'
 import type { CliIO } from './cli-main.ts'
@@ -171,7 +172,7 @@ export async function collectFacts(env: BridgeEnv, deps: FactsDeps = {}): Promis
 
   // ---- main (a developer's checkout only)
   const mainP: Promise<Field> = (async (): Promise<Field> => {
-    const checkout = deps.checkout ?? join(import.meta.dir, '..', '..', '..')
+    const checkout = deps.checkout ?? join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
     // The real git runs only in a clone: a release checkout has no .git, and on a Mac without the command line tools git is Apple's
     // stub, which opens an install dialog when run. (A test's own git is not that.)
     if (!deps.git && !(lstatSync(join(checkout, '.git'), { throwIfNoEntry: false }) && hasRealGit()))

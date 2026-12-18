@@ -8,7 +8,8 @@
 // The machine's name is TALOS_MACHINE and nothing else: neither phase runs without it.
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type { CliIO } from './cli-main.ts'
 import { type BridgeEnv, paths } from './config.ts'
 import { type KeepAlive, readKeepAlive, readLinger } from './doctor-wsl.ts'
@@ -349,6 +350,6 @@ export function defaultRebootDeps(env: BridgeEnv): RebootDeps {
     },
     machine: process.env.TALOS_MACHINE,
     reportDir: process.env.TALOS_REBOOT_REPORT_DIR || join(homedir(), 'Talos-shared', 'reviews', 'reboot-test'),
-    unit: { bun: process.execPath, cli: join(import.meta.dir, 'cli.ts') },
+    unit: { bun: process.execPath, cli: join(dirname(fileURLToPath(import.meta.url)), 'cli.ts') },
   }
 }

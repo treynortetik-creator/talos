@@ -58,6 +58,8 @@ public final class AutoUpdater: @unchecked Sendable {
     public var prepareTimeout: Double = 1200
     /// The health gate: how long the swap waits for the new app's own healthy report before it puts the previous app back.
     public var healthWait: Double = 300
+    /// #1872: seconds between the launch look's re-looks (AutoUpdaterSetup.swift).
+    public var launchLookEvery: Double = 5
     /// The apply script to copy and run; nil: the checkout's own.
     public var applyScript: String?
     /// The public commit this app was built from (`TalosSourceCommit`); nil (a dev build) never catches the checkout up (`AutoUpdaterCatchup.swift`).
@@ -130,6 +132,10 @@ public final class AutoUpdater: @unchecked Sendable {
     public var helperRunsCommit: @Sendable (_ commit: String) -> Bool = { _ in false }
     /// Before a swap: Main can be restarted onto the release afterwards (`Supervisor.mainCanRestartForUpdate`).
     public var mainCanRestart: @Sendable () -> Bool = { true }
+    /// #1872: setup has finished on this Mac now (`FirstStartCheck` is done, or Main's bridge has run here); the updater records it once, for good.
+    public var setupDone: @Sendable () -> Bool = { true }
+    /// #1872: Main is running now (the pane, or the SDK host's Main), whatever its bridge says.
+    public var mainIsUp: @Sendable () -> Bool = { false }
     /// What an Update now would do with the unsent text in Main's box, asked while it waits (nothing is saved).
     public var draftPlan: @Sendable () -> UpdateStatus.DraftPlan = { .none }
     /// Saves the unsent text in Main's box for the update, right before the swap; the app puts it back after the restart. `.keep`
@@ -223,6 +229,7 @@ public final class AutoUpdater: @unchecked Sendable {
   var graceOver = false
   var gateFails = 0  // pre-swap gate failures in a row (AutoUpdaterGrace.swift): the wait doubles; gateTold: the owner was told once
   var gateTold = false
+  var gateWhy: String?  // the plain reason the gate postponed the update, until its backoff ends: a look must not say "ready" meanwhile (#1872)
   var restartedRetried = false
   var forcedBounced = false  // the prepare was put back once: the quiet looks count again, so the 2-hour end of an Update now still comes
   /// The launch catch-up (AutoUpdaterCatchup.swift): looked at once per process, and the run in flight.
@@ -243,6 +250,7 @@ public final class AutoUpdater: @unchecked Sendable {
   /// Looks for an Update now when the updater's own timer is not running (Talos not set up, or its timer never started): without it the
   /// press would wait for a look nobody makes.
   var forcedTimer: DispatchSourceTimer?
+  var launchLookTimer: DispatchSourceTimer?  // AutoUpdaterSetup.swift
   /// A check the owner asked for is queued or running: another ask while it runs is the same ask.
   private let manualBusy = NSLock()
   private var manualPending = false
@@ -267,6 +275,7 @@ public final class AutoUpdater: @unchecked Sendable {
   func healthPath(_ version: String) -> String { dir + "/" + AutoUpdate.healthFileName(version) }
 
   public func start() {
+    queue.async { self.cancelLaunchLook() }  // setup finished in this run: the timer takes over from the launch look
     let t = DispatchSource.makeTimerSource(queue: queue)
     t.schedule(deadline: .now() + 5, repeating: options.quietPoll)
     t.setEventHandler { [weak self] in self?.tickLocked() }
@@ -276,6 +285,7 @@ public final class AutoUpdater: @unchecked Sendable {
 
   public func stop() {
     queue.sync {
+      cancelLaunchLook()
       forcedTimer?.cancel()
       forcedTimer = nil
       timer?.cancel()
@@ -431,6 +441,7 @@ public final class AutoUpdater: @unchecked Sendable {
   }
 
   func tickLocked() {
+    _ = setupUnfinished  // notes the first finish of setup (AutoUpdaterSetup.swift)
     reportHealthIfDue()
     checkStaleHelper()
     if !ownsPending { guard settlePending() else { return } }
@@ -474,6 +485,7 @@ public final class AutoUpdater: @unchecked Sendable {
     case .waiting(let ready, var wait, let notBefore):
       if forced { return forcedLook(ready, now: now) }
       guard now >= notBefore else { return }
+      gateWhy = nil  // the backoff is over: the gate is asked again
       let raw = hooks.look()
       let why = autoDraftFilter(raw, now: now)
       let first = wait.looked == 0
@@ -513,16 +525,18 @@ public final class AutoUpdater: @unchecked Sendable {
       if case .go = wait.look(quiet: true, now: now, cap: .infinity, looks: graceOver ? 1 : AutoUpdate.quietLooks) {
         // this app must pass the health check itself right before the swap: one that does not (Main stopped, the relay or the
         // network down) could not tell a bad release from its own trouble. Postponed, nothing said; the next window tries again.
+        let noMain = skipsMainGates  // #1872: setup never finished and no Main is up, so there is none to be healthy or to restart
         let sdk = forced && hooks.sdkMainUp()
-        guard sdk || hooks.healthy() else {
+        guard noMain || sdk || hooks.healthy() else {
           restore(ready, ref: ref)
           return gateBackoff(ready, notHealthy: true)
         }
         // and Main must be able to restart onto the release afterwards, or every good release would fail its health gate
-        guard hooks.mainCanRestart() else {
+        guard noMain || hooks.mainCanRestart() else {
           restore(ready, ref: ref)
           return gateBackoff(ready, notHealthy: false)
         }
+        syncUnfinishedFlag(noMain)  // the record says what this last look found, not what the prepare found
         guard keepBeforeSwap(ready) else {
           restore(ready, ref: ref)
           return postponeForDraftCopy(ready)
@@ -538,14 +552,11 @@ public final class AutoUpdater: @unchecked Sendable {
 
   /// The health gate's signal, from the NEW app only: a pending update for this very version, and this app healthy. Written once,
   /// whole; the swap (in its own session) waits for it, and puts the previous app back without it.
-  private func reportHealthIfDue() {
+  func reportHealthIfDue() {
     guard let v = options.appVersion, let p = readPending(), ReleaseManifest.compare(p.version, v) == 0 else { return }
     let path = healthPath(v)
     guard !FileManager.default.fileExists(atPath: path), let commit = p.commit, let since = ISOTime.parse(p.started_at) else { return }
-    // Main left running across the swap (tmux keeps it) still runs the old bridge: it restarts onto the release first
-    hooks.restartMainForUpdate(commit)
-    _ = hooks.restartHelperOnto(commit)  // #1827: the thread helper too, once per commit; it is kickstarted at once (a turn running in it is cut, as the design says); no proof waits on it
-    guard hooks.healthyAfterUpdate(commit, since) else { return }
+    guard healthyOnNewApp(p, commit: commit, since: since) else { return }  // AutoUpdaterSetup.swift
     let o: [String: Any] = ["v": 1, "version": v, "pid": Int(getpid()), "at": ISOTime.string(hooks.wall())]
     guard let d = try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys]) else { return }
     do {
@@ -747,6 +758,8 @@ public final class AutoUpdater: @unchecked Sendable {
       setStatus(.relayBehind(version: v, relay: relay, app: r.manifest.gitSha, why: why))
     } else if !why.isEmpty {
       setStatus(.waitingForQuiet(version: v, why: why))
+    } else if let g = gateWhy {
+      setStatus(.postponed(version: v, why: g))  // a look from the window must not say "ready" while the app's own gate holds it (#1872)
     } else {
       setStatus(.ready(version: v))
     }
@@ -806,6 +819,7 @@ public final class AutoUpdater: @unchecked Sendable {
       version: m.version, old_version: options.appVersion ?? "", checkout: r.checkout, old_ref: ref, old_head: head, helper_pid: 0,
       started_at: ISOTime.string(hooks.wall()))
     p.commit = m.gitSha
+    if skipsMainGates { p.setup_unfinished = true }  // the new app proves itself without Main, if it still finds none (#1872)
     guard writePending(p) else { return refuseApply(m, .install) }
     phase = .final(r, QuietWait(), owner: owner, ref: ref)  // owned from here: `settlePending` leaves it alone
     let out = runApply(

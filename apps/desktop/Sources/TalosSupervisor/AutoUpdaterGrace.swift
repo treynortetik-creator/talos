@@ -43,17 +43,20 @@ extension AutoUpdater {
   /// Whether the app is in a state to swap (healthy, and Main can restart afterwards): the same two checks as right before the swap, asked BEFORE
   /// anything moves or is said. A no backs the update off (`gateBackoff`) and returns false.
   func gateOK(_ ready: Ready) -> Bool {
-    let sdk = forced && hooks.sdkMainUp()
-    if !(sdk || hooks.healthy()) {
-      gateBackoff(ready, notHealthy: true)
-      return false
-    }
-    if !hooks.mainCanRestart() {
-      gateBackoff(ready, notHealthy: false)
-      return false
+    if !skipsMainGates {  // #1872: with setup never finished and no Main up there is none to be healthy or to restart: only the other gates apply
+      let sdk = forced && hooks.sdkMainUp()
+      if !(sdk || hooks.healthy()) {
+        gateBackoff(ready, notHealthy: true)
+        return false
+      }
+      if !hooks.mainCanRestart() {
+        gateBackoff(ready, notHealthy: false)
+        return false
+      }
     }
     gateFails = 0
     gateTold = false
+    gateWhy = nil
     return true
   }
 
@@ -69,6 +72,7 @@ extension AutoUpdater {
       hooks.post(AutoUpdate.gateLine(ready.manifest.version, notHealthy: notHealthy))
     }
     forced = false
+    gateWhy = AutoUpdate.postponedWhy(notHealthy: notHealthy)
     sayPostponed(ready, why: AutoUpdate.postponedWhy(notHealthy: notHealthy))
     phase = .waiting(ready, QuietWait(since: ready.readyAt), notBefore: now + wait)
   }

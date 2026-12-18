@@ -34,6 +34,7 @@ import {
 import { createLogger } from './log.ts'
 import { ancestorCommandLines, ancestorPids, otherChannelsFromLines } from './permission/doctor.ts'
 import { createExplainerFromEnv } from './permission/explainer.ts'
+import { startDeclaration } from './permission/start-declaration.ts'
 import { trackWrites } from './stopping.ts'
 import { lockHolder } from './supervisor/lock.ts'
 import { APP_INSTRUCTIONS } from './tools/apps.ts'
@@ -147,10 +148,10 @@ async function main() {
   // Declared only when the owner turned the relay on: Claude Code sends permission_request to a server that declared it.
   // A worker is not a channel (no --channels, nothing to push) and relays no permission prompts.
   const experimental: Record<string, object> = worker || env.mainSdk ? {} : { [CHANNEL_CAPABILITY]: {} }
-  const declarePermission = bridge.permissionRelayEnabled && !worker && !env.mainSdk
-  if (declarePermission) experimental[PERMISSION_CAPABILITY] = {}
+  const declaration = startDeclaration({ worker, mainSdk: !!env.mainSdk, relayOn: bridge.permissionRelayEnabled })
+  if (declaration.declare) experimental[PERMISSION_CAPABILITY] = {}
   // remembered, so a switch turned on later is reported as "after restart" instead of silently doing nothing
-  if (!worker) bridge.declarePermissionRelay(declarePermission)
+  if (!worker) bridge.declarePermissionRelay(declaration.record)
   // the Claude Code this bridge is the channel of: only its hook can have a relay twin (permission/relay.ts)
   if (env.live && !independentOfMain) {
     const pids = ancestorPids()
@@ -194,7 +195,7 @@ async function main() {
       }),
     },
   )
-  if (declarePermission) {
+  if (declaration.declare) {
     mcp.setNotificationHandler(
       z.object({ method: z.literal(PERMISSION_REQUEST_METHOD), params: z.unknown() }),
       async (n) => {

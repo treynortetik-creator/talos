@@ -68,6 +68,12 @@ if grep -qE "^$night [0-9:]+ $kind: exit 0: https" "$log" 2>/dev/null || [ -e "$
   exit 0
 fi
 
+# the dispatch stood aside for a release run (scripts/ci-nightly.sh): no run is wanted tonight, so none is "missing"
+if [ -e "$cache/nightly-standaside/$kind-$night" ]; then
+  echo "ci-nightly-watchdog: the $kind dispatch of $night stood aside for a release run; nothing to do"
+  exit 0
+fi
+
 repo="${CI_REPO:-$(ci_gh_origin_repo "$HERE/..")}"
 [ -n "$repo" ] || die norepo "no repository: set CI_REPO=<owner>/<name>"
 err="$cache/.ci-nightly-watchdog-gh.err"
@@ -87,6 +93,10 @@ fi
 
 # no run: dispatch it as the owner (scripts/ci-nightly.sh), and say so
 if CI_REPO="$repo" CI_NIGHTLY_LOCK_HELD=1 bash "$HERE/ci-nightly.sh" "$kind" >/dev/null 2>&1; then
+  if [ -e "$cache/nightly-standaside/$kind-$night" ]; then # it stood aside for a release run (exit 0): not a dispatch, and no alert
+    said 0 "the $kind dispatch of $night stood aside for a release run; nothing dispatched"
+    exit 0
+  fi
   said 0 "no $kind run existed for $night; dispatched it"
   alert norun "no $kind run existed for the night of $night (no run of ci-runner.yml titled CI runner nightly=$kind since 22:00, nothing in logs/ci-nightly.log), so the watchdog dispatched it (nightly=$kind, ref main): scripts/ci-nightly-watchdog.sh"
   exit 0

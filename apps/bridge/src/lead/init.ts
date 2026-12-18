@@ -20,6 +20,7 @@ import {
   writeSync,
 } from 'node:fs'
 import { basename, dirname, isAbsolute, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { checkWorkerCwd } from '@talos-app/protocol'
 import { osSandboxPreflight, readOsSandboxSwitch } from '../guards/os-sandbox.ts'
 import { real } from '../guards/rules.ts'
@@ -38,7 +39,16 @@ import {
 } from './settings.ts'
 
 export const LEAD_MARKER = '.talos-lead'
-export const DEFAULT_TEMPLATES = join(import.meta.dir, '..', '..', '..', '..', 'kit', 'templates', 'lead')
+export const DEFAULT_TEMPLATES = join(
+  dirname(fileURLToPath(import.meta.url)),
+  '..',
+  '..',
+  '..',
+  '..',
+  'kit',
+  'templates',
+  'lead',
+)
 
 export class LeadError extends Error {}
 

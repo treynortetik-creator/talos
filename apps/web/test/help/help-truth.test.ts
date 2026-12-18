@@ -997,6 +997,7 @@ describe('Help text hygiene', () => {
       'locked-out',
       'dialog',
       'no-replies',
+      'update-not-running',
     ])
   })
 

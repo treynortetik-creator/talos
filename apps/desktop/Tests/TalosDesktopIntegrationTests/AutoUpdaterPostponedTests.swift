@@ -53,7 +53,7 @@ struct AutoUpdaterPostponedTests {
   @Test func theWindowWordsNameTheVersionAndTheReasonAndOfferNoSpinner() {
     let s = UpdateStatus.postponed(version: "0.1.34", why: AutoUpdate.postponedWhy(notHealthy: true))
     let w = s.words
-    #expect(w.headline == "Update to Talos 0.1.34 postponed")
+    #expect(w.headline == "Update to Talos 0.1.34 is waiting")
     #expect(w.detail.contains("Your agent isn\u{2019}t running normally."))
     #expect(!s.isBusy && s.pendingVersion == "0.1.34")
     #expect(MacWords.forbiddenWords(in: w.headline + " " + w.detail).isEmpty)

@@ -522,6 +522,22 @@ describe('stdio server', () => {
     t(60_000),
   )
 
+  // #2073: SDK Main is never the channel permission prompts come to, and its own cards follow the switch live, so a restart
+  // changes nothing and the owner is never told to make one. The relay itself stays off there (the hub's hook cards carry it).
+  test(
+    'SDK Main started with the relay on: no restart notice, nothing claimed as declared, and no channel relay',
+    async () => {
+      const r = await rig({ env: SDK_ENV, permissionRelay: true })
+      await r.relay.expectFrame('ready', () => true, { direction: 'to_bridge', timeoutMs: BRIDGE_UP_MS })
+      expect(r.claude.serverCapabilities?.experimental ?? {}).not.toHaveProperty('claude/channel/permission')
+      await waitFor(() => existsSync(join(r.home, 'status.json')), 5000, 'status file')
+      await sleep(1500) // timing-ok: negative window: five or more polls at 300 ms, and no notice
+      expect(noticeCount(r)).toBe(0)
+      expect(statusOf(r).permission_relay).toBe(true)
+    },
+    t(60_000),
+  )
+
   test(
     'headless: no bridge socket, reply goes through signed POST, list_threads reads config.json, no notifications',
     async () => {

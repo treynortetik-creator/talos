@@ -3,6 +3,9 @@ import { createServer } from 'node:net'
 import {
   type ConnectFn,
   connectOnce,
+  REACH_SECOND_S,
+  REACH_SILENT_S,
+  REACH_TIMEOUT_MS,
   ReachProbe,
   type ReachTarget,
   reachTarget,
@@ -68,15 +71,18 @@ const probeWith = (answers: boolean[]) => {
 const ask = (probe: ReachProbe, now: number, over: Partial<Parameters<ReachProbe['check']>[0]> = {}) =>
   probe.check({ outstanding: true, now, lastOutput: 100, env: () => ({}), ...over })
 
-it('probes after 15 s of silence, calls it down on the second failure 5 s later, then rechecks every 10 s', async () => {
+it('probes after 8 s of silence, calls it down on the second failure 3 s later, then rechecks every 10 s', async () => {
   const { probe, calls } = probeWith([false, false, false, true])
-  expect(await ask(probe, 114)).toBeUndefined()
-  expect(await ask(probe, 115)).toBeUndefined() // the first failure alone says nothing
-  expect(await ask(probe, 119)).toBeUndefined()
-  expect(await ask(probe, 120)).toBe('down')
-  expect(await ask(probe, 129)).toBeUndefined()
-  expect(await ask(probe, 130)).toBe('down')
-  expect(await ask(probe, 140)).toBe('up')
+  expect(await ask(probe, 107)).toBeUndefined()
+  expect(calls).toHaveLength(0)
+  expect(await ask(probe, 108)).toBeUndefined() // the first failure alone says nothing
+  expect(calls).toHaveLength(1)
+  expect(await ask(probe, 110)).toBeUndefined()
+  expect(calls).toHaveLength(1)
+  expect(await ask(probe, 111)).toBe('down')
+  expect(await ask(probe, 120)).toBeUndefined()
+  expect(await ask(probe, 121)).toBe('down')
+  expect(await ask(probe, 131)).toBe('up')
   expect(calls).toHaveLength(4)
   // reached once: no more probes in this silence, however long it lasts
   expect(await ask(probe, 700)).toBeUndefined()
@@ -84,14 +90,20 @@ it('probes after 15 s of silence, calls it down on the second failure 5 s later,
   // output ends the silence; the next one starts afresh
   probe.reset()
   expect(await ask(probe, 705, { lastOutput: 705 })).toBeUndefined()
-  expect(await ask(probe, 721, { lastOutput: 705 })).toBeUndefined()
-  expect(await ask(probe, 726, { lastOutput: 705 })).toBe('down')
+  expect(await ask(probe, 712, { lastOutput: 705 })).toBeUndefined()
+  expect(calls).toHaveLength(4)
+  expect(await ask(probe, 713, { lastOutput: 705 })).toBeUndefined() // first failure of the new silence
+  expect(await ask(probe, 716, { lastOutput: 705 })).toBe('down')
+})
+
+it('the worst case: two connects that each run to the time limit still mark it by 19 s of silence', () => {
+  expect(REACH_SILENT_S + REACH_TIMEOUT_MS / 1000 + REACH_SECOND_S + REACH_TIMEOUT_MS / 1000).toBeLessThanOrEqual(19)
 })
 
 it('a failure followed by a success is never down', async () => {
   const { probe } = probeWith([false, true])
-  expect(await ask(probe, 115)).toBeUndefined()
-  expect(await ask(probe, 120)).toBe('up')
+  expect(await ask(probe, 108)).toBeUndefined()
+  expect(await ask(probe, 111)).toBe('up')
 })
 
 it('makes no probe with no turn outstanding or a target it cannot judge', async () => {
@@ -123,9 +135,9 @@ it('reads the environment only when a check is due', async () => {
     reads++
     return {}
   }
-  await ask(probe, 110, { env })
+  await ask(probe, 105, { env })
   expect(reads).toBe(0)
-  await ask(probe, 116, { env })
+  await ask(probe, 109, { env })
   expect(reads).toBe(1)
 })
 
@@ -136,7 +148,7 @@ it('reads the environment at most once per 10 s while the route cannot be judged
     reads++
     return undefined
   }
-  for (let t = 115; t < 135; t++) await ask(probe, t, { env })
+  for (let t = 108; t < 128; t++) await ask(probe, t, { env })
   expect(reads).toBe(2)
   expect(calls).toHaveLength(0)
 })
@@ -146,7 +158,7 @@ it('treats a connect that throws as a failed check', async () => {
     throw new Error('boom')
   })
   expect(await ask(probe, 120)).toBeUndefined()
-  expect(await ask(probe, 125)).toBe('down')
+  expect(await ask(probe, 123)).toBe('down')
 })
 
 it('connectOnce reaches a listening port, fails on a closed one and on one that never answers TLS', async () => {

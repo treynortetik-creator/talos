@@ -310,6 +310,9 @@ public enum AutoUpdate {
     public var helper_on_target: Bool?
     /// What Main ran as when the swap began (`sdk` or `cli`): a release that was reached from Main on the SDK is not healthy on a pane the SDK fell back to (`healthyAfterUpdate`).
     public var main_runtime: String?
+    /// #1872: setup had never finished when the update was prepared (Main has never come up), so the old app skipped its Main gates and the new app
+    /// proves itself by being up on this version (`AutoUpdater.healthyOnNewApp`) unless Main is up. nil (an older record): as before.
+    public var setup_unfinished: Bool?
     public var started_at: String
     public init(
       version: String, old_version: String, checkout: String, old_ref: String, old_head: String, helper_pid: Int32, started_at: String,

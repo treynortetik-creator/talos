@@ -237,6 +237,11 @@ ci_nightly_unreported() {
   err="$cache/.nightly-check-gh.err"
   for kind in nightly hostile; do
     [ ! -e "$cache/nightly-check/$kind-$day" ] || continue
+    if [ -e "$cache/nightly-standaside/$kind-$day" ]; then # ci-nightly.sh stood aside for a release run: no run is wanted, none is missing
+      mkdir -p "$cache/nightly-check" 2>/dev/null && : > "$cache/nightly-check/$kind-$day"
+      echo "ci-runner: nightly-check: the $kind dispatch stood aside for a release run; nothing to check"
+      continue
+    fi
     lines="$(kind="$kind" from="$from" to="$dl" perl -MPOSIX -ne 'if (/^(\d+)-(\d+)-(\d+) (\d+):(\d+):(\d+) (nightly|hostile): exit 0: (\S*)/ && $7 eq $ENV{kind}) {
         $e = mktime($6, $5, $4, $3, $2 - 1, $1 - 1900); print "$e\t$8\n" if $e >= $ENV{from} && $e < $ENV{to} }' < "$cache/logs/ci-nightly.log" 2>/dev/null)"
     if [ -z "$lines" ]; then

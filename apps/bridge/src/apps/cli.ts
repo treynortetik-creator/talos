@@ -2,6 +2,7 @@
 // a message. Every outside dependency is injectable, so tests run it with fakes and an empty home.
 import { readFileSync, realpathSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { isLoopbackHost } from '@talos-app/protocol'
 import type { CliIO } from '../cli-main.ts'
@@ -29,7 +30,7 @@ export type AppsCliDeps = {
 }
 
 const yes = (a: string) => /^y(es)?$/i.test(a.trim())
-const BRIDGE_DIR = resolve(dirname(import.meta.path), '..', '..')
+const BRIDGE_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 
 /**
  * The agent folder must not be the owner's home: hooks and deny rules go into <dir>/.claude/settings.local.json, and for the

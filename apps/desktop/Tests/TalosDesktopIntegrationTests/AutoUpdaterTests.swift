@@ -83,6 +83,9 @@ struct AutoUpdaterTests {
     let restartAnswer = Box<AutoUpdate.MainRestart>(.started)
     let restartsOnto = Box<[String]>([])
     let mainCanRestart = Box(true)
+    /// #1872: setup has finished (the default); false is a Mac whose Main has never come up. Whether Main is up right now.
+    let setupDone = Box(true)
+    let mainUp = Box(false)
     /// Added to the wall clock (a long prepare, a day passing).
     let wallShift = Box(0.0)
     /// What the jitter draws (0 up to 1).
@@ -312,6 +315,8 @@ struct AutoUpdaterTests {
         return restartAnswer.get()
       }
       h.mainCanRestart = { [mainCanRestart] in mainCanRestart.get() }
+      h.setupDone = { [setupDone] in setupDone.get() }
+      h.mainIsUp = { [mainUp] in mainUp.get() }
       if realSwap {
         h.spawn = { [spawns, procs, root] argv, env, _ in
           spawns.edit { $0.append(argv) }

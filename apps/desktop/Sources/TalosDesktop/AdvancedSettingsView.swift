@@ -12,6 +12,7 @@ extension SettingsView {
       startSection
       toolsCard
       serverSection
+      SlackBotsSection(configPath: model.workersHome + "/config.json", config: cfg)
       SettingsSection(title: "Connect by command") { SignInPanel(model: model, beforeSignIn: { commitDrafts() }, showButton: false) }
       SettingsSection(title: "Take over or import") { SessionView(model: model) }
       chips

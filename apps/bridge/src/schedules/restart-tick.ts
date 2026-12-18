@@ -3,6 +3,7 @@
 import { spawn } from 'node:child_process'
 import { join } from 'node:path'
 import type { Host } from '@talos-app/protocol'
+import { notOwnHome } from '../own-home.ts'
 
 export const TICK_LABEL = 'io.github.chronos.tick'
 export const TIMER_UNIT = 'chronos-tick.timer'
@@ -10,7 +11,7 @@ export const TICK_UNIT = 'chronos-tick.service'
 // Each tool call is short (kickstart, enable and `start --no-block` return at once), so a hang is a real fault; the three of them
 // on a Mac fit inside what the app waits for a restart (RESTART_SCHEDULER_ANSWER_MS).
 export const TOOL_DEADLINE_MS = 6_000
-/** The most tool calls one restart makes (a Mac: kickstart, bootstrap, kickstart). */
+/** The most tool calls one restart makes (a Mac: kickstart, bootstrap, print). */
 export const MAX_RESTART_STEPS = 3
 
 export type ToolResult = { status: number | null; stdout: string; stderr: string }
@@ -56,16 +57,33 @@ const NO_SESSION_TEXT =
 
 export type RestartResult = { ok: boolean; text: string }
 
+export const NOT_OWN_HOME_TEXT =
+  "Talos won't restart the scheduler here: this bridge's home folder is not your own, so the scheduler it names isn't yours."
+
+export { notOwnHome }
+
 /**
- * Mac: `launchctl kickstart -k` (starts a loaded tick again); a tick that is not loaded is bootstrapped from its plist first.
+ * Mac: `launchctl kickstart -k` (starts a loaded tick again); a tick that is not loaded is bootstrapped from its plist instead. The
+ * plist has RunAtLoad, so the bootstrap starts a tick itself: a second `kickstart -k` would kill it and outlive the deadline (#2077),
+ * so the answer is what a read-only `launchctl print` says (launchd lists the tick).
  * Linux: enable and start the timer, then queue the tick once so it checks in now. The unit is `Type=oneshot`, so a plain `start` would wait out the whole tick: `--no-block` returns at once.
  * Anything else: say so.
  */
-export async function restartTick(o: { host: Host; uid: number; home: string; run?: ToolRun }): Promise<RestartResult> {
-  const run = o.run ?? runTool
+export async function restartTick(o: {
+  host: Host
+  uid: number
+  home: string
+  /** A test's own tools: never refused (it runs no real program). */
+  run?: ToolRun
+  /** Tests only: stands in for the real tools, guard and all, so the guard is proved without ever running launchctl or systemctl. */
+  realTools?: ToolRun
+}): Promise<RestartResult> {
+  // the real launchctl or systemctl only for this user's own home: a test's pretend HOME never reaches a real login session
+  if (!o.run && notOwnHome(o.home)) return { ok: false, text: NOT_OWN_HOME_TEXT }
+  const run = o.run ?? o.realTools ?? runTool
   if (o.host === 'mac') {
     const target = `gui/${o.uid}/${TICK_LABEL}`
-    let r = await run('launchctl', ['kickstart', '-k', target])
+    const r = await run('launchctl', ['kickstart', '-k', target])
     // Only a tick that launchd does not know (113 "Could not find service", 3 "No such process") is bootstrapped; any other
     // failure is the answer, not "already loaded" from a second try.
     const notLoaded = (x: ToolResult) =>
@@ -75,12 +93,20 @@ export async function restartTick(o: { host: Host; uid: number; home: string; ru
     if (r.status !== 0 && notLoaded(r)) {
       const plist = join(o.home, 'Library', 'LaunchAgents', `${TICK_LABEL}.plist`)
       const b = await run('launchctl', ['bootstrap', `gui/${o.uid}`, plist])
+      // a failed bootstrap still asks: another restart (or install.sh) may have loaded it in between (5 or 37 "already loaded")
+      const p = await run('launchctl', ['print', target])
+      if (b.status !== 0 && p.status === 0) return { ok: true, text: 'Restarted. The scheduler is checking in again.' }
       if (b.status !== 0)
         return {
           ok: false,
           text: `launchd would not load the scheduler: ${oneLine(b.stderr || b.stdout) || 'no reason given'}.`,
         }
-      r = await run('launchctl', ['kickstart', '-k', target])
+      if (p.status !== 0)
+        return {
+          ok: false,
+          text: `launchd loaded the scheduler but does not list it: ${oneLine(p.stderr || p.stdout) || 'no reason given'}.`,
+        }
+      return { ok: true, text: 'Restarted. The scheduler is checking in again.' }
     }
     if (r.status !== 0)
       return {

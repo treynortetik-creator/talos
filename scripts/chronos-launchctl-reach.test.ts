@@ -2,6 +2,8 @@
 // remove from it. The proof is in the product, not in each test's stubs: the only two scripts that bootstrap or bootout Chronos ask
 // launchd-guard.sh first, and it refuses the system launchctl for any HOME that is not the user's own. Here the launchctl stub stands
 // as the system one (CHRONOS_SYSTEM_LAUNCHCTL) and HOME is a sandbox, as in every listed test; nothing is ever loaded or unloaded.
+// Which shipped files change launchd at all, and that each asks its guard first, is scripts/launchctl-reach-scan.test.ts (a read-only
+// scan, gated on every file it reads; this file's installer runs are slow).
 // gate-reads: install.sh kit/* apps/chronos/* scripts/*
 import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
@@ -10,27 +12,6 @@ import { describe, expect, it } from 'vitest'
 import { t as scaled } from '../packages/testkit/src/time-factor.ts'
 import { REPO, refusingPath, sandbox } from './root-install-harness.ts'
 import { install, kitRun, lcCalls, macSandbox, markerPath, type SB } from './root-install-sched-harness.ts'
-
-// launchctl's verbs that change a login session (print and list only read it)
-const CHANGES =
-  /\blaunchctl["']?[,\s]+["']?(bootstrap|bootout|load|unload|submit|remove|kickstart|kill|enable|disable)\b/
-const shipped = execFileSync('git', ['ls-files', 'install.sh', 'scripts/*.sh', 'kit', 'apps/chronos'], {
-  cwd: REPO,
-  encoding: 'utf8',
-})
-  .trim()
-  .split('\n')
-  .filter(
-    (f) =>
-      !/(^|\/)(tests?|fixtures|launchd|ui\/static)\/|\/test-[^/]*$|\.test\.ts$|\.(md|json|plist|tmpl|svg|png)$/.test(f),
-  )
-
-/** The lines that run it: not a comment, not a message a person reads. */
-const callers = (f: string) =>
-  readFileSync(join(REPO, f), 'utf8')
-    .split('\n')
-    .map((l) => l.trim())
-    .filter((l) => CHANGES.test(l) && !/^(#|echo |say |\[ [^\]]*\] && echo )/.test(l))
 
 /** The system launchctl: the sandbox's own stub, so a call that got past the guard is recorded, never made. */
 const asSystem = (sb: SB) => ({
@@ -42,29 +23,6 @@ const changed = (sb: SB) =>
     .filter((l) => l !== '' && !/^(print|list)\b/.test(l))
 
 describe("no test reaches a real login session's launchd", () => {
-  it('only Chronos’s own installer and uninstaller, and the nightly installer, change launchd, and both ask the guard before their first call', () => {
-    expect(shipped.length).toBeGreaterThan(50)
-    const found = shipped.filter((f) => callers(f).length > 0)
-    // chronos_runlog.py's probe (a person's "try again") submits one, and asks pretend_home first: apps/chronos/tests/test_pretend_home.py
-    // chronos_doctor.py only reads launchd (print, behind pretend_home); its one match is the fix text it shows a person, never a call.
-    // Pin that exact line, so a real kickstart added to the doctor still turns this red.
-    const DOCTOR = 'apps/chronos/lib/chronos_doctor.py'
-    expect(callers(DOCTOR)).toEqual([
-      'steps.append("Restart it: launchctl kickstart -k gui/$(id -u)/%s" % TICK_LABEL if kind == "mac"',
-    ])
-    expect(found.filter((f) => f !== 'apps/chronos/lib/chronos_runlog.py' && f !== DOCTOR).sort()).toEqual([
-      'apps/chronos/install.sh',
-      'apps/chronos/uninstall.sh',
-      'scripts/ci-nightly-install.sh',
-    ])
-    for (const f of ['apps/chronos/install.sh', 'apps/chronos/uninstall.sh', 'scripts/ci-nightly-install.sh']) {
-      const text = readFileSync(join(REPO, f), 'utf8')
-      const guard = text.indexOf('chronos_launchd_refused')
-      expect(guard, f).toBeGreaterThan(0)
-      for (const line of callers(f)) expect(text.indexOf(line), `${f}: ${line}`).toBeGreaterThan(guard)
-    }
-  })
-
   it(
     'a fresh install (jobs and session hook too) loads nothing, is not failed by it, and says the scheduler was not added',
     () => {

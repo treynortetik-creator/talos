@@ -3,14 +3,18 @@
 // "stop recording". It scrolls with the thread and Timeline keeps the view at the end when it comes and goes (footer slot).
 // This is the live status for screen readers (role="status" on the text only, so "Stopping…" is not read again); the thin bar
 // above the message box (WorkingRow) is silent.
-import { API_UNREACHABLE_LABEL } from '@talos-app/protocol'
-import { useTalosClient } from '../../lib/client.ts'
+// Two quiet lines share the footer slot and look alike (grey dot, role="status", not width-bound, #1784/#1898/#2072): the relay's
+// "Can't reach Claude" row (QueuedLine), and, for the gap before that or any status exists, "Waiting for <agent> to pick this up…"
+// (PickupLine) from the message's own receipt. The header folds the status words into a tooltip below 56rem, so these lines carry them.
+import { API_UNREACHABLE_LABEL, type MessageT, ownValue } from '@talos-app/protocol'
+import { useEffect, useState } from 'react'
+import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { useThreadStatus } from '../../lib/threadStatus.ts'
 import { liveActivity } from '../curtain/logic.ts'
 import { useCurtain, useCurtainListed } from '../curtain/useCurtain.ts'
 import { offerStopError, offerStopped } from './StoppedStrip.tsx'
 import { useAgentName } from './useThreads.ts'
-import { useThreadState, useWorkingStop } from './WorkingRow.tsx'
+import { useDedicated, useThreadState, useWorkingStop } from './WorkingRow.tsx'
 
 export function WorkingLineView(p: {
   agent: string
@@ -70,16 +74,76 @@ function QueuedLine({ label }: { label: string }) {
   )
 }
 
-/** The footer of the thread's timeline: nothing unless this thread is working or queued. The error goes to the strip above the box. */
+/** A message the agent has not picked up shows its line after this (the normal pickup takes 1-3 s and must not flash it). */
+export const PICKUP_GRACE_MS = 2000
+/** An unanswered message older than this is history, not a wait: no line (the relay's own row covers a long one). */
+export const PICKUP_MAX_AGE_MS = 5 * 60_000
+
+/** The owner's newest row when it was delivered and not yet seen: the one message a pickup line could stand for. */
+function waitingMessage(rows: MessageT[] | undefined): MessageT | undefined {
+  const m = rows?.at(-1)
+  if (m?.author !== 'owner') return undefined
+  return m.receipt === 'sent' || m.receipt === 'delivered' ? m : undefined
+}
+
+/**
+ * True from PICKUP_GRACE_MS after the newest owner message was sent until it is seen, answered, or the thread gets a word of its own.
+ * One timer to the start and one to the end (no polling); the message's stamp is the relay's clock once stored, like Undo's age.
+ */
+function usePickupGap(threadId: string): boolean {
+  const m = useTalos((s) => waitingMessage(ownValue(s.messages, threadId)))
+  const offset = useTalos((s) => s.clockOffset ?? 0)
+  const status = useThreadStatus(threadId)
+  const state = useThreadState(threadId)
+  const dedicated = useDedicated(threadId) // its own session is not waiting on Main: the hub shows no line for it (docs/OPTION-C.md "Why a message waits")
+  const [shownFor, setShownFor] = useState<string | undefined>()
+  const id = m?.id
+  const stamp = m?.created_at
+  const stored = m?.seq !== undefined
+  useEffect(() => {
+    if (id === undefined || stamp === undefined) return
+    const sentAt = Date.parse(stamp) - (stored ? offset : 0)
+    if (!Number.isFinite(sentAt)) return
+    const now = Date.now()
+    const start = sentAt + PICKUP_GRACE_MS - now
+    const end = sentAt + PICKUP_MAX_AGE_MS - now
+    if (end <= 0) return
+    const on = setTimeout(() => setShownFor(id), Math.max(0, start))
+    const off = setTimeout(() => setShownFor((cur) => (cur === id ? undefined : cur)), end)
+    return () => {
+      clearTimeout(on)
+      clearTimeout(off)
+    }
+  }, [id, stamp, stored, offset])
+  const quiet = status === undefined || status.state === 'idle'
+  return id !== undefined && shownFor === id && quiet && state !== 'working' && !dedicated
+}
+
+function PickupLine({ agent }: { agent: string }) {
+  return (
+    <div data-testid="pickup-line" className="flex items-center gap-3 px-4 py-1 [overflow-anchor:none]">
+      <span aria-hidden="true" className="size-2 shrink-0 rounded-pill bg-text-2" />
+      <span role="status" className="min-w-0 flex-1 text-sm text-text-2">
+        Waiting for {agent} to pick this up…
+      </span>
+    </div>
+  )
+}
+
+/**
+ * The footer of the thread's timeline: the working line while the thread works, the API line while it is queued behind an
+ * unreachable Claude, the pickup line in the gap before either. The error goes to the strip above the box.
+ */
 export function WorkingLine({ threadId }: { threadId: string }) {
   const agent = useAgentName()
   const client = useTalosClient()
   const state = useThreadState(threadId)
   const w = useWorkingStop(threadId)
   const status = useThreadStatus(threadId)
+  const gap = usePickupGap(threadId)
   if (state === 'queued' && status?.state === 'queued' && status.label === API_UNREACHABLE_LABEL)
     return <QueuedLine label={status.label} />
-  if (state !== 'working') return null
+  if (state !== 'working') return gap ? <PickupLine agent={agent} /> : null
   return <WorkingLineLive threadId={threadId} agent={agent} w={w} client={client} />
 }
 

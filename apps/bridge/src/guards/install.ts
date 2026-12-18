@@ -20,6 +20,7 @@ import {
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { claudeConfigDir } from '../claude-dir.ts'
 import type { BridgeEnv } from '../config.ts'
@@ -33,7 +34,7 @@ import { buildGuardConfig, denyRules, type GuardConfig, real, WRITE_TOOLS } from
 
 type Out = { out(l: string): void; err(l: string): void }
 /** The checkout this code runs from: what the hook command names, and what the rules protect as "the running checkout". */
-export const CHECKOUT = resolve(import.meta.dir, '..', '..', '..', '..')
+export const CHECKOUT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..')
 
 export const guardsDir = (home: string) => join(home, 'guards')
 export const guardsSettings = (home: string) => join(guardsDir(home), 'settings.json')

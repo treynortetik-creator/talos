@@ -1,7 +1,8 @@
 // What "Voice on this Mac" downloads, pinned: the uv release (an Astral build, signed and notarized, arm64), the two Kokoro model
 // files and the hashed wheel set in voice-lock.txt. Every file is checked against its sha256 before it is used; a file that
 // does not match is deleted. Apple Silicon and Intel Macs each have an entry. Checked 2026-12-01.
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 export type VoiceFile = { name: string; url: string; sha256: string; size: number }
 export type VoiceManifest = {
@@ -47,7 +48,7 @@ const MANIFESTS: Record<string, VoiceManifest> = {
       sha256: 'd905e1a64548255c3ed1235fc933e5f7d0d5b7351d2b458c715d47577fe1412c',
       size: 14_648_604,
     },
-    lockFile: join(import.meta.dir, 'voice-lock-arm64.txt'),
+    lockFile: join(dirname(fileURLToPath(import.meta.url)), 'voice-lock-arm64.txt'),
   },
   x64: {
     ...COMMON,
@@ -57,7 +58,7 @@ const MANIFESTS: Record<string, VoiceManifest> = {
       sha256: 'ed4e96c5b2c69dc1d3f0866ad5e3b659eeb6bd3e0f2dcf60b7c7d8fa39e77e72',
       size: 17_673_278,
     },
-    lockFile: join(import.meta.dir, 'voice-lock-x64.txt'),
+    lockFile: join(dirname(fileURLToPath(import.meta.url)), 'voice-lock-x64.txt'),
   },
 }
 

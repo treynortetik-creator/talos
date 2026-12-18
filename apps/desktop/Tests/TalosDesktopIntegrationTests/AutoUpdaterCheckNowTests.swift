@@ -384,7 +384,12 @@ struct AutoUpdaterCheckNowTests {
   @Test func bouncesEveryFewMinutesStillGiveUpAtTwoHoursFromThePressWithTheCloneRestored() throws {
     let r = try Rig()
     try r.publish()
-    let u = r.updater(realSwap: true)
+    // updateNow() starts a REAL repeating timer (30 s) that ticks the updater on its queue, whatever the fake clock says. Each prepare and
+    // put-back runs real git, so under load the test outlasts several periods, and a timer tick landing between two of Self.step's ticks is
+    // an extra quiet look: it turns the lone look after a bounce into the swap (.restarting), and the 2 hours are never reached. An hour
+    // period never fires inside the test, so every look is one the test makes itself (tick() is queue.sync: each step has finished its
+    // prepare or restore when it returns).
+    let u = r.updater(realSwap: true, quietPoll: 3600)
     u.tick()
     let press = r.clock.get()
     u.updateNow()
@@ -401,7 +406,7 @@ struct AutoUpdaterCheckNowTests {
       cycles += 1
     }
     let waited = r.clock.get() - press
-    #expect(cycles < 60, "it gave up (\(cycles) bounces)")
+    #expect(cycles < 60, "it gave up (\(cycles) bounces), status \(u.status)")
     #expect(waited <= AutoUpdate.quietCap + 900, "gave up about 2 hours from the press, not later: \(waited) s")
     #expect(waited >= AutoUpdate.quietCap, "and not before: \(waited) s")
     #expect(u.status == .failed(line: AutoUpdate.busyLine("1.5.0", old: "1.4.0"), logPath: u.logPathForOwner))

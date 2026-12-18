@@ -1,4 +1,4 @@
-// "Behind the curtain": the sheet that lists what an SDK thread's session did, item by item, newest at the bottom. It opens from the
+// "Behind the curtain": the sheet that lists what an SDK thread's session (or Main's, as 'main') did, item by item, newest at the bottom. It opens from the
 // thread's menu (desktop) or its agent drawer (phone), loads older items when scrolled to the top, follows the newest while the owner is
 // at the bottom, and keeps asking for new ones while it is open (useCurtain.ts). Owner-visible words only: no raw JSON.
 import { type ReactElement, type ReactNode, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -12,6 +12,8 @@ import { type Chip, type Row, type RowKind, toRows } from './logic.ts'
 import { useCurtain } from './useCurtain.ts'
 
 export const CURTAIN_TITLE = 'Behind the curtain'
+/** The trace id of Main's own session (the bridge's `thread_id: 'main'`): it holds all of Main's turns, in whichever thread. */
+export const MAIN_TRACE_ID = 'main'
 
 const NEAR_BOTTOM_PX = 48
 const NEAR_TOP_PX = 48
@@ -134,7 +136,7 @@ function Body({ threadId, open }: { threadId: string; open: boolean }) {
   else if (rows.length === 0)
     content = (
       <p data-testid="curtain-empty" className="m-0 p-4 text-text-2">
-        Nothing has happened in this thread yet.
+        {threadId === MAIN_TRACE_ID ? 'Main has not done anything yet.' : 'Nothing has happened in this thread yet.'}
       </p>
     )
   else
@@ -225,7 +227,9 @@ export function CurtainSheet({
           <div className="min-w-0">
             <SheetTitle className="m-0 font-display text-xl font-semibold">{CURTAIN_TITLE}</SheetTitle>
             <SheetDescription id="curtain-note" className="m-0 text-sm text-text-2">
-              What the agent did in this thread, step by step.
+              {threadId === MAIN_TRACE_ID
+                ? 'What Main did, step by step, in every thread it answers.'
+                : 'What the agent did in this thread, step by step.'}
             </SheetDescription>
           </div>
           <SheetClose

@@ -1524,22 +1524,59 @@ const tickAt = async (w: ReturnType<typeof world>, at: number) => {
   await flush()
 }
 
-it('marks Claude unreachable after two failed connect checks in a row, 15 s and 20 s into the silence, and clears it on the first output (#1898)', async () => {
+it('marks Claude unreachable after two failed connect checks in a row, 8 s and 11 s into the silence, and clears it on the first output (#1898)', async () => {
   const { w, tried, published, t0 } = await silentTurn([false, false])
-  await tickAt(w, t0 + 14)
+  await tickAt(w, t0 + 7)
   expect(tried).toHaveLength(0)
-  await tickAt(w, t0 + 15)
+  await tickAt(w, t0 + 8)
   expect(tried).toEqual([{ host: 'api.anthropic.com', port: 443, tls: true }])
   // one failure is not enough: a slow link or the moment after a wake would flicker
   expect(published).not.toContain(true)
-  await tickAt(w, t0 + 19)
+  await tickAt(w, t0 + 10)
   expect(tried).toHaveLength(1)
-  await tickAt(w, t0 + 20)
+  await tickAt(w, t0 + 11)
   expect(tried).toHaveLength(2)
   expect(published.at(-1)).toBe(true)
   w.sdk.last().assistant('Back')
   await flush()
   expect(published.at(-1)).toBe(false)
+  await w.host.stop()
+})
+
+// #2072: a blocked send must read "Can't reach Claude" within about 21 s at the relay, so the bridge marks by 20 s at the latest.
+it('a turn whose connect always fails is marked unreachable by 20 s of silence, one that connects is never marked (#2072)', async () => {
+  const bad = await silentTurn([])
+  for (let at = 1; at <= 20; at++) await tickAt(bad.w, bad.t0 + at)
+  expect(bad.published.at(-1)).toBe(true)
+  await bad.w.host.stop()
+  const good = await silentTurn(Array(50).fill(true))
+  for (let at = 1; at <= 120; at++) await tickAt(good.w, good.t0 + at)
+  expect(good.tried.length).toBeGreaterThan(0)
+  expect(good.published).not.toContain(true)
+  await good.w.host.stop()
+})
+
+// #2072: the time budget itself. A dropped TCP connect does not fail at once: it hangs until the check's own time limit (the
+// `timeoutMs` the probe passes), so the mark can only come as fast as the constants allow. The fake connect here answers false
+// only when the fake clock reaches that limit, which the instant-failing fake above never exercises.
+it('a connect that hangs until its time limit still marks unreachable by 19 s of silence (#2072)', async () => {
+  const { w, published, t0 } = await silentTurn([])
+  const pending: Array<{ due: number; done: (ok: boolean) => void }> = []
+  w.deps.reachConnect = (_target, timeoutMs) =>
+    new Promise<boolean>((done) => pending.push({ due: w.deps.now() + timeoutMs / 1000, done }))
+  let markedAt: number | undefined
+  for (let at = 1; at <= 40 && markedAt === undefined; at++) {
+    w.advanceTo(t0 + at)
+    for (const p of pending.filter((x) => x.due <= w.deps.now())) {
+      pending.splice(pending.indexOf(p), 1)
+      p.done(false)
+    }
+    await w.host.tick()
+    await flush()
+    if (published.at(-1) === true) markedAt = at
+  }
+  expect(markedAt).toBeDefined()
+  expect(markedAt).toBeLessThanOrEqual(19)
   await w.host.stop()
 })
 

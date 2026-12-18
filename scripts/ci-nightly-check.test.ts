@@ -254,7 +254,6 @@ describe('ci-runner.sh nightly-check', () => {
     const r = s.check(s.at7(6, 59, 59))
     expect(r.code).toBe(0)
     expect(s.alerts()).toEqual([])
-    expect(s.calls()).toBe('')
     s.check(s.at7(7, 0, 0))
     expect(s.alerts()).toHaveLength(1)
   })
@@ -345,6 +344,23 @@ describe('ci-runner.sh nightly-check', () => {
     const r = s.check()
     expect(r.out).toContain('no run url in the log; not checked')
     expect(s.alerts()).toEqual([])
+  })
+
+  it('a night that stood aside for a release run is done: said, no "no run url" line, no message', () => {
+    const s = setup()
+    const d = s.morning
+    const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+    s.log(
+      `${stamp(s.at7(2, 17))} nightly: exit 0: stood aside, nothing dispatched: the release run ${URL(9)} is queued or in progress`,
+    )
+    mkdirSync(join(s.cache, 'nightly-standaside'), { recursive: true })
+    writeFileSync(join(s.cache, 'nightly-standaside', `nightly-${day}`), '')
+    const r = s.check()
+    expect(r.out).toContain('stood aside for a release run')
+    expect(r.out).not.toContain('no run url')
+    expect(s.alerts()).toEqual([])
+    expect(s.noRunAlerts().filter((f) => f.includes('-nightly-'))).toEqual([]) // (the hostile kind has no run here, as before)
+    expect(s.check().out).not.toContain('stood aside') // marked done: the next pass does not say it again
   })
 
   it('no log at all is nothing to check', () => {

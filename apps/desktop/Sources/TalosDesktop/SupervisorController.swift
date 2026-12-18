@@ -187,6 +187,7 @@ final class SupervisorController: ObservableObject {
     opts.resetHold = { [box] on in box.manager?.holdForReset(on) }  // the thread sessions' manager holds still while the server is reset
     let sup = Supervisor(options: opts, host: host, probe: probe)
     supervisor = sup
+    TalosAppCLI.launchedAgentDir = { sup.status.launchedAgentDir }  // where Main really runs: no program for a secret may live there
     workers = Self.makeWorkers(cfg: cfg, env: env, probe: probe, mainPid: { sup.status.childPid ?? 0 }, current: { sup.currentConfig() },
       mainNarrowed: { sup.status.mainNarrowed }, runningArgs: { sup.status.runningArgs }, savedIsConfirmed: { sup.savedLaunchIsConfirmed($0, claude: $1) })
     status = supervisor.status
@@ -219,6 +220,9 @@ final class SupervisorController: ObservableObject {
       startSuperviseAgent()
       let relaunch = RelaunchWatchdog.isRelaunch(CommandLine.arguments)
       Task { @MainActor [weak self] in await self?.startSdkMainAfterQuitStop(relaunch: relaunch) }
+    } else {
+      // Not set up: no updater timer runs, so an update that swapped in on this Mac gets its one look here, or the swap rolls it back (#1872)
+      autoUpdater?.launchLook()
     }
     if let line = tmuxFallbackLine, notice.isEmpty { notice = line }
     // A tap on a banner opens the pane before any menu button has attached a model to it.

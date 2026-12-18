@@ -2,6 +2,7 @@
 import { Database } from 'bun:sqlite'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { readDesktopSettings } from './app-managed.ts'
 import { bunDoctorRow } from './bun-floor.ts'
 import { CHANNEL_OFF_TEXT } from './claude-env.ts'
@@ -37,7 +38,7 @@ import { probeFts5 } from './search/schema.ts'
 import { bridgeLiveness, runningBridge } from './status-file.ts'
 import { BRIDGE_COMMIT, commitReport, versionSkew } from './version.ts'
 
-const BRIDGE_DIR = resolve(dirname(import.meta.path), '..')
+const BRIDGE_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
 export type Check = { level: 'ok' | 'warn' | 'FAIL'; name: string; detail: string }
 

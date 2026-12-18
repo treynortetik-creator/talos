@@ -169,7 +169,7 @@ public enum UpdateStatus: Equatable, Sendable {
           "Talos \(UpdateStatus.one(v)) is ready, but \(UpdateStatus.quietReason(why)). Talos updates when nothing is going on, and if your agents are still working after \(Int(AutoUpdate.graceWindow / 60)) minutes it installs anyway. Your main agent restarts; threads keep working, except one in the background helper, whose current turn is cut off. Install does not wait.")
     case .postponed(let v, let why):
       return Words(
-        headline: "Update to Talos \(UpdateStatus.one(v)) postponed",
+        headline: "Update to Talos \(UpdateStatus.one(v)) is waiting",
         detail: "\(UpdateStatus.one(why)) Talos tries again later, less often each time. Press Update now to try right away.")
     case .relayBehind(let v, let relay, let app, let why):
       let also = why.isEmpty ? "" : " Talos is also waiting for a quiet moment: \(UpdateStatus.quietReason(why))."
@@ -252,6 +252,9 @@ public enum UpdateMenu {
     if case .waitingForTurn(_, let why, _, _) = s {
       return "Update to \(UpdateStatus.one(v)): \(UpdateStatus.waitHeadline(why).replacingOccurrences(of: "Waiting: ", with: "").lowercasedFirst)\u{2026}"
     }
+    if case .postponed(_, let why) = s {
+      return "Update to \(UpdateStatus.one(v)) is waiting: \(UpdateStatus.one(why).lowercasedUnlessName.trimmingCharacters(in: CharacterSet(charactersIn: ".")))\u{2026}"
+    }
     return "Update to \(UpdateStatus.one(v))\u{2026}"
   }
 
@@ -263,6 +266,7 @@ public enum UpdateMenu {
 public enum UpdateBanner {
   public static func announce(_ s: UpdateStatus, announced: Set<String>) -> String? {
     guard let v = s.pendingVersion, !announced.contains(v) else { return nil }
+    if case .postponed(_, let why) = s { return "Talos \(UpdateStatus.one(v)) is waiting to update. \(UpdateStatus.one(why))" }  // #1872: never "ready" while the app's own gate holds it
     return "Talos \(UpdateStatus.one(v)) is ready to update."
   }
 }
@@ -340,4 +344,6 @@ public enum AboutCopy {
 
 extension String {
   fileprivate var lowercasedFirst: String { prefix(1).lowercased() + dropFirst() }
+  /// A reason that begins with a name ("Talos stopped because...") keeps its capital inside a sentence; any other loses it.
+  fileprivate var lowercasedUnlessName: String { hasPrefix("Talos") ? self : lowercasedFirst }
 }

@@ -11,6 +11,7 @@
 import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { CACHE_ENV } from '../lead/settings.ts'
 import { BUN_CACHE_OFF, bridgeBunfig, bridgeServer, bunPath, isBunExecutable } from '../mcp-config.ts'
 import { realFileSync } from '../real-file.ts'
@@ -222,7 +223,7 @@ function argvForm(argv: readonly string[]): boolean {
 }
 
 /** This bridge clone (the talos-app MCP entry runs from it): outside the session folder, and not writable from the sandbox. */
-const BRIDGE_DIR = resolve(import.meta.dir, '..', '..')
+const BRIDGE_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const SCRIPT_EXT = /\.(?:py|sh|js|mjs|cjs|ts|rb|pl)$/
 
 /** `p` with every folder on its way resolved (the deepest one that exists, the rest as written); its own name is kept. */

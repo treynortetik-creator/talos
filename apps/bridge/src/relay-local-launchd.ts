@@ -6,6 +6,7 @@ import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { isTailnetName } from '@talos-app/protocol'
 import type { CliIO } from './cli-main.ts'
+import { notOwnHome, notOwnHomeLine, passwdHome } from './own-home.ts'
 import {
   type Backend,
   type LaunchctlRunner,
@@ -99,7 +100,12 @@ ${env.map(([k, v]) => `    <key>${k}</key>\n${str(k, v)}`).join('\n')}
 
 export function launchdBackend(deps: RelayLocalDeps): Backend {
   const path = join(deps.unitDir, PLIST_NAME)
-  const ctl = deps.launchctl ?? runLaunchctl
+  // the real launchctl changes a login session only for the passwd user's own home (#2077's class); a test injects its own
+  const refused = () =>
+    !deps.launchctl && notOwnHome(deps.userHome ?? homedir(), deps.realHome ?? passwdHome() ?? '')
+      ? notOwnHomeLine('talos-app relay-local', deps.userHome ?? homedir())
+      : undefined
+  const ctl = deps.launchctl ?? deps.realLaunchctl ?? runLaunchctl
   const target = `gui/${deps.uid ?? process.getuid?.() ?? 501}`
   const svc = `${target}/${LABEL}`
   const isLoaded = async () => (await ctl(['print', svc])).code === 0
@@ -120,13 +126,18 @@ export function launchdBackend(deps: RelayLocalDeps): Backend {
   const backend: Backend = {
     path,
     render: (i) => relayPlist({ ...i, logDir: logs }),
+    refused,
     preflight() {
+      const no = refused()
+      if (no !== undefined) return no
       const major = (deps.nodeMajor ?? (() => undefined))(deps.node)
       if (major !== undefined && major < MIN_NODE_MAJOR)
         return `The node program (${deps.node}) is version ${major}; the relay needs ${MIN_NODE_MAJOR} or newer. Install Node ${MIN_NODE_MAJOR} and run this again.`
       return undefined
     },
     async start(text, o) {
+      const no = refused()
+      if (no !== undefined) return no
       const loaded = await isLoaded()
       const same = readOr(path) === text
       mkdirSync(deps.unitDir, { recursive: true })
@@ -173,6 +184,8 @@ export function launchdBackend(deps: RelayLocalDeps): Backend {
       return { lines: [`service: loaded, ${pid === undefined ? 'no process running' : `pid ${pid}`}`], ok: true }
     },
     async stop(dataDir, envFile) {
+      const no = refused()
+      if (no !== undefined) return { lines: [], fail: no }
       if (await isLoaded()) {
         const r = await ctl(['bootout', svc])
         if (r.code !== 0) return { lines: [], fail: `${fail('bootout', r.code)}; the LaunchAgent was left as it is.` }

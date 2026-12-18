@@ -304,6 +304,9 @@ extension Supervisor {
     public var sdkMainUp = false
     /// The SDK gave up and Main went back to its pane while the config still says sdk (#1814): Main runs as a pane, whatever the config reads.
     public var mainFellBack = false
+    /// The agent folder this Main was actually launched in (captured at the spawn), nil while none runs. Not the saved setting, which may
+    /// have been edited since: `OwnerCli` keeps programs out of this folder too.
+    public var launchedAgentDir: String?
   }
 
   struct Holder: Equatable {

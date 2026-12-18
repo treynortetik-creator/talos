@@ -32,7 +32,8 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { isAbsolute, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { homeAsAgentDir } from './apps/cli.ts'
 import { BUN_FLOOR, bunAtLeast } from './bun-floor.ts'
@@ -62,7 +63,7 @@ import {
 import { guardHookInfo, redactCommand, removeStaleHooks, type StaleHook, staleHooks } from './stale-hooks.ts'
 import { talosPython } from './talos-python.ts'
 
-const BRIDGE_DIR = resolve(import.meta.dir, '..')
+const BRIDGE_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const REPO = resolve(BRIDGE_DIR, '..', '..')
 const KIT = join(REPO, 'kit')
 const LAUNCH_MARK = 'Written by the Talos install.sh.'

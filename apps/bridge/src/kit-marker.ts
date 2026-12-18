@@ -3,10 +3,11 @@
 // Code folder is still a supported choice (SETUP.md step 3, `talos-app adopt`): `start --no-kit` and adopt record it in the
 // bridge home, never in the folder (adopt promises to change only .mcp.json and the app hooks there).
 import { readFileSync, realpathSync, statSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { readJsonFile, writeJsonAtomic } from './fsutil.ts'
 
-const REPO = resolve(import.meta.dir, '..', '..', '..')
+const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 
 const isFile = (p: string) => statSync(p, { throwIfNoEntry: false })?.isFile() === true
 const isDir = (p: string) => statSync(p, { throwIfNoEntry: false })?.isDirectory() === true

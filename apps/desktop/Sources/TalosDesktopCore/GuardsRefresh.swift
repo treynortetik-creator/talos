@@ -81,6 +81,45 @@ public enum GuardsRefresh {
     return out
   }
 
+  /// The first of `list` that is an executable file whose real path is one too, as that real path.
+  public static func chooseBun(_ list: [String], isExecutable: (String) -> Bool, realPath: (String) -> String?) -> String? {
+    for c in list where isExecutable(c) {
+      if let r = realPath(c), isExecutable(r) { return r }
+    }
+    return nil
+  }
+
+  /// Folders no pin may be in: the Talos home, the agent folder, each thread's own folder (config.json), and the temp folders.
+  public static func sessionFolders(
+    talosHome: String, agentDir: String, configJSON: Data?, tmpRoots: [String], realPath: (String) -> String?
+  ) -> [String] {
+    var out = [talosHome, agentDir]
+    if let d = configJSON { out += DedicatedSettings.parse(d).folders }
+    return out.map { realPath($0) ?? $0 } + tmpRoots
+  }
+
+  public enum Resolved: Equatable, Sendable {
+    case command([String])
+    /// One of the fixed words the audit row carries.
+    case failed(String)
+  }
+
+  /// `[<bun>, <cli.ts>]` from the guards' own settings file: the bun from the fixed list (by its real path) and the cli.ts of the checkout the
+  /// installed guard hook names, refused when either is inside `unsafeRoots`. Nothing from desktop.json or the agent folder (Fable R1-1).
+  /// The guards refresh and every other owner-only CLI call (Slack bot token, Revoke this device) pick their command here.
+  public static func resolveCommand(
+    settings: Data?, bunCandidates: [String], unsafeRoots: [String], isExecutable: (String) -> Bool, realPath: (String) -> String?,
+    fileExists: (String) -> Bool
+  ) -> Resolved {
+    guard let pins = pins(settings: settings) else { return .failed("guards settings unreadable") }
+    guard let cli = realPath(pins.cli), fileExists(cli) else { return .failed("checkout missing") }
+    // the checkout is judged BEFORE the bun is looked for: a checkout in a session folder is refused whatever else is missing
+    if isUnder(cli, unsafeRoots) { return .failed("checkout in a session folder") }
+    guard let bun = chooseBun(bunCandidates, isExecutable: isExecutable, realPath: realPath) else { return .failed("bun not found") }
+    if isUnder(bun, unsafeRoots) { return .failed("bun in a session folder") }
+    return .command([bun, cli])
+  }
+
   /// Whether `path` is `root` or inside it.
   public static func isUnder(_ path: String, _ roots: [String]) -> Bool {
     roots.contains { r in

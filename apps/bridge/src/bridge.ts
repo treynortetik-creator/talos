@@ -563,9 +563,12 @@ export class Bridge {
     return this.ctx.permission.enabled
   }
 
-  /** server.ts records what it declared to Claude Code, so status and the app can tell a switch that needs a restart. */
-  declarePermissionRelay(declared: boolean) {
-    this.ctx.permission.markDeclared(declared)
+  /**
+   * server.ts records what it declared to Claude Code, so status and the app can tell a switch that needs a restart. Undefined
+   * records nothing (SDK Main, startDeclaration). Either way the status file is written now: `talos-app init` reads it at once.
+   */
+  declarePermissionRelay(declared: boolean | undefined) {
+    if (declared !== undefined) this.ctx.permission.markDeclared(declared)
     this.statusWriter?.poke()
   }
 

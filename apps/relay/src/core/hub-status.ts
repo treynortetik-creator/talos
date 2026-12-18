@@ -12,12 +12,16 @@ export type StatusDeps = {
   bridgeOnline(): boolean
 }
 
+/** A message sent while the beat already says Claude is unreachable gets its row after this, not at 30 s (Main may just have got through). */
+export const API_DOWN_GRACE_MS = 3_000
 const BUSY_LABEL = 'Busy with another task'
 /** The words of a derived `queued` row: Claude cannot be reached (the bridge's beat says so, #1786), or the agent is busy. */
 const queuedLabel = (main: string | undefined) => (main === 'api_unreachable' ? API_UNREACHABLE_LABEL : BUSY_LABEL)
 
 export class StatusTimers {
-  private queuedTimers = new Map<string, { handle: unknown; threadId: string }>()
+  private queuedTimers = new Map<string, { handle: unknown; threadId: string; startedAt: number }>()
+  /** Messages whose `queued` row was raised before their 30 s (the beat said Claude is unreachable), with when their 30 s began. */
+  private early = new Map<string, { threadId: string; startedAt: number }>()
   /** Per thread, the messages whose 30 s ran out unseen: the ones a derived `queued` row is standing for. */
   private waitingUnseen = new Map<string, Set<string>>()
   constructor(
@@ -32,25 +36,43 @@ export class StatusTimers {
     const msgId = String(ev.client_msg_id)
     const threadId = String(ev.thread_id)
     this.dropTimer(msgId)
+    const startedAt = this.d.clock.now()
+    // the beat already says Claude cannot be reached: a short grace (Main may just have got through), not the full 30 s (#2072)
+    const apiDown = bridgeMainPresence(this.d.store).main === 'api_unreachable'
+    this.armTimer(msgId, threadId, startedAt, apiDown ? API_DOWN_GRACE_MS : QUEUED_AFTER_MS)
+  }
+  private armTimer(msgId: string, threadId: string, startedAt: number, delay: number): void {
+    this.dropTimer(msgId)
     const handle = this.d.clock.setTimeout(() => {
       this.queuedTimers.delete(msgId)
-      // the bridge's beat says Main is stopped (presence.main): nothing will read the message, and "busy" would be false (#1655)
-      if (!this.deps.bridgeOnline() || bridgeMainPresence(this.d.store).main === 'stopped') return
-      const got = this.d.store.getMeta(msgId).receipt
-      if (got === 'seen' || got === 'not_delivered') return
-      const status = {
-        thread_id: threadId,
-        state: 'queued' as const,
-        label: queuedLabel(bridgeMainPresence(this.d.store).main),
-        since: new Date(this.d.clock.now()).toISOString(),
+      const age = this.d.clock.now() - startedAt
+      if (age < QUEUED_AFTER_MS) {
+        // inside the 30 s the row is only for an unreachable Claude; the beat has since cleared: the 30 s rule again
+        if (bridgeMainPresence(this.d.store).main !== 'api_unreachable')
+          return this.armTimer(msgId, threadId, startedAt, QUEUED_AFTER_MS - age)
+        this.early.set(msgId, { threadId, startedAt })
       }
-      this.d.store.setStatus(status, true)
-      const waiting = this.waitingUnseen.get(threadId) ?? new Set<string>()
-      waiting.add(msgId)
-      this.waitingUnseen.set(threadId, waiting)
-      this.deps.fanOut(mkFrame(this.d.clock, 'status', status))
-    }, QUEUED_AFTER_MS)
-    this.queuedTimers.set(msgId, { handle, threadId })
+      this.raiseQueued(msgId, threadId)
+    }, delay)
+    this.queuedTimers.set(msgId, { handle, threadId, startedAt })
+  }
+  /** The message's 30 s are up (or the bridge says Claude is unreachable): its derived `queued` row, unless it is settled or Main is stopped. */
+  private raiseQueued(msgId: string, threadId: string): void {
+    // the bridge's beat says Main is stopped (presence.main): nothing will read the message, and "busy" would be false (#1655)
+    if (!this.deps.bridgeOnline() || bridgeMainPresence(this.d.store).main === 'stopped') return
+    const got = this.d.store.getMeta(msgId).receipt
+    if (got === 'seen' || got === 'not_delivered') return
+    const status = {
+      thread_id: threadId,
+      state: 'queued' as const,
+      label: queuedLabel(bridgeMainPresence(this.d.store).main),
+      since: new Date(this.d.clock.now()).toISOString(),
+    }
+    this.d.store.setStatus(status, true)
+    const waiting = this.waitingUnseen.get(threadId) ?? new Set<string>()
+    waiting.add(msgId)
+    this.waitingUnseen.set(threadId, waiting)
+    this.deps.fanOut(mkFrame(this.d.clock, 'status', status))
   }
   /**
    * The message is settled: the agent has seen it, or the Mac refused it. Its timer stops, and if its 30 s had already
@@ -59,6 +81,7 @@ export class StatusTimers {
    */
   clearQueuedTimer(msgId: string): void {
     this.dropTimer(msgId)
+    this.early.delete(msgId)
     for (const [threadId, waiting] of this.waitingUnseen) {
       if (!waiting.delete(msgId)) continue
       if (waiting.size === 0) this.clearDerivedQueued(threadId)
@@ -70,8 +93,36 @@ export class StatusTimers {
     if (t) this.d.clock.clearTimeout(t.handle)
     this.queuedTimers.delete(msgId)
   }
-  /** The bridge's beat changed what Main says (Claude reachable or not): the derived `queued` rows are worded to match. */
+  /** The beat stopped saying "unreachable": rows raised early for messages still inside their 30 s go back (Main may be about to pick them up). */
+  private takeBackEarly(): void {
+    const now = this.d.clock.now()
+    const touched = new Set<string>()
+    for (const [msgId, e] of [...this.early]) {
+      this.early.delete(msgId)
+      if (now - e.startedAt >= QUEUED_AFTER_MS) continue
+      const waiting = this.waitingUnseen.get(e.threadId)
+      if (!waiting?.delete(msgId)) continue
+      touched.add(e.threadId)
+      this.armTimer(msgId, e.threadId, e.startedAt, QUEUED_AFTER_MS - (now - e.startedAt))
+    }
+    for (const threadId of touched) if (this.waitingUnseen.get(threadId)?.size === 0) this.clearDerivedQueued(threadId)
+  }
+  /**
+   * The bridge's beat changed what Main says (Claude reachable or not): the derived `queued` rows are worded to match. When it
+   * now says Claude cannot be reached, a message still inside its 30 s gets its row at once, as its timer would have made it (#2072).
+   * Any other word keeps the 30 s rule: when it flips back, a row raised early for a message still inside its 30 s is taken back.
+   */
   relabelQueued(): void {
+    if (bridgeMainPresence(this.d.store).main === 'api_unreachable') {
+      for (const [msgId, t] of [...this.queuedTimers]) {
+        this.dropTimer(msgId)
+        if (this.d.clock.now() - t.startedAt < QUEUED_AFTER_MS)
+          this.early.set(msgId, { threadId: t.threadId, startedAt: t.startedAt })
+        this.raiseQueued(msgId, t.threadId)
+      }
+    } else {
+      this.takeBackEarly()
+    }
     const label = queuedLabel(bridgeMainPresence(this.d.store).main)
     for (const threadId of this.waitingUnseen.keys()) {
       const cur = this.d.store.getStatus(threadId)
@@ -117,10 +168,12 @@ export class StatusTimers {
   /** The Mac spoke for the thread itself (a `status` frame, a reply): its word replaces anything derived here. */
   clearThreadQueued(threadId: string): void {
     for (const [id, t] of this.queuedTimers) if (t.threadId === threadId) this.dropTimer(id)
+    for (const [id, e] of this.early) if (e.threadId === threadId) this.early.delete(id)
     this.waitingUnseen.delete(threadId)
   }
   clearQueuedTimers(): void {
     for (const id of [...this.queuedTimers.keys()]) this.dropTimer(id)
+    this.early.clear()
     this.waitingUnseen.clear()
   }
 }

@@ -4,6 +4,7 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { DeviceId, type Frame, HookDigestFrame, signRotation } from '@talos-app/protocol'
 import { appManagedMessage } from './app-managed.ts'
@@ -90,7 +91,7 @@ export type CliIO = {
   lockStartOf?(pid: number): string | null
 }
 
-const BRIDGE_DIR = resolve(dirname(import.meta.path), '..')
+const BRIDGE_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const REPO_DIR = resolve(BRIDGE_DIR, '..', '..')
 
 class CliError extends Error {}

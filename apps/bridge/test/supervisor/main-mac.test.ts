@@ -1708,8 +1708,7 @@ it('takeMainControl runs stopTask for agent_stop after the owner signature check
   }
 })
 
-// skip: QUARANTINED 2026-12-17, failed once in a whole-suite run on h-1813e (untouched; 71/71 alone x3): a fixed 3 s waitFor with no t(); FOLLOWUPS Q-MMS, #2069, fixer Hestia
-it.skip('the host refuses a stop for a task its own tracker does not hold live, even when the bridge holds it as stoppable', async () => {
+it('the host refuses a stop for a task its own tracker does not hold live, even when the bridge holds it as stoppable', async () => {
   const u = await agentsUp()
   try {
     // a forged (or stale) hand-off file with a fresh `at`: the bridge now holds "ghost" as a live stoppable row
@@ -1733,10 +1732,15 @@ it.skip('the host refuses a stop for a task its own tracker does not hold live, 
       file,
       JSON.stringify({ ...held, at: Date.now(), snapshot: { ...held.snapshot, rows: [held.snapshot.rows[0]] } }),
     )
+    // #2069: wait for the forged row (bg1 live), not just its id: the host's own snapshot of the step above holds bg1 as
+    // completed, and a stop sent while the bridge still holds that is refused by the bridge itself, with no request file
     await waitFor(
-      () => u.h.bridge.ctx.mod.liveMainAgents()?.rows[0]?.id === 'bg1',
+      () => {
+        const row = u.h.bridge.ctx.mod.liveMainAgents()?.rows[0]
+        return row?.id === 'bg1' && row.status === 'running'
+      },
       3000,
-      'the bridge holds the old row again',
+      'the bridge holds the old row again, live',
     )
     const again = await u.stopFrame('bg1')
     await waitFor(() => existsSync(u.requestPath), 3000, 'the second request file')

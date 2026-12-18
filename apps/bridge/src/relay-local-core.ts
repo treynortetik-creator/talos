@@ -51,6 +51,10 @@ export type RelayLocalDeps = {
   /** `darwin` picks launchd; anything else (or absent) is systemd. */
   platform?: string
   launchctl?: LaunchctlRunner
+  /** Tests only: stands in for the real launchctl, home guard and all (so the guard is proved without ever running launchctl). */
+  realLaunchctl?: LaunchctlRunner
+  /** The user's home from the user database (never $HOME); a test names its own. */
+  realHome?: string
   /** The user id launchd's `gui/<uid>` domain is named by. */
   uid?: number
   /** ~/Library/Logs/Talos */
@@ -81,6 +85,8 @@ export type Backend = {
   render: (i: RelayUnitInput) => string
   /** A sentence refusing the install before anything is written, or undefined. */
   preflight: () => string | undefined
+  /** A sentence refusing any change (install or off) before anything is done, or undefined: the home guard. */
+  refused?: () => string | undefined
   /** Writes the service and starts it; a sentence on failure. */
   start: (text: string, o: { port: number; restart: boolean; io: CliIO }) => Promise<string | undefined>
   /** The loopback port the installed service uses. */

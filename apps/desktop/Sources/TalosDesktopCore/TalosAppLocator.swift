@@ -47,6 +47,37 @@ public enum TalosAppLocator {
   /// The second line of the wrapper `apps/bridge/scripts/install.sh` writes (its `WRAPPER_MARK`).
   public static let installerWrapperMark = "# talos-app-wrapper (written by apps/bridge/scripts/install.sh)"
 
+  /// What an installer wrapper runs: its `BUN='<path>'` line and the `exec "$BUN" --no-env-file run '<cli.ts>' "$@"` line, both single-quoted by the
+  /// installer's `shq` (a quote inside becomes `'\''`). nil for any other shape, so a marked file that is not the installer's own form is never run.
+  public static func wrapperTargets(_ text: String) -> (bun: String, cli: String)? {
+    func unquote(_ s: Substring) -> String? {
+      var out = ""
+      var i = s.startIndex
+      var open = false
+      while i < s.endIndex {
+        let c = s[i]
+        if c == "'" { open.toggle() } else if open { out.append(c) } else if c == "\\", s.index(after: i) < s.endIndex, s[s.index(after: i)] == "'" {
+          out.append("'")
+          i = s.index(after: i)
+        } else { return nil }
+        i = s.index(after: i)
+      }
+      return open || out.isEmpty ? nil : out
+    }
+    var bun: String?
+    var cli: String?
+    for raw in text.split(separator: "\n", omittingEmptySubsequences: false) {
+      let line = raw.trimmingCharacters(in: .whitespaces)
+      if bun == nil, line.hasPrefix("BUN=") { bun = unquote(line.dropFirst(4)) }
+      let head = "exec \"$BUN\" --no-env-file run "
+      if cli == nil, line.hasPrefix(head), line.hasSuffix(" \"$@\"") {
+        cli = unquote(line.dropFirst(head.count).dropLast(" \"$@\"".count))
+      }
+    }
+    guard let bun, let cli, bun.hasPrefix("/"), cli.hasPrefix("/") else { return nil }
+    return (bun, cli)
+  }
+
   /// The wrapper the installer put at `~/.local/bin/talos-app`, for a standard install whose `talos_app_command` is empty and whose
   /// login PATH does not list that folder. It is a fixed path under the owner's home, never read from desktop.json or the agent folder,
   /// and only taken when the file is executable and its second line is the installer's mark (a file of that name the installer did not

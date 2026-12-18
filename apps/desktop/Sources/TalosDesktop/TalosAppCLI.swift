@@ -37,6 +37,22 @@ enum TalosAppCLI {
     return Resolved(command: f.command, env: f.env.merging(env) { _, mine in mine })
   }
 
+  /// The folder Main was launched in, set by the supervisor controller (nil until one runs).
+  nonisolated(unsafe) static var launchedAgentDir: @Sendable () -> String? = { nil }
+
+  /// What `OwnerCli` needs for this Mac: the owner's Talos home as desktop.json's `env` and the app's own environment give it.
+  static func ownerInputs(config: DesktopConfig) -> OwnerCli.Inputs {
+    let process = ProcessInfo.processInfo.environment
+    let home = NSHomeDirectory()
+    return OwnerCli.Inputs(
+      home: home, talosHome: SupervisorController.talosHome(cfg: config, env: process), agentDir: config.expandedAgentDir(home: home),
+      processEnv: process, extraUnsafe: [launchedAgentDir()].compactMap { $0 },
+      loginPath: LiveSystem().loginShellEnv()?["PATH"])  // blocks up to 5 s: callers are off the main thread
+  }
+
+  /// For a call that carries a secret (the Slack bot token): only `OwnerCli`'s answer, never the lookup above.
+  static func owner(config: DesktopConfig) -> OwnerCli.Result { OwnerCli.resolve(ownerInputs(config: config)) }
+
   struct Output {
     var status: Int32
     var text: String

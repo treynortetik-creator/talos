@@ -27,12 +27,13 @@ import {
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { writeFileAtomic } from '../fsutil.ts'
 import { realFileOrNull } from '../real-file.ts'
 import { kitAnchor, UPDATE_THE_KIT } from './rooted-kit.ts'
 
 /** The checkout's kit: only ever named in the command that installs a release from it, never run from. */
-export const KIT_DIR = resolve(import.meta.dir, '..', '..', '..', '..', 'kit')
+export const KIT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..', 'kit')
 const HOOK = 'permission-relay.py'
 /** The helper the hook imports from its own folder (optional there: the hook runs without it, minus its kill-switch file). */
 const HELPER = '_talos_common.py'

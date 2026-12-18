@@ -9,7 +9,7 @@ import { useSessionController, useStopInFlight } from '../session/store.ts'
 import { useMainTurnHere } from '../session/useMainTurnHere.ts'
 
 /** A thread with its own worker session: main's `busy` and turn say nothing about it. */
-function useDedicated(threadId: string): boolean {
+export function useDedicated(threadId: string): boolean {
   return useTalos((s) => (s.config ? threadSessionMode(s.config, threadId) === 'dedicated' : false))
 }
 

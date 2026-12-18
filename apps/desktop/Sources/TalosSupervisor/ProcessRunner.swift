@@ -201,7 +201,7 @@ extension ProcessRunner {
 extension ProcessRunner {
   /// Everything `fd` gives until end of file, or until `box` is told to stop. Non-blocking reads behind a short poll, so a pipe a grandchild
   /// keeps open is left without closing it under a read; plain read(2), which reports an error instead of raising.
-  static func drain(_ fd: Int32, until box: OutputBox) -> Data {
+  static func drain(_ fd: Int32, until box: OutputBox, onData: ((Data) -> Void)? = nil) -> Data {
     _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
     var data = Data()
     var buf = [UInt8](repeating: 0, count: 65_536)
@@ -209,6 +209,7 @@ extension ProcessRunner {
       let n = buf.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
       if n > 0 {
         data.append(contentsOf: buf[0..<n])
+        onData?(data)
         continue
       }
       if n == 0 { return data }  // end of file

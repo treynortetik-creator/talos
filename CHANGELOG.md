@@ -1,5 +1,23 @@
 # Changelog
 
+## A Mac whose setup never finished can update again
+
+- On a Mac where your agent never started (setup stopped before Claude was signed in, for example), Talos found each update but never installed it, and Update now said "The update didn't work… your agent isn't running normally". Nothing on that Mac could fix it, and with no Talos server joined, you were never told (#1872).
+- Talos now installs updates on such a Mac. It checks the new version starts, and goes back to the old one if it doesn't, as before. Once setup has finished, the usual checks on your agent apply again.
+- This also covers a Mac that was never set up at all: the new version now counts itself healthy as soon as it opens, and settles the update by itself, so the update is kept.
+- While an update waits, the update window and the menu now say it is waiting, and why, instead of "ready to update".
+- A Mac still on an older version keeps the old behaviour: finish setup and the update installs by itself; if setup can't be finished, install Talos again the way you first installed it (your agent folder is kept). Help, under Fix it, has the steps.
+
+## The Mac app says version 0.1.39
+
+- "Behind the curtain" is now in a thread's three-dots menu (and the phone's agent drawer): for General it shows what Main did, step by step, in every thread it answers; for a thread with its own agent, that thread's steps.
+- Slack replies can be set up from the Mac app: paste your Slack bot's token there once (Save and Remove are in the same place), with no Terminal step.
+- A message waiting to be picked up now says "Waiting for <agent> to pick this up…" after 2 seconds, and when Claude can't be reached, "Can't reach Claude right now · your message will go when it's back" within about 20 seconds (it took about 30 seconds, with nothing shown before).
+- A Mac whose setup was never finished now takes updates; while an update waits, the update window says what it is waiting for instead of "ready to update". If an older version is stuck saying "The update didn't work", finish setup, or install Talos again the way you first installed it (your agent folder is kept). Help, under Fix it, has the steps.
+- Restart scheduler no longer says "timed out" when the restart worked, and the Schedules help matches what `chronos doctor` tells you.
+- The "Tool prompts as cards turns on after you restart the session" line no longer repeats after every restart of the SDK Main.
+- Talos's own scheduler and relay controls no longer start, stop or restart background services for a home folder that isn't your own.
+
 ## An untouched old scheduler copy now moves to the one that comes with Talos
 
 - A Mac set up by an early Talos (installs from 2026-11-05 to 2026-11-21) may still run its scheduler from its own copy, at `~/.local/share/talos/chronos`. That copy never got a scheduler fix since, and nothing told you.

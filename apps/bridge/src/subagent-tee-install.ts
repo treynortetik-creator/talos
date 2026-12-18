@@ -5,6 +5,7 @@
 // broken JSON, or a setting of a shape we do not know, stops the command before anything is touched.
 import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { defaultHome } from './config.ts'
 import { writeFileAtomic } from './fsutil.ts'
 import { realFileSync } from './real-file.ts'
@@ -14,7 +15,7 @@ export class TeeInstallError extends Error {}
 /** POSIX single-quote quoting for a shell command line. */
 export const shq = (s: string) => (/^[A-Za-z0-9_./:@%+=-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`)
 
-const TEE_SCRIPT = resolve(dirname(import.meta.path), 'subagent-tee.ts')
+const TEE_SCRIPT = resolve(dirname(fileURLToPath(import.meta.url)), 'subagent-tee.ts')
 const MARK = 'subagent-tee.ts'
 
 /** The command the setting runs: bun on the tee script by absolute path, with TALOS_APP_HOME when it is not the default. */

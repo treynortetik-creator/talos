@@ -3,6 +3,7 @@
 import { describe, expect, test } from 'bun:test'
 import { permissionFixture, sleep, waitFor } from '@talos-app/testkit'
 import { RELAY_RESTART_NOTICE } from '../src/bridge.ts'
+import { startDeclaration } from '../src/permission/start-declaration.ts'
 import { startHarness } from './helpers.ts'
 
 describe('PermissionRelay: configured vs declared', () => {
@@ -70,4 +71,59 @@ describe('PermissionRelay: configured vs declared', () => {
     expect(RELAY_RESTART_NOTICE).toMatch(/Restart session/)
     expect(RELAY_RESTART_NOTICE).toMatch(/quit and restart Claude Code in your terminal/)
   })
+})
+
+// #2073: SDK Main never declares the channel's permission capability (its .mcp.json server is off), and its own cards do not
+// need it: they come through the hub (canUseTool → a `perm` line with sdk: true → hookEnabled). So a restart changes nothing
+// there, and the owner must never be told to make one.
+describe('what a session records about the relay at start (startDeclaration)', () => {
+  test('a terminal Main declares the relay exactly when it is on, and records that', () => {
+    expect(startDeclaration({ worker: false, mainSdk: false, relayOn: true })).toEqual({ declare: true, record: true })
+    expect(startDeclaration({ worker: false, mainSdk: false, relayOn: false })).toEqual({
+      declare: false,
+      record: false,
+    })
+  })
+  test('a worker declares nothing and records nothing', () => {
+    expect(startDeclaration({ worker: true, mainSdk: false, relayOn: true })).toEqual({ declare: false })
+  })
+  test('SDK Main declares nothing and records nothing, with the relay on or off', () => {
+    expect(startDeclaration({ worker: false, mainSdk: true, relayOn: true })).toEqual({ declare: false })
+    expect(startDeclaration({ worker: false, mainSdk: true, relayOn: false })).toEqual({ declare: false })
+  })
+})
+
+describe('SDK Main: the relay switch needs no restart', () => {
+  for (const atStart of [true, false]) {
+    test(`relay ${atStart ? 'on' : 'off'} at start: no restart notice, hook cards follow the switch at once, status says declared as configured`, async () => {
+      const h = await startHarness({
+        config: (c) => ({ ...c, permission_relay: atStart }),
+        env: { TALOS_APP_MAIN_RUNTIME: 'sdk' },
+        bridge: { pollMs: 100 },
+      })
+      try {
+        const d = startDeclaration({ worker: false, mainSdk: true, relayOn: h.bridge.permissionRelayEnabled })
+        if (d.record !== undefined) h.bridge.declarePermissionRelay(d.record) // what server.ts does
+        const p = h.bridge.ctx.permission
+        h.bridge.ctx.config.config.permission_relay = true // on, or turned on live
+        expect(p.needsRestart).toBe(false)
+        expect(p.hookEnabled).toBe(true)
+        // the channel relay stays off: SDK Main never declared it, so a hook from Main's claude must not wait for a channel
+        // twin that cannot come, nor say "another card for this call" (review R1-1)
+        expect(p.enabled).toBe(false)
+        await sleep(800) // timing-ok: negative window: about eight polls at 100 ms, and no notice
+        const told = h.relay.frames.filter(
+          (f) =>
+            f.direction === 'from_bridge' &&
+            f.raw.type === 'reply' &&
+            (f.raw as { message?: { text?: string } }).message?.text === RELAY_RESTART_NOTICE,
+        ).length
+        expect(told).toBe(0)
+        h.bridge.ctx.config.config.permission_relay = false
+        expect(p.hookEnabled).toBe(false) // off at once too
+      } finally {
+        await h.stop()
+      }
+    })
+  }
 })

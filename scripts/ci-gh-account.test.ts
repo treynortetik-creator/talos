@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { afterAll, describe, expect, it } from 'vitest'
 
 const here = dirname(fileURLToPath(import.meta.url))
+const hasJq = spawnSync('jq', ['--version']).status === 0
 const dirs: string[] = []
 afterAll(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
@@ -38,7 +39,9 @@ if [ "$1 $2" = "auth token" ]; then
   echo "no oauth token found for github.com account $u" >&2; exit 1
 fi
 [ "$1 $2" = "api user" ] && { echo work-login; exit 0; }
-if [ "$1 $2" = "run list" ]; then [ -f "${T}/listed" ] && echo 1 || echo 0; exit 0; fi
+if [ "$1 $2" = "run list" ]; then
+  case "$*" in *displayTitle*) [ -f "${T}/list-warn" ] && echo "warning: a new gh is out" >&2; [ -f "${T}/list-fail" ] && { echo "HTTP 502: Bad Gateway" >&2; exit 1; }; q=""; prev=""; for a in "$@"; do [ "$prev" = --jq ] && q="$a"; prev="$a"; done; [ -f "${T}/release-runs" ] && jq -r "$q" "${T}/release-runs"; exit 0 ;; esac
+  [ -f "${T}/listed" ] && echo 1 || echo 0; exit 0; fi
 if [ "$1 $2" = "workflow run" ]; then
   [ -f "${T}/hang" ] && sleep 30
   [ -f "${T}/fail-dispatch" ] && { echo "HTTP 404: workflow ci-runner.yml not found" >&2; exit 1; }
@@ -334,6 +337,129 @@ describe('scripts/ci-nightly.sh: the nightly and hostile dispatch, as launchd ru
     s.flag('fail-dispatch')
     s.run(['scripts/ci-nightly.sh', 'hostile'])
     expect(s.alerts()).toHaveLength(2)
+  })
+
+  const dispatches = (s: ReturnType<typeof setup>) =>
+    s
+      .calls()
+      .split('\n')
+      .filter((l) => l.includes('workflow run'))
+  const RELEASE = 'https://github.com/owner/talos-app/actions/runs/4242'
+  // the default row is what `gh workflow run ci-runner.yml -f ref=<sha> -f run_anyway=true -f release=true` makes (no --ref: on main)
+  // one row of gh run list --json databaseId,status,displayTitle,url,event,headBranch (the fake gh runs the script's own --jq on it)
+  const listRuns = (s: ReturnType<typeof setup>, ...rows: Array<Record<string, string>>) =>
+    writeFileSync(
+      join(s.T, 'release-runs'),
+      JSON.stringify(
+        rows.map((r) => ({
+          status: 'in_progress',
+          displayTitle: 'CI runner release',
+          url: RELEASE,
+          event: 'workflow_dispatch',
+          headBranch: 'main',
+          ...r,
+        })),
+      ),
+    )
+
+  // skip: the fake gh runs the script's own --jq with the jq binary
+  it.skipIf(!hasJq)(
+    'a release run in progress: nothing dispatched, one log line naming it, exit 0, no alert, a stand-aside marker',
+    () => {
+      for (const kind of ['nightly', 'hostile']) {
+        const s = setup()
+        s.login('owner', 'tok-owner')
+        listRuns(s, {})
+        const r = s.run(['scripts/ci-nightly.sh', kind])
+        expect(r.code, r.out).toBe(0)
+        expect(dispatches(s)).toEqual([])
+        const lines = logOf(s).trim().split('\n')
+        expect(lines).toHaveLength(1)
+        expect(lines[0]).toContain(`${kind}: exit 0: stood aside`)
+        expect(lines[0]).toContain(RELEASE)
+        expect(s.alerts()).toEqual([])
+        expect(readdirSync(join(s.cache, 'nightly-standaside'))).toHaveLength(1)
+      }
+    },
+  )
+
+  it('the release check asks for the release title and the queued or running states', () => {
+    const s = setup()
+    s.login('owner', 'tok-owner')
+    s.run(['scripts/ci-nightly.sh', 'nightly'])
+    const list =
+      s
+        .calls()
+        .split('\n')
+        .find((l) => l.includes('run list') && l.includes('displayTitle')) ?? ''
+    expect(list).toContain('--workflow ci-runner.yml')
+    expect(list).toContain('CI runner release')
+    for (const st of ['queued', 'in_progress']) expect(list).toContain(st)
+  })
+
+  // skip: the fake gh runs the script's own --jq with the jq binary
+  it.skipIf(!hasJq)(
+    'a run with the release title that is not a dispatch on main, or is finished, does not stand it aside',
+    () => {
+      const s = setup()
+      s.login('owner', 'tok-owner')
+      listRuns(s, { event: 'pull_request' }, { event: 'push' }, { headBranch: 'feature' }, { status: 'completed' })
+      const r = s.run(['scripts/ci-nightly.sh', 'nightly'])
+      expect(r.code, r.out).toBe(0)
+      expect(dispatches(s)).toHaveLength(1)
+      expect(existsSync(join(s.cache, 'nightly-standaside'))).toBe(false)
+    },
+  )
+
+  it('gh printing a warning on stderr (exit 0, no runs) is not a release run: dispatched as today', () => {
+    const s = setup()
+    s.login('owner', 'tok-owner')
+    s.flag('list-warn')
+    const r = s.run(['scripts/ci-nightly.sh', 'nightly'])
+    expect(r.code, r.out).toBe(0)
+    expect(dispatches(s)).toHaveLength(1)
+    expect(existsSync(join(s.cache, 'nightly-standaside'))).toBe(false)
+  })
+
+  // skip: the fake gh runs the script's own --jq with the jq binary
+  it.skipIf(!hasJq)('two release runs going: stood aside (not a SIGPIPE failure), the first named, no alert', () => {
+    const s = setup()
+    s.login('owner', 'tok-owner')
+    listRuns(s, {}, { url: `${RELEASE}9` })
+    const r = s.run(['scripts/ci-nightly.sh', 'hostile'])
+    expect(r.code, r.out).toBe(0)
+    expect(dispatches(s)).toEqual([])
+    expect(logOf(s)).toContain(`stood aside, nothing dispatched: the release run ${RELEASE} is`)
+    expect(s.alerts()).toEqual([])
+  })
+
+  it('no release run: dispatched as today', () => {
+    const s = setup()
+    s.login('owner', 'tok-owner')
+    const r = s.run(['scripts/ci-nightly.sh', 'hostile'])
+    expect(r.code, r.out).toBe(0)
+    expect(dispatches(s)).toHaveLength(1)
+    expect(logOf(s)).toMatch(/hostile: exit 0: Created workflow_dispatch event/)
+    expect(existsSync(join(s.cache, 'nightly-standaside'))).toBe(false)
+  })
+
+  it('the release check failing is a failed try: retried, then alerted, never a skip or a dispatch', () => {
+    const s = setup()
+    s.login('owner', 'tok-owner')
+    s.flag('list-fail')
+    const r = s.run(['scripts/ci-nightly.sh', 'nightly'])
+    expect(r.code).toBe(1)
+    expect(dispatches(s)).toEqual([])
+    expect(
+      s
+        .calls()
+        .split('\n')
+        .filter((l) => l.includes('displayTitle')),
+    ).toHaveLength(3)
+    expect(logOf(s)).toContain('nightly: exit 1: try 1 of 3 failed')
+    expect(logOf(s)).toContain('the release runs could not be listed: HTTP 502')
+    expect(s.alerts()).toHaveLength(1)
+    expect(existsSync(join(s.cache, 'nightly-standaside'))).toBe(false)
   })
 
   it('a gh that hangs is stopped at the time limit: exit 1, said as no answer, never a job stuck until the next night', () => {

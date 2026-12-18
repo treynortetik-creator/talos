@@ -8,6 +8,14 @@ const TCC_FIX = say({
   linux: 'A background run seems stuck. Check the run log in Schedules → Recent runs.',
 })
 
+/** tick_missing's How to fix. Step 3 matches `chronos doctor`: an unloaded tick is loaded by ./install.sh (a kickstart can't), and the
+ * kickstart is only for a loaded tick that is stuck (#2077). */
+export const TICK_MISSING_FIX = {
+  mac: `1. Check the Mac is awake. 2. At the Mac run \`{doctor}\`. 3. If it says the tick is not loaded, run ./install.sh in your Talos folder again; if it is loaded but stuck: \`launchctl kickstart -k gui/$(id -u)/io.github.chronos.tick\`.`,
+  linux: `1. Check this computer is awake. 2. On this computer run \`{doctor}\`.`,
+  windows: '1. Check this PC is awake. 2. On the PC, run Talos Setup again; it repairs the scheduler.',
+}
+
 /** S7.2: severity, text, fix per code. */
 export const ISSUES: Record<string, [HealthIssueT['severity'], string, string | null]> = {
   session_runner_conflict: [
@@ -16,15 +24,7 @@ export const ISSUES: Record<string, [HealthIssueT['severity'], string, string | 
     'At the Mac run `talos-app schedules adopt`, then restart your session.',
   ],
   paused_all: ['warn', 'Scheduler paused. Nothing runs on its own.', 'Tap Resume.'],
-  tick_missing: [
-    'error',
-    "Your scheduler hasn't checked in lately.",
-    say({
-      mac: `1. Check the Mac is awake. 2. At the Mac run \`{doctor}\`. 3. If the tick is stuck: \`launchctl kickstart -k gui/$(id -u)/io.github.chronos.tick\`.`,
-      linux: `1. Check this computer is awake. 2. On this computer run \`{doctor}\`.`,
-      windows: '1. Check this PC is awake. 2. On the PC, run Talos Setup again; it repairs the scheduler.',
-    }),
-  ],
+  tick_missing: ['error', "Your scheduler hasn't checked in lately.", say(TICK_MISSING_FIX)],
   launch_stalled: [
     'warn',
     'A background run is stuck.',

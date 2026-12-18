@@ -302,3 +302,6 @@ talos-tp-test-
 talos-subtests-
 
 talos-quitmarker-
+
+# Slack bot token tests (a fake world: a home, a checkout and fake talos-app programs)
+talos-slackbot-

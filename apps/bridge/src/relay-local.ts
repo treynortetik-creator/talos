@@ -5,7 +5,8 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type { CliIO } from './cli-main.ts'
 import type { BridgeEnv } from './config.ts'
 import {
@@ -34,7 +35,7 @@ import {
   type SystemctlRunner,
   waitHealthy,
 } from './relay-local-core.ts'
-import { launchdBackend, runLaunchctl } from './relay-local-launchd.ts'
+import { launchdBackend } from './relay-local-launchd.ts'
 import {
   relayUnit,
   runSystemctl,
@@ -72,12 +73,11 @@ function nodeMajor(node: string): number | undefined {
 }
 
 export function defaultRelayLocalDeps(): RelayLocalDeps {
-  const root = resolve(import.meta.dir, '../../..')
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
   const mac = process.platform === 'darwin'
   return {
     tailscale: runTailscale,
     systemctl: runSystemctl,
-    launchctl: runLaunchctl,
     health: defaultHealth,
     isLive: defaultIsLive,
     node: mac ? pickNode() : (Bun.which('node') ?? '/usr/bin/node'),
@@ -222,6 +222,8 @@ export async function cmdRelayLocal(
   }
 
   if (sub === 'off') {
+    const no = be.refused?.()
+    if (no !== undefined) return fail(no)
     const un = await unpublish(deps, portOf())
     if (be.stop === undefined) {
       if (un.fail !== undefined) return fail(un.fail)

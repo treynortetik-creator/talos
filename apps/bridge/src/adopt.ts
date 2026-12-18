@@ -5,6 +5,7 @@
 // printed; it is never run from here. Owner only: the terminal gate in cli-main.ts covers this command (see talos.ts).
 import { accessSync, constants, existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { readCatalog } from './apps/catalog.ts'
 import { cmdInstallAppHooks, homeAsAgentDir } from './apps/cli.ts'
@@ -16,7 +17,7 @@ import { installMcp, mcpEntry, mcpProtectedRoots } from './mcp-config.ts'
 import { entryStale, pairingDrop } from './repair-agent-folder.ts'
 import { redactCommand, staleHooks } from './stale-hooks.ts'
 
-const BRIDGE_DIR = resolve(import.meta.dir, '..')
+const BRIDGE_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const REPO = resolve(BRIDGE_DIR, '..', '..')
 // for folders only: a file's real path goes through realFileSync (real-file.ts), as realpath can name a hard-linked file by another of its names
 const real = (p: string) => {

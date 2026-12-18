@@ -5,13 +5,13 @@ import { isIP, connect as netConnect } from 'node:net'
 import { connect as tlsConnect } from 'node:tls'
 
 /** Silence from Claude, with a turn outstanding, before the first check. */
-export const REACH_SILENT_S = 15
+export const REACH_SILENT_S = 8
 /** Between checks while they keep failing once marked. */
 export const REACH_RECHECK_S = 10
 /** After a first failure: the second look comes sooner, and only two failures in a row count. */
-export const REACH_SECOND_S = 5
+export const REACH_SECOND_S = 3
 /** A connect that has not finished by then has failed. */
-export const REACH_TIMEOUT_MS = 5000
+export const REACH_TIMEOUT_MS = 4000
 
 export type ReachTarget = { host: string; port: number; tls: boolean }
 /** Opens a connection to the target and closes it again; false for any failure or the time limit. Sends nothing. */

@@ -357,6 +357,14 @@ export const HELP_SECTIONS: Section[] = [
               'Choose [[Show problem report]] in the Advanced menu: it opens the log file in Finder.',
             ],
           },
+          {
+            id: 'update-not-running',
+            q: 'The update didn’t work: “your agent isn’t running normally”',
+            steps: [
+              'Finish setup first. A Mac whose first setup stopped before your agent ever started (for example, Claude is not signed in yet) shows this message. Open the Talos window, finish the step it is on, and Talos installs the update by itself within an hour.',
+              'If setup cannot be finished, install Talos again the way you first installed it. That installs the latest Mac app directly, and your agent folder is kept.',
+            ],
+          },
         ],
       },
     ],

@@ -22,7 +22,7 @@ const NOOP = 'the sealed kit release is already active'
 const vendor = (sb: Sandbox) => join(sb.home, '.local', 'share', 'talos', 'kit')
 const current = (sb: Sandbox) => join(vendor(sb), 'current')
 const version = readFileSync(join(REPO, 'kit', 'VERSION'), 'utf8').trim()
-/** The bridge's own verifier (worker-hook.ts releaseContentSha), run by bun: the module needs bun's import.meta.dir. */
+/** The bridge's own verifier (worker-hook.ts releaseContentSha), run by bun. */
 function bridgeContentSha(root: string): string {
   const hook = join(REPO, 'apps', 'bridge', 'src', 'supervisor', 'worker-hook.ts')
   const r = spawnSync(

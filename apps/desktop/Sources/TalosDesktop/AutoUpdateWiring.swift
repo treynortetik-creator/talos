@@ -200,6 +200,12 @@ extension SupervisorController {
         sup.postAutoUpdateLine(AutoUpdate.helperRestartFailedLine)
       }
     }
+    // #1872: setup has finished here once Main's first start is done. Not status.json: a Mac stuck before sign-in still runs a bridge that
+    // writes it. A Mac that works today is done at its next tick with Main up; until then it is treated as unfinished (it was stuck anyway).
+    hooks.setupDone = { FirstStartCheck.state(sup.status).isDone }
+    hooks.mainIsUp = {
+      AutoUpdate.mainRunningForHealth(onSdk: sup.status.mainRuntime == .sdk, sdkMainUp: sup.status.sdkMainUp, phaseRunning: sup.status.phase == .running)
+    }
     hooks.healthy = {
       AutoUpdate.healthy(
         mainRunning: AutoUpdate.mainRunningForHealth(

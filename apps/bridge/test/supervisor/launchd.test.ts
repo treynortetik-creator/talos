@@ -1046,3 +1046,51 @@ describe('#1393: an old kit’s helper does not block the app’s install', () =
     expect(readFileSync(s.plistPath, 'utf8')).toBe(old)
   })
 })
+
+// The #2077 class (the home guard): with the real launchctl, a HOME that is not the passwd user's own changes nothing. The stand-in
+// for the real tool (realLaunchctl) sits behind the same guard, so a regression turns these red without running launchctl.
+describe('the real launchctl and a home that is not your own', () => {
+  const realSetup = (own: boolean) => {
+    const s = setup()
+    const calls: Call[] = []
+    const other = mkdtempSync(join(tmpdir(), 'sup-launchd-real-'))
+    dirs.push(other)
+    const deps: SuperviseLaunchdDeps = {
+      ...s.deps,
+      launchctl: undefined,
+      realLaunchctl: fakeLaunchctl(calls, new Map()),
+      realHome: own ? String(s.deps.userHome) : other,
+    }
+    const out: string[] = []
+    const err: string[] = []
+    const io: CliIO = {
+      out: (l) => out.push(l),
+      err: (l) => err.push(l),
+      prompt: async () => '',
+      sleep: async () => {},
+      now: () => 0,
+    }
+    const run = (...a: string[]) =>
+      cmdSuperviseLaunchd({ home: s.home, userHome: s.deps.userHome } as never, a, io, deps)
+    return { calls, err, out, run }
+  }
+  it('install and off are refused before any launchctl call', async () => {
+    for (const sub of ['install', 'off']) {
+      const r = realSetup(false)
+      expect(await r.run(sub)).toBe(1)
+      expect(r.calls).toEqual([])
+      expect(r.err.join('\n')).toContain('not your own')
+    }
+  })
+  it('status only reads, so it still asks launchd', async () => {
+    const r = realSetup(false)
+    await r.run('status')
+    expect(r.calls.length).toBeGreaterThan(0)
+    expect(r.calls.every((c) => c[0] === 'print')).toBe(true)
+  })
+  it('the control: your own home goes through to launchctl', async () => {
+    const r = realSetup(true)
+    expect(await r.run('install')).toBe(0)
+    expect(r.calls.some((c) => c[0] === 'bootstrap')).toBe(true)
+  })
+})
