@@ -592,6 +592,13 @@ public struct DedicatedSettings: Equatable, Sendable {
   /// `dedicated.restart_on_update` (restart on update): a junk value is on, the default, never a silent off.
   public var restartOnUpdate = true
 
+  /// Every folder a thread's session works in, pane threads AND the SDK runner's (`sdkThreads`), and a sub-thread's parent folder: the ONE
+  /// list anything that keeps a program or checkout out of the session folders reads. `threads` alone is for the pane lifecycle (start, park,
+  /// wake, restart), which must never touch an SDK thread; a reader of FOLDERS that uses it misses the SDK threads (#2051).
+  public var folders: [String] {
+    (Array(threads.values) + Array(sdkThreads.values)).flatMap { [$0.cwd, $0.sub?.parentCwd] }.compactMap { $0 }
+  }
+
   public static let off = DedicatedSettings(enabled: false, maxLive: 3, threads: [:])
 
   /// What the owner is told about entries that were left out, once per set of them.

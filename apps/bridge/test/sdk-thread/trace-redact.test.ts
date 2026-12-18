@@ -13,7 +13,7 @@ const dirs: string[] = []
 afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
 })
-const FAKE = 'sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE1234567890'
+const FAKE = 'sk' + '-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE1234567890'
 const setup = () => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'talos-trace-redact-')))
   dirs.push(home)

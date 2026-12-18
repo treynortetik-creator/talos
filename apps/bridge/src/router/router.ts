@@ -46,6 +46,7 @@ import { tellOldSupervisor } from './old-supervisor-notice.ts'
 import { wireQuiet } from './quiet-wiring.ts'
 import { type Decision, HubLiveNotes, reachThread } from './reach.ts'
 import { failureReason, REASON_TEXT, wakeDropReason } from './reasons.ts'
+import { debtReportFor } from './reply-debt-report.ts'
 import { GoneWatch } from './rewake.ts'
 import { switchStep } from './switch-hold.ts'
 import { codeReason, errorCodeOf, type OfferReason } from './thread-offer-words.ts'
@@ -103,6 +104,7 @@ export class ThreadRouter {
   private readonly contextFeed: WorkerContextFeed
   readonly sessionErrors: ReturnType<typeof wireQuiet>
   private readonly unanswered: UnansweredReport
+  private readonly debts: ReturnType<typeof debtReportFor>
   /** Each thread's session as last seen (id, start time, pane), so a session that started since is noticed once. */
   private readonly sessionsSeen = new Map<string, string>()
   private readonly workerFeatures: (thread: string) => readonly string[] | undefined
@@ -141,6 +143,7 @@ export class ThreadRouter {
     this.workers = opts.workers ?? new WorkersReader(ctx.paths.home)
     this.handoffs = new HandoffLedger(ctx.store.db)
     this.unanswered = new UnansweredReport(ctx, this.store, this.onCardUndelivered, () => this.startedAt)
+    this.debts = debtReportFor(ctx, this.store)
     this.offers = ctx.threadOffers = new ThreadOffers(ctx, {
       store: this.store,
       shownIn: (n, lead) => this.shownIn(n, lead),
@@ -894,6 +897,7 @@ export class ThreadRouter {
       ctx.peers?.blockInterruptedTasks(file)
       this.unanswered.reportUnanswered(file, now)
     }
+    this.debts?.tick(file, now)
     if (g.state === 'park_all' && file && supervisorFresh(file, now)) {
       for (const [id, e] of Object.entries(file.threads)) {
         if (!WORKER_LIVE_STATES.includes(e.state)) {

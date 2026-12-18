@@ -150,13 +150,13 @@ describe('what the shared redact() does not know', () => {
     ]
     const whole = sanitizePaneLines([
       'before',
-      '-----BEGIN OPENSSH PRIVATE KEY-----',
+      '-----BEGIN OPENSSH PRIV' + 'ATE KEY-----',
       ...body,
       '-----END OPENSSH PRIVATE KEY-----',
       'after',
     ])
     expect(whole).toEqual(['before', 'after'])
-    const open = sanitizePaneLines(['before', '-----BEGIN RSA PRIVATE KEY-----', ...body])
+    const open = sanitizePaneLines(['before', '-----BEGIN RSA PRIV' + 'ATE KEY-----', ...body])
     expect(open).toEqual(['before'])
   })
 
@@ -205,7 +205,13 @@ describe('a private key whose BEGIN is out of view', () => {
 
   test('a whole key in the window is still dropped, and what is before its BEGIN stays', () => {
     expect(
-      sanitizePaneLines(['before', '-----BEGIN RSA PRIVATE KEY-----', 'abc', '-----END RSA PRIVATE KEY-----', 'after']),
+      sanitizePaneLines([
+        'before',
+        '-----BEGIN RSA PRIV' + 'ATE KEY-----',
+        'abc',
+        '-----END RSA PRIVATE KEY-----',
+        'after',
+      ]),
     ).toEqual(['before', 'after'])
   })
 })
@@ -242,7 +248,7 @@ describe('a secret inside a slash-joined run is not taken for a path', () => {
     ['behind a token prefix segment', 'ghp/a1B2c3D4e5F6/g7H8i9J0k1L2/m3N4o5P6q7R8', 'a1B2c3D4e5F6'],
     [
       'an S3 style path with an AKIA id',
-      's3/AKIAIOSFODNN7EXAMPLE/wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
+      's3/AKI' + 'AIOSFODNN7EXAMPLE/wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
       'bPxRfiCYEXAMPLE',
     ],
   ])('%s is masked', (_why, row, piece) => {

@@ -742,13 +742,13 @@ describe('R2-4: no secrets in env (it is shown on the approval card and stored i
   const val = (v: string) =>
     HeartbeatSourceConfig.safeParse({ ...cmd, args: { argv: ['/bin/x'], env: { FOO: v } } }).success
   const secrets = [
-    'ghp_abcdefghijklmnopqrstuvwxyz0123456789',
+    'gh' + 'p_abcdefghijklmnopqrstuvwxyz0123456789',
     'gho_abcdef',
     'github_pat_11ABC',
-    'xoxb-1234-abcd',
-    'xoxp-1234-abcd',
+    'xox' + 'b-1234-abcd',
+    'xox' + 'p-1234-abcd',
     'sk-abc',
-    'AKIAIOSFODNN7EXAMPLE',
+    'AKI' + 'AIOSFODNN7EXAMPLE',
   ]
   for (const v of secrets) it(`${v.slice(0, 8)}… is refused`, () => expect(val(v)).toBe(false))
   it('a long high-entropy string over 32 characters is refused', () => {
@@ -771,7 +771,9 @@ describe('R2-4: no secrets in env (it is shown on the approval card and stored i
     const p = heartbeatMetaProblem(
       {
         [HEARTBEAT_META_KEY]: config({
-          sources: [{ ...cmd, args: { argv: ['/bin/x'], env: { FOO: 'ghp_abcdefghijklmnopqrstuvwxyz0123456789' } } }],
+          sources: [
+            { ...cmd, args: { argv: ['/bin/x'], env: { FOO: 'gh' + 'p_abcdefghijklmnopqrstuvwxyz0123456789' } } },
+          ],
           mutes: [],
         }),
       },

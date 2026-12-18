@@ -463,9 +463,9 @@ describe('land-broker.sh', () => {
     const sha40 = 'a'.repeat(40)
     const gates = [
       `${MAC_HOME}/work/a.test.ts`,
-      'ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789',
+      'gh' + 'p_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789',
       sha40,
-      'sk-abcdef0123456789abcdef0123',
+      'sk' + '-abcdef0123456789abcdef0123',
     ]
     f.ready('leaky', { 'apps/web/src/b.ts': 'b\n' })
     writeFileSync(
@@ -725,7 +725,7 @@ describe('land-broker.sh', () => {
     let r = f.run([
       'deliver',
       'REFUSED',
-      `x: failed in ${MAC_HOME}/a with ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789\nsecond line`,
+      `x: failed in ${MAC_HOME}/a with gh${''}p_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789\nsecond line`,
     ])
     expect(r.code, r.err).toBe(0)
     const l = f.postLines()

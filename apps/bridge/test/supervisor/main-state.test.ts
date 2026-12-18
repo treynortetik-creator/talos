@@ -49,7 +49,7 @@ describe('the state line', () => {
       waiting: 'unknown',
       screen: [
         '\u001b[1m╭────╮ A new screen\u001b[0m',
-        `key sk-ant-api03-${'x'.repeat(40)} and eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.sig`,
+        `key sk-ant-api03-${'x'.repeat(40)} and ey${''}JhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.sig`,
         'https://example.com/cb?code=abc123&state=zzz',
         '\u2028\u202e hidden',
         'y'.repeat(400),

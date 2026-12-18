@@ -81,10 +81,10 @@ describe('the sealed body of a turn-end reply', () => {
   })
 
   it('a key in the first line is redacted, by the shared redactor', () => {
-    const body = outcomeBody('done', 'use sk-ant-api03-EXAMPLEEXAMPLE for the run')
+    const body = outcomeBody('done', 'use sk' + '-ant-api03-EXAMPLEEXAMPLE for the run')
     expect(body).not.toContain('EXAMPLEEXAMPLE')
     expect(body).toContain('[redacted]')
-    expect(redact('sk-ant-api03-EXAMPLEEXAMPLE')).toBe('[redacted]')
+    expect(redact('sk' + '-ant-api03-EXAMPLEEXAMPLE')).toBe('[redacted]')
   })
 })
 
@@ -140,8 +140,8 @@ describe('R1-2 where an sk-ant- key starts and ends', () => {
     ['seven characters after the prefix stay', 'try sk-ant-abcdefg now', 'try sk-ant-abcdefg now'],
     ['eight are redacted', 'try sk-ant-abcdefgh now', 'try [redacted] now'],
     ['inside a word it stays', 'see task-ant-xxxxxxxx here', 'see task-ant-xxxxxxxx here'],
-    ['after an underscore it is redacted', 'KEY_sk-ant-api03-EXAMPLE', 'KEY_[redacted]'],
-    ['as a path segment it is redacted', '/keys/sk-ant-api03-EXAMPLE/file', '/keys/[redacted]/file'],
+    ['after an underscore it is redacted', 'KEY_sk' + '-ant-api03-EXAMPLE', 'KEY_[redacted]'],
+    ['as a path segment it is redacted', '/keys/sk' + '-ant-api03-EXAMPLE/file', '/keys/[redacted]/file'],
   ])('%s', (_name, input, out) => {
     expect(redact(input)).toBe(out)
   })

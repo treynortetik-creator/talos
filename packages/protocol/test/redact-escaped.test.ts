@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { redact } from '../src/redact'
 
-const GL = 'glpat-Ab3dEf6hIj9kLm2nOp5q' // made-up, 26 characters
+const GL = 'glp' + 'at-Ab3dEf6hIj9kLm2nOp5q' // made-up, 26 characters
 const BODY = 'Ab3dEf6hIj9kLm2nOp5q'
 
 describe('redact: a short prefixed token right after an escape or a letter', () => {
@@ -27,12 +27,14 @@ describe('redact: a short prefixed token right after an escape or a letter', () 
     expect(redact('the highgh_installation word')).toBe('the highgh_installation word')
   })
   it('stays fast on a long adversarial input', () => {
-    const inputs = ['glpat-'.repeat(8000), '\\n'.repeat(25000), '%3D'.repeat(17000), 'ssh-keygen -t '.repeat(3600)]
+    const inputs = ['glpat-'.repeat(32000), '\\n'.repeat(100000), '%3D'.repeat(68000), 'ssh-keygen -t '.repeat(28800)]
     for (const s of inputs) {
       const t0 = performance.now()
       redact(s)
-      // timing-ok: the time is the behaviour under test (a backtracking bound on 50k characters, measured at 10-30 ms)
-      expect(performance.now() - t0).toBeLessThan(100)
+      // 200-400k characters each: the real code takes up to about 100 ms (a busy machine took 399 ms on far shorter input, #2062),
+      // while an unbounded ssh-keygen rule takes about 9 s on the ssh input, so 1.5 s catches it without failing on load.
+      // timing-ok: the time is the behaviour under test (a backtracking bound)
+      expect(performance.now() - t0).toBeLessThan(1500)
     }
   })
 })

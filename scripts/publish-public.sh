@@ -12,6 +12,7 @@
 #   1. refuses unless the private list is there (here, in the main checkout, or named in PUBLISH_PRIVATE_LIST): only that
 #      machine can check everything the snapshot carries
 #   2. runs the privacy check on this checkout (the generic list and the private one): a hit stops it
+#      and refuses a provider token shape in any tracked file (check-token-shapes.sh), which GitHub push protection would refuse on the public repository
 #   3. writes the export (export-public.sh: the excluded paths left out, the export checked) to WORKDIR/export
 #      Steps 2 to 4 always use the NEWEST rules: export-public.sh (its EXCLUDE list), check-no-personal.sh and the generic
 #      denylist are read from origin/main's tip, not from the commit being published, so a path or rule added to main later
@@ -107,6 +108,9 @@ HEAD_SHA="$(git -C "$SRC" rev-parse HEAD)"
       "passed on "*) ;;
       "skipped: no $job inputs changed since "*)
         [ "$job" != check ] && [[ "${desc##* since }" =~ ^[0-9a-f]{7,40}$ ]] || die "${HEAD_SHA:0:7} is not five-green: local-ci/$job was skipped, not passed. Nothing was done." ;;
+      "skipped (no desktop changes)" | "skipped (no mobile changes)")
+        # the path gates' own wording ("skipped (no desktop changes)"): a release run must never take it (#2068)
+        die "${HEAD_SHA:0:7} is not five-green: local-ci/$job was skipped in a release run (\"$desc\"), a path gate the release should not use (#2068): rerun desktop,mobile with release=true. Nothing was done." ;;
       *) die "${HEAD_SHA:0:7} is not five-green: local-ci/$job says \"$desc\", not a pass. Nothing was done." ;;
     esac
   done
@@ -138,7 +142,7 @@ done
 # commit was made then still applies to that commit's tree. Anything unreadable refuses: never publish on older rules.
 RULES="$(mktemp -d "${TMPDIR:-/tmp}/publish-rules.XXXXXX")" || die "could not make a folder for main's scripts. Nothing was done."
 trap 'rm -rf "$RULES"' EXIT
-for f in export-public.sh check-no-personal.sh denylist.generic.txt kit-version-check.py; do
+for f in export-public.sh check-no-personal.sh check-token-shapes.sh denylist.generic.txt kit-version-check.py; do
   git -C "$SRC" show "refs/remotes/origin/main:scripts/$f" > "$RULES/$f" 2>/dev/null && [ -s "$RULES/$f" ] ||
     die "could not read scripts/$f from origin/main's tip: the newest rules are needed. Nothing was done."
 done
@@ -157,6 +161,9 @@ check() { # $1 = folder; the rest: extra environment for the check
 
 echo "== 2/6 the privacy check on this checkout ($(git -C "$SRC" rev-parse --short HEAD))"
 check "$SRC" || die "the privacy check found something in this checkout (above): fix it on main first. Nothing was exported." 1
+# no provider token shape in any tracked file: GitHub push protection on the public repository refuses one (main's copy of the scanner, like the other rules)
+(cd "$SRC" && bash "$RULES/check-token-shapes.sh") ||
+  die "a provider token shape sits in this checkout (above): build the value at run time, on main first. Nothing was exported." 1
 
 echo "== 3/6 the export"
 mkdir -p "$WORK"

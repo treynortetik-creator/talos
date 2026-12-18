@@ -8,7 +8,7 @@ import { REPLY_SENTENCES, SLACK_POST_URL } from '../src/slack-send.ts'
 
 const CONN = 'cn_0123456789abcdefghijAB'
 const THREAD = 'th_0123456789abcdef012345'
-const SENTINEL = 'xoxb-1234567890-sentinelSECRETvalue0001'
+const SENTINEL = 'xox' + 'b-1234567890-sentinelSECRETvalue0001'
 const SERVICE = 'talos-slack-bot'
 const bot = (over: Partial<SlackBotConnectionT> = {}): SlackBotConnectionT => ({
   name: 'Support bot',

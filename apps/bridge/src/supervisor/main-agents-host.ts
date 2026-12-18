@@ -57,6 +57,11 @@ export class MainAgentsHost {
     if (this.tracker.turnEnded()) this.write(true)
   }
 
+  /** A sub-agent or other task is still running that the turn's end waits for (reply debt, #2058). */
+  holdsCompletion(): boolean {
+    return this.tracker.holdsCompletion()
+  }
+
   /** How many live tasks an idle Stop would stop (what the app's button counts). */
   taskCount(): number {
     return this.tracker.stoppableIds().length

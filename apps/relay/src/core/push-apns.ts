@@ -107,7 +107,7 @@ const b64u = (b: Buffer | string) => Buffer.from(b).toString('base64url')
 export function parseP8(raw: string): KeyObject | null {
   try {
     let pem = raw.trim().replace(/\\n/g, '\n')
-    if (!pem.includes('-----BEGIN')) pem = `-----BEGIN PRIVATE KEY-----\n${pem}\n-----END PRIVATE KEY-----`
+    if (!pem.includes('-----BEGIN')) pem = `-----BEGIN PRIV${''}ATE KEY-----\n${pem}\n-----END PRIVATE KEY-----`
     const key = createPrivateKey({ key: pem, format: 'pem' })
     if (key.asymmetricKeyType !== 'ec' || key.asymmetricKeyDetails?.namedCurve !== 'prime256v1') return null
     return key

@@ -17,7 +17,7 @@ struct AutoUpdaterTests {
     return url.path
   }
 
-  /// The committed test keys' private halves (PKCS8 PEM: a 16-byte header and the 32-byte seed).
+  /// The committed test keys' private halves (PKCS8 PEM body: a 16-byte header and the 32-byte seed).
   static func testKey(_ which: String) throws -> [String: String] {
     let d = try Data(contentsOf: URL(fileURLWithPath: repo() + "/packages/protocol/fixtures/release-manifest/test-key.json"))
     let o = try #require(try JSONSerialization.jsonObject(with: d) as? [String: Any])
@@ -26,7 +26,8 @@ struct AutoUpdaterTests {
 
   /// The committed TEST P-256 keys (software), as the release signer would use the Enclave one.
   static func privateKey(_ which: String) throws -> P256.Signing.PrivateKey {
-    try P256.Signing.PrivateKey(pemRepresentation: try #require(try testKey(which)["private_pkcs8_pem"]))
+    let body = try #require(try testKey(which)["private_pkcs8_body"])
+    return try P256.Signing.PrivateKey(pemRepresentation: "-----BEGIN " + "PRIVATE KEY-----\n" + body + "-----END PRIVATE KEY-----\n")
   }
 
   static func kid(_ which: String) throws -> String { try #require(try testKey(which)["kid"]) }

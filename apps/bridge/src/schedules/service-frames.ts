@@ -350,6 +350,13 @@ export async function onControl(this: ScheduleService, f: Of<'schedule.control'>
         // at the 15 s adapter deadline: answer now, run it on its own clock, and let the next status show the result.
         this.startProbe(d.adapter)
         break
+      case 'restart_scheduler': {
+        // Quick (a few launchctl or systemctl calls), so the owner's screen gets the answer in this request: an error carries the
+        // reason, an ack means the tick was started again.
+        const r = await d.adapter.restartScheduler()
+        if (!r.ok) return this.err('scheduler_unavailable', r.text.slice(0, 300), f.id)
+        break
+      }
     }
   } catch (e) {
     const m = (e as Error).message

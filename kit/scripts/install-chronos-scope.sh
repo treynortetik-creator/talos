@@ -1,7 +1,9 @@
 # Sourced by the root install.sh (step 4): whose Chronos is on this Mac, and so what the kit may do to it.
 # The kit's record (~/.config/talos/chronos-dir) names the Chronos Talos set up:
 #   - this clone's apps/chronos: Talos's own and current, nothing to install again (CHRONOS_ADD=0);
-#   - the clone an older kit made (~/.local/share/talos/chronos): Talos's own, moved to apps/chronos (config and jobs kept);
+#   - the clone an older kit made (~/.local/share/talos/chronos): Talos's own, moved to apps/chronos (config and jobs kept) when nobody
+#     changed it. A changed one is never moved: it is left as it is and the owner is told once (apps/chronos/old-clone.sh decides, for
+#     this file, kit/install.sh and apps/chronos/refresh-live.sh alike);
 #   - no record but a config (made by hand), or a record naming any other folder (--chronos-path, a Chronos of your own):
 #     the owner's, never taken over (CHRONOS_FOREIGN=1). Not by a plain run, not by a feature flag on an existing agent
 #     (--with-vault, --with-memory-search), and not by --with-chronos either (the Mac app passes it on every Create). Only
@@ -80,20 +82,34 @@ chronos_no_load_asked() {
 
 # Needs: CHRONOS, REPO, KIT_ARGS, KIT_CHRONOS_ONLY, KARGS, and the installer's `say` and `fail`. Sets: _rec, CHRONOS_ADD, CHRONOS_FOREIGN.
 chronos_scope() {
-  local _a _explicit=0 _whose
-  CHRONOS_ADD="$CHRONOS"; CHRONOS_FOREIGN=0
+  local _a _explicit=0 _whose _path=0 _vendor _st=""
+  CHRONOS_ADD="$CHRONOS"; CHRONOS_FOREIGN=0; CHRONOS_KEPT=0; CHRONOS_UNKNOWN=0
   _rec="$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/talos/chronos-dir" 2>/dev/null || true)"
-  for _a in ${KIT_ARGS[@]+"${KIT_ARGS[@]}"}; do case "$_a" in --reinstall-chronos|--chronos-path) _explicit=1 ;; esac; done
+  for _a in ${KIT_ARGS[@]+"${KIT_ARGS[@]}"}; do case "$_a" in --reinstall-chronos|--chronos-path) _explicit=1 ;; esac; [ "$_a" != --chronos-path ] || _path=1; done
   if [ "$CHRONOS" = 1 ] && [ -f "${CHRONOS_CONFIG:-$HOME/.config/chronos/config.json}" ]; then
     if [ "$_rec" = "$REPO/apps/chronos" ]; then
       if chronos_marker_present; then :   # Talos's own, not finished: its installer runs again
       elif chronos_timer_needs_enable && ! chronos_no_load_asked; then :   # Linux: the timer's files are written and systemd answers now: it runs again, and turns it on
       else CHRONOS_ADD=0; fi   # a rerun changes nothing
-    elif chronos_record_is_ours "$_rec" "$REPO/apps/chronos" "${TALOS_VENDOR_DIR:-$HOME/.local/share/talos}/chronos"; then :   # moves to this copy
+    elif chronos_record_is_ours "$_rec" "$REPO/apps/chronos" "${TALOS_VENDOR_DIR:-$HOME/.local/share/talos}/chronos"; then   # moves to this copy ...
+      # ... but only the clone an older kit made AND nobody changed (apps/chronos/old-clone.sh: the one rule, shared with kit/install.sh and
+      # refresh-live.sh). A changed one is never moved, by any run; a folder that is gone has nothing to protect.
+      _vendor="${TALOS_VENDOR_DIR:-$HOME/.local/share/talos}/chronos"
+      if [ "$_rec" = "$_vendor" ] && [ "$_path" != 1 ]; then
+        if [ -f "$REPO/apps/chronos/old-clone.sh" ] && . "$REPO/apps/chronos/old-clone.sh"; then _st="$(chronos_old_clone_state "$_vendor")"
+        else _st="unknown: the rule that checks it was not found"; fi
+        case "$_st" in none|unchanged) ;; unknown:*) CHRONOS_KEPT=1; CHRONOS_ADD=0; CHRONOS_UNKNOWN=1 ;; *) CHRONOS_KEPT=1; CHRONOS_ADD=0 ;; esac
+      fi
     elif [ "$_explicit" != 1 ]; then CHRONOS_ADD=0; CHRONOS_FOREIGN=1; fi
     if [ "$CHRONOS_FOREIGN" != 1 ] && [ "$_explicit" != 1 ] && chronos_handmade_after_unfinished "$AGENT_DIR"; then CHRONOS_ADD=0; CHRONOS_FOREIGN=1; _rec=""; fi
   fi
-  [ "$CHRONOS" = 1 ] && [ "$CHRONOS_FOREIGN" != 1 ] || KARGS+=(--no-chronos)
+  [ "$CHRONOS" = 1 ] && [ "$CHRONOS_FOREIGN" != 1 ] && [ "$CHRONOS_KEPT" != 1 ] || KARGS+=(--no-chronos)
+  if [ "$CHRONOS_KEPT" = 1 ]; then
+    [ ${#KIT_CHRONOS_ONLY[@]} -gt 0 ] && fail 2 "this computer runs its own changed copy of the scheduler, so Talos leaves it alone and ${KIT_CHRONOS_ONLY[*]} would change it. Nothing was changed."
+    if [ "$CHRONOS_UNKNOWN" = 1 ]; then chronos_old_clone_unknown_words "${_st#unknown: }" | while IFS= read -r _l; do say "   $_l"; done
+    elif chronos_old_clone_told_once "${_st#changed: }"; then chronos_old_clone_changed_words "${_st#changed: }" | while IFS= read -r _l; do say "   $_l"; done; fi
+    return 0
+  fi
   [ "$CHRONOS_FOREIGN" = 1 ] || return 0
   if [ -z "$_rec" ]; then _whose="was set up by hand"; else _whose="runs from $_rec"; fi
   [ ${#KIT_CHRONOS_ONLY[@]} -gt 0 ] && fail 2 "this computer's Chronos $_whose, so Talos leaves it alone and ${KIT_CHRONOS_ONLY[*]} would change it. To let Talos take it over (it moves to this clone's copy; its config and jobs are kept), add --reinstall-chronos. Nothing was changed."
@@ -101,9 +117,21 @@ chronos_scope() {
   say "   To let Talos take it over (it moves to this clone's copy; its config and jobs are kept): ./install.sh --reinstall-chronos"
 }
 
+# chronos_not_moved_yet: 0 after a run that meant to add Chronos while the record still names the old clone (the move was refused: a job was
+# running, or it could not be checked). The summary must not say "added" or "installed" then.
+chronos_not_moved_yet() {
+  local _r
+  [ "${CHRONOS_ADD:-0}" = 1 ] && [ "${DRY:-0}" != 1 ] || return 1
+  _r="$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/talos/chronos-dir" 2>/dev/null || true)"
+  [ "$_r" = "${TALOS_VENDOR_DIR:-$HOME/.local/share/talos}/chronos" ] && [ "$_r" != "${REPO:-}/apps/chronos" ]
+}
+
 # The closing "Chronos:" line of the install's summary.
 chronos_closing_line() {
-  if [ "$CHRONOS_FOREIGN" = 1 ]; then echo "left alone: this computer's Chronos is not Talos's, so no jobs were added to it. ./install.sh --reinstall-chronos moves it to this clone's copy (config and jobs kept)"
+  if [ "${CHRONOS_KEPT:-0}" = 1 ] && [ "${CHRONOS_UNKNOWN:-0}" = 1 ]; then echo "left as it is (it could not be checked this time; it will check again next time)"
+  elif [ "${CHRONOS_KEPT:-0}" = 1 ]; then echo "left as it is (your own changed copy)"
+  elif chronos_not_moved_yet; then echo "not moved yet: a scheduled job was running (or it could not be checked). Run ./install.sh again when it has finished"
+  elif [ "$CHRONOS_FOREIGN" = 1 ]; then echo "left alone: this computer's Chronos is not Talos's, so no jobs were added to it. ./install.sh --reinstall-chronos moves it to this clone's copy (config and jobs kept)"
   elif [ "$CHRONOS" = 1 ] && chronos_marker_present; then echo "not added: the agent is complete but the scheduler is not in place yet. ./install.sh (the same command, again) finishes it; $(chronos_log_path) says what stopped it (SETUP.md, step 9.1)"
   elif [ "$CHRONOS" = 1 ]; then echo 'installed; its jobs are off until you enable them (SETUP.md, step 9.1)'
   else echo 'not with this install (--no-chronos, a switch for the tests); ./install.sh adds it (SETUP.md, step 9.1)'; fi

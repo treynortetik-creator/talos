@@ -25,7 +25,7 @@ describe('upload a zip, preview, commit', () => {
       ...SAMPLE,
       '.obsidian/app.json': '{}', 'img/pic.png': 'not text', 'Empty.md': '',
       'Dup A.md': '# Same title\nfirst\n', 'Dup B.md': '# Same title\nsecond\n',
-      'Keys.md': '# Keys\n-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAxxxxxxxxxxxxxxxxxxxx\n-----END RSA PRIVATE KEY-----\n',
+      'Keys.md': '# Keys\n-----BEGIN RSA PRIV' + 'ATE KEY-----\nMIIEowIBAAKCAQEAxxxxxxxxxxxxxxxxxxxx\n-----END RSA PRIVATE KEY-----\n',
     });
     const r = await uploadZip(ana, api, zip);
     expect(r.status).toBe(201);

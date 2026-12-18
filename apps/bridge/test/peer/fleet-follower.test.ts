@@ -19,6 +19,7 @@ import {
 } from '@talos-app/protocol'
 import { FleetFollower, fleetStatusText, landFleetStatus, reportState } from '../../src/peer/fleet-follower.ts'
 import { PEER_RECORD_KEEP_MS, PeerLedger } from '../../src/peer/ledger.ts'
+import { applySqliteTestSeam } from '../../src/sqlite-test-seam.ts'
 
 const MIN = 60_000
 const dirs: string[] = []
@@ -34,6 +35,15 @@ type Rig = {
   cfg: Record<string, unknown>
   /** The thread that is the fleet lead (the test can change it). */
   lead: { id: string | undefined }
+}
+/** A file database opened as the bridge opens its own (WAL, then the test seam's synchronous = NORMAL): a plain open
+ * syncs at every commit, which on a slow disk pushed this file's tests past their 5 s (#2061). */
+function openDb(file: string): Database {
+  const db = new Database(file)
+  db.exec('PRAGMA journal_mode = WAL')
+  db.exec('PRAGMA busy_timeout = 5000')
+  applySqliteTestSeam(db)
+  return db
 }
 const T0 = Date.parse('2026-11-02T10:00:00.000Z')
 const logs = { warn() {} }
@@ -59,7 +69,7 @@ function boot(
 const fresh = (): Rig => {
   const d = mkdtempSync(join(tmpdir(), 'follower-'))
   dirs.push(d)
-  return boot(new Database(join(d, 'h.sqlite')))
+  return boot(openDb(join(d, 'h.sqlite')))
 }
 const fileOf = (r: Rig): string => r.db.filename
 
@@ -410,7 +420,7 @@ describe('restart mid-follow', () => {
     } finally {
       first.db.close()
     }
-    const reopened = boot(new Database(file))
+    const reopened = boot(openDb(file))
     try {
       expect(reopened.ledger.openJob({ ...row, at: T0 + 2 })).toBe(false)
       expect(reopened.ledger.job(row.job, 'in')).toMatchObject({ ...row, answer: 'RESULT', answered_at: T0 + 1 })
@@ -427,7 +437,7 @@ describe('restart mid-follow', () => {
     const file = fileOf(r)
     r.db.close()
     // the bridge restarts: new database handle, new ledger, new follower, the same clock reading
-    const again = boot(new Database(file), r.now)
+    const again = boot(openDb(file), r.now)
     expect(asks(again)).toHaveLength(1)
     expect(again.follower.tick(again.now.t)).toBe(0)
     again.follower.onReport('beta', report('beta', job, 'held'), again.now.t)
@@ -445,7 +455,7 @@ describe('restart mid-follow', () => {
     const { job, id } = sendTask(r)
     r.ledger.finish(id, 'sent')
     r.db.exec('DROP TABLE fleet_follow_job; DROP TABLE fleet_follow_peer')
-    const again = boot(new Database(fileOf(r)), r.now)
+    const again = boot(openDb(fileOf(r)), r.now)
     r.now.t += 6 * MIN
     expect(again.follower.tick(r.now.t)).toBe(1)
     expect(asks(again)[0]?.body).toContain(job)
@@ -761,7 +771,7 @@ const hasCol = (db: Database) =>
 const oldDb = () => {
   const d = mkdtempSync(join(tmpdir(), 'follower-'))
   dirs.push(d)
-  const db = new Database(join(d, 'h.sqlite'))
+  const db = openDb(join(d, 'h.sqlite'))
   db.exec(OLD_TABLE)
   db.query("INSERT INTO fleet_follow_job (job, peer, thread, far) VALUES ('fj_old', 'beta', 'trip', 'held')").run()
   return db

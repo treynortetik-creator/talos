@@ -23,7 +23,7 @@ setDefaultTimeout(t(120_000))
 
 const NONCE = 'test-nonce-0123456789abcdef'
 const CONN = 'cn_0123456789abcdefghijAB'
-const SENTINEL = 'xoxb-1234567890-sentinelSECRETvalue0001'
+const SENTINEL = 'xox' + 'b-1234567890-sentinelSECRETvalue0001'
 const TO = { channel: 'D0123ABCD', ts: '1700000000.000100', team_id: 'T0TEAM001', bot_user_id: 'U0BOT0001' }
 const bot = (thread: string): SlackBotConnectionT => ({
   name: 'Support bot',

@@ -18,7 +18,7 @@ import {
   whenLabel,
   zoneSuffix,
 } from '../../src/features/schedules/logic.ts'
-import { base, baseJob, disabledJob, heldJob, job, NOW_MS, VARIANTS } from './variants.ts'
+import { base, baseJob, disabledJob, health, heldJob, issue, job, NOW_MS, snap, VARIANTS } from './variants.ts'
 
 const TZ = 'America/New_York'
 const st = (s = baseJob, o: { macOnline?: boolean; nowMs?: number } = {}) =>
@@ -111,6 +111,16 @@ describe('banner (S5.5): worst first', () => {
     expect(pickBanner(VARIANTS.pausedAll())?.button).toBe('resume')
     expect(pickBanner(VARIANTS.headlessBlocked())).toMatchObject({ button: 'fix', retry: true })
     expect(pickBanner(VARIANTS.held())).toMatchObject({ button: 'review', scheduleId: 'held-job' })
+  })
+  it('tick_missing and run_hung offer Restart scheduler; other fixes do not (#2039)', () => {
+    for (const code of ['tick_missing', 'run_hung'] as const) {
+      const s = snap({
+        schedules: [],
+        health: health({ state: 'stuck', issues: [issue(code, 'It stopped.', '1. Check. 2. Run `chronos doctor`.')] }),
+      })
+      expect(pickBanner(s), code).toMatchObject({ button: 'fix', restart: true })
+    }
+    expect(pickBanner(VARIANTS.headlessBlocked())?.restart).toBeUndefined()
   })
   it('no banner when healthy', () => {
     expect(pickBanner(VARIANTS.healthy())).toBeNull()

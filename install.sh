@@ -670,7 +670,7 @@ if [ "$ALREADY" = 1 ]; then
     else
       did "started adding to the existing agent (the scheduler's move may be part-way)"
       bash "$KIT/install.sh" "${KARGS[@]}" || fail 1 "kit/install.sh --add-to-existing failed (its output is above). It does not copy or overwrite anything in the agent folder. Anything it already did is kept, and a scheduler move that stopped part-way finishes when you run ./install.sh again with the same flags."
-      did "added to the existing agent: ${KIT_ARGS[*]-} $([ "$CHRONOS_ADD" = 1 ] && echo 'Chronos')"
+      did "added to the existing agent: ${KIT_ARGS[*]-} $([ "$CHRONOS_ADD" = 1 ] && ! chronos_not_moved_yet && echo 'Chronos')"
     fi
   else skip "the kit is installed in $AGENT_DIR"; fi
 elif [ "$UNFINISHED" = 1 ]; then
@@ -700,7 +700,7 @@ elif [ "$UNFINISHED" = 1 ]; then
     else
       did "started adding to the agent (the scheduler's move may be part-way)"
       bash "$KIT/install.sh" "${KARGS[@]}" || fail 1 "kit/install.sh --add-to-existing failed (its output is above). Anything it already did is kept, and a scheduler move that stopped part-way finishes when you run ./install.sh again with the same flags."
-      did "added to the agent: ${KIT_ARGS[*]-} $([ "$CHRONOS_ADD" = 1 ] && echo 'Chronos')"
+      did "added to the agent: ${KIT_ARGS[*]-} $([ "$CHRONOS_ADD" = 1 ] && ! chronos_not_moved_yet && echo 'Chronos')"
     fi
   fi
 elif [ "$DRY" = 1 ]; then

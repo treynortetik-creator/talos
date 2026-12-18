@@ -15,6 +15,7 @@ import {
 } from '../main-wake.ts'
 import { noteInit } from '../nyx-agents/entry.ts'
 import { accountReport } from '../readiness-account.ts'
+import { MainDebtGate } from '../reply-debt-turn.ts'
 import { claimSdkStop } from '../router/main-stop-claim.ts'
 import { withoutCanUseToolShadowedWarning } from '../sdk-thread/ask-wire.ts'
 import { expiryText } from '../sdk-thread/auth-expiry.ts'
@@ -80,8 +81,15 @@ export class MainSdkHost {
   private readonly asked: MainAsks
   private input: SdkInput | null = null
   private env: Record<string, string> | null = null
-  private lastWake: string | null = null
   private owed = false
+  private readonly debt = new MainDebtGate({
+    deps: () => this.d,
+    home: () => this.env?.TALOS_APP_HOME ?? this.home,
+    asked: () => this.asked.takeRaised(),
+    held: () => this.agents?.holdsCompletion() ?? false,
+    superseded: () => this.halted || this.owed || !!this.queuedPointer, // the gate adds a fresh wake
+    nudge: (text) => this.send(text),
+  })
   private queuedPointer: string | undefined
   private epoch = randomUUID()
   private commandsSeq = 0
@@ -392,8 +400,8 @@ export class MainSdkHost {
       this.trace = mainTraceStore({ home: bridgeHome, now: this.d.wallMs, audit: this.d.audit })
       this.queueAge = new MainQueueAge(bridgeHome)
       this.watch = new MainStreamWatch()
-      this.lastWake = mainWake(bridgeHome)
       this.owed = this.queueAge.hasUnread()
+      this.debt.begin(bridgeHome)
       this.startedWallMs = this.d.wallMs()
       stage = 'SDK initialization'
       this.diag = undefined
@@ -669,7 +677,7 @@ export class MainSdkHost {
             if (this.queuedPointer && echoedUuids(msg).includes(this.queuedPointer)) this.queuedPointer = undefined
             continue
           }
-          this.busy = !!this.queuedPointer && !echoedUuids(msg).includes(this.queuedPointer)
+          this.busy = this.debt.stopEnded(!!this.queuedPointer && !echoedUuids(msg).includes(this.queuedPointer))
           this.foreground = this.busy
           this.sentUuid = this.busy ? this.queuedPointer : undefined
           this.newTurnState()
@@ -683,6 +691,7 @@ export class MainSdkHost {
           if (this.turnFile) removeFile(this.turnFile)
           this.drained?.()
           this.drained = undefined
+          this.debt.end(msg, !!line)
           if (this.owed && !this.halted) {
             this.owed = false
             this.send(MAIN_POINTER)
@@ -772,11 +781,7 @@ export class MainSdkHost {
     if (this.state.phase !== 'running') return
     // the app reads the marker as "a turn is running" (MAIN_TURN_FILE): a long quiet tool call must not let it age out
     if (this.busy) this.touchBusy()
-    const wake = mainWake(this.env?.TALOS_APP_HOME ?? this.home)
-    if (wake && wake !== this.lastWake) {
-      this.lastWake = wake
-      this.owed = true
-    }
+    if (this.debt.freshWake(this.env?.TALOS_APP_HOME ?? this.home, true)) this.owed = true
     if (this.owed && !this.queuedPointer) {
       if (!this.busy) {
         this.owed = false
@@ -792,6 +797,7 @@ export class MainSdkHost {
     const home = this.env?.TALOS_APP_HOME ?? this.home
     const active = this.child
     this.agents?.tick(this.busy)
+    this.debt.quiet(this.turnIdle())
     if (active)
       void takeMainControl(
         home,
@@ -805,7 +811,7 @@ export class MainSdkHost {
                 tasks: (this.agents?.taskCount() ?? 0) > 0,
               }
             : undefined,
-        () => active.interrupt(),
+        () => this.debt.interrupted(this.busy, () => active.interrupt()),
         (text) => this.send(text),
         async (id) => (await this.agents?.stop(active, id)) === true,
         undefined,

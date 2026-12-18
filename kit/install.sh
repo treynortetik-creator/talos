@@ -461,21 +461,23 @@ if [ "$DO_CHRONOS" = 1 ]; then
     if [ "$DO_CHRONOS" = 1 ] && [ -d "$CHRONOS_DIR" ]; then
       say "   Chronos from this clone: $CHRONOS_DIR"
       # (said only when the older clone is NOT the Chronos in use: a kit with no apps/chronos beside it can be using exactly that one)
-      [ -d "$OLD_VENDOR" ] && [ "$CHRONOS_DIR" != "$OLD_VENDOR" ] && say "   the Chronos clone an older install made, $OLD_VENDOR, is no longer used; remove it when you like."
+      [ -d "$OLD_VENDOR" ] && [ "$CHRONOS_DIR" != "$OLD_VENDOR" ] && [ "$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/talos/chronos-dir" 2>/dev/null || true)" != "$OLD_VENDOR" ] && say "   the Chronos clone an older install made, $OLD_VENDOR, is no longer used; remove it when you like."
     fi
   fi
 if [ "$DO_CHRONOS" = 1 ]; then   # (still on: the bundled Chronos was found)
   # Chronos copies its runtime out of Desktop/Documents/Downloads on its own (TCC); mirror that rule so the
   # SessionStart hook points at the copy that actually exists.
   CHRONOS_RUNTIME="$CHRONOS_DIR"
-  case "$CHRONOS_DIR" in "$HOME/Desktop"/*|"$HOME/Documents"/*|"$HOME/Downloads"/*) CHRONOS_RUNTIME="$HOME/.local/share/chronos" ;; esac
+  # the home folder with its links resolved: a path made with pwd -P (macOS: /var is a link to /private/var) must still match it
+  HOMEP="$(cd "$HOME" 2>/dev/null && pwd -P || printf '%s' "$HOME")"
+  case "$CHRONOS_DIR" in "$HOME/Desktop"/*|"$HOME/Documents"/*|"$HOME/Downloads"/*|"$HOMEP/Desktop"/*|"$HOMEP/Documents"/*|"$HOMEP/Downloads"/*) CHRONOS_RUNTIME="$HOME/.local/share/chronos" ;; esac
   # on Linux Chronos always runs from its copy in ~/.local/share/chronos (its installer's rule), wherever this clone is
   [ "$(uname -s)" != Linux ] || CHRONOS_RUNTIME="$HOME/.local/share/chronos"
 
   PREV_CHRONOS="$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/talos/chronos-dir" 2>/dev/null || true)"
   # the copy launchd really ran for a recorded checkout under Desktop/Documents/Downloads: its hook may point there
   PREV_RUNTIME="${PREV_CHRONOS:-/nonexistent}"
-  case "$PREV_CHRONOS" in "$HOME/Desktop"/*|"$HOME/Documents"/*|"$HOME/Downloads"/*) PREV_RUNTIME="$HOME/.local/share/chronos" ;; esac
+  case "$PREV_CHRONOS" in "$HOME/Desktop"/*|"$HOME/Documents"/*|"$HOME/Downloads"/*|"$HOMEP/Desktop"/*|"$HOMEP/Documents"/*|"$HOMEP/Downloads"/*) PREV_RUNTIME="$HOME/.local/share/chronos" ;; esac
   # A Chronos that is not Talos's own (one made by hand: a config and no record; or a record naming another folder) is never taken
   # over, whoever calls this: no jobs registered, none turned on, no hook, no move. Only --reinstall-chronos or a --chronos-path you
   # name says "take it over". The rule is the root installer's (kit/scripts/install-chronos-scope.sh).
@@ -490,7 +492,47 @@ if [ "$DO_CHRONOS" = 1 ]; then   # (still on: the bundled Chronos was found)
       if [ "$CHRONOS_FOREIGN" != 1 ] && [ "$EXPLICIT" != 1 ] && chronos_handmade_after_unfinished "$AGENT_DIR"; then CHRONOS_FOREIGN=1; PREV_CHRONOS=""; fi
     else CHRONOS_FOREIGN=1; fi
   fi
-  if [ "$CHRONOS_FOREIGN" = 1 ]; then
+  # The clone an older kit made (apps/chronos/old-clone.sh, the one rule for it; the root installer and refresh-live.sh use it too): an
+  # UNCHANGED one moves onto the bundled Chronos once new starts are held and no job is running; a CHANGED one is never moved, by any run.
+  OLDCLONE_MOVE=0; OLDCLONE_KEPT=0; OLDCLONE_SAY=0
+  if [ "$CHRONOS_FOREIGN" != 1 ] && [ -z "$CHRONOS_PATH" ] && [ -f "$CFG" ] && [ -n "$PREV_CHRONOS" ] && [ "$PREV_CHRONOS" = "$OLD_VENDOR" ] && [ "$CHRONOS_DIR" != "$OLD_VENDOR" ]; then
+    if [ -f "$CHRONOS_DIR/old-clone.sh" ] && . "$CHRONOS_DIR/old-clone.sh"; then
+      _ocs="$(chronos_old_clone_state "$OLD_VENDOR")"
+      case "$_ocs" in
+        none) ;;
+        unchanged)
+          if [ "$DRY" = 1 ]; then OLDCLONE_MOVE=1
+          else
+            # the guard holds new starts; the old clone's tick has no stale-hold rule, so every way out (an error, Ctrl-C, a kill) lifts the hold
+            trap 'chronos_old_clone_release "$CHRONOS_DIR" "$PY"' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
+            chronos_old_clone_guard "$CHRONOS_DIR" "$PY" && _ocg=0 || _ocg=$?
+            case "$_ocg" in
+              0) OLDCLONE_MOVE=1 ;;
+              13) OLDCLONE_KEPT=1; say "   $(chronos_old_clone_unknown_words "$CHRONOS_OLD_CLONE_UNKNOWN")" ;;
+              11) OLDCLONE_KEPT=1; say "   A scheduled job is running, so the scheduler was not moved this time. Run ./install.sh again when it has finished. Nothing of Chronos was changed." ;;
+              10) OLDCLONE_KEPT=1; _ocs="changed: $CHRONOS_OLD_CLONE_SUMMARY" ;;
+              *) OLDCLONE_KEPT=1; say "   Could not tell whether a scheduled job is running, so the scheduler was not moved this time. Run ./install.sh again. Nothing of Chronos was changed." ;;
+            esac
+            [ "$OLDCLONE_MOVE" = 1 ] || trap - EXIT INT TERM   # nothing is held after a refusal
+          fi ;;
+        unknown:*) OLDCLONE_KEPT=1; say "   $(chronos_old_clone_unknown_words "${_ocs#unknown: }")" ;;
+        *) OLDCLONE_KEPT=1 ;;
+      esac
+      case "$_ocs" in
+        "changed: "*)
+          if [ "$NOTIFY" != none ] || [ "$SET_WS" = 1 ] || [ "$FULL_JOBS" = 1 ] || [ "$NOLOAD" = 1 ]; then
+            echo "this computer runs its own changed copy of the scheduler, so Talos leaves it alone and --notify, --set-chronos-workspace, --full-access-jobs and --no-load would change it. Nothing was changed." >&2
+            exit 2
+          fi
+          if chronos_old_clone_told_once "${_ocs#changed: }"; then chronos_old_clone_changed_words "${_ocs#changed: }" | while IFS= read -r _l; do say "   $_l"; done; fi ;;
+      esac
+    else
+      OLDCLONE_KEPT=1; say "   Chronos: the older copy of the scheduler could not be checked here, so it was left where it is."
+    fi
+    [ "$OLDCLONE_KEPT" != 1 ] || { DO_CHRONOS=0; DO_JOBS=0; }
+  fi
+  if [ "$OLDCLONE_KEPT" = 1 ]; then :
+  elif [ "$CHRONOS_FOREIGN" = 1 ]; then
     if [ -z "$PREV_CHRONOS" ]; then _whose="was set up by hand"; else _whose="runs from $PREV_CHRONOS"; fi
     if [ "$NOTIFY" != none ] || [ "$SET_WS" = 1 ] || [ "$FULL_JOBS" = 1 ] || [ "$NOLOAD" = 1 ]; then
       echo "this computer's Chronos $_whose, so Talos leaves it alone and --notify, --set-chronos-workspace, --full-access-jobs and --no-load would change it. To let Talos take it over (it moves to this clone's copy; its config and jobs are kept), add --reinstall-chronos (or name your own with --chronos-path DIR). Nothing was changed." >&2
@@ -544,7 +586,7 @@ PYEOF
     grep -q -- '--quiet' "$CHRONOS_DIR/install.sh" 2>/dev/null && CARGS+=(--quiet)
     if [ "$DRY" = 1 ]; then plan "$CHRONOS_DIR/install.sh ${CARGS[*]}"
     else
-      if [ -n "$PREV_CHRONOS" ] && [ "$PREV_CHRONOS" != "$CHRONOS_DIR" ]; then
+      if [ "$OLDCLONE_MOVE" != 1 ] && [ -n "$PREV_CHRONOS" ] && [ "$PREV_CHRONOS" != "$CHRONOS_DIR" ]; then
         if [ -d "$PREV_CHRONOS" ]; then say "   Chronos moves from $PREV_CHRONOS to $CHRONOS_DIR (its installer runs again; its config and jobs are kept)."
         else say "   Chronos moves onto $CHRONOS_DIR (its installer runs again; its config and jobs are kept)."; fi
       fi
@@ -554,6 +596,13 @@ PYEOF
       TICK_BEFORE=0; [ ! -f "${CHRONOS_LAUNCHAGENTS_DIR:-$HOME/Library/LaunchAgents}/io.github.chronos.tick.plist" ] || TICK_BEFORE=1
       chronos_claim "$CHRONOS_DIR" "$PREV_CHRONOS"
       if COUT="$("$CHRONOS_DIR/install.sh" "${CARGS[@]}" 2>&1)"; then CRC=0; else CRC=$?; fi
+      # settings that name a file in the old clone follow it onto the identical file in the copy that RUNS (the hold is still on)
+      if [ "$OLDCLONE_MOVE" = 1 ] && [ "$CRC" = 0 ] && ! chronos_old_clone_settings_repoint "$CHRONOS_DIR" "$PY" "$CFG" "$CHRONOS_RUNTIME"; then
+        CRC=16; COUT="$COUT
+${CHRONOS_OLD_CLONE_REPOINT_ERR:-the settings could not be updated}"
+        echo "Your scheduler's settings could not be updated, so the move is not finished (they are as they were). ./install.sh again finishes it." >&2
+      fi
+      if [ "$OLDCLONE_MOVE" = 1 ]; then chronos_old_clone_release "$CHRONOS_DIR" "$PY"; trap - EXIT INT TERM; fi   # new starts may begin again, whatever the installer said
       printf '%s\n' "$COUT" | sed 's/^/   chronos: /'
       # (Chronos loads through launchd only where it runs on a Mac: the installer's own uname decides, so does this check)
       if [ "$CRC" = 0 ] && [ "$NOLOAD" != 1 ] && [ "$(uname -s)" = Darwin ] && ! chronos_tick_loaded; then
@@ -569,7 +618,10 @@ the tick (io.github.chronos.tick) is not listed as loaded by launchctl print"
           if [ "$EXPLICIT" = 1 ]; then chronos_unclaim "$PREV_CHRONOS"; else chronos_marker_write "$(chronos_reason_for_exit "$CRC")"; fi
           exit "$CRC"
         fi
-      else CHRONOS_RAN=1; fi
+      else
+        CHRONOS_RAN=1
+        [ "$OLDCLONE_MOVE" != 1 ] || OLDCLONE_SAY=1   # said after the session hook went in (below)
+      fi
     fi
   fi
 fi
@@ -679,11 +731,15 @@ if [ "$DO_CHRONOS" = 1 ] && [ "$SESSION_HOOK" = 1 ] && [ "$SCHED_SKIP" != 1 ]; t
     _hrc=0
     _hout="$("$PY" "$KIT/scripts/talos-jobs.py" hook-add --agent-dir "$AGENT_DIR" --chronos-dir "$CHRONOS_RUNTIME" --replace-from "${PREV_CHRONOS:-/nonexistent}" --replace-from "$PREV_RUNTIME" --replace-from "$OLD_VENDOR" 2>&1)" || _hrc=$?
     printf '%s\n' "$_hout"
-    if [ "$_hrc" != 0 ]; then sched_fail hook "$_hrc" "$_hout"; fi
+    if [ "$_hrc" != 0 ]; then OLDCLONE_SAY=0; sched_fail hook "$_hrc" "$_hout"; fi
   else
     say "   Chronos runtime not found at $CHRONOS_RUNTIME (its installer may not have run); skipped."
   fi
 fi
+
+# the owner line for a move that happened: said last, once the session hook is re-pointed. With --no-session-hook, or no hook file in the
+# runtime, there is nothing to re-point and it is said too; after a hook that failed (OLDCLONE_SAY=0 above) nothing is said about deleting
+if [ "${OLDCLONE_SAY:-0}" = 1 ] && [ "$DRY" != 1 ]; then say "   $(chronos_old_clone_owner_line "$CFG")"; fi
 
 # The scheduler is in place only when its installer finished, the tick is loaded (checked above) and the jobs and the hook went in:
 # only then is the marker removed. A --no-load run is a choice, not a failure: it removes a marker it made itself, never an older one.

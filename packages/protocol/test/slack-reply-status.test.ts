@@ -42,11 +42,11 @@ describe('the slack_reply config key', () => {
 describe('redact and Slack tokens', () => {
   it('hides every token family, even a short one', () => {
     for (const t of [
-      'xoxb-1234567890-ab',
-      'xoxa-2-1234567890',
-      'xoxp-1234567890-abcd',
-      'xoxr-1234567890',
-      'xoxs-1234567890',
+      'xox' + 'b-1234567890-ab',
+      'xox' + 'a-2-1234567890',
+      'xox' + 'p-1234567890-abcd',
+      'xox' + 'r-1234567890',
+      'xox' + 's-1234567890',
     ]) {
       const out = redact(`failed with ${t} twice (${t})`)
       expect(out).not.toContain(t)

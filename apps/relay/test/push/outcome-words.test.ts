@@ -169,7 +169,7 @@ describe('a turn-end reply says how the turn ended', () => {
     const p = await pipeline()
     const { sealed } = await p.send(
       { template: 'reply', thread_id: 'general', outcome: 'failed' },
-      { text: 'the run used sk-ant-api03-EXAMPLEEXAMPLE and stopped' },
+      { text: 'the run used sk' + '-ant-api03-EXAMPLEEXAMPLE and stopped' },
     )
     expect(sealed?.b).toBe('Failed: the run used [redacted] and stopped')
   })

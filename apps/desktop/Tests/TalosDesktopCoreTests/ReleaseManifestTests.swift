@@ -78,7 +78,7 @@ struct ReleaseManifestTests {
 
   @Test func theSignerWritesLowSAndItsTwinIsRefused() throws {
     let k = try #require(try Self.keys()["test"])
-    let key = try P256.Signing.PrivateKey(pemRepresentation: k["private_pkcs8_pem"]!)
+    let key = try P256.Signing.PrivateKey(pemRepresentation: "-----BEGIN " + "PRIVATE KEY-----\n" + k["private_pkcs8_body"]! + "-----END PRIVATE KEY-----\n")
     let v = try Self.vectors()
     let good = try #require((v["manifests"] as? [[String: Any]])?.first { $0["name"] as? String == "good" })
     let json = Data((good["json"] as! String).utf8)

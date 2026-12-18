@@ -18,6 +18,7 @@
   chronos memory-command <id> <run id>  shell assignments for a command job's memory folder (empty = none)
   chronos jobenv <id>                  shell assignments: per-job model and the event run's tool list (used by the run script)
   chronos triggers [--dry]             evaluate event triggers; prints id|hash|eventfile|type for each event to fire
+  chronos doctor                       read-only check: is the tick loaded, when did it last run, is Chronos paused, which run is stuck, and the one next step (exit 0 healthy, 1 not)
   chronos today                        today's date as Chronos sees it (honours CHRONOS_NOW)
   chronos claim-event <id> <hash>      atomic claim for one event run: CLAIMED | ALREADY_DONE | RUNNING_ELSEWHERE
   chronos record --raw ... --id ...    usage meter: turn a stream-json run into its log and a runs.jsonl row (used by the run script)
@@ -154,6 +155,9 @@ def main(argv):
         if C.test_seam("CHRONOS_TEST_BLOCK_FIFO_TRIGGERS"):   # tests only, like CHRONOS_TEST_BLOCK_FIFO above
             open(C.test_seam("CHRONOS_TEST_BLOCK_FIFO_TRIGGERS"), "rb").read()
         return TR.run_tick(cfg, dry="--dry" in args)
+    elif cmd == "doctor":
+        import chronos_doctor as DOC
+        return DOC.run(cfg)
     elif cmd == "today":
         print(C.day_str(C.now().date()))
     elif cmd == "claim-event" and len(args) >= 2:

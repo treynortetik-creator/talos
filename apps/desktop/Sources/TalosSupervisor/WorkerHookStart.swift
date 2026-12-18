@@ -12,7 +12,7 @@ extension WorkerManager {
   /// until the config has been read once (the fence fails closed: such a start is refused). Read now, at each start.
   var threadFolders: [String]? {
     guard let s = loadSettings() else { return nil }
-    return Array(Set(s.threads.values.compactMap(\.cwd) + rt.values.map(\.entry.cwd))).sorted()
+    return Array(Set(s.folders + rt.values.map(\.entry.cwd))).sorted()  // SDK threads too: the runner works in those folders
   }
 
   /// Where a python3 may not be, besides the start's own folders: every thread's folder and the owner's home (R1-2: thread B edits

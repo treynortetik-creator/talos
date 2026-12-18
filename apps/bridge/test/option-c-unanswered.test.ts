@@ -151,6 +151,18 @@ describe('a worker that ends after claiming', () => {
     ).toBeGreaterThan(0)
   })
 
+  test('no_answer settles the claim: the park that follows posts no "stopped before it answered" row (R1-3)', async () => {
+    const { hub } = await claimed()
+    const w = worker as Bridge
+    const said = await w.callTool('no_answer', { thread_id: 'trip' })
+    expect(said.isError, said.content[0]?.text).toBeFalsy()
+    expect(said.content[0]?.text).toContain('noted: no answer sent for 1 message')
+    expect(hub.bridge.router?.store.openClaims()).toHaveLength(0)
+    writeWorkers(hub.home, { state: 'parked' })
+    await ticks(hub, 3)
+    expect(rows(hub)).toEqual([])
+  })
+
   test('a stopped thread’s unanswered notice survives a rejected history write', async () => {
     const { hub } = await claimed()
     const store = hub.bridge.ctx.store

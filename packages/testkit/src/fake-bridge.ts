@@ -470,6 +470,7 @@ export class FakeBridge {
         if (a === 'pause' || a === 'resume') await sch.setPaused({ id: frame.schedule_id as string }, a === 'pause')
         else if (a === 'pause_all' || a === 'resume_all') await sch.setPaused('all', a === 'pause_all')
         else if (a === 'disable') await sch.disable(frame.schedule_id as string)
+        else if (a === 'restart_scheduler') await sch.restartScheduler()
         else await sch.retryHeadless()
         this.send({ type: 'ack', ref: id })
         await this.emitScheduleStatus()

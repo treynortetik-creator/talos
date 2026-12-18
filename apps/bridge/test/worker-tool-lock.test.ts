@@ -31,6 +31,7 @@ const HOW = {
   read_thread: 'locked',
   publish_page: 'locked',
   card_result: 'card',
+  no_answer: 'locked',
   list_threads: 'own-lane',
   read_inbound: 'own-inbox',
   memory_note_read: 'own-memory',

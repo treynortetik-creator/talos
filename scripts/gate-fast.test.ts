@@ -67,6 +67,7 @@ function repo() {
     'gate-inputs.txt',
     'gate-fast-keepout.txt',
     'check-no-personal.sh',
+    'check-token-shapes.sh',
     'denylist.generic.txt',
   ])
     cpSync(join(here, f), join(T, 'scripts', f))
@@ -662,6 +663,33 @@ describe("gate.sh --fast: the personal-data scan reads this change only, its fil
     const full = r.run({})
     expect(full.status).toBe(1)
     expect(full.stderr).toContain('gate: REFUSED: personal failed')
+  })
+
+  it('the token-shape scan: the full gate and --checks-only read the whole tree, the fast gate only the lines this change adds', () => {
+    const r = setup()
+    r.git('rm', '-q', 'docs/old.md') // the old personal-data hit would refuse the full gate first
+    // built at run time, so this file holds no whole shape itself
+    const old = `key ${['s', 'k-'].join('')}${'a'.repeat(30)}\n`
+    r.commit({ 'docs/oldtok.md': old })
+    const base = r.git('rev-parse', 'HEAD') // a later --base wins over the one run() passes first
+    r.commit({ 'docs/a.md': 'clean words\n' })
+    const fast = r.run({}, '--base', base, '--fast')
+    expect(fast.status, fast.stderr).toBe(0)
+    expect(fast.stderr).toContain('gate: tokens (this change only: the lines it adds) ok')
+    for (const mode of [[], ['--checks-only']]) {
+      const out = r.run({}, '--base', base, ...mode)
+      expect(out.status, mode.join(' ')).toBe(1)
+      expect(out.stderr, mode.join(' ')).toContain('gate: REFUSED: tokens failed')
+      expect(out.stdout + out.stderr).toContain('docs/oldtok.md:1')
+      expect(out.stdout + out.stderr).not.toContain('a'.repeat(30))
+    }
+    r.commit({ 'docs/b.md': `x\n${['s', 'k-'].join('')}${'b'.repeat(30)}\n` })
+    const added = r.run({}, '--base', base, '--fast')
+    expect(added.status).toBe(1)
+    expect(added.stderr).toContain('gate: REFUSED: tokens (this change only: the lines it adds) failed')
+    expect(added.stdout + added.stderr).toContain('docs/b.md:2')
+    expect(added.stdout + added.stderr).not.toContain('docs/oldtok.md')
+    expect(added.stdout + added.stderr).not.toContain('b'.repeat(30))
   })
 
   it("a hit in the change's own file refuses, and so does one in an older commit's message, not the tip's alone", () => {

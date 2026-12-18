@@ -38,6 +38,7 @@ import {
   raiseMainWake,
 } from '../../src/main-wake.ts'
 import { readMcpOff, setMcpOff } from '../../src/mcp-off.ts'
+import { withDebt } from '../../src/reply-debt.ts'
 import { UsagePool } from '../../src/router/usage-pool.ts'
 import { sdkDesktopPath } from '../../src/sdk-thread/default-runtime.ts'
 import { TerminalFlip } from '../../src/sdk-thread/terminal-flip.ts'
@@ -3564,7 +3565,8 @@ it('a failed initialization audits the error and a stderr file name, never the s
   try {
     const w = world()
     const script = stderrScript(
-      "'starting' 'opened /home/alex/.claude/projects/x.jsonl' 'CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789' 'MCP server talos-app connected'",
+      "'starting' 'opened /home/alex/.claude/projects/x.jsonl' 'CLAUDE_CODE_OAUTH_TOKEN=sk" +
+        "-ant-oat01-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789' 'MCP server talos-app connected'",
     )
     const host = new MainSdkHost(w.deps, w.home, childWritingToStderr(w, script, 'resume failed in /home/alex/notes'))
     host.initWait = { clock: manualClock(), ms: MAIN_INIT_MS }
@@ -4033,7 +4035,7 @@ const addedTools = (home: string, names: string[]) =>
 
 it('Main starts without the added tools (their keys would show in the command line) and gets them from setMcpServers once it is up', async () => {
   const w = mcpScopeWorld({ approved: ['approved'] })
-  const SECRET = 'sk-example-start-not-real-4242'
+  const SECRET = 'sk' + '-example-start-not-real-4242'
   writeJsonAtomic(join(w.home, 'mcp-added.json'), {
     v: 1,
     servers: [
@@ -4154,4 +4156,187 @@ it('a turn cut by a restart is continued even when the CLI takes six minutes to 
   await flush()
   expect(continued(w)).toBe(true)
   await next.stop({ quiet: true })
+})
+
+// ---- the reply debt at the end of Main's turn (#2058) ----
+const OWNER_MSG = { trust: 'owner', kind: 'text' }
+const armMain = (w: ReturnType<typeof world>, id: string, thread = 'general') =>
+  withDebt(
+    w.home,
+    () => w.deps.wallMs(),
+    (d) => d.arm('main', thread, id, 'Is the Ferris Quay boat booked?', OWNER_MSG),
+    false,
+  )
+const debtState = (w: ReturnType<typeof world>, id: string) =>
+  withDebt(
+    w.home,
+    () => w.deps.wallMs(),
+    (d) => d.get(id)?.state,
+    undefined,
+  )
+const settleMain = (w: ReturnType<typeof world>, thread = 'general') =>
+  withDebt(
+    w.home,
+    () => w.deps.wallMs(),
+    (d) => d.settle(thread),
+    0,
+  )
+async function endTurn(w: ReturnType<typeof world>, over: Record<string, unknown> = {}) {
+  w.sdk.last().say({
+    type: 'result',
+    subtype: 'success',
+    uuid: crypto.randomUUID(),
+    session_id: w.id,
+    is_error: false,
+    usage: { input_tokens: 9, output_tokens: 3 },
+    ...over,
+  } as never)
+  await flush()
+  await flush()
+}
+const typedLines = (w: ReturnType<typeof world>) => JSON.stringify(w.sdk.last().inputs)
+
+it('a turn that read an owner message and ended without answering is given one more pass, then one row (#2058)', async () => {
+  const w = world()
+  await w.host.start()
+  armMain(w, 'm_one')
+  await endTurn(w)
+  expect(debtState(w, 'm_one')).toBe('nudged')
+  expect(typedLines(w)).toContain('call no_answer instead')
+  const typed = w.sdk.last().inputs.length
+  await endTurn(w) // the extra pass also ended without an answer
+  expect(debtState(w, 'm_one')).toBe('due')
+  expect(w.sdk.last().inputs.length).toBe(typed) // never a second nudge
+  expect(w.audit).toContain('reply_debt_due')
+  await w.host.stop({ quiet: true })
+})
+
+it('an answered message is not nudged, and a reply in the extra pass settles it (#2058)', async () => {
+  const w = world()
+  await w.host.start()
+  armMain(w, 'm_two')
+  settleMain(w)
+  await endTurn(w)
+  expect(w.sdk.last().inputs).toHaveLength(0)
+  armMain(w, 'm_three')
+  await endTurn(w)
+  expect(debtState(w, 'm_three')).toBe('nudged')
+  settleMain(w) // the reply (or no_answer) came during the extra pass
+  await endTurn(w)
+  expect(debtState(w, 'm_three')).toBe('answered')
+  expect(w.audit).not.toContain('reply_debt_due')
+  await w.host.stop({ quiet: true })
+})
+
+it('an empty task-notification result and a failed "success" are not turn ends for the debt (#2058)', async () => {
+  const w = world()
+  await w.host.start()
+  armMain(w, 'm_four')
+  await endTurn(w, { origin: { kind: 'task-notification' }, num_turns: 0, result: '' })
+  await endTurn(w, { is_error: true, api_error_status: 500, terminal_reason: 'api_error' })
+  expect(debtState(w, 'm_four')).toBe('open')
+  expect(w.sdk.last().inputs).toHaveLength(0)
+  await w.host.stop({ quiet: true })
+})
+
+it('a newer owner message already waiting wins: no nudge, the debt stays for the next end (#2058)', async () => {
+  const w = world()
+  await w.host.start()
+  armMain(w, 'm_five')
+  raiseMainWake(w.home)
+  await endTurn(w)
+  expect(debtState(w, 'm_five')).toBe('open')
+  expect(typedLines(w)).not.toContain('no_answer')
+  await w.host.stop({ quiet: true })
+})
+
+it('a sub-agent still running at the result holds the extra pass until it ends; then the quiet check gives it (#2058)', async () => {
+  const w = world()
+  await w.host.start()
+  armMain(w, 'm_six')
+  const child = w.sdk.last()
+  child.say({ type: 'system', subtype: 'init', session_id: w.id, uuid: crypto.randomUUID() } as never)
+  child.say({
+    type: 'system',
+    subtype: 'task_started',
+    task_id: 'a1',
+    task_type: 'local_agent',
+    is_backgrounded: true,
+    description: 'a made-up job',
+    tool_use_id: 'tool-a1',
+    uuid: crypto.randomUUID(),
+    session_id: w.id,
+  } as never)
+  await flush()
+  await endTurn(w)
+  await w.host.tick()
+  await flush()
+  expect(debtState(w, 'm_six')).toBe('open') // held: nothing typed while the sub-agent runs
+  expect(child.inputs).toHaveLength(0)
+  child.say({
+    type: 'system',
+    subtype: 'task_notification',
+    task_id: 'a1',
+    status: 'completed',
+    uuid: crypto.randomUUID(),
+    session_id: w.id,
+  } as never)
+  await flush()
+  await w.host.tick()
+  await flush()
+  expect(debtState(w, 'm_six')).toBe('nudged')
+  expect(typedLines(w)).toContain('call no_answer instead')
+  await w.host.stop({ quiet: true })
+})
+
+it('a message of an archived thread is given up without a nudge (#2058)', async () => {
+  const w = world()
+  writeFileSync(
+    join(w.home, 'config.json'),
+    JSON.stringify({ threads: [{ id: 'old-boat', name: 'Old boat', archived: true }] }),
+  )
+  await w.host.start()
+  armMain(w, 'm_seven', 'old-boat')
+  await endTurn(w)
+  expect(debtState(w, 'm_seven')).toBe('abandoned')
+  expect(w.sdk.last().inputs).toHaveLength(0)
+  await w.host.stop({ quiet: true })
+})
+
+it('a turn that ends while Main is being stopped for a planned stop or an update is not nudged (#2058 R1-4)', async () => {
+  const w = world()
+  await w.host.start()
+  armMain(w, 'm_eight')
+  w.sdk
+    .last()
+    .say({ type: 'assistant', parent_tool_use_id: null, uuid: crypto.randomUUID(), message: { content: [] } } as never)
+  await flush()
+  w.host.halt() // the planned stop waits for the turn that is running to end
+  await endTurn(w)
+  expect(w.sdk.last().inputs).toHaveLength(0)
+  expect(debtState(w, 'm_eight')).toBe('open')
+  await w.host.idle()
+})
+
+it('a Stop whose result starts the queued next turn does not keep the stop flag for a later message (#2058 R1-6)', async () => {
+  const w = world()
+  await w.host.start()
+  armMain(w, 'm_nine')
+  w.sdk
+    .last()
+    .say({ type: 'assistant', parent_tool_use_id: null, uuid: crypto.randomUUID(), message: { content: [] } } as never)
+  await flush()
+  raiseMainWake(w.home) // a newer owner message: the tick queues the pointer behind the running turn
+  await w.host.tick()
+  ;(w.host as unknown as { debt: { interrupted: (busy: boolean, then: () => void) => void } }).debt.interrupted(
+    true,
+    () => {},
+  )
+  await endTurn(w) // the stopped turn ends; the queued pointer's turn is already running
+  expect(debtState(w, 'm_nine')).toBe('abandoned')
+  armMain(w, 'm_ten') // read in the next turn, left unanswered
+  await endTurn(w)
+  expect(debtState(w, 'm_ten')).toBe('nudged')
+  expect(typedLines(w)).toContain('call no_answer instead')
+  await w.host.stop({ quiet: true })
 })

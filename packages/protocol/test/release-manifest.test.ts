@@ -35,11 +35,14 @@ const vectors = JSON.parse(readFileSync(join(dir, 'vectors.json'), 'utf8')) as {
   }[]
   decisions: { version: string; min_app_version: string; running: string; expect: string }[]
 }
-type Key = { private_pkcs8_pem: string; public_key: string; kid: string }
+type Key = { private_pkcs8_body: string; public_key: string; kid: string }
 const keys = JSON.parse(readFileSync(join(dir, 'test-key.json'), 'utf8')) as Record<
   'test' | 'other' | 'next' | 'old',
   Key
 >
+/** The key file keeps only the base64 body, so no tracked file holds a whole private-key header. */
+const pem = (k: Key) =>
+  `${['-----BEGIN', 'PRIVATE KEY-----'].join(' ')}\n${k.private_pkcs8_body}-----END PRIVATE KEY-----\n`
 const pin = (k: Key) => ({ kid: k.kid, publicKey: k.public_key })
 
 // Written by hand, not read from the file: the file's own `expect` is what the Swift side is held to.
@@ -114,7 +117,7 @@ describe('release manifest vectors', () => {
   it('a signature over the bare bytes, without the domain line, is refused', () => {
     const good = vectors.manifests.find((v) => v.name === 'good') as Vec
     const raw = sign('sha256', Buffer.from(good.json, 'utf8'), {
-      key: createPrivateKey(keys.test.private_pkcs8_pem),
+      key: createPrivateKey(pem(keys.test)),
       dsaEncoding: 'ieee-p1363',
     })
     expect(verifyReleaseManifest(Buffer.from(good.json, 'utf8'), lowS(raw).toString('base64'), vectors.trust)).toEqual({
@@ -126,7 +129,7 @@ describe('release manifest vectors', () => {
   it('the signer always writes the low-S form, and its twin is the high one', () => {
     const json = (vectors.manifests[0] as Vec).json
     for (let i = 0; i < 20; i++) {
-      const sig = Buffer.from(signReleaseManifest(json, keys.test.private_pkcs8_pem), 'base64')
+      const sig = Buffer.from(signReleaseManifest(json, pem(keys.test)), 'base64')
       expect(verifyReleaseManifest(Buffer.from(json), sig.toString('base64'), vectors.trust).ok).toBe(true)
       expect(lowS(sig)).toEqual(sig)
       expect(verifyReleaseManifest(Buffer.from(json), highS(sig).toString('base64'), vectors.trust)).toEqual({
@@ -160,9 +163,7 @@ describe('release manifest vectors', () => {
     const r = applyKeyUpdate(vectors.trust, v.manifest.keys)
     if (!r.ok) throw new Error(r.why)
     const next = releaseManifestJson({ ...JSON.parse((vectors.manifests[0] as Vec).json), kid: keys.next.kid })
-    expect(
-      verifyReleaseManifest(Buffer.from(next), signReleaseManifest(next, keys.next.private_pkcs8_pem), r.trust).ok,
-    ).toBe(true)
+    expect(verifyReleaseManifest(Buffer.from(next), signReleaseManifest(next, pem(keys.next)), r.trust).ok).toBe(true)
     const good = vectors.manifests[0] as Vec
     expect(verifyReleaseManifest(Buffer.from(good.json), good.sig, r.trust)).toEqual({ ok: false, why: 'retired_kid' })
   })

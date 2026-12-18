@@ -69,6 +69,7 @@ function setup() {
     'path-fold.sh',
     'install-hooks.sh',
     'check-no-personal.sh',
+    'check-token-shapes.sh',
     'denylist.generic.txt',
   ]) {
     mkdirSync(join(clone, 'scripts'), { recursive: true })

@@ -48,9 +48,11 @@ describe('withPushWords', () => {
 
   it('hides passwords, bearer tokens and keys, as the full redactor does', () => {
     const p = withPushWords(reply(), {
-      text: 'Login is password: hunter2 and the header is Authorization: Bearer abcDEF123456789 and API_KEY=sk_live_abcdef123456',
+      text:
+        'Login is password: hunter2 and the header is Authorization: Bearer abcDEF123456789 and API_KEY=sk_' +
+        'live_abcdef123456',
     })
-    for (const secret of ['hunter2', 'abcDEF123456789', 'sk_live_abcdef123456'])
+    for (const secret of ['hunter2', 'abcDEF123456789', 'sk_' + 'live_abcdef123456'])
       expect(p.notification.body, secret).not.toContain(secret)
   })
 

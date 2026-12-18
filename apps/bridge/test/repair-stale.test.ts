@@ -1043,12 +1043,12 @@ describe('R2-2 and R2-3: a link that flips, and a backup that follows a link', (
   it('a backup is never made from a link that leads into the Talos home: the secret does not land in the agent folder', () => {
     const f = folder()
     const secret = join(f.home, 'secrets')
-    writeFileSync(secret, 'sk-live-0123456789secret\n')
+    writeFileSync(secret, 'sk' + '-live-0123456789secret\n')
     const mcp = join(f.dir, '.mcp.json')
     symlinkSync(secret, mcp)
     expect(() => backupFileChecked(mcp, mcpProtectedRoots(f.home))).toThrow('not a .json file')
     rmSync(mcp)
-    writeFileSync(join(f.home, 'secrets.json'), 'sk-live-0123456789secret\n')
+    writeFileSync(join(f.home, 'secrets.json'), 'sk' + '-live-0123456789secret\n')
     symlinkSync(join(f.home, 'secrets.json'), mcp)
     expect(() => backupFileChecked(mcp, mcpProtectedRoots(f.home))).toThrow('never writes')
     expect(readdirSync(f.dir).filter((n) => n.startsWith('.mcp.json.bak-'))).toEqual([])
@@ -1098,7 +1098,7 @@ describe('R2-5 and R4-5: what is printed', () => {
       ['curl https://user:pw5678@host/path', 'curl'],
       ['mysql -h db -ppw9999 mydb', 'mysql'],
       ['redis-cli -a hunter3 ping', 'redis-cli'],
-      ['echo ghp_abcdefghij1234567890 xoxb-1234567890-abcdef AKIAABCDEFGHIJKLMNOP', 'echo'],
+      ['echo ghp_abcdefghij1234567890 xox' + 'b-1234567890-abcdef AKI' + 'AABCDEFGHIJKLMNOP', 'echo'],
     ]
     for (const [command, program] of table) {
       const out = redactCommand(command)

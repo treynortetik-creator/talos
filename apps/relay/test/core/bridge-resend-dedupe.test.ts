@@ -85,3 +85,30 @@ describe('a bridge frame resent long after the relay took it', () => {
     })
   }
 })
+
+describe('a card.create the bridge resends while it is unacked (the poll flush, under load)', () => {
+  it('stores one card, sends the app one card.create, and acks the resend with the first seq', async () => {
+    relay = await startTestRelay()
+    const k = kit(relay)
+    const a = await k.connectedApp()
+    const bridge = await k.bridge().connect()
+    const card = buildCard({ thread_id: 'general' })
+    const frame = mkFrame('card.create', { card })
+    bridge.send(frame)
+    await a.expectFrame('card.create', (f) => f.card.id === card.id)
+    bridge.send(frame) // the same frame id again, as flushOutbox does
+    await bridge.expectFrame('ack', (f) => f.ref === frame.id)
+    await sleep(t(200)) // a second fan-out would arrive after the ack
+
+    const stored = relay.runtime.store.db
+      .prepare('select count(*) n from core_cards where card_id = ?')
+      .get(card.id) as { n: number }
+    const events = relay.runtime.store.db
+      .prepare("select count(*) n from core_events where type = 'card.create'")
+      .get() as {
+      n: number
+    }
+    const toApp = a.rec.of('card.create', 'in').filter((f) => f.card.id === card.id).length
+    expect({ stored: stored.n, events: events.n, toApp }).toEqual({ stored: 1, events: 1, toApp: 1 })
+  })
+})

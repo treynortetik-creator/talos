@@ -23,6 +23,7 @@ import { BridgeStopping } from '../src/stopping.ts'
 import { readInbound } from '../src/tools/read-inbound.ts'
 import { readWake } from '../src/worker/files.ts'
 import {
+  configCards,
   eventually,
   type Harness,
   pastClaimDeadline,
@@ -167,10 +168,9 @@ const pastDeadline = (ms = CLAIM_DEADLINE_MS + 1_000) => pastClaimDeadline(clock
 type OfferPayload = { thread: string; reason: string; ids: string[]; primary: string; other: string }
 const offerOf = (c: CardT) => (c.payload as { thread_offer: OfferPayload }).thread_offer
 const cards = (): CardT[] =>
-  (h as Harness).relay.frames
-    .filter((f) => f.direction === 'from_bridge' && f.frame.type === 'card.create' && f.frame.card.kind === 'config')
-    .map((f) => (f.frame as { card: CardT }).card)
-    .filter((c) => typeof (c.payload as { thread_offer?: unknown } | undefined)?.thread_offer === 'object')
+  configCards<CardT>(h as Harness).filter(
+    (c) => typeof (c.payload as { thread_offer?: unknown } | undefined)?.thread_offer === 'object',
+  )
 const update = (cardId: string, states: string[]) =>
   [...(h as Harness).relay.frames]
     .reverse()
@@ -559,7 +559,11 @@ describe('the taps', () => {
     const second = cards()[1] as CardT
     expect(offerOf(second).ids).toEqual([A1, B1])
     expect(second.fields.map((f) => f.value)).toEqual(['First thing', 'Second thing'])
-    expect(update(first.id, ['expired'])).toMatchObject({ state: 'expired', reason: 'superseded' })
+    // the expired update leaves the bridge a beat after the second card does; wait for it instead of reading once
+    await pump(
+      () => expect(update(first.id, ['expired'])).toMatchObject({ state: 'expired', reason: 'superseded' }),
+      4_000,
+    )
     // the old card cannot be answered any more: the ledger refuses it and nothing is handed over
     await pushCardResolvePastRelay(h as Harness, first, first.payload_hash)
     await idle()

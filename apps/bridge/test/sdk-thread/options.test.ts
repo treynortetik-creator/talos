@@ -143,7 +143,7 @@ describe('buildSdkThreadOptions: the CLI plan, field by field', () => {
       const w = world({ main: { permissionArgs: [], defaultMode: 'default', mcpServers: [], denyRules: [] } })
       const o = buildSdkThreadOptions(w.plan, deps())
       expect(o.permissionMode).toBe('default')
-      const both = ['mcp__talos-app__read_inbound', 'mcp__talos-app__reply']
+      const both = ['mcp__talos-app__read_inbound', 'mcp__talos-app__reply', 'mcp__talos-app__no_answer']
       expect(o.allowedTools).toEqual(both)
       // the settings file carries the same two rules (a rooted plan's cannot: that is why the option exists)
       const allow = (JSON.parse(w.plan.settingsJSON) as { permissions: { allow?: string[] } }).permissions.allow ?? []
@@ -157,6 +157,7 @@ describe('buildSdkThreadOptions: the CLI plan, field by field', () => {
     expect(buildSdkThreadOptions(w.plan, deps({ fleetLead: true })).allowedTools).toEqual([
       'mcp__talos-app__read_inbound',
       'mcp__talos-app__reply',
+      'mcp__talos-app__no_answer',
       'mcp__talos-app__fleet_send',
       'mcp__talos-app__fleet_status',
     ])
@@ -164,6 +165,7 @@ describe('buildSdkThreadOptions: the CLI plan, field by field', () => {
       expect(buildSdkThreadOptions(w.plan, other).allowedTools).toEqual([
         'mcp__talos-app__read_inbound',
         'mcp__talos-app__reply',
+        'mcp__talos-app__no_answer',
       ])
   })
 

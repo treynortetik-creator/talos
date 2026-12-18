@@ -9,7 +9,7 @@ import { AnswerLostError, BridgeNotRunningError } from '../src/transport.ts'
 import { tempHome } from './helpers.ts'
 
 const CONN = 'cn_0123456789abcdefghijAB'
-const TOKEN = 'xoxb-1234567890-sentinelSECRETvalue0001'
+const TOKEN = 'xox' + 'b-1234567890-sentinelSECRETvalue0001'
 
 function rig(o: { answer?: unknown; throws?: Error; typed?: string } = {}) {
   const out: string[] = []

@@ -19,6 +19,11 @@ ROLES (argv[1]):
 
 Replies are plain text: chat clients show markdown syntax as raw characters.
 
+WHO OWNS THE RULE (#2058). This hook owns it for a CLI Main: it arms on the <channel> tag in the prompt and blocks the Stop. The Talos
+bridge owns it for the SDK (SDK Main and SDK threads) and for threads in a terminal pane: their prompts are a fixed pointer line with no
+<channel> tag, so this hook never arms there, and the bridge never runs for a CLI Main. Nobody gets two nudges. The `no_answer` tool says
+"no answer is needed" for both, so a thanks does not force a reply.
+
 FAILS OPEN, ALWAYS. Kill switch: channel-debt.off
 """
 import json
@@ -33,7 +38,7 @@ import _talos_common as C  # noqa: E402
 KILL_NAME = "channel-debt.off"
 MAX_BLOCKS = 2
 MAX_AGE = 3 * 3600          # a debt older than this is a leftover, not an obligation
-REPLY_TOOLS = ("plugin_imessage_imessage__reply", "mcp__talos-app__reply")
+REPLY_TOOLS = ("plugin_imessage_imessage__reply", "mcp__talos-app__reply", "mcp__talos-app__no_answer")
 ROBOT_PREFIXES = ("<scheduled-task", "<cross-session-message", "<scheduled-cron", "<task-notification", "<system-reminder")
 
 

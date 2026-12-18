@@ -3,14 +3,13 @@
 import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
-import { AGENTS_FEATURE, drivingActive, neutralizeControlTags, supervisorFresh } from '@talos-app/protocol'
+import { AGENTS_FEATURE, neutralizeControlTags, supervisorFresh } from '@talos-app/protocol'
 import { defaultKeychainRunner, ServerSecrets } from './apps/keychain.ts'
 import { AppService } from './apps/service.ts'
-import { pruneAttachmentRetries } from './attachment-retry.ts'
 import { attestHandler } from './attest.ts'
 import { backfillCardRows, tellOwnerHistoryKeptAside } from './bridge-housekeeping.ts'
 import type { BridgeOptions } from './bridge-options.ts'
+import { pruneAll, toAgent } from './bridge-upkeep.ts'
 import { createBrowserService } from './browser/wiring.ts'
 import { bugContextFor } from './bug-context/service.ts'
 import { CardExpiry } from './card-expiry.ts'
@@ -58,7 +57,7 @@ import { MediaRetention } from './media-retention.ts'
 import { installMemory } from './memory/install.ts'
 import { memoryRootsFor } from './memory/roots.ts'
 import { fileKeyStore, ModLink } from './mod/link.ts'
-import { type Notification, systemNotification, withDrivingMeta } from './notify.ts'
+import { type Notification, systemNotification } from './notify.ts'
 import { nyxHook } from './nyx-signin.ts'
 import { tellAgentOfDrop } from './outbox-drop.ts'
 import { withPaneRun } from './pane-run.ts'
@@ -86,13 +85,11 @@ import { callTool, toolsFor } from './tools/index.ts'
 import { workerStoreOf } from './tools/read-inbound.ts'
 import { HttpTransport, LiveTransport } from './transport.ts'
 import { Tripwire } from './tripwire.ts'
-import { noteFenceFlip, noteLockFlip, noteOutsideText, noteTrustFlip } from './trust.ts'
-import { pruneTtsFiles } from './tts.ts'
+import { noteFenceFlip, noteLockFlip, noteTrustFlip } from './trust.ts'
 import { wireUndo } from './undo/wire.ts'
 import { BRIDGE_CLIENT_NAME, BRIDGE_COMMIT, BRIDGE_VERSION } from './version.ts'
 import { installVoice } from './voice/install.ts'
 import { WorkersReader } from './worker/files.ts'
-import { adoptLegacyInboxes, keptInboxThreadIds, pruneInboxes, removeGoneInboxes } from './worker/inbox.ts'
 import { WorkerStore } from './worker/store.ts'
 import { WorkerTransport } from './worker/transport.ts'
 
@@ -108,7 +105,7 @@ export type { BridgeOptions }
 // scripts/size-budget.test.ts looks for this exact line; the text itself lives in instructions.ts.
 export const INSTRUCTIONS = INSTRUCTIONS_TEXT
 
-const PRUNE_EVERY_MS = 6 * 3600_000
+export const PRUNE_EVERY_MS = 6 * 3600_000
 /**
  * How long stop() waits for hand-overs already under way to finish their books before it closes the store. A hand-over still
  * unresolved after this (an agent channel that answers slowly) is not lost: its seen and consumed writes are skipped cleanly
@@ -121,21 +118,6 @@ const RESULT_WRITE_CAP_MS = 1000
 export const POLL_MS = 10_000
 export const RELAY_RESTART_NOTICE =
   'Tool prompts as cards turns on after you restart the session. Choose Restart session in the Talos menu bar, or quit and restart Claude Code in your terminal.'
-
-/**
- * Every notification the agent gets: outside text in a thread cancels the owner's earlier ask there (trust.ts ownerAskedIn),
- * and driving mode (docs/V2-FEATURES.md V4.1.4) stamps owner-trust notes so they say the owner is listening.
- */
-const toAgent =
-  (
-    d: Parameters<typeof noteOutsideText>[0],
-    config: { readonly config: Parameters<typeof drivingActive>[0] },
-    send: (n: Notification) => Promise<void>,
-  ) =>
-  (n: Notification): Promise<void> => {
-    noteOutsideText(d, n)
-    return send(withDrivingMeta(n, drivingActive(config.config, d.clock.now())))
-  }
 
 /**
  * The status.json fields the update queues read: the governor (the Linux restart-on-update queue holds unless it is ok, off or unknown) and
@@ -332,7 +314,7 @@ export class Bridge {
       ),
       http,
       transport,
-      seen: new SeenTracker(live && !worker ? { store, clock: this.clock } : undefined),
+      seen: SeenTracker.withDebt(live && !worker, store, this.clock, this.log),
       mod: modLink,
       ...(usage ? { usage } : {}),
       emit: toAgent({ store, clock: this.clock }, config, (n) => this.deliver(n)),
@@ -771,28 +753,10 @@ export class Bridge {
     }, this.pollMs)
   }
 
-  /** Retention: old history rows, the log, and TTS audio and upload copies older than the history window. Cheap, so it runs at start and every few hours. */
+  /** Retention: old history rows, the log, and TTS audio and upload copies older than the history window (bridge-upkeep.ts). */
   private prune() {
     this.lastPrune = this.clock.now()
-    try {
-      this.ctx.store.pruneSeen(this.lastPrune)
-      pruneAttachmentRetries(this.ctx, this.lastPrune)
-      this.router?.store.prune(this.lastPrune)
-      // folders an earlier build made carry no marker: mark them once, and only in the default root (never a shared one)
-      adoptLegacyInboxes(this.paths.inbox, join(this.ctx.env.userHome, '.talos-inbox'))
-      pruneInboxes(this.paths.inbox, this.lastPrune)
-      removeGoneInboxes(this.paths.inbox, keptInboxThreadIds(this.ctx.config.config))
-      const n = this.ctx.store.pruneOld(this.lastPrune, { historyDays: this.ctx.env.historyDays })
-      const files = pruneTtsFiles(
-        this.paths.media,
-        this.lastPrune,
-        // 0 days means keep history forever, so the files behind it stay too
-        this.ctx.env.historyDays > 0 ? this.ctx.env.historyDays * 24 * 3600_000 : Number.POSITIVE_INFINITY,
-      )
-      if (n.messages || n.cards || files) this.log.info('pruned', { ...n, tts_files: files })
-    } catch (e) {
-      this.log.warn('prune failed', { error: (e as Error).message })
-    }
+    pruneAll(this.ctx, this.paths, this.router?.store, this.lastPrune, this.log)
   }
 
   /** A trust mode flip is said out loud in the thread, whether it happened while the bridge ran or while it was down. */
@@ -810,7 +774,7 @@ export class Bridge {
   /** Everything shared through files: config edits, key rotation, enrollment answers, cards from headless jobs. */
   async poll() {
     if (this.stopped) return
-    if (this.clock.now() - this.lastPrune > PRUNE_EVERY_MS) this.prune()
+    if (this.clock.now() - this.lastPrune > PRUNE_EVERY_MS || this.clock.now() < this.lastPrune) this.prune()
     try {
       if (this.ctx.config.reloadIfChanged() && this.client?.connected) this.syncConfig()
       this.noteTrust()

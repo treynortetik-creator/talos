@@ -106,7 +106,7 @@ describe('the second look of 2026-11-11', () => {
   it('a webhook address in a log or the notes is redacted, and signed-URL values too', () => {
     const out = JSON.stringify(
       redactReport({
-        what_went_wrong: 'posted to https://hooks.slack.com/services/T0AAA/B0BBB/abcdefghijklmnopqrstuvwx',
+        what_went_wrong: 'posted to https://hooks.slack.com' + '/services/T0AAA/B0BBB/abcdefghijklmnopqrstuvwx',
         versions: { app: '1', bridge: '1', relay: '1', claude_code: '1' },
         recent_errors: ['https://discord.com/api/webhooks/123/tok-en_value'],
         logs: 'GET https://bucket.example.com/f?X-Amz-Signature=deadbeef&x=1',

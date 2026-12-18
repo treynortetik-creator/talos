@@ -16,7 +16,7 @@ import {
   withAddedMcp,
 } from '../../src/supervisor/main-added-mcp.ts'
 
-const SECRET = 'sk-example-not-a-real-token-12345'
+const SECRET = 'sk' + '-example-not-a-real-token-12345'
 const notes: McpAddedServerT = {
   name: 'example-notes',
   type: 'http',

@@ -15,6 +15,8 @@ export const SCHEDULES_FEATURE = 'schedules/1'
  * `ready.features` lists it (`needsSchedulesV2`).
  */
 export const SCHEDULES_FEATURE_V2 = 'schedules/2'
+/** Listed by a relay that passes `schedule.control{restart_scheduler}` (#2039). Not by the bridge: its hello is full at 64. */
+export const RESTART_SCHEDULER_FEATURE = 'schedule-restart/1'
 export const SCHEDULES_FEATURES = [SCHEDULES_FEATURE, SCHEDULES_FEATURE_V2] as const
 
 const utf8Bytes = (s: string) => new TextEncoder().encode(s).length
@@ -45,6 +47,11 @@ export const REPORT_MAX_BYTES = 4 * 1024
 export const MAX_SCHEDULES_PER_SNAPSHOT = 200
 /** How long the app waits for the Mac's answer to a schedules frame. The bridge's whole discovery fits well inside it. */
 export const SCHEDULES_ANSWER_MS = 20_000
+/**
+ * How long the app waits for Restart scheduler. The bridge runs up to three tools in a row (kickstart, bootstrap, kickstart), each
+ * cut at 6 s, so 18 s at worst, plus whatever the schedule queue holds first: a restart gets more than that, not SCHEDULES_ANSWER_MS.
+ */
+export const RESTART_SCHEDULER_ANSWER_MS = 40_000
 
 /** = Chronos ID_RE. */
 export const ScheduleId = z.string().regex(/^[a-z0-9-]{2,40}$/)
@@ -527,7 +534,15 @@ export const ScheduleReport = z.strictObject({
   run_id: RunId,
   text: z.string().refine((s) => utf8Bytes(s) <= REPORT_MAX_BYTES, 'longer than 4 KiB'),
 })
-export const ScheduleControlAction = z.enum(['pause', 'resume', 'pause_all', 'resume_all', 'disable', 'retry_headless'])
+export const ScheduleControlAction = z.enum([
+  'pause',
+  'resume',
+  'pause_all',
+  'resume_all',
+  'disable',
+  'retry_headless',
+  'restart_scheduler',
+])
 /** Actions that name one job; the rest must send `schedule_id: null`. */
 export const SCHEDULE_CONTROL_NEEDS_ID = ['pause', 'resume', 'disable'] as const
 

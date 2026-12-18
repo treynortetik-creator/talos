@@ -8,6 +8,7 @@
 // (`threads[].session_opts.fleet_lead`). Both marks are the owner's alone at the computer (settings-table.ts).
 import {
   type AgentConfigT,
+  describePeerCuts,
   FLEET_CHAIN_MAX,
   FleetJobId,
   type FleetModeT,
@@ -20,6 +21,7 @@ import {
   type PeerMessageT,
   PeerName,
   parsePeerMessage,
+  redactForPeer,
   threadSessionMode,
 } from '@talos-app/protocol'
 import { OWNER_AT_PREFIX } from '../agent-quiet.ts'
@@ -155,11 +157,8 @@ export async function queueFleetSend(ctx: BridgeContext, a: FleetSendArgs): Prom
   }
 
   // the redact pass, then the message's own limits on what is left (8 KB, no control or bidi characters)
-  const redacted = redact(a.text, { userHome: ctx.env.userHome, appHome: ctx.paths.home })
-  const hidden =
-    redacted === a.text
-      ? 0
-      : Math.max((redacted.match(/\[redacted\]/g) ?? []).length - (a.text.match(/\[redacted\]/g) ?? []).length, 1)
+  const { text: redacted, cuts } = redactForPeer(a.text, { userHome: ctx.env.userHome, appHome: ctx.paths.home })
+  const hidden = cuts.length
   const parsed = parsePeerMessage({
     v: 1,
     id,
@@ -205,7 +204,7 @@ export async function queueFleetSend(ctx: BridgeContext, a: FleetSendArgs): Prom
     ok: true,
     job,
     id,
-    text: `queued for ${a.machine} (job ${job}, ${id})${hidden ? `; ${hidden} item${hidden === 1 ? '' : 's'} redacted from the text` : ''}`,
+    text: `queued for ${a.machine} (job ${job}, ${id})${hidden ? `; ${describePeerCuts(cuts)}` : ''}`,
   }
 }
 

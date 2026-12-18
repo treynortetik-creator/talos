@@ -22,6 +22,12 @@ type Before = {
 }
 const before = JSON.parse(readFileSync(join(import.meta.dir, 'golden/tool-table-before.json'), 'utf8')) as Before
 
+// `no_answer` (#2058) came after this capture. The snapshot is of the tools that existed, so the new tool and its sentence are taken out
+// of the "after" side here; its own tests are reply-debt-tools.test.ts and the tool-list tests.
+const NEW_TOOL = 'no_answer'
+const NEW_WORDS =
+  ' After you read an owner message, answer it with `reply` (or a card). If no answer is needed (a thanks, or you already answered it), call `no_answer` with its thread so Talos does not ask you again. It posts nothing.'
+
 describe('agents see byte-identical text', () => {
   test('tools/list: name, description and schema of every tool, for every session shape', () => {
     const want = Object.keys(before.toolsList)
@@ -33,7 +39,9 @@ describe('agents see byte-identical text', () => {
         scheduler: m[1] as string,
         apps: m[2] === 'true',
         workerThread: m[3] === 'no' ? undefined : (m[3] as string),
-      }).map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema }))
+      })
+        .filter((t) => t.name !== NEW_TOOL)
+        .map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema }))
       // compared as the JSON the MCP server sends, so key order and every byte of every description count
       expect(JSON.stringify(got), key).toBe(JSON.stringify(before.toolsList[key]))
     }
@@ -51,7 +59,7 @@ describe('agents see byte-identical text', () => {
         appInstructions: f('apps') ? APP_INSTRUCTIONS : undefined,
         self: f('self') ? self : undefined,
       })
-      expect(got, key).toBe(before.instructions[key] as string)
+      expect(got.replace(NEW_WORDS, ''), key).toBe(before.instructions[key] as string)
     }
   })
 
@@ -77,14 +85,14 @@ describe('every list membership is identical, old vs new', () => {
   ] as const
   for (const name of LISTS)
     test(`${name}: same names, same order`, () => {
-      expect([...T[name]]).toEqual(before.lists[name] as string[])
+      expect([...T[name]].filter((n) => n !== NEW_TOOL)).toEqual(before.lists[name] as string[])
     })
 
   test('the lists that stayed outside the table are unchanged', () => {
     expect([...SESSION_BRIDGE_TOOLS] as string[]).toEqual(before.lists.SESSION_BRIDGE_TOOLS as string[])
     expect([...READ_THREAD_TOOLS] as string[]).toEqual(before.lists.READ_THREAD_TOOLS as string[])
     expect([...AGENT_TOOL_GROUPS] as string[]).toEqual(before.lists.AGENT_TOOL_GROUPS as string[])
-    expect([...T.AGENT_TOOL_NAMES]).toEqual(before.lists.AGENT_TOOL_NAMES as string[])
+    expect([...T.AGENT_TOOL_NAMES].filter((n) => n !== NEW_TOOL)).toEqual(before.lists.AGENT_TOOL_NAMES as string[])
   })
 
   for (const [name, row] of Object.entries(before.rows))

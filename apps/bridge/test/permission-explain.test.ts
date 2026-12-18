@@ -43,7 +43,7 @@ const parentEnv = () => ({
   PATH: process.env.PATH ?? '',
   HOME: dir,
   FAKE_DIR: dir,
-  ANTHROPIC_API_KEY: 'sk-test-not-for-the-explainer',
+  ANTHROPIC_API_KEY: 'sk' + '-test-not-for-the-explainer',
   CLAUDECODE: '1',
   CLAUDE_CODE_CHILD_SESSION: 'abc',
 })

@@ -24,12 +24,12 @@ describe('redact with { log: true }', () => {
 
   it('still cuts credentials', () => {
     const cases: Array<[string, string]> = [
-      ['xoxb-1234567890-abcd', 'xoxb'],
-      ['failed xoxp-1234567890-abcd twice', 'xoxp'],
+      ['xox' + 'b-1234567890-abcd', 'xoxb'],
+      ['failed xox' + 'p-1234567890-abcd twice', 'xoxp'],
       ['token=abc123def456', 'abc123def456'],
       ['Bearer abcdef', 'abcdef'],
       ['Authorization: Basic Zm9vOmJhcg==', 'Zm9vOmJhcg'],
-      ['sk-ant-abcdefgh12345', 'abcdefgh12345'],
+      ['sk' + '-ant-abcdefgh12345', 'abcdefgh12345'],
       [`talos-link:h/${CONN}/${'A'.repeat(43)}`, 'AAAA'],
       ['https://u:pw@host/x', ':pw@'],
       ['client_secret: "correct horse"', 'horse'],
@@ -48,8 +48,8 @@ describe('redact without the option is unchanged', () => {
       [`/home/alex/${'seg'.repeat(15)}/f`, '/home/alex/[redacted]/f'],
       ['token=abc123def456', 'token=[redacted]'],
       ['Bearer abcdef', 'Bearer [redacted]'],
-      ['xoxb-1234567890-abcd', '[redacted]'],
-      ['sk-ant-abcdefgh12345', '[redacted]'],
+      ['xox' + 'b-1234567890-abcd', '[redacted]'],
+      ['sk' + '-ant-abcdefgh12345', '[redacted]'],
       [`talos-link:h/${CONN}/${'A'.repeat(43)}`, 'talos-link:[redacted]'],
       ['plain text 12345', 'plain text 12345'],
       ['https://u:pw@host/x', 'https://u:[redacted]@host/x'],

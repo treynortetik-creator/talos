@@ -37,7 +37,10 @@ import { killWhileLive } from '../heartbeat/leftovers.ts'
 import { say } from '../owner-words.ts'
 import { ownerHost } from '../platform.ts'
 import { identityEnv } from './chronos-identity.ts'
+import { doctorCommand, noteChronos } from './doctor-command.ts'
+import { ISSUES } from './health-issues.ts'
 import { cannotRunText, heldJobsText, listIds, unreadableText } from './health-text.ts'
+import { restartTick, type ToolRun } from './restart-tick.ts'
 import { chronosRefusal, testRootOf } from './test-root.ts'
 
 export class AdapterError extends Error {
@@ -94,6 +97,8 @@ export type ChronosAdapterOptions = {
   log?: ((line: string) => void) | undefined
   /** Told about every call that timed out or came back unreadable. */
   onProblem?: (e: AdapterError) => void
+  /** The program runner behind Restart scheduler (launchctl, systemctl). Absent: the real ones; a test passes its own. */
+  runTool?: ToolRun
 }
 
 const SINGLE_FLIGHT_MS = 2000
@@ -108,108 +113,6 @@ const errOf = (x: unknown): Err | null => {
 }
 const mapCode = (c: string) => (c === 'not_found' ? 'schedule_not_found' : c)
 
-const TCC_FIX = say({
-  mac: "macOS is probably waiting for permission. 1. At the Mac, look for a dialog saying Claude Code would like to access a folder and click Allow (it may be behind other windows). 2. Or open System Settings → Privacy & Security → Files and Folders and allow it. 3. Lasting fix: keep your agent folder outside Desktop, Documents and Downloads. 4. Tap Retry background runs. Session jobs aren't affected.",
-  linux: 'A background run seems stuck. Check the run log in Schedules → Recent runs.',
-})
-
-/** S7.2: severity, text, fix per code. */
-const ISSUES: Record<string, [HealthIssueT['severity'], string, string | null]> = {
-  session_runner_conflict: [
-    'error',
-    "Chronos's own session timers are still on, so Talos won't run jobs (to avoid running them twice).",
-    'At the Mac run `talos-app schedules adopt`, then restart your session.',
-  ],
-  paused_all: ['warn', 'Scheduler paused. Nothing runs on its own.', 'Tap Resume.'],
-  tick_missing: [
-    'error',
-    "Your scheduler hasn't checked in lately.",
-    say({
-      mac: '1. Check the Mac is awake. 2. At the Mac run `chronos doctor`. 3. If the tick is stuck: `launchctl kickstart -k gui/$(id -u)/io.github.chronos.tick`.',
-      linux: '1. Check this computer is awake. 2. On this computer run `chronos doctor`.',
-      windows: '1. Check this PC is awake. 2. On the PC, run Talos Setup again; it repairs the scheduler.',
-    }),
-  ],
-  launch_stalled: [
-    'warn',
-    'A background run is stuck.',
-    say({
-      mac: 'Read the run log in Schedules → Recent runs. If macOS is the cause, see "Background runs are stuck".',
-      linux: 'Read the run log in Schedules → Recent runs.',
-    }),
-  ],
-  tcc_suspected: [
-    'warn',
-    say({
-      mac: 'Background runs are stuck. macOS is probably waiting for your permission.',
-      linux: 'Background runs are stuck.',
-    }),
-    TCC_FIX,
-  ],
-  headless_blocked: [
-    'warn',
-    'Background runs are off until this is fixed. Session jobs are unaffected.',
-    `${TCC_FIX.split(' 4.')[0]} Then tap Retry background runs.`,
-  ],
-  run_hung: [
-    'error',
-    'A background run is stuck.',
-    say({
-      mac: 'At the Mac run `chronos doctor`; it lists the stuck process.',
-      linux: 'On this computer run `chronos doctor`; it lists the stuck process.',
-      windows: 'On the PC, run Talos Setup again; it repairs the scheduler.',
-    }),
-  ],
-  adapter_timeout: [
-    'error',
-    "The scheduler didn't answer in time.",
-    "The scheduler's files may be in a protected or cloud-synced folder that isn't available.",
-  ],
-  not_installed: [
-    'info',
-    say({ mac: 'No scheduler is installed on this Mac.', linux: 'No scheduler is installed on this computer.' }),
-    null,
-  ],
-  version_unsupported: ['warn', 'This Chronos is too old for Talos.', 'Update Chronos: `git pull && ./install.sh`.'],
-  registry_unreadable: [
-    'error',
-    "Some of your scheduler's jobs can't be read.",
-    say({
-      mac: "Fix jobs.json at the Mac or restore it from the scheduler's history.",
-      linux: "Fix jobs.json on this computer or restore it from the scheduler's history.",
-      windows: 'On the PC, run Talos Setup again; it repairs the scheduler.',
-    }),
-  ],
-  registry_synced_folder: [
-    'warn',
-    "Your scheduler's files are in a synced folder.",
-    say({
-      mac: "Move the scheduler's files to a local folder. One Mac per relay.",
-      linux: "Move the scheduler's files to a local folder. One computer per relay.",
-    }),
-  ],
-  legacy_both_runner: [
-    'warn',
-    'Jobs still have a background backup.',
-    say({
-      mac: 'At the Mac run `talos-app schedules adopt` to turn the backup off.',
-      linux: 'On this computer run `talos-app schedules adopt` to turn the backup off.',
-      windows: "Talos can't take over this schedule on a Windows PC yet.",
-    }),
-  ],
-  held_jobs: [
-    'warn',
-    'Jobs changed outside the app and are on hold.',
-    say({
-      mac: 'Open each job and review the change. After an upgrade from Chronos 0.2, run `talos-app schedules adopt` at the Mac.',
-      linux:
-        'Open each job and review the change. After an upgrade from Chronos 0.2, run `talos-app schedules adopt` on this computer.',
-      windows: 'Open each job and review the change.',
-    }),
-  ],
-  missed_recently: ['info', 'Jobs were missed in the last day.', "Missed jobs don't re-run on their own. Use Run now."],
-  truncated: ['warn', 'Only the first 200 jobs are shown.', null],
-}
 /** Codes that Chronos reports once per job; the snapshot shows one issue for them all. */
 const COLLAPSE = new Set(['held_jobs', 'missed_recently', 'legacy_both_runner'])
 /** The beat is older than two tick intervals (5 min) plus a minute. */
@@ -224,7 +127,15 @@ export function issueFor(
   text?: string,
 ): HealthIssueT {
   const [severity, t, fix] = ISSUES[code] ?? ['warn', code, null]
-  return { code, severity, text: (text ?? t).slice(0, 200), fix, schedule_id: scheduleId, since }
+  const doctor = doctorCommand(ownerHost() === 'mac' ? 'mac' : 'linux')
+  return {
+    code,
+    severity,
+    text: (text ?? t).slice(0, 200),
+    fix: fix?.replaceAll('{doctor}', doctor) ?? null,
+    schedule_id: scheduleId,
+    since,
+  }
 }
 
 /** health.state from the issues (S7.2 table). */
@@ -273,6 +184,11 @@ export class ChronosAdapter implements SchedulerAdapter {
   private ds = new Map<string, string>()
 
   constructor(private readonly o: ChronosAdapterOptions) {}
+
+  /** Makes the fix texts name this adapter's Chronos. Discovery calls it for the adapter it returns, never for a probe. */
+  noteForFixTexts() {
+    noteChronos(this.o.bin, this.o.config)
+  }
 
   private clock() {
     return (this.o.now ?? Date.now)()
@@ -983,6 +899,19 @@ export class ChronosAdapter implements SchedulerAdapter {
     if (!p.success) return { ok: false, text: 'The probe answered something unreadable.' }
     const r = p.data as { ok: boolean; text: string }
     return { ok: r.ok, text: r.text }
+  }
+
+  /** Restart scheduler: launchd's kickstart on a Mac, the systemd user timer on Linux; behind `runTool`, so tests never touch either. */
+  async restartScheduler() {
+    this.invalidate()
+    const r = await restartTick({
+      host: this.o.ownerHost ?? ownerHost(),
+      uid: process.getuid?.() ?? 0,
+      home: this.o.env?.home ?? homedir(),
+      ...(this.o.runTool ? { run: this.o.runTool } : {}),
+    })
+    this.invalidate()
+    return r
   }
 
   private pathsFrom(jobsFile: string, stateDir: string): string[] {

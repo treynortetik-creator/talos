@@ -152,7 +152,7 @@ export function createSocketClient(opts: SocketClientOptions): SocketClient {
   // ---- the client ------------------------------------------------------------------------------------------------
   const schedules = createSocketSchedules({
     // schedule frames get the Mac's 20 s (S2.2), not card.resolve's 12 s: the bridge acks a patch or a get after its adapter calls
-    sendAndWait: (frame) => c.sendAndWait(frame, NO_ANSWER_MS),
+    sendAndWait: (frame, ms) => c.sendAndWait(frame, ms ?? NO_ANSWER_MS),
     on: (type, cb) => client.onFrame(type, cb as never),
     getSlice: () => store.getState().schedules,
     setSlice: (next) => set((s) => ({ schedules: { ...s.schedules, ...next } })),

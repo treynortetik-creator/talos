@@ -166,6 +166,7 @@ describe('every SQLite open under src/ that can write uses the product value', (
       'history-store.ts durable',
       'main-inbound.ts read-only',
       'memory/service.ts durable',
+      'reply-debt.ts durable',
       'router/main-stop-claim.ts durable',
       'session/sdk-main-control.ts durable',
       'supervisor/main-sdk-fs.ts read-only',

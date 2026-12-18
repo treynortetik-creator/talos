@@ -67,6 +67,7 @@ function repo() {
     'gate-inputs.txt',
     'gate-fast-keepout.txt',
     'check-no-personal.sh',
+    'check-token-shapes.sh',
     'ci-desktop-gate.sh',
     'denylist.generic.txt',
   ])

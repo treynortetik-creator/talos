@@ -17,7 +17,7 @@
 ^\.githooks/
 # every script the gate sources or runs, and the lists and log readers it reads: what each step is and how a failure is judged
 # (gate.sh and gate-push.sh source or run them; scripts/ci-affected.sh is not read by the gate, so it is not here)
-^scripts/(gate-fast|path-fold|talos-machine|check-no-personal|check-ref-personal|heavy-lock|tmp-sweep)\.sh$
+^scripts/(gate-fast|path-fold|talos-machine|check-no-personal|check-token-shapes|check-ref-personal|heavy-lock|tmp-sweep)\.sh$
 ^scripts/gate-excuse\.
 ^scripts/ci-alert-tests\.pl$
 ^scripts/web-bundle-manifest\.mjs$

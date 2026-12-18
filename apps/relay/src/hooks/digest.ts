@@ -10,10 +10,12 @@ const MAX_DIGEST_EVENTS = 200
 const DIGEST_EVENT_BYTES = 180 * 1024
 
 /** The stored event with the row's current priority: the app may have promoted or demoted it since it was stored. */
-const eventOf = (rt: HooksRuntime, row: EventRow): NormalizedEventT => {
-  // the digest lists one line an event (the title): the whole message text would only use up its byte budget
-  const { body: _body, ...event } = openEventRow(rt, row)
-  return { ...event, priority: row.priority }
+const eventOf = (rt: HooksRuntime, row: EventRow, withBody = false): NormalizedEventT => {
+  // The digest lists one line an event (the title): the whole message text would only use up its byte budget. A passthrough
+  // (work) row is the exception in a frame for the Mac: the relay deletes it once the Mac acks, so the Mac keeps the text (#2064).
+  // An owner row can still be fetched from the relay, so it stays off. `GET /bridge/digest` never asks for it.
+  const { body, ...event } = openEventRow(rt, row)
+  return { ...event, ...(withBody && row.passthrough === 1 && body ? { body } : {}), priority: row.priority }
 }
 
 const BAND: Record<string, number> = { high: 0, normal: 1, low: 2 }
@@ -27,10 +29,11 @@ function pickDigestEvents(
   rt: HooksRuntime,
   rows: EventRow[],
   max: number,
+  withBody: boolean,
 ): { events: NormalizedEventT[]; rows: EventRow[] } {
-  const sizes = rows.map((r) => Buffer.byteLength(JSON.stringify(eventOf(rt, r))) + 1)
+  const sizes = rows.map((r) => Buffer.byteLength(JSON.stringify(eventOf(rt, r, withBody))) + 1)
   if (rows.length <= max && sizes.reduce((a, b) => a + b, 0) <= DIGEST_EVENT_BYTES)
-    return { events: rows.map((r) => eventOf(rt, r)), rows }
+    return { events: rows.map((r) => eventOf(rt, r, withBody)), rows }
   const ranked = rows
     .map((r, i) => ({ r, i }))
     .sort((a, b) => (BAND[a.r.priority] ?? 2) - (BAND[b.r.priority] ?? 2) || b.i - a.i)
@@ -46,7 +49,7 @@ function pickDigestEvents(
   }
   const take = ranked.slice(0, n).sort((a, b) => a.i - b.i)
   const left = ranked.slice(n)
-  const chosen = take.map((x) => eventOf(rt, x.r))
+  const chosen = take.map((x) => eventOf(rt, x.r, withBody))
   const first = eventOf(rt, left[0]?.r as EventRow)
   const count = left.length
   // Name the band only when every left-out row is in it: a deferred high-priority row must not be called low priority.
@@ -107,11 +110,12 @@ export function buildDigestBody(
  * count or byte cap are not covered: they stay pending and go in the next digest. With `counts: 'covered'` the thread
  * counts cover only those rows, so the next digest does not count the left-out ones twice.
  */
-function planDigest(
+export function planDigest(
   rt: HooksRuntime,
   rows: EventRow[],
   window: { start: number; end: number },
   counts: 'all' | 'covered',
+  withBody = false,
 ): { body: DigestBody; covered: EventRow[] } {
   // A row that no longer opens is reported and left out; it must not stop the digest the other rows ride in. The digest
   // says how many were left out, in one more event (a slot is kept for it), so the Mac and the owner can tell.
@@ -133,7 +137,7 @@ function planDigest(
     }
   })
   const unreadable = total - rows.length
-  const picked = pickDigestEvents(rt, rows, unreadable > 0 ? MAX_DIGEST_EVENTS - 1 : MAX_DIGEST_EVENTS)
+  const picked = pickDigestEvents(rt, rows, unreadable > 0 ? MAX_DIGEST_EVENTS - 1 : MAX_DIGEST_EVENTS, withBody)
   const events = picked.events
   if (firstBad) events.push(unreadableNote(rt, firstBad, unreadable))
   const byThread = new Map<string, Partial<Record<IntegrationIdT, number>>>()
@@ -200,7 +204,7 @@ async function sendDigest(rt: HooksRuntime, batch: EventRow[], tag: string | nul
   // A tagged batch is a frame already planned and stamped, which carried all of its rows; it is sent again as it is.
   if (!rows.every((r) => r.delivered_at !== null)) {
     // (If the Mac already acked this frame and only the stamp below was lost, there is nothing to send again.)
-    const plan = planDigest(rt, rows, { start, end: now }, 'covered')
+    const plan = planDigest(rt, rows, { start, end: now }, 'covered', true)
     const f = frame(rt, 'hook.digest', plan.body)
     if (tag) {
       f.id = tag

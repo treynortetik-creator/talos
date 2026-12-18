@@ -11,6 +11,7 @@ import {
   newUlid,
   type PresenceT,
   QUIET_LINES_FEATURE,
+  RESTART_SCHEDULER_FEATURE,
   readyFeaturesFor,
   SCHEDULES_FEATURE,
   SCHEDULES_FEATURE_V2,
@@ -45,6 +46,7 @@ export function uncappedReadyFeatures(): string[] {
       SCHEDULES_FEATURE,
       SCHEDULES_FEATURE_V2,
       HEARTBEAT_FEATURE,
+      RESTART_SCHEDULER_FEATURE,
       CONFIG_PROPOSE_FEATURE,
       CUSTOM_THEMES_FEATURE,
       NEEDS_YOU_FEATURE, // knows kind:'dialog'; the web build it ships draws it

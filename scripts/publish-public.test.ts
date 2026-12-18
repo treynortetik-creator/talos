@@ -1,7 +1,7 @@
 // scripts/publish-public.sh: the fresh public snapshot up to the push and never past it. Each test builds a small source
 // repository holding copies of the scripts (they find each other next to themselves) and a local bare "public" repository,
 // so nothing here touches a real remote. The private list is a rule file in the source's scripts/ folder, never tracked.
-// gate-reads: scripts/publish-public.sh scripts/export-public.sh scripts/check-no-personal.sh scripts/denylist.generic.txt scripts/kit-version-check.py kit/scripts/plugin-release.py
+// gate-reads: scripts/publish-public.sh scripts/export-public.sh scripts/check-no-personal.sh scripts/check-token-shapes.sh scripts/denylist.generic.txt scripts/kit-version-check.py kit/scripts/plugin-release.py
 import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -16,6 +16,7 @@ const SCRIPTS = [
   'publish-public.sh',
   'export-public.sh',
   'check-no-personal.sh',
+  'check-token-shapes.sh',
   'denylist.generic.txt',
   'kit-version-check.py',
 ]
@@ -151,12 +152,12 @@ describe('publish-public.sh', () => {
     const r = publish(w)
     const out = `${r.stdout}${r.stderr}`
     expect(r.status, out).toBe(0)
-    expect(out).toContain('added 7, changed 1, removed 1')
+    expect(out).toContain('added 8, changed 1, removed 1')
     expect(out).toMatch(/removed:\n {5}old\/gone\.ts/)
     // every new file, under its top-level folder with a count, and all of it before the push commands
-    expect(out).toContain('NEW since the last public snapshot, by top-level folder (7 files):')
+    expect(out).toContain('NEW since the last public snapshot, by top-level folder (8 files):')
     expect(out).toMatch(/ {5}apps\/ {2}1 new\n {7}apps\/web\/new\.ts\n/)
-    expect(out).toMatch(/ {5}scripts\/ {2}5 new\n( {7}scripts\/\S+\n){5}/)
+    expect(out).toMatch(/ {5}scripts\/ {2}6 new\n( {7}scripts\/\S+\n){6}/)
     expect(out).toMatch(/ {5}\(top level\) {2}1 new\n {7}\.gitignore\n/)
     expect(out.indexOf('NEW since')).toBeLessThan(out.indexOf('push origin HEAD'))
     expect(out).not.toMatch(/ {7}README\.md/) // changed, not new
@@ -231,6 +232,17 @@ describe('publish-public.sh', () => {
     expect(r.status).toBe(1)
     expect(`${r.stdout}${r.stderr}`).toContain('found something in this checkout')
     expect(`${r.stdout}${r.stderr}`).not.toContain(SECRET)
+    expect(existsSync(join(w.work, 'export'))).toBe(false)
+  })
+
+  it('a provider token shape in the checkout stops it before the export, and never prints the value', () => {
+    const tok = ['s', 'k-'].join('') + 'b'.repeat(30) // built at run time, so this file holds no whole shape
+    const w = world({ sourceExtra: { 'docs/note.md': `key ${tok}\n` } })
+    const r = publish(w)
+    expect(r.status).toBe(1)
+    expect(`${r.stdout}${r.stderr}`).toContain('docs/note.md:1')
+    expect(`${r.stdout}${r.stderr}`).toContain('provider token shape')
+    expect(`${r.stdout}${r.stderr}`).not.toContain(tok)
     expect(existsSync(join(w.work, 'export'))).toBe(false)
   })
 
@@ -405,6 +417,21 @@ describe('publish-public.sh', () => {
             check: ['success', 'skipped: no check inputs changed since abc1234'],
           }),
           'local-ci/check was skipped',
+        ],
+        [
+          'a path-gate skip in a release run',
+          five({ desktop: ['success', 'skipped (no desktop changes)'] }),
+          'a path gate the release should not use (#2068)',
+        ],
+        [
+          'a path-gate skip of mobile',
+          five({ mobile: ['success', 'skipped (no mobile changes)'] }),
+          'local-ci/mobile was skipped in a release run ("skipped (no mobile changes)")',
+        ],
+        [
+          'another skip keeps the generic refusal',
+          five({ desktop: ['success', 'skipped (swift is not installed)'] }),
+          'local-ci/desktop says "skipped (swift is not installed)", not a pass',
         ],
         ['an odd description', five({ desktop: ['success', 'looks fine to me'] }), 'local-ci/desktop says'],
       ]
@@ -583,8 +610,13 @@ describe('publish-public.sh', () => {
       expect(existsSync(join(m.w.work, 'export'))).toBe(false)
     })
 
-    it('a main tip that lacks, or has an empty, export-public.sh, check-no-personal.sh or denylist.generic.txt is refused (R1-2)', () => {
-      for (const file of ['export-public.sh', 'check-no-personal.sh', 'denylist.generic.txt']) {
+    it('a main tip that lacks, or has an empty, export-public.sh, check-no-personal.sh, check-token-shapes.sh or denylist.generic.txt is refused (R1-2)', () => {
+      for (const file of [
+        'export-public.sh',
+        'check-no-personal.sh',
+        'check-token-shapes.sh',
+        'denylist.generic.txt',
+      ]) {
         for (const how of ['missing', 'empty']) {
           const m = moved({}, {}, (src) => {
             const f = join(src, 'scripts', file)
@@ -726,7 +758,7 @@ describe('publish-public.sh', () => {
       },
     })
     expect(ok.status, `${ok.stdout}${ok.stderr}`).toBe(0)
-    expect(ok.stdout).toContain('added 8, changed 0, removed 0')
+    expect(ok.stdout).toContain('added 9, changed 0, removed 0')
     expect(git(join(w2.work, 'public'), 'config', '--local', 'user.name')).toBe('Talos Maintainers')
   })
 

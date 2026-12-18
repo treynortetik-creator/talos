@@ -101,7 +101,9 @@ if [ "$MACOS" = 1 ] && [ "$LOAD" = 1 ] && [ -f "$SRC/launchd-guard.sh" ]; then
 fi
 
 # ---- where the runtime lives
-case "$SRC" in "$HOME/Desktop"/*|"$HOME/Documents"/*|"$HOME/Downloads"/*) PROTECTED=1 ;; *) PROTECTED=0 ;; esac
+# the home folder with its links resolved: a path made with pwd -P (macOS: /var is a link to /private/var) must still match it
+HOMEP="$(cd "$HOME" 2>/dev/null && pwd -P || printf '%s' "$HOME")"
+case "$SRC" in "$HOME/Desktop"/*|"$HOME/Documents"/*|"$HOME/Downloads"/*|"$HOMEP/Desktop"/*|"$HOMEP/Documents"/*|"$HOMEP/Downloads"/*) PROTECTED=1 ;; *) PROTECTED=0 ;; esac
 # Linux: always run from ~/.local/share/chronos, where Talos looks for Chronos (and a pulled checkout never changes a running copy).
 # Read before `auto` is resolved below, so only a --no-copy the person really passed is answered.
 if [ "$MACOS" = 0 ]; then

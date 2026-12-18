@@ -306,6 +306,7 @@ export class SessionControls {
     const { ctx } = this
     const at = ctx.clock.now()
     noteTurnEnded(ctx, thread) // per thread: the update's offer is not made for a turn the owner ended
+    ctx.seen.debt?.abandon(thread) // what the thread read and had not answered is the owner's to ask again: no wake, no row (#2058)
     ctx.log.info('session control: stopped by owner', { thread_id: thread, at: new Date(at).toISOString() })
     if (target === 'main') {
       ctx.seen.noteStop(at)

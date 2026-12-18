@@ -24,6 +24,7 @@ describe('handoff: a machine that cannot gate hands finished work to one that ca
     for (const f of [
       'pre-push.sh',
       'check-no-personal.sh',
+      'check-token-shapes.sh',
       'denylist.generic.txt',
       'install-hooks.sh',
       'gate.sh',

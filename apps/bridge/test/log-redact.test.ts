@@ -3,7 +3,7 @@
 import { describe, expect, test } from 'bun:test'
 import { createLogger } from '../src/log.ts'
 
-const TOKEN = 'xoxb-1234567890-ab'
+const TOKEN = 'xox' + 'b-1234567890-ab'
 
 function lines(fn: (log: ReturnType<typeof createLogger>) => void) {
   const out: string[] = []

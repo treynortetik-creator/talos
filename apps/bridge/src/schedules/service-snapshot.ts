@@ -19,6 +19,7 @@ import { scheduleHeldNotification } from '../notify.ts'
 import { say } from '../owner-words.ts'
 import { AdapterError, healthState, issueFor } from './chronos-adapter.ts'
 import { hostLabel, localZone } from './discovery.ts'
+import { doctorCommand } from './doctor-command.ts'
 import { syncBackgroundMemory } from './job-memory-background.ts'
 import type { ScheduleService } from './service.ts'
 import {
@@ -71,8 +72,8 @@ export function degraded(this: ScheduleService, err: AdapterError): ScheduleSnap
       : `The scheduler's answer couldn't be read${err.path ? ` (at ${err.path})` : ''}.`
   const fix = unrunnable
     ? say({
-        mac: 'At the Mac run `chronos doctor` to see why.',
-        linux: 'On this computer run `chronos doctor` to see why.',
+        mac: `At the Mac run \`${doctorCommand('mac')}\` to see why.`,
+        linux: `On this computer run \`${doctorCommand('linux')}\` to see why.`,
         windows: 'On the PC, run Talos Setup again; it repairs the scheduler.',
       })
     : code === 'adapter_timeout'

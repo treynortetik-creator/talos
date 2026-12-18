@@ -82,7 +82,7 @@ chronos_unclaim() {
 }
 
 chronos_reason_for_exit() {
-  case "$1" in 10) echo python ;; 11) echo config ;; 12) echo plist ;; 13|14) echo launchctl ;; 15) echo not-loaded ;; *) echo installer ;; esac
+  case "$1" in 10) echo python ;; 11|16) echo config ;; 12) echo plist ;; 13|14) echo launchctl ;; 15) echo not-loaded ;; *) echo installer ;; esac
 }
 chronos_reason_words() {
   case "$1" in

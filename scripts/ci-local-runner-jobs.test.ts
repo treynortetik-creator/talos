@@ -266,6 +266,24 @@ describe('the desktop and mobile jobs on a commit that is already on main (push,
     expect(r.posted()).toContain('skipped (no mobile changes)')
   })
 
+  // #2068: a release dispatched from a handoff branch has a real merge-base, so the path gates skipped both jobs and posted success
+  it.each([
+    ['CI_RELEASE=1', [...both], { CI_RELEASE: '1' }],
+    ['--full', [...both, '--full'], {}],
+  ])(
+    'a full run (%s) of a branch that touches no Swift runs both jobs and posts no path-gate skip',
+    async (_n, args, more) => {
+      const { r, env } = swiftRepo()
+      writeFileSync(join(r.clone, 'a.txt'), 'changed\n')
+      r.git(r.clone, 'commit', '-qam', 'docs only') // ahead of origin/main, touches nothing Swift
+      expect(await r.start(args, { ...env, ...more }).done).toBe(0)
+      expect(ran(r, 'desktop-ci-ran')).toBe(true)
+      expect(ran(r, 'mobile-ci-ran')).toBe(true)
+      expect(r.posted()).not.toContain('skipped (no desktop changes)')
+      expect(r.posted()).not.toContain('skipped (no mobile changes)')
+    },
+  )
+
   it('a branch that does change Swift code still runs both', async () => {
     const { r, env } = swiftRepo()
     writeFileSync(join(r.clone, 'apps/desktop/x.swift'), 'x\n')

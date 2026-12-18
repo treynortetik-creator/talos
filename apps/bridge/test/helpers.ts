@@ -200,6 +200,26 @@ export function systemNotices(x: { relay: { frames: { direction: string; raw: un
 }
 
 /**
+ * The config cards the bridge created, one per card id, in the order each id first reached the relay. A durable frame is resent
+ * while the relay has not acked it (the poll's idle flush does it under load), so the same card.create can cross the wire twice and
+ * the receiver dedupes on id. Counting wire frames made "expect 2 cards" see 3 (card X, card X, card Y).
+ */
+export function configCards<C extends { id: string }>(x: {
+  relay: { frames: { direction: string; frame: { type?: string; card?: { kind?: string } } }[] }
+}): C[] {
+  const seen = new Set<string>()
+  const out: C[] = []
+  for (const f of x.relay.frames) {
+    if (f.direction !== 'from_bridge' || f.frame.type !== 'card.create' || f.frame.card?.kind !== 'config') continue
+    const card = f.frame.card as unknown as C
+    if (seen.has(card.id)) continue
+    seen.add(card.id)
+    out.push(card)
+  }
+  return out
+}
+
+/**
  * Signs an owner frame as the paired app would, then pushes it straight to the bridge. The FakeRelay refuses
  * frames the real relay refuses (forbidden config field, unknown card), so a hostile relay that lets them through
  * can only be played this way. Proves the bridge enforces its own allowlist and ledger check.

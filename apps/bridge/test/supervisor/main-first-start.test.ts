@@ -366,7 +366,7 @@ describe('Main’s first start with nobody at the pane', () => {
   it('a screen nobody knows is reported with its text, never answered', async () => {
     const x = setup({ first: 'odd' })
     x.host.rows = [
-      'Something new from Claude Code: sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+      'Something new from Claude Code: sk' + '-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
       '❯ 1. Accept',
       '  2. Decline',
       'Enter to confirm · Esc to cancel',

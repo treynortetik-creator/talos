@@ -157,7 +157,7 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "mcp__plugin_imessage_imessage__reply|mcp__talos-app__reply|Bash",
+        "matcher": "mcp__plugin_imessage_imessage__reply|mcp__talos-app__reply|mcp__talos-app__no_answer|Bash",
         "hooks": [
           {
             "type": "command",

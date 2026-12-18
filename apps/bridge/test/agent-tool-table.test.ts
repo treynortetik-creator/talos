@@ -159,6 +159,7 @@ describe('a worker is held to its own thread, tool by tool (callTool -> workerRe
     'config_propose',
     'create_thread',
     'publish_page',
+    'no_answer',
   ]
   // Every tool a worker has must be classified here, so a new worker tool cannot arrive unchecked.
   // memory_note_read takes no thread id and reads one note of the owner's memory scope (memory-note-read.test.ts)

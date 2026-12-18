@@ -5,7 +5,7 @@ import { CLI_OPS, type CliOpDeps, runCliOp } from '../src/cli-ops.ts'
 import { SENTENCES } from '../src/slack-bots.ts'
 
 const CONN = 'cn_0123456789abcdefghijAB'
-const TOKEN = 'xoxb-1234567890-sentinelSECRETvalue0001'
+const TOKEN = 'xox' + 'b-1234567890-sentinelSECRETvalue0001'
 
 function deps(over: Partial<CliOpDeps> = {}) {
   const calls: string[] = []

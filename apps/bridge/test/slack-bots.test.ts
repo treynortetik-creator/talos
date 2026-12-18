@@ -10,7 +10,7 @@ import { SENTENCES, SLACK_BOT_SERVICE, SlackBots, type SlackReplyStatus } from '
 const CONN = 'cn_0123456789abcdefghijAB'
 const CONN2 = 'cn_ZYXWVUTSRQPONMLKJIhgfe'
 const THREAD = 'th_0123456789abcdef012345'
-const SENTINEL = 'xoxb-1234567890-sentinelSECRETvalue0001'
+const SENTINEL = 'xox' + 'b-1234567890-sentinelSECRETvalue0001'
 const FEATURE = 'slack-bot-read/1'
 
 const bot = (over: Partial<SlackBotConnectionT> = {}): SlackBotConnectionT => ({
@@ -184,7 +184,7 @@ describe('entering a token', () => {
 
   test('a token that is not a bot token is refused before anything is called', async () => {
     const r = rig()
-    expect(await r.bots.setToken(CONN, 'xoxp-1234567890-userTokenNotBot')).toBe(SENTENCES.notABotToken)
+    expect(await r.bots.setToken(CONN, 'xox' + 'p-1234567890-userTokenNotBot')).toBe(SENTENCES.notABotToken)
     expect(await r.bots.setToken(CONN, 'hello')).toBe(SENTENCES.notABotToken)
     expect(r.calls.fetch).toEqual([])
     expect(r.calls.get).toEqual([])

@@ -25,6 +25,7 @@ export const TALOS_TOOL_NAMES: readonly string[] = [
   'list_apps',
   'list_threads',
   'memory_note_read',
+  'no_answer',
   'peer_send',
   'permission_mode',
   'publish_page',

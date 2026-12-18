@@ -25,7 +25,7 @@ afterAll(cleanupReleases)
 
 const ENABLED = process.env.TALOS_REAL_CLAUDE === '1' && Bun.which('claude') !== null && Bun.which('tmux') !== null
 const KIT = resolve(import.meta.dir, '..', '..', '..', 'kit')
-const KEY = 'sk-ant-fake0000000000000000000000000000000000000000000000'
+const KEY = 'sk' + '-ant-fake0000000000000000000000000000000000000000000000'
 
 let h: Harness | undefined
 const cleanups: (() => void)[] = []

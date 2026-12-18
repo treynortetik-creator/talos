@@ -145,6 +145,9 @@ export class ClosedAdapter implements SchedulerAdapter {
   async retryHeadless() {
     return { ok: false, text: this.agentText() }
   }
+  async restartScheduler() {
+    return { ok: false, text: this.agentText() }
+  }
   watchPaths(): string[] {
     return []
   }

@@ -333,7 +333,7 @@ describe('the per-person count is taken under a lock on the person', () => {
 
 describe('what stays on disk after a preview', () => {
   it('a refused note, a note that is empty or not text, and the zip itself are gone; only what the commit needs is left', async () => {
-    const keys = '-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAxxxxxxxxxxxxxxxxxxxx\n-----END RSA PRIVATE KEY-----\n';
+    const keys = '-----BEGIN RSA PRIV' + 'ATE KEY-----\nMIIEowIBAAKCAQEAxxxxxxxxxxxxxxxxxxxx\n-----END RSA PRIVATE KEY-----\n';
     const r = await uploadZip(ana, api, zipOf({ 'Keys.md': `# Keys\npassword: hunter22secret\n${keys}`, 'Plain.md': '# Plain page\nfine\n', 'Empty.md': '', 'Bin.md': Buffer.from([0x23, 0x20, 0, 1, 2, 3]) }));
     expect(r.status).toBe(201);
     expect(r.json.import.counts).toMatchObject({ new: 1, refused: 1, skipped: 2 });

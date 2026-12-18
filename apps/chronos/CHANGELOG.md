@@ -2,6 +2,8 @@
 
 ## Next release
 
+- **`chronos doctor`.** A read-only check in plain words: is the tick loaded (launchd or the systemd timer), when it last ran, whether Chronos is
+  paused, which run is stuck (job, pid, how long), and the one next step. Exit 0 when healthy, 1 when not. Talos's scheduler messages name it (#2039).
 - **An edit that changes when a job runs, or its task, clears today's failed marker.** The changed job is a new job for today, so
   `claim` no longer answers FAILED_TODAY for it. Only that job's failed and stalled markers for today go (#1785).
 - **A run that failed for lack of a sign-in says so.** When Claude Code answers "Not logged in" or "Please run /login", the row says

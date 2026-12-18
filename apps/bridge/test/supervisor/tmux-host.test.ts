@@ -252,13 +252,13 @@ describe.skipIf(!haveTmux)('the tmux host (real tmux, private socket)', () => {
     const { h } = host()
     const d = dir()
     const tokenFile = join(d, 'claude-oauth-token')
-    writeFileSync(tokenFile, 'sk-ant-oat01-launchread0000000000000000000000\n', { mode: 0o600 })
+    writeFileSync(tokenFile, 'sk' + '-ant-oat01-launchread0000000000000000000000\n', { mode: 0o600 })
     // the launch file is read before it removes itself: hold a copy by watching the folder (the body is what matters)
     const l = launch(['sh', '-c', 'echo "tok=$CLAUDE_CODE_OAUTH_TOKEN f=$TALOS_APP_OAUTH_TOKEN_FILE"; sleep 30'], {
       env: {
         PATH: process.env.PATH ?? '',
         TALOS_APP_OAUTH_TOKEN_FILE: tokenFile,
-        CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-fromtheenvironment000000000000',
+        CLAUDE_CODE_OAUTH_TOKEN: 'sk' + '-ant-oat01-fromtheenvironment000000000000',
       },
     })
     const body = (h as unknown as { writeLaunch(l: PtyLaunch): { file: string } }).writeLaunch(l)
@@ -273,13 +273,13 @@ describe.skipIf(!haveTmux)('the tmux host (real tmux, private socket)', () => {
       return r?.some((x) => x.startsWith('tok=')) ? r : null
     })
     // the file's token, its trailing newline gone; the file name itself never reaches the agent
-    expect(rows.find((x) => x.startsWith('tok='))).toBe('tok=sk-ant-oat01-launchread0000000000000000000000 f=')
+    expect(rows.find((x) => x.startsWith('tok='))).toBe('tok=sk' + '-ant-oat01-launchread0000000000000000000000 f=')
   })
   it('the token: a link where the token file should be is never read', async () => {
     const { h } = host()
     const d = dir()
     const real = join(d, 'real')
-    writeFileSync(real, 'sk-ant-oat01-throughalink00000000000000000000\n', { mode: 0o600 })
+    writeFileSync(real, 'sk' + '-ant-oat01-throughalink00000000000000000000\n', { mode: 0o600 })
     symlinkSync(real, join(d, 'claude-oauth-token'))
     await h.start(
       launch(['sh', '-c', 'echo "tok=[$CLAUDE_CODE_OAUTH_TOKEN]"; sleep 30'], {

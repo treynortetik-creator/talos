@@ -12,9 +12,9 @@ import {
 } from '../src/tools/table.ts'
 
 describe('agent tool name lists', () => {
-  it('hold the 11 bridge tools of spec 4.4, once each (voice_progress is archived)', () => {
-    expect(BRIDGE_TOOLS).toHaveLength(11)
-    expect(new Set(BRIDGE_TOOLS).size).toBe(11)
+  it('hold the 12 bridge tools of spec 4.4, once each (voice_progress is archived)', () => {
+    expect(BRIDGE_TOOLS).toHaveLength(12)
+    expect(new Set(BRIDGE_TOOLS).size).toBe(12)
   })
 
   it('hold exactly these names in this order', () => {
@@ -23,6 +23,7 @@ describe('agent tool name lists', () => {
       'attach',
       'card',
       'card_result',
+      'no_answer',
       'set_status',
       'list_threads',
       'create_thread',
@@ -50,6 +51,7 @@ describe('agent tool name lists', () => {
       'attach',
       'card',
       'card_result',
+      'no_answer',
       'set_status',
       'list_threads',
       'create_thread',
@@ -83,6 +85,7 @@ describe('agent tool name lists', () => {
       'reply',
       'attach',
       'card',
+      'no_answer',
       'set_status',
       'create_thread',
       'read_thread',

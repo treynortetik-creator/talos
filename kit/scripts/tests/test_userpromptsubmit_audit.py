@@ -22,7 +22,9 @@ AUDIT = {
     "memory-reflex.py": ("covered", "the SDK prompt is a pointer line, which the hook skips on purpose; the bridge makes the same lookup in read_inbound, "
                                     "for Main and for threads, from an index it builds itself",
                          ("apps/bridge/src/tools/read-inbound.ts", "pointersFor")),
-    "channel-debt.py": ("not-covered", "NOT covered on the SDK: no turn-end reply guard; filed as #2058", None),
+    "channel-debt.py": ("covered", "the SDK prompt is a pointer line with no <channel> tag, so the hook never arms there; the bridge keeps its own record of the owner messages read "
+                                    "and not answered and, at a real turn end, gives the session one more pass, then posts one row (#2058)",
+                        ("apps/bridge/src/reply-debt-turn.ts", "debtAtTurnEnd")),
     "claim-gate.py": ("no-owner-text", "hands a queued notice about the agent's own earlier claim to the next turn; it reads no owner text", None),
 }
 

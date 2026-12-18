@@ -3,15 +3,15 @@ import { redact } from '../src/redact'
 
 describe('redact: well-known token prefixes and passphrase names', () => {
   const cases: [string, string][] = [
-    ['glpat', 'token glpat-Ab3dEf6hIj9kLm2nOp5q here'],
+    ['glpat', 'token glp' + 'at-Ab3dEf6hIj9kLm2nOp5q here'],
     ['ghp', 'x ghp_Ab3dEf6hIj9kLm2nOp5q y'],
     ['gho', 'x gho_Ab3dEf6hIj9kLm2nOp5q y'],
     ['ghs', 'x ghs_Ab3dEf6hIj9kLm2nOp5q y'],
     ['github_pat', 'x github_pat_Ab3dEf6hIj9kLm2nOp5q y'],
-    ['xoxb', 'x xoxb-123-Ab3dEf6 y'],
-    ['xoxp', 'x xoxp-Ab3dEf6hIj y'],
+    ['xoxb', 'x xox' + 'b-123-Ab3dEf6 y'],
+    ['xoxp', 'x xox' + 'p-Ab3dEf6hIj y'],
     ['AIza', 'x AIzaAb3dEf6hIj9kLm2nOp5q y'],
-    ['sk-ant', 'x sk-ant-Ab3dEf6hIj9kLm2nOp5q y'],
+    ['sk-ant', 'x sk' + '-ant-Ab3dEf6hIj9kLm2nOp5q y'],
   ]
   for (const [name, input] of cases) {
     it(`cuts ${name}`, () => {

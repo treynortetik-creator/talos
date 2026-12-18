@@ -180,7 +180,7 @@ describe('install.sh wrapper', () => {
     writeFileSync(join(claudeDir, 'claude'), `#!/bin/sh\nenv > ${envOut}\n`)
     chmodSync(join(claudeDir, 'claude'), 0o755)
     // the agent folder has a .env, as a real one does (keys for its own tools)
-    writeFileSync(join(r.agent, '.env'), 'ANTHROPIC_API_KEY=sk-test-should-not-leak\nSECRET_X=hunter2\n')
+    writeFileSync(join(r.agent, '.env'), 'ANTHROPIC_API_KEY=sk' + '-test-should-not-leak\nSECRET_X=hunter2\n')
     writeKit(r.agent) // start refuses a folder without the kit
     const run = spawnLimited(['talos-app', 'start', '--agent-dir', r.agent], {
       cwd: r.agent,

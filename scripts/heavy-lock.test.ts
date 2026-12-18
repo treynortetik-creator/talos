@@ -740,6 +740,7 @@ describe('the gate and the Swift suites take the heavy lock', () => {
     cpSync(join(here, 'gate'), join(T, 'scripts/gate'), { recursive: true })
     cpSync(join(here, 'talos-machine.sh'), join(T, 'scripts/talos-machine.sh'))
     writeFileSync(join(T, 'scripts/check-no-personal.sh'), 'exit 0\n')
+    writeFileSync(join(T, 'scripts/check-token-shapes.sh'), 'exit 0\n')
     writeFileSync(join(T, 'scripts/thing.sh'), 'x\n')
     writeFileSync(join(T, 'scripts/thing.test.ts'), "const s = 'scripts/thing.sh'\n")
     mkdirSync(join(T, 'node_modules/.bin'), { recursive: true })

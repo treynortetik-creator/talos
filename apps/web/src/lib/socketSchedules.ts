@@ -7,6 +7,8 @@ import {
   HEARTBEAT_TEST_WAIT_MS,
   newUlid,
   parseScheduleSnapshot,
+  RESTART_SCHEDULER_ANSWER_MS,
+  RESTART_SCHEDULER_FEATURE,
   SCHEDULES_ANSWER_MS,
   SCHEDULES_FEATURE,
   SCHEDULES_FEATURE_V2,
@@ -14,7 +16,7 @@ import {
   type ScheduleDetailT,
   type ScheduleSnapshotT,
 } from '@talos-app/protocol'
-import { TalosClientError } from './client.ts'
+import { NotSentError, TalosClientError } from './client.ts'
 import type { SchedulesClient, SchedulesSlice } from './schedulesClient.ts'
 
 export const NO_ANSWER_MS = SCHEDULES_ANSWER_MS
@@ -44,7 +46,7 @@ export function refusedForUnknownField(e: unknown): boolean {
 
 export type SocketSchedulesDeps = {
   /** Signs, sends and waits for `ack` or `error` (card.resolve's path). The frame may carry its own `id`. */
-  sendAndWait(frame: Record<string, unknown>): Promise<unknown>
+  sendAndWait(frame: Record<string, unknown>, waitMs?: number): Promise<unknown>
   /** Subscribe to a frame the relay routes back to this socket. */
   on(type: ListenType, cb: (f: Record<string, unknown>) => void): () => void
   getSlice(): SchedulesSlice
@@ -81,10 +83,12 @@ export function createSocketSchedules(d: SocketSchedulesDeps): SchedulesClient {
   }
 
   /** `sendAndWait`, with the relay's silence reported as the Mac's: "Your Mac didn't answer". */
-  const wait = async (frame: Record<string, unknown>) => {
+  const wait = async (frame: Record<string, unknown>, waitMs?: number) => {
     try {
-      await d.sendAndWait(frame)
+      await (waitMs === undefined ? d.sendAndWait(frame) : d.sendAndWait(frame, waitMs))
     } catch (e) {
+      // Never sent ("You're offline."): the frame went nowhere, so it is not a Mac that stayed silent.
+      if (e instanceof NotSentError) throw e
       if (e instanceof TalosClientError && e.code === 'internal') throw new TalosClientError('internal', 'no_answer')
       throw e
     }
@@ -239,7 +243,35 @@ export function createSocketSchedules(d: SocketSchedulesDeps): SchedulesClient {
     },
     async controlSchedule(action, id) {
       gate()
-      await wait({ type: 'schedule.control', action, schedule_id: id })
+      // An older relay turns the frame away, so the relay has to list it. The bridge's hello has no room for another flag (64 is the
+      // cap), so an older Mac is found out by its answer: it does not know the action and answers bad_frame.
+      if (action === 'restart_scheduler' && !d.relayFeatures?.()?.includes(RESTART_SCHEDULER_FEATURE))
+        throw new TalosClientError(
+          'scheduler_unavailable',
+          'Update your Talos server to restart the scheduler from here.',
+        )
+      try {
+        await wait(
+          { type: 'schedule.control', action, schedule_id: id },
+          action === 'restart_scheduler' ? RESTART_SCHEDULER_ANSWER_MS : undefined,
+        )
+      } catch (e) {
+        if (action === 'restart_scheduler' && e instanceof TalosClientError) {
+          // An older Mac turns the unknown action away as a bad frame: that, and only that, means "update your Mac".
+          if (e.code === 'bad_frame')
+            throw new TalosClientError(
+              'scheduler_unavailable',
+              "Your Mac didn't answer. If Talos on your Mac is out of date, update it, then try again.",
+            )
+          // Silence past the bridge's own worst case: the Mac is slow or busy, and the restart may still land.
+          if (e.message === 'no_answer')
+            throw new TalosClientError(
+              'scheduler_unavailable',
+              'Your Mac is slow to answer. The restart may still have worked: check the banner in a minute.',
+            )
+        }
+        throw e
+      }
     },
     async testHeartbeat(config, opts) {
       gate()

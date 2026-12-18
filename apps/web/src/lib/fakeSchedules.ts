@@ -228,7 +228,9 @@ export function createFakeSchedules(d: FakeSchedulesDeps): FakeSchedulesClient {
           issues:
             action === 'resume_all'
               ? snapshot.health.issues.filter((i) => i.code !== 'paused_all')
-              : snapshot.health.issues,
+              : action === 'restart_scheduler'
+                ? snapshot.health.issues.filter((i) => i.code !== 'tick_missing')
+                : snapshot.health.issues,
           state: action === 'resume_all' && snapshot.health.state === 'paused' ? 'ok' : snapshot.health.state,
         },
         schedules: snapshot.schedules.map((s) =>

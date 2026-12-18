@@ -128,5 +128,7 @@ export interface SchedulerAdapter {
   sessionPrompt(id: string): Promise<SessionPromptResult>
   health(): Promise<SchedulerHealthT>
   retryHeadless(): Promise<{ ok: boolean; text: string }>
+  /** Bring the scheduler's tick back (launchd / systemd), as the owner's signed request. */
+  restartScheduler(): Promise<{ ok: boolean; text: string }>
   watchPaths(): string[]
 }

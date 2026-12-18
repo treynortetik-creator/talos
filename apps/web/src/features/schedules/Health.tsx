@@ -95,9 +95,13 @@ export function FixSheet({
 }) {
   const client = useTalosClient()
   const macOnline = useTalos((s) => s.presence.bridge_online)
+  // the bridge cannot restart the scheduler on a Windows PC (restart-tick.ts), so the button is not offered there
+  const host = useHost()
   const [confirming, setConfirming] = useState(false)
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<string | null>(null)
+  // Restart has its own answer: sharing one with Retry showed a restart answer under both buttons.
+  const [restartResult, setRestartResult] = useState<string | null>(null)
 
   const retry = async () => {
     setBusy(true)
@@ -115,6 +119,27 @@ export function FixSheet({
       setBusy(false)
     }
   }
+  const restart = async () => {
+    setBusy(true)
+    setRestartResult(null)
+    try {
+      await client.schedules.controlSchedule('restart_scheduler', null)
+      // A restart leaves a run that is already going alone, so a stuck one is still there: say so instead of promising it is gone.
+      setRestartResult(
+        banner.code === 'run_hung'
+          ? 'Your scheduler was restarted, but the stuck run is still going. Stop that run itself (its process is named in the steps above), then check back.'
+          : 'Restarted. Your scheduler is checking in again. The banner updates when it has.',
+      )
+      void refreshSchedules(client)
+    } catch (e) {
+      // the bridge words these with "Your Mac"; a Linux or Windows owner reads their own computer
+      const w = placeWords(refusalWords(e), host)
+      setRestartResult(w)
+      onNotice(w)
+    } finally {
+      setBusy(false)
+    }
+  }
   return (
     <Sheet
       open={open}
@@ -123,6 +148,7 @@ export function FixSheet({
         if (!o) {
           setConfirming(false)
           setResult(null)
+          setRestartResult(null)
         }
       }}
     >
@@ -143,6 +169,18 @@ export function FixSheet({
         ) : (
           <p className="mt-3 text-md">Your scheduler didn't say how to fix this. Check it on your Mac.</p>
         )}
+        {banner.restart && host !== 'windows' ? (
+          <div className="mt-4 space-y-2 border-t border-line pt-3">
+            <Button variant="outline" disabled={busy || !macOnline} onClick={restart}>
+              Restart scheduler
+            </Button>
+            {restartResult ? (
+              <p role="status" data-testid="restart-result" className="text-sm text-text-2">
+                {restartResult}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
         {banner.retry ? (
           <div className="mt-4 space-y-2 border-t border-line pt-3">
             {confirming ? (

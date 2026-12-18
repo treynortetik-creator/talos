@@ -2,9 +2,9 @@
 // model, no real folder: the plan is a small fake of the CLI's, and the store is in memory (store.test.ts has the file).
 
 import { afterEach, describe, expect, it, spyOn } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { mkdtempSync as debtTmp, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir as debtTmpRoot, tmpdir } from 'node:os'
+import { join as debtJoin, join } from 'node:path'
 import {
   DEFAULT_IDLE_PARK_MIN,
   WORKER_BACKOFF_S,
@@ -29,6 +29,8 @@ import {
   sdkToolUse,
   startCanUseTool,
 } from '@talos-app/testkit'
+import { openHistory as debtHistory } from '../../src/history-store.ts'
+import { withDebt } from '../../src/reply-debt.ts'
 import { runEnded } from '../../src/router/reasons.ts'
 import {
   CANCELLED_MESSAGE,
@@ -112,6 +114,8 @@ function rig(
     trace?: SdkThreadPort['trace']
     /** Who shows tool asks: filled in with the asks and withdrawals it saw. */
     toolAsks?: { asked: ToolAsk[]; withdrawn: string[] }
+    /** The Talos home the port names (default: a folder that does not exist). */
+    home?: string
   } = {},
 ) {
   const clock = fakeClock()
@@ -175,7 +179,7 @@ function rig(
         cwd: r.thread.cwd,
       }
     },
-    ...hostPart(),
+    ...hostPart(o.home),
     ...(o.sealOk ? { sealOk: o.sealOk } : {}),
     loginEnv: () => ({ PATH: '/usr/bin', HOME: '/home/alex' }),
     sessionSaved: () => o.saved ?? true,
@@ -1377,7 +1381,11 @@ describe('fleet_send is pre-allowed for the fleet lead thread only', () => {
     await flush()
     const [lead, other] = r.sdk.children
     expect(lead?.options.allowedTools).toContain('mcp__talos-app__fleet_send')
-    expect(other?.options.allowedTools).toEqual(['mcp__talos-app__read_inbound', 'mcp__talos-app__reply'])
+    expect(other?.options.allowedTools).toEqual([
+      'mcp__talos-app__read_inbound',
+      'mcp__talos-app__reply',
+      'mcp__talos-app__no_answer',
+    ])
   })
 })
 
@@ -2928,5 +2936,223 @@ describe('a stream that ends without a result or an exception', () => {
     } finally {
       done()
     }
+  })
+})
+
+// ---- the reply debt at the end of a thread session's turn (#2058) ----
+describe('reply debt at the end of a thread turn (#2058)', () => {
+  const OWNER_MSG = { trust: 'owner', kind: 'text' }
+  const withHome = () => {
+    const home = debtTmp(debtJoin(debtTmpRoot(), 'talos-debt-'))
+    debtHistory(debtJoin(home, 'history.sqlite')).close()
+    return home
+  }
+  const arm = (r: ReturnType<typeof mk>, home: string, id: string) =>
+    withDebt(
+      home,
+      () => r.clock.now(),
+      (d) => d.arm('trip', 'trip', id, 'Is the Ferris Quay boat booked?', OWNER_MSG),
+      false,
+    )
+  const readsInbox = (c: ReturnType<ReturnType<typeof mk>['sdk']['last']>) =>
+    c.say({
+      type: 'assistant',
+      parent_tool_use_id: null,
+      message: { content: [{ type: 'tool_use', id: 'tu-read', name: 'mcp__talos-app__read_inbound', input: {} }] },
+    } as never)
+  const state = (r: ReturnType<typeof mk>, home: string, id: string) =>
+    withDebt(
+      home,
+      () => r.clock.now(),
+      (d) => d.get(id)?.state,
+      undefined,
+    )
+
+  it('gives a thread that read a message and ended silent one more pass, then marks the row due, never a second pass', async () => {
+    const home = withHome()
+    const r = mk({ home })
+    await r.runner.notify('trip')
+    const c = r.sdk.last()
+    await flush()
+    c.say({ type: 'system', subtype: 'init', session_id: SID(1) })
+    readsInbox(c)
+    arm(r, home, 'm_one')
+    c.finishTurn()
+    await flush()
+    expect(state(r, home, 'm_one')).toBe('nudged')
+    expect(r.runner.stateOf('trip')).toBe('running') // the extra pass is its own turn
+    expect(JSON.stringify(c.inputs)).toContain('call no_answer instead')
+    const typed = c.inputs.length
+    c.finishTurn()
+    await flush()
+    expect(state(r, home, 'm_one')).toBe('due')
+    expect(c.inputs.length).toBe(typed)
+    expect(r.runner.stateOf('trip')).toBe('idle')
+  })
+
+  it('does not nudge a thread whose message was answered, or whose turn failed', async () => {
+    const home = withHome()
+    const r = mk({ home })
+    await r.runner.notify('trip')
+    const c = r.sdk.last()
+    await flush()
+    c.say({ type: 'system', subtype: 'init', session_id: SID(1) })
+    readsInbox(c)
+    arm(r, home, 'm_two')
+    withDebt(
+      home,
+      () => r.clock.now(),
+      (d) => d.settle('trip'),
+      0,
+    )
+    c.finishTurn()
+    await flush()
+    expect(r.runner.stateOf('trip')).toBe('idle')
+    arm(r, home, 'm_three')
+    await r.runner.notify('trip')
+    readsInbox(c)
+    c.finishTurn({ is_error: true, api_error_status: 500, terminal_reason: 'api_error' } as never)
+    await flush()
+    expect(state(r, home, 'm_three')).toBe('open')
+    expect(r.runner.stateOf('trip')).toBe('idle')
+  })
+
+  it('a turn the owner stopped is not given an extra pass, and its row is given up', async () => {
+    const home = withHome()
+    const r = mk({ home })
+    await r.runner.notify('trip')
+    const c = r.sdk.last()
+    await flush()
+    c.say({ type: 'system', subtype: 'init', session_id: SID(1) })
+    readsInbox(c)
+    arm(r, home, 'm_stop')
+    const turn = r.runner.entryOf('trip')?.turn_started_at
+    expect(turn).toBeTruthy()
+    const typed = c.inputs.length
+    await r.runner.interrupt('trip', turn as string)
+    c.finishTurn({ subtype: 'error_during_execution' } as never) // what the real Stop leaves
+    await flush()
+    expect(state(r, home, 'm_stop')).toBe('abandoned')
+    expect(c.inputs.length).toBe(typed)
+    expect(JSON.stringify(c.inputs)).not.toContain('no_answer')
+  })
+
+  it('a newer owner message already owed wins: no extra pass at this end, the row waits for the next one', async () => {
+    const home = withHome()
+    const r = mk({ home })
+    await r.runner.notify('trip')
+    const c = r.sdk.last()
+    await flush()
+    c.say({ type: 'system', subtype: 'init', session_id: SID(1) })
+    readsInbox(c)
+    arm(r, home, 'm_newer')
+    await r.runner.notify('trip') // one steer
+    await r.runner.notify('trip') // and one pointer owed after it
+    await flush()
+    c.finishTurn() // the steer's turn: held
+    await flush()
+    readsInbox(c) // the steer's turn reads and answers nothing
+    c.finishTurn() // its end: the owed pointer goes in, not the extra pass
+    await flush()
+    expect(state(r, home, 'm_newer')).toBe('open')
+    expect(JSON.stringify(c.inputs)).not.toContain('no_answer')
+    readsInbox(c) // the pointer's turn reads, answers nothing, and ends: now the row is owed its extra pass
+    c.finishTurn()
+    await flush()
+    expect(state(r, home, 'm_newer')).toBe('nudged')
+    expect(JSON.stringify(c.inputs)).toContain('call no_answer instead')
+  })
+
+  it('a background sub-agent still running holds the extra pass', async () => {
+    const home = withHome()
+    const r = mk({ home })
+    await r.runner.notify('trip')
+    const c = r.sdk.last()
+    await flush()
+    c.say({ type: 'system', subtype: 'init', session_id: SID(1) })
+    c.say({
+      type: 'system',
+      subtype: 'task_started',
+      task_id: 'a1',
+      task_type: 'local_agent',
+      is_backgrounded: true,
+      description: 'a made-up job',
+      tool_use_id: 'tool-a1',
+    } as never)
+    readsInbox(c)
+    arm(r, home, 'm_bg')
+    const typed = c.inputs.length
+    c.finishTurn()
+    await flush()
+    expect(state(r, home, 'm_bg')).toBe('open')
+    expect(c.inputs.length).toBe(typed)
+    expect(r.runner.stateOf('trip')).toBe('idle')
+  })
+  it('an approval card for a tool is not an answer: a read left unanswered is still given its extra pass (R1-2)', async () => {
+    const home = withHome()
+    const t = { asked: [] as ToolAsk[], withdrawn: [] as string[] }
+    const r = mk({ home, toolAsks: t })
+    await r.runner.notify('trip')
+    const c = r.sdk.last()
+    await flush()
+    c.say({ type: 'system', subtype: 'init', session_id: SID(1) })
+    readsInbox(c)
+    arm(r, home, 'm_card')
+    const approval = startCanUseTool(c.canUseTool as never, 'Bash', { command: 'git status' })
+    expect(t.asked).toHaveLength(1)
+    const ask = t.asked[0] as ToolAsk
+    r.runner.asksOf('trip')?.answer(ask.toolUseID, ask.nonce, 'accept')
+    expectAllow(await approval.answer)
+    c.finishTurn()
+    await flush()
+    expect(state(r, home, 'm_card')).toBe('nudged')
+    expect(JSON.stringify(c.inputs)).toContain('call no_answer instead')
+  })
+  const subagent = (c: ReturnType<ReturnType<typeof mk>['sdk']['last']>, background: boolean) =>
+    c.say({
+      type: 'system',
+      subtype: 'task_started',
+      task_id: 'a1',
+      task_type: 'local_agent',
+      is_backgrounded: background,
+      description: 'a made-up job',
+      tool_use_id: 'tool-a1',
+    } as never)
+
+  it('a sub-agent of a child that ended does not hold the turn ends of the next child (R1-1)', async () => {
+    const home = withHome()
+    const r = mk({ home })
+    await r.runner.notify('trip')
+    const c = r.sdk.last()
+    await flush()
+    c.say({ type: 'system', subtype: 'init', session_id: SID(1) })
+    subagent(c, true) // still running when its child goes away
+    await r.runner.restart('trip', false)
+    await r.runner.notify('trip')
+    await flush()
+    const c2 = r.sdk.last()
+    expect(c2).not.toBe(c)
+    c2.say({ type: 'system', subtype: 'init', session_id: SID(1) })
+    readsInbox(c2)
+    arm(r, home, 'm_again')
+    c2.finishTurn()
+    await flush()
+    expect(state(r, home, 'm_again')).toBe('nudged')
+    expect(JSON.stringify(c2.inputs)).toContain('call no_answer instead')
+  })
+
+  it('a foreground sub-agent cannot outlive its turn: the turn that started it is judged as ended (R1-1)', async () => {
+    const home = withHome()
+    const r = mk({ home })
+    await r.runner.notify('trip')
+    const c = r.sdk.last()
+    await flush()
+    c.say({ type: 'system', subtype: 'init', session_id: SID(1) })
+    subagent(c, false)
+    readsInbox(c)
+    arm(r, home, 'm_fg')
+    c.finishTurn()
+    await flush()
+    expect(state(r, home, 'm_fg')).toBe('nudged')
   })
 })

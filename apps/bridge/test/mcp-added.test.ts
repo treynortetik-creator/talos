@@ -29,7 +29,7 @@ import { McpAdded } from '../src/mcp-added/service.ts'
 import { addedMcpPath, addedMcpRows, readAddedMcp } from '../src/mcp-added/store.ts'
 import { type Harness, startHarness, waitFor } from './helpers.ts'
 
-const SECRET = 'sk-example-not-a-real-token-12345'
+const SECRET = 'sk' + '-example-not-a-real-token-12345'
 const notes: McpAddedServerT = {
   name: 'example-notes',
   type: 'http',

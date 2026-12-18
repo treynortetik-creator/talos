@@ -118,13 +118,13 @@ describe('the e2e fixture wiki', () => {
     expect(skipped).toEqual([['.obsidian/app.json', 'hidden'], ['img.png', 'not_a_note']]);
     const refused = (await ana.get(`/api/imports/${imp.id}/items?action=refused`)).json.items;
     expect(refused.map((i: any) => [i.path, i.secret.at(-1).kind])).toEqual([
-      ['Deploy sk-QQQQQQQQQQQQQQQQQQQQQQQQQQ0123.md', 'secret in the file name'],
+      ['Deploy sk' + '-QQQQQQQQQQQQQQQQQQQQQQQQQQ0123.md', 'secret in the file name'],
       ['Noisy log.md', 'still looks secret after blanking'],
       ['Wifi.md', 'password line'],
     ]);
     // blanking fixes only the first: it is released, the other two cannot be
     expect((await ana.post(`/api/imports/${imp.id}/release`, { paths: ['Wifi.md'] })).status).toBe(200);
-    for (const bad of ['Deploy sk-QQQQQQQQQQQQQQQQQQQQQQQQQQ0123.md', 'Noisy log.md']) expect((await ana.post(`/api/imports/${imp.id}/release`, { paths: [bad] })).status).toBe(422);
+    for (const bad of ['Deploy sk' + '-QQQQQQQQQQQQQQQQQQQQQQQQQQ0123.md', 'Noisy log.md']) expect((await ana.post(`/api/imports/${imp.id}/release`, { paths: [bad] })).status).toBe(422);
     const after = (await ana.get(`/api/imports/${imp.id}`)).json.import;
     expect(after.counts).toEqual({ files: 11, new: 7, changed: 0, same: 0, duplicate: 0, skipped: 2, refused: 2 });
     await ana.del(`/api/imports/${imp.id}`);

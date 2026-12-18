@@ -700,7 +700,8 @@ BEFORE_VERSION="$(plist_version "$DEST/Talos.app")"
 chronos_refresh() {
   local script="$CHECKOUT/apps/chronos/refresh-live.sh"
   [ -f "$script" ] && [ ! -L "$script" ] || return 0
-  "$BASH_BIN" "$script" </dev/null || true
+  # nobody reads this output (it goes to the apply log): the scheduler must not mark an old-clone notice as told
+  CHRONOS_OLD_CLONE_UNSEEN=1 "$BASH_BIN" "$script" </dev/null || true
   return 0
 }
 # Whether the new app is in place: known from the bundle itself, so a swap stopped in the middle of install.sh (after its rename,

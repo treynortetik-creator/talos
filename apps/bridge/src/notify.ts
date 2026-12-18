@@ -15,6 +15,7 @@ import {
   toHex,
   wrapExternal,
 } from '@talos-app/protocol'
+import { isSystemNote } from './digest-copies.ts'
 import { WAKE_STEPS } from './heartbeat/prompt.ts'
 import { say } from './owner-words.ts'
 import { cutToUnits } from './share/shortcut.ts'
@@ -374,11 +375,19 @@ export function hookEventNotification(a: {
 export function hookDigestNotification(a: {
   thread: ThreadRef
   frame: Extract<Frame, { type: 'hook.digest' }>
+  /** Ids of the events this bridge kept a copy of (digest-copies.ts). Absent: every listed id is offered (the on-demand digest). */
+  kept?: ReadonlySet<string>
 }): Notification {
+  let offered = false
   const lines = a.frame.events.slice(0, 200).map((e) => {
     const who = e.actor.name ?? e.actor.email ?? e.actor.id
+    // The id leads the line so a long title can never cut it off. The relay's own notes name nothing to fetch.
+    // A work item may be gone from the relay, so without a kept copy the line says it cannot be fetched.
+    const fetchable = a.kept ? a.kept.has(e.id) || !e.work : true
+    const tag = isSystemNote(e) ? '' : fetchable ? `${e.id} ` : '(can no longer be fetched) '
+    if (tag && fetchable) offered = true
     return sanitizeExternal(
-      `${e.ts} ${sourceLabel(e.source)} ${e.kind}${e.priority === 'high' ? ' [high]' : ''}${who ? ` from ${who}` : ''}: ${e.title}`,
+      `${tag}${e.ts} ${sourceLabel(e.source)} ${e.kind}${e.priority === 'high' ? ' [high]' : ''}${who ? ` from ${who}` : ''}: ${e.title}`,
       300,
     ).replace(/[\r\n]+/g, ' ')
   })
@@ -394,6 +403,7 @@ export function hookDigestNotification(a: {
   const body = [
     `Window: ${a.frame.window.start} to ${a.frame.window.end}`,
     ...(counts ? [`Counts: ${sanitizeExternal(counts, 500).replace(/[\r\n]+/g, ' ')}`] : []),
+    ...(offered ? ['To read an item, call inbox_raw with the id at the start of its line.'] : []),
     ...lines,
   ].join('\n')
   const content = [

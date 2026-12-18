@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { FRAME_TABLE } from '../src/frame-table.ts'
 import {
   buildPushPayload,
   CHANNEL_KINDS,
@@ -173,6 +174,10 @@ describe('schedule frames (S2.2)', () => {
     expect(parseFrame({ ...f, action: 'pause_all', schedule_id: null }).ok).toBe(true)
     expect(parseFrame({ ...f, action: 'retry_headless', schedule_id: 'daily-digest' }).ok).toBe(false)
     expect(parseFrame({ ...f, action: 'reboot', schedule_id: null }).ok).toBe(false)
+    // #2039: Restart scheduler is a global action, signed by the owner like every other schedule.control
+    expect(parseFrame({ ...f, action: 'restart_scheduler', schedule_id: null }).ok).toBe(true)
+    expect(parseFrame({ ...f, action: 'restart_scheduler', schedule_id: 'daily-digest' }).ok).toBe(false)
+    expect(FRAME_TABLE['schedule.control']).toMatchObject({ signed: 'owner' })
   })
   it('schedule.run_now: where is default or session, again is required', () => {
     const f = fixtures['schedule.run_now'] as Record<string, unknown>

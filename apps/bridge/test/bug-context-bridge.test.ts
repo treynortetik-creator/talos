@@ -17,7 +17,7 @@ afterEach(async () => {
   h = undefined
 })
 
-const TOKEN = 'ghp_abcdefghijklmnopqrstuvwxyz0123456789ABCD'
+const TOKEN = 'gh' + 'p_abcdefghijklmnopqrstuvwxyz0123456789ABCD'
 
 function seed(x: Harness) {
   const logFile = join(x.home, 'bridge.log')

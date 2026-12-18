@@ -198,6 +198,7 @@ Two mitigations, both used here:
 
 ```bash
 bin/chronos list              # your jobs, on | paused | disabled, and their next fire times
+bin/chronos doctor            # is the tick loaded and recent, is Chronos paused, is a run stuck, and the one next step (exit 0 = healthy)
 ```
 
 1. Open the UI, open **Daily Summary**, read its prompt, tick **Enabled**, save.

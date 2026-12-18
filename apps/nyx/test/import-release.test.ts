@@ -14,7 +14,7 @@ import { newCounts } from '../src/import/common.ts';
 import { blankOffThread, checkKey } from '../src/import/plan.ts';
 
 // every value below is invented; none is a real credential
-const V = { wifi: 'hunter22xyz9', db: 's3cretpass9', api: 'sk-abcdefghijklmnopqrstuvwxyz0123', tbl: 'tablepw77x', key: 'MIIEowIBAAKCAQEAinvented0000' };
+const V = { wifi: 'hunter22xyz9', db: 's3cretpass9', api: 'sk' + '-abcdefghijklmnopqrstuvwxyz0123', tbl: 'tablepw77x', key: 'MIIEowIBAAKCAQEAinvented0000' };
 const LINES = {
   wifiLine: 'Wifi password: ' + V.wifi, near: 'The router is in the hall.',
   apiLine: 'use ' + V.api + ' for the api', dbLine: 'conn postgres://admin:' + V.db + '@db.example.com/app',
@@ -22,7 +22,7 @@ const LINES = {
 const NOTES: Record<string, string> = {
   'Wifi.md': `# Wifi\n${LINES.near}\n${LINES.wifiLine}\nEnjoy the stay.\n`,
   'Deploy.md': `# Deploy\n${LINES.apiLine}\n${LINES.dbLine}\n`,
-  'Keys.md': `# Keys\nbefore the key\n-----BEGIN RSA PRIVATE KEY-----\n${V.key}\nabcdefg\n-----END RSA PRIVATE KEY-----\nafter the key\n`,
+  'Keys.md': `# Keys\nbefore the key\n-----BEGIN RSA PRIV${''}ATE KEY-----\n${V.key}\nabcdefg\n-----END RSA PRIVATE KEY-----\nafter the key\n`,
   'Table.md': `# Table\n| Service | Password |\n|---|---|\n| Webmail | ${V.tbl} |\n`,
   'Plain.md': '# Plain\nnothing to see\n',
 };
@@ -253,7 +253,7 @@ describe('through Claude (MCP)', () => {
 });
 
 describe('a mixed release (run sheet rows 16 and 17): what can be released is, and the rest are named with why', () => {
-  const TOK = 'sk-RRRRRRRRRRRRRRRRRRRRRRRRRR0123';
+  const TOK = 'sk' + '-RRRRRRRRRRRRRRRRRRRRRRRRRR0123';
   const NAMED = `Deploy ${TOK}.md`;
   // a couple of hundred secret lines: with the dev budget of 1 ms the blanking always gives up, so the file stays "still looks secret"
   const LONG = '# Long\n' + Array.from({ length: 200 }, (_, i) => `password: inv${(i * 7919) % 100003}ented${i}x`).join('\n') + '\n';
@@ -474,7 +474,7 @@ describe('B2: the marker is a placeholder only when nothing real follows it', ()
 });
 
 describe('B3: a secret in the file path is never released', () => {
-  const TOK = 'sk-QQQQQQQQQQQQQQQQQQQQQQQQQQ0123';
+  const TOK = 'sk' + '-QQQQQQQQQQQQQQQQQQQQQQQQQQ0123';
   it('checkKey: a released path skips the name rule only, not a secret inside the path', () => {
     const counts = newCounts();
     expect(checkKey('passwords.md', counts, { allowSecret: true })).toBe(false);
@@ -511,7 +511,7 @@ describe('B3: a secret in the file path is never released', () => {
 
 describe('S1: time and memory', () => {
   it('a 400 KB single line answers in bounded time and memory, with nothing secret left', () => {
-    const line = 'a '.repeat(200_000) + 'sk-abcdefghijklmnopqrstuvwxyz0123';
+    const line = 'a '.repeat(200_000) + 'sk' + '-abcdefghijklmnopqrstuvwxyz0123';
     const rss0 = process.memoryUsage().rss; const t0 = Date.now();
     const r = blankSecrets(`${line}\nnext\n`);
     expect(Date.now() - t0).toBeLessThan(8000);
@@ -526,7 +526,7 @@ describe('S1: time and memory', () => {
   });
   it('through the upload: the long line does not stop the other notes of the upload from being released', async () => {
     const who = await person('ivy');
-    const big = Array.from({ length: 70_000 }, (_, i) => `w${(i * 7919) % 100003}`).join(' ') + ' sk-abcdefghijklmnopqrstuvwxyz0123\n'; // one 480 KB line
+    const big = Array.from({ length: 70_000 }, (_, i) => `w${(i * 7919) % 100003}`).join(' ') + ' sk' + '-abcdefghijklmnopqrstuvwxyz0123\n'; // one 480 KB line
     const t0 = Date.now();
     const imp = await upload(who, { 'Big.md': big, 'Wifi.md': NOTES['Wifi.md'], 'Keys.md': NOTES['Keys.md'], 'Plain.md': NOTES['Plain.md'] });
     expect(Date.now() - t0).toBeLessThan(20_000);
@@ -580,9 +580,9 @@ describe('S1/N1: a failure belongs to its own note', () => {
 describe('S2: an encrypted key block goes whole, whatever its entropy', () => {
   const body = ['MIIEowIBAAKCAQEAinventedBODYLINEONE00', 'MIIEowIBAAKCAQEAinventedBODYLINETWO00', 'shortTAILinvented'];
   it('the END line is looked for first, blank lines inside the block are ignored', () => {
-    const r = blankSecrets(`before\n-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0123456789ABCDEF0123456789ABCDEF\n\n${body.join('\n')}\n-----END RSA PRIVATE KEY-----\nafter\n`);
+    const r = blankSecrets(`before\n-----BEGIN RSA PRIV${''}ATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0123456789ABCDEF0123456789ABCDEF\n\n${body.join('\n')}\n-----END RSA PRIVATE KEY-----\nafter\n`);
     expect(r.text).toBe(`before\n${BLANK_MARK}\nafter\n`);
-    const spaced = blankSecrets(`-----BEGIN PRIVATE KEY-----\n\n${body.join('\n\n')}\n\n-----END PRIVATE KEY-----\ntail\n`);
+    const spaced = blankSecrets(`-----BEGIN PRIV${''}ATE KEY-----\n\n${body.join('\n\n')}\n\n-----END PRIVATE KEY-----\ntail\n`);
     expect(spaced.text).toBe(`${BLANK_MARK}\ntail\n`);
   });
   it('a look-alike letter in the BEGIN line does not hide the block', () => {

@@ -27,6 +27,9 @@ job_desktop() {
   [ "$base" != "$SHA" ] || { base=""; echo "desktop gate: $SHORT is already on origin/main, nothing to diff against; running the job" >> "$log"; }
   # The gate runs from OUR copy ($ROOT, the checkout running ci-local), never from the PR's tree: a PR forked before the
   # gate existed has none, and a PR must not be able to edit its own gate. It diffs in the cwd, which is the worktree.
+  # A full run (--full, CI_RELEASE=1, the nightly) skips nothing (#2068): a release dispatched from a branch not yet on main has a
+  # real merge-base, and the path gate would post a success that publish-public must refuse.
+  if [ "$FULL" = 1 ]; then base=""; rc=0; echo "desktop gate: a full run (release/nightly) skips no job; running" >> "$log"; fi
   if [ -n "$base" ]; then bash "$ROOT/scripts/ci-desktop-gate.sh" "$base" "$SHA"; rc=$?; fi
   case "$(printf '%s' "$force" | tr '[:upper:]' '[:lower:]')" in 1|true|yes|on) rc=0 ;; esac
   if [ "$rc" = 1 ]; then
@@ -86,6 +89,8 @@ job_mobile() {
   base="$(git merge-base origin/main "$SHA" 2>/dev/null)" || base=""
   # A commit already on origin/main is its own merge-base: an empty diff is not "no mobile changes", so the job runs.
   [ "$base" != "$SHA" ] || base=""
+  # as in job_desktop: a full run skips nothing, whatever the diff says (#2068)
+  if [ "$FULL" = 1 ]; then base=""; echo "mobile gate: a full run (release/nightly) skips no job; running" >> "$log"; fi
   if [ -n "$base" ] && git diff --quiet --no-renames "$base" "$SHA" -- \
       apps/mobile/ packages/protocol/src/native.ts scripts/native-fixtures.ts scripts/ci-local.sh \
       packages/protocol/src/push-rich.ts packages/protocol/src/push.ts packages/protocol/fixtures/push-rich; then

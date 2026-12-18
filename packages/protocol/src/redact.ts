@@ -116,11 +116,17 @@ function redactUserFlags(t: string): string {
 export const redactLinkCodes = (text: string): string =>
   text.replace(/talos-link:[^\s"'`<>)\]}]{1,400}/gi, 'talos-link:[redacted]')
 
-export function redact(text: string, o: RedactOptions = {}): string {
-  let t = redactLinkCodes(text)
+/** The folders shown as `~` / `$TALOS_APP_HOME` (the first step of `redact`), for callers that must line text up with its redacted form. */
+export function scrubHomes(text: string, o: RedactOptions = {}): string {
+  let t = text
   // longest folder first, so $TALOS_APP_HOME (usually under ~) wins
   if (o.appHome) t = t.replace(new RegExp(escapeRe(o.appHome.replace(/\/+$/, '')), 'g'), '$TALOS_APP_HOME')
   if (o.userHome && o.userHome.length > 1) t = t.replace(new RegExp(escapeRe(o.userHome.replace(/\/+$/, '')), 'g'), '~')
+  return t
+}
+
+export function redact(text: string, o: RedactOptions = {}): string {
+  const t = scrubHomes(redactLinkCodes(text), o)
   return (
     redactUserFlags(awsPairs(t))
       // a password in a URL (scheme://user:password@host): the user and the host stay, so the report still says where. The user

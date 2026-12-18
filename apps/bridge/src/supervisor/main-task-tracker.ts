@@ -366,6 +366,17 @@ export class MainTaskTracker {
     return { live, unlisted: count > AGENT_LIMITS.rows }
   }
 
+  /**
+   * Does something still run that the turn's end waits for: a sub-agent, workflow, teammate or remote task. A plain shell command or a monitor
+   * does not hold it (as often a dev server as a wait); nothing here marks one as awaited, so none does.
+   */
+  holdsCompletion(): boolean {
+    if (!this.ready || this.gone) return false
+    for (const t of this.tasks.values())
+      if (this.stoppableRow(t) && t.kind !== 'shell' && t.kind !== 'monitor') return true
+    return false
+  }
+
   /** A live row, or one the quiet rule marked unknown while its child still runs: a turn Stop no longer kills it, so Stop must reach it. */
   private stoppableRow(t: Task): boolean {
     return isLiveAgentStatus(t.status) || t.status === 'unknown'

@@ -86,7 +86,7 @@ extension Supervisor {
   func sessionFolders() -> [String] {
     var out = [talosAppHome, config.expandedAgentDir(home: options.home)]
     if let d = probe.readFile(talosAppHome + "/config.json") {
-      out += DedicatedSettings.parse(d).threads.values.compactMap(\.cwd)
+      out += DedicatedSettings.parse(d).folders
     }
     return out.map { Self.realPath($0) ?? $0 } + options.guardsTmpRoots
   }

@@ -1,0 +1,107 @@
+// Health issue codes: severity, text and fix (S7.2), one place so the adapter stays under the size budget.
+// A fix may hold `{doctor}`: issueFor writes in the command that runs `chronos doctor` (doctor-command.ts).
+import type { HealthIssueT } from '@talos-app/protocol'
+import { say } from '../owner-words.ts'
+
+const TCC_FIX = say({
+  mac: "macOS is probably waiting for permission. 1. At the Mac, look for a dialog saying Claude Code would like to access a folder and click Allow (it may be behind other windows). 2. Or open System Settings → Privacy & Security → Files and Folders and allow it. 3. Lasting fix: keep your agent folder outside Desktop, Documents and Downloads. 4. Tap Retry background runs. Session jobs aren't affected.",
+  linux: 'A background run seems stuck. Check the run log in Schedules → Recent runs.',
+})
+
+/** S7.2: severity, text, fix per code. */
+export const ISSUES: Record<string, [HealthIssueT['severity'], string, string | null]> = {
+  session_runner_conflict: [
+    'error',
+    "Chronos's own session timers are still on, so Talos won't run jobs (to avoid running them twice).",
+    'At the Mac run `talos-app schedules adopt`, then restart your session.',
+  ],
+  paused_all: ['warn', 'Scheduler paused. Nothing runs on its own.', 'Tap Resume.'],
+  tick_missing: [
+    'error',
+    "Your scheduler hasn't checked in lately.",
+    say({
+      mac: `1. Check the Mac is awake. 2. At the Mac run \`{doctor}\`. 3. If the tick is stuck: \`launchctl kickstart -k gui/$(id -u)/io.github.chronos.tick\`.`,
+      linux: `1. Check this computer is awake. 2. On this computer run \`{doctor}\`.`,
+      windows: '1. Check this PC is awake. 2. On the PC, run Talos Setup again; it repairs the scheduler.',
+    }),
+  ],
+  launch_stalled: [
+    'warn',
+    'A background run is stuck.',
+    say({
+      mac: 'Read the run log in Schedules → Recent runs. If macOS is the cause, see "Background runs are stuck".',
+      linux: 'Read the run log in Schedules → Recent runs.',
+    }),
+  ],
+  tcc_suspected: [
+    'warn',
+    say({
+      mac: 'Background runs are stuck. macOS is probably waiting for your permission.',
+      linux: 'Background runs are stuck.',
+    }),
+    TCC_FIX,
+  ],
+  headless_blocked: [
+    'warn',
+    'Background runs are off until this is fixed. Session jobs are unaffected.',
+    `${TCC_FIX.split(' 4.')[0]} Then tap Retry background runs.`,
+  ],
+  run_hung: [
+    'error',
+    'A background run is stuck.',
+    say({
+      mac: `At the Mac run \`{doctor}\`; it lists the stuck process.`,
+      linux: `On this computer run \`{doctor}\`; it lists the stuck process.`,
+      windows: 'On the PC, run Talos Setup again; it repairs the scheduler.',
+    }),
+  ],
+  adapter_timeout: [
+    'error',
+    "The scheduler didn't answer in time.",
+    "The scheduler's files may be in a protected or cloud-synced folder that isn't available.",
+  ],
+  not_installed: [
+    'info',
+    say({ mac: 'No scheduler is installed on this Mac.', linux: 'No scheduler is installed on this computer.' }),
+    null,
+  ],
+  version_unsupported: ['warn', 'This Chronos is too old for Talos.', 'Update Chronos: `git pull && ./install.sh`.'],
+  registry_unreadable: [
+    'error',
+    "Some of your scheduler's jobs can't be read.",
+    say({
+      mac: "Fix jobs.json at the Mac or restore it from the scheduler's history.",
+      linux: "Fix jobs.json on this computer or restore it from the scheduler's history.",
+      windows: 'On the PC, run Talos Setup again; it repairs the scheduler.',
+    }),
+  ],
+  registry_synced_folder: [
+    'warn',
+    "Your scheduler's files are in a synced folder.",
+    say({
+      mac: "Move the scheduler's files to a local folder. One Mac per relay.",
+      linux: "Move the scheduler's files to a local folder. One computer per relay.",
+    }),
+  ],
+  legacy_both_runner: [
+    'warn',
+    'Jobs still have a background backup.',
+    say({
+      mac: 'At the Mac run `talos-app schedules adopt` to turn the backup off.',
+      linux: 'On this computer run `talos-app schedules adopt` to turn the backup off.',
+      windows: "Talos can't take over this schedule on a Windows PC yet.",
+    }),
+  ],
+  held_jobs: [
+    'warn',
+    'Jobs changed outside the app and are on hold.',
+    say({
+      mac: 'Open each job and review the change. After an upgrade from Chronos 0.2, run `talos-app schedules adopt` at the Mac.',
+      linux:
+        'Open each job and review the change. After an upgrade from Chronos 0.2, run `talos-app schedules adopt` on this computer.',
+      windows: 'Open each job and review the change.',
+    }),
+  ],
+  missed_recently: ['info', 'Jobs were missed in the last day.', "Missed jobs don't re-run on their own. Use Run now."],
+  truncated: ['warn', 'Only the first 200 jobs are shown.', null],
+}

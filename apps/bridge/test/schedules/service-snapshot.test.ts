@@ -217,7 +217,8 @@ describe('degraded: a scheduler that would not run', () => {
       })
       expect(issue?.code).toBe('registry_unreadable')
       expect(issue?.text).toBe(`The scheduler couldn't be run: chronos api snapshot: ${kind}: it broke`)
-      expect(issue?.fix).toMatch(/chronos doctor|Talos Setup/)
+      expect(issue?.fix).toMatch(/`\S*\/\S+ doctor`|Talos Setup/)
+      expect(issue?.fix).not.toMatch(/`chronos doctor`/)
       expect(issue?.fix).not.toContain('jobs.json')
     }
   })

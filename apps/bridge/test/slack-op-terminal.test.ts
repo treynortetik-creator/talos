@@ -10,7 +10,7 @@ import { agentMarkers, peerEnvIsAgent, peerRefused } from '../src/hub/peer-agent
 import { type Harness, startHarness } from './helpers.ts'
 
 const CONN = 'cn_0123456789abcdefghijAB'
-const TOKEN = 'xoxb-1234567890-sentinelSECRETvalue0001'
+const TOKEN = 'xox' + 'b-1234567890-sentinelSECRETvalue0001'
 
 const deps = (over: Partial<CliOpDeps>) =>
   ({

@@ -119,6 +119,30 @@ describe('a fleet lead sends and receives', () => {
   )
 })
 
+describe('a fleet send that is cut tells the sender where', () => {
+  test(
+    'the answer lists the line and kind of each cut, never the cut text, and the outbox row holds the redacted text',
+    async () => {
+      const A = await machine({ sessions: ['trip'] })
+      const B = await machine({ sessions: ['trip'] })
+      await fleetLink(A.h, B.h, { a: 'alpha', b: 'beta' })
+      const secret = 'abcd1234efgh5678ijkl9012'
+      const sent = await fsend(A.sessions.trip as Bridge, {
+        machine: 'beta',
+        type: 'TASK',
+        text: `Build the thing.\nuse API_TOKEN=${secret} for the call`,
+      })
+      expect(sent.isError, text(sent)).toBeFalsy()
+      expect(text(sent)).toContain('1 item redacted: line 2 (token). Rephrase without them if they')
+      expect(text(sent)).not.toContain(secret)
+      const row = outbox(A.h)[0]
+      expect(row?.body).not.toContain(secret)
+      expect(row?.body).toContain('[redacted]')
+    },
+    LONG,
+  )
+})
+
 describe('only the fleet lead may send', () => {
   test(
     'a thread session without the flag is refused with a plain line, and nothing is queued; so is the main session',

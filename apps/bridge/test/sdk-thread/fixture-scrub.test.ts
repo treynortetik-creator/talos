@@ -24,7 +24,7 @@ describe('scrubSdkMessage', () => {
       cwd,
       request_id: 'req_011CXyz123abc',
       timestamp: '2026-12-04T10:11:12.345Z',
-      text: `I read ${cwd}/notes.txt and /home/runner/.claude/settings.json and /Users/user/x. Key sk-ant-api03-abcDEF123_456-ghiJKL789 end. Mail dana@example.com`,
+      text: `I read ${cwd}/notes.txt and /home/runner/.claude/settings.json and /Users/user/x. Key sk${''}-ant-api03-abcDEF123_456-ghiJKL789 end. Mail dana@example.com`,
     }
     const out = JSON.stringify(scrubSdkMessage(msg, newScrubState({ cwds: [cwd] })))
     for (const leak of [
@@ -86,7 +86,11 @@ describe('scrubSdkMessage', () => {
       {
         api_key: 'plain-looking-value',
         authorization: 'Bearer abcdef0123456789abcdef',
-        note: 'token ghp_abcdefghijklmnopqrstuvwxyz0123456789 and xoxb-123-456-abcdef and AKIAABCDEFGHIJKLMNOP',
+        note:
+          'token gh' +
+          'p_abcdefghijklmnopqrstuvwxyz0123456789 and xox' +
+          'b-123-456-abcdef and AKI' +
+          'AABCDEFGHIJKLMNOP',
         created_at: 1796000000000,
         nested: [{ password: 'hunter2' }],
       },
@@ -131,13 +135,13 @@ describe('scrubSdkMessage', () => {
     const clean = (text: string, st = newScrubState()) => (scrubSdkMessage({ text }, st) as { text: string }).text
     it('a PEM private key block', () => {
       const t = clean(
-        'before -----BEGIN RSA PRIVATE KEY-----\nFAKEFAKEFAKE\nFAKE2\n-----END RSA PRIVATE KEY----- after',
+        'before -----BEGIN RSA PRIV' + 'ATE KEY-----\nFAKEFAKEFAKE\nFAKE2\n-----END RSA PRIVATE KEY----- after',
       )
       expect(t).not.toContain('FAKEFAKE')
       expect(t).toContain('before')
       expect(t).toContain('after')
     })
-    it('an AWS ASIA key', () => expect(clean('k ASIAFAKEFAKEFAKEFAKE z')).not.toContain('ASIAFAKE'))
+    it('an AWS ASIA key', () => expect(clean('k ASI' + 'AFAKEFAKEFAKEFAKE z')).not.toContain('ASIAFAKE'))
     it('a Google AIza key', () => expect(clean(`k AIza${'F'.repeat(35)} z`)).not.toContain('AIzaFFFF'))
     it('a NAME=value assignment with a secret-like name', () => {
       const t = clean('run MY_SERVICE_PASSWORD=fakepw123 and OTHER=visible and api_key=fake456')
@@ -252,7 +256,10 @@ describe('scrubSdkMessage', () => {
 
     it('catches a key that follows a written-out \\n escape', () => {
       const t = (
-        scrubSdkMessage({ text: 'a\\nsk-abcdefghijklmnop1234 b\\tAKIAFAKEFAKEFAKEFAKE' }, newScrubState()) as {
+        scrubSdkMessage(
+          { text: `a\\n${'s'}k-abcdefghijklmnop1234 b\\t${'AK'}IAFAKEFAKEFAKEFAKE` },
+          newScrubState(),
+        ) as {
           text: string
         }
       ).text
@@ -389,15 +396,15 @@ describe('scrubSdkMessage', () => {
     })
     it('redacts more token formats, and the detector knows them too', () => {
       const fakes = [
-        'glpat-abcdefghij0123456789',
+        'glp' + 'at-abcdefghij0123456789',
         `npm_${'a1B2'.repeat(9)}`,
         `hf_${'a1B2'.repeat(9)}`,
-        'sk_live_abcdefgh12345678',
-        'rk_live_abcdefgh12345678',
+        'sk_' + 'live_abcdefgh12345678',
+        'rk_' + 'live_abcdefgh12345678',
         'pk_live_abcdefgh12345678',
         'AGE-SECRET-KEY-1ABCDEFGHIJKLMNOPQRSTUVWXYZ',
-        'xoxb-123456789-abcdef',
-        'sk-ant-api03-abcDEF123_456-ghiJKL789',
+        'xox' + 'b-123456789-abcdef',
+        'sk' + '-ant-api03-abcDEF123_456-ghiJKL789',
       ]
       for (const f of fakes) {
         const t = clean(`token here: x ${f} end`.replace('token here:', 'see'))

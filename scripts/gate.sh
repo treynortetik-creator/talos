@@ -6,6 +6,7 @@
 #   2a. notices   builds the web bundle, then pnpm notices:check: THIRD_PARTY_NOTICES.md against what the bundle ships (CI's check job runs it too)
 #   3. personal   check-no-personal on the working tree, with the maintainer's private list when this checkout or the main
 #                 checkout of the repository has one (it says so when there is none)
+#   3a. tokens   scripts/check-token-shapes.sh: no provider token shape (Slack, GitHub, AWS, Stripe, OpenAI, ...) in any tracked file; the fast gate reads only the lines this change adds (--base)
 #   4. size       the production file size budget (scripts/size-budget.test.ts). AGENTS.md past its limit, or a failed docs check in that step, refuses; a production
 #                 file over 1,000 lines is a warning, one "size: warning: <path> is <n> lines (limit 1000)" line each, never a refusal
 #   4b. retries   no test retry anywhere (scripts/ci-no-retries.test.ts: configs, commands, test files), refuses on any retry above 0
@@ -25,7 +26,7 @@
 #                 (gate-push.sh); it gates with --fast, or with the full gate when given --full
 #   --base <ref>  what the change is measured against (default: the merge base with origin/main)
 #   --plan        print what it would run and exit 0, running nothing (tests and a look before a long run)
-#   --checks-only typecheck, lint, notices, personal, size, retries, timing and pre-land, no suites (gate-push.sh after a race whose new commits touch none of
+#   --checks-only typecheck, lint, notices, personal, tokens, size, retries, timing and pre-land, no suites (gate-push.sh after a race whose new commits touch none of
 #                 this change's tests; CI runs everything after the merge). Passed on a clean tree, it writes the checks-only stamp for
 #                 HEAD (refs/checks-ok/<sha>, scripts/gate/checks-stamp.sh): the land broker refuses a ready ref with no stamp for its tip
 #   --light       the checks, vitest related (niced, CI_WORKERS workers or 4, never the heavy lock) and the AFFECTED bridge bun test files (the changed ones, the direct importers of a changed bridge file, the guards that read it; niced, 2 at a time; a change that plans the whole bridge suite runs only those and says the whole suite runs at Gate B), plus a fixed list of repo-sweep bridge tests (LIGHT_SWEEP_TESTS) when apps/bridge/src changes; no e2e or browser specs, never the whole bridge suite, never the full gate. Swift is built where
@@ -634,6 +635,10 @@ if [ "$IN_LOCK" = 0 ]; then
   # the fast gate scans this change (its files and commit messages, base..HEAD: gate-fast.sh), the full gate the whole tree
   if [ "$FAST" = 1 ]; then step "personal (this change only: its files and commit messages)" fast_personal "$EXTRA"
   else step personal env CHECK_EXTRA_RULES="$EXTRA" bash "$GS/check-no-personal.sh"; fi
+  # no provider token shape (a push-protection block on the public repo is caught here first; scripts/check-token-shapes.sh): the fast
+  # gate reads the lines this change adds (--base, the base the personal step uses), the full gate and --checks-only every tracked file
+  if [ "$FAST" = 1 ] && [ -n "$BASE" ]; then step "tokens (this change only: the lines it adds)" bash "$GS/check-token-shapes.sh" --base "$BASE"
+  else step tokens bash "$GS/check-token-shapes.sh"; fi
   step size twrap pnpm exec vitest run --project scripts scripts/size-budget.test.ts
   # no test retry anywhere: configs, commands, test files (scripts/ci-no-retries.test.ts)
   step retries twrap pnpm exec vitest run --project scripts scripts/ci-no-retries.test.ts

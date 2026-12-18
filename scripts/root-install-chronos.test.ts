@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { t as scaled } from '../packages/testkit/src/time-factor.ts'
-import { firstInstall, REPO, run, sandbox } from './root-install-harness.ts'
+import { firstInstall, REPO, refusingPath, run, sandbox } from './root-install-harness.ts'
 
 const BUNDLED = join(REPO, 'apps', 'chronos')
 const cfgOf = (home: string) => join(home, '.config', 'chronos', 'config.json')
@@ -103,7 +103,7 @@ describe('root install.sh: Chronos comes with Talos', () => {
   )
 
   it(
-    'an agent on the old Chronos clone moves to this copy: Chronos is installed again, config and jobs kept, the clone left',
+    'an agent on an UNCHANGED old Chronos clone moves to this copy: Chronos is installed again, config and jobs kept, the clone left',
     () => {
       const { sb, first } = firstInstall(['--no-app', '--yes', '--no-load'], {}, { chronos: true })
       expect(first.code).toBe(0)
@@ -118,9 +118,30 @@ describe('root install.sh: Chronos comes with Talos', () => {
       const sp = join(sb.agent, '.claude', 'settings.json')
       writeFileSync(sp, readFileSync(sp, 'utf8').split(join(BUNDLED, 'hooks')).join(join(old, 'hooks')))
       expect(readFileSync(sp, 'utf8')).toContain(join(old, 'hooks'))
+      // a clone nobody changed: a git copy at a commit a kit pinned (here the test's own commit, named through the test-only seam), origin the Chronos repository
+      const gitIn = (...a: string[]) =>
+        spawnSync(
+          'git',
+          ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...a],
+          {
+            cwd: old,
+            encoding: 'utf8',
+            env: { PATH: refusingPath(), GIT_CONFIG_GLOBAL: '/dev/null' },
+          },
+        ).stdout.trim()
+      gitIn('init', '-q', '-b', 'main')
+      gitIn('add', '-A')
+      gitIn('commit', '-q', '-m', 'pinned')
+      gitIn('remote', 'add', 'origin', 'https://github.com/treynortetik-creator/chronos')
+      const pin = gitIn('rev-parse', 'HEAD')
       const cfg = readFileSync(cfgOf(sb.home), 'utf8')
       const jobs = readFileSync(join(sb.home, '.config', 'chronos', 'jobs.json'), 'utf8')
-      const r = run(sb, ['--no-app', '--yes', '--no-load'], {}, { chronos: true })
+      const r = run(
+        sb,
+        ['--no-app', '--yes', '--no-load'],
+        { CHRONOS_TEST_MODE: '1', TALOS_OLD_CLONE_PINS: pin },
+        { chronos: true },
+      )
       expect(r.code, r.out).toBe(0)
       expect(readFileSync(recordOf(sb.home), 'utf8').trim()).toBe(BUNDLED)
       expect(r.out).toContain("running Chronos's installer") // the plists move to this copy
@@ -130,7 +151,10 @@ describe('root install.sh: Chronos comes with Talos', () => {
       const after = readFileSync(sp, 'utf8')
       expect(after).toContain(join(BUNDLED, 'hooks', 'chronos-session-start.py'))
       expect(after).not.toContain(join(old, 'hooks'))
-      expect(r.out).toContain(old) // said, so the owner can remove it
+      expect(r.out).toContain(
+        'Your scheduler now runs from the copy that comes with Talos. The old copy is no longer used and can be deleted.',
+      )
+      expect(r.out).not.toContain(old) // the line names no path
     },
     scaled(300_000),
   )

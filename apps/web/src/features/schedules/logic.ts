@@ -442,6 +442,8 @@ export type Banner = {
   button: BannerButton
   /** `headless_blocked` also offers Retry. */
   retry?: boolean
+  /** `tick_missing` and `run_hung` offer Restart scheduler (#2039). */
+  restart?: boolean
   scheduleId?: string | null
   severity: HealthIssueT['severity']
 }
@@ -528,6 +530,15 @@ export function pickBanner(snap: ScheduleSnapshotT): Banner | null {
       case 'tcc_suspected':
         // a real TCC stall reports both, and tcc_suspected's own steps end "Tap Retry background runs"
         return { ...base, text, button: 'fix' as const, retry: true }
+      case 'tick_missing':
+      case 'run_hung':
+        return {
+          ...base,
+          text,
+          button: 'fix' as const,
+          restart: true,
+          ...(snap.health.headless === 'blocked' ? { retry: true } : {}),
+        }
       default:
         return { ...base, text, button: 'fix' as const, ...(snap.health.headless === 'blocked' ? { retry: true } : {}) }
     }

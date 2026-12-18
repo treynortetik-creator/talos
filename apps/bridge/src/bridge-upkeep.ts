@@ -1,0 +1,58 @@
+// Moved out of bridge.ts unchanged (size budget): the bridge's retention pass and the wrapper on every agent notification.
+import { join } from 'node:path'
+import { drivingActive } from '@talos-app/protocol'
+import { pruneAttachmentRetries } from './attachment-retry.ts'
+import type { BridgePaths } from './config.ts'
+import type { BridgeContext } from './context.ts'
+import { pruneDigestCopies } from './digest-copies.ts'
+import type { Logger } from './log.ts'
+import { type Notification, withDrivingMeta } from './notify.ts'
+import { noteOutsideText } from './trust.ts'
+import { pruneTtsFiles } from './tts.ts'
+import { adoptLegacyInboxes, keptInboxThreadIds, pruneInboxes, removeGoneInboxes } from './worker/inbox.ts'
+import type { WorkerStore } from './worker/store.ts'
+
+/** Retention: old history rows, the log, and TTS audio and upload copies older than the history window. Cheap, so it runs at start and every few hours. */
+export function pruneAll(
+  ctx: BridgeContext,
+  paths: BridgePaths,
+  routerStore: WorkerStore | undefined,
+  now: number,
+  log: Logger,
+): void {
+  pruneDigestCopies(ctx.store, now, log)
+  try {
+    ctx.store.pruneSeen(now)
+    pruneAttachmentRetries(ctx, now)
+    routerStore?.prune(now)
+    // folders an earlier build made carry no marker: mark them once, and only in the default root (never a shared one)
+    adoptLegacyInboxes(paths.inbox, join(ctx.env.userHome, '.talos-inbox'))
+    pruneInboxes(paths.inbox, now)
+    removeGoneInboxes(paths.inbox, keptInboxThreadIds(ctx.config.config))
+    const n = ctx.store.pruneOld(now, { historyDays: ctx.env.historyDays })
+    const files = pruneTtsFiles(
+      paths.media,
+      now,
+      // 0 days means keep history forever, so the files behind it stay too
+      ctx.env.historyDays > 0 ? ctx.env.historyDays * 24 * 3600_000 : Number.POSITIVE_INFINITY,
+    )
+    if (n.messages || n.cards || files) log.info('pruned', { ...n, tts_files: files })
+  } catch (e) {
+    log.warn('prune failed', { error: (e as Error).message })
+  }
+}
+
+/**
+ * Every notification the agent gets: outside text in a thread cancels the owner's earlier ask there (trust.ts ownerAskedIn),
+ * and driving mode (docs/V2-FEATURES.md V4.1.4) stamps owner-trust notes so they say the owner is listening.
+ */
+export const toAgent =
+  (
+    d: Parameters<typeof noteOutsideText>[0],
+    config: { readonly config: Parameters<typeof drivingActive>[0] },
+    send: (n: Notification) => Promise<void>,
+  ) =>
+  (n: Notification): Promise<void> => {
+    noteOutsideText(d, n)
+    return send(withDrivingMeta(n, drivingActive(config.config, d.clock.now())))
+  }

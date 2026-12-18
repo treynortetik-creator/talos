@@ -46,7 +46,13 @@ describe("no test reaches a real login session's launchd", () => {
     expect(shipped.length).toBeGreaterThan(50)
     const found = shipped.filter((f) => callers(f).length > 0)
     // chronos_runlog.py's probe (a person's "try again") submits one, and asks pretend_home first: apps/chronos/tests/test_pretend_home.py
-    expect(found.filter((f) => f !== 'apps/chronos/lib/chronos_runlog.py').sort()).toEqual([
+    // chronos_doctor.py only reads launchd (print, behind pretend_home); its one match is the fix text it shows a person, never a call.
+    // Pin that exact line, so a real kickstart added to the doctor still turns this red.
+    const DOCTOR = 'apps/chronos/lib/chronos_doctor.py'
+    expect(callers(DOCTOR)).toEqual([
+      'steps.append("Restart it: launchctl kickstart -k gui/$(id -u)/%s" % TICK_LABEL if kind == "mac"',
+    ])
+    expect(found.filter((f) => f !== 'apps/chronos/lib/chronos_runlog.py' && f !== DOCTOR).sort()).toEqual([
       'apps/chronos/install.sh',
       'apps/chronos/uninstall.sh',
       'scripts/ci-nightly-install.sh',
@@ -122,7 +128,7 @@ describe("no test reaches a real login session's launchd", () => {
   })
 
   it('no listed installer test has a system folder in front of its launchctl stub on PATH', () => {
-    const own = /PATH: (sb\.bin|bin|refusingPath\(\)|`\$\{bin\}:\$\{process\.env\.PATH\}`)/
+    const own = /PATH: ((?:m\.)?sb\.bin|bin|refusingPath\(\)|`\$\{bin\}:\$\{process\.env\.PATH\}`)/
     for (const f of readdirSync(join(REPO, 'scripts'))) {
       if (
         !/^(root-install-(harness|chronos|flags|bun-probe|sched)|install-bughunt|uninstall-bughunt|chronos-|kit-(chronos|copy|shipped))/.test(

@@ -5,7 +5,6 @@
   "filesOverLimit": {
     "apps/bridge/scripts/capture-schedules.ts": 1006,
     "apps/bridge/src/apps/service.ts": 1174,
-    "apps/bridge/src/bridge.ts": 1002,
     "apps/bridge/src/cli-main.ts": 1101,
     "apps/chronos/lib/chronos_runlog.py": 1072,
     "apps/chronos/lib/chronoslib.py": 2163,

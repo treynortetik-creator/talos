@@ -183,3 +183,44 @@ describe('the answer allows exactly what the CLI suggested', () => {
     expect(((await answer) as { updatedPermissions?: unknown }).updatedPermissions).toBeUndefined()
   })
 })
+
+describe('which asks count as a question to the owner (R1-2)', () => {
+  const open = (tool: string, input: Record<string, unknown> = {}) => {
+    const asks = createToolAsks({ ask: () => undefined, withdrawn: () => undefined }, 'trip', () => true, CTX)
+    const answer = asks.canUseTool(tool, input, { signal: new AbortController().signal, toolUseID: 'toolu_q' } as never)
+    return { asks, answer }
+  }
+  const QUESTION = {
+    questions: [
+      {
+        header: 'Boat',
+        question: 'Which boat?',
+        options: [
+          { label: 'Red', description: 'the red one' },
+          { label: 'Blue', description: 'the blue one' },
+        ],
+        multiSelect: false,
+      },
+    ],
+  }
+
+  it('a card for a tool approval is not a question: it does not count as an answer', async () => {
+    const { asks, answer } = open('Bash', { command: 'git status' })
+    expect(asks.pending()).toEqual(['toolu_q']) // the card is up
+    expect(asks.takeRaised()).toBe(false)
+    asks.withdrawAll()
+    await answer
+  })
+  it('an AskUserQuestion and a plan are questions; the flag is read once', async () => {
+    for (const [tool, input] of [
+      ['AskUserQuestion', QUESTION],
+      ['ExitPlanMode', {}],
+    ] as const) {
+      const { asks, answer } = open(tool, input as Record<string, unknown>)
+      expect(asks.takeRaised()).toBe(true)
+      expect(asks.takeRaised()).toBe(false)
+      asks.withdrawAll()
+      await answer
+    }
+  })
+})

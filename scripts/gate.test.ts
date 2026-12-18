@@ -360,7 +360,8 @@ describe('gate.sh picks the suites from the changed paths', () => {
     })
     it('the run outside hands its own factor to the run inside the heavy lock, and to nothing else (no test, no CI record)', () => {
       const r = repo()
-      for (const f of ['check-no-personal.sh', 'denylist.generic.txt']) cpSync(join(here, f), join(r.T, 'scripts', f))
+      for (const f of ['check-no-personal.sh', 'check-token-shapes.sh', 'denylist.generic.txt'])
+        cpSync(join(here, f), join(r.T, 'scripts', f))
       r.put('node_modules/.bin/biome', '#!/bin/sh\nexit 0\n')
       chmodSync(join(r.T, 'node_modules/.bin/biome'), 0o755)
       const bin = join(r.T, 'bin')
@@ -510,6 +511,7 @@ describe('gate.sh picks the suites from the changed paths', () => {
       'timing-lint.ts',
       'timing-lint-swift.ts',
       'check-no-personal.sh',
+      'check-token-shapes.sh',
       'denylist.generic.txt',
     ])
       cpSync(join(here, f), join(r.T, 'scripts', f))
@@ -544,7 +546,7 @@ describe('gate.sh picks the suites from the changed paths', () => {
         '#!/bin/sh\necho "$*" >> "$0.log"\ncase "$*" in *"$FAIL_ON"*) exit 1 ;; esac\ncase "$*" in *typecheck*) [ -z "$COMMIT_DURING" ] || git commit --allow-empty -qm during ;; esac\nexit 0\n',
         { mode: 0o755 },
       )
-      for (const f of ['check-no-personal.sh', 'denylist.generic.txt', 'gate-inputs.txt'])
+      for (const f of ['check-no-personal.sh', 'check-token-shapes.sh', 'denylist.generic.txt', 'gate-inputs.txt'])
         cpSync(join(here, f), join(r.T, 'scripts', f))
       r.put('.gitignore', 'node_modules\nbin\n')
       for (const f of PRE_LAND) r.put(`scripts/${f}.test.ts`, "it('x', () => {})\n")

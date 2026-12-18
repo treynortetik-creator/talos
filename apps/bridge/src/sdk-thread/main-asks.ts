@@ -124,6 +124,9 @@ export class MainAsks {
   }
 
   /** Takes every card down as cancelled: a turn ended, a stop, a child that left. */
+  takeRaised(): boolean {
+    return this.asks.takeRaised()
+  }
   withdrawAll(): void {
     this.asks.withdrawAll()
   }

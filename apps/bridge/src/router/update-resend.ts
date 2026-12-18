@@ -23,10 +23,10 @@ import {
   validateCard,
 } from '@talos-app/protocol'
 import type { LedgerRow } from '../cards-ledger.ts'
-import type { BridgeContext } from '../context.ts'
+import { type BridgeContext, threadRef } from '../context.ts'
 import { cardCreateFrame, cardUpdateFrame } from '../frames-out.ts'
 import { redelivered } from '../main-resend.ts'
-import type { Notification } from '../notify.ts'
+import { type Notification, textNotification } from '../notify.ts'
 import { assertFrameFits } from '../transport.ts'
 
 /** A list older than this is from an earlier update: it names nothing now. */
@@ -117,6 +117,17 @@ export function offerable(n: Notification | undefined): n is Notification {
   return !!n && n.meta.trust === 'owner' && KINDS.has(n.meta.kind ?? '') && !n.meta.redelivered
 }
 
+/**
+ * An owner text that went to Main, which keeps no route row for it: rebuilt from the message the bridge stored when it arrived. Text only. A
+ * file, a share or a message that is no longer stored is not rebuilt (undefined): the card shows no words and a tap says it is gone.
+ */
+export function storedOwnerText(ctx: BridgeContext, id: string): Notification | undefined {
+  const m = ctx.store.getMessage(id)
+  if (!m || m.author !== 'owner' || m.kind !== 'text' || !m.text) return undefined
+  if (m.attachments.length || m.share_content || m.refs?.length) return undefined
+  return textNotification({ thread: threadRef(ctx, m.thread_id), messageId: m.id, ts: m.created_at, text: m.text })
+}
+
 /** What the card shows of one message: its first line, without control characters, at most 80 characters. */
 export function shownLine(n: Notification | undefined): string {
   const first = (n?.content ?? '').split('\n').find((l) => l.trim() !== '') ?? ''
@@ -137,11 +148,20 @@ export const fieldsFor = (held: (id: string) => Notification | undefined, ids: s
     multiline: false,
   }))
 
-/** The copy that goes out on a tap: its own id, marked, with the update's line. */
-export function updateCopy(n: Notification): Notification {
-  const c = redelivered(n, 'update')
+/** The copy that goes out on a tap: its own id, marked, with the update's line (or, for a message left unanswered, that line). */
+export function updateCopy(n: Notification, why: 'update' | 'unanswered' = 'update'): Notification {
+  const c = redelivered(n, why)
   return { content: c.content, meta: { ...c.meta, message_id: `${n.meta.message_id}~again` } }
 }
+
+/** The same card for a message a session read and never answered (#2058): its own title, body and button; the rest is shared. */
+export const UNANSWERED_ASK_TEXT = {
+  title: (name: string) => clipUnits(`${name} read your message but didn't answer`, 120),
+  body: (name: string) => `${name} read your message but didn't answer. You can ask again.`,
+  summary: 'It read your message and stopped without answering.',
+  warning: 'Asking again sends your message once more. The agent may have done part of it already.',
+  primary: 'Ask again',
+} as const
 
 export const UPDATE_RESEND_TEXT = {
   title: (name: string) => clipUnits(`Talos updated while ${name} was working`, 120),
@@ -177,30 +197,44 @@ export class UpdateResendCards {
     private readonly deps: Deps,
   ) {}
 
+  /**
+   * The message a card line stands for. A route row the router still holds is the held message. For a card about a message a session read
+   * and never answered, Main's messages (which have no route row) are found in the stored message too; an update's card never does:
+   * once the route is pruned, that message is gone.
+   */
+  private held(id: string, why: 'unanswered' | 'update' | undefined): Notification | undefined {
+    return this.deps.held(id) ?? (why === 'unanswered' ? storedOwnerText(this.ctx, id) : undefined)
+  }
+
   /** One offer for one thread's cut turn. False when none could be shown (the caller then says the plain words). */
-  async offer(a: { thread: string; name: string; ids: string[] }): Promise<boolean> {
+  async offer(a: { thread: string; name: string; ids: string[]; why?: 'unanswered' }): Promise<boolean> {
     const { ctx } = this
     const now = ctx.clock.now()
     const ids = a.ids.slice(-OFFER_MAX_MESSAGES)
+    // nothing of it can be sent again (a file, a copy already sent again, a message no longer held): the plain row says it, a button would not work
+    if (a.why === 'unanswered' && !ids.some((id) => offerable(this.held(id, a.why)))) return false
     const parsed = Card.safeParse({
       id: newId('c'),
       thread_id: a.thread,
       kind: 'config' as const,
-      title: UPDATE_RESEND_TEXT.title(a.name),
-      summary: 'It may have stopped partway.',
+      title: a.why === 'unanswered' ? UNANSWERED_ASK_TEXT.title(a.name) : UPDATE_RESEND_TEXT.title(a.name),
+      summary: a.why === 'unanswered' ? UNANSWERED_ASK_TEXT.summary : 'It may have stopped partway.',
       destination: [{ label: 'Thread', value: clipUnits(a.name, 80) }],
-      body: UPDATE_RESEND_TEXT.body(a.name),
+      body: a.why === 'unanswered' ? UNANSWERED_ASK_TEXT.body(a.name) : UPDATE_RESEND_TEXT.body(a.name),
       body_format: 'plain' as const,
-      fields: fieldsFor(this.deps.held, ids),
+      fields: fieldsFor((id) => this.held(id, a.why), ids),
       attachments: [],
-      warning: 'Sending it again repeats the whole request, including anything the agent had already done.',
-      primary_label: 'Send again',
+      warning:
+        a.why === 'unanswered'
+          ? UNANSWERED_ASK_TEXT.warning
+          : 'Sending it again repeats the whole request, including anything the agent had already done.',
+      primary_label: a.why === 'unanswered' ? UNANSWERED_ASK_TEXT.primary : 'Send again',
       kill_label: 'Dismiss',
       allow_edit: false,
       allow_revise: false,
       risk: 'low' as const,
       origin: 'background' as const,
-      payload: { v: 1, update_resend: { thread: a.thread, ids } },
+      payload: { v: 1, update_resend: { thread: a.thread, ids, ...(a.why ? { why: a.why } : {}) } },
       payload_hash: `sha256:${'0'.repeat(64)}`,
       state: 'pending' as const,
       created_at: new Date(now).toISOString(),
@@ -232,14 +266,16 @@ export class UpdateResendCards {
   async onResolved(row: LedgerRow, action: 'primary' | 'kill' | 'revise', via: string): Promise<void> {
     if (action !== 'primary') return this.end(row, true, UPDATE_RESEND_TEXT.dismissed)
     if (via !== 'card.resolve') return this.end(row, false, UPDATE_RESEND_TEXT.notFromHere)
-    const p = (row.binding.payload as { update_resend?: { thread?: unknown; ids?: unknown } } | undefined)
-      ?.update_resend
+    const p = (
+      row.binding.payload as { update_resend?: { thread?: unknown; ids?: unknown; why?: unknown } } | undefined
+    )?.update_resend
+    const why = p?.why === 'unanswered' ? 'unanswered' : 'update'
     const ids = Array.isArray(p?.ids) ? p.ids.filter((i): i is string => typeof i === 'string') : []
     if (!ids.length || ids.length > OFFER_MAX_MESSAGES) return this.end(row, false, UPDATE_RESEND_TEXT.failed)
     const { ctx } = this
     // what the owner was shown must still be what would go: the card's own lines against the held messages now
     const shown = row.binding.fields.map((f) => f.value)
-    if (ids.length !== shown.length || ids.some((id, i) => shownLine(this.deps.held(id)) !== shown[i]))
+    if (ids.length !== shown.length || ids.some((id, i) => shownLine(this.held(id, why)) !== shown[i]))
       return this.end(row, false, UPDATE_RESEND_TEXT.gone)
     let sent = 0
     let gone = 0
@@ -250,7 +286,7 @@ export class UpdateResendCards {
       const claim = `update_resending:${id}`
       // once per message, whoever taps and however often; a claim left by a crash also holds (it may have gone)
       if (ctx.store.kvGet(key) !== undefined || ctx.store.kvGet(claim) !== undefined) continue
-      const n = this.deps.held(id)
+      const n = this.held(id, why)
       if (!offerable(n) || n.meta.thread_id !== row.thread_id) {
         gone++
         missed.push(shown[i] ?? '')
@@ -258,7 +294,7 @@ export class UpdateResendCards {
       }
       ctx.store.kvSet(claim, String(ctx.clock.now())) // before the send: a second tap or a crash never sends it twice
       try {
-        await this.deps.route(updateCopy(n))
+        await this.deps.route(updateCopy(n, why))
         ctx.store.kvSet(key, String(ctx.clock.now())) // sent: only now, after it was queued
         sent++
       } catch (e) {

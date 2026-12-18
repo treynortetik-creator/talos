@@ -284,7 +284,7 @@ public enum AgentFolderSetup {
   /// home's config.json), the app's support folder, and the temp roots. The same set the supervisor keeps its checkout out of.
   public static func sessionFolders(talosHome: String, agentDir: String, configJSON: Data?, supportDir: String) -> [String] {
     var out = [talosHome, agentDir, supportDir]
-    if let d = configJSON { out += DedicatedSettings.parse(d).threads.values.compactMap(\.cwd) }
+    if let d = configJSON { out += DedicatedSettings.parse(d).folders }
     return out.filter { $0.hasPrefix("/") } + GuardsRefresh.tmpRoots
   }
 

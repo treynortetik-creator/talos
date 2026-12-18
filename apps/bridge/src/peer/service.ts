@@ -4,6 +4,7 @@
 
 import { lookup as dnsLookup } from 'node:dns/promises'
 import {
+  describePeerCuts,
   isOnTailnet,
   isTailnetName,
   newPeerMessageId,
@@ -14,13 +15,13 @@ import {
   type PeerMessageT,
   PeerName,
   parsePeerMessage,
+  redactForPeer,
   type SecretStore,
   type WorkersFileT,
 } from '@talos-app/protocol'
 import { BlockedAddressError, createGuardedFetch } from '@talos-app/protocol/guarded-fetch'
 import type { Clock } from '../clock.ts'
 import { type BridgeContext, defaultThreadRef, postSystemNotice, threadRef } from '../context.ts'
-import { redact } from '../redact.ts'
 import { runEnded } from '../router/reasons.ts'
 import { openSecretStore } from '../secrets/store.ts'
 import { WorkersReader } from '../worker/files.ts'
@@ -80,12 +81,6 @@ export function glimpse(text: string, max = 200): string {
   const one = cleanHandoffText(text)
   const chars = Array.from(one)
   return chars.length > max ? `${chars.slice(0, max).join('').trimEnd()}…` : one
-}
-
-/** How many `[redacted]` marks the pass added. */
-function redactedCount(before: string, after: string): number {
-  const marks = (s: string) => (s.match(/\[redacted\]/g) ?? []).length
-  return Math.max(marks(after) - marks(before), after === before ? 0 : 1)
 }
 
 export class PeerService {
@@ -191,8 +186,11 @@ export class PeerService {
       return no(`${peer} no longer accepts messages; run talos-app peer add again once it is linked.`)
 
     // 1. the redact pass, then the message's own limits on what is left
-    const redacted = redact(a.text, { userHome: this.ctx.env.userHome, appHome: this.ctx.paths.home })
-    const hidden = redactedCount(a.text, redacted)
+    const { text: redacted, cuts } = redactForPeer(a.text, {
+      userHome: this.ctx.env.userHome,
+      appHome: this.ctx.paths.home,
+    })
+    const hidden = cuts.length
     const now = this.clock.now()
     // The taint: while a linked agent's message may still be what main is working on, main sends only back to that agent, and a
     // send without in_reply_to is the reply it stands for. Leaving the field out dodges neither the no-chaining rule nor the cap.
@@ -271,7 +269,7 @@ export class PeerService {
     void this.drain()
     return {
       ok: true,
-      text: `queued for ${peer} (${id})${hidden ? `; ${hidden} item${hidden === 1 ? '' : 's'} redacted from the text` : ''}`,
+      text: `queued for ${peer} (${id})${hidden ? `; ${describePeerCuts(cuts)}` : ''}`,
     }
   }
 

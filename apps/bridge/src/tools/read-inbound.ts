@@ -18,6 +18,7 @@ import type { Notification } from '../notify.ts'
 import { isFleetLead, ledgerOf } from '../peer/fleet.ts'
 import { ownFleetMode } from '../peer/fleet-mode.ts'
 import { activeFleetMode } from '../peer/fleet-session.ts'
+import { nudgeLine } from '../reply-debt-decide.ts'
 import { noteOutsideText } from '../trust.ts'
 import { WorkerStore } from '../worker/store.ts'
 import { ALWAYS_LOAD, ok } from './common.ts'
@@ -26,6 +27,26 @@ import { type ToolRecord, WORKER_NO_THREAD } from './define.ts'
 /** Per process: main-claimed ids already reported, so each is said once. */
 const reported = new WeakMap<BridgeContext, { since: number; said: Set<string> }>()
 const stores = new WeakMap<BridgeContext, WorkerStore>()
+
+/** The ids whose "Seen" Main's read has told the phone (a batch comes again until acknowledged, a receipt once is enough). */
+const mainSeen = new WeakMap<BridgeContext, Set<string>>()
+function mainReceipts(ctx: BridgeContext, messages: ReadonlyArray<{ meta: Notification['meta'] }>) {
+  const told = mainSeen.get(ctx) ?? new Set<string>()
+  mainSeen.set(ctx, told)
+  for (const { meta } of messages) {
+    const shown = (meta.message_id ?? '').replace(/~(?:retry~.*|again)$/, '')
+    if (!shown.startsWith('m_') || told.has(shown)) continue
+    if (told.size > 1000) told.clear()
+    told.add(shown)
+    ctx.transport.sendEphemeral(receiptFrame(ctx.clock.now(), shown, 'seen'))
+  }
+}
+
+/** What a thread session that reads with nothing new waiting is told when it was given its one more pass in a pane (no typed line carries the words). */
+function nudgeNote(ctx: BridgeContext, thread: string): string | undefined {
+  const rows = (ctx.seen?.debt?.owed(thread) ?? []).filter((d) => d.state === 'nudged')
+  return rows.length ? nudgeLine(rows, (t) => ctx.config.thread(t)?.name ?? t) : undefined
+}
 
 export function workerStoreOf(ctx: BridgeContext): WorkerStore {
   let s = stores.get(ctx)
@@ -103,6 +124,7 @@ export function readInbound(ctx: BridgeContext, thread: string, activeMode?: Fle
     const notes = pointersFor(ctx, row.notification, thread)
     if (notes.length) msg.notes = notes
     messages.push(msg)
+    ctx.seen?.debt?.arm(thread, String(meta.thread_id ?? thread), row.message_id, msg.content, meta)
     // a message sent again (`<id>~retry~<record>` or `<id>~again`) is the owner's ORIGINAL to the phone: the receipt names the id the phone knows
     const shown = row.message_id.replace(/~(?:retry~.*|again)$/, '')
     if (shown.startsWith('m_')) ctx.transport.sendEphemeral(receiptFrame(now, shown, 'seen'))
@@ -151,6 +173,9 @@ export const readInboundTool: ToolRecord = {
     const thread = ctx.worker?.thread
     if (!thread && ctx.mode === 'live' && ctx.env.mainSdk && !ctx.closing) {
       const claimed = claimMainInbound(ctx.store.db, typeof args.ack_batch === 'string' ? args.ack_batch : undefined)
+      for (const m of claimed.messages)
+        ctx.seen?.debt?.arm('main', String(m.meta.thread_id ?? ''), m.meta.message_id ?? '', m.content, m.meta)
+      mainReceipts(ctx, claimed.messages)
       // the owner's words reach SDK Main only here (a fixed pointer line is what it is typed), so this is where it is pointed at
       // the notes they name, under its own sent list (reflex-sessions/thread-main.json)
       const messages = claimed.messages.map((m) => {
@@ -166,7 +191,8 @@ export const readInboundTool: ToolRecord = {
     const active = isFleetLead(ctx.config.config, thread) ? await activeFleetMode(ctx, thread) : undefined
     const r = readInbound(ctx, thread, active)
     if (ctx.closing) return inboundResult({ ...r, note: 'this session is stopping: nothing was read' })
-    if (!r.messages.length && !r.already_handled_by_main.length) return inboundResult({ ...r, note: 'nothing waiting' })
+    if (!r.messages.length && !r.already_handled_by_main.length)
+      return inboundResult({ ...r, note: nudgeNote(ctx, thread) ?? 'nothing waiting' })
     return inboundResult(r)
   },
 }

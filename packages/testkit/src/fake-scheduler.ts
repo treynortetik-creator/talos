@@ -822,6 +822,11 @@ export class FakeScheduler implements SchedulerAdapter {
     return { ok: true, text: 'Background runs work again.' }
   }
 
+  async restartScheduler() {
+    this.calls.push('restartScheduler')
+    return { ok: true, text: 'Restarted. The scheduler is checking in again.' }
+  }
+
   watchPaths(): string[] {
     return []
   }

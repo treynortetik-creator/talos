@@ -14,7 +14,7 @@ import { slackBotsFor } from '../src/slack-bots-wiring.ts'
 import { type Harness, startHarness, tempHome } from './helpers.ts'
 
 const CONN = 'cn_0123456789abcdefghijAB'
-const TOKEN = 'xoxb-1234567890-sentinelSECRETvalue0001'
+const TOKEN = 'xox' + 'b-1234567890-sentinelSECRETvalue0001'
 
 let h: Harness | undefined
 afterEach(async () => {

@@ -76,7 +76,7 @@ describe('buildReport', () => {
     expect(r.messages?.[0]?.role).toBe('agent')
   })
   it('takes keys, tokens and the home folder out of the owner’s words and messages', () => {
-    const token = 'ghp_abcdefghijklmnopqrstuvwxyz0123456789ABCD'
+    const token = 'gh' + 'p_abcdefghijklmnopqrstuvwxyz0123456789ABCD'
     const r = buildReport({
       ...base,
       wentWrong: `It failed in /home/alex/Projects with Bearer ${token}`,

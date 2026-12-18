@@ -19,6 +19,7 @@ import { type Notification, systemNotification, type ThreadRef } from './notify.
 import { say } from './owner-words.ts'
 import type { PermissionRelay } from './permission/relay.ts'
 import type { RelayHttp } from './relay-http.ts'
+import { ReplyDebt } from './reply-debt.ts'
 import type { ScheduleService } from './schedules/service.ts'
 import type { SessionControls } from './session/controls.ts'
 import type { Transport } from './transport.ts'
@@ -60,9 +61,21 @@ const pidAlive = (pid: number): boolean => {
  */
 export class SeenTracker {
   private pending = new Map<string, string[]>()
+  /** The record of owner messages read and not yet answered (reply-debt.ts): a post settles it through `answered`, the same seam as the older records. */
+  debt?: Pick<ReplyDebt, 'snapshot' | 'settle' | 'arm' | 'owed' | 'owedAll' | 'due' | 'get' | 'set' | 'abandon'>
   /** Per process. A reconnect keeps it; a restart does not, which is how an earlier session's entries are told apart. */
   readonly run = newUlid()
   constructor(private persist?: { store: Pick<HistoryStore, 'kvGet' | 'kvSet'>; clock: Clock }) {}
+  /** A tracker with the reply-debt record kept in the store's database; `persist` keeps the older unanswered record too. */
+  static withDebt(persist: boolean, store: HistoryStore, clock: Clock, log: Pick<Logger, 'warn'>): SeenTracker {
+    const s = new SeenTracker(persist ? { store, clock } : undefined)
+    s.debt = new ReplyDebt(
+      store.db,
+      () => clock.now(),
+      (m, f) => log.warn(m, f),
+    )
+    return s
+  }
 
   /** Ids the thread router took for a dedicated worker session: it tracks those claims itself, so they are not persisted here. */
   private routerOwned = new Set<string>()
@@ -195,7 +208,7 @@ export class SeenTracker {
   }
   /** Capture the messages a reply can settle before an asynchronous send. */
   unansweredIds(thread: string): Set<string> {
-    const ids = new Set<string>()
+    const ids = new Set<string>(this.debt?.snapshot(thread))
     for (const [id, e] of Object.entries(this.read())) {
       if (e.thread === thread && e.run === this.run) ids.add(id)
     }
@@ -207,7 +220,9 @@ export class SeenTracker {
    * main case this exists for.
    */
   answered(thread: string, ids?: ReadonlySet<string>) {
-    if (!this.persist || ids?.size === 0) return
+    if (ids?.size === 0) return
+    this.debt?.settle(thread, ids)
+    if (!this.persist) return
     const all = this.read()
     let changed = false
     for (const [id, e] of Object.entries(all))

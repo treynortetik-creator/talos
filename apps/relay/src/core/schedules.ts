@@ -207,7 +207,11 @@ export class ScheduleRouter {
       case 'heartbeat.test':
         return take('heartbeat_test', '*')
       case 'schedule.control':
-        return (frame.action === 'retry_headless' ? take('sched_retry', '*') : null) ?? take('sched_control', '*')
+        return (
+          (frame.action === 'retry_headless' || frame.action === 'restart_scheduler'
+            ? take('sched_retry', '*')
+            : null) ?? take('sched_control', '*')
+        )
     }
   }
 

@@ -57,7 +57,7 @@ PUBLISH="$T/tree/apps/desktop/scripts/release-publish.sh"
 KEYS="$ROOT/packages/protocol/fixtures/release-manifest/test-key.json"
 node -e '
 const c = require("node:crypto"); const k = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).test
-const d = Buffer.from(c.createPrivateKey(k.private_pkcs8_pem).export({ format: "jwk" }).d, "base64url").toString("base64")
+const d = Buffer.from(c.createPrivateKey(["-----BEGIN", "PRIVATE KEY-----\n"].join(" ") + k.private_pkcs8_body + "-----END PRIVATE KEY-----\n").export({ format: "jwk" }).d, "base64url").toString("base64")
 require("fs").writeFileSync(process.argv[2], JSON.stringify({ v: 1, type: "software", key: d }), { mode: 0o600 })' "$KEYS" "$T/test.key"
 
 # The private commit the app is built from and the public snapshot commit made from it: different, as in the real repos (the public

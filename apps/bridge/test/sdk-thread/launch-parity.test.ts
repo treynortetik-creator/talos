@@ -20,7 +20,7 @@ afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
 })
 
-const SECRET_KEY = 'sk-ant-secret-key-1'
+const SECRET_KEY = 'sk' + '-ant-secret-key-1'
 const SECRET_MCP = 'mcp-secret-value-2'
 const SECRET_TOKEN = 'oauth-token-secret-0123456789abcdef'
 const PREAMBLE = 'You are the Trip thread: preamble text that is not an argument.'

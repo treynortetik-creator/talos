@@ -3,6 +3,7 @@
 // some handlers here run their own seen-id, age or card-state checks, so read both when auditing trust.
 import { SHARE_THREAD } from '@talos-app/protocol'
 import { defaultThreadRef, threadRef } from './context.ts'
+import { keepDigestEvents } from './digest-copies.ts'
 import type { Inbound } from './inbound.ts'
 import type { Item, Of } from './inbound-shared.ts'
 import { hookDigestNotification, hookEventNotification, shareItemNotification } from './notify.ts'
@@ -102,7 +103,14 @@ export const eventsFrames = {
   async onHookDigest(this: Inbound, it: Item, f: Of<'hook.digest'>) {
     const { ctx } = this
     const thread = ctx.config.thread('inbox') ? threadRef(ctx, 'inbox') : defaultThreadRef(ctx)
-    await ctx.emit(hookDigestNotification({ thread, frame: f }))
+    // keep each listed event first: the relay deletes a work passthrough row once this digest is acked, and the line offers its id
+    let kept: Set<string> | undefined
+    try {
+      kept = keepDigestEvents(ctx.store, ctx.clock.now(), f.events)
+    } catch {
+      kept = new Set()
+    }
+    await ctx.emit(hookDigestNotification({ thread, frame: f, kept }))
     this.noteHandedOver([it.frame.id])
     this.done(it)
   },

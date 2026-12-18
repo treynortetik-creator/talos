@@ -2,10 +2,12 @@
 // kit/install.sh says the Chronos clone an older install made (~/.local/share/talos/chronos) "is no longer used". A kit with no
 // apps/chronos beside it (inside an agent folder, or a plugin release) can be using exactly that clone, recorded in
 // ~/.config/talos/chronos-dir: then it must not say so.
-import { cpSync, mkdirSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { t as scaled } from '../packages/testkit/src/time-factor.ts'
+import { refusingPath } from './root-install-harness.ts'
 import { BUNDLED, cfgPath, kitRun, macSandbox, recordPath } from './root-install-sched-harness.ts'
 
 function withOldClone() {
@@ -44,6 +46,37 @@ describe('the older Chronos clone', () => {
       const r = kitRun(sb, ['--agent-dir', sb.agent, '--add-to-existing', '--no-load'])
       expect(r.code, r.out).toBe(0)
       expect(r.out).toContain(`${vendor}, is no longer used`)
+    },
+    scaled(300_000),
+  )
+
+  it(
+    'is kept even when nobody changed it, by a kit with no apps/chronos beside it: that kit has no Chronos of its own to move to',
+    () => {
+      const { sb, vendor } = withOldClone()
+      const g = (...a: string[]) =>
+        spawnSync(
+          'git',
+          ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...a],
+          {
+            cwd: vendor,
+            encoding: 'utf8',
+            env: { PATH: refusingPath(), GIT_CONFIG_GLOBAL: '/dev/null' },
+          },
+        ).stdout.trim()
+      g('init', '-q', '-b', 'main')
+      g('add', '-A')
+      g('commit', '-q', '-m', 'pinned')
+      g('remote', 'add', 'origin', 'https://github.com/treynortetik-creator/chronos')
+      expect(kitRun(sb, ['--agent-dir', sb.agent, '--no-chronos']).code).toBe(0)
+      const r = kitRun(sb, ['--agent-dir', sb.agent, '--add-to-existing', '--no-load'], {
+        ...NO_BUNDLED,
+        TALOS_OLD_CLONE_PINS: g('rev-parse', 'HEAD'),
+      })
+      expect(r.code, r.out).toBe(0)
+      expect(r.out).toContain(`Chronos from this clone: ${vendor}`)
+      expect(r.out).not.toContain('The old copy is no longer used')
+      expect(readFileSync(recordPath(sb), 'utf8').trim()).toBe(vendor)
     },
     scaled(300_000),
   )

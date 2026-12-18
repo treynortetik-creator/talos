@@ -141,3 +141,16 @@ test('the stop is in status.json as a time only, and survives a restart of the t
   fresh.restoreStop(h.bridge.ctx.store.kvGet('last_stop_at'))
   expect(fresh.lastStopAt()).toBe(t)
 })
+
+test('a Stop the mod carried out gives up what that thread read and had not answered: no wake, no row (#2058 R1-9)', async () => {
+  h = await startHarness()
+  const m = await liveMod(h)
+  const debt = h.bridge.ctx.seen.debt
+  expect(
+    debt?.arm('general', 'general', 'm_stopped', 'Is the Ferris Quay boat booked?', { trust: 'owner', kind: 'text' }),
+  ).toBe(true)
+  expect(await stop(h, m, 'turn_1')).toMatchObject({ ok: true })
+  expect(debt?.get('m_stopped')?.state).toBe('abandoned')
+  expect(debt?.owedAll()).toEqual([]) // the router's pane check reads these: nothing to type into the pane
+  expect(debt?.due()).toEqual([])
+})

@@ -52,6 +52,21 @@ export function mainWake(home: string) {
   return f.kind === 'data' ? f.text : null
 }
 
+/** The wake text Main last took, so a wake is counted once. */
+export class WakeSeen {
+  private last: string | null = null
+  start(home: string): void {
+    this.last = mainWake(home)
+  }
+  /** True when a wake newer than the last one taken is there; `take` marks it taken. */
+  fresh(home: string, take = false): boolean {
+    const wake = mainWake(home)
+    if (!wake || wake === this.last) return false
+    if (take) this.last = wake
+    return true
+  }
+}
+
 /**
  * The two files the Mac app and this supervisor read of each other for Main (both under `<home>/run/`, JSON with a wall-clock `at` in ms):
  *  - `main-sdk-live` (ours): `{pid, at}`, the supervisor's pid while claiming a Mac launch, then the SDK query child's pid. Refreshed every

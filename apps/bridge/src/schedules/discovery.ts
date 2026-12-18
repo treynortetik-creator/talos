@@ -241,6 +241,7 @@ export async function discover(
           ...(deps.onProblem ? { onProblem: deps.onProblem } : {}),
           ...(deps.log ? { log: (line: string) => deps.log?.(line) } : {}),
         })
+        adapter.noteForFixTexts() // only the adapter that is kept names its Chronos in the fix texts, not a probe that failed
         adapter.adoptDetected(probe) // the version for the health row, from the answer just read (one call, not two)
         return {
           adapter,

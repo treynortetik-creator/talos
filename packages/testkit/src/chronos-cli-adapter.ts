@@ -393,6 +393,10 @@ export class ChronosCliAdapter implements SchedulerAdapter {
     return { ok: r.ok, text: r.text }
   }
 
+  async restartScheduler() {
+    return { ok: false, text: 'The testkit does not restart a scheduler.' }
+  }
+
   watchPaths(): string[] {
     return [join(this.home, '.config', 'chronos', 'jobs.json'), join(this.home, '.chronos')]
   }

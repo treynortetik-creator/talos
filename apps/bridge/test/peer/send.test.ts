@@ -1,7 +1,7 @@
 // peer_send: the checks, in the order the plan gives them. The loop guard and the chain come from what THIS bridge recorded.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { PEER_CHAIN_MAX } from '@talos-app/protocol'
-import { waitFor } from '@talos-app/testkit'
+import { t, waitFor } from '@talos-app/testkit'
 import { deliver, type Install, install, link, linkBoth, memorySecrets, ownerSays, rowsOf, text } from './helpers.ts'
 
 let a: Install | undefined
@@ -77,6 +77,27 @@ describe('peer_send: who and what', () => {
     expect(got).toContain('[redacted]')
     expect(rowsOf(a).join('\n')).not.toContain('abcd1234efgh5678ijkl9012')
   })
+
+  test(
+    'the answer lists each cut by line and kind, never the cut text, and a plain git sha goes through',
+    async () => {
+      const { a, b } = await pair()
+      const sha = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678'
+      const r = await send(a, {
+        peer: 'work',
+        text: `merged in commit ${sha}\nuse API_TOKEN=abcd1234efgh5678ijkl9012 for the call`,
+        label: 'TASK',
+      })
+      expect(r.isError, text(r)).toBeFalsy()
+      expect(text(r)).toContain('1 item redacted: line 2 (token). Rephrase without them if they')
+      expect(text(r)).not.toContain('abcd1234efgh5678ijkl9012')
+      await waitFor(() => b.peerNotes().length === 1, 4000, 'arrived')
+      const got = b.peerNotes()[0]?.content ?? ''
+      expect(got).toContain(sha)
+      expect(got).not.toContain('abcd1234efgh5678ijkl9012')
+    },
+    t(30_000),
+  )
 })
 
 describe('peer_send: the loop guard, from the bridge own records', () => {

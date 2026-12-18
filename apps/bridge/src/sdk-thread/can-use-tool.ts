@@ -164,6 +164,8 @@ export type ToolAsks = {
     a: Pick<ToolAsk, 'toolUseID' | 'toolName' | 'toolInput' | 'kind' | 'questions' | 'elicitation'>,
     signal: AbortSignal,
   ): Promise<AskOutcome | null>
+  /** Was a question card (AskUserQuestion, a form, a plan) raised since the last call? That is to the owner, so the turn is not silent; a tool approval is not. Reads and clears. */
+  takeRaised(): boolean
   /** Ends every ask that waits as cancelled (a turn that ended, a park, a stop, a child that left). Returns how many. */
   withdrawAll(): number
   /** Is a turn running now (an ask can be shown)? */
@@ -195,6 +197,7 @@ export function createToolAsks(
   ctx: ToolAskContext,
 ): ToolAsks {
   const waiting = new Map<string, Waiting>()
+  let raised = false
 
   const withdraw = (id: string): boolean => {
     const w = waiting.get(id)
@@ -228,6 +231,7 @@ export function createToolAsks(
         custom: resolve,
       })
       try {
+        raised = true
         sink.ask(ask)
       } catch {
         if (waiting.delete(toolUseID)) {
@@ -315,6 +319,7 @@ export function createToolAsks(
         unlisten: () => options.signal.removeEventListener('abort', onAbort),
       })
       try {
+        if (toolName === 'ExitPlanMode') raised = true // a plan is put to the owner; an approval for a tool call is not an answer to him
         sink.ask(ask)
       } catch {
         // the card could not be made: the ask must not hang
@@ -353,6 +358,11 @@ export function createToolAsks(
         }),
       )
       return true
+    },
+    takeRaised() {
+      const was = raised
+      raised = false
+      return was
     },
     withdrawAll() {
       let n = 0

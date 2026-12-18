@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import pkg from '../package.json' with { type: 'json' }
 import { say } from './owner-words.ts'
 import { releaseCheckout } from './source-stamp.ts'
@@ -71,8 +72,9 @@ export function resolveVersion(
   return { version: described ?? pkg.version, commit }
 }
 
-/** The checkout this file lives in: apps/bridge/src -> repo root. */
-export const REPO_DIR: string = resolve(dirname(import.meta.path), '..', '..', '..')
+/** The checkout this file lives in: apps/bridge/src -> repo root. From import.meta.url, not Bun's import.meta.path, because Node
+ * imports this too (the contract suite runs under Vitest, through `chronos doctor`'s command text); there import.meta.path is undefined. */
+export const REPO_DIR: string = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 
 // Resolved once, at start: a long-running bridge reports the code it was started from, not whatever a later `git pull` put on disk.
 const RESOLVED = resolveVersion(REPO_DIR)

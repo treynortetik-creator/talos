@@ -27,6 +27,12 @@
 # deadline (a stuck one is "could not tell", never a hang). The hold is lifted on every way out.
 # Then `install.sh --copy --quiet` with those options, and one line. It ALWAYS exits 0: a Chronos that was not refreshed never fails the update.
 #
+# A scheduler still running from the clone an older kit made (~/.local/share/talos/chronos, see old-clone.sh) is handled first (step 0): an
+# UNCHANGED clone is moved onto this checkout's apps/chronos (same hold, same busy check, then the installer, the tick, the agent hook and
+# the record, in that order; the old clone is never deleted) and the owner is told in one line. A CHANGED clone is never moved: the owner is
+# told once what is different and the update goes on without it. A move that died after the record (the tick or the agent's session hook still names the clone) is
+# done again. With CHRONOS_OLD_CLONE_UNSEEN=1 (the Mac auto-update, whose output only goes to a log) nothing is recorded as told.
+#
 # Environment: HOME, XDG_CONFIG_HOME, CHRONOS_CONFIG, CHRONOS_LAUNCHAGENTS_DIR and CHRONOS_SYSTEMD_DIR as the installer reads them. With
 # CHRONOS_TEST_MODE=1 only: CHRONOS_REFRESH_OS (a stand-in OS), CHRONOS_LAUNCHCTL, CHRONOS_SYSTEMCTL, CHRONOS_REFRESH_DEADLINE_S,
 # and CHRONOS_REFRESH_INSTALL_DEADLINE_S.
@@ -35,6 +41,8 @@ set -u
 
 SRC="$(cd "$(dirname "$0")" && pwd -P)" || exit 0
 LIVE="$HOME/.local/share/chronos"
+# the home folder with its links resolved: a path made with pwd -P (macOS: /var is a link to /private/var) must still match it
+HOMEP="$(cd "$HOME" 2>/dev/null && pwd -P || printf '%s' "$HOME")"
 CFG="${CHRONOS_CONFIG:-$HOME/.config/chronos/config.json}"
 OS="$(uname -s)"
 LCTL=launchctl; SCTL=systemctl; DL=20
@@ -81,6 +89,63 @@ if [ -n "$PY" ] && [ -f "$CFG" ] && [ -f "$SRC/bin/chronos-deadline.sh" ]; then
   fi
 fi
 
+# 0. the clone an older kit made (apps/chronos/old-clone.sh decides; refresh-live.sh, kit/install.sh and the root ./install.sh all use it)
+REC_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/talos/chronos-dir"
+REC="$(cat "$REC_FILE" 2>/dev/null || true)"
+if [ "$OS" = Darwin ]; then TICKFILE="${CHRONOS_LAUNCHAGENTS_DIR:-$HOME/Library/LaunchAgents}/io.github.chronos.tick.plist"
+else TICKFILE="${CHRONOS_SYSTEMD_DIR:-$HOME/.config/systemd/user}/chronos-tick.service"; fi
+OLDMODE=0; OLDDIR=""; OLDHOOKONLY=0
+# the folder the scheduler runs from once it is on this checkout (a Mac keeps a copy of a Desktop, Documents or Downloads checkout)
+case "$OS" in
+  Darwin) case "$SRC" in "$HOME/Desktop"/*|"$HOME/Documents"/*|"$HOME/Downloads"/*|"$HOMEP/Desktop"/*|"$HOMEP/Documents"/*|"$HOMEP/Downloads"/*) NEWRUN="$LIVE" ;; *) NEWRUN="$SRC" ;; esac ;;
+  *) NEWRUN="$LIVE" ;;
+esac
+if [ -f "$SRC/old-clone.sh" ] && [ -n "$REC" ] && [ -f "$CFG" ]; then
+  . "$SRC/old-clone.sh"
+  OLDDIR="$(chronos_old_clone_dir)"
+  if [ "$REC" = "$OLDDIR" ] || { [ -d "$REC" ] && [ "$(cd "$REC" 2>/dev/null && pwd -P)" = "$(cd "$OLDDIR" 2>/dev/null && pwd -P)" ]; }; then OLDMODE=1
+  elif [ "$(cd "$REC" 2>/dev/null && pwd -P)" = "$SRC" ]; then
+    # moved only in part: the tick, or the agent's session hook, still names the old clone
+    AGENTDIR0="$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/talos/agent-dir" 2>/dev/null || true)"
+    if grep -qF "$OLDDIR/bin/chronos-tick.sh" "$TICKFILE" 2>/dev/null; then OLDMODE=2
+    elif [ -n "$AGENTDIR0" ] && grep -qF "$OLDDIR/hooks/" "$AGENTDIR0/.claude/settings.json" 2>/dev/null; then OLDMODE=2; OLDHOOKONLY=1; fi
+  fi
+  if [ "$OLDMODE" != 0 ]; then
+    OLDST="$(chronos_old_clone_state "$OLDDIR")"
+    case "$OLDST" in
+      none) OLDMODE=0 ;;
+      unchanged)
+        if [ "$OLDHOOKONLY" = 1 ]; then
+          # the scheduler already runs from this checkout; only the agent's session hook still names the old clone: point it here and say
+          # nothing (nothing moved now, so nothing to tell about deleting)
+          TJ0="$SRC/../../kit/scripts/talos-jobs.py"
+          if [ -n "$PY" ] && [ -f "$TJ0" ] && [ -f "$NEWRUN/hooks/chronos-session-start.py" ]; then
+            if hout="$("$PY" "$TJ0" hook-add --agent-dir "$AGENTDIR0" --chronos-dir "$NEWRUN" --replace-from "$OLDDIR" 2>&1)"; then log "the agent's session hook was pointed at $NEWRUN (it still named the old copy)"
+            else detail "the agent's session hook was not re-pointed: $hout. It will be tried again on the next update."; fi
+          fi
+          # the normal refresh of the live copy still runs, so a hook that keeps failing never holds back scheduler fixes
+          OLDMODE=0
+        fi ;;
+      unknown:*)
+        # a stale hook alone is no reason to say anything about the old copy: the normal refresh goes on
+        if [ "$OLDHOOKONLY" = 1 ]; then OLDMODE=0
+        else
+          chronos_old_clone_unknown_words "${OLDST#unknown: }"
+          detail "the old scheduler copy was left where it is (${OLDST})"
+          exit 0
+        fi ;;
+      *)
+        if [ "$OLDHOOKONLY" = 1 ]; then OLDMODE=0
+        else
+          if chronos_old_clone_told_once "${OLDST#changed: }"; then chronos_old_clone_changed_words "${OLDST#changed: }"; fi
+          detail "the old scheduler copy was left where it is (${OLDST})"
+          exit 0
+        fi ;;
+    esac
+  fi
+fi
+
+if [ "$OLDMODE" = 0 ]; then
 # 1. installed, and Talos's own for this checkout
 REC="$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/talos/chronos-dir" 2>/dev/null || true)"
 [ -n "$REC" ] || exit 0
@@ -90,8 +155,6 @@ RECP="$(cd "$REC" 2>/dev/null && pwd -P)" || exit 0
 [ "$(cd "$LIVE" && pwd -P)" != "$SRC" ] || exit 0               # the checkout itself is the live copy: it was refreshed by the update
 
 # 2. the scheduler runs from the copy
-if [ "$OS" = Darwin ]; then TICKFILE="${CHRONOS_LAUNCHAGENTS_DIR:-$HOME/Library/LaunchAgents}/io.github.chronos.tick.plist"
-else TICKFILE="${CHRONOS_SYSTEMD_DIR:-$HOME/.config/systemd/user}/chronos-tick.service"; fi
 grep -qF "$LIVE/bin/chronos-tick.sh" "$TICKFILE" 2>/dev/null || exit 0
 
 # 3. the copy differs from the checkout
@@ -100,6 +163,9 @@ for d in bin lib ui hooks examples systemd; do
   diff -rq -x __pycache__ "$SRC/$d" "$LIVE/$d" >/dev/null 2>&1 || { differs=1; break; }
 done
 [ "$differs" = 1 ] || exit 0
+fi   # (OLDMODE = 0: steps 1 to 3 do not apply to the old clone)
+COPYARGS=(--copy); COPYTXT=" --copy"
+[ "$OLDMODE" = 0 ] || { COPYARGS=(); COPYTXT=""; }   # the old clone moves the way the kit installs it: the installer decides on a copy
 
 # the options that keep how it was installed
 cfgval() { "$PY" -c '
@@ -136,13 +202,15 @@ case "$WS" in "~") WS="$HOME" ;; "~/"*) WS="$HOME/${WS#\~/}" ;; esac
 case "$HD" in "") HD="$HOME/.chronos" ;; "~") HD="$HOME" ;; "~/"*) HD="$HOME/${HD#\~/}" ;; esac
 [ -z "$WS" ] || OPTS+=(--workspace "$WS")
 [ -z "$PT" ] || OPTS+=(--port "$PT")
-BYHAND="bash $(printf '%q' "$SRC/install.sh") --copy"
+BYHAND="bash $(printf '%q' "$SRC/install.sh")$COPYTXT"
 for o in ${OPTS[@]+"${OPTS[@]}"}; do BYHAND="$BYHAND $(printf '%q' "$o")"; done
 
 # one refresh at a time (the CLI and the Mac app can both run one): a lock folder in Chronos's home; a lock left by a dead one is taken over
 . "$SRC/bin/chronos-deadline.sh"
 LOCK="$HD/refresh.lock"; LOCKED=""; HELD=""
 release() {
+  # (the old-clone guard may hold before it returns, and a signal can land in between: its own variable knows)
+  [ -n "$HELD" ] || HELD="${CHRONOS_OLD_CLONE_HELD:-}"
   [ "$HELD" = HELD ] && ch_step 20 unhold "$PY" "$SRC/bin/chronos" unhold >/dev/null 2>&1; HELD=""
   [ "$LOCKED" = 1 ] && rmdir "$LOCK" 2>/dev/null; LOCKED=""
   return 0
@@ -157,11 +225,29 @@ LOCKED=1
 trap release EXIT
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 # the copy may have been refreshed by the one that held the lock a moment ago
+if [ "$OLDMODE" = 0 ]; then
 for d in bin lib ui hooks examples systemd; do
   diff -rq -x __pycache__ "$SRC/$d" "$LIVE/$d" >/dev/null 2>&1 || { differs=2; break; }
 done
 [ "$differs" = 2 ] || exit 0
+fi
 cannot() { detail "not refreshed: could not tell whether a job is running (no python3, or Chronos did not answer in $DL seconds). It will be tried again on the next update. By hand, once no job is running: $BYHAND"; lineB "couldn't check"; exit 0; }
+if [ "$OLDMODE" != 0 ]; then
+  # the shared guard (old-clone.sh): the clone checked again under the lock, new starts held, no job running
+  chronos_old_clone_guard "$SRC" "$PY" && grc=0 || grc=$?
+  HELD="${CHRONOS_OLD_CLONE_HELD:-}"
+  case "$grc" in
+    0) ;;
+    10) if chronos_old_clone_told_once "$CHRONOS_OLD_CLONE_SUMMARY"; then chronos_old_clone_changed_words "$CHRONOS_OLD_CLONE_SUMMARY"; fi; exit 0 ;;
+    11)
+      detail "not moved: a job was running ($CHRONOS_OLD_CLONE_BUSY). It will be tried again on the next update. By hand, once the job has finished: $BYHAND"
+      lineB "a job was running"
+      exit 0 ;;
+    13) chronos_old_clone_unknown_words "$CHRONOS_OLD_CLONE_UNKNOWN"; detail "the old scheduler copy was left where it is (unknown: $CHRONOS_OLD_CLONE_UNKNOWN)"; exit 0 ;;
+    1) exit 0 ;;
+    *) cannot ;;
+  esac
+else
 [ -n "$PY" ] || cannot
 HELD="$(ch_step "$DL" hold "$PY" "$SRC/bin/chronos" hold 2>/dev/null)" || { HELD=""; cannot; }
 case "$HELD" in HELD|ALREADY) ;; *) HELD=""; cannot ;; esac
@@ -173,12 +259,49 @@ if [ -n "$BUSY" ]; then
   exit 0
 fi
 
+fi
+
 out="$(
   # Keep the capture shell alive until the watchdog finishes, so rollback runs while the hold and lock are still in place.
   trap ':' HUP INT TERM
-  ch_step --group "$INSTALL_DL" install bash "$SRC/install.sh" --copy --quiet ${OPTS[@]+"${OPTS[@]}"} 2>&1 </dev/null
+  ch_step --group "$INSTALL_DL" install bash "$SRC/install.sh" ${COPYARGS[@]+"${COPYARGS[@]}"} --quiet ${OPTS[@]+"${OPTS[@]}"} 2>&1 </dev/null
 )"
 rc=$?
+if [ "$rc" = 0 ] && [ "$OLDMODE" != 0 ]; then
+  # the installer is done: the tick must now name the new runtime, then the agent hook, and only then the record (a move that stops
+  # before the record is done again by the next update, which is why the record comes last)
+  if ! grep -qF "$NEWRUN/bin/chronos-tick.sh" "$TICKFILE" 2>/dev/null; then
+    detail "moved only in part: the tick ($TICKFILE) does not name $NEWRUN yet. The old copy keeps running; it will be tried again on the next update. By hand: $BYHAND"
+    lineC "the tick still points at the old copy"
+    exit 0
+  fi
+  # settings that name a file in the old clone follow it onto the identical file in the copy that RUNS (NEWRUN); a failure leaves them as they were
+  if ! chronos_old_clone_settings_repoint "$SRC" "$PY" "$CFG" "$NEWRUN"; then
+    detail "moved only in part: ${CHRONOS_OLD_CLONE_REPOINT_ERR:-the settings could not be updated}. The settings are as they were; it will be tried again on the next update. By hand: $BYHAND"
+    lineC "its settings could not be updated"
+    exit 0
+  fi
+  AGENTDIR="$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/talos/agent-dir" 2>/dev/null || true)"
+  TJ="$SRC/../../kit/scripts/talos-jobs.py"
+  if [ -n "$AGENTDIR" ] && [ -f "$TJ" ]; then
+    if ! hout="$("$PY" "$TJ" hook-add --agent-dir "$AGENTDIR" --chronos-dir "$NEWRUN" --replace-from "$OLDDIR" 2>&1)"; then
+      detail "the agent's session hook was not re-pointed: $hout. It will be tried again on the next update."
+      lineC "its session hook could not be updated"
+      exit 0
+    fi
+  else
+    log "the agent's session hook was not re-pointed (no agent folder recorded, or no talos-jobs.py in this checkout)"
+  fi
+  RTMP="$(mktemp "$(dirname "$REC_FILE")/.chronos-dir.XXXXXX" 2>/dev/null)" && printf '%s\n' "$SRC" > "$RTMP" && mv -f "$RTMP" "$REC_FILE" || {
+    [ -z "${RTMP:-}" ] || rm -f "$RTMP"
+    detail "moved, but the record ($REC_FILE) could not be written. It will be tried again on the next update."
+    lineC "its record could not be written"
+    exit 0
+  }
+  log "moved: the scheduler runs from $SRC; the old copy at $OLDDIR was left in place"
+  chronos_old_clone_owner_line "$CFG"
+  exit 0
+fi
 if [ "$rc" = 0 ]; then
   log "refreshed: install.sh --copy --quiet finished (exit 0)"
   lineA

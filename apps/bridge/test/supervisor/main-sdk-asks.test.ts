@@ -10,6 +10,7 @@ import { expectAllow, expectDeny, fakeSdkQuery, t } from '@talos-app/testkit'
 import { openHistory } from '../../src/history-store.ts'
 import { MAIN_AGENTS_FILE, MAIN_TURN_FILE, raiseMainWake } from '../../src/main-wake.ts'
 import { seenAll, setApproved } from '../../src/nyx-agents/files.ts'
+import { withDebt } from '../../src/reply-debt.ts'
 import { NO_TURN_MESSAGE } from '../../src/sdk-thread/can-use-tool.ts'
 import { readSupervisorConfig } from '../../src/supervisor/main-config.ts'
 import type { MainDeps } from '../../src/supervisor/main-deps.ts'
@@ -561,5 +562,27 @@ describe("Main's questions", () => {
     )
     expect(r).toEqual({ behavior: 'cancelled' })
     expect(dialogCards(w.x)).toHaveLength(0)
+  })
+})
+
+describe('an approval card is not an answer to a message Main read (R1-2)', () => {
+  test('Main reads a message, the owner approves a tool, the turn ends without a reply: the extra pass is typed', async () => {
+    const w = await world()
+    withDebt(
+      w.x.home,
+      () => w.deps.wallMs(),
+      (d) =>
+        d.arm('main', 'general', 'm_approved', 'Is the Ferris Quay boat booked?', { trust: 'owner', kind: 'text' }),
+      false,
+    )
+    const p = ask(w.opts.canUseTool)
+    await eventually(() => expect(permCards(w.x)).toHaveLength(1))
+    const card = permCards(w.x)[0] as CardT
+    await w.x.app.resolveCard(card, 'primary', card.payload_hash)
+    expectAllow(await p.answer)
+    const typed = w.child.inputs.length
+    w.child.finishTurn()
+    await eventually(() => expect(w.child.inputs.length).toBeGreaterThan(typed))
+    expect(JSON.stringify(w.child.inputs)).toContain('call no_answer instead')
   })
 })

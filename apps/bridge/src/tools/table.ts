@@ -15,6 +15,7 @@ import { libraryPinned } from './library-pinned.ts'
 import { memoryNoteReadTool } from './memory-note-read.ts'
 import { inboxRaw, inboxTriage, setStatus } from './misc.ts'
 import { talosModHello, talosModSync } from './mod.ts'
+import { noAnswer } from './no-answer.ts'
 import { publishPage } from './pages.ts'
 import { peerSendTool } from './peer.ts'
 import { permissionMode } from './permission-mode.ts'
@@ -35,6 +36,7 @@ export const TOOL_RECORDS: readonly ToolRecord[] = [
   attach,
   card,
   cardResult,
+  noAnswer,
   setStatus,
   listThreads,
   createThread,

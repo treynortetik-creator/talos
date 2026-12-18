@@ -34,7 +34,11 @@ export const ownFolderMemoryRules = (i: Pick<WorkerInputs, 'cwd' | 'agentDir' | 
  * Without an allow rule a headless session has nobody to ask and the call is refused, so the session ends its turn without ever
  * picking up the message (a real run, 2026-12). Claude Code's own rule strings, as for every other rule here.
  */
-export const CHANNEL_TOOLS: readonly string[] = ['mcp__talos-app__read_inbound', 'mcp__talos-app__reply']
+export const CHANNEL_TOOLS: readonly string[] = [
+  'mcp__talos-app__read_inbound',
+  'mcp__talos-app__reply',
+  'mcp__talos-app__no_answer',
+]
 
 /** `fleet_send`, pre-allowed for the fleet lead thread only: a non-bypass lead with no phone in reach would otherwise wait on a card nobody sees. */
 export const FLEET_SEND_TOOL = 'mcp__talos-app__fleet_send'

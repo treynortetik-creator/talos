@@ -10,7 +10,7 @@ import { type CardT, CLAIM_DEADLINE_MS, type StatusWaitingT } from '@talos-app/p
 import { fakeClock, t } from '@talos-app/testkit'
 import type { Notification } from '../src/notify.ts'
 import { ThreadRouter } from '../src/router/router.ts'
-import { eventually, type Harness, pastClaimDeadline, startHarness, waitFor } from './helpers.ts'
+import { configCards, eventually, type Harness, pastClaimDeadline, startHarness, waitFor } from './helpers.ts'
 
 setDefaultTimeout(t(30_000))
 
@@ -103,10 +103,9 @@ const idle = async () => {
 }
 const mainGot = (id: string) => (h as Harness).notes.filter((n) => n.meta.message_id === id)
 const cards = (): CardT[] =>
-  (h as Harness).relay.frames
-    .filter((f) => f.direction === 'from_bridge' && f.frame.type === 'card.create' && f.frame.card.kind === 'config')
-    .map((f) => (f.frame as { card: CardT }).card)
-    .filter((c) => typeof (c.payload as { thread_offer?: unknown } | undefined)?.thread_offer === 'object')
+  configCards<CardT>(h as Harness).filter(
+    (c) => typeof (c.payload as { thread_offer?: unknown } | undefined)?.thread_offer === 'object',
+  )
 const ended = (cardId: string) =>
   [...(h as Harness).relay.frames]
     .reverse()

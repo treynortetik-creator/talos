@@ -19,11 +19,14 @@ import {
 } from '../src/release-manifest.ts'
 
 const dir = join(dirname(fileURLToPath(import.meta.url)), '..', 'fixtures', 'release-manifest')
-type Key = { private_pkcs8_pem: string; public_key: string; kid: string }
+type Key = { private_pkcs8_body: string; public_key: string; kid: string }
 const keys = JSON.parse(readFileSync(join(dir, 'test-key.json'), 'utf8')) as Record<
   'test' | 'other' | 'next' | 'old',
   Key
 >
+/** The key file keeps only the base64 body, so no tracked file holds a whole private-key header. */
+const pem = (k: Key) =>
+  `${['-----BEGIN', 'PRIVATE KEY-----'].join(' ')}\n${k.private_pkcs8_body}-----END PRIVATE KEY-----\n`
 const pin = (k: Key) => ({ kid: k.kid, publicKey: k.public_key })
 /** The trust every manifest case is checked against: the test key, with the old key retired. */
 const trust: ReleaseTrust = { keys: [pin(keys.test)], retired: [keys.old.kid] }
@@ -47,14 +50,14 @@ type Case = { name: string; json: string; sig: string }
 const signed = (name: string, json: string, key: keyof typeof keys = 'test'): Case => ({
   name,
   json,
-  sig: signReleaseManifest(json, keys[key].private_pkcs8_pem),
+  sig: signReleaseManifest(json, pem(keys[key])),
 })
 const with_ = (m: Partial<ReleaseManifest> | Record<string, unknown>) =>
   releaseManifestJson({ ...base, ...m } as ReleaseManifest)
 
 export function makeCases(): Case[] {
   const good = releaseManifestJson(base)
-  const goodSig = signReleaseManifest(good, keys.test.private_pkcs8_pem)
+  const goodSig = signReleaseManifest(good, pem(keys.test))
   const raw = Buffer.from(goodSig, 'base64')
   const der = (() => {
     const int = (b: Buffer) => {

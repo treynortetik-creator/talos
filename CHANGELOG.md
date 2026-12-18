@@ -1,5 +1,34 @@
 # Changelog
 
+## An untouched old scheduler copy now moves to the one that comes with Talos
+
+- A Mac set up by an early Talos (installs from 2026-11-05 to 2026-11-21) may still run its scheduler from its own copy, at `~/.local/share/talos/chronos`. That copy never got a scheduler fix since, and nothing told you.
+- When Talos updates or is installed again, it now checks that copy. If you never changed it, the scheduler moves to the copy that comes with Talos. Your jobs, schedules, run history and job memory stay exactly where they are; only what runs changes. You see one line: "Your scheduler now runs from the copy that comes with Talos. The old copy is no longer used and can be deleted." Talos never deletes the old copy.
+- The move waits while a scheduled job is running and tries again at the next update, so a job never runs twice. If you had paused everything, it stays paused. A job that comes due while the move happens starts right afterwards.
+- If you did change that copy (edited a file, added a commit of your own, or pointed it at another repository), Talos leaves it exactly as it is and tells you once what is different, and that it won't get scheduler fixes until it moves. A button to move it comes in a later version.
+
+## A message your agent read can no longer end in silence
+
+- When your main chat or a thread reads a message of yours and its turn ends without an answer, Talos now gives it one more pass: it tells the agent which message that was and to answer it, or to say that no answer is needed. Before, you saw nothing at all, and with Main on the SDK the phone even stayed on "Delivered" (#2058).
+- If that pass also ends without an answer, the thread shows one row, "<name> read your message but didn't answer", with an Ask again button. Ask again sends your message once more, once.
+- A reply, a card or a question from the agent in that thread counts as the answer. So does a new small tool, `no_answer`, that the agent calls when none is needed, such as for a "thanks". It posts nothing.
+- Talos waits while a sub-agent is still working, and does nothing if you stopped the turn, archived the thread, or sent a newer message that is already starting the next turn. It never asks twice for the same message, and it leaves hand-offs, schedules and outside messages alone.
+- The phone now shows "Seen" for a message your main chat on the SDK has read, as it already did for threads.
+- Main in a terminal keeps its own check from the kit (it still stops the agent from ending its turn without a reply, and now accepts `no_answer` too).
+## Quiet-window digest lines can be opened
+
+- Each line of the overnight digest now starts with the item's id, and `inbox_raw` opens it, also for a work item the relay has already deleted after your Mac took it: the Mac keeps what the digest listed, with its full text: work items within a day while your computer is running, your own connections' items for seven days. A line whose item could not be kept says "(can no longer be fetched)" instead of giving an id (#2064).
+
+## The Mac app says version 0.1.38
+
+- An agent that reads your message and stops without answering gets one nudge; if it still says nothing, you see "<name> read your message but didn't answer", with a button. A message that needs no answer can be marked that way, so a "thanks" doesn't trigger it.
+- Messages held during quiet hours, including Slack DMs to your bot, now reach your agent in full: each item can be opened. Work items are kept on your Mac for 24 hours at most.
+- Messages from other agents are no longer cut where they only looked secret (encoded test data, hashes, placeholder names); real secrets are still removed.
+- `chronos doctor`, which Schedules already told you to run, now exists: it checks your scheduler and says how to restart it.
+- If you still run the scheduler from an older separate copy, Talos moves you to the copy that comes with it, unchanged copies only, and tells you once. Settings that pointed into the old copy are switched over with a backup.
+- The guard that keeps a thread from editing Talos's own files now covers threads on the new engine too.
+- Every publish now refuses anything shaped like a real access token, so test values can no longer trip GitHub's push protection.
+
 ## Note pointers now work for every chat, built from your memory folders
 
 - When a message names someone you keep a note on, your agent is pointed at that note again, in your main chat and in threads, whether they run on the SDK or in a terminal. Before, an agent on the SDK got them only when the kit had already built a list of names, which many setups never had, and 0.1.36 also stopped them for a list built by an older kit (#2057).
@@ -16,6 +45,9 @@
 ## The Mac app says version 0.1.37
 
 - This release is 0.1.37. Note pointers now work for your main chat and threads on the SDK as well as in a terminal, are built from the memory folders you set in Talos, and never point at a note you marked private. Turning Memory off stops them everywhere, within a minute in a terminal, and the doctor says when the list of names is missing (#2057). Long Slack, email and other messages now reach your agent whole, up to 4,000 characters; anything longer says it was cut and where to read the rest (#2060).
+## Messages to a linked agent keep more ordinary text, and say what was cut
+
+- A message to a linked agent (`peer_send`) is cleaned by the same rules as before, so nothing that was cut before is let through by them. Only a few kinds of harmless text that those rules cut are put back: a full 40-character git sha after "commit", "sha", "merged", "cherry-picked", "revert" or "reverted", a UUID after "thread", "job" or "card" (never after a bare "id"), and the start of an environment lookup such as `os.environ.get(` when that is the whole cut. A sha or a UUID never comes back inside quotes, an assignment, a header, a `.env` line, near base64, in a link's user and password, or next to another cut, and the lookup start never comes back next to another cut. Cuts that touch, or have only separators or base64 characters between them, are now one `[redacted]` and one line in the report. If the cuts cannot be matched to the text in one way only, nothing is put back. When something is cut, the answer to the sender lists each cut by line and kind (never the text) and asks them to rephrase or send it another way; for an Authorization header it also says to describe the header in words (#1813).
 
 ## A typed /model stays inside your model list
 

@@ -73,6 +73,17 @@ function standingDenials(seen: TurnSeen, result: SdkMessage): string[] {
 
 export type Unclaimed = { reason: 'denied' | 'no_read'; denied: string[]; tools: string[]; line: string }
 
+/** A turn that ended unclaimed: the audit line (tool names only), then its words to the owner. */
+export function reportUnclaimed(
+  audit: (event: string, fields: Record<string, string>) => void,
+  thread: string,
+  u: Unclaimed,
+  say: (line: string) => void,
+): void {
+  audit('sdk_turn_unclaimed', { thread, reason: u.reason, denied: u.denied.join(','), tools: u.tools.join(',') })
+  say(u.line)
+}
+
 /**
  * Did the turn that `result` ends leave its message unclaimed? Yes when a talos-app tool was refused, or when it was a pointer turn
  * and the inbox read was never called. Null when it went as it should.

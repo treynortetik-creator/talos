@@ -12,6 +12,7 @@ import {
   type WorkerThread,
 } from '@talos-app/protocol'
 import { launchOffOf, setMcpOff } from '../mcp-off.ts'
+import { SdkDebtGate } from '../reply-debt-turn.ts'
 import { crashLooping, type Handoff, type WorkerAsked, type WorkerEvent } from '../worker-lifecycle/index.ts'
 import { askCallbacks, type ToolAsks, withoutCanUseToolShadowedWarning } from './ask-wire.ts'
 import { accountProblem, accountSentence, olderVersion, pinnedClaudeVersion } from './checks.ts'
@@ -61,7 +62,7 @@ import * as retry from './start-retry.ts'
 import { FILE_STATE, moveTo, SDK_SLOT_STATES, type SdkState, stateFromFile } from './states.ts'
 import { noSteer, releaseSteer, steerEcho, steerInto, steerResult } from './steer.ts'
 import { capLoopLine, emptyTaskNotification, sdkStopLine, steerSilenceLine, turnCutLine } from './stop-reason.ts'
-import { judgeTurn, noteRoot, startsTurn } from './unclaimed.ts'
+import { judgeTurn, noteRoot, reportUnclaimed, startsTurn } from './unclaimed.ts'
 
 export type { NotifyResult } from './runner-util.ts'
 
@@ -69,6 +70,13 @@ const HOLD_RETRY_MS = 30_000
 const SWITCH_RETRY_MS = 2_000 // a start that waits for the pane engine to end its session asks again this soon
 export const DRAIN_MS = 15_000 // a planned stop of the supervisor waits this long for the turns that are running to end
 export class SdkThreadRunner {
+  private readonly debt = new SdkDebtGate<Rec>({
+    p: () => this.p,
+    clean: (rec, m) => sdkStopLine(m, this.thread(rec.id)?.name || rec.id) === null,
+    asked: (rec) => rec.asks.takeRaised(),
+    superseded: (rec) => rec.owed || this.draining,
+    nudge: (rec, text) => rec.state === 'running' && !!rec.input && !rec.input.ended && this.intoTurn(rec, text, false),
+  })
   private readonly recs = new Map<string, Rec>()
   private restoreDone: Promise<void> | null = null
   private readonly restoring = new Map<string, Promise<void>>()
@@ -642,7 +650,7 @@ export class SdkThreadRunner {
   }
 
   /** One user message that starts a turn: the idle timer is cleared, the turn's tools start empty, the session is running. */
-  private intoTurn(rec: Rec, text: string, pointerTurn: boolean): void {
+  private intoTurn(rec: Rec, text: string, pointerTurn: boolean): true {
     clearTimer(rec, this.p.clock, 'idleTimer')
     rec.seen = { tools: [] }
     rec.pointerTurn = pointerTurn
@@ -650,6 +658,7 @@ export class SdkThreadRunner {
     const now = turnStamp(rec, this.p.clock.now())
     rec.entry = { ...rec.entry, turn_started_at: now, last_active_at: now }
     this.go(rec, 'running')
+    return true
   }
 
   private async pump(rec: Rec, q: SdkQuery, gen: number): Promise<void> {
@@ -688,6 +697,7 @@ export class SdkThreadRunner {
     } catch {
       // a trace that cannot be written never stops the session
     }
+    this.debt.feed(rec, m)
     if (m.parent_tool_use_id != null) return
     if (recordReportedMode(rec, m)) this.save(rec)
     if (m.type === 'system' && m.subtype === 'init') {
@@ -719,26 +729,12 @@ export class SdkThreadRunner {
     rec.seen = { tools: [] }
     rec.pointerTurn = false
     rec.turn = null
-    if (unclaimed) {
-      this.p.audit('sdk_turn_unclaimed', {
-        thread: rec.id,
-        reason: unclaimed.reason,
-        denied: unclaimed.denied.join(','),
-        tools: unclaimed.tools.join(','),
-      })
-      this.say(rec.id, unclaimed.line)
-    }
+    if (unclaimed) reportUnclaimed(this.p.audit, rec.id, unclaimed, (line) => this.say(rec.id, line))
     this.p.turnUsage?.(rec.id, m, rec.entry.turn_started_at)
     if (!ownersEnd) this.say(rec.id, sdkStopLine(m, this.thread(rec.id)?.name || rec.id)) // the result's own words, never the transcript
     const at = isoOf(this.p.clock.now())
     rec.entry = { ...rec.entry, last_turn_at: at, last_active_at: at, turn_started_at: null }
-    this.event({
-      kind: 'turn_ended',
-      at,
-      thread: rec.id,
-      sessionId: rec.entry.session_id,
-      transcriptPath: null,
-    })
+    this.event({ kind: 'turn_ended', at, thread: rec.id, sessionId: rec.entry.session_id, transcriptPath: null })
     if (rec.state !== 'running' || steer === 'hold') {
       this.save(rec)
       return
@@ -750,6 +746,7 @@ export class SdkThreadRunner {
       this.finishPark(rec, why)
       return
     }
+    if (this.debt.end(rec, m, ownersEnd, !!unclaimed)) return
     if (rec.owed && !this.draining) {
       this.pointer(rec)
       return
@@ -871,6 +868,7 @@ export class SdkThreadRunner {
 
   private childEnded(rec: Rec, err: unknown, pid: number, gone: boolean): void {
     const p = this.p
+    this.debt.abandon(rec) // what the child read is the restart report's business now
     const now = p.clock.now()
     const at = isoOf(now)
     const asked = rec.ending?.asked ?? null

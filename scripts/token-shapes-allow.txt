@@ -1,0 +1,3 @@
+# Reviewed exceptions for scripts/check-token-shapes.sh. One entry per line, tab separated:
+#   path <TAB> sha256 of the line text <TAB> reason
+# Keep this file empty of entries.

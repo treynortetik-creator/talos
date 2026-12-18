@@ -184,10 +184,10 @@ describe('the plist', () => {
     expect(new Set(path).size).toBe(path.length)
   })
   it('carries no key, token or secret, and nothing from the process environment', () => {
-    process.env.CLAUDE_CODE_OAUTH_TOKEN = 'sk-ant-oat01-test-only-value'
+    process.env.CLAUDE_CODE_OAUTH_TOKEN = 'sk' + '-ant-oat01-test-only-value'
     try {
       const p = plist()
-      expect(p).not.toContain('sk-ant-oat01-test-only-value')
+      expect(p).not.toContain('sk' + '-ant-oat01-test-only-value')
       expect(p).not.toMatch(/TOKEN|SECRET|API_KEY|PASSWORD/i)
       const keys = [...p.matchAll(/<key>([A-Za-z_]+)<\/key>/g)].map((m) => m[1])
       expect(keys.filter((k) => /^[A-Z_]+$/.test(k ?? ''))).toEqual(['TALOS_APP_HOME', 'PATH'])

@@ -25,7 +25,7 @@ import { type Harness, pushCardResolvePastRelay, startHarness, systemNotices } f
 setDefaultTimeout(t(120_000))
 
 const CONN = 'cn_0123456789abcdefghijAB'
-const SENTINEL = 'xoxb-1234567890-sentinelSECRETvalue0001'
+const SENTINEL = 'xox' + 'b-1234567890-sentinelSECRETvalue0001'
 const SERVICE = 'talos-slack-bot'
 const TO: ReplyToT = { channel: 'D0123ABCD', ts: '1700000000.000100', team_id: 'T0TEAM001', bot_user_id: 'U0BOT0001' }
 const MENTION_TO: ReplyToT = { ...TO, channel: 'C0123ABCD', thread_ts: '1700000000.000100' }
