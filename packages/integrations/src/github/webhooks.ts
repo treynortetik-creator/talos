@@ -55,11 +55,13 @@ export function normalizeWebhook(raw: RawDelivery, conn: NormalizeConnection): N
     url: unknown,
     priority: 'high' | 'normal' | 'low',
     ts: unknown,
+    body?: string,
   ) =>
     makeEvent(conn, 'github', {
       kind,
       title,
       summary,
+      ...(body ? { body, fullAt: `GitHub, ${where}` } : {}),
       url,
       actor,
       ts: toIso(ts, raw.receivedAt),
@@ -192,6 +194,9 @@ export function normalizeWebhook(raw: RawDelivery, conn: NormalizeConnection): N
           c.html_url ?? subject.html_url,
           'high',
           c.updated_at ?? c.submitted_at,
+          typeof c.body === 'string'
+            ? `${loginOf(c.user) || 'Someone'} mentioned you in ${where}: ${c.body}`
+            : undefined,
         ),
       ]
     if (ev === 'issue_comment' || ev === 'pull_request_review_comment' || action === 'submitted')
@@ -203,6 +208,7 @@ export function normalizeWebhook(raw: RawDelivery, conn: NormalizeConnection): N
           c.html_url ?? subject.html_url,
           'low',
           c.updated_at ?? c.submitted_at,
+          typeof c.body === 'string' ? `${loginOf(c.user) || 'Someone'} commented on ${where}: ${c.body}` : undefined,
         ),
       ]
   }

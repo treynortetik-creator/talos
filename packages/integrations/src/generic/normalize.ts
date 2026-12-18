@@ -14,6 +14,16 @@ function text(v: unknown, max: number): string {
   return ''
 }
 
+/** The value as the text it carries, uncut: what `body` gets when the summary holds only its start. */
+function fullText(v: unknown): string {
+  if (typeof v === 'string') return v
+  if (typeof v === 'number' || typeof v === 'boolean') return String(v)
+  if (isRecord(v) || Array.isArray(v)) return JSON.stringify(v)
+  return ''
+}
+
+const FULL_AT = 'the system that sent the webhook'
+
 function pick(j: Record<string, unknown>, keys: string[]): unknown {
   for (const k of keys) if (j[k] !== undefined && j[k] !== null && j[k] !== '') return j[k]
   return undefined
@@ -60,6 +70,9 @@ export function normalizeGeneric(
         kind: 'generic.event',
         title: (mapped && text(ptr('map_title'), 200)) || 'Webhook received',
         summary,
+        body:
+          (mapped && fullText(ptr('map_summary'))) || (json === undefined ? decodeText(raw.rawBody) : fullText(json)),
+        fullAt: FULL_AT,
         url: mapped ? ptr('map_url') : undefined,
         ts: ts(undefined),
         priority: 'low',
@@ -78,6 +91,7 @@ export function normalizeGeneric(
       kind: 'generic.event',
       title,
       summary: summary || title,
+      ...(summary ? { body: fullText(rawSummary), fullAt: FULL_AT } : {}),
       url: rawUrl,
       actor: actorOf(json),
       ts: ts(pick(json, ['ts', 'timestamp', 'time', 'created_at', 'date'])),

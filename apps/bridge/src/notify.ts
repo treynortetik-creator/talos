@@ -2,6 +2,7 @@
 // signature result, never by a field the relay set. Meta keys match /^[A-Za-z0-9_]+$/ and every value is a string,
 // sanitized (`<>"\r\n;` become `_`).
 import {
+  BODY_MAX_CHARS,
   EXTERNAL_END,
   EXTERNAL_START,
   EXTERNAL_WARNING,
@@ -344,7 +345,11 @@ export function hookEventNotification(a: {
 }): Notification {
   const e = a.event
   const from = e.actor.name ?? e.actor.email ?? e.actor.id
-  const wrapped = wrapExternal(e.summary, {
+  // The agent reads the whole message text (`body`, #2060) when the integration sent one: the summary is the apps' 280-character
+  // line. Both go through the same wrapper, so the same cleaning, marker removal and cap apply. An event without a body (an
+  // older relay or integration) is told by its summary, as before.
+  const wrapped = wrapExternal(e.body ?? e.summary, {
+    maxChars: BODY_MAX_CHARS,
     source: `${sourceLabel(e.source)} (${e.kind})`,
     ...(from ? { from } : {}),
     title: e.title,

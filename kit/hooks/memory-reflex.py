@@ -56,10 +56,11 @@ try:
     import _talos_common as C  # noqa: E402
     import _talos_defuse as D  # noqa: E402
     import _talos_names as N  # noqa: E402
+    import _talos_noteprivacy as NP  # noqa: E402
     STATE = C.state_dir()
-    C.u16, C.data_block, D.defuse, N.loose_matches, D.fold_for_scan        # every name used below must be there
+    C.u16, C.data_block, D.defuse, N.loose_matches, D.fold_for_scan, NP.read_fields, NP.is_private        # every name used below must be there
 except Exception:                                   # a helper is missing or broken: this hook prints NO pointers (note text is never shown unsanitised)
-    C = D = N = None
+    C = D = N = NP = None
     STATE = ""
 
 KILL_NAME = "memory-reflex.off"
@@ -215,6 +216,20 @@ def name_part(toks, i):
     return True
 
 
+def name_neighbour(toks, j, ordinary):
+    """Is toks[j] a word that makes a first name next to it a LONGER NAME ("Sam Rivera")? A capitalised word that is not a sentence opener, not a
+    word that is never a name (a weekday, a month: "Sam Tuesday"), not all capitals ("Sam ASAP", "Sam OK") and not an ordinary word."""
+    t = toks[j]
+    return (name_part(toks, j) and t["k"] not in N.NEVER_SINGLE and not (len(t["raw"]) > 1 and t["raw"].isupper())
+            and t["k"] not in ordinary)
+
+
+def inside_longer_name(toks, i, ordinary):
+    prev_part = i > 0 and toks[i - 1]["join"] and name_neighbour(toks, i - 1, ordinary)
+    next_part = i + 1 < len(toks) and toks[i]["join"] and name_neighbour(toks, i + 1, ordinary)
+    return bool(prev_part or next_part)
+
+
 def isolated(toks, i):
     prev_part = i > 0 and toks[i - 1]["join"] and name_part(toks, i - 1)
     next_part = i + 1 < len(toks) and toks[i]["join"] and name_part(toks, i + 1)
@@ -278,7 +293,9 @@ def resolve(toks, g):
         if k and k not in ignore and (len(k) >= 3 or k in alias):
             if k in alias:                                         # explicit alias: any case, trusted
                 hits = uniq(alias[k])
-                if len(hits) >= 2:
+                if st != "lower" and k in given and inside_longer_name(toks, i, ordinary):
+                    dropped.append({"name": k, "why": "inside a longer name", "n": len(hits)})   # "Sam" in "Sam Rivera": another person
+                elif len(hits) >= 2:
                     dropped.append({"name": k, "why": "ambiguous", "n": len(hits)})
                 else:
                     ranked.append({"idx": hits[0], "arm": 0, "len": 1, "pos": t["s"], "name": k})
@@ -316,6 +333,47 @@ def add_loose(text, g, ranked, dropped):
     dropped.extend(drop)
 
 
+def still_public(p, roots=None):
+    """THE gate (issue 2057): the name index is only a hint, so the note is read now, with the kit's own privacy rule, before it is pointed at.
+    False (no pointer) for a note in or under a folder that holds .talos-private, one the rule hides today (a mark, a retired status,
+    a block it cannot judge, an extra-sensitive privacy line), or one that cannot be read."""
+    try:
+        if NP.path_denied(p.replace("\\", "/")):          # the memory browser's denylist: venv/, credentials*, .hidden/, *.pem ...
+            return False
+        if roots is not None and not any(r in (".", "") or p == r or p.startswith(r.rstrip("/") + "/") for r in roots):
+            return False                                    # the bridge's own index: only what the memory roots in Talos cover
+        full = os.path.join(C.ROOT, p)
+        stop = os.path.realpath(C.ROOT)
+        d = os.path.dirname(full)
+        while True:
+            if os.path.lexists(os.path.join(d, ".talos-private")):
+                return False
+            if os.path.realpath(d) == stop or len(d) <= len(C.ROOT):
+                break
+            d = os.path.dirname(d)
+        fields, ok = NP.read_fields(full)
+        if not ok or NP.is_private(fields) or NP.is_truthy(NP.get(fields, "archived")) or NP.is_truthy(NP.get(fields, "confidential")):
+            return False
+        priv = str(fields.get("privacy") or "").upper()
+        return "EXTRA-SENSITIVE" not in priv and "EXTRA SENSITIVE" not in priv
+    except Exception:
+        return False
+
+
+def memory_switched_off():
+    """memory.json (found the way the bridge finds it: $TALOS_APP_HOME, else ~/.config/talos/app) says `enabled: false` for THIS agent folder.
+    No file, another agent's file or one that cannot be read means nothing is said: a kit-only install has none. The app's own switch
+    cannot be read here; the bridge writes the memory-reflex.off marker for it."""
+    try:
+        home = os.environ.get("TALOS_APP_HOME") or os.path.join(os.path.expanduser("~"), ".config", "talos", "app")
+        with open(os.path.join(os.path.abspath(home), "memory.json"), encoding="utf-8") as f:
+            m = json.load(f)
+        return (isinstance(m, dict) and m.get("enabled") is False and isinstance(m.get("agent_dir"), str)
+                and os.path.realpath(m["agent_dir"]) == os.path.realpath(C.ROOT))
+    except Exception:
+        return False
+
+
 def seen_path(sid):
     return os.path.join(SESS_DIR, sid + ".json")
 
@@ -331,8 +389,11 @@ def load_seen(sid):
 
 def save_seen(sid, sent):
     try:
-        os.makedirs(SESS_DIR, exist_ok=True)
-        with open(seen_path(sid), "w") as f:
+        os.makedirs(SESS_DIR, mode=0o700, exist_ok=True)
+        os.chmod(SESS_DIR, 0o700)                                  # a folder an older kit made stays 0755 otherwise
+        fd = os.open(seen_path(sid), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w") as f:
             json.dump({"sent": sorted(sent), "ts": int(time.time())}, f)
         if int(time.time()) % 50 == 0:                             # rare housekeeping: drop sessions >3 days old
             cutoff = time.time() - 3 * 86400
@@ -340,6 +401,50 @@ def save_seen(sid, sent):
                 p = os.path.join(SESS_DIR, n)
                 if os.path.getmtime(p) < cutoff:
                     os.remove(p)
+    except Exception:
+        pass
+
+
+SENT_TTL = 6 * 3600                                                # the bridge forgets a thread list not written for this long
+
+
+def own_thread():
+    """The thread whose list the bridge's lookup keeps for this session (reflex-sessions/thread-<id>.json): a thread's dedicated
+    session, or SDK Main (`main`). A terminal Main has none (the bridge never looks up for it). None when this session has no such list."""
+    if os.environ.get("TALOS_SESSION_ROLE") == "worker":
+        tid = os.environ.get("TALOS_APP_WORKER_THREAD", "")
+        return tid if re.fullmatch(r"[a-z][a-z0-9_]{0,31}", tid) else None
+    return "main" if os.environ.get("TALOS_APP_MAIN_RUNTIME") == "sdk" else None
+
+
+def thread_seen(tid):
+    """What the thread list already names (the bridge's `root/path` keys and this hook's agent-folder paths). Empty when the file is
+    missing, odd, or last written more than 6 hours ago. The bridge writes `ts` in milliseconds, this hook too."""
+    try:
+        with open(os.path.join(SESS_DIR, "thread-" + tid + ".json")) as f:
+            d = json.load(f)
+        ts = d.get("ts")
+        if isinstance(ts, bool) or not isinstance(ts, (int, float)) or time.time() - ts / 1000.0 > SENT_TTL:
+            return set()
+        return set(x for x in d.get("sent", []) if isinstance(x, str))
+    except Exception:
+        return set()
+
+
+def save_thread_seen(tid, sent):
+    """Writes the thread list (millisecond `ts`), so the bridge's lookup for the same thread does not point at these notes again."""
+    try:
+        os.makedirs(SESS_DIR, mode=0o700, exist_ok=True)
+        os.chmod(SESS_DIR, 0o700)
+        path = os.path.join(SESS_DIR, "thread-" + tid + ".json")
+        if os.path.islink(path):
+            return
+        tmp = path + ".tmp.%d" % os.getpid()
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump({"sent": sorted(sent), "ts": int(time.time() * 1000)}, f)
+        os.replace(tmp, path)
     except Exception:
         pass
 
@@ -435,12 +540,12 @@ def reset():
 
 
 def main():
-    if C is None or D is None or N is None:
+    if C is None or D is None or N is None or NP is None:
         return
     if len(sys.argv) > 1 and sys.argv[1] == "reset":
         return reset()
     t0 = time.time()
-    if C.killed(KILL_NAME):
+    if C.killed(KILL_NAME) or memory_switched_off():
         return
     raw = sys.stdin.read(2_000_000)
     data = json.loads(raw or "{}")
@@ -461,10 +566,14 @@ def main():
     if not ranked and not dropped:
         return
     notes = g["notes"]
+    bridge_roots = [str(x) for x in g["roots"]] if g.get("source") == "bridge" and isinstance(g.get("roots"), list) else None
     sid = data.get("session_id")
     # a missing or odd session id gets no sent list at all (a shared "anon" list would never be reset): such a prompt is offered every time
     sid = sid if isinstance(sid, str) and 0 < len(sid) <= 128 and re.fullmatch(r"[\w\-]+", sid) else None
     seen = load_seen(sid) if sid else set()
+    tid = own_thread()
+    tseen = thread_seen(tid) if tid else set()                      # the bridge's lookup for this thread may have pointed at a note already
+    seen = seen | tseen
     # best first: alias > title > surname > loose, longer span, entity before concept, earlier in message
     ranked.sort(key=lambda r: (r["arm"], -r["len"], 0 if notes[r["idx"]].get("e") else 1, r["pos"]))
     chosen, paths = [], set()
@@ -479,6 +588,8 @@ def main():
             continue                                                # hidden character is never shown (and never pointed at)
         if not C.contained(os.path.join(C.ROOT, p)) or not os.path.exists(os.path.join(C.ROOT, p)):
             continue                                                # stale gazetteer entry: never point at a ghost
+        if not still_public(p, bridge_roots):
+            continue                                                # a note that is private today, whatever the index says
         chosen.append(r)
         paths.add(p)
         if len(chosen) >= MAX_POINTERS:
@@ -491,7 +602,9 @@ def main():
         return
     out = render(chosen, notes)                                     # before anything is marked sent: a render that raises shows nothing
     if sid:
-        save_seen(sid, seen | paths)
+        save_seen(sid, (seen - tseen) | paths)
+    if tid:
+        save_thread_seen(tid, tseen | paths)
     sys.stdout.write(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
                                                          "additionalContext": out}}))
 

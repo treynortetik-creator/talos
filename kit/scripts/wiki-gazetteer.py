@@ -98,12 +98,8 @@ ENTITY_DIRS = {"people", "partners", "orgs", "accounts", "vendors", "competitors
 SKIP_STATUS = {"superseded", "archived"}
 IGNORE = {"claude", "claude code", "talos", "me"}     # the owner's name and the agent's name are added from the wiki / config
 # words that must never be a one-word name even if some note is titled that way
-NEVER_SINGLE = {"glossary", "index", "readme", "claude", "today", "notes", "note", "source", "sources",
-                "quotes", "stat", "stats", "meeting", "meetings", "monday", "tuesday", "wednesday",
-                "thursday", "friday", "saturday", "sunday", "january", "february", "march", "april",
-                "may", "june", "july", "august", "september", "october", "november", "december",
-                # brands that collide with a first-name note (an assistant brand pointing at a person who shares the name)
-                "siri", "alexa", "cortana", "bard", "gemini", "grok", "sonnet", "opus", "haiku"}
+# NEVER_SINGLE (words that must never be a one-word name) lives in hooks/_talos_names.py: the hook's alias rule reads the same list
+from _talos_names import NEVER_SINGLE   # noqa: E402
 HEAD_SPLIT = re.compile(r"\s+[—–-]\s+|:\s+|\s+\|\s+")
 PAREN_TAIL = re.compile(r"\s*[\(\[].*?[\)\]]\s*$")
 CONNECTORS = {"of", "the", "and", "vs", "for", "de", "van", "von", "la", "di", "da", "le", "du"}
@@ -432,6 +428,17 @@ def stored_file_ok(path: str) -> bool:
         return False
 
 
+def bridge_owned(path: str) -> bool:
+    """True when the file is the Talos app bridge's own index (it builds one from the memory roots set in Talos, issue 2057) of the format
+    this builder writes: the session-start refresh must not replace it with a build from wiki/ alone. A plain build still does."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            g = json.load(fh)
+        return isinstance(g, dict) and g.get("source") == "bridge" and isinstance(g.get("format"), int) and g["format"] >= FORMAT_VERSION and isinstance(g.get("notes"), list)
+    except (OSError, ValueError):
+        return False
+
+
 def newest_note_mtime():
     best = 0.0
     for root in (WIKI,):
@@ -467,6 +474,8 @@ def main(argv=None):
         if a.check:
             print("fresh" if fresh else "STALE")
             return 0 if fresh else 1
+        if a.if_stale and bridge_owned(a.out):
+            return 0                       # the bridge keeps its own index fresh
         if fresh:
             return 0
     t0 = time.time()

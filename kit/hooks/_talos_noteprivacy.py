@@ -46,7 +46,7 @@ _KEYLINE = re.compile(r"^([A-Za-z_][\w-]*)[ \t]*:[ \t]*(.*?)[ \t\r]*$")
 # a top-level `key: value` line: any key text that does not open with a YAML indicator (quote, `-`, `?`, `[`, `{`, `&`...)
 _TOPKEY = re.compile(r"""^([^\s#\-?:!&*'"\[\]{}|>%@`,][^:]*?)[ \t]*:(.*)$""")
 _ANYKEY = re.compile(r"""^[ \t]*(?:-[ \t]+)*["']?([^:"'\n]+?)["']?[ \t]*:(.*)$""")       # a key at any indent, or as a list item
-_FLOWPAIR = re.compile(r"""[{,][ \t]*["']?([^:,{}"']+?)["']?[ \t]*:[ \t]*([^,}]*)""")      # a key inside a flow mapping `{a: b, c: d}`
+_FLOWPAIR = re.compile(r"""[{,\[][ \t]*["']?([^:,{}\[\]"']+?)["']?[ \t]*:(?=[ \t]*([^,}\]]*))""")      # a key inside a flow mapping or list `{a: b}`, `[a: b]`
 _MERGE_WORDS = re.compile(r"confidential|archived|superseded|status", re.I)
 _WATCHED = PRIVATE_KEYS + ("status",)
 
@@ -305,11 +305,6 @@ def scan_block(lines):
         if nk in _WATCHED:
             v, last = _read_value(lines, i, val)
             entries.append((nk, v))
-        if "{" in val:
-            for m in _FLOWPAIR.finditer(val):
-                fk = _norm(m.group(1))
-                if fk in _WATCHED:
-                    entries.append((fk, _read_inline(m.group(2))))
         return last
 
     i = -1
@@ -318,6 +313,11 @@ def scan_block(lines):
         ln = lines[i]
         if not ln.strip() or ln.lstrip().startswith("#"):
             continue
+        if "{" in ln or "[" in ln:                  # a key inside a flow mapping or list, anywhere on the line (`tags: [confidential: true]`)
+            for fm in _FLOWPAIR.finditer(ln):
+                fk = _norm(fm.group(1))
+                if fk in _WATCHED:
+                    entries.append((fk, _read_inline(fm.group(2))))
         if ln[0] in " \t" or (tied and re.match(r"-([ \t]|$)", ln)):
             bad = bad or not tied or (merge and bool(_MERGE_WORDS.search(ln)))
             m = _ANYKEY.match(ln.rstrip())
@@ -515,3 +515,28 @@ def is_withheld(fields):
 def is_private(fields):
     """True when the note must be kept out: confidential/archived says yes, status is superseded/archived, or it could not be judged."""
     return is_marked(fields) or _status_in(fields, PRIVATE_STATUS)
+
+
+# The memory browser's hard denylist (apps/bridge/src/memory/deny.ts segmentDenied; a bridge test keeps the two equal). A path is denied
+# when ANY segment is, so a folder called venv hides everything under it. Names are folded the way a case-insensitive disk sees them.
+DENY_EXACT = ("node_modules", "__pycache__", "venv", ".mcp.json")
+DENY_SUFFIX = (".pem", ".key", ".p12", ".db", ".env", ".kdbx")
+DENY_PREFIX = ("id_rsa", "id_ed25519", "credentials")
+
+
+def segment_denied(segment):
+    import unicodedata
+    s = unicodedata.normalize("NFKC", segment).casefold()
+    if s.startswith("."):
+        return True
+    if s in DENY_EXACT or s.endswith(DENY_SUFFIX) or s.startswith(DENY_PREFIX):
+        return True
+    if ".keychain" in s or ".sqlite" in s:
+        return True
+    return s.startswith("settings") and s.endswith(".json")
+
+
+def path_denied(rel):
+    """`a/b/c.md`: True when any segment is denied."""
+    return any(segment_denied(x) for x in rel.split("/"))
+

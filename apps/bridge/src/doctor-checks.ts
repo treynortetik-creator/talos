@@ -14,7 +14,7 @@ import { parseConfig } from './config-file.ts'
 import { DeviceStore } from './devices.ts'
 import { deafThreadChecks } from './doctor-deaf.ts'
 import { actionRulesUnreadableCheck, guardTimeoutsCheck } from './doctor-guards.ts'
-import { memorySearchCheck } from './doctor-memory.ts'
+import { memorySearchCheck, noteIndexCheck } from './doctor-memory.ts'
 import { modDoctorChecks } from './doctor-mods.ts'
 import { readinessChecks } from './doctor-readiness.ts'
 import { osSandboxCheck, osSandboxSocketCheck } from './doctor-sandbox.ts'
@@ -190,6 +190,8 @@ export async function runDoctorChecks(
   }
   const memory = memorySearchCheck(agentDir)
   if (memory) checks.push(memory)
+  const noteIndex = noteIndexCheck(env.home)
+  if (noteIndex) checks.push(noteIndex)
   checks.push(...deafThreadChecks(env.home))
   const guards = guardTimeoutsCheck(agentDir)
   if (guards) checks.push(guards)

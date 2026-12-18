@@ -467,7 +467,10 @@ describe('read_inbound: pointers to the notes an owner message names', () => {
   none('there is no memory.json', () => rmSync(join(h.home, 'memory.json')))
   none('memory.json is switched off', () => writeMem({ enabled: false }))
   none('memory_browser is off', () => ctx.config.update((c) => ({ ...c, memory_browser: false })))
-  none('the gazetteer is missing', () => rmSync(gazFile))
+  test('the gazetteer is missing: the bridge builds its own from the memory roots (2057), so the note still points', () => {
+    rmSync(gazFile)
+    expect(one().notes?.[0]).toMatchObject({ path: expect.stringContaining('ada') })
+  })
   none('the gazetteer is garbled', () => writeFileSync(gazFile, '{"version":1,"notes":'))
   none('the notes named sit outside every root', () => {}, 'Ask Loose Leaf about it')
   none('the note is a link out of its root', () => {}, 'Ask Linky Lakeside about it')

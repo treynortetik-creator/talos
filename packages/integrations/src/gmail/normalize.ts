@@ -35,6 +35,9 @@ export function normalizeGmail(
     const from = parseAddress(typeof it.from === 'string' ? it.from : '')
     const subject = clean(it.subject, 200) || '(no subject)'
     const text = clean(it.text, 4000)
+    // the script's own limits: 300 characters of an inbox preview, 4,000 of a forwarded mail. A text that reached its limit was cut.
+    const limit = forwarded ? 4000 : 300
+    const rawText = typeof it.text === 'string' ? it.text : ''
     const who = from.name ?? from.email ?? 'Someone'
     const probe = { actor: from } as NormalizedEventT
     const vip = isVip(probe, conn.extra)
@@ -44,6 +47,13 @@ export function normalizeGmail(
         kind: forwarded ? 'email.forwarded' : 'gmail.message',
         title: subject,
         summary: text ? `${who}: ${text}` : `${who} sent a message`,
+        ...(text
+          ? {
+              body: `${who}: ${rawText}`,
+              ...(rawText.length >= limit ? { sourceCut: limit } : {}),
+              fullAt: `Gmail, mail "${subject}"`,
+            }
+          : {}),
         url: it.link,
         actor: from,
         ts: toIso(it.date, raw.receivedAt),

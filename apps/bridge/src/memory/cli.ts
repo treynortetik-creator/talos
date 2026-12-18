@@ -19,6 +19,7 @@ import {
   writeMemoryConfig,
 } from './config.ts'
 import { PRIVATE_MARKER, segmentDenied } from './deny.ts'
+import { indexStatus } from './index-status.ts'
 import { MemoryScope } from './scope.ts'
 import { MemoryBrowser, type MemoryServiceOptions } from './service.ts'
 
@@ -282,6 +283,8 @@ async function show(env: BridgeEnv, io: MemoryIO): Promise<number> {
     `memory browser: ${r.config.enabled && phone ? 'ON' : 'OFF'} (memory.json ${r.config.enabled ? 'on' : 'off'}, app switch ${phone ? 'on' : 'off'})`,
   )
   io.out(`agent dir: ${r.config.agent_dir}`)
+  const idx = indexStatus(env.home)
+  if (idx) io.out(`name index: ${idx.state === 'ok' ? idx.detail : `NOT USABLE - ${idx.detail}`}`)
   const scope = new MemoryScope(r.config)
   for (const root of scope.roots) {
     const w = scope.walk(root, 20_000)

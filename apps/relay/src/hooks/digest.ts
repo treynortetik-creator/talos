@@ -10,10 +10,11 @@ const MAX_DIGEST_EVENTS = 200
 const DIGEST_EVENT_BYTES = 180 * 1024
 
 /** The stored event with the row's current priority: the app may have promoted or demoted it since it was stored. */
-const eventOf = (rt: HooksRuntime, row: EventRow): NormalizedEventT => ({
-  ...openEventRow(rt, row),
-  priority: row.priority,
-})
+const eventOf = (rt: HooksRuntime, row: EventRow): NormalizedEventT => {
+  // the digest lists one line an event (the title): the whole message text would only use up its byte budget
+  const { body: _body, ...event } = openEventRow(rt, row)
+  return { ...event, priority: row.priority }
+}
 
 const BAND: Record<string, number> = { high: 0, normal: 1, low: 2 }
 

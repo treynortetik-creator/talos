@@ -53,12 +53,13 @@ function polled(raw: RawDelivery, conn: NormalizeConnection, j: Record<string, u
   const summary = clean(f.summary, 200)
   const url = browse(site, key)
   const out: NormalizedEventT[] = []
-  const add = (kind: Kind, who: string, what: string, at: unknown, dedup: string, actorId?: string) =>
+  const add = (kind: Kind, who: string, what: string, at: unknown, dedup: string, actorId?: string, body?: string) =>
     out.push(
       makeEvent(conn, 'jira', {
         kind,
         title: `${key} ${summary}`,
         summary: `${what}`,
+        ...(body ? { body, fullAt: `Jira, issue ${key}` } : {}),
         url,
         actor: { ...(who ? { name: who } : {}), ...(actorId ? { id: actorId } : {}) },
         ts: toIso(at, raw.receivedAt),
@@ -107,6 +108,7 @@ function polled(raw: RawDelivery, conn: NormalizeConnection, j: Record<string, u
       c.created,
       `c${clean(c.id, 20)}`,
       typeof author.accountId === 'string' ? author.accountId : undefined,
+      `${who || 'Someone'} commented on ${key}: ${adfText(c.body)}`,
     )
   }
   // Assigned to the owner, created inside the window, and no changelog entry told us: a brand-new issue.
@@ -145,13 +147,17 @@ function automation(raw: RawDelivery, conn: NormalizeConnection, j: Record<strin
   if (!key && !summary) return []
   const kind = KIND_WORDS[String(j.kind ?? j.event ?? '').toLowerCase()] ?? 'jira.status'
   const who = clean(j.initiator ?? j.actor, 80)
-  const text = clean(j.comment ?? j.text ?? issue.status ?? '', 220)
+  const fullText = j.comment ?? j.text ?? issue.status ?? ''
+  const text = clean(fullText, 220)
   const nonce = clean(raw.headers['idempotency-key'] ?? raw.headers['webhook-id'] ?? '', 100) || `${raw.receivedAt}`
   return [
     makeEvent(conn, 'jira', {
       kind,
       title: `${key} ${summary}`.trim(),
       summary: `${who ? `${who}: ` : ''}${text || summary}`,
+      ...(kind === 'jira.comment' && text
+        ? { body: `${who ? `${who}: ` : ''}${String(fullText)}`, fullAt: `Jira, issue ${key}` }
+        : {}),
       url: browse(siteOf(conn), key),
       actor: who ? { name: who } : {},
       ts: toIso(j.updated, raw.receivedAt),
@@ -173,13 +179,16 @@ function adminHook(raw: RawDelivery, conn: NormalizeConnection, j: Record<string
   const ev = String(j.webhookEvent ?? '')
   let kind: Kind = 'jira.status'
   let text = `${key} was updated`
+  let body: string | undefined
   if (ev === 'comment_deleted') {
     kind = 'jira.comment'
     text = `${user || 'Someone'} deleted a comment`
   } else if ((ev === 'comment_created' || ev === 'comment_updated') && isRecord(j.comment)) {
     kind = 'jira.comment'
     const action = ev === 'comment_created' ? 'commented' : 'edited a comment'
-    text = `${user || 'Someone'} ${action}: ${clean(adfText(j.comment.body), 220)}`
+    const said = adfText(j.comment.body)
+    text = `${user || 'Someone'} ${action}: ${clean(said, 220)}`
+    body = `${user || 'Someone'} ${action}: ${said}`
   } else if (isRecord(j.changelog) && Array.isArray(j.changelog.items)) {
     const items = j.changelog.items.filter(isRecord)
     if (items.some((i) => i.field === 'assignee')) kind = 'jira.assigned'
@@ -190,6 +199,7 @@ function adminHook(raw: RawDelivery, conn: NormalizeConnection, j: Record<string
       kind,
       title: `${key} ${summary}`,
       summary: user && kind !== 'jira.comment' ? `${user} · ${text}` : text,
+      ...(body ? { body, fullAt: `Jira, issue ${key}` } : {}),
       url: browse(siteOf(conn), key),
       actor: user ? { name: user } : {},
       ts: toIso(j.timestamp, raw.receivedAt),

@@ -70,7 +70,8 @@ export function normalizeSlack(raw: RawDelivery, conn: NormalizeConnection): Nor
   if (!m) return []
   const kind = slackKind(m, conn)
   if (!kind) return []
-  const body = clean(plainSlackText(m.text), 1000)
+  const plain = plainSlackText(m.text)
+  const body = clean(plain, 1000)
   const who = m.user ? `@${m.user}` : 'Someone'
   const tsSeconds = Number(m.ts.split('.')[0])
   const link =
@@ -82,6 +83,8 @@ export function normalizeSlack(raw: RawDelivery, conn: NormalizeConnection): Nor
     kind,
     title: TITLE[kind]?.(who) ?? `${who} sent a message`,
     summary: body ? `${who}: ${body}` : `${who} sent a message`,
+    // the whole message for the agent (#2060); the summary above is the short line the apps list
+    ...(body ? { body: `${who}: ${plain}`, fullAt: `Slack, channel ${m.channel}, ts ${m.ts}` } : {}),
     url: link,
     actor: m.user ? { id: m.user } : {},
     ts: toIso(Number.isFinite(tsSeconds) ? tsSeconds : undefined, raw.receivedAt),

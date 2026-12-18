@@ -1,5 +1,5 @@
 // Helpers shared by the WP3 normalizers: text cleaning, URL safety, event construction, JSON pointers.
-import { HttpsUrl, type IntegrationIdT, type NormalizedEventT, newId } from '@talos-app/protocol'
+import { BODY_MAX_CHARS, HttpsUrl, type IntegrationIdT, type NormalizedEventT, newId } from '@talos-app/protocol'
 import type { NormalizeConnection, RawDelivery } from '../types.ts'
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping control characters is the point
@@ -10,6 +10,45 @@ export function clean(input: unknown, max: number): string {
   const s = typeof input === 'string' ? input : input == null ? '' : String(input)
   const t = s.replace(CONTROL, ' ').replace(/\s+/g, ' ').trim()
   return t.length <= max ? t : `${t.slice(0, Math.max(0, max - 1)).trimEnd()}…`
+}
+
+/** Plain text like `clean`, but the line breaks stay (a run of blank lines becomes one), for text the agent reads whole. */
+function cleanBody(input: unknown): string {
+  const s = typeof input === 'string' ? input : input == null ? '' : String(input)
+  return s
+    .replace(/[\u2028\u2029]/g, '\n')
+    .replace(CONTROL, ' ')
+    .replace(/[^\S\n]+/g, ' ')
+    .replace(/ ?\n ?/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
+/** How much message text an event keeps in `body`. */
+export const BODY_TEXT_CHARS = 4000
+const SUMMARY_CHARS = 280
+
+/**
+ * The event's `body` (#2060): the whole message text up to 4,000 characters, when the 280-character summary cannot hold it. A
+ * text that was cut, here or by its source (`sourceCut`: the source's own limit, when the text reached it), ends with a plain
+ * marker that says so and where the rest is (`fullAt`). Nothing when the summary already says it all.
+ */
+function bodyOf(p: EventParts): { body: string } | Record<string, never> {
+  if (p.body === undefined) return {}
+  const full = cleanBody(p.body)
+  const over = full.length > BODY_TEXT_CHARS
+  const cutAt = over ? BODY_TEXT_CHARS : p.sourceCut
+  if (cutAt === undefined && full.replace(/\s+/g, ' ').length <= SUMMARY_CHARS) return {}
+  let text = full
+  if (over) {
+    let end = BODY_TEXT_CHARS
+    const last = full.charCodeAt(end - 1)
+    if (last >= 0xd800 && last <= 0xdbff) end-- // not half of a surrogate pair
+    text = `${full.slice(0, end).trimEnd()}…`
+  }
+  if (cutAt !== undefined)
+    text += `\n(message cut at ${cutAt} characters; the full text is in ${clean(p.fullAt, 160) || 'the source'})`
+  return { body: text.slice(0, BODY_MAX_CHARS) }
 }
 
 /** Only http(s) URLs survive (javascript:, data:, etc. are dropped); the same check the protocol applies. */
@@ -71,6 +110,12 @@ export type EventParts = {
   kind: string
   title: string
   summary: string
+  /** The whole message or comment text, when the summary holds only its start. See `bodyOf`. */
+  body?: unknown
+  /** Set when the source already cut `body` at this many characters. */
+  sourceCut?: number
+  /** Where the full text lives, for the "message cut" line: "Slack, channel C1, ts 1.2". */
+  fullAt?: string
   url?: unknown
   actor?: NormalizedEventT['actor']
   ts: string
@@ -93,6 +138,7 @@ export function makeEvent(conn: NormalizeConnection, source: IntegrationIdT, p: 
     kind: p.kind,
     title,
     summary: clean(p.summary, 280) || title,
+    ...bodyOf(p),
     ...(url ? { url } : {}),
     actor,
     ts: p.ts,

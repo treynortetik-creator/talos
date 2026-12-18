@@ -116,3 +116,13 @@ def loose_matches(text, g):
             seen.add(h["idx"])
             out.append(h)
     return out, dropped
+
+
+# words that must never be a one-word name even if some note is titled that way (the gazetteer builder prunes by it; the hook's
+# first-name alias rule does not read them as part of a longer name)
+NEVER_SINGLE = {"glossary", "index", "readme", "claude", "today", "notes", "note", "source", "sources",
+                "quotes", "stat", "stats", "meeting", "meetings", "monday", "tuesday", "wednesday",
+                "thursday", "friday", "saturday", "sunday", "january", "february", "march", "april",
+                "may", "june", "july", "august", "september", "october", "november", "december",
+                # brands that collide with a first-name note (an assistant brand pointing at a person who shares the name)
+                "siri", "alexa", "cortana", "bard", "gemini", "grok", "sonnet", "opus", "haiku"}

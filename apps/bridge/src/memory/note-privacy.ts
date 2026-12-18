@@ -1,0 +1,366 @@
+// The kit's note-privacy rule (kit/hooks/_talos_noteprivacy.py), ported line for line: the decision the kit's name-index builder makes for
+// one note (kit/scripts/wiki-gazetteer.py: status superseded/archived, archived or confidential true, an extra-sensitive privacy line, and
+// any block the rule cannot judge). It is the kit's LINE READER, the path the kit takes without PyYAML, which the kit's own tests hold equal to the
+// PyYAML path over their corpora. test/memory-privacy-parity.test.ts runs the kit's builder and this over the same notes (the kit's corpora
+// of ordinary notes and every fx2047 case) and requires the same notes in, the same out.
+const NO = new Set(['', 'false', 'no', 'off', '0', 'null', '~', 'none'])
+const PRIVATE_KEYS = ['confidential', 'archived']
+const WATCHED = ['confidential', 'archived', 'status']
+const PRIVATE_STATUS = ['superseded', 'archived']
+export const READ_LIMIT = 65536
+
+const KEYLINE = /^([\p{L}\p{N}_][\p{L}\p{N}_-]*)[ \t]*:[ \t]*(.*?)[ \t\r]*$/u
+const TOPKEY = /^([^\s#\-?:!&*'"[\]{}|>%@`,][^:]*?)[ \t]*:(.*)$/u
+const ANYKEY = /^[ \t]*(?:-[ \t]+)*["']?([^:"'\n]+?)["']?[ \t]*:(.*)$/u
+const FLOWPAIR = /[{,[][ \t]*["']?([^:,{}[\]"']+?)["']?[ \t]*:(?=[ \t]*([^,}\]]*))/gu
+const MERGE_WORDS = /confidential|archived|superseded|status/i
+const NOT_PLAIN = /^[-?:,[\]{}#&*!|>'"%@`]|: |:$| #/
+
+class Unreadable {}
+class Stamp {}
+const UNREADABLE = new Unreadable()
+type Val = string | number | boolean | null | Stamp | Unreadable | Val[]
+
+/** NFKC, case-folded, no format characters (zero width, soft hyphen, BOM), trimmed. */
+const fold = (s: string): string =>
+  s
+    .normalize('NFKC')
+    .toLowerCase()
+    .replaceAll('ß', 'ss')
+    .replace(/\p{Cf}/gu, '')
+    .trim()
+const nv = (s: string): string =>
+  fold(s)
+    .replace(/^["']+|["']+$/g, '')
+    .trim()
+
+function statusStarts(v: string, words: string[]): boolean {
+  const re = new RegExp(
+    `^[^\\p{L}\\p{N}]*(?:${words.map((w) => fold(w).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})(?![\\p{L}\\p{N}_])`,
+    'u',
+  )
+  return re.test(nv(v))
+}
+
+function isTruthy(v: Val | undefined): boolean {
+  if (v === null || v === undefined) return false
+  if (typeof v === 'boolean') return v
+  if (typeof v === 'number') return v !== 0
+  if (typeof v === 'string') return !NO.has(nv(v))
+  if (Array.isArray(v)) return v.length > 0
+  return true // a value nobody could read, or a date: counts as yes
+}
+
+const lstripBom = (s: string) => s.replace(/^\uFEFF+/, '')
+const splitLines = (t: string): string[] => {
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: python's str.splitlines breaks on exactly these
+  const parts = t.split(/\r\n|[\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029]/)
+  if (parts.length && parts[parts.length - 1] === '') parts.pop()
+  return parts
+}
+const lead = (s: string) => s.length - s.replace(/^[ \t]+/, '').length
+const stripComment = (s: string) => s.replace(/[ \t]+#.*$/, '')
+
+function decode16(raw: Buffer, be: boolean, skip: number): string {
+  let out = ''
+  for (let i = skip; i + 1 < raw.length; i += 2)
+    out += String.fromCharCode(
+      be ? (raw[i] as number) * 256 + (raw[i + 1] as number) : (raw[i + 1] as number) * 256 + (raw[i] as number),
+    )
+  return out
+}
+function decode32(raw: Buffer, be: boolean, skip: number): string {
+  let out = ''
+  for (let i = skip; i + 3 < raw.length; i += 4) {
+    const cp = be ? raw.readUInt32BE(i) : raw.readUInt32LE(i)
+    out += cp > 0x10ffff ? '�' : String.fromCodePoint(cp)
+  }
+  return out
+}
+const startsWith = (raw: Buffer, ...pre: number[][]) => pre.some((p) => p.every((b, i) => raw[i] === b))
+
+/** Note bytes to text: a BOM picks the codec, and with no BOM NUL bytes in the head say UTF-16 or UTF-32 (the kit's `decode`). */
+export function decodeNote(raw: Buffer): string {
+  if (startsWith(raw, [0xff, 0xfe, 0, 0])) return lstripBom(decode32(raw, false, 4))
+  if (startsWith(raw, [0, 0, 0xfe, 0xff])) return lstripBom(decode32(raw, true, 4))
+  if (startsWith(raw, [0xff, 0xfe])) return lstripBom(decode16(raw, false, 2))
+  if (startsWith(raw, [0xfe, 0xff])) return lstripBom(decode16(raw, true, 2))
+  const head = raw.subarray(0, 400)
+  let nuls = 0
+  let even = 0
+  let odd = 0
+  head.forEach((b, i) => {
+    if (b === 0) {
+      nuls++
+      if (i % 2 === 0) even++
+      else odd++
+    }
+  })
+  if (head.length && nuls * 4 >= head.length) {
+    if (nuls * 8 >= head.length * 5) return lstripBom(decode32(raw, head[0] === 0 && head[1] === 0 && head[2] === 0, 0))
+    return lstripBom(decode16(raw, even > odd, 0))
+  }
+  return lstripBom(raw.toString('utf8'))
+}
+
+function scalar(v: string): string {
+  v = v.trim()
+  if (v[0] === "'" || v[0] === '"') {
+    const end = v.indexOf(v[0], 1)
+    return end > 0 ? v.slice(1, end) : v.slice(1)
+  }
+  return stripComment(v).trim()
+}
+
+function scanLines(lines: string[]): Map<string, string> {
+  const out = new Map<string, string>()
+  for (const ln of lines) {
+    const m = KEYLINE.exec(ln)
+    if (m) {
+      const k = m[1] as string
+      const v = scalar(m[2] as string)
+      if (out.has(k) && isTruthy(out.get(k))) continue
+      out.set(k, v)
+    }
+  }
+  return out
+}
+
+const BOOL = /^(?:yes|Yes|YES|no|No|NO|true|True|TRUE|false|False|FALSE|on|On|ON|off|Off|OFF)$/
+const INT = /^[-+]?(?:0b[01_]+|0[0-7_]+|(?:0|[1-9][0-9_]*)|0x[0-9a-fA-F_]+|[1-9][0-9_]*(?::[0-5]?[0-9])+)$/
+const FLOAT =
+  /^(?:[-+]?[0-9][0-9_]*\.[0-9_]*(?:[eE][-+][0-9]+)?|\.[0-9][0-9_]*(?:[eE][-+][0-9]+)?|[-+]?[0-9][0-9_]*(?::[0-5]?[0-9])+\.[0-9_]*|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$/
+const STAMP =
+  /^(?:[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}(?:[Tt]|[ \t]+)[0-9]{1,2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]*)?(?:[ \t]*(?:Z|[-+][0-9]{1,2}(?::[0-9]{2})?))?)$/
+
+function typed(t: string): Val {
+  if (t === '~' || t === 'null' || t === 'Null' || t === 'NULL') return null
+  if (BOOL.test(t)) return ['yes', 'true', 'on'].includes(t.toLowerCase())
+  if (STAMP.test(t)) return new Stamp()
+  if (INT.test(t)) {
+    let x = t.replaceAll('_', '')
+    const sign = x.startsWith('-') ? -1 : 1
+    x = x.replace(/^[+-]+/, '')
+    let n: number
+    if (/^0[xb]/i.test(x)) n = Number.parseInt(x.slice(2), x[1]?.toLowerCase() === 'x' ? 16 : 2)
+    else if (x.includes(':')) n = x.split(':').reduce((a, p) => a * 60 + Number.parseInt(p, 10), 0)
+    else n = x.length > 1 && x.startsWith('0') ? Number.parseInt(x, 8) : Number.parseInt(x, 10)
+    return Number.isNaN(n) ? UNREADABLE : sign * n
+  }
+  if (FLOAT.test(t)) {
+    const x = t.replaceAll('_', '')
+    const bare = x.replace(/^[+-]/, '').toLowerCase()
+    if (bare === '.inf') return x.startsWith('-') ? -Infinity : Infinity
+    if (bare === '.nan') return Number.NaN
+    if (x.includes(':')) {
+      const sign = x.startsWith('-') ? -1 : 1
+      return (
+        sign *
+        x
+          .replace(/^[+-]/, '')
+          .split(':')
+          .reduce((a, p) => a * 60 + Number.parseFloat(p), 0)
+      )
+    }
+    const n = Number.parseFloat(x)
+    return Number.isNaN(n) ? UNREADABLE : n
+  }
+  return t
+}
+
+function flowList(v0: string): Val {
+  let v = v0
+  if (!v.includes('"') && !v.includes("'")) v = stripComment(v)
+  v = v.trim()
+  if (!v.endsWith(']')) return UNREADABLE
+  const items: string[] = []
+  let cur = ''
+  let quote = ''
+  let depth = 0
+  for (const ch of v.slice(1, -1)) {
+    if (quote) {
+      cur += ch
+      if (ch === quote) quote = ''
+    } else if ((ch === '"' || ch === "'") && !cur.trim()) {
+      quote = ch
+      cur += ch
+    } else if (ch === '[' || ch === '{') {
+      depth++
+      cur += ch
+    } else if (ch === ']' || ch === '}') {
+      depth--
+      cur += ch
+    } else if (ch === ',' && depth === 0) {
+      items.push(cur)
+      cur = ''
+    } else cur += ch
+  }
+  if (quote || depth !== 0) return UNREADABLE
+  if (cur.trim() || !items.length) items.push(cur)
+  const out: Val[] = []
+  for (const raw of items) {
+    const it = raw.trim()
+    if (!it) {
+      if (items.length === 1) return []
+      continue
+    }
+    out.push('[{&*!>|'.includes(it[0] as string) || it.includes(': ') || it.endsWith(':') ? UNREADABLE : readInline(it))
+  }
+  return out
+}
+
+function readInline(val: string): Val {
+  const v = val.trim()
+  if (!v || v.startsWith('#')) return ''
+  if (v[0] === '[') return flowList(v)
+  if ('>|!&*{'.includes(v[0] as string)) return UNREADABLE
+  if (v[0] === '"' || v[0] === "'") {
+    const end = v.indexOf(v[0], 1)
+    if (end < 0) return UNREADABLE
+    const rest = v.slice(end + 1).trim()
+    return !rest || rest.startsWith('#') ? v.slice(1, end) : UNREADABLE
+  }
+  return typed(stripComment(v).trim())
+}
+
+function readValue(lines: string[], i: number, val: string): [Val, number] {
+  const r = readInline(val)
+  if (r !== '' || (val.trim() && !val.trim().startsWith('#'))) return [r, i]
+  const ind = lead(lines[i] as string)
+  const cont: string[] = []
+  let last = i
+  for (let j = i + 1; j < lines.length; j++) {
+    const ln = lines[j] as string
+    if (!ln.trim()) continue
+    if (ln.trimStart().startsWith('#')) {
+      if (!cont.length) return [UNREADABLE, i]
+      for (let k = j + 1; k < lines.length; k++) {
+        const nxt = lines[k] as string
+        if (!nxt.trim() || nxt.trimStart().startsWith('#')) continue
+        if (lead(nxt) > ind) return [UNREADABLE, i]
+        break
+      }
+      break
+    }
+    if (lead(ln) <= ind) {
+      if (!cont.length && /^-([ \t]|$)/.test(ln.trimStart())) return [UNREADABLE, i]
+      break
+    }
+    cont.push(ln.trim())
+    last = j
+  }
+  if (!cont.length) return ['', i]
+  if (cont.some((c) => NOT_PLAIN.test(c))) return [UNREADABLE, i]
+  return [typed(cont.join(' ')), last]
+}
+
+function scanBlock(lines: string[]): { entries: Array<[string, Val]>; bad: boolean } {
+  const entries: Array<[string, Val]> = []
+  let bad = false
+  let tied = false
+  let merge = false
+  const add = (i: number, key: string, val: string): number => {
+    const nk = fold(key)
+    let last = i
+    if (WATCHED.includes(nk)) {
+      const [v, l] = readValue(lines, i, val)
+      last = l
+      entries.push([nk, v])
+    }
+    return last
+  }
+  let i = -1
+  while (i + 1 < lines.length) {
+    i++
+    const ln = lines[i] as string
+    if (!ln.trim() || ln.trimStart().startsWith('#')) continue
+    // a key inside a flow mapping or list, anywhere on the line (`tags: [confidential: true]`)
+    if (ln.includes('{') || ln.includes('['))
+      for (const fm of ln.matchAll(FLOWPAIR)) {
+        const fk = fold(fm[1] as string)
+        if (WATCHED.includes(fk)) entries.push([fk, readInline(fm[2] as string)])
+      }
+    if (ln[0] === ' ' || ln[0] === '\t' || (tied && /^-([ \t]|$)/.test(ln))) {
+      bad = bad || !tied || (merge && MERGE_WORDS.test(ln))
+      const m = ANYKEY.exec(ln.trimEnd())
+      if (m) add(i, m[1] as string, m[2] as string)
+      continue
+    }
+    const m = TOPKEY.exec(ln.trimEnd())
+    if (!m) {
+      bad = true
+      continue
+    }
+    const nk = fold(m[1] as string)
+    tied = !WATCHED.includes(nk)
+    merge = nk === '<<'
+    bad = bad || (merge && MERGE_WORDS.test(ln))
+    i = add(i, m[1] as string, m[2] as string)
+  }
+  return { entries, bad }
+}
+
+function splitBlock(text: string): { block: string[]; closed: boolean } | null {
+  const lines = splitLines(lstripBom(text))
+  let i = 0
+  while (i < lines.length && !(lines[i] as string).trim()) i++
+  if (i >= lines.length || (lines[i] as string).trimEnd() !== '---') return null
+  const block: string[] = []
+  for (const ln of lines.slice(i + 1)) {
+    const t = ln.trimEnd()
+    if (t === '---' || t === '...') return { block, closed: true }
+    block.push(ln)
+  }
+  return { block, closed: false }
+}
+
+export type NoteFacts = {
+  /** The kit's builder would leave this note out of the name index. */
+  hidden: boolean
+  /** Top-level `key: value` lines (quotes and trailing comments removed), the kit's `scan_lines`; empty with no frontmatter. */
+  fields: Map<string, string>
+  /** The frontmatter lines, for readers that want a list under a key. */
+  block: string[]
+}
+
+const getField = (f: Map<string, string>, key: string): string | undefined => {
+  if (f.has(key)) return f.get(key)
+  for (const [k, v] of f) if (k.toLowerCase() === key) return v
+  return undefined
+}
+
+/** The kit builder's verdict for one note's bytes (read up to READ_LIMIT + 1 bytes: one more says the file was cut). */
+export function judgeNote(raw: Buffer): NoteFacts {
+  const truncated = raw.length > READ_LIMIT
+  const text = decodeNote(truncated ? raw.subarray(0, READ_LIMIT) : raw)
+  const sp = splitBlock(text)
+  if (!sp) return { hidden: false, fields: new Map(), block: [] }
+  const { entries, bad } = scanBlock(sp.block)
+  const fields = scanLines(sp.block)
+  const undecided = (!sp.closed && truncated) || bad
+  const says = (v: Val): boolean =>
+    v === UNREADABLE
+      ? true
+      : typeof v === 'string'
+        ? statusStarts(v, PRIVATE_STATUS)
+        : Array.isArray(v)
+          ? v.some(says)
+          : false
+  const marked = undecided || entries.some(([k, v]) => PRIVATE_KEYS.includes(k) && isTruthy(v))
+  const statusPrivate = entries.some(([k, v]) => k === 'status' && says(v))
+  const status = String(getField(fields, 'status') ?? '')
+    .trim()
+    .replace(/^["']+|["']+$/g, '')
+    .trim()
+    .toLowerCase()
+  const priv = String(fields.get('privacy') ?? '').toUpperCase()
+  const hidden =
+    ['superseded', 'archived'].includes(status) ||
+    isTruthy(getField(fields, 'archived')) ||
+    isTruthy(getField(fields, 'confidential')) ||
+    marked ||
+    statusPrivate ||
+    priv.includes('EXTRA-SENSITIVE') ||
+    priv.includes('EXTRA SENSITIVE')
+  return { hidden, fields, block: sp.block }
+}

@@ -689,6 +689,9 @@ export function isBodyEditable(card: Pick<CardT, 'allow_edit' | 'kind'>): boolea
   return card.allow_edit && cardKindFacts(card.kind)?.bodyEditable === true
 }
 
+/** Longest `NormalizedEvent.body`: the 4,000 characters of text an integration keeps, and room for the line that says it was cut. */
+export const BODY_MAX_CHARS = 4500
+
 export const NormalizedEvent = z.object({
   id: EventId,
   source: IntegrationId,
@@ -696,6 +699,9 @@ export const NormalizedEvent = z.object({
   kind: z.string().regex(/^[a-z_]+\.[a-z_]+$/), // 'slack.dm', 'github.review_requested', 'gmail.message', ...
   title: z.string().max(200),
   summary: z.string().max(280), // deterministic, no LLM
+  // The message or comment text itself, for the agent only (#2060): up to 4,000 characters of text plus the "message cut" line
+  // when it was cut. Absent when the summary already holds it all. Old readers drop it; the apps never get it.
+  body: z.string().max(BODY_MAX_CHARS).optional(),
   url: HttpsUrl.optional(),
   actor: z.object({
     name: z.string().max(120).optional(),
@@ -711,7 +717,7 @@ export const NormalizedEvent = z.object({
   reply_to: ReplyTo.optional(), // Slack bot events only (#1812); for the bridge, never the apps; old bridges strip it
 })
 
-export const InboxItem = NormalizedEvent.omit({ dedup_key: true, raw_ref: true, reply_to: true }).extend({
+export const InboxItem = NormalizedEvent.omit({ dedup_key: true, raw_ref: true, reply_to: true, body: true }).extend({
   state: z.enum(['new', 'read', 'done', 'snoozed']),
   snooze_until: IsoTs.optional(),
   agent_summary: z.string().max(140).optional(), // set by the agent via inbox_triage

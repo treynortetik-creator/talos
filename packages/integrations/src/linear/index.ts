@@ -72,6 +72,9 @@ function normalize(raw: RawDelivery, conn: NormalizeConnection): NormalizedEvent
         kind: 'linear.comment',
         title: title ? `Comment on ${title}` : 'New comment',
         summary: `${typeof actor.name === 'string' ? actor.name : 'Someone'}: ${clean(d.body, 240)}`,
+        ...(typeof d.body === 'string' && d.body.trim()
+          ? { body: `${typeof actor.name === 'string' ? actor.name : 'Someone'}: ${d.body}`, fullAt: 'Linear' }
+          : {}),
         url: j.url ?? d.url,
         actor,
         ts: toIso(j.createdAt, raw.receivedAt),

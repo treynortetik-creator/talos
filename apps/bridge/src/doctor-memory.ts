@@ -5,6 +5,7 @@ import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { Check } from './doctor-checks.ts'
+import { indexStatus } from './memory/index-status.ts'
 
 /**
  * The row for `agentDir`, or undefined when it is not a Talos agent folder (no kit memory scripts there). A warning only for
@@ -48,4 +49,14 @@ export function memorySearchCheck(
     name: 'memory search',
     detail: `semantic search is not set up${venv ? ' for this agent (no index yet)' : ''}, so search is grep and links only. Set it up, or try again: bash ${setup}`,
   }
+}
+
+/**
+ * The row for the name index the notes reflex reads: absent when memory is not set up; a warning when memory folders are set but no
+ * usable index exists (no message would bring up a note, issue 2057); ok with the count otherwise. Reads the file only.
+ */
+export function noteIndexCheck(home: string): Check | undefined {
+  const st = indexStatus(home)
+  if (!st) return undefined
+  return { level: st.state === 'ok' ? 'ok' : 'warn', name: 'memory name index', detail: st.detail }
 }

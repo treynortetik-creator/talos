@@ -1,5 +1,22 @@
 # Changelog
 
+## Note pointers now work for every chat, built from your memory folders
+
+- When a message names someone you keep a note on, your agent is pointed at that note again, in your main chat and in threads, whether they run on the SDK or in a terminal. Before, an agent on the SDK got them only when the kit had already built a list of names, which many setups never had, and 0.1.36 also stopped them for a list built by an older kit (#2057).
+- Talos now builds the list of names itself from the memory folders you chose in Talos, and updates it within about a minute when notes are added, copied in, renamed, deleted or marked private. Before, only the kit's session-start hook built it, and only from the kit's wiki folder.
+- A note you mark confidential or archived, or keep in a private or hidden folder, is never pointed at, checked again each time a pointer is made.
+- A first name inside a longer name no longer points at a different person with that first name: "Sam" in "Sam Rivera" no longer brings up your note on Sam Ortega, while "Lunch with Sam Tuesday" still does.
+- Turning Memory off now also stops note pointers in terminal sessions, within about a minute.
+- If you have memory folders but no usable list of names, the doctor and `talos-app memory show` now say so, instead of the pointers silently stopping.
+
+## Long Slack, email and comment text reaches the agent whole
+
+- A Slack direct message, group message or mention longer than 280 characters used to reach the agent cut at 280, with nothing to say so (#2060). The agent now gets the whole text, up to 4,000 characters; the Inbox list still shows the short line. A longer message is cut at 4,000 and ends with a plain line saying where the full text is (for Slack, the channel and time stamp). The same holds for forwarded and previewed email, Jira and Linear comments, GitHub mention and comment text, webhook messages and feed items. Salesforce, Stripe, Calendly, Zoom and calendar events carry no message text, so they are as they were.
+
+## The Mac app says version 0.1.37
+
+- This release is 0.1.37. Note pointers now work for your main chat and threads on the SDK as well as in a terminal, are built from the memory folders you set in Talos, and never point at a note you marked private. Turning Memory off stops them everywhere, within a minute in a terminal, and the doctor says when the list of names is missing (#2057). Long Slack, email and other messages now reach your agent whole, up to 4,000 characters; anything longer says it was cut and where to read the rest (#2060).
+
 ## A typed /model stays inside your model list
 
 - On a main chat with no mod (the SDK main, or a tmux main whose mod is offline), typing `/model <name>` for a model that is not in Settings → Models offered now says "That model is not in your model list." instead of switching to it and saving it across restarts (#1657). It no longer slips past the "may use usage credits" step for a credit model.

@@ -209,9 +209,14 @@ export async function notifyNewItems(rt: HooksRuntime, thread: string): Promise<
   await rt.services.push.notify({ template: 'reply', thread_id: thread })
 }
 
-/** What the apps may see of an event: no dedup key, no raw reference, and no reply target (learned ids stay off the browser). */
-export function stripInternal(e: NormalizedEventT): Omit<NormalizedEventT, 'dedup_key' | 'raw_ref' | 'reply_to'> {
-  const { dedup_key: _d, raw_ref: _r, reply_to: _t, ...rest } = e
+/**
+ * What the apps may see of an event: no dedup key, no raw reference, no reply target (learned ids stay off the browser) and
+ * no body (the whole message text is for the agent; the apps list the short summary).
+ */
+export function stripInternal(
+  e: NormalizedEventT,
+): Omit<NormalizedEventT, 'dedup_key' | 'raw_ref' | 'reply_to' | 'body'> {
+  const { dedup_key: _d, raw_ref: _r, reply_to: _t, body: _b, ...rest } = e
   return rest
 }
 

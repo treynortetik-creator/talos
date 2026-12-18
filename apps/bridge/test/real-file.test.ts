@@ -509,6 +509,8 @@ const READ_SIDE_FILES: Record<string, string[]> = {
     'const home = existsSync(this.p.home) ? realpathSync(this.p.home) : this.p.home',
     'const mediaDir = existsSync(this.p.media) ? realpathSync(this.p.media) : this.p.media',
   ],
+  // the kit's wiki/ folder, to see whether a memory root covers it (a folder only)
+  'memory/reflex.ts': ['realpathSync,', 'real = realpathSync(wiki)'],
   'memory/scope.ts': [
     'realpathSync,',
     'agentReal = realpathSync(cfg.agent_dir)',

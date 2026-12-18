@@ -8,9 +8,13 @@ export const PRIVATE_MARKER = '.talos-private'
 /** Case and Unicode-form folding (APFS ignores both): `Ｄ`, `ſ` and NFD spellings land on the name that is on disk. */
 export const fold = (s: string) => s.normalize('NFKC').toLowerCase()
 
-const EXACT = new Set(['node_modules', '__pycache__', 'venv', '.mcp.json'])
-const SUFFIX = ['.pem', '.key', '.p12', '.db', '.env', '.kdbx']
-const PREFIX = ['id_rsa', 'id_ed25519', 'credentials']
+// exported so a test can keep the kit hook's copy (kit/hooks/_talos_noteprivacy.py) equal
+export const DENY_EXACT = ['node_modules', '__pycache__', 'venv', '.mcp.json']
+export const DENY_SUFFIX = ['.pem', '.key', '.p12', '.db', '.env', '.kdbx']
+export const DENY_PREFIX = ['id_rsa', 'id_ed25519', 'credentials']
+const EXACT = new Set(DENY_EXACT)
+const SUFFIX = DENY_SUFFIX
+const PREFIX = DENY_PREFIX
 
 /** One path segment (a file or folder name). */
 export function segmentDenied(segment: string): boolean {

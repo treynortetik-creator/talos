@@ -29,6 +29,7 @@ export function normalizeRss(raw: RawDelivery, conn: NormalizeConnection): Norma
       kind: 'rss.item',
       title,
       summary: clean(i.summary, 280) || title,
+      ...(i.summary ? { body: i.summary, fullAt: 'the feed item, see its link' } : {}),
       url: i.link,
       actor: { name: clean(i.author || i.feed, 120) || undefined } as NormalizedEventT['actor'],
       ts: toIso(i.isoDate, raw.receivedAt),

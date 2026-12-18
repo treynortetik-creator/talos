@@ -298,5 +298,60 @@
     "label": "loose: a non-ASCII word before an initial form",
     "text": "é A. Quillen called",
     "expect": ["wiki/people/ada-quillen.md"]
+  },
+  {
+    "label": "alias that is also a first name, bare",
+    "text": "Ask Sam about the vendor calendar",
+    "expect": ["wiki/people/sam-ortega.md"]
+  },
+  {
+    "label": "alias that is a first name inside a longer name with no note",
+    "text": "Ask Sam Rivera about the vendor calendar",
+    "expect": []
+  },
+  {
+    "label": "alias that is a first name, the owner of the title writes the full name",
+    "text": "Ask Sam Jones about the budget",
+    "expect": ["wiki/people/sam-jones.md"]
+  },
+  {
+    "label": "alias that is a first name after a longer name's last word",
+    "text": "Thanks to Riley Sam for that",
+    "expect": []
+  },
+  {
+    "label": "alias that is a first name, then a lowercase word",
+    "text": "Sam is out until Monday",
+    "expect": ["wiki/people/sam-ortega.md"]
+  },
+  {
+    "label": "an alias that is not a first name still works next to a surname",
+    "text": "Addie Quillen said yes",
+    "expect": ["wiki/people/ada-quillen.md"]
+  },
+  {
+    "label": "alias first name before a weekday",
+    "text": "Lunch with Sam Tuesday",
+    "expect": ["wiki/people/sam-ortega.md"]
+  },
+  {
+    "label": "alias first name before an acronym",
+    "text": "Remind Sam ASAP about the review",
+    "expect": ["wiki/people/sam-ortega.md"]
+  },
+  {
+    "label": "alias first name before a short all-caps word",
+    "text": "Did Sam OK the budget",
+    "expect": ["wiki/people/sam-ortega.md"]
+  },
+  {
+    "label": "alias first name before a month",
+    "text": "Sam March report is due",
+    "expect": ["wiki/people/sam-ortega.md"]
+  },
+  {
+    "label": "alias first name after a weekday",
+    "text": "Friday Sam will send it",
+    "expect": ["wiki/people/sam-ortega.md"]
   }
 ]
