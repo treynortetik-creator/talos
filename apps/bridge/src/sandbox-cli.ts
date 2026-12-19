@@ -38,7 +38,7 @@ export function cmdSandbox(env: BridgeEnv, args: string[], io: Out): number {
   const want = sub === 'on'
   if (on === want) {
     io.out(`the extra lock on protected files is already ${sub}`)
-    if (want) for (const l of osSandboxFullHelpLines()) io.out(l)
+    if (want) for (const l of osSandboxFullHelpLines(process.platform)) io.out(l)
     return 0
   }
   file.update((c) => {
@@ -51,6 +51,6 @@ export function cmdSandbox(env: BridgeEnv, args: string[], io: Out): number {
       : 'the extra lock on protected files is off. It ends when Main and each thread session next start.',
   )
   // EXPERIMENTAL: what it does not stop is said every time `on` runs (no marker file to keep: it is rare, and the words are short)
-  if (want) for (const l of osSandboxFullHelpLines()) io.out(l)
+  if (want) for (const l of osSandboxFullHelpLines(process.platform)) io.out(l)
   return 0
 }

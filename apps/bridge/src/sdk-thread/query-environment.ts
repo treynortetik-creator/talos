@@ -1,4 +1,13 @@
 // Ported from t3code apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts, commit a22a4f9b (MIT, Copyright (c) 2026 T3 Tools Inc.; licence text: THIRD_PARTY_NOTICES.md)
+// The CLI's own switch for the MCP connect at boot. Talos sets it to '0' on a resume (below); it is not a Talos switch, so it has no
+// flags.json entry. blocksOnMcpConnect reads the environment Talos built for the CLI, never the owner's.
+const MCP_NONBLOCKING = 'MCP_CONNECTION_NONBLOCKING'
+
+/** True when this environment makes the CLI wait for every MCP server before it answers initialize (mcp-stall.ts). */
+export function blocksOnMcpConnect(env: Record<string, string | undefined> | undefined): boolean {
+  return env?.[MCP_NONBLOCKING] === '0'
+}
+
 // Explicit child environment settings take precedence over the session defaults.
 export function claudeQueryEnvironment(
   environment: NodeJS.ProcessEnv,
@@ -10,14 +19,14 @@ export function claudeQueryEnvironment(
     delegatedChild && subagentPromptCacheTtl !== undefined && environment.CLAUDE_CODE_PROMPT_CACHE_TTL === undefined
       ? subagentPromptCacheTtl
       : undefined
-  const blockingMcpConnect = resume && environment.MCP_CONNECTION_NONBLOCKING === undefined
+  const blockingMcpConnect = resume && environment[MCP_NONBLOCKING] === undefined
   if (promptCacheTtl === undefined && !blockingMcpConnect) {
     return environment
   }
   return {
     ...environment,
     ...(promptCacheTtl === undefined ? {} : { CLAUDE_CODE_PROMPT_CACHE_TTL: promptCacheTtl }),
-    ...(blockingMcpConnect ? { MCP_CONNECTION_NONBLOCKING: '0' } : {}),
+    ...(blockingMcpConnect ? { [MCP_NONBLOCKING]: '0' } : {}),
   }
 }
 

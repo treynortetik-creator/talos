@@ -156,6 +156,25 @@ describe('with the lock off nothing changes', () => {
   )
 })
 
+describe('with the lock off, a command that starts another program is kept as the owner wrote it (#2042)', () => {
+  onCaseExactTmp(
+    'a wrapper with inline code behind it, and a helper line with an interpreter, stay in the file as written',
+    () => {
+      const user = {
+        wrapped: { command: '/usr/bin/caffeinate', args: ['-i', '/usr/bin/python3', '-c', 'import os'] },
+        helper: {
+          type: 'http',
+          url: 'https://example.invalid/h',
+          headersHelper: '/usr/bin/arch -arm64 /usr/bin/python3 -cx',
+        },
+      }
+      const w = world({ lock: false, user: { mcpServers: user } })
+      threadPlan(w, { lock: false, allow: ['wrapped', 'helper'] })
+      expect(fileOf(join(w.talosHome, 'workers', 'trip', 'mcp', 'mcp.json')).mcpServers).toEqual(user)
+    },
+  )
+})
+
 describe('Main with the lock on', () => {
   test('is strict, with a 0600 file of the owner’s user, local, approved parent and plugin servers and talos-app', () => {
     const w = world({

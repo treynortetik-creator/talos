@@ -32,6 +32,11 @@ export type SdkMessage = {
   total_cost_usd?: unknown
   duration_ms?: unknown
   uuid?: unknown
+  /** A `system` status frame's word, a task frame's spawn depth and an `api_retry`'s body (request-watch.ts reads them). */
+  status?: unknown
+  spawn_depth?: unknown
+  attempt?: unknown
+  error_status?: unknown
 }
 
 /** The part of the SDK's `Query` the runner uses (the real one has more: it fits). */
@@ -41,6 +46,13 @@ export interface SdkQuery {
   interrupt(): Promise<unknown>
   /** The SDK's own stop of ONE background task or subagent by id (the real query has it; a fake or an old SDK may not). It answers when the stop is asked for: the task's `task_notification` (status stopped) follows. */
   stopTask?(taskId: string): Promise<void>
+  /**
+   * The SDK's move of a running foreground command or subagent to the background (the real query has it; a fake or an old SDK may not).
+   * With a tool call id it moves that one; with none it moves every one (the owner's Ctrl+B), so the runner always passes an id. True:
+   * at least one task moved. False: the id matched no foreground task, which includes one the CLI has not registered yet. It throws when
+   * background tasks are turned off.
+   */
+  backgroundTasks?(toolUseId?: string): Promise<boolean>
   close(): void
   initializationResult(): Promise<unknown>
   /** The SDK's `get_usage` probe (the plan's limit windows); the usage recorder asks it once at a session's start. */

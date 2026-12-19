@@ -64,6 +64,9 @@ export const osSandboxHelpLines = (): string[] => [OS_SANDBOX_LEAD, ...OS_SANDBO
 /** What the lock does to Claude Code's web connectors: with it on, Main and every thread start with only the MCP servers Talos writes down. */
 export const OS_SANDBOX_CONNECTORS =
   "With the lock on, Claude's web connectors (like Google Drive) aren't available to agents."
+/** What the lock costs: the agent's commands are kept out of the login Keychain (the user's ~/Library/Keychains is denied for reading). */
+export const OS_SANDBOX_KEYCHAIN =
+  "With the extra lock on, your agent's commands can't use passwords saved in your Mac's keychain or your SSH keys (for example git or gh signed in through the keychain, or git over SSH). Token files still work."
 /** The three limits on MCP servers that the owner accepted for the lock. */
 export const OS_SANDBOX_MCP_LEAD = 'With the lock on, MCP servers have three limits:'
 export const OS_SANDBOX_MCP_LIMITS = [
@@ -72,9 +75,11 @@ export const OS_SANDBOX_MCP_LIMITS = [
   "a server you add while an agent is running waits for that agent's next restart",
 ] as const
 /** What the Settings page shows and `talos-app sandbox on` says: the help lines, the connector note, then the MCP limits. */
-export const osSandboxFullHelpLines = (): string[] => [
+export const osSandboxFullHelpLines = (platform: string): string[] => [
   ...osSandboxHelpLines(),
   OS_SANDBOX_CONNECTORS,
+  // the Keychains rule is a Mac one: the line is said only where it applies
+  ...(platform === 'darwin' ? [OS_SANDBOX_KEYCHAIN] : []),
   OS_SANDBOX_MCP_LEAD,
   ...OS_SANDBOX_MCP_LIMITS.map((l) => `- ${l}`),
 ]

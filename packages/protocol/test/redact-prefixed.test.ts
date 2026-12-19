@@ -28,8 +28,8 @@ describe('redact: well-known token prefixes and passphrase names', () => {
   it('keeps ordinary text', () => {
     expect(redact('see ghost_town and xoxo-love and glpat')).toBe('see ghost_town and xoxo-love and glpat')
   })
-  it('accepted gap: a bare AWS secret key with no key id on its line stays (the 40-char rule spares git shas and paths)', () => {
+  it('a bare AWS secret key with no key id on its line is cut by shape (mixed case, digits and slashes, no path in it; #2079)', () => {
     const k = 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY'
-    expect(redact(`key ${k} end`)).toBe(`key ${k} end`)
+    expect(redact(`key ${k} end`)).toBe('key [redacted] end')
   })
 })

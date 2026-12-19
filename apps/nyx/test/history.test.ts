@@ -779,13 +779,12 @@ describe('locks: a bring back, a merge, a delete and a restore never wait on eac
     expect((await page(ben, id)).version).toBe(4);
     expect((await bring(ben, id, 1, 4)).status).toBe(200);
   });
-  // skip: QUARANTINED 2026-12-18, one of three concurrent calls answered 404 (not 200/201/409) in the 0.1.39 release run on 37c30d99a, which changes no nyx file; FOLLOWUPS Q-NYX-RACE, fixer Hestia
-  it.skip('a bring back and a suggestion sent again at the same moment: nobody is stuck (the lock orders never meet in a circle)', async () => {
+  it('a bring back and a suggestion sent again at the same moment: nobody is stuck (the lock orders never meet in a circle)', async () => {
     const id = await teamWith(['One.\n', 'One.\nTwo.\n']);
     const p = (await ben.post('/api/proposals', { page_id: id, base_version: 2, changes: { body: 'x\n' }, reason: 'r', source: SRC })).json.proposal;
     await ana.post(`/api/proposals/${p.id}/decide`, { decision: 'ask', note: 'q', revision: 1 });
     const rs = await Promise.all([bring(ana, id, 1, 2), ben.post(`/api/proposals/${p.id}/resubmit`, {}), ana.post('/api/proposals', { page_id: id, base_version: 2, changes: { body: 'y\n' }, reason: 'r', source: SRC, approve_now: true })]);
-    for (const r of rs) expect([200, 201, 409]).toContain(r.status);
+    for (const [i, r] of rs.entries()) expect([200, 201, 409], `${i} ${JSON.stringify(r.json)}`).toContain(r.status);
     expect((await page(ana, id)).version).toBe(3);
   });
 });

@@ -11,7 +11,7 @@ import { isoOf, SDK_HOLD_S } from './runner-util.ts'
 import { SlashReply } from './slash-reply.ts'
 import type { StartDiag } from './start-diag.ts'
 import { type SdkState, stateFromFile } from './states.ts'
-import { noSteer, releaseSteer, type SteerState } from './steer.ts'
+import { clearMoves, noSteer, releaseSteer, type SteerState } from './steer.ts'
 import type { TurnSeen } from './unclaimed.ts'
 
 export type Rec = {
@@ -50,6 +50,10 @@ export type Rec = {
   resumeTimer: unknown
   /** The wait before the next start of a thread that failed to start (start-retry.ts), the tries made since the last good start, and a retry that is starting now. */
   retryTimer: unknown
+  /** The request watch (request-watch.ts): the wait for Claude's answer, and the latest `api_retry` the turn saw. */
+  requestTimer: unknown
+  requestRetryTimer: unknown
+  requestRetry: { attempts: number; status: number | null } | null
   retryTries: number
   /** A start is under way, from whoever asked (start-retry.ts `guardedBegin`). */
   beginning: boolean
@@ -103,6 +107,9 @@ export function makeRec(id: string, entry: WorkerEntryT, state: SdkState, start:
     rerunNext: false,
     resumeTimer: null,
     retryTimer: null,
+    requestTimer: null,
+    requestRetryTimer: null,
+    requestRetry: null,
     retryTries: 0,
     beginning: false,
     retryable: false,
@@ -121,6 +128,7 @@ export function makeRec(id: string, entry: WorkerEntryT, state: SdkState, start:
 /** As on the pane, repeated taps may shorten an existing wait but never extend it. */
 export function deferPark(rec: Rec, why: NonNullable<Rec['parkAfterTurn']>, clock: Clock, expire: () => void): void {
   if (rec.parkAfterTurn !== 'restart') rec.parkAfterTurn = why
+  clearMoves(rec, clock) // a session that is going to park moves nothing to the background
   const limit =
     why === 'cap' || why === 'update'
       ? WORKER_TIMING.turn_wait_cap_s
@@ -225,7 +233,11 @@ export function dropChild(rec: Rec): void {
   rec.input = null
 }
 
-export function clearTimer(rec: Rec, clock: Clock, k: 'idleTimer' | 'holdTimer' | 'resumeTimer' | 'retryTimer'): void {
+export function clearTimer(
+  rec: Rec,
+  clock: Clock,
+  k: 'idleTimer' | 'holdTimer' | 'resumeTimer' | 'retryTimer' | 'requestTimer' | 'requestRetryTimer',
+): void {
   if (rec[k] !== null) clock.clearTimeout(rec[k])
   rec[k] = null
 }
@@ -233,11 +245,15 @@ export function clearTimer(rec: Rec, clock: Clock, k: 'idleTimer' | 'holdTimer' 
 export function clearTimers(rec: Rec, clock: Clock): void {
   clock.clearTimeout(rec.steer.timer)
   rec.steer.timer = null
+  clearMoves(rec, clock)
   clearParkWait(rec, clock)
   clearTimer(rec, clock, 'idleTimer')
   clearTimer(rec, clock, 'holdTimer')
   clearTimer(rec, clock, 'resumeTimer')
   clearTimer(rec, clock, 'retryTimer')
+  clearTimer(rec, clock, 'requestTimer')
+  clearTimer(rec, clock, 'requestRetryTimer')
+  rec.requestRetry = null
 }
 
 export function recordFailure(rec: Rec, clock: Clock, code: string, detail: string, keepOwed: boolean): void {

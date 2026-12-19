@@ -152,6 +152,11 @@ export type WorkerPlanRequest = {
    * force: the one plan that may take a case-folding disk (a Mac's own). A CLI plan never has it.
    */
   macHost?: true
+  /**
+   * An SDK start that leaves every MCP server but talos-app out of its file (a resume whose servers never finished connecting, #1662). The
+   * plan keeps every deny rule, the connector switch and the plugin switches the full plan has: it only drops servers.
+   */
+  mcpOnlyTalos?: true
 }
 
 /** Why a start is going to be refused whatever happens (so a doomed start never parks another session to make room). */

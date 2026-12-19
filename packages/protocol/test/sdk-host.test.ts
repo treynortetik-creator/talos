@@ -272,6 +272,25 @@ describe('SdkTraceItem', () => {
       hasReply: true,
     },
     compact_boundary: { type: 'compact_boundary', trigger: 'manual', preTokens: 120000, postTokens: 9000 },
+    api_retry: {
+      type: 'api_retry',
+      status: 'running',
+      attempt: 2,
+      maxRetries: 10,
+      delayMs: 500,
+      errorStatus: 503,
+      error: 'server_error',
+    },
+    api_retry_no_http: {
+      type: 'api_retry',
+      status: 'running',
+      attempt: 1,
+      maxRetries: 10,
+      delayMs: 0,
+      errorStatus: null,
+      error: 'unknown',
+      noResponse: true,
+    },
     error: { type: 'error', text: 'child died' },
   }
   it.each(Object.entries(valid))('takes a %s item', (_n, item) => {
@@ -310,6 +329,20 @@ describe('SdkTraceItem', () => {
     const ok = valid.compact_boundary as object
     expect(SdkTraceItem.safeParse({ ...base, ...ok, trigger: 'sometimes' }).success).toBe(false)
     expect(SdkTraceItem.safeParse({ ...base, ...ok, preTokens: -1 }).success).toBe(false)
+  })
+  it('refuses an api_retry with a bad status, a negative or fractional count, a long error or a missing field', () => {
+    const ok = valid.api_retry as Record<string, unknown>
+    const bad = (o: Record<string, unknown>) => SdkTraceItem.safeParse({ ...base, ...ok, ...o }).success
+    expect(bad({ errorStatus: 99 })).toBe(false)
+    expect(bad({ errorStatus: 600 })).toBe(false)
+    expect(bad({ errorStatus: 503.5 })).toBe(false)
+    expect(bad({ attempt: -1 })).toBe(false)
+    expect(bad({ maxRetries: 1.5 })).toBe(false)
+    expect(bad({ delayMs: -5 })).toBe(false)
+    expect(bad({ error: 'x'.repeat(65) })).toBe(false)
+    expect(bad({ noResponse: 'yes' })).toBe(false)
+    const { attempt: _a, ...noAttempt } = ok
+    expect(SdkTraceItem.safeParse({ ...base, ...noAttempt }).success).toBe(false)
   })
   it('refuses a negative token count in a turn result', () => {
     const bad = { ...(valid.turn_result as object), usage: { input: -1, output: 0, cacheRead: 0, cacheNew: 0 } }

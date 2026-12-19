@@ -529,6 +529,8 @@ export type WorkerMcpPlan = {
   all?: true
   /** The start is refused with this (a talos-app entry that is not Talos's own). */
   fatal?: string
+  /** An `onlyTalos` plan: the servers the full plan would have had in the file and this one left out (names only), each denied below. */
+  dropped?: string[]
 }
 
 /** What a locked plan needs from the caller: the hardened check's context, the owner's catalog, and the talos-app check. */
@@ -589,6 +591,11 @@ export function planWorkerMcp(o: {
   threadId: string
   /** The thread's own plugins (installed ones): counted as switched on, so a list can name their servers and the list's own rules apply to them. */
   ownPlugins?: readonly string[]
+  /**
+   * The file holds talos-app alone (a start retried without the user servers, #1662). Everything else is the full plan's: its deny rules,
+   * the connector switch and the plugin switches; each server it drops is denied by its prefix as well. Never wider than the full plan.
+   */
+  onlyTalos?: boolean
 }): WorkerMcpPlan | null {
   const agent = object(join(o.agentDir, '.mcp.json'))
   const talos = agent ? table(agent.mcpServers).get(WORKER_MCP_APP) : undefined
@@ -661,18 +668,25 @@ export function planWorkerMcp(o: {
     ...(lock ? { lock: { launcher: lock.ctx.launcher, cwd: lock.ctx.mcpCwd }, writable: lock.ctx.writable } : {}),
   })
   if (nyx) servers.set(NYX_SERVER, nyx)
+  // a start without the user servers: the table is cut to talos-app after the rest was judged as for the full plan (its plugin switches
+  // follow what the list would have opened), and each server that goes is denied by its prefix
+  const dropped = o.onlyTalos ? [...allowed, ...(nyx ? [NYX_SERVER] : [])] : []
+  if (o.onlyTalos) for (const n of dropped) servers.delete(n)
   // the servers that exist for Main or for this folder, less the ones the list opens
   const everything = o.allow === 'all'
   const known = new Set([...cat.keys(), ...mcpEntries(o.agentDir, o.home, o.claudeDir, o.ownPlugins).keys()])
   for (const a of allowed) known.delete(a)
   known.delete(WORKER_MCP_APP)
-  const rules = everything
-    ? []
-    : [
-        ...[...known].sort().map((n) => `mcp__${mcpToolPrefix(n)}__*`),
-        ...MCP_NEVER_OPEN.map((n) => `mcp__${mcpToolPrefix(n)}__*`),
-        MCP_CONNECTOR_DENY,
-      ]
+  const rules = [
+    ...(everything
+      ? []
+      : [
+          ...[...known].sort().map((n) => `mcp__${mcpToolPrefix(n)}__*`),
+          ...MCP_NEVER_OPEN.map((n) => `mcp__${mcpToolPrefix(n)}__*`),
+          MCP_CONNECTOR_DENY,
+        ]),
+    ...dropped.map((n) => `mcp__${mcpToolPrefix(n)}__*`),
+  ]
   // every installed plugin whose servers are not on the list is off for this session
   const listed = new Set(
     allowed.flatMap((n) => {
@@ -717,11 +731,11 @@ export function planWorkerMcp(o: {
     configJSON: lock
       ? canonicalJson({ mcpServers: Object.fromEntries(servers) })
       : JSON.stringify(sortKeys({ mcpServers: Object.fromEntries(servers) })),
-    allowed,
+    allowed: o.onlyTalos ? [] : allowed,
     missing,
     refused,
-    denyRules: [...new Set([...rules, ...(nyx ? [] : [NYX_DENY])])],
-    ownFolder: { ...own },
+    denyRules: [...new Set([...rules, ...(nyx && !o.onlyTalos ? [] : [NYX_DENY])])],
+    ownFolder: o.onlyTalos ? {} : { ...own },
     refusal,
     disabledPlugins,
     ...(lock
@@ -732,6 +746,7 @@ export function planWorkerMcp(o: {
       : {}),
     ...(lock && everything ? { all: true as const } : {}),
     ...(fatal ? { fatal } : {}),
+    ...(o.onlyTalos ? { dropped } : {}),
   }
 }
 

@@ -26,6 +26,25 @@ const setup = () => {
 }
 const ask = (o: Record<string, unknown> = {}) => ({ thread_id: 'general', after_seq: 0, limit: 50, ...o }) as never
 
+describe('an api_retry item', () => {
+  it('goes through redactEvent unchanged', () => {
+    const item = {
+      kind: 'api_retry',
+      type: 'api_retry',
+      status: 'running',
+      seq: 4,
+      at: '2026-12-18T10:00:00.000Z',
+      attempt: 2,
+      maxRetries: 10,
+      delayMs: 500,
+      errorStatus: 503,
+      error: 'server_error',
+      noResponse: true,
+    }
+    expect(redactEvent(item)).toEqual(item)
+  })
+})
+
 describe('the trace the app reads is redacted', () => {
   it('a token in a tool result or call never reaches the app', () => {
     const { home, store } = setup()

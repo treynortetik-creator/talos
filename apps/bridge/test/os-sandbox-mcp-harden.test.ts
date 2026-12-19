@@ -267,7 +267,7 @@ describe('one server entry', () => {
     const web = { type: 'http', url: 'https://x.example/mcp', headers: { Authorization: 'Bearer ${TOK}' } }
     expect(hardenMcpEntry(web, c)).toEqual({ def: web })
     expect(hardenMcpEntry({ type: 'sse', url: 'https://x.example/sse' }, c)).toHaveProperty('def')
-    expect(hardenMcpEntry({ ...web, headersHelper: 'serverbin --flag' }, c)).toEqual({
+    expect(hardenMcpEntry({ ...web, headersHelper: `${join(t.bin, 'serverbin')} --flag` }, c)).toEqual({
       def: { ...web, headersHelper: `${t.launcher} ${t.mcpCwd} -- ${join(t.bin, 'serverbin')} --flag` }, // run through the launcher (round 2, 5)
     })
     for (const h of [
@@ -278,6 +278,7 @@ describe('one server entry', () => {
       'bash -c x',
       7,
       'no-such',
+      'serverbin --flag', // a bare name is not looked up on the PATH (#2042)
     ])
       expect([h, 'def' in hardenMcpEntry({ ...web, headersHelper: h }, c)]).toEqual([h, false])
   })
@@ -335,17 +336,18 @@ describe('review: inline code, headersHelper, urls, nested defaults, canonical t
     const t = tree()
     const c = ctxOf(t)
     const web = { type: 'http', url: 'https://x.example/mcp' }
+    const sb = join(t.bin, 'serverbin')
     for (const h of [
-      'serverbin helper.js',
-      'serverbin ./h',
-      'npx -y auth',
-      'uvx tool',
-      'node -m x',
-      `serverbin ${t.folder}/h.sh`,
-      'node -e x',
+      `${sb} helper.js`,
+      `${sb} ./h`,
+      `${join(t.bin, 'npx')} -y auth`,
+      `${join(t.bin, 'uvx')} tool`,
+      `${join(t.bin, 'node')} -m x`,
+      `${sb} ${t.folder}/h.sh`,
+      `${join(t.bin, 'node')} -e x`,
     ])
       expect([h, 'def' in hardenMcpEntry({ ...web, headersHelper: h }, c)]).toEqual([h, false])
-    expect(hardenMcpEntry({ ...web, headersHelper: `serverbin --flag ${t.bin}/token` }, c)).toHaveProperty('def')
+    expect(hardenMcpEntry({ ...web, headersHelper: `${sb} --flag ${t.bin}/token` }, c)).toHaveProperty('def')
   })
 
   test('an argument that looks like a url keeps the . and .. check', () => {
@@ -456,15 +458,16 @@ describe('review: inline code, headersHelper, urls, nested defaults, canonical t
     const t = tree()
     const c = ctxOf(t)
     const web = { type: 'http', url: 'https://x.example/mcp' }
+    const py = join(t.bin, 'python3')
     for (const h of [
-      'python3 -m json.tool',
-      'python3 -mevil',
-      'python3 -um evil',
-      'python3 -Im evil',
-      'python3 -Ium evil',
+      `${py} -m json.tool`,
+      `${py} -mevil`,
+      `${py} -um evil`,
+      `${py} -Im evil`,
+      `${py} -Ium evil`,
+      `${py} ${t.bin}/token`, // python is an interpreter: refused with a script file too (#2042)
     ])
       expect([h, 'def' in hardenMcpEntry({ ...web, headersHelper: h }, c)]).toEqual([h, false])
-    expect(hardenMcpEntry({ ...web, headersHelper: `python3 ${t.bin}/token` }, c)).toHaveProperty('def')
   })
 })
 
@@ -519,16 +522,16 @@ describe('lock 4, R1-2: a word that names a URL is no free pass, and a download 
 
   test('a plain https URL still works, as a server argument, a flag value and a curl address; output to stdout is not a write', () => {
     const { t, c } = withCurl()
-    expect(hardenMcpEntry(stdio('npx', ['-y', 'mcp-remote', 'https://host.example/path?x=1']), c)).toHaveProperty('def')
+    expect(hardenMcpEntry(stdio('npx', ['-y', 'mcp-remote', 'https://host.example/path']), c)).toHaveProperty('def')
     expect(hardenMcpEntry(stdio('serverbin', ['--url=https://host.example/mcp', '--x=https://h/y']), c)).toHaveProperty(
       'def',
     )
-    expect(hardenMcpEntry({ ...web, headersHelper: 'curl -s --url=https://host.example/token' }, c)).toHaveProperty(
-      'def',
-    )
-    expect(hardenMcpEntry({ ...web, headersHelper: 'curl -o - --url=https://host.example/token' }, c)).toHaveProperty(
-      'def',
-    )
+    expect(
+      hardenMcpEntry({ ...web, headersHelper: `${t.bin}/curl -s --url=https://host.example/token` }, c),
+    ).toHaveProperty('def')
+    expect(
+      hardenMcpEntry({ ...web, headersHelper: `${t.bin}/curl -o - --url=https://host.example/token` }, c),
+    ).toHaveProperty('def')
     expect(
       hardenMcpEntry({ ...web, headersHelper: `${t.bin}/serverbin --url=https://host.example/t` }, c),
     ).toHaveProperty('def')
@@ -611,13 +614,15 @@ describe('lock 4 round 2, 2 and 3: curl -w %output{file} and wget -e are writes'
       ['-w', '%output{', url],
     ])
       expect([args.join(' '), denied('curl', args)]).toEqual([args.join(' '), false])
+    // plain text is kept; a `%{...}` variable holds a brace, a character a shell reads, so under the lock it is refused too (refuse when unsure)
+    expect(denied('curl', ['-s', '-w', 'done', url])).toBe(true)
     for (const args of [
       ['-s', '-w', '%{http_code}', url],
       ['-s', '-w', '%output{-}ok', url],
       ['-s', '-w', '%output{/dev/null}', url],
       ['--write-out=%{stderr}%{http_code}', url],
     ])
-      expect([args.join(' '), denied('curl', args)]).toEqual([args.join(' '), true])
+      expect([args.join(' '), denied('curl', args)]).toEqual([args.join(' '), false])
   })
 
   test('wget -e / --execute is refused in every spelling, whatever it sets', () => {

@@ -1,0 +1,401 @@
+#!/usr/bin/env bash
+# The Mac release cut, as one script that refuses in one plain line (replaces the hand-run chain and the copied, edited
+# publish scripts: nothing is ever swapped in). Run it from the clean release checkout, as the owner, after sourcing the secrets file
+# (this script never reads that folder).
+#   scripts/release-cut.sh cut <version> <notes-file>     steps 1-4: preflight, release run, public snapshot, build and release candidate
+#   scripts/release-cut.sh promote <version>              step 5: the candidate becomes the release (after the verify)
+# <notes-file> is the public commit message (git commit -F). The sha is HEAD of this checkout: there is no sha argument, so it cannot drift.
+# Every refusal prints one line, "release-cut: step N: <why>", and exits 1 (64: bad arguments). Step 0 is "the inputs are there".
+#  0. every secret NAME is set and its key file exists, gh is signed in as the owner, the checkout is clean at package.json's version;
+#     nothing else is touched before this passes.
+#  1. preflight: the sha is on origin/main and nothing reviewed on origin/handoff/* is left unlanded (scripts/leftover-check.sh); the
+#     work folder is empty, the tag is not already on the public repo (unless it is the one this script made for this sha), the kit
+#     differs from the parent release's only under a new kit/VERSION (scripts/kit-version-check.py --base-tree), no token shape
+#     (scripts/check-token-shapes.sh), the kit-bump test passes with CI_RELEASE=1 (a release run sets it; a landing gate does not),
+#     the notes pass the personal-data check. Public main and the feed's version are read now and kept.
+#  2. the release run: no nightly run is queued or running; dispatch ci-runner.yml with release=true for the sha and find that run (event
+#     workflow_dispatch, branch main, title "CI runner release", created after the dispatch); cancel the sha's push run; wait for the
+#     release run to complete; then every required local-ci/<job> on the sha (the list is `ci-local.sh --print-jobs --full <sha>`, so
+#     the runner and this script share it) must be success and say "passed on " (check: "(release)" too). Any "skipped" refuses. A
+#     release run is never dispatched twice for one sha (ci-local.sh does not rerun a sha whose first run failed): quarantine, new sha.
+#     The desktop job of a release is a full run (it runs the integration tests), so its green status is the integration record.
+#  3. the public snapshot (publish-public.sh --parent), its commit with the notes, the tag; only the tag is pushed.
+#  4. release-app.sh (sign, notarize), release-sign-manifest.sh, release-publish.sh --rc (a prerelease that is not the latest, with
+#     latest.json and its .sig on it: the feed stays on the old version until promote), the relay image check; then the feed and public
+#     main are unmoved, the download is the built zip and Gatekeeper accepts it. That writes the verify marker.
+#  5. promote: only with the verify marker for this sha: the release is made the latest, the relay :stable digest equals :<version>, and
+#     public main is fast-forwarded to the tag commit (no force; a non-fast-forward refuses).
+# Resume: run the same command again. Markers are <state>/release-<version>/step-N.done, each starting with the sha. The state folder is
+# private (mode 0700, owned by you; default <work base>/state, or $RELEASE_CUT_STATE with the same rules): a marker is believed, so it is
+# never kept in a synced folder, and a symlinked marker refuses. A step with a marker for this sha is skipped; a marker for another sha
+# refuses. Step 2 always re-reads the statuses, and once it has dispatched (step-2.run) it never dispatches again. A failed step writes
+# no marker. Nothing is created on disk until the notes, the secrets and gh are checked.
+# Names only (nothing is read from a file or printed): TALOS_RELEASE_SIGN_ID, ASC_KEY_PATH, ASC_KEY_ID, ASC_ISSUER_ID, TALOS_RELEASE_KEY.
+# Optional: RELEASE_SUMMARY_FILE, PUBLISH_AUTHOR, PUBLISH_CI_REPO, RELEASE_CUT_SINCE (YYYY-MM-DD, the leftover check's start),
+# RELEASE_CUT_DEFER (a file, one whole handoff branch name per line, e.g. handoff/hestia/h-2092; blank lines and # lines are ignored: a
+# listed branch's unlanded commits are not leftovers and each branch is printed once as "release-cut: deferred: <branch> (<n> commits)"; a
+# missing or unreadable file, or a name that is no origin/handoff/* branch refuses; names are exact, never patterns),
+# RELEASE_CUT_WORK_BASE (the private work folder, default ~/.cache/talos-release, mode 0700), RELEASE_CUT_PUBLIC_REPO / RELEASE_CUT_PUBLIC_URL, RELEASE_CUT_POLL_S,
+# RELEASE_CUT_WAIT_MAX_S, RELEASE_CUT_FIND_TRIES, RELEASE_CUT_RELAY_WAIT_S.
+set -uo pipefail
+export GIT_TERMINAL_PROMPT=0 GH_PROMPT_DISABLED=1
+REL="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+CALLER_PWD="$PWD"
+STEP=0
+refuse() { echo "release-cut: step $STEP: $1" >&2; exit 1; }
+usage() { echo "release-cut: usage: release-cut.sh cut <version> <notes-file> | promote <version>" >&2; exit 64; }
+say() { echo "release-cut: step $STEP: $1"; }
+CMD="${1:-}" VER="${2:-}"
+case "$CMD" in cut) [ $# -eq 3 ] || usage ;; promote) [ $# -eq 2 ] || usage ;; *) usage ;; esac
+[[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || usage
+NOTES="${3:-}"
+case "$NOTES" in "" | /*) ;; *) NOTES="$CALLER_PWD/$NOTES" ;; esac
+cd "$REL" || { echo "release-cut: cannot enter $REL" >&2; exit 1; }
+TAG="mac-v$VER"
+PUBREPO="${RELEASE_CUT_PUBLIC_REPO:-treynortetik-creator/talos}"
+PUBURL="${RELEASE_CUT_PUBLIC_URL:-https://github.com/$PUBREPO.git}"
+OWNER_LOGIN="treynortetik-creator"
+WORK_BASE="${RELEASE_CUT_WORK_BASE:-$HOME/.cache/talos-release}"
+WORK="$WORK_BASE/talos-pub-$VER" OUT="$WORK_BASE/talos-rel-out-$VER"
+# the resume markers decide what is skipped and what promote may ship, so they live in a private folder too (never in a folder that is
+# synced to other machines: a marker made there would be trusted). Copying them out for a reader is fine; they are never read back.
+STATE_BASE="${RELEASE_CUT_STATE:-$WORK_BASE/state}"
+SD="$STATE_BASE/release-$VER"
+POLL="${RELEASE_CUT_POLL_S:-20}"
+FEED="https://github.com/$PUBREPO/releases/latest/download/latest.json"
+SCR="$(mktemp -d "${TMPDIR:-/tmp}/release-cut.XXXXXX")" || { echo "release-cut: could not make a temp folder" >&2; exit 1; }
+trap 'rm -rf "$SCR"' EXIT
+
+g() { git -C "$REL" "$@"; }
+# a marker: <SD>/step-<n>.done, first line the sha, then key=value lines
+mfile() { echo "$SD/step-$1.done"; }
+mhas() { [ -f "$(mfile "$1")" ] && [ "$(head -1 "$(mfile "$1")")" = "$SHA" ]; }
+mval() { sed -n "s/^$2=//p" "$(mfile "$1")" | head -1; }
+mwrite() { # <name> [key=value ...]: name is a step number or e.g. 2.run
+  local f="$SD/step-$1.done"; [ "$1" = "${1%.*}" ] || f="$SD/step-$1"; shift
+  [ ! -L "$f" ] && [ ! -L "$f.tmp" ] && [ -d "$SD" ] && printf '%s\n' "$SHA" "$@" > "$f.tmp" && mv "$f.tmp" "$f" || refuse "could not write the marker $f"
+}
+node_json() { node -e "$1" "${@:2}"; } # node_json '<code reading d = stdin JSON>' args...: used for gh's JSON, never for secrets
+feed_version() {
+  curl -fsSL "$FEED" 2>/dev/null | node -e 'try{process.stdout.write(String(JSON.parse(require("fs").readFileSync(0,"utf8")).version||""))}catch(e){}'
+}
+pub_main() { git ls-remote "$PUBURL" refs/heads/main 2>/dev/null | cut -f1; }
+ci_repo() {
+  local r="${PUBLISH_CI_REPO:-$(g remote get-url origin 2>/dev/null | sed -nE 's#^(https://github\.com/|git@github\.com:)([^/]+/[^/]+)$#\2#p' | sed 's/\.git$//')}"
+  [[ "$r" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || return 1
+  echo "$r"
+}
+
+# A folder this script builds and signs in must be ours alone: not a symlink, owned by this uid (the base also mode 0700), so nobody else
+# can plant a folder or a link there and have it built, signed, published or removed. Checked before every use.
+uid_of() { stat -f %u "$1" 2>/dev/null || stat -c %u "$1" 2>/dev/null; }
+mode_of() { stat -f %Lp "$1" 2>/dev/null || stat -c %a "$1" 2>/dev/null; }
+own_dir() { # <path> [required mode]: refuses a symlink, a non-folder, another owner; an absent path is fine
+  [ ! -L "$1" ] || refuse "$1 is a symlink"
+  [ -e "$1" ] || return 0
+  [ -d "$1" ] || refuse "$1 is not a folder"
+  [ "$(uid_of "$1")" = "$(id -u)" ] || refuse "$1 is owned by uid $(uid_of "$1"), not by you"
+  [ -z "${2:-}" ] || [ "$(mode_of "$1")" = "$2" ] || refuse "$1 has mode $(mode_of "$1"), not $2"
+}
+guard_dirs() {
+  own_dir "$WORK_BASE" 700
+  own_dir "$STATE_BASE" 700
+  own_dir "$SD" 700
+  own_dir "$WORK"
+  own_dir "$OUT"
+}
+
+# ---- step 0: the inputs ----
+STEP=0
+g rev-parse --git-dir >/dev/null 2>&1 || refuse "$REL is not a git checkout"
+SHA="$(g rev-parse HEAD)" || refuse "could not read HEAD"
+[ -z "$(g status --porcelain)" ] || refuse "the checkout is not clean"
+HAVE="$(node -p 'require(process.argv[1]).version' "$REL/package.json" 2>/dev/null)"
+[ "$HAVE" = "$VER" ] || refuse "package.json says version '${HAVE:-nothing}', not $VER: land the version commit first"
+case "$WORK_BASE" in /?*) ;; *) refuse "RELEASE_CUT_WORK_BASE '$WORK_BASE' is not an absolute folder" ;; esac
+guard_dirs
+if [ -d "$SD" ]; then
+  for f in "$SD"/step-*; do
+    [ -e "$f" ] || [ -L "$f" ] || continue
+    { [ ! -L "$f" ] && [ -f "$f" ]; } || refuse "marker $(basename "$f") is a symlink or not a plain file"
+    old="$(head -1 "$f")"
+    [ "$old" = "$SHA" ] || refuse "marker $(basename "$f") is for ${old:0:7}, this checkout is ${SHA:0:7}"
+  done
+fi
+CIREPO="$(ci_repo)" || refuse "could not tell which repo holds the CI statuses (PUBLISH_CI_REPO=OWNER/NAME)"
+command -v gh >/dev/null || refuse "gh is needed"
+if [ "$CMD" = cut ]; then
+  [ -s "$NOTES" ] || refuse "the notes file '$NOTES' is missing or empty"
+  for n in TALOS_RELEASE_SIGN_ID ASC_KEY_PATH ASC_KEY_ID ASC_ISSUER_ID TALOS_RELEASE_KEY; do
+    [ -n "${!n:-}" ] || refuse "$n is not set: source the secrets file first"
+  done
+  for n in ASC_KEY_PATH TALOS_RELEASE_KEY; do [ -f "${!n}" ] || refuse "$n does not name a file that exists"; done
+  [ -z "${RELEASE_SUMMARY_FILE:-}" ] || [ -f "$RELEASE_SUMMARY_FILE" ] || refuse "RELEASE_SUMMARY_FILE is not a file"
+  export TALOS_RELEASE_SIGN_ID ASC_KEY_PATH ASC_KEY_ID ASC_ISSUER_ID TALOS_RELEASE_KEY
+fi
+LOGIN="$(gh api user --jq .login </dev/null 2>/dev/null)" || refuse "gh is not signed in"
+[ "$LOGIN" = "$OWNER_LOGIN" ] || refuse "gh is signed in as ${LOGIN:-nobody}, not $OWNER_LOGIN"
+# only now, with every input good, are the private folders made (mode 0700), and checked again
+if [ "$CMD" = cut ]; then
+  (umask 077 && mkdir -p -m 700 -- "$WORK_BASE" "$STATE_BASE" "$SD") || refuse "could not create the private folders under $WORK_BASE"
+  guard_dirs
+fi
+
+# ---- step 5: promote ----
+if [ "$CMD" = promote ]; then
+  STEP=5
+  mhas 4 || refuse "no verify marker for ${SHA:0:7} (run: release-cut.sh cut $VER <notes> to the end first)"
+  PUBSHA="$(mval 3 public)"
+  [[ "$PUBSHA" =~ ^[0-9a-f]{40}$ ]] || refuse "the step 3 marker names no public commit"
+  [ "$(git ls-remote "$PUBURL" "refs/tags/$TAG" | cut -f1)" = "$PUBSHA" ] || refuse "$TAG on the public repo is not the commit this script made (${PUBSHA:0:7})"
+  [ -d "$WORK/public/.git" ] || refuse "$WORK/public is gone: the fast-forward needs the clone step 3 left"
+  git -C "$WORK/public" fetch -q "$PUBURL" +refs/heads/main:refs/remotes/origin/main </dev/null 2>/dev/null || refuse "could not fetch public main"
+  MAIN_NOW="$(git -C "$WORK/public" rev-parse refs/remotes/origin/main)"
+  git -C "$WORK/public" merge-base --is-ancestor "$MAIN_NOW" "$PUBSHA" || refuse "public main (${MAIN_NOW:0:7}) is not an ancestor of $TAG (${PUBSHA:0:7}): not a fast-forward, nothing promoted"
+  VIEW="$(gh release view "$TAG" --repo "$PUBREPO" --json isPrerelease </dev/null 2>/dev/null)" || refuse "no release $TAG on $PUBREPO"
+  if [ "$(node_json 'process.stdout.write(String(JSON.parse(require("fs").readFileSync(0,"utf8")).isPrerelease))' <<<"$VIEW")" = true ]; then
+    gh release edit "$TAG" --repo "$PUBREPO" --prerelease=false --latest </dev/null >/dev/null 2>&1 || refuse "gh release edit failed on $TAG"
+    say "$TAG is now the latest release"
+  else say "$TAG was already a full release"; fi
+  # the relay's :stable must be the same image as :<version> (the promote workflow points it there; it takes a while)
+  reg="${CHECK_RELAY_IMAGE_REGISTRY:-https://ghcr.io}" img="$(printf '%s' "${PUBREPO%%/*}" | tr '[:upper:]' '[:lower:]')/talos-relay"
+  digest() {
+    local tok
+    tok="$(curl -fsS "$reg/token?scope=repository:$img:pull" 2>/dev/null | node -e 'try{process.stdout.write(JSON.parse(require("fs").readFileSync(0,"utf8")).token||"")}catch(e){}')"
+    [ -n "$tok" ] || return 1
+    curl -fsSI -L -H "Authorization: Bearer $tok" -H "Accept: application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.list.v2+json,application/vnd.oci.image.manifest.v1+json" \
+      "$reg/v2/$img/manifests/$1" 2>/dev/null | tr -d '\r' | awk -F': ' 'tolower($1) == "docker-content-digest" { print $2; exit }'
+  }
+  deadline=$((SECONDS + ${RELEASE_CUT_RELAY_WAIT_S:-900}))
+  while :; do
+    A="$(digest stable)" B="$(digest "$VER")"
+    [ -n "$B" ] && [ "$A" = "$B" ] && break
+    [ "$SECONDS" -lt "$deadline" ] || refuse "relay :stable is '${A:-unreadable}' but :$VER is '${B:-unreadable}': the release is public; run gh workflow run relay-image.yml -f version=$VER, then promote again"
+    sleep "$POLL"
+  done
+  say "relay :stable equals :$VER"
+  if [ "$MAIN_NOW" != "$PUBSHA" ]; then
+    git -C "$WORK/public" push -q "$PUBURL" "$PUBSHA:refs/heads/main" </dev/null 2>/dev/null || refuse "the push of public main to ${PUBSHA:0:7} was refused (not a fast-forward?)"
+  fi
+  mwrite 5
+  echo "release-cut: promoted $VER (${SHA:0:7}); public main is ${PUBSHA:0:7}"
+  exit 0
+fi
+
+# ---- step 1: preflight ----
+STEP=1
+if mhas 1; then say "done before (marker), skipped"; else
+  g fetch --quiet origin +refs/heads/main:refs/remotes/origin/main </dev/null 2>/dev/null || refuse "could not fetch origin's main"
+  g fetch --quiet --prune origin '+refs/heads/handoff/*:refs/remotes/origin/handoff/*' </dev/null 2>/dev/null || refuse "could not fetch origin's handoff branches (a stale list would hide unlanded work)"
+  bash "$REL/scripts/leftover-check.sh" --main "$SHA" >/dev/null || refuse "${SHA:0:7} is not on origin/main (a release is cut from a commit of main)"
+  DEFER=""
+  if [ -n "${RELEASE_CUT_DEFER:-}" ]; then
+    [ -f "$RELEASE_CUT_DEFER" ] && [ -r "$RELEASE_CUT_DEFER" ] || refuse "RELEASE_CUT_DEFER '$RELEASE_CUT_DEFER' is not a readable file"
+    KNOWN="$(g for-each-ref --format='%(refname)' refs/remotes/origin/handoff)"
+    while IFS= read -r dl || [ -n "$dl" ]; do
+      dl="${dl#"${dl%%[![:space:]]*}"}" dl="${dl%"${dl##*[![:space:]]}"}"
+      case "$dl" in '' | '#'*) continue ;; esac
+      printf '%s\n' "$KNOWN" | grep -qxF -- "refs/remotes/origin/$dl" || refuse "RELEASE_CUT_DEFER lists '$dl', which is no origin/handoff/* branch"
+      DEFER="$DEFER$dl"$'\n'
+    done <"$RELEASE_CUT_DEFER"
+  fi
+  LEFT="$(bash "$REL/scripts/leftover-check.sh" "$SHA" ${RELEASE_CUT_SINCE:+"$RELEASE_CUT_SINCE"})" && LRC=0 || LRC=$?
+  if [ "$LRC" -eq 1 ] && [ -n "$DEFER" ]; then
+    KEEP="" SKIPPED=""
+    while IFS= read -r ll; do
+      [ -n "$ll" ] || continue
+      lb="handoff/${ll%% | *}"
+      if printf '%s' "$DEFER" | grep -qxF -- "$lb"; then SKIPPED="$SKIPPED$lb"$'\n'; else KEEP="$KEEP$ll"$'\n'; fi
+    done <<<"$LEFT"
+    [ -z "$SKIPPED" ] || printf '%s' "$SKIPPED" | sort | uniq -c | while read -r n b; do echo "release-cut: deferred: $b ($n commits)" >&2; done
+    if [ -z "$KEEP" ]; then LRC=0; else LEFT="${KEEP%$'\n'}"; fi
+  fi
+  if [ "$LRC" -ne 0 ]; then
+    [ -z "$LEFT" ] || printf '%s\n' "$LEFT" >&2
+    refuse "reviewed commits on origin/handoff/* are not in ${SHA:0:7} (listed above): land them or drop them first"
+  fi
+  guard_dirs
+  if [ -e "$WORK" ] && [ -n "$(ls -A "$WORK" 2>/dev/null)" ]; then refuse "$WORK is not empty: give publish-public.sh a new folder"; fi
+  git ls-remote "$PUBURL" >/dev/null 2>&1 || refuse "could not read the public repo $PUBURL"
+  if [ -n "$(git ls-remote "$PUBURL" "refs/tags/$TAG" | cut -f1)" ]; then
+    refuse "tag $TAG is already on the public repo and no marker says this script made it for ${SHA:0:7}"
+  fi
+  # the parent release: the newest plain mac-v tag below this one (the kit is compared with the tree that really shipped)
+  PARENT="$(git ls-remote --tags --refs "$PUBURL" 'refs/tags/mac-v*' | sed 's#.*refs/tags/##' | grep -E '^mac-v[0-9]+\.[0-9]+\.[0-9]+$' | { cat; echo "$TAG"; } | sort -uV | awk -v t="$TAG" '$0 == t { print prev; exit } { prev = $0 }')"
+  if [ -n "$PARENT" ]; then
+    git clone -q --depth 1 --branch "$PARENT" "$PUBURL" "$SCR/parent" </dev/null 2>/dev/null || refuse "could not clone the parent release $PARENT"
+    if [ -d "$SCR/parent/kit" ]; then
+      # like with like: the parent is a public tree, so the candidate is this checkout's public export (export-public.sh's own list)
+      EXPORT_SOURCE="$REL" bash "$REL/scripts/export-public.sh" "$SCR/export" >"$SCR/export.log" 2>&1 ||
+        refuse "scripts/export-public.sh failed, so the kit could not be compared: $(tail -1 "$SCR/export.log")"
+      env PYTHONDONTWRITEBYTECODE=1 python3 -B -I "$REL/scripts/kit-version-check.py" --base-tree "$SCR/parent" --tree "$SCR/export" >"$SCR/kit.log" 2>&1 ||
+        refuse "the kit differs from $PARENT under the same kit/VERSION, or could not be checked: $(tail -1 "$SCR/kit.log")"
+    else say "kit check skipped: $PARENT has no kit/"; fi
+  else say "no parent release on the public repo: kit check skipped"; fi
+  (cd "$REL" && bash scripts/check-token-shapes.sh) >"$SCR/tok.log" 2>&1 || refuse "a provider token shape is in the checkout: $(tail -1 "$SCR/tok.log")"
+  mkdir -p "$SCR/notes" && cp "$NOTES" "$SCR/notes/notes.txt"
+  CHECK_ALL_FILES=1 bash "$REL/scripts/check-no-personal.sh" "$SCR/notes" >/dev/null 2>&1 || refuse "the notes file did not pass the personal-data check"
+  (cd "$REL" && pnpm install --frozen-lockfile) >"$SCR/install.log" 2>&1 || refuse "pnpm install failed: $(tail -1 "$SCR/install.log")"
+  (cd "$REL" && CI_RELEASE=1 pnpm exec vitest run scripts/kit-version-bump.test.ts) >"$SCR/bump.log" 2>&1 ||
+    refuse "scripts/kit-version-bump.test.ts fails with CI_RELEASE=1 (as a release run sets it): $(tail -1 "$SCR/bump.log")"
+  PUBMAIN0="$(pub_main)"
+  FEED0="$(feed_version)"
+  [ -n "$FEED0" ] || refuse "could not read the feed's version ($FEED)"
+  mwrite 1 "pubmain=$PUBMAIN0" "feed=$FEED0"
+  say "ok: ${SHA:0:7} on main, public main ${PUBMAIN0:0:7}, feed $FEED0"
+fi
+PUBMAIN0="$(mval 1 pubmain)" FEED0="$(mval 1 feed)"
+
+# ---- step 2: the release run ----
+STEP=2
+RUNS_FIELDS=databaseId,status,conclusion,displayTitle,url,event,headBranch,headSha,createdAt
+runs() { gh run list --repo "$CIREPO" --workflow ci-runner.yml --limit 100 --json "$RUNS_FIELDS" </dev/null 2>/dev/null; }
+# pick <js predicate over r, t0, sha>: the matching runs, one "id status conclusion createdAt" line each
+pick() { node_json 'const d = JSON.parse(require("fs").readFileSync(0, "utf8")); const [t0, sha, pred] = process.argv.slice(1)
+  const f = new Function("r", "t0", "sha", "return " + pred)
+  process.stdout.write(d.filter((r) => f(r, t0, sha)).map((r) => [r.databaseId, r.status, r.conclusion || "-", r.createdAt].join(" ")).join("\n"))' "${2:-}" "$SHA" "$1"; }
+ACTIVE='["queued","in_progress","waiting","pending"].includes(r.status)'
+RELRUN='r.event === "workflow_dispatch" && r.headBranch === "main" && r.displayTitle === "CI runner release"'
+statuses() { gh api --paginate "repos/$CIREPO/commits/$SHA/statuses?per_page=100" --jq '.[] | [.context, .state, .description, .created_at] | @tsv' </dev/null 2>/dev/null; }
+RUNID="" T0=""
+if [ -f "$SD/step-2.run" ]; then
+  # a dispatch was made for this sha before (written the moment gh accepted it): never dispatch again, only look for the run
+  RUNID="$(sed -n 's/^run=//p' "$SD/step-2.run")" T0="$(sed -n 's/^dispatched=//p' "$SD/step-2.run")"
+  [[ "$T0" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$ ]] || refuse "the marker step-2.run holds no dispatch time"
+  say "the release run was dispatched before ($T0): not dispatching again"
+else
+  ALL="$(runs)" || refuse "could not list the CI runs"
+  [ -z "$(pick "/^CI runner nightly/.test(r.displayTitle) && $ACTIVE" <<<"$ALL")" ] || refuse "a nightly run is queued or running: it would take the desktop lane from the release run; wait for it"
+  [ -z "$(pick "$RELRUN && $ACTIVE" <<<"$ALL")" ] || refuse "another release run is queued or running; wait for it"
+  T0="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  gh workflow run ci-runner.yml --repo "$CIREPO" --ref main -f "ref=$SHA" -f run_anyway=true -f release=true </dev/null >/dev/null 2>&1 || refuse "could not dispatch the release run"
+  mwrite 2.run "dispatched=$T0" # at once: a refusal below must never lead to a second dispatch of this sha
+  say "dispatched the release run for ${SHA:0:7}"
+fi
+if [ -z "$RUNID" ]; then
+  # created at or after the dispatch, with a minute of margin for the two clocks
+  FROM="$(node -p 'new Date(Date.parse(process.argv[1]) - 60000).toISOString().slice(0, 19) + "Z"' "$T0")"
+  tries="${RELEASE_CUT_FIND_TRIES:-30}"
+  while :; do
+    FOUND="$(pick "$RELRUN && r.createdAt >= t0" "$FROM" <<<"$(runs)")"
+    [ -z "$FOUND" ] || break
+    tries=$((tries - 1))
+    [ "$tries" -gt 0 ] || refuse "the dispatched release run did not show up in the run list (dispatched $T0): look at the Actions page, then rerun (it will not dispatch again)"
+    sleep "$POLL"
+  done
+  [ "$(printf '%s\n' "$FOUND" | wc -l | tr -d ' ')" = 1 ] || refuse "more than one release run was created since the dispatch: cannot tell which is ours"
+  RUNID="${FOUND%% *}"
+  mwrite 2.run "dispatched=$T0" "run=$RUNID"
+fi
+# the push run of the sha would post "skipped" over the release run's statuses: cancel it whenever it is found, and never read
+# statuses while it is still active
+deadline=$((SECONDS + ${RELEASE_CUT_WAIT_MAX_S:-28800}))
+while :; do
+  ALL="$(runs)" || refuse "could not list the CI runs"
+  for id in $(pick "r.event === \"push\" && r.headSha === sha && $ACTIVE" <<<"$ALL" | cut -d' ' -f1); do
+    gh run cancel "$id" --repo "$CIREPO" </dev/null >/dev/null 2>&1 || refuse "could not cancel the push run $id of ${SHA:0:7}"
+    say "cancelled the push run $id of ${SHA:0:7}"
+  done
+  ME="$(pick "r.databaseId === Number(t0)" "$RUNID" <<<"$ALL")"
+  [ -n "$ME" ] || refuse "the release run $RUNID is not in the run list any more"
+  PUSHING="$(pick "r.event === \"push\" && r.headSha === sha && $ACTIVE" <<<"$ALL")"
+  case " $ME " in *" completed "*) [ -n "$PUSHING" ] || break ;; esac
+  [ "$SECONDS" -lt "$deadline" ] || refuse "the release run $RUNID has not completed in time: rerun to keep waiting"
+  sleep "$POLL"
+done
+read -r _ _ CONC RUNSTART <<<"$ME"
+[ "$CONC" = success ] || refuse "the release run $RUNID ended $CONC. A sha is never rerun (ci-local.sh will not): quarantine the flake, new sha"
+REQ="$(cd "$REL" && bash scripts/ci-local.sh --print-jobs --full "$SHA" 2>/dev/null)" || refuse "ci-local.sh --print-jobs failed: no required job list"
+[ -n "$REQ" ] || refuse "ci-local.sh --print-jobs printed no jobs"
+# nyx follows the tree, not this shell's environment: a tree with apps/nyx needs local-ci/nyx, whoever runs the cut
+if g rev-parse -q --verify "$SHA:apps/nyx" >/dev/null 2>&1; then
+  case " $(echo $REQ) " in *" nyx "*) ;; *) REQ="$REQ"$'\n'nyx ;; esac
+fi
+ROWS="$(statuses)" || refuse "could not read the CI statuses of ${SHA:0:7}"
+for job in $REQ; do
+  row="$(awk -F'\t' -v c="local-ci/$job" '$1 == c { print; exit }' <<<"$ROWS")"
+  [ -n "$row" ] || refuse "local-ci/$job has no status on ${SHA:0:7} (required: $(echo $REQ | tr ' ' ,)). Quarantine the flake, new sha"
+  state="$(cut -f2 <<<"$row")" desc="$(cut -f3 <<<"$row")" at="$(cut -f4 <<<"$row")"
+  case "$desc" in *[Ss]kipped*) refuse "local-ci/$job on ${SHA:0:7} says \"$desc\": a release skips nothing (#2068). Quarantine the flake, new sha" ;; esac
+  [ "$state" = success ] || refuse "local-ci/$job on ${SHA:0:7} is $state, not success. Quarantine the flake, new sha"
+  case "$desc" in "passed on "*) ;; *) refuse "local-ci/$job on ${SHA:0:7} says \"$desc\", not \"passed on ...\"" ;; esac
+  if [ "$job" = check ]; then case "$desc" in *" (release)"*) ;; *) refuse "local-ci/check on ${SHA:0:7} has no \"(release)\" mark: it is not the release run's" ;; esac; fi
+  # the newest status must be the release run's own, not an older pass (a push run's) with nothing newer
+  [[ "$at" > "$RUNSTART" || "$at" == "$RUNSTART" ]] || refuse "local-ci/$job on ${SHA:0:7} was last posted $at, before the release run started ($RUNSTART): it is not that run's answer"
+done
+# any other local-ci/* context on the sha (newest of each) must be a plain pass too
+SEEN=""
+while IFS=$'\t' read -r ctx state desc _; do
+  case "$ctx" in local-ci/*) ;; *) continue ;; esac
+  case " $(echo $REQ) " in *" ${ctx#local-ci/} "*) continue ;; esac
+  case " $SEEN " in *" $ctx "*) continue ;; esac
+  SEEN="${SEEN:-} $ctx"
+  { [ "$state" = success ] && case "$desc" in "passed on "*) true ;; *) false ;; esac; } || refuse "$ctx on ${SHA:0:7} is $state (\"$desc\"), not a pass: every local-ci/* context of a release sha must pass"
+done <<<"$ROWS"
+mwrite 2
+say "ok: $(echo $REQ | tr ' ' ,) passed on ${SHA:0:7}"
+
+# ---- step 3: the public snapshot ----
+STEP=3
+if mhas 3; then say "done before (marker), skipped"; else
+  PARENT="$(git ls-remote --tags --refs "$PUBURL" 'refs/tags/mac-v*' | sed 's#.*refs/tags/##' | grep -E '^mac-v[0-9]+\.[0-9]+\.[0-9]+$' | { cat; echo "$TAG"; } | sort -uV | awk -v t="$TAG" '$0 == t { print prev; exit } { prev = $0 }')"
+  PUB="$(sed -n 's/^public=//p' "$SD/step-3.pending" 2>/dev/null | head -1)"
+  if [ -z "$PUB" ]; then
+    guard_dirs
+    [ -e "$WORK" ] || mkdir -m 700 -- "$WORK" || refuse "could not create $WORK"
+    guard_dirs
+    bash "$REL/scripts/publish-public.sh" ${PARENT:+--parent "$PARENT"} "$PUBURL" "$WORK" </dev/null >"$SCR/pp.log" 2>&1 || refuse "publish-public.sh refused: $(tail -1 "$SCR/pp.log")"
+    git -C "$WORK/public" commit -q -F "$NOTES" || refuse "could not commit the public snapshot"
+    PUB="$(git -C "$WORK/public" rev-parse HEAD)"
+    git -C "$WORK/public" tag "$TAG" "$PUB" || refuse "could not tag $TAG"
+    mwrite 3.pending "public=$PUB"
+  fi
+  REMOTE_TAG="$(git ls-remote "$PUBURL" "refs/tags/$TAG" | cut -f1)"
+  if [ -z "$REMOTE_TAG" ]; then
+    git -C "$WORK/public" push -q "$PUBURL" "refs/tags/$TAG" </dev/null 2>/dev/null || refuse "could not push the tag $TAG"
+  elif [ "$REMOTE_TAG" != "$PUB" ]; then refuse "tag $TAG on the public repo is ${REMOTE_TAG:0:7}, not the commit this script made (${PUB:0:7})"; fi
+  [ "$(pub_main)" = "$PUBMAIN0" ] || refuse "PUBLIC MAIN MOVED during the snapshot: it was ${PUBMAIN0:0:7}"
+  mwrite 3 "public=$PUB"
+  say "public commit ${PUB:0:7} tagged $TAG and pushed (main untouched)"
+fi
+PUB="$(mval 3 public)"
+
+# ---- step 4: build, release candidate, checks ----
+STEP=4
+if mhas 4; then say "done before (marker), skipped"; else
+  if [ ! -f "$SD/step-4.published" ]; then
+    guard_dirs
+    rm -rf -- "$OUT"
+    [ ! -e "$OUT" ] && [ ! -L "$OUT" ] || refuse "$OUT is still there after removing it"
+    mkdir -m 700 -- "$OUT" || refuse "could not create $OUT"
+    guard_dirs
+    TALOS_PUBLIC_COMMIT="$PUB" bash "$REL/apps/desktop/scripts/release-app.sh" --out "$OUT" </dev/null >"$SCR/app.log" 2>&1 || refuse "release-app.sh failed: $(tail -1 "$SCR/app.log")"
+    bash "$REL/apps/desktop/scripts/release-sign-manifest.sh" --tag "$TAG" --dir "$OUT" </dev/null >"$SCR/sign.log" 2>&1 || refuse "release-sign-manifest.sh failed: $(tail -1 "$SCR/sign.log")"
+    PUBARGS=("$TAG" --rc --dir "$OUT" --ci-repo "$CIREPO" --repo "$PUBREPO")
+    [ -z "${RELEASE_SUMMARY_FILE:-}" ] || PUBARGS+=(--summary-file "$RELEASE_SUMMARY_FILE")
+    bash "$REL/apps/desktop/scripts/release-publish.sh" "${PUBARGS[@]}" --dry-run </dev/null >"$SCR/dry.log" 2>&1 || refuse "release-publish.sh --rc --dry-run refused: $(tail -1 "$SCR/dry.log")"
+    bash "$REL/apps/desktop/scripts/release-publish.sh" "${PUBARGS[@]}" </dev/null >"$SCR/rc.log" 2>&1 || refuse "release-publish.sh --rc refused: $(tail -1 "$SCR/rc.log")"
+    mwrite 4.published
+    say "release candidate $TAG published (prerelease, not the latest)"
+  fi
+  CHECK_RELAY_IMAGE_OWNER="$(printf '%s' "${PUBREPO%%/*}" | tr '[:upper:]' '[:lower:]')" bash "$REL/scripts/check-relay-image.sh" "$VER" </dev/null >"$SCR/relay.log" 2>&1 || refuse "the relay image check failed: $(tail -1 "$SCR/relay.log")"
+  say "relay image :$VER is there; point the test relay (talos-relay-test) at ghcr.io/$(printf '%s' "${PUBREPO%%/*}" | tr '[:upper:]' '[:lower:]')/talos-relay:$VER (by hand)"
+  FEED1="$(feed_version)"
+  [ "$FEED1" = "$FEED0" ] || refuse "FEED MOVED from $FEED0 to '${FEED1:-unreadable}'"
+  [ "$(pub_main)" = "$PUBMAIN0" ] || refuse "PUBLIC MAIN MOVED from ${PUBMAIN0:0:7}"
+  VIEW="$(gh release view "$TAG" --repo "$PUBREPO" --json isPrerelease,assets </dev/null 2>/dev/null)" || refuse "could not read the release $TAG"
+  BAD="$(node_json 'const r = JSON.parse(require("fs").readFileSync(0, "utf8")); const n = (r.assets || []).map((a) => a.name)
+    const need = ["latest.json", "latest.json.sig"]
+    const miss = need.filter((x) => !n.includes(x)).concat(n.some((x) => x.endsWith(".zip")) ? [] : ["the zip"])
+    process.stdout.write(r.isPrerelease !== true ? "it is not a prerelease" : miss.length ? "missing " + miss.join(", ") : "")' <<<"$VIEW")"
+  [ -z "$BAD" ] || refuse "the release $TAG is wrong: $BAD"
+  ZIP="$(ls "$OUT"/*.zip 2>/dev/null | head -1)"
+  [ -n "$ZIP" ] || refuse "no built zip in $OUT"
+  curl -fsSL -o "$SCR/t.zip" "https://github.com/$PUBREPO/releases/download/$TAG/$(basename "$ZIP")" 2>/dev/null || refuse "could not download the release zip"
+  cmp -s "$SCR/t.zip" "$ZIP" || refuse "the downloaded zip is not the zip that was built"
+  ditto -x -k "$SCR/t.zip" "$SCR/x" >/dev/null 2>&1 || refuse "could not unpack the downloaded zip"
+  spctl -a -vv -t exec "$SCR"/x/*.app >"$SCR/spctl.log" 2>&1 || refuse "Gatekeeper does not accept the app: $(head -1 "$SCR/spctl.log")"
+  mwrite 4
+  say "ok: feed still $FEED0, public main unmoved, download equals the built zip, Gatekeeper accepts it"
+fi
+echo "release-cut: cut done for $VER at ${SHA:0:7}. Zip: $(ls "$OUT"/*.zip 2>/dev/null | head -1). After the verify: scripts/release-cut.sh promote $VER"

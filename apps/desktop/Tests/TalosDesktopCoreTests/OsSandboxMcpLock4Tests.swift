@@ -131,7 +131,9 @@ struct OsSandboxMcpLock4Tests {
     let curlQuiet: [[String]] = [
       ["-s", "-w", "%{http_code}", Self.url], ["-s", "-w", "%output{-}ok", Self.url], ["-s", "-w", "%output{/dev/null}", Self.url], ["--write-out=%{stderr}%{http_code}", Self.url],
     ]
-    for a in curlQuiet { #expect(passes(t, stdio("curl", a)), "curl \(a)") }
+    // a `%{...}` variable holds a brace, a character a shell reads, so under the lock it is refused too (refuse when unsure); plain text is kept
+    for a in curlQuiet { #expect(!passes(t, stdio("curl", a)), "curl \(a)") }
+    #expect(passes(t, stdio("curl", ["-s", "-w", "done", Self.url])))
     let wgetWrites: [[String]] = [
       ["-q", "-e", "output_document=\(f)", Self.url], ["-e", "dir_prefix=/home/victim", Self.url], ["-e", "logfile=\(f)", Self.url], ["-e", "append_output=\(f)", Self.url],
       ["-e", "save_cookies=/home/alex/c", Self.url], ["-qeoutput_document=\(f)", Self.url], ["--execute=dir_prefix=/home/victim", Self.url],
@@ -155,10 +157,10 @@ struct OsSandboxMcpLock4Tests {
   @Test func aWebAddressIsNoPathAndAPlainDownloadToTheScreenPasses() throws {
     let t = try tree()
     defer { t.cleanup() }
-    #expect(passes(t, stdio("npx", ["-y", "mcp-remote", "https://host.example/path?x=1"])))
+    #expect(passes(t, stdio("npx", ["-y", "mcp-remote", "https://host.example/path"])))
     #expect(passes(t, stdio("serverbin", ["--url=https://host.example/mcp", "--x=https://h/y"])))
-    #expect(passes(t, web("curl -s --url=https://host.example/token")))
-    #expect(passes(t, web("curl -o - --url=https://host.example/token")))
+    #expect(passes(t, web(t.root + "/Bin/curl -s --url=https://host.example/token")))
+    #expect(passes(t, web(t.root + "/Bin/curl -o - --url=https://host.example/token")))
     #expect(passes(t, web(t.root + "/Bin/serverbin --url=https://host.example/t")))
   }
 

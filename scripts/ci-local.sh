@@ -12,6 +12,7 @@
 #        TALOS_CI_CACHE: this dir instead of ~/.cache/talos-ci · TALOS_CI_IMAGE_PORT, TALOS_CI_PW_PORT: slot 1's ports · CI_WORKERS
 #   options: --jobs check,mod,image,desktop,mobile,nyx (default: the five, and nyx when the change is under apps/nyx and NYX_TEST_ADMIN_URL is set) · --latest (also the advisory latest-CLI mod run)
 #            --full (no job is skipped for lack of affected files; a run with --jobs or --no-status never skips either)
+#            --print-jobs --full <sha> (read-only: print the jobs a full run of that commit would run, one per line, then exit)
 #            --no-status (don't post to GitHub) · --keep (keep the scratch worktree) · --reap (stop what dead runs left, then exit)
 #   env for a run on a shared runner (all optional; docs/CI-LOCAL.md, "On the self-hosted runner"): CI_REPO=owner/name (skip `gh repo view`),
 #        CI_SETTLE=1 (ci-runner.sh sets it for a main push run only: wait for a quiet head first, scripts/ci-local/settle.sh;
@@ -114,7 +115,7 @@ LOGS="$(ci_logs_dir "$CACHE")"; mkdir -p "$LOGS" # this kind of run's logs (ci_l
 # The scratch worktrees go under CI_WT_BASE when set (a runner whose $TMPDIR is wiped between jobs sets it to its cache).
 LOCKS="$CACHE/locks" CI_TMP_BASE="$CACHE/tmp" WT_BASE="${CI_WT_BASE:-${TMPDIR:-/tmp}}"
 CI_RUNS="$CACHE/runs"
-PR="" REF="" JOBS="check,mod,image,desktop,mobile" JOBS_SET=0 JOBS_ARG=0 QUICK=0 FULL=0 LATEST=0 STATUS=1 KEEP=0 REAP=0 PIN_SHA="" PREFLIGHT=0
+PR="" REF="" JOBS="check,mod,image,desktop,mobile" JOBS_SET=0 JOBS_ARG=0 QUICK=0 FULL=0 LATEST=0 STATUS=1 KEEP=0 REAP=0 PIN_SHA="" PREFLIGHT=0 PRINT_JOBS=0 PRINT_SHA=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --pr) PR="$2"; shift 2 ;;
@@ -132,7 +133,9 @@ while [ $# -gt 0 ]; do
     --keep) KEEP=1; shift ;;
     --reap) REAP=1; shift ;;
     --preflight) PREFLIGHT=1; shift ;; # only the owner-machine check (ci-runner.sh preflight), then exit
+    --print-jobs) PRINT_JOBS=1; shift ;; # read-only: print the jobs a full run of the sha after --full would run, then exit
     -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
+    [0-9a-f]*) [ "$PRINT_JOBS" = 1 ] && [ -z "$PRINT_SHA" ] || { echo "ci-local: unknown argument $1" >&2; exit 64; }; PRINT_SHA="$1"; shift ;;
     *) echo "ci-local: unknown argument $1" >&2; exit 64 ;;
   esac
 done
@@ -193,6 +196,18 @@ if [ "${CI_OWNER_MACHINE:-0}" = 1 ]; then
 fi
 if [ "$PREFLIGHT" = 1 ]; then
   if [ "${CI_OWNER_MACHINE:-0}" = 1 ]; then echo "ci-local: the owner's machine: the wall is there"; else echo "ci-local: not the owner's machine; nothing to check"; fi
+  exit 0
+fi
+# --print-jobs --full <sha>: the jobs a full run of that commit would run, one per line (the five, and nyx where nyx_default adds it), so
+# that scripts/release-cut.sh reads the required local-ci/<job> statuses from here and not from a number in prose. Reads git only:
+# no fetch, no lock, no status, no worktree (only the logs folder that every start makes, above, is there).
+if [ "$PRINT_JOBS" = 1 ]; then
+  [ "$FULL" = 1 ] && [ -n "$PRINT_SHA" ] && [ "$QUICK$JOBS_ARG" = 00 ] || { echo "ci-local: usage: ci-local.sh --print-jobs --full <sha>" >&2; exit 64; }
+  cd "$ROOT" && SHA="$(git rev-parse --verify -q "$PRINT_SHA^{commit}")" || { echo "ci-local: $PRINT_SHA is not a commit here" >&2; exit 1; }
+  unset CI_REMOTE_JOBS NYX_PLANNED
+  IFS=',' read -r -a WANT <<< "$JOBS"
+  nyx_default
+  printf '%s\n' "${WANT[@]}"
   exit 0
 fi
 case "$JOBS" in */*) echo "ci-local: a job name has no slash: '$JOBS'" >&2; exit 64 ;; esac

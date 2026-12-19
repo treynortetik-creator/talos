@@ -33,12 +33,13 @@ import {
   mainMcpPath,
   mcpConfigFiles,
   mcpLauncherPath,
+  mcpRecheck,
   mcpTmpPath,
   mcpWritableRoots,
 } from '../src/guards/os-sandbox-mcp.ts'
 import { launcherText, MCP_CWD, MCP_JSON_FORMAT, OWNER_CACHE_KEYS } from '../src/guards/os-sandbox-mcp-harden.ts'
 import { CACHE_ENV } from '../src/lead/settings.ts'
-import { lockedThreadMcp } from '../src/supervisor/locked-mcp.ts'
+import { lockedThreadMcp, writeLockedMcp } from '../src/supervisor/locked-mcp.ts'
 
 const REL = 'apps/desktop/Tests/Fixtures/os-sandbox'
 const REPO = resolve(import.meta.dir, '../../..')
@@ -283,6 +284,58 @@ describe('the OS sandbox builds what the Mac builds (recipe.json and golden.json
             }
       if (process.env.OSBX_MCP_DUMP) appendFileSync(process.env.OSBX_MCP_DUMP, `${JSON.stringify([c.name, got])}\n`)
       else expect(got).toEqual((golden as Golden).mcp[c.name] as never)
+    })
+
+  // #1662: the start that leaves the user servers out plans its own locked bytes; the last check before the spawn passes on THOSE bytes only
+  for (const c of (recipe as Recipe | null)?.mcpCases ?? [])
+    run(`the MCP file with only talos-app: ${c.name}`, () => {
+      const r = recipe as Recipe
+      const base = build([...r.entries, ...c.entries])
+      const env = Object.fromEntries(Object.entries(c.env).map(([k, v]) => [k, filled(v, base)]))
+      const inputs = {
+        talosHome: join(base, 'TalosHome'),
+        userHome: join(base, 'UserHome'),
+        agentDir: join(base, 'Agent'),
+        claudeDir: join(base, 'UserHome', '.claude'),
+        configHome: join(base, 'UserHome'),
+        managedDir: join(base, 'NoManaged'),
+        writableRoots: (c.writableRoots ?? []).map((p) => join(base, p)),
+        folders: (c.folders ?? []).map((p) => join(base, p)),
+        platform: 'darwin' as const,
+        trusted: trustedOf(r.trustedBridge, base),
+      }
+      const ask = (onlyTalos: boolean, dry: boolean) =>
+        lockedThreadMcp(inputs, {
+          threadId: 'T1',
+          allow: c.allow,
+          baseEnv: env,
+          folder: join(base, c.folder ?? 'Agent'),
+          loadsProject: c.loadsProject ?? true,
+          dry,
+          ...(onlyTalos ? { onlyTalos: true } : {}),
+        })
+      const full = ask(false, true)
+      if ('refusal' in full) return // a refused start has no file to cut
+      const out = ask(true, false)
+      if ('refusal' in out) throw new Error(`the talos-only plan was refused: ${out.refusal}`)
+      const fullFile = JSON.parse(full.mcp.configJSON) as { mcpServers: Record<string, unknown> }
+      const file = JSON.parse(out.mcp.configJSON) as { mcpServers: Record<string, unknown> }
+      expect(Object.keys(file.mcpServers)).toEqual(['talos-app'])
+      expect(file.mcpServers['talos-app']).toEqual(fullFile.mcpServers['talos-app'])
+      expect([...(out.mcp.dropped ?? [])].sort()).toEqual(
+        Object.keys(fullFile.mcpServers)
+          .filter((n) => n !== 'talos-app' && n !== 'talos-nyx')
+          .sort(),
+      )
+      expect(out.mcp.configPath).toBe(full.mcp.configPath)
+      // the file is written for real, and the last check passes on its bytes, not on the full plan's
+      writeLockedMcp(out.mcp, inputs.talosHome, 'T1')
+      const recheck = mcpRecheck(out.mcp.configPath, out.mcp.configJSON, mcpLauncherPath(inputs.talosHome))
+      expect(recheck()).toBeNull()
+      if (Object.keys(fullFile.mcpServers).length > 1) {
+        const stale = mcpRecheck(full.mcp.configPath, full.mcp.configJSON, mcpLauncherPath(inputs.talosHome))
+        expect(stale()).toContain('changed after it was written')
+      }
     })
 
   for (const c of (recipe as Recipe | null)?.mcpFoldCases ?? [])

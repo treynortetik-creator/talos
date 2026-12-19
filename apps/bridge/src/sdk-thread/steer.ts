@@ -23,6 +23,10 @@ export type SteerState = {
   held: boolean
   started: boolean
   timer: unknown
+  /** The delayed moves to the background, by tool call id (timer handles), and the tools already moved for this steer; `read`: the CLI has taken the steer (steer-move.ts). */
+  moves: Map<string, unknown>
+  moved: Set<string>
+  read: boolean
 }
 export const noSteer = (): SteerState => ({
   maintenance: false,
@@ -31,6 +35,9 @@ export const noSteer = (): SteerState => ({
   held: false,
   started: false,
   timer: null,
+  moves: new Map(),
+  moved: new Set(),
+  read: false,
 })
 
 /** How long a held result waits for the steer's own turn to start answering before the message is owed again (ms). */
@@ -73,9 +80,16 @@ export function steerInto(rec: SteerSeat, text: string, newUuid: () => string = 
   return true
 }
 
+/** Every delayed move of this steer is called off. */
+export function clearMoves(rec: SteerSeat, clock: { clearTimeout(t: unknown): void }): void {
+  for (const h of rec.steer.moves.values()) clock.clearTimeout(h)
+  rec.steer.moves.clear()
+}
+
 /** The steer is let go (dropped, answered too late, or the turn ended another way): the message stays owed, the held result is no longer held. */
 export function releaseSteer(rec: SteerSeat, clock: { clearTimeout(t: unknown): void }): void {
   clock.clearTimeout(rec.steer.timer)
+  clearMoves(rec, clock)
   rec.steer = noSteer()
 }
 

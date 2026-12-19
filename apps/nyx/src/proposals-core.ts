@@ -16,6 +16,12 @@ export class ReviewerNotAllowed extends Error { constructor() { super('That pers
 /** No reviewer was named and nobody can be picked. */
 export class ReviewerRequired extends Error { constructor() { super('Nobody can review this yet: name a reviewer.'); } }
 
+/** The page was changed by someone else between the caller reading it and the insert (the insert policy wants the version the suggestion was written against). */
+export class PageMoved extends Error {
+  pageId: string;
+  constructor(pageId: string) { super('The page changed while this was being sent.'); this.pageId = pageId; }
+}
+
 const canDecide = async (c: pg.PoolClient, user: string, p: Pick<NewProposal, 'place' | 'teamId' | 'pageId'>) =>
   (await c.query('select nyx.can_decide_user($1, $2, $3, $4) as ok', [user, p.place, p.teamId, p.pageId])).rows[0].ok as boolean;
 
@@ -55,4 +61,25 @@ export async function insertProposal(c: pg.PoolClient, me: string, p: NewProposa
 export async function auditPropose(c: pg.PoolClient, me: string, p: { pageId: string | null; place: string }, id: string) {
   await c.query('insert into nyx.audit_log (user_id, action, place, page_id, proposal_id, detail) values ($1,$2,$3,$4,$5,$6)',
     [me, 'propose', p.place, p.pageId, id, JSON.stringify({ page_ids: p.pageId ? [p.pageId] : [] })]);
+}
+
+/**
+ * insertProposal inside a savepoint. When the insert policy refuses (42501) a change to a page the caller can still read, still current, at another
+ * version than the one it was written against, the page moved after the early read: PageMoved, not a refusal. Any other refusal
+ * (the page is gone or hidden) is rethrown as it came.
+ */
+export async function insertProposalChecked(c: pg.PoolClient, me: string, p: NewProposal): Promise<string> {
+  await c.query('savepoint ins_prop');
+  try {
+    const id = await insertProposal(c, me, p);
+    await c.query('release savepoint ins_prop');
+    return id;
+  } catch (e) {
+    await c.query('rollback to savepoint ins_prop');
+    if ((e as { code?: string }).code === '42501' && p.pageId && p.base !== null) {
+      const now = (await c.query('select version from nyx.pages where id = $1 and status = \'current\' and page_type = \'page\'', [p.pageId])).rows[0];
+      if (now && now.version !== p.base) throw new PageMoved(p.pageId);
+    }
+    throw e;
+  }
 }

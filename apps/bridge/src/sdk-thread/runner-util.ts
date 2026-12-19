@@ -1,6 +1,7 @@
 // Small pure helpers of the SDK thread runner (runner.ts), kept apart so that file stays within its size.
 import type { WorkerEntryT } from '@talos-app/protocol'
 import type { Handoff, WorkerAsked, WorkerEvent } from '../worker-lifecycle/index.ts'
+import { holdsBackground } from './background-tasks.ts'
 import type { Clock, SdkThreadPort, StoredSdk } from './port.ts'
 import type { Rec } from './rec.ts'
 
@@ -87,12 +88,13 @@ export function storedOf(rec: Rec): StoredSdk {
   }
 }
 
-/** The quiet session that makes room under the live cap: one with no /loop or cron job first, then the one idle longest (ties by id), or none. */
+/** The quiet session that makes room under the live cap: one with no background task running first (parking it ends the task, so it is chosen only when nothing else can be), then one with no /loop or cron job, then the one idle longest (ties by id), or none. */
 export function idleVictim(recs: Iterable<Rec>): Rec | undefined {
   return [...recs]
     .filter((r) => r.state === 'idle')
     .sort(
       (a, b) =>
+        Number(holdsBackground(a)) - Number(holdsBackground(b)) ||
         Number(a.hasCrons) - Number(b.hasCrons) ||
         Date.parse(a.entry.last_active_at ?? '') - Date.parse(b.entry.last_active_at ?? '') ||
         a.id.localeCompare(b.id),

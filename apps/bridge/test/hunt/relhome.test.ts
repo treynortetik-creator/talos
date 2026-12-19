@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { bridgeChildEnv } from '@talos-app/testkit'
@@ -22,5 +22,7 @@ test('install-mcp with a relative TALOS_APP_HOME writes the home the installer u
   }
   expect(r.exitCode).toBe(0)
   const home = JSON.parse(readFileSync(join(agent, '.mcp.json'), 'utf8')).mcpServers['talos-app'].env.TALOS_APP_HOME
-  expect(home).toBe(join(where, 'talos-home'))
+  // the installer resolves against its working folder, which the OS gives as the real path: on a Mac the temp folder
+  // /var/folders/... is a link to /private/var/folders/..., so compare with the real path of the folder it ran in (#2055)
+  expect(home).toBe(join(realpathSync(where), 'talos-home'))
 })

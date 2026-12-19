@@ -3,6 +3,7 @@
 // owner-signed config.patch with no card; the switch follows the saved config, so a refused change leaves it where it was.
 import {
   OS_SANDBOX_CONNECTORS,
+  OS_SANDBOX_KEYCHAIN,
   OS_SANDBOX_LEAD,
   OS_SANDBOX_LIMITS,
   OS_SANDBOX_MCP_LEAD,
@@ -78,6 +79,7 @@ export function ExtraLockSwitch() {
           ))}
         </ul>
         <p className="m-0">{OS_SANDBOX_CONNECTORS}</p>
+        <p className="m-0">{OS_SANDBOX_KEYCHAIN}</p>
         <p className="m-0">{OS_SANDBOX_MCP_LEAD}</p>
         <ul className="m-0 list-disc pl-5">
           {OS_SANDBOX_MCP_LIMITS.map((l) => (

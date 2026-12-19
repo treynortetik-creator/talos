@@ -498,6 +498,8 @@ describe('the idle park', () => {
     const r = mk()
     await r.runner.notify('trip')
     await flush()
+    r.sdk.last().assistant('working') // Claude answered, so the request watch (request-watch.ts) is off
+    await flush()
     r.clock.advance(DEFAULT_IDLE_PARK_MIN * 60_000 * 3)
     await flush()
     expect(r.runner.stateOf('trip')).toBe('running')
@@ -1400,6 +1402,7 @@ describe('two sdk threads at once', () => {
     expect(a?.options.cwd).toBe('/home/alex/trip')
     expect(b?.options.cwd).toBe('/home/alex/work')
     expect(r.runner.liveCount()).toBe(2)
+    a?.assistant('working') // Claude answered, so the request watch (request-watch.ts) is off
     // work finishes its turn and parks on its own idle clock while trip is still in its turn
     b?.finishTurn()
     await flush()

@@ -337,6 +337,32 @@ describe('a recorded fixture, replayed into the store', () => {
   })
 })
 
+describe('an api_retry frame is a line of the file', () => {
+  it('is written as an api_retry item that parses as an SdkTraceItem, and a hostile frame still does', () => {
+    const { home, store } = setup()
+    store.append('main', {
+      type: 'system',
+      subtype: 'api_retry',
+      attempt: 1,
+      max_retries: 10,
+      retry_delay_ms: 500,
+      error_status: 503,
+      error: 'server_error',
+    })
+    store.append('main', {
+      type: 'system',
+      subtype: 'api_retry',
+      attempt: 'x',
+      error_status: 1e9,
+      error: 'a'.repeat(5000),
+    })
+    const ls = lines(home)
+    expect(ls.map((l) => l.type)).toEqual(['api_retry', 'api_retry'])
+    for (const l of ls) SdkTraceItem.parse(l)
+    expect(ls[1]).toMatchObject({ errorStatus: null, error: 'unknown', attempt: 0 })
+  })
+})
+
 describe('a tool input that was cut says so', () => {
   it('marks a shortened list of tool inputs as truncated', () => {
     const { store } = setup()

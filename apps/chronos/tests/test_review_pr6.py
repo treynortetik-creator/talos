@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Review fixes for the `times` / `meta` change: named days in the API `when`, meta shown before it is approved, a time<->times switch on the
 session path, Run now on a job whose slot stalled, and pruning of per-slot reports and logs. Real CLI, fixed clock (CHRONOS_NOW)."""
+import datetime
 import json
 import os
 import subprocess
@@ -210,6 +211,162 @@ class ADeadHeadlessClaimDoesNotBlockLaterSlots(Base):
         self.assertEqual(self.due(), "")
         self.assertEqual(self.cli("claim", "hb", K[1], CHRONOS_NOW=self.LATER, TZ=NY).stdout.strip(), "RUNNING_ELSEWHERE")
         self.assertTrue(os.path.isdir(self.p("claim-hb-" + K[0])))
+
+
+class ALiveRunIsJudgedByItsProcessIdentityNotItsLocalStartText(Base):
+    """A run's owner file is written by whoever started it (the app's Run now, a tick) and read by whoever ticks next. The start text `ps` prints
+    follows the caller's time zone and language, so it must not decide whether the run is alive: the process identity (the same for every
+    reader) does. Past the stale age, a live run keeps its claim, a recycled pid and a dead pid lose it, and an old owner file still works."""
+    jobs = [hb(times=["09:45", "12:15"], in_session=True, headless=True)]
+    OPENED = MON + "T13:50:00+00:00"                                        # explicit offsets: the run's age is the same for a reader in any zone
+    LATER = MON + "T14:41:00+00:00"                                                  # past the stale age (45 min) of the 09:45 claim made at 09:50; the same key, which is the one that sweeps by age
+
+    def setUp(self):
+        super().setUp()
+        self.kids = []
+
+    def tearDown(self):
+        for k in self.kids:
+            k.kill()
+            k.wait()
+        super().tearDown()
+
+    def live_pid(self):
+        k = subprocess.Popen(["sleep", "600"])
+        self.kids.append(k)
+        return k.pid
+
+    def open_runlog(self, pid, **env):
+        os.makedirs(self.p("claim-hb-" + K[0]))
+        r = self.cli("runlog", "open", "--id", "hb", "--ds", K[0], "--pid", str(pid), CHRONOS_NOW=self.OPENED, **env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return self.p("claim-hb-%s.owner.json" % K[0])
+
+    def event_open(self, pid, tz, ds):
+        """A live event run's claim and owner file as the run script writes them, in time zone `tz`. -> owner path."""
+        cp = self.p("claim-hb-%s-0123456789" % ds)
+        os.makedirs(cp)
+        r = self.cli("runlog", "open", "--id", "hb", "--ds", ds, "--trigger-kind", "event", "--hash", "0123456789", "--pid", str(pid),
+                     CHRONOS_NOW=self.OPENED, TZ=tz)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return cp + ".owner.json"
+
+    def reader_day(self, tz):
+        return self.at_zone(self.LATER, tz).strftime("%Y-%m-%d")
+
+    def at_zone(self, iso, tz):
+        import zoneinfo
+        return datetime.datetime.fromisoformat(iso).astimezone(zoneinfo.ZoneInfo(tz))
+
+    def claim_event_later(self, ds, **env):
+        return self.cli("claim-event", "hb", "0123456789", CHRONOS_NOW=self.LATER, **env).stdout.strip()
+
+    def claim_later(self, **env):
+        return self.cli("claim", "hb", K[0], CHRONOS_NOW=self.LATER, **env).stdout.strip()
+
+    def test_the_run_is_older_than_the_stale_age_for_every_reader(self):
+        age = (datetime.datetime.fromisoformat(self.LATER) - datetime.datetime.fromisoformat(self.OPENED)).total_seconds() / 60
+        self.assertGreater(age, self.e.cfg["stale_claim_min"])
+        owner = self.open_runlog(self.live_pid(), TZ="America/New_York")
+        self.assertEqual(json.load(open(owner))["claimed_at"], "2026-10-05T09:50:00-04:00")      # the same instant as OPENED
+
+    def test_a_run_opened_in_one_time_zone_is_still_alive_to_a_reader_in_another(self):
+        pid = self.live_pid()
+        for opened, reader in (("America/New_York", "Europe/Berlin"), ("Pacific/Auckland", "UTC"), ("Asia/Tokyo", "America/Chicago"),
+                               ("UTC", "Pacific/Auckland"), ("Europe/Berlin", "America/New_York")):
+            with self.subTest(opened=opened, reader=reader):
+                ds = self.reader_day(reader)                          # the reader's own date for the claim name; the run's age is the same for all
+                C.remove_claim(self.p("claim-hb-%s-0123456789" % ds))
+                owner = self.event_open(pid, opened, ds)
+                self.assertEqual(self.claim_event_later(ds, TZ=reader), "RUNNING_ELSEWHERE")
+                self.assertTrue(os.path.exists(owner), "the live run's owner file was removed")
+
+    @unittest.skipUnless("de_DE" in subprocess.run(["locale", "-a"], capture_output=True, text=True).stdout, "no de_DE locale on this host")
+    def test_a_run_opened_in_another_language_is_still_alive(self):
+        ds = self.reader_day("UTC")
+        pid = self.live_pid()
+        cp = self.p("claim-hb-%s-0123456789" % ds)
+        os.makedirs(cp)
+        r = self.cli("runlog", "open", "--id", "hb", "--ds", ds, "--trigger-kind", "event", "--hash", "0123456789", "--pid", str(pid),
+                     CHRONOS_NOW=self.OPENED, TZ="UTC", LANG="de_DE.UTF-8", LC_ALL="de_DE.UTF-8")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.claim_event_later(ds, TZ="UTC", LANG="C", LC_ALL="C"), "RUNNING_ELSEWHERE")
+        self.assertTrue(os.path.exists(cp + ".owner.json"))
+
+    def test_a_recycled_pid_loses_the_claim_after_the_stale_age(self):
+        owner = self.open_runlog(self.live_pid(), TZ="America/New_York")
+        d = json.load(open(owner))
+        self.assertTrue(d.get("pid_id"), d)
+        d["pid_id"] = "another-boot:1"
+        json.dump(d, open(owner, "w"))
+        self.assertEqual(self.claim_later(TZ="America/New_York"), "CLAIMED")
+        self.assertFalse(os.path.exists(owner), "the recycled pid's owner file was left behind")
+
+    def test_a_dead_pid_loses_the_claim_after_the_stale_age(self):
+        pr = subprocess.Popen([sys.executable, "-c", "pass"])
+        pr.wait()
+        os.makedirs(self.p("claim-hb-" + K[0]))
+        with open(self.p("claim-hb-%s.owner.json" % K[0]), "w") as fh:
+            json.dump({"run_id": RID[0], "id": "hb", "ds": K[0], "runner": "headless", "claimed_at": MON + "T09:50:00-04:00", "manual": False,
+                       "trigger": "clock", "pid": pr.pid, "pid_start": "Mon Oct  5 09:49:00 2026", "pid_id": "x:1"}, fh)
+        self.assertEqual(self.claim_later(TZ="America/New_York"), "CLAIMED")
+
+    def test_an_old_owner_file_with_a_start_text_and_no_identity_is_judged_as_before(self):
+        pid = self.live_pid()
+        owner = self.open_runlog(pid, TZ="America/New_York")
+        d = json.load(open(owner))
+        d.pop("pid_id")
+        json.dump(d, open(owner, "w"))
+        self.assertEqual(self.claim_later(TZ="America/New_York"), "RUNNING_ELSEWHERE")           # same reader settings: the text matches, so it is alive
+        d["pid_start"] = "Thu Jan  1 00:00:00 1970"
+        json.dump(d, open(owner, "w"))
+        self.assertEqual(self.claim_later(TZ="America/New_York"), "CLAIMED")                      # the text differs: another process, swept
+
+    def test_the_ticks_own_same_slot_claim_keeps_a_live_run_started_in_another_zone(self):
+        """The issue's entry point: `claim` of the slot that is held reaches the sweep by age while the slot is still due in the reader's zone."""
+        later = MON + "T15:41:00+00:00"                                       # 10:41 in Chicago: 111 minutes after the run started
+        age = (datetime.datetime.fromisoformat(later) - datetime.datetime.fromisoformat(self.OPENED)).total_seconds() / 60
+        self.assertGreater(age, self.e.cfg["stale_claim_min"])
+        owner = self.open_runlog(self.live_pid(), TZ="America/New_York")
+        r = self.cli("claim", "hb", K[0], CHRONOS_NOW=later, TZ="America/Chicago")
+        self.assertEqual(r.stdout.strip(), "RUNNING_ELSEWHERE", r.stderr)
+        self.assertTrue(os.path.exists(owner), "the live run's owner file was removed")
+
+    def test_a_live_pid_with_another_identity_is_not_alive_whatever_its_start_text_says(self):
+        pid = self.live_pid()
+        owner = self.open_runlog(pid, TZ="America/New_York")
+        own = json.load(open(owner))
+        self.assertTrue(C.owner_alive(own))
+        own["pid_id"] = "another-boot:1"                    # the start text still matches the live process: only the identity says it is another
+        own["pid_start"] = C.proc_start(pid)               # as an owner file from this reader's own zone would say
+        self.assertFalse(C.owner_alive(own))
+        own["claimed_at"] = "2026-10-05T00:00:00+00:00"       # more than a day before `at` in any zone
+        json.dump(own, open(owner, "w"))
+        self.assertTrue(C.claim_stale(self.e.cfg, self.p("claim-hb-" + K[0]), datetime.datetime(2026, 10, 6, 12, 0)))
+
+    def test_an_event_claim_of_a_recycled_pid_is_swept_by_the_event_claim(self):
+        pid = self.live_pid()
+        ds = self.reader_day("Europe/Berlin")
+        owner = self.event_open(pid, "America/New_York", ds)
+        d = json.load(open(owner))
+        d["pid_id"] = "another-boot:1"
+        d["pid_start"] = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True,
+                                        env=dict(os.environ, TZ="Europe/Berlin")).stdout.strip()   # the text the reader itself would print: it matches
+        json.dump(d, open(owner, "w"))
+        self.assertEqual(self.claim_event_later(ds, TZ="Europe/Berlin"), "CLAIMED")
+
+    def test_an_unreadable_current_identity_falls_back_to_the_start_text(self):
+        pid = self.live_pid()
+        owner = self.open_runlog(pid)
+        own = json.load(open(owner))
+        real = C.proc_identity
+        C.proc_identity = lambda _pid: ""
+        try:
+            self.assertTrue(C.owner_alive(own))
+            own["pid_start"] = "Thu Jan  1 00:00:00 1970"
+            self.assertFalse(C.owner_alive(own), "an unreadable identity must not keep a claim with nothing else to check")
+        finally:
+            C.proc_identity = real
 
 
 class ADayOldSessionClaimStopsBlockingOtherSlots(Base):

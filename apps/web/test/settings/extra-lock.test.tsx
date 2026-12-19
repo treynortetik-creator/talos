@@ -59,6 +59,9 @@ describe('Account page: the experimental extra lock', () => {
     expect(row().textContent).toContain("Experimental. It doesn't stop everything:")
     for (const l of OS_SANDBOX_LIMITS) expect(row().textContent).toContain(l)
     expect(row().textContent).toContain(OS_SANDBOX_CONNECTORS)
+    expect(row().textContent).toContain(
+      "With the extra lock on, your agent's commands can't use passwords saved in your Mac's keychain or your SSH keys (for example git or gh signed in through the keychain, or git over SSH). Token files still work.",
+    )
     expect(row().textContent).toContain(OS_SANDBOX_MCP_LEAD)
     for (const l of OS_SANDBOX_MCP_LIMITS) expect(row().textContent).toContain(l)
   })

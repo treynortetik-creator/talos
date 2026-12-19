@@ -209,7 +209,8 @@ public enum OsSandbox {
         // session. The agent's Talos work goes through the talos-app MCP server, which runs outside the sandbox.
         "allowWrite": [String](),
         "denyWrite": try under(denyWriteNames) + OsSandboxFolder.denyWrite(folder, userHome: i.userHome, kitDir: i.kitDir, trusted: i.trustedBridge?.asTrusted).flatMap(forms),
-        "denyRead": try under(denyReadNames),
+        // and the user's login Keychains folder (`security` then sees only the System keychain), by real path, even when missing
+        "denyRead": try under(denyReadNames) + forms(OsSandboxFolder.realOf(i.userHome + "/Library/Keychains")),
       ] as [String: Any],
     ]
     return Pieces(sandbox: sandbox, env: env, excludesPath: excludesPath, excludesLines: lines)

@@ -18,7 +18,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
-import { OS_SANDBOX_MCP_LEAD, osSandboxFullHelpLines } from '@talos-app/protocol'
+import { OS_SANDBOX_KEYCHAIN, OS_SANDBOX_MCP_LEAD, osSandboxFullHelpLines } from '@talos-app/protocol'
 import { loadExampleConfig } from '@talos-app/testkit'
 import { agentCliRefusal } from '../src/agent-cli.ts'
 import { loadEnv } from '../src/config.ts'
@@ -102,6 +102,30 @@ describe('the settings it builds', () => {
     expect(p.sandbox.filesystem.denyRead).toContain(join(home, 'workers'))
     // a file the session may read stays readable
     expect(p.sandbox.filesystem.denyRead).not.toContain(join(home, 'config.json'))
+  })
+
+  test("denyRead holds the user's Library/Keychains by real path on a Mac, outside the Talos home", () => {
+    const home = makeHome()
+    const userHome = tmp('tsbx-user-')
+    const mac = osSandboxSettings({ talosHome: home, userHome, folder: folderOf(), platform: 'darwin' })
+    expect(mac.sandbox.filesystem.denyRead).toContain(join(userHome, 'Library', 'Keychains'))
+    expect(mac.sandbox.filesystem.denyRead).toContain(join(userHome, 'Library', 'Keychains').toLowerCase())
+    expect(mac.sandbox.filesystem.denyRead).not.toContain(join(home, 'Library', 'Keychains'))
+  })
+
+  test('no Keychains entry off a Mac', () => {
+    const userHome = tmp('tsbx-user-')
+    const p = osSandboxSettings({ talosHome: makeHome(), userHome, folder: folderOf(), platform: 'linux' })
+    expect(p.sandbox.filesystem.denyRead.some((d: string) => d.toLowerCase().includes('keychains'))).toBe(false)
+  })
+
+  test('a Library/Keychains that is itself a link: the rule names the folder it leads to (a link name is not enforced)', () => {
+    const userHome = tmp('tsbx-user-')
+    mkdirSync(join(userHome, 'Library', 'Moved'), { recursive: true })
+    symlinkSync(join(userHome, 'Library', 'Moved'), join(userHome, 'Library', 'Keychains'))
+    const p = osSandboxSettings({ talosHome: makeHome(), userHome, folder: folderOf(), platform: 'darwin' })
+    expect(p.sandbox.filesystem.denyRead).toContain(join(userHome, 'Library', 'Moved'))
+    expect(p.sandbox.filesystem.denyRead).not.toContain(join(userHome, 'Library', 'Keychains'))
   })
 
   test('denyWrite covers every name the read-only list, the launch files and the guards protect: a new protected file cannot be forgotten', () => {
@@ -426,6 +450,18 @@ describe('Main’s launch', () => {
     }
   })
 
+  test('switch off: the launch settings Main starts with carry no sandbox block and no Keychains entry', () => {
+    const home = makeHome()
+    mkdirSync(join(home, 'guards'))
+    writeFileSync(join(home, 'guards', 'settings.json'), '{"permissions":{"deny":["Bash(rm:*)"]}}')
+    const userHome = tmp('tsbx-user-')
+    const r = mainLaunchArgs(['--x', '--', 'hi'], home, { cwd: folderOf(), userHome, ownerExcludes: noOwner })
+    const text = readFileSync(mainLaunchPath(home), 'utf8')
+    expect(text).not.toContain('sandbox')
+    expect(text).not.toContain('Keychains')
+    expect(JSON.stringify(r)).not.toContain('Keychains')
+  })
+
   test('switch on, no guards installed: Main is not started (the guards carry the deny on the lock’s own files), and nothing is written', () => {
     const home = makeHome({ on: true })
     rmSync(join(home, 'guards'), { recursive: true })
@@ -635,10 +671,13 @@ describe('talos-app sandbox on|off|status', () => {
     const o = lines()
     expect(cmdSandbox(envOf(home), ['on'], o.io)).toBe(0)
     expect(o.err).toEqual([])
-    expect(o.out).toEqual(expect.arrayContaining(osSandboxFullHelpLines()))
+    expect(o.out).toEqual(expect.arrayContaining(osSandboxFullHelpLines(process.platform)))
     expect(o.out).toContain("Experimental. It doesn't stop everything:")
     expect(o.out.join('\n')).toContain('claude mcp add')
     expect(o.out).toContain("With the lock on, Claude's web connectors (like Google Drive) aren't available to agents.")
+    // the Keychains line is a Mac's only (the test below); on Linux it must not show
+    if (process.platform === 'darwin') expect(o.out).toContain(OS_SANDBOX_KEYCHAIN)
+    else expect(o.out).not.toContain(OS_SANDBOX_KEYCHAIN)
     expect(o.out).toContain(OS_SANDBOX_MCP_LEAD)
     expect(o.out.join('\n')).toContain('contains the Talos code folder')
     expect(o.out).toContain("- a hook written in a project's own settings")
@@ -646,6 +685,11 @@ describe('talos-app sandbox on|off|status', () => {
     cmdSandbox(envOf(home), ['status'], q.io)
     cmdSandbox(envOf(home), ['off'], q.io)
     expect(q.out.join('\n')).not.toContain('Experimental')
+  })
+
+  test('the Keychains help line is for a Mac only', () => {
+    expect(osSandboxFullHelpLines('darwin')).toContain(OS_SANDBOX_KEYCHAIN)
+    expect(osSandboxFullHelpLines('linux')).not.toContain(OS_SANDBOX_KEYCHAIN)
   })
 
   test('status names a hard link that would refuse the next start', () => {

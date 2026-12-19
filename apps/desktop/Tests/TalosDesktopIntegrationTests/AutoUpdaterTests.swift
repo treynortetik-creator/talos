@@ -261,7 +261,9 @@ struct AutoUpdaterTests {
       o.applyScript = toolDirsCopy()
       o.auditLogPath = root + "/audit.log"
       o.healthWait = 2
-      if let quietPoll { o.quietPoll = quietPoll }
+      // Default: an hour, so updateNow()'s real repeating timer never ticks inside a test (see the comment in the bounce test of
+      // AutoUpdaterCheckNowTests); a test of the timer itself passes its own quietPoll.
+      o.quietPoll = quietPoll ?? 3600
       tweakOptions?(&o)
       let feedURL = URL(fileURLWithPath: feed, isDirectory: true).absoluteString
       var h = AutoUpdater.Hooks(

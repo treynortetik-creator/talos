@@ -1,5 +1,49 @@
 # Changelog
 
+## The Mac app says version 0.1.40
+
+- On the SDK, a resumed thread with its own tool list, or a locked one, now starts even when one of its MCP servers never connects. Talos tries once more, then starts the thread with only its own tools and tells you in the thread which servers were left out; the next start tries the full list again.
+- On the SDK, a message you send while Claude runs a long command (a build, tests) now usually reaches Claude within a few seconds. The command keeps running in the background.
+- On the SDK, a thread with a command running in the background is no longer put to sleep for being idle until that command ends, or at most six hours after the wait began.
+- On the SDK, a thread waiting on a Claude request that never answers now ends after 10 minutes without an answer (counted from Claude's last retry) and says so. Send a message again to retry.
+- A scheduled job that is still running is no longer started a second time when it was started from the app in another language or time zone.
+- A long key-like string with a `/` in it, pasted on its own, is now cut whole in reports, bug reports and messages to a linked agent. Web addresses, file paths and git shas are left alone.
+- A Nyx suggestion sent while someone brings back an old version of the same page now says the page changed, instead of "not found" or "Not allowed".
+- With the extra lock on, your agent's commands on a Mac can no longer reach your login keychain. Settings and `sandbox on` say: "With the extra lock on, your agent's commands can't use passwords saved in your Mac's keychain or your SSH keys (for example git or gh signed in through the keychain, or git over SSH). Token files still work."
+- With the extra lock on, an MCP server (from your settings, a folder's `.mcp.json` or a plugin) is now left out, and named in the thread, when its command starts another program (for example `caffeinate`, `arch`, `time`, `script` or `find`), or has a shell, an interpreter or a wrapper among its arguments. An argument with a quote, `$`, `;`, `*`, `~`, a `?` or a non-ASCII character is refused too, so a server whose arguments use a glob, a `~/` path or a web address with a `?` may be left out. A remote server's `headersHelper` must now be one program given by its full path.
+
+## A resumed thread with its own tool list starts even when a tool never connects
+
+- A resumed thread that has its own tool list, or is locked, now starts even when one of its MCP servers never connects. Before, it waited a minute, failed, and tried again up to eight times against the same server, and nothing told you why (#1662).
+- Talos now tries once more, and if that also fails it starts the thread with only its own tools and tells you in the thread which servers were left out, since it cannot tell which one hung. Fix or remove the broken server, or take it off the thread's tool list. The next time the thread starts, Talos tries the full list again.
+- If the thread still does not start with only its own tools, it fails as before and is retried later.
+- A thread without a tool list still waits as before: Claude loads your servers itself there, and Talos cannot leave one out.
+
+## A message sent during a long command now reaches Claude
+
+- A message you send while Claude runs a long command (a build, tests) now reaches Claude within a few seconds. The command keeps running in the background and Claude reads your message at once (#1660).
+
+## A thread with a background command is no longer parked for being idle while it runs
+
+- A thread that has a command running in the background (a build, a long test) is no longer put to sleep for being idle until that command ends, or at most six hours after the wait began. The idle time starts again when the command ends (#1660).
+
+## A running scheduled job is no longer started twice
+
+- A scheduled job that is still running is no longer started a second time when it was started from the app in another language or time zone (#1800).
+
+## A thread stuck on a Claude request now ends and tells you
+
+- A thread waiting on a Claude request that never answers, or keeps retrying, now ends after 10 minutes and says so, instead of showing as running until you press Stop. Send a message again to retry (#1661).
+- Each retry Claude makes is now kept in the thread's trace.
+
+## A key pasted without its name is now cut even when it has a slash
+
+- Reports, logs, bug reports and messages to a linked agent cut long key-like strings. A base64 key with a `/` in it, pasted on its own (no `TOKEN=` before it), could come through whole, or with short pieces left at its ends. Talos now cuts the whole value when it stands alone and does not start with a `/`. Before it there must be the start of the text, a space or line break, a quote, or one of `= : ( [ { , < >`; after it the end of the text, a space or line break, a quote, one of `, ; ) ] } < >`, or a full stop that ends a sentence (#2079).
+- Web addresses, file paths, routes, git shas and names in code are left alone, as before. False cuts are near zero, measured: 56 of 1.6 million path forms (extensionless relative paths built from 2-letter words). A key that starts with a `/` is still only cut in the pieces the older rules find.
+## A Nyx suggestion sent while a page changes
+
+- A suggestion sent (or approved at once) while someone brought back an old version of the same page could say "not found" or "Not allowed". It now says the page changed, so you can open it again and try on the new version.
+
 ## A Mac whose setup never finished can update again
 
 - On a Mac where your agent never started (setup stopped before Claude was signed in, for example), Talos found each update but never installed it, and Update now said "The update didn't work… your agent isn't running normally". Nothing on that Mac could fix it, and with no Talos server joined, you were never told (#1872).

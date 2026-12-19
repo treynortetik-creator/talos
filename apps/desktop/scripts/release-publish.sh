@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 # Publishes a signed Mac release on the public repo's GitHub Releases, where the app's updater finds it: the notarized zip, its .sha256,
 # latest.json and latest.json.sig (release-app.sh, then release-sign-manifest.sh). Run by hand, as the owner, on the "release" word.
-#   release-publish.sh <tag> [--dry-run] [--dir DIR] [--repo OWNER/NAME] [--ci-repo OWNER/NAME] [--summary-file FILE]
+#   release-publish.sh <tag> [--dry-run] [--rc] [--dir DIR] [--repo OWNER/NAME] [--ci-repo OWNER/NAME] [--summary-file FILE]
 #     <tag>           the release's tag; it must already be on the public repo, at the public snapshot of the commit the app
 #                     was built from
 #     --dry-run       every check and the notes, then stop before anything is created or uploaded
+#     --rc            a release candidate: the same four files and every check, but the release is made as a prerelease, not the latest
+#                     (`--prerelease --latest=false`, titled "(release candidate)"), so the update feed (releases/latest/download/latest.json)
+#                     stays on the old version until the release is promoted (gh release edit --prerelease=false --latest). No flag
+#                     skips a check, the CI-status read (check 4) included.
 #     --dir           release-app.sh's --out folder (default: apps/desktop/.build/release)
 #     --repo          the public repo (default: treynortetik-creator/talos)
 #     --ci-repo       where local CI posts its statuses (default: this clone's origin on GitHub)
@@ -28,11 +32,12 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd -P)"
-TAG="" DRY=0 DIR="$HERE/.build/release" PUB="treynortetik-creator/talos" CIREPO="" SUMMARY=""
+TAG="" DRY=0 RC=0 DIR="$HERE/.build/release" PUB="treynortetik-creator/talos" CIREPO="" SUMMARY=""
 fail() { echo "FAILED: $1"; exit 1; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY=1; shift ;;
+    --rc) RC=1; shift ;;
     --dir|--repo|--ci-repo|--summary-file)
       [ $# -ge 2 ] || { echo "FAILED: $1 needs a value"; exit 64; }
       case "$1" in --dir) DIR="$2" ;; --repo) PUB="$2" ;; --ci-repo) CIREPO="$2" ;; --summary-file) SUMMARY="$2" ;; esac
@@ -157,7 +162,9 @@ fi
 if [ "$DRY" = 1 ]; then echo "release $VERSION: dry run ok"; exit 0; fi
 gh release view "$TAG" --repo "$PUB" >/dev/null 2>&1 </dev/null && fail "a release for $TAG already exists on $PUB; it is never changed in place"
 ASSETS=("$DIR/$ZIPNAME" "$DIR/$ZIPNAME.sha256" "$DIR/latest.json" "$DIR/latest.json.sig")
-gh release create "$TAG" --repo "$PUB" --verify-tag --title "Talos $VERSION" --notes-file "$NOTES_DIR/release-notes.md" \
+KIND=(--title "Talos $VERSION")
+[ "$RC" = 0 ] || KIND=(--prerelease --latest=false --title "Talos $VERSION (release candidate)")
+gh release create "$TAG" --repo "$PUB" --verify-tag "${KIND[@]}" --notes-file "$NOTES_DIR/release-notes.md" \
   "${ASSETS[@]}" ${SRC_ASSETS[@]+"${SRC_ASSETS[@]}"} </dev/null >/dev/null 2>&1 \
   || fail "gh release create failed on $PUB"
 echo "release $VERSION: ok"

@@ -161,6 +161,21 @@ const extraDenyWrite = (userHome: string, trusted: TrustedBridge | null): string
 }
 
 /**
+ * Denied for reading besides the home's names: the user's login Keychains folder (the `security` tool then sees only the System keychain), on a Mac.
+ * By real path, even when missing: when the folder is itself a link the rule names what it leads to (a link's own name is not enforced),
+ * as the Mac app's `OsSandboxFolder.realOf` does.
+ */
+const extraDenyRead = (userHome: string, platform: string): string[] => {
+  if (platform !== 'darwin') return []
+  const p = join(userHome, 'Library', 'Keychains')
+  try {
+    return [realFileSync(p)]
+  } catch {
+    return [realName(p)]
+  }
+}
+
+/**
  * The sandbox block, the environment and the excludes file for one session. Every path is a real path (the home may be a symlink, the
  * folder too); on macOS each also in lower case, as its disks compare names without case. A path that cannot be resolved makes it
  * throw `OsSandboxError`: nothing partial is returned.
@@ -196,7 +211,7 @@ export function osSandboxSettings(i: OsSandboxInput): OsSandboxPieces {
           ...folderDenyWrite(folder).flatMap(forms),
           ...extraDenyWrite(i.userHome, i.trusted === undefined ? trustedBridge() : i.trusted).flatMap(forms),
         ],
-        denyRead: under(OS_SANDBOX_DENY_READ),
+        denyRead: [...under(OS_SANDBOX_DENY_READ), ...extraDenyRead(i.userHome, i.platform).flatMap(forms)],
       },
     },
     env: {

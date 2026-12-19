@@ -247,6 +247,31 @@ export function olderVersion(installed: string | undefined, pinned: string | nul
   return false
 }
 
+/**
+ * What a start's init answer is judged by (runner.ts): the account problem (the start is refused), else null. An installed claude older
+ * than the one the pinned SDK was built with is only a warning (an audit line), never a refusal.
+ */
+export function initProblem(
+  init: { claude_code_version?: string; account?: unknown } | undefined,
+  o: {
+    thread: string
+    fileToken: boolean
+    audit: (e: string, f: Record<string, string>) => void
+    pinned?: () => string | null
+  },
+): AccountProblemCode | null {
+  const problem = accountProblem(init?.account, { fileToken: o.fileToken })
+  if (problem !== null) return problem
+  const pinned = (o.pinned ?? pinnedClaudeVersion)()
+  if (olderVersion(init?.claude_code_version, pinned))
+    o.audit('sdk_claude_older', {
+      thread: o.thread,
+      installed: String(init?.claude_code_version),
+      sdk_wants: String(pinned),
+    })
+  return null
+}
+
 /** The claude version the pinned SDK package was built with (its package.json `claudeCodeVersion`), or null. */
 export function pinnedClaudeVersion(): string | null {
   return sdkPackageVersion('claudeCodeVersion')

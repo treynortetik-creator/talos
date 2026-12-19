@@ -4,7 +4,7 @@ import { searchPages, type Hit } from './search.ts';
 import { restoreDeleted } from './restore.ts';
 import { noting } from './version-note.ts';
 import { mergeMeaning, type SemanticConfig } from './semantic.ts';
-import { insertProposal, ReviewerRequired } from './proposals-core.ts';
+import { insertProposalChecked, PageMoved, ReviewerRequired } from './proposals-core.ts';
 import { httpsOnly } from './pages-api.ts';
 import { reviewByOk, validDate } from './time.ts';
 
@@ -395,12 +395,13 @@ export async function nyxPropose(c: pg.PoolClient, userId: string, a: Record<str
   }
   let id: string;
   try {
-    id = await insertProposal(c, userId, {
+    id = await insertProposalChecked(c, userId, {
       pageId, place: place as "team" | "company", teamId, base, title: str(ch.title, 'changes.title'), one_line: str(ch.one_line, 'changes.one_line'),
       aliases: strList(ch.aliases, 'changes.aliases'), body: str(ch.body, 'changes.body'), section: str(ch.section, 'changes.section'),
       reason, source, sourceDate, sourceLink, clearLink, reviewBy,
     });
   } catch (e) {
+    if (e instanceof PageMoved) bad('The page changed while you were proposing. Open it again and propose against the new version.');
     if (e instanceof ReviewerRequired) bad('Nobody can review this yet: the place has no curator.');
     throw e;
   }

@@ -165,19 +165,20 @@ struct OsSandboxMcpReviewTests {
     func helper(_ line: Any) -> String? { why(t, ["type": "http", "url": "https://example.com/m", "headersHelper": line]) }
     #expect(helper(t.root + "/Bin/serverbin") == nil)
     #expect(helper(t.root + "/Bin/serverbin /opt/x --flag") == nil)
-    #expect(helper("serverbin") == nil, "a bare name found on the clean PATH is made the real path")
+    #expect(helper("serverbin") == "its headersHelper is not a program a session cannot write", "a bare name is not looked up on the PATH (#2042)")
     #expect(helper(t.root + "/Bin/npx pkg") == "its headersHelper starts a runner")
-    #expect(helper("uvx pkg") == "its headersHelper starts a runner")
-    #expect(helper(t.root + "/Bin/python3 -m tmp.x") == "its headersHelper runs a module")
-    #expect(helper(t.root + "/Bin/python3 -um tmp.x") == "its headersHelper runs a module")
+    #expect(helper(t.root + "/Bin/uvx pkg") == "its headersHelper starts a runner")
+    // an interpreter is no helper at all (#2042): a module and a script file are refused alike
+    #expect(helper(t.root + "/Bin/python3 -m tmp.x") == "its headersHelper starts another program")
+    #expect(helper(t.root + "/Bin/python3 -um tmp.x") == "its headersHelper starts another program")
     #expect(helper(t.root + "/Bin/serverbin -m x") == "its headersHelper runs a module")
     #expect(helper(t.root + "/Bin/serverbin script.py")?.contains("not an absolute path or a flag") == true, "a relative word is the session's file")
-    #expect(helper(t.root + "/Bin/node -e 1")?.hasPrefix("its headersHelper: ") == true)
+    #expect(helper(t.root + "/Bin/node -e 1") == "its headersHelper starts another program")
     #expect(helper(t.root + "/Bin/bash x") == "its headersHelper starts another program")
     #expect(helper("x.sh") == "its headersHelper is not a program a session cannot write")
     #expect(helper("a b; c") == "its headersHelper is not a plain command")
     #expect(helper(7) == "its headersHelper is not a plain command")
-    let ok = OsSandboxMcpHarden.harden(["type": "sse", "url": "https://example.com/m", "headersHelper": "serverbin /opt/x"], ctx(t, writable: [t.agent]))
+    let ok = OsSandboxMcpHarden.harden(["type": "sse", "url": "https://example.com/m", "headersHelper": t.root + "/Bin/serverbin /opt/x"], ctx(t, writable: [t.agent]))
     guard case .ok(let d) = ok else { Issue.record("refused"); return }
     // run through Talos's launcher (so it gets the pinned TMPDIR), the program written as its real path
     #expect(d["headersHelper"] as? String == t.root + "/TalosHome/guards/mcp-launch.sh / -- " + (t.root + "/Bin/serverbin") + " /opt/x", "\(String(describing: d["headersHelper"]))")

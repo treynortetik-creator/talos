@@ -2,6 +2,10 @@
 
 ## Next release
 
+- **A run that is still going is no longer started a second time.** Whether a recorded run is alive is now judged by its process identity (the
+  same for every reader), not by the start text `ps` prints, which differs with the time zone and language of whoever started or reads it. A
+  run started from the app with another language or time zone no longer looks dead to the tick and is no longer swept once its claim is
+  older than `stale_claim_min`. A recycled pid is still told apart (#1800).
 - **`chronos doctor`.** A read-only check in plain words: is the tick loaded (launchd or the systemd timer), when it last ran, whether Chronos is
   paused, which run is stuck (job, pid, how long), and the one next step. Exit 0 when healthy, 1 when not. Talos's scheduler messages name it (#2039).
 - **An edit that changes when a job runs, or its task, clears today's failed marker.** The changed job is a new job for today, so

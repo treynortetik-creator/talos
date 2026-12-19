@@ -22,11 +22,16 @@ export const LATE_STOP_LINE = 'That stop came after the turn ended, so nothing w
 
 export type OwnerStopResult = 'late' | 'repeat' | 'interrupted' | 'ended'
 
+/** `words`: the one line the thread gets, in place of the owner's. `keepSteer`: a steer the stop cancels stays owed (Talos ended the turn, not the owner). */
+export type OwnerStopHow = { words?: string; keepSteer?: boolean }
+
 export type OwnerStopIo = {
   /** `p`, or a rejection once the interrupt wait has run out. */
   bound(p: Promise<unknown>): Promise<unknown>
   /** Ends the session (interrupt, close, the child's group proved gone) and leaves it parked. */
   end(rec: Rec, interrupted: boolean): Promise<void>
+  /** Called once the turn is marked stopped: whatever waited on that turn (the request watch) is let go. */
+  settle(rec: Rec): void
   save(rec: Rec): void
   cancelSteer(rec: Rec): void
   say(text: string): void
@@ -36,7 +41,12 @@ export type OwnerStopIo = {
  * Stops `turn` (its `turn_started_at`) if it is the turn that runs now. A stop for any other turn, or one that came when nothing ran,
  * touches nothing and says so in one line; a second stop for a turn already stopped is silent and interrupts nothing.
  */
-export async function ownerStop(rec: Rec | undefined, turn: string, io: OwnerStopIo): Promise<OwnerStopResult> {
+export async function ownerStop(
+  rec: Rec | undefined,
+  turn: string,
+  io: OwnerStopIo,
+  how: OwnerStopHow = {},
+): Promise<OwnerStopResult> {
   if (rec && turn !== '' && rec.stoppedTurn === turn) return 'repeat'
   const q = rec?.q
   if (!rec || !q || rec.state !== 'running' || turn === '' || turn !== rec.entry.turn_started_at) {
@@ -45,11 +55,12 @@ export async function ownerStop(rec: Rec | undefined, turn: string, io: OwnerSto
   }
   // this turn's result is the owner's doing: it is never judged as a turn that lost its message (runner.onMessage)
   rec.stoppedTurn = turn
+  io.settle(rec)
   rec.turn = null // a child or bridge exit before the result must not retry this stopped turn
-  io.say(OWNER_STOP_LINE)
+  io.say(how.words ?? OWNER_STOP_LINE)
   if (rec.steer.pending !== null) {
     const queued = !rec.steer.started
-    rec.owed = rec.steer.after
+    rec.owed = how.keepSteer ? true : rec.steer.after
     io.cancelSteer(rec)
     if (queued) {
       await io.end(rec, false) // the SDK can still run the queued steer after interrupting the current turn

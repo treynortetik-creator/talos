@@ -138,6 +138,8 @@ describe('the runner beside the lifecycle', () => {
       await x.w.runner.notify('trip')
       await flush()
       const old = x.sdk.last()
+      old.assistant('working') // Claude answered, so the request watch (request-watch.ts) is off
+      await flush()
       thread = { ...SDK, cwd: x.home }
       x.wake('trip')
       await x.w.tick()

@@ -1,7 +1,7 @@
 # The hostile nightly's conditions (docs/CI-MACHINES.md, "The hostile nightly"), sourced by ci-local.sh only when CI_HOSTILE=1.
 # shellcheck shell=bash
 # The run tests main under conditions the normal runs never see, to find time bombs and environment assumptions before users
-# do: the clock about 30 days ahead, a far time zone, a temp folder with a space in its path, and CPU load. Every condition is
+# do: the clock about 30 days ahead, a far time zone, a temp folder reached through a symlink with a space in its path, and CPU load. Every condition is
 # said in the run's log and written to <cache>/hostile/<sha7>.conditions, which the alert step copies into the report.
 #
 #   ci_hostile_setup <cache> <sha7>  before the slot's temp folder is made: picks the conditions, sets CI_TMP_BASE, says them
@@ -21,8 +21,22 @@ ci_hostile_setup() {
   : > "$CI_HOSTILE_FILE.load" || return 1
   # far from UTC on both sides, a different one on alternate days of the month: UTC+14 on odd days, UTC-11 on even ones
   case "$(date -u +%d)" in *[13579]) CI_HOSTILE_TZ=Pacific/Kiritimati ;; *) CI_HOSTILE_TZ=Pacific/Pago_Pago ;; esac
-  # a fresh folder (the slot's temp folder is emptied first) with a space in its path, under the cache: not /tmp, not /var/folders
+  # a temp base with a space in its path, under the cache (not /tmp, not /var/folders), that is a LINK to a real folder next to it:
+  # a Mac's default temp folder (/var/folders/...) is behind a link too, so a test that compares a path as written with the real
+  # one (process.cwd, realpath) fails there and nowhere else (#2055). The slot's temp folder inside it is emptied first, by its own
+  # path; rm never follows the link itself, only the slot folder below it goes.
   CI_TMP_BASE="$cache/hostile tmp"
+  local real="$cache/hostile tmp real"
+  mkdir -p "$real" || return 1
+  # a link that already points at the real folder stays as it is: replacing it would leave a moment with no link, for a second
+  # run that shares the cache
+  if [ -L "$CI_TMP_BASE" ] && [ "$(readlink "$CI_TMP_BASE")" = "$real" ]; then :
+  else
+    if [ -L "$CI_TMP_BASE" ]; then rm -f "$CI_TMP_BASE" || return 1
+    elif [ -e "$CI_TMP_BASE" ]; then { chmod -R u+w "$CI_TMP_BASE" 2>/dev/null; rm -rf "$CI_TMP_BASE"; } || return 1 # a real folder from an older run
+    fi
+    ln -s "$real" "$CI_TMP_BASE" || return 1
+  fi
   # NODE_OPTIONS is split on spaces, so the preload's path must have none (the runner's checkout never has)
   case "$shim" in *[[:space:]]*) CI_HOSTILE_CLOCK_MS=0 ;; esac
   cores=$(($(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.logicalcpu 2>/dev/null || echo 2) / 2))
@@ -36,7 +50,7 @@ ci_hostile_setup() {
       echo "clock: NOT shifted (the preload's path has a space: $shim)"
     fi
     echo "time zone: TZ=$CI_HOSTILE_TZ ($(TZ=$CI_HOSTILE_TZ date +%z)), for every process the jobs start"
-    echo "temp folder: TMPDIR under '$CI_TMP_BASE' (a space in the path, emptied first)"
+    echo "temp folder: TMPDIR under '$CI_TMP_BASE' (a link to '$real', and a space in the path, emptied first)"
     echo "load: $cores CPU burner(s) (half the cores, scripts/cpu-burn.sh) while this run holds the heavy lock, at most 600 s per hold"
   } > "$CI_HOSTILE_FILE.conditions" || return 1
   sed 's/^/ci-local: hostile: /' "$CI_HOSTILE_FILE.conditions"

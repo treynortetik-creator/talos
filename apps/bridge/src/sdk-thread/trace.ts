@@ -4,7 +4,7 @@
 // local command output, each tool call with its input and ask state, tool results cut at 4 KB, file edits as unified diffs, turn results
 // with usage, and errors. Streamed text is folded through the coalescer (text-coalescer.ts): held in memory while it streams
 // (`live`), kept once as the finished message, or as an interrupted one when the stream breaks.
-// Also kept: the session's `init` (permission mode, MCP server names and statuses, whether the two channel tools were offered) and, on a
+// Also kept: each `api_retry` (attempt, limit, delay, HTTP status, the SDK's error word) and the session's `init` (permission mode, MCP server names and statuses, whether the two channel tools were offered) and, on a
 // turn's end, the tool names it was refused. Left out: thinking blocks, and the pointer line the runner types. The file rolls at 5 MB (the one older file is kept beside it as
 // `.1`) and lines older than 7 days are dropped (`prune`). Nothing here is sent to push or notifications: the view reads it on request.
 import {
@@ -160,6 +160,26 @@ function cutInput(v: unknown): { value: unknown; truncated: boolean } {
   return { value: cutBytes(json, 4 * EVENT_FIELD_MAX).text, truncated: true }
 }
 
+/** The SDK's own list of error words an `api_retry` can carry (`SDKAssistantMessageError`); any other word is kept as `unknown`. */
+const RETRY_ERRORS: ReadonlySet<string> = new Set([
+  'authentication_failed',
+  'oauth_org_not_allowed',
+  'account_on_hold',
+  'verification_required',
+  'billing_error',
+  'rate_limit',
+  'overloaded',
+  'invalid_request',
+  'model_not_found',
+  'server_error',
+  'unknown',
+  'max_output_tokens',
+  'cloud_credential_error',
+])
+/** A count the frame gave: a whole number from 0, else 0 (one bad number never drops the item). */
+const countOf = (v: unknown): number =>
+  typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.min(Math.floor(v), Number.MAX_SAFE_INTEGER) : 0
+
 const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
 
 function assistantMessage(text: string): Part {
@@ -240,6 +260,20 @@ export function traceParts(msg: unknown): Part[] {
       trigger: meta.trigger === 'auto' ? 'auto' : 'manual',
       ...(num(meta.pre_tokens) !== undefined ? { preTokens: num(meta.pre_tokens) } : {}),
       ...(num(meta.post_tokens) !== undefined ? { postTokens: num(meta.post_tokens) } : {}),
+    })
+  } else if (m.type === 'system' && m.subtype === 'api_retry') {
+    // a request that failed and will be tried again: the numbers, the HTTP status and the error word from the SDK's list, nothing else
+    const status = m.error_status
+    out.push({
+      type: 'api_retry',
+      status: 'running',
+      attempt: countOf(m.attempt),
+      maxRetries: countOf(m.max_retries),
+      delayMs: countOf(m.retry_delay_ms),
+      errorStatus:
+        typeof status === 'number' && Number.isInteger(status) && status >= 100 && status <= 599 ? status : null,
+      error: typeof m.error === 'string' && RETRY_ERRORS.has(m.error) ? m.error : 'unknown',
+      ...(m.no_response != null && m.no_response !== false ? { noResponse: true } : {}),
     })
   } else if (m.type === 'result') {
     const u = (m.usage && typeof m.usage === 'object' ? m.usage : {}) as Record<string, unknown>

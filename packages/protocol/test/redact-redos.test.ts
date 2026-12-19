@@ -39,6 +39,10 @@ const inputs: Record<string, (n: number) => string> = {
   'aws line, one long run': (n) => `AKI${''}AIOSFODNN7EXAMPLE ${rep('a', n)}`,
   'URL, digits then ?': (n) => `a://u:${rep('1?', n)}`,
   'long name before a keyword': (n) => `${rep('X', n)}_TOKEN=`,
+  'mixed base64 with slashes': (n) => rep('aA1/', n),
+  'one long run, slashes at the end': (n) => `${rep('aA1', n)}/x`,
+  'upper-case words and slashes': (n) => rep('AB/', n),
+  'camel segments': (n) => rep('FooBar2/', n),
   'unclosed quote, many words': (n) => `token="${rep('w ', n)}`,
 }
 

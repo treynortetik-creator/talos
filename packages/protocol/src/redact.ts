@@ -11,6 +11,11 @@ export type RedactOptions = {
    * so ids, UUIDs, hashes and long names stay readable in bridge.log. Without it the output is what every other caller has always had.
    */
   log?: boolean
+  /**
+   * TEST ONLY: run without the bare-base64-with-slash rule (#2079). The rule only adds cuts, so this is what redact() did before it;
+   * test/redact-base64-false-cuts.test.ts compares the two over paths and URLs. No caller outside tests sets it.
+   */
+  withoutBase64Slash?: boolean
 }
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -28,7 +33,9 @@ const AWS_KEY_ID = /(?<![A-Z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Z0-9])/g
 
 /**
  * An AWS secret access key on its own is 40 characters with slashes, so neither its name nor the 32-character rule (which
- * stops at a slash, to keep paths) catches it. It is redacted bare only on a line that also carries an access key id, and when a `=` or `:` follows it, the value after that goes too (the pair
+ * stops at a slash, to keep paths) catches it. On a line that also carries an access key id it is redacted wherever it stands. On its
+ * own it is cut only when it is bare (set off by white space, a quote or the like, no slash first) and does not read as a path (see
+ * SLASH_BASE64). Where a `=` or `:` follows it on a key-id line, the value after that goes too (the pair
  * may be written either way round): a CSV
  * export or a pasted credential pair, never an ordinary path.
  */
@@ -125,6 +132,47 @@ export function scrubHomes(text: string, o: RedactOptions = {}): string {
   return t
 }
 
+/**
+ * A segment between slashes that reads as a part of a path. One of: up to 6 characters (a mkdtemp suffix, an extension, a short
+ * code); lower-case letters and digits (a folder name, a git sha); capitals and digits (README, SHA256SUMS); or a name written in
+ * words (camelCase, PascalCase, with digits), told in one of two ways: half of its characters (6 in 10 from 18 characters on) sit
+ * in words of 3+ letters (a capital and two lower-case letters, or three lower-case), or it is wholly word pieces (QuickActRun,
+ * TalosAppCLI, Ed25519Point, iPhone15). Random base64 does neither but now and then (its lower-case runs are one or two long), and a plus
+ * sign is never in a path. The pieces are read one after another with no backtracking across them: linear in the segment.
+ */
+function plainSegment(seg: string): boolean {
+  if (seg.includes('+')) return false
+  if (seg.length <= 6 || /^[a-z0-9]+$/.test(seg) || /^[A-Z0-9]+$/.test(seg)) return true
+  let inWords = 0
+  for (const m of seg.matchAll(/[A-Z]?[a-z]{3,}/g)) inWords += m[0].length
+  if (inWords >= (seg.length >= 18 ? 0.6 : 0.5) * seg.length) return true
+  const from = /^[a-z][A-Z]/.test(seg) ? 1 : 0 // iPhone15, eCommerce
+  let at = from
+  for (const m of seg
+    .slice(from)
+    .matchAll(/[A-Z]?[a-z]{2,}[0-9]*|[A-Z][a-z][0-9]{2,}|[A-Z]{2,}(?![a-z])[0-9]*|[A-Z][0-9]+/g)) {
+    if (m.index + from !== at) return false
+    at += m[0].length
+  }
+  return at === seg.length
+}
+
+/**
+ * The rule reads only a BARE value: the run stands alone, set off from what is around it. Before it: the start of the text, white
+ * space, a quote, or one of = : ( [ { , < > (never a letter, digit or one of . / @ - _ ~ \ % # ? &, which is how a host, a path, a
+ * scoped package or a query value goes on). It does not start with a slash (an absolute path or a route: GET /v1/...). After it: the
+ * end of the text, white space, a quote, one of , ; ) ] } < > or a full stop that ends a sentence (a full stop before letters is a file
+ * extension). One regex with single-character look-around; the end test backtracks over the run at most once per start, and a start
+ * needs the character before it to be none of the run's own, so the work is linear.
+ */
+const SLASH_BASE64 = /(?<![^\s"'`=:([{,<>])(?!\/)[A-Za-z0-9+/]{32,}={0,2}(?=$|[\s"'`,;)\]}<>]|\.(?:\s|$))/g
+function slashBase64(m: string): string {
+  if (!m.includes('/')) return m // the run rule below takes a run with no slash
+  const core = m.replace(/=+$/, '')
+  if (!/[A-Z]/.test(core) || !/[a-z]/.test(core) || !/[0-9]/.test(core)) return m
+  return core.split('/').every(plainSegment) ? m : '[redacted]'
+}
+
 export function redact(text: string, o: RedactOptions = {}): string {
   const t = scrubHomes(redactLinkCodes(text), o)
   return (
@@ -197,8 +245,8 @@ export function redact(text: string, o: RedactOptions = {}): string {
       // only hides more.
       .replace(/(?<![A-Za-z0-9-])sk-ant-[A-Za-z0-9_-]{8,}/g, '[redacted]')
       // other well-known prefixed tokens, however short: GitLab glpat-, GitHub ghp_/gho_/ghu_/ghs_/ghr_ and github_pat_, Slack
-      // xox[bpas]-, Google AIza. Not inside a word. (A bare AWS secret key with no key id on its line stays: its shape is a plain
-      // 40-character base64 run, and cutting it would eat git shas and hashes. Accepted gap.)
+      // xox[bpas]-, Google AIza. Not inside a word. (A bare AWS secret key with no key id on its line is cut by the
+      // slash-base64 rule below when it stands alone; git shas have no slash and are not touched.)
       // glpat- and github_pat_ cannot start an ordinary word, so they are cut anywhere (after a JSON-escaped \n, a %3D, a version
       // letter); the others may sit inside a word, and are cut after a non-alphanumeric or after a \n \r \t or %XX escape.
       .replace(/(?:glpat-[A-Za-z0-9_-]{8,}|github_pat_[A-Za-z0-9_]{8,})/g, '[redacted]')
@@ -209,7 +257,9 @@ export function redact(text: string, o: RedactOptions = {}): string {
       // a Slack token (bot, app, user, refresh, legacy) by its own prefix, however short (#1812): the bridge keeps a bot token that
       // lets the agent answer as the bot, so no log line, report or tail may ever carry one
       .replace(/xox[abprs]-[A-Za-z0-9-]{10,}/g, '[redacted]')
-      // anything that looks like a key or token: 32+ URL-safe or base64 characters in a row (a path has slashes, so it is safe)
+      // a bare base64 secret with a slash in it: cut whole unless it reads as a path (the rule below would leave its short ends)
+      .replace(SLASH_BASE64, (m) => (o.log || o.withoutBase64Slash ? m : slashBase64(m)))
+      // anything that looks like a key or token: 32+ URL-safe or base64 characters in a row (a slash ends the run, so a path or an address is safe here; a bare base64 value with a slash is cut above)
       .replace(/[A-Za-z0-9_+-]{32,}={0,2}/g, (m) => (o.log ? m : '[redacted]'))
       // the value of a pair whose name an earlier rule already hid (an AWS secret written as secret=value or secret:value)
       .replace(/(\[redacted\][ \t]*[:=][ \t]*)(?!\[redacted\])[^\s,;"']+/g, '$1[redacted]')

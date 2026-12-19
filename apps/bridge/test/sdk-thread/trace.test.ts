@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'bun:test'
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { TRACE_RESULT_MAX_BYTES, TRACE_ROLL_BYTES } from '@talos-app/protocol'
+import { SdkTraceItem, TRACE_RESULT_MAX_BYTES, TRACE_ROLL_BYTES } from '@talos-app/protocol'
 import { cutBytes, editDiff, TraceStore, traceParts, tracePath } from '../../src/sdk-thread/trace.ts'
 
 const dirs: string[] = []
@@ -317,5 +317,53 @@ describe('a turn the SDK reports as failed', () => {
     if (!event) throw new Error('missing turn result')
     const row = toRow(event, new Map(), new Map())
     expect(row.chip?.text).toBe('Failed')
+  })
+})
+
+describe('an api_retry frame in the trace (issue 1661)', () => {
+  const frame = (over: Record<string, unknown> = {}) => ({
+    type: 'system',
+    subtype: 'api_retry',
+    attempt: 3,
+    max_retries: 10,
+    retry_delay_ms: 2000,
+    error_status: 529,
+    error: 'overloaded',
+    session_id: 'x',
+    uuid: 'u',
+    ...over,
+  })
+  it('keeps the attempt, the limit, the delay, the status and the error word, and says nothing else', () => {
+    expect(traceParts(frame())).toEqual([
+      {
+        type: 'api_retry',
+        status: 'running',
+        attempt: 3,
+        maxRetries: 10,
+        delayMs: 2000,
+        errorStatus: 529,
+        error: 'overloaded',
+      },
+    ])
+  })
+  it('a connection error has no status, and no_response is kept as a flag', () => {
+    const [p] = traceParts(
+      frame({ error_status: null, error: 'unknown', no_response: { waited_ms: 30000, retry_wait_ms: 1 } }),
+    )
+    expect(p).toMatchObject({ errorStatus: null, error: 'unknown', noResponse: true })
+  })
+  it('a hostile error word is not kept; a bad status or bad numbers degrade the one item, never the frame', () => {
+    const [h] = traceParts(frame({ error: 'sk-ant-secret <script>alert(1)</script>'.repeat(50) }))
+    expect(h).toMatchObject({ type: 'api_retry', error: 'unknown' })
+    expect(JSON.stringify(h)).not.toContain('script')
+    const [b] = traceParts(
+      frame({ error_status: 99_999, attempt: -4, max_retries: Number.NaN, retry_delay_ms: 'soon' }),
+    )
+    expect(b).toMatchObject({ type: 'api_retry', errorStatus: null, attempt: 0, maxRetries: 0, delayMs: 0 })
+    const [big] = traceParts(frame({ retry_delay_ms: 1e300 }))
+    expect(big).toMatchObject({ delayMs: Number.MAX_SAFE_INTEGER })
+    expect(SdkTraceItem.safeParse({ seq: 1, at: 'x', ...big }).success).toBe(true)
+    const [o] = traceParts(frame({ error_status: 'boom', error: { x: 1 } }))
+    expect(o).toMatchObject({ errorStatus: null, error: 'unknown' })
   })
 })

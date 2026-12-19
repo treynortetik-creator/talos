@@ -108,6 +108,27 @@ describe('the owner’s stop wake on the runner’s tick', () => {
     expect(x.sdk.last().turnOpen && !x.sdk.last().closed).toBe(false)
   })
 
+  it('a Stop during the grace of a steered command asks for no move (issue 1660)', async () => {
+    const x = await rig()
+    x.sdk.last().say({
+      type: 'assistant',
+      parent_tool_use_id: null,
+      message: {
+        role: 'assistant',
+        content: [{ type: 'tool_use', id: 'toolu_s', name: 'Bash', input: { command: 'sleep 600' } }],
+      },
+    })
+    await flush()
+    await x.w.runner.notify('trip') // the steer
+    x.clock.advance(1_000)
+    x.stop()
+    await x.w.tick()
+    await flush()
+    x.clock.advance(10_000)
+    await flush()
+    expect(x.sdk.children.flatMap((c) => c.moves)).toEqual([])
+  })
+
   it('delivers a message after the pending steer once even when Stop cancels the steer', async () => {
     const x = await rig()
     await x.w.runner.notify('trip')

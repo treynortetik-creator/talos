@@ -215,7 +215,7 @@ commit, taken from the tag as git fetches it and signed only when that commit's 
 tree equals a fresh local export of that private commit, so a tag moved to someone else's commit is refused; signed by
 `apps/desktop/scripts/release-key.swift sign` with the Secure Enclave key file in `TALOS_RELEASE_KEY`, made once by
 `release-key.swift create --out ~/.config/talos/release-key/<kid>.se`, outside the repo and every backup), then
-`release-publish.sh <tag>` (`--dry-run` first). It refuses unless gh is the owner's account, the public tag is at latest.json's
+`release-publish.sh <tag>` (`--dry-run` first; `--rc` makes a release candidate: a prerelease that is not the latest, still with `latest.json` and its `.sig`, no check skipped; `scripts/release-cut.sh` runs this whole chain). It refuses unless gh is the owner's account, the public tag is at latest.json's
 commit, that commit's `Talos-Source` is the build's `source_sha`, and that private commit has all five local-ci statuses green (check, mod, image, desktop, mobile); it
 runs the personal-data check over the generated notes and prints `release <version>: ok` or `FAILED: <why>`.
 

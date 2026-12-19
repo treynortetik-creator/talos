@@ -14,6 +14,19 @@ import { CACHE_ENV } from '../lead/settings.ts'
 import { realFileSync } from '../real-file.ts'
 import { foldName, inWritable, realOf, under } from './os-sandbox-folder.ts'
 import { downloadProblem } from './os-sandbox-mcp-download.ts'
+import {
+  hasNonAscii,
+  lc,
+  PYTHON,
+  pieces,
+  RUNNERS,
+  runnerLineOption,
+  SHELL_META,
+  SHELLS,
+  startsFromArguments,
+  startsProgram,
+  WRAPPERS,
+} from './os-sandbox-mcp-names.ts'
 
 type Json = Record<string, unknown>
 const isObject = (v: unknown): v is Json => v !== null && typeof v === 'object' && !Array.isArray(v)
@@ -196,21 +209,6 @@ export type HardenCtx = {
   platform?: NodeJS.Platform
 }
 
-/** Programs that start another program from their own arguments: a server through one is not what its entry says. */
-const WRAPPERS = new Set([
-  'env',
-  'nohup',
-  'xargs',
-  'timeout',
-  'nice',
-  'stdbuf',
-  'busybox',
-  'sudo',
-  'doas',
-  'exec',
-  'command',
-])
-const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'fish', 'csh', 'tcsh'])
 /** Flags that load a file or code the program was not named with. */
 const LOADERS =
   /^(?:-r|--require|--import|--loader|--experimental-loader|--env-file|--env-file-if-exists|--preload)(?:=|$)/
@@ -221,17 +219,16 @@ const ENV_SHAPE =
 const ENV_DROPPED = new Set(['DEVELOPER_DIR', 'SDKROOT'])
 const ENV_FAMILIES =
   /^(?:NODE_|PYTHON|LD_|DYLD_|BASH_ENV$|ENV$|PATH$|HOME$|XDG_|npm_config_|UV_|PIP_|BUN_|DENO_|GIT_|PERL5LIB$|RUBY|JAVA_TOOL_OPTIONS$)/i
-const SHELL_META = /[;&|<>$`\\"'*?(){}[\]!#~\n\r]/
 
 /** Programs that run a program given in their own arguments (`python -c`, `node -e`, `perl -e`, ...): the code is as good as a file the entry names, and is not checked. */
 const INLINE_CODE: Array<[RegExp, RegExp]> = [
   [/^(?:node|nodejs|bun)$/, /^(?:-[A-Za-z]*[ep][A-Za-z]*|--eval(?:=.*)?|--print(?:=.*)?)$/],
-  [/^python[\d.]*$/, /^-[A-Za-z]*c[A-Za-z]*$/],
+  [PYTHON, /^-[A-Za-z]*c[A-Za-z]*$/],
+  [/^java$/, /^--source(?:=.*)?$/],
   [/^(?:perl|ruby|lua)$/, /^-[A-Za-z]*[eE][A-Za-z]*$/],
   [/^php$/, /^-[A-Za-z]*r[A-Za-z]*$/],
 ]
 const AWKS = /^(?:awk|gawk|mawk|nawk)$/
-const RUNNERS = /^(?:npx|uvx|bunx|pnpx|npm|pnpm|yarn|uv|pipx|bun|deno)$/
 
 /** Python's short flags that take a value (the rest of the argument, else the next one): `-c`, `-W`, `-X`, `-Q`. */
 const PY_VALUE_FLAGS = new Set(['c', 'W', 'X', 'Q'])
@@ -334,6 +331,23 @@ function argProblem(a: string, python: boolean, ctx: HardenCtx): string | null {
   return null
 }
 
+/**
+ * The reason a piece of a word (split on spaces, `=`, `:`, `,` and the characters a shell reads) cannot be allowed, or null: an absolute path, or one under `~`, where a
+ * session can write; a relative piece that holds a `/` is judged as "/" + piece (the program starts from "/"), the way argProblem judges a whole relative word.
+ */
+function pieceProblem(word: string, ctx: HardenCtx): string | null {
+  for (const p of pieces(word)) {
+    const path = p === '~' || p.startsWith('~/') ? join(ctx.userHome, p.slice(1)) : p
+    if (isAbsolute(path) && !outside(path, ctx.writable, ctx.platform))
+      return 'an argument is a path where a session can write'
+    if (!isAbsolute(path) && path.includes('/')) {
+      if (path.split('/').some((s) => s === '.' || s === '..')) return 'an argument is a path with a . or .. part'
+      if (!outside(`/${path}`, ctx.writable, ctx.platform)) return 'an argument is a path where a session can write'
+    }
+  }
+  return null
+}
+
 /** One stdio server (its `$` already filled in). */
 function stdio(def: Json, ctx: HardenCtx): { def: Json } | { why: string } {
   if ('cwd' in def) return { why: 'it sets its own cwd' }
@@ -341,6 +355,11 @@ function stdio(def: Json, ctx: HardenCtx): { def: Json } | { why: string } {
   if (!command) return { why: 'it has no command' }
   const args = def.args === undefined ? [] : Array.isArray(def.args) ? def.args : null
   if (!args || !args.every((a) => typeof a === 'string')) return { why: 'its arguments are not a list of words' }
+  // the disk folds some characters onto ASCII letters (a long s is an s), so a name is read only when it is plain ASCII
+  if (hasNonAscii(command)) return { why: 'its command has a character outside plain ASCII' }
+  if ((args as string[]).some(hasNonAscii)) return { why: 'an argument has a character outside plain ASCII' }
+  // a quote, a backslash, `;`, `<` and the like hide a name from the piece rules (`'sh'` is sh to a shell), so an argument holding one is not read at all
+  if ((args as string[]).some((a) => SHELL_META.test(a))) return { why: 'an argument has a character a shell reads' }
   const found = resolveProgram(command, ctx)
   if (!found) return { why: 'its command is not an absolute path or a program on a safe PATH' }
   const { real, written } = found
@@ -349,17 +368,28 @@ function stdio(def: Json, ctx: HardenCtx): { def: Json } | { why: string } {
     ctx.writable.some((d) => under(foldName(written, ctx.platform), foldName(d, ctx.platform)))
   )
     return { why: 'its command is a file a session can write' }
-  const names = [basename(command), basename(real)]
-  if (names.some((n) => WRAPPERS.has(n))) return { why: 'its command starts another program from its arguments' }
+  const names = [lc(basename(command)), lc(basename(real))]
   if (names.some((n) => SHELLS.has(n)) && (args as string[]).some((a) => /^-[A-Za-z]*c/.test(a)))
     return { why: 'its command is a shell run on a line of text' }
-  const python = names.some((n) => /^python[\d.]*$/.test(n))
+  const runner = names.some((n) => RUNNERS.test(n))
+  // the word `exec` is a runner's own subcommand for npm and pnpm only (bun exec and yarn exec run what follows)
+  if (
+    names.some((n) => WRAPPERS.has(n)) ||
+    startsFromArguments(
+      args as string[],
+      names.some((n) => n === 'npm' || n === 'pnpm'),
+    )
+  )
+    return { why: 'its command starts another program from its arguments' }
+  if (runner && (args as string[]).some(runnerLineOption))
+    return { why: 'its command is a runner given an option that runs a command line' }
+  const python = names.some((n) => PYTHON.test(n))
   const inline = inlineProblem(names, args as string[])
   if (inline) return { why: inline }
   const download = downloadProblem(names, args as string[])
   if (download) return { why: download }
   for (const a of args as string[]) {
-    const bad = argProblem(a, python, ctx)
+    const bad = argProblem(a, python, ctx) ?? pieceProblem(a, ctx)
     if (bad) return { why: bad }
   }
   // `python -m tmp.x` resolves from "/": a top-level folder that holds a folder a session can write is theirs
@@ -391,27 +421,29 @@ function remote(def: Json, ctx: HardenCtx): { def: Json } | { why: string } {
   if (def.headersHelper === undefined) return { def }
   const line = strOf(def.headersHelper)
   if (line === null || SHELL_META.test(line)) return { why: 'its headersHelper is not a plain command' }
+  if (hasNonAscii(line)) return { why: 'its headersHelper has a character outside plain ASCII' }
   const [program, ...rest] = line.split(/\s+/).filter(Boolean)
-  const found = program ? resolveProgram(program, ctx) : null
-  const real = found?.real
-  if (!real || !outside(real, ctx.writable, ctx.platform))
+  // one program by an absolute path (no lookup on the PATH), outside every folder a session can write by the name written and by where it leads
+  const found = program?.startsWith('/') ? resolveProgram(program, ctx) : null
+  if (
+    !found ||
+    !outside(found.real, ctx.writable, ctx.platform) ||
+    ctx.writable.some((d) => under(foldName(found.written, ctx.platform), foldName(d, ctx.platform)))
+  )
     return { why: 'its headersHelper is not a program a session cannot write' }
-  if (WRAPPERS.has(basename(real)) || SHELLS.has(basename(real)))
-    return { why: 'its headersHelper starts another program' }
-  // it runs in the session's folder: no relative argument (a file there is the session's), no runner that fetches code, no -m
-  const names = [basename(program as string), basename(real)]
+  const real = found.real
+  const names = [lc(basename(program as string)), lc(basename(real))]
   if (names.some((n) => RUNNERS.test(n))) return { why: 'its headersHelper starts a runner' }
-  const inline = inlineProblem(names, rest)
-  if (inline) return { why: `its headersHelper: ${inline}` }
-  if (names.some((n) => /^python[\d.]*$/.test(n)) && pythonModule(rest) !== null)
-    return { why: 'its headersHelper runs a module' }
+  if (names.some(startsProgram) || startsFromArguments(rest, false))
+    return { why: 'its headersHelper starts another program' }
   const download = downloadProblem(names, rest)
   if (download) return { why: download.replace('its command', 'its headersHelper') }
+  // it runs in the session's folder: no relative argument (a file there is the session's), no -m
   for (const a of rest) {
     if (a === '-m') return { why: 'its headersHelper runs a module' }
     if (!a.startsWith('-') && !isAbsolute(a))
       return { why: 'its headersHelper has an argument that is not an absolute path or a flag' }
-    const bad = argProblem(a, false, ctx)
+    const bad = argProblem(a, false, ctx) ?? pieceProblem(a, ctx)
     if (bad) return { why: bad }
   }
   // run through Talos's launcher, so the helper gets the same TMPDIR and no DEVELOPER_DIR or SDKROOT (Claude Code gives a helper its own environment);

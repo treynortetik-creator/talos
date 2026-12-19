@@ -1121,7 +1121,8 @@ def remove_claim(cp):
 
 
 def proc_start(pid):
-    """The start-time string `ps` reports for a pid ('' if there is no such process). A recycled pid has a different one."""
+    """The start-time string `ps` reports for a pid ('' if there is no such process), in the CALLER's time zone and language. Only for owner
+    files written before `pid_id` existed, and as the fallback when `proc_identity` cannot be read; two readers do not agree on it."""
     import subprocess
     try:
         r = subprocess.run(["ps", "-o", "lstart=", "-p", str(int(pid))], capture_output=True, text=True, timeout=10)
@@ -1156,6 +1157,20 @@ def proc_alive(pid, start=None):
     return bool(cur) and (not start or cur == start)
 
 
+def owner_alive(own):
+    """True when the process an owner file records is still that same process. The recorded `pid_id` is compared with the pid's identity now
+    (the same for every reader, whatever its time zone or language). An owner file with no `pid_id`, or a host where the identity cannot be read
+    now, falls back to the start text `ps` prints (`proc_alive`). A pid that is gone, or now has another identity (a recycled pid), is not alive."""
+    pid, ident = own.get("pid"), own.get("pid_id")
+    if not pid:
+        return False
+    if isinstance(ident, str) and ident:
+        current = proc_identity(pid)
+        if current:
+            return current == ident
+    return proc_alive(pid, own.get("pid_start"))
+
+
 def claim_stale(cfg, cp, at=None):
     """True when the claim at `cp` belongs to a run that died and `sweep_stale_claim` would remove it. A READ: it removes nothing. Age is
     measured from the owner file's `claimed_at` against the scheduler's clock when there is one, otherwise from the directory's mtime."""
@@ -1168,7 +1183,7 @@ def claim_stale(cfg, cp, at=None):
     try:
         with open(cp + ".owner.json", encoding="utf-8") as fh:
             own = json.load(fh)
-        if own.get("pid") and proc_alive(own["pid"], own.get("pid_start")):
+        if owner_alive(own):
             return False                 # the run script that owns this claim is still alive (a sleeping Mac moves the clock, not the run)
         age = elapsed_s(at, own["claimed_at"])
     except (OSError, ValueError, KeyError, TypeError):

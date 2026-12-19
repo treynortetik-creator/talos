@@ -768,7 +768,7 @@ Until these are closed, treat the lock as one more layer, not a wall: keep threa
   sits under the home: every file the guards protect from writes (`config.json`, `devices.json`, `owner-folders.json`, the keys,
   `guards/`, `secrets/`, `bridge.env`, `mod.key`, `apps/catalog.json`, the relay and restart files, `last-good`, `config-history`, the
   supervisor's files, `workers/` and `workers.json`), the launch files (`supervisor.json`, `launch/`) and the sandbox's own
-  `sandbox/gitignore`. The signing keys, `mod.key`, the secret store, the sign-in card's files and the supervisor's control files cannot be read either. The agent's Talos work
+  `sandbox/gitignore`. The signing keys, `mod.key`, the secret store, the sign-in card's files and the supervisor's control files cannot be read either, and neither can `~/Library/Keychains` on a Mac (the login keychain; see the Keychain limit, item 2 of "Known residuals" below). The agent's Talos work
   goes through the `talos-app` MCP server (the bridge), which runs outside the sandbox. A `talos-app` command run from sandboxed Bash that
   must write the home fails with one plain line: "This lock is on, so I'll ask Talos to change that setting."; its audit line to `bridge.log` is best effort (a failed write never stops a command that only
   reads). **With the switch on these agent-runnable commands do not work from a session's shell:** `sandbox on|off`, `relay auto
@@ -803,7 +803,9 @@ Until these are closed, treat the lock as one more layer, not a wall: keep threa
   enabled plugin servers and `talos-app`. `${VAR}` and `${VAR:-default}` are filled in by Talos from the login environment. Each stdio server runs
   through a launcher Talos writes (`mcp-launch.sh` in the Talos home's `guards` folder) that moves to `/` and starts the program with no shell (Claude Code
   ignores a server's `cwd`); the program is an absolute path outside every folder a session can write, its env carries the owner's package caches and a clean PATH, and
-  it must not be a wrapper (`env`, `sh -c`, `nohup`, `xargs`, `timeout`, ...), load code (`-r`, `--require`, `--import`, `--loader`, `--env-file`, `--preload`), name a
+  it must not be a wrapper (`env`, `sh -c`, `nohup`, `xargs`, `timeout`, `caffeinate`, `arch`, `time`, `script`, `find`, `xcrun`, `sandbox-exec`, ...; the one list is the same
+  on the bridge and on the Mac), and none of its arguments may be a shell, an interpreter or a wrapper (so a wrapper the list misses cannot put `python -c` or `sh -c` behind it; an interpreter
+  as the program itself, with a script file, is still kept; the word `exec` after `npm` or `pnpm`, as in `npm exec`, is let through, but not after `bun` or `yarn`), load code (`-r`, `--require`, `--import`, `--loader`, `--env-file`, `--preload`), name a
   path a session can write, or set a loader-family variable (`NODE_*`, `PATH`, `LD_*`, ...). A server that fails is left out and named (names only, never a command or a
   value) and the start goes on; the start is refused only for a `talos-app` entry that is not Talos's own, a file or link that cannot be written, a `.git` pointer that cannot be followed, or an unsafe
   working folder. The file's text is canonical (sorted keys, 2-space indent, trailing newline), is part of a thread's launch-spec hash, and is checked again right before the start.
@@ -814,8 +816,10 @@ Until these are closed, treat the lock as one more layer, not a wall: keep threa
   parent or project `.mcp.json` inside one is not read either (its servers are left out and named; the session's own top-level `.mcp.json`, which the sandbox
   keeps unwritable, is read unless another session's folder holds it), and so is a git root inside one: a `.git` pointer a session writes cannot lend it
   another folder's local servers or approvals. Arguments that run code written into them (`python -c`, `node -e`/`-p`/`--eval`, `perl -e`, `ruby -e`,
-  `deno eval`, `awk`) are refused, and so is an argument that is a URL with a `.` or `..` part. A `headersHelper` runs in the session's folder, so it may have no
-  relative argument, no runner (`npx`, `uvx`, ...) and no `-m`. A managed `deniedMcpServers` entry that names a command line (`serverCommand`) or an address
+  `deno eval`, `awk`) are refused, and so is an argument that is a URL with a `.` or `..` part. A command, an argument or a `headersHelper` line with a character outside plain ASCII is refused. The disk folds some of them onto letters: a long s in `sh` still opens `sh`. An argument that holds a character a shell reads (a quote, a backslash, `;`, `&`, `|`, `<`, `>`, `$`, a backtick, `*`, `?`, a bracket or brace, `!`, `#`, `~` or a line break) is refused whole, because such a character can hide a name (`'sh'`, a backslash before the s and `s""h` are all `sh`); that also refuses a glob (`--glob=*.md`) and an address with a query (`https://host/mcp?x=1`). Every other argument is judged piece by piece, split on spaces, `=`, `:`, `,` and those characters, and on the value glued to a short flag (`-cpython3`). A piece that is a shell, an interpreter or a wrapper refuses the entry, and so does a piece that is a path where a session can write, absolute or relative (a relative path is read from `/`, where the program starts). So a command line written into one word (`ProxyCommand=sh /x`, `ProxyCommand=true tmp/evil`) does not get through. A runner (`npx`, `npm`, `pnpm`, `bun`, ...) given an option that takes a whole shell line (`-c`, `--call`, `--shell-mode`) is refused too. A `headersHelper` is kept only as one program by an absolute path (no
+  lookup on the `PATH`) that is outside every folder a session can write, by the path written and by where it leads, with plain arguments. It may not be a shell, an
+  interpreter (`python`, `node`, `perl`, `ruby`, `osascript`, `awk`, ...), a runner (`npx`, `uvx`, ...) or a wrapper, and none of its arguments may be one; it may have no
+  relative argument and no `-m`. A helper that cannot be shown to fit is left out and named, never started. A managed `deniedMcpServers` entry that names a command line (`serverCommand`) or an address
   (`serverUrl`) is matched against the entry as the owner wrote it, before it is rewritten to run through the launcher.
 - **Every copied stdio server starts in `/`.** Claude Code ignores a server's `cwd`, and a folder shared by servers would let one plant code (a `python -m`
   import) for another; `/` is root-owned and nobody here can write it. The launcher (`mcp-launch.sh` in the Talos home's `guards` folder) moves there and starts the program with no shell. A
@@ -1335,9 +1339,21 @@ These are stated as they are. None is hidden behind a control that does not exis
    config or environment, which the agent can read too.) Opt-in hardening, off by default: skip `apps login`, or run
    `apps logout <server>`, for servers whose tokens matter (their app-only buttons then stop and their read-only buttons
    ask each time); give such servers tokens scoped to what the app needs; or run the agent folder with Claude Code's Bash
-   sandbox, which may block `security` from reaching the Keychain (**INFERENCE**, not tested). Locking the item's access
-   list to the bridge is not offered: it is untested, likely weak (the list binds to a program file the agent can also
-   run), and it raises Keychain prompts on your screen.
+   sandbox. The extra lock (Claude Code's OS sandbox, which Talos generates) denies reading `~/Library/Keychains` on a Mac. What was tested:
+   - Tested 2026-12-17 on a macOS test VM: with Claude Code's own generated lock profile and no Keychains rule, `security
+     find-generic-password` read a dummy item. With `~/Library/Keychains` denied, it found nothing (only the System keychain
+     is listed), including through a script, a symlink, or a hard link made inside the lock (refused).
+   - Tested 2026-12-19 (UTC) with Claude Code 2.1.351: a locked headless session signs in and answers; the dummy item is not
+     found and `git credential-osxkeychain` returns nothing. Unlocked, both are read. In the same locked session, reading a
+     dummy file in `~/.ssh` was refused (Claude Code blocks `~/.ssh` in sandboxed commands by default); a token file under
+     `~/.config` was read.
+   - A hard link or copy of the keychain file made before the session, from outside the lock, is not read silently: macOS
+     asks for that keychain's password on screen. Never type your password into a keychain prompt you did not start.
+   - Everything else in the login keychain is out of reach too: certificates you added there (for example a company root
+     certificate used for HTTPS) and code-signing identities. Agent commands that need them fail under the lock.
+   - Processes outside the lock, running as you, can still read the items (see FOLLOWUPS, "The bridge's Keychain items").
+   - Locking the item's access list to the bridge is not offered: it is untested, likely weak (the list binds to a program
+     file the agent can also run), and it raises Keychain prompts on your screen.
 3. **A mislabelled write tool gets no per-call card.** If a server marks a write tool read-only, that tool runs with no
    card inside the approval you gave. The call-time label check catches a label that changes after you approved it. It
    cannot catch a label that was wrong from the start, and it does not exist for stdio, in-process and claude.ai servers

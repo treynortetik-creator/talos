@@ -11,17 +11,17 @@ import {
   type WorkerEntryT,
   type WorkerThread,
 } from '@talos-app/protocol'
-import { launchOffOf, setMcpOff } from '../mcp-off.ts'
+import { setMcpOff } from '../mcp-off.ts'
 import { SdkDebtGate } from '../reply-debt-turn.ts'
 import { crashLooping, type Handoff, type WorkerAsked, type WorkerEvent } from '../worker-lifecycle/index.ts'
-import { askCallbacks, type ToolAsks, withoutCanUseToolShadowedWarning } from './ask-wire.ts'
-import { accountProblem, accountSentence, olderVersion, pinnedClaudeVersion } from './checks.ts'
+import type { ToolAsks } from './ask-wire.ts'
+import { armIdleTimer, noteBackgroundTasks } from './background-tasks.ts'
 import { isNativeMaintenanceCommand } from './command-policy.ts'
-import { withCronWatch } from './cron-hook.ts'
 import { DEFAULT_BOUNDS, type GroupBounds, stopGroup } from './group.ts'
-import { sdkInput, userText } from './input.ts'
-import { SdkOptionsRefused } from './options.ts'
-import { ownerStop } from './owner-stop.ts'
+import { userText } from './input.ts'
+import { launchTry, type TryHost } from './launch-try.ts'
+import { mcpDroppedLine, STALL_FAILED_DETAIL, type StallMode, safeMcpName } from './mcp-stall.ts'
+import { type OwnerStopHow, ownerStop } from './owner-stop.ts'
 import type { SdkMessage, SdkQuery, SdkThreadPort, StoredSdk } from './port.ts'
 import {
   clearTimer,
@@ -39,8 +39,9 @@ import {
   stoppedWhyOf,
   turnStamp,
 } from './rec.ts'
+import { clearRequestWatch, noteRequestFrame, requestFire, startRequestWatch } from './request-watch.ts'
 import { cutTurn, recordToolUse } from './rerun.ts'
-import { applySavedResumeBoundary, type RewindRequest, rewindStoredThread } from './resume-at.ts'
+import { type RewindRequest, rewindStoredThread } from './resume-at.ts'
 import {
   bounded,
   exitedEvent,
@@ -50,17 +51,17 @@ import {
   type NotifyResult,
   SDK_HOLD_S,
   storedOf,
-  TimedOut,
   takeHandoffFor,
   withError,
   withSessionId,
 } from './runner-util.ts'
-import { reapChild, sayStartFailed, spawnChild } from './session-child.ts'
-import { checkedSessionOptions, launchChanged, launchChangeSettled, prepareSession } from './session-launch.ts'
+import { detachChild, reapChild, sayStartFailed } from './session-child.ts'
+import { launchChanged, launchChangeSettled, prepareSession } from './session-launch.ts'
 import { answerSlash, initCommandNames, type SdkCommandInfo, type SlashAnswer, slashSeat } from './slash.ts'
 import * as retry from './start-retry.ts'
 import { FILE_STATE, moveTo, SDK_SLOT_STATES, type SdkState, stateFromFile } from './states.ts'
-import { noSteer, releaseSteer, steerEcho, steerInto, steerResult } from './steer.ts'
+import { releaseSteer, steerEcho, steerResult } from './steer.ts'
+import { noteSteerMoves, steerIn } from './steer-move.ts'
 import { capLoopLine, emptyTaskNotification, sdkStopLine, steerSilenceLine, turnCutLine } from './stop-reason.ts'
 import { judgeTurn, noteRoot, reportUnclaimed, startsTurn } from './unclaimed.ts'
 
@@ -86,11 +87,24 @@ export class SdkThreadRunner {
   private readonly heldBad = new Set<string>()
   private readonly p: SdkThreadPort
   private readonly bounds: GroupBounds
+  /** What launch-try.ts needs of this runner. */
+  private readonly tryHost: TryHost
 
   /** Every audit line carries the runtime (its thread is in each call), so spend and analysis can split sdk from cli. */
   constructor(port: SdkThreadPort) {
     this.p = { ...port, audit: (e, f) => port.audit(e, { ...f, runtime: 'sdk' }) }
     this.bounds = { ...DEFAULT_BOUNDS, ...port.bounds }
+    this.tryHost = {
+      p: this.p,
+      bounds: this.bounds,
+      mine: (rec) =>
+        !this.draining && !this.detached && this.recs.get(rec.id) === rec && this.p.runtime(rec.id) === 'sdk',
+      detached: () => this.detached,
+      fail: (rec, code, detail, cause) => this.fail(rec, code, detail, cause),
+      failStart: (rec, detail, cause) => this.failStart(rec, detail, cause),
+      say: (thread, text) => this.say(thread, text),
+      pump: (rec, q, gen) => void this.pump(rec, q, gen),
+    }
   }
 
   // ---- what the host sees ----
@@ -264,7 +278,7 @@ export class SdkThreadRunner {
       return 'delivered'
     }
     // a message in the middle of a turn goes into it (steer.ts); not taken by the turn's end, it is the next pointer
-    if (rec.state === 'running' && steerInto(rec, this.p.pointerText ?? WORKER_POINTER_TEXT) && this.save(rec))
+    if (rec.state === 'running' && steerIn(rec, this.p.pointerText ?? WORKER_POINTER_TEXT, this.p) && this.save(rec))
       return 'delivered' // into the turn (steer.ts); not taken by its end, the next pointer
     switch (rec.state) {
       case 'running':
@@ -327,15 +341,28 @@ export class SdkThreadRunner {
   }
 
   /** The owner's Stop on the turn that is running: interrupted, or the session ended when that is not answered in time (owner-stop.ts). */
-  interrupt(threadId: string, turn: string) {
-    return ownerStop(this.recs.get(threadId), turn, {
-      bound: (p) => bounded(this.p.clock, p, this.bounds.interruptMs),
-      say: (t) => this.say(threadId, t),
-      save: (r) => this.save(r),
-      cancelSteer: (r) => releaseSteer(r, this.p.clock),
-      end: (r, interrupted) => this.endChild(r, 'owner', 'parked', interrupted),
-    })
+  interrupt(threadId: string, turn: string, how?: OwnerStopHow) {
+    return ownerStop(
+      this.recs.get(threadId),
+      turn,
+      {
+        bound: (p) => bounded(this.p.clock, p, this.bounds.interruptMs),
+        say: (t) => this.say(threadId, t),
+        settle: (r) => clearRequestWatch(r, this.p.clock),
+        save: (r) => this.save(r),
+        cancelSteer: (r) => releaseSteer(r, this.p.clock),
+        end: (r, interrupted) => this.endChild(r, 'owner', 'parked', interrupted),
+      },
+      how,
+    )
   }
+
+  /** The request watch ran out (request-watch.ts): the turn is ended as the owner's Stop ends it. */
+  private readonly requestSilent = requestFire({
+    audit: (e, f) => this.p.audit(e, f),
+    name: (id) => this.thread(id)?.name || id,
+    stop: (rec, turn, how) => this.interrupt(rec.id, turn, how),
+  })
 
   /** The owner's stop: interrupt, end the stream, entry off. */
   async stop(threadId: string): Promise<void> {
@@ -362,23 +389,7 @@ export class SdkThreadRunner {
   /** The bridge is going away: every child is let go and nothing is written, so the next bridge finds the entries as they were. */
   detach(): void {
     this.detached = true
-    for (const rec of this.recs.values()) {
-      clearTimers(rec, this.p.clock)
-      releaseSteer(rec, this.p.clock)
-      rec.gen++
-      rec.ending?.finish()
-      rec.ending = null
-      rec.asks.withdrawAll()
-      try {
-        rec.input?.end()
-        rec.q?.close()
-      } catch {
-        // already closed
-      }
-      // A child still in a turn when the drain is over is ended too (SIGTERM at once, SIGKILL after the bound), never left to run on
-      // unattended: its stream is gone with this bridge, and a restart finds it by pid and ends it first anyway (restore).
-      if (rec.child) void reapChild(rec, this.p, this.bounds)
-    }
+    for (const rec of this.recs.values()) detachChild(rec, this.p, this.bounds)
   }
 
   /**
@@ -465,12 +476,7 @@ export class SdkThreadRunner {
     rec.diag = undefined // a start that fails before it spawns has no child's stderr or exit to report
     const p = this.p
     const generation = rec.gen
-    const cancelled = (): NotifyResult | null => {
-      if (this.detached) return 'unavailable'
-      if (this.recs.get(rec.id) !== rec || p.runtime(rec.id) !== 'sdk') return 'not_sdk'
-      if (this.draining || rec.gen !== generation) return 'delivered'
-      return null
-    }
+    const cancelled = (): NotifyResult | null => this.stale(rec, generation)
     const skipped = cancelled()
     if (skipped) return skipped
     const now = p.clock.now()
@@ -536,98 +542,28 @@ export class SdkThreadRunner {
     rec.holdSince = null
     const { sessionId, resume } = prepareSession(rec, thread, p, env, now)
     this.go(rec, 'starting')
-
     p.trace?.begin?.(rec.id)
-    const plan = p.plan({
-      thread,
-      sessionId,
-      resume,
-      nonce: p.nonce(rec.id),
-      baseEnv: env,
-      sdk: true,
-    })
-    if ('refused' in plan) {
-      const { code, detail, hookAbsent } = plan.refused
-      this.fail(rec, code, detail, hookAbsent ? 'hook_missing' : undefined)
+    // a resume whose MCP servers never finish connecting: the same plan once more, then talos-app alone (mcp-stall.ts); any other start is one try
+    const session = { sessionId, resume, env }
+    let out = await this.launch(rec, thread, session, 'a')
+    const dropped = 'stalled' in out ? out.stalled : []
+    for (const mode of ['b', 'c'] as const) {
+      if (!('stalled' in out)) break
+      const ended = await this.endTry(rec)
+      if (ended) return ended
+      out = await this.launch(rec, thread, session, mode)
+    }
+    if ('result' in out) return out.result
+    if ('stalled' in out) {
+      await this.failStart(rec, STALL_FAILED_DETAIL, 'init_timeout')
       return 'failed'
     }
-    let options: ReturnType<typeof checkedSessionOptions>
-    const input = sdkInput()
-    const gen = ++rec.gen
-    try {
-      options = checkedSessionOptions(plan, thread, rec, p)
-      // the child is spawned detached by this hook, and its pid is stored before it can say hello (spawn.ts)
-      delete rec.reportedMode
-      rec.mode = options.permissionMode
-      options = {
-        ...withCronWatch(options, rec, () => rec.gen === gen),
-        ...askCallbacks(rec.asks, () => rec.gen === gen, p.audit, rec.id),
-        spawnClaudeCodeProcess: (o) => {
-          if (rec.gen !== gen || rec.ending || this.detached) throw new Error('this start was replaced')
-          return spawnChild(rec, o, p, this.bounds)
-        },
+    if (rec.gen === out.up && rec.state === 'starting') {
+      if (out.mode === 'c') {
+        // the session is up without the servers: the owner is told once, by name (a name is cleaned and cut, a definition never read)
+        p.audit('sdk_mcp_dropped', { thread: rec.id, servers: dropped.slice(0, 20).map(safeMcpName).join(',') })
+        this.say(rec.id, mcpDroppedLine(this.thread(rec.id)?.name || rec.id, dropped))
       }
-    } catch (e) {
-      if (!(e instanceof SdkOptionsRefused)) throw e
-      this.fail(rec, 'start_failed', e.message)
-      return 'failed'
-    }
-    const boundary = applySavedResumeBoundary(options, plan.cwd, p, rec.id)
-    if (boundary) {
-      await boundary
-      if (rec.gen !== gen || rec.state !== 'starting' || this.detached) return 'unavailable'
-    }
-    rec.input = input
-    rec.steer = noSteer()
-    rec.exitedTold = false
-    // the CLI plan's last check (the OS sandbox and MCP file once more), as the last step before the session starts
-    const refusal = plan.launch.beforeStart?.() ?? null
-    if (refusal !== null) {
-      this.fail(rec, 'start_failed', refusal)
-      return 'failed'
-    }
-    let q: SdkQuery
-    try {
-      q = withoutCanUseToolShadowedWarning(() => p.queryFn({ prompt: input.iterable, options }))
-    } catch (e) {
-      await this.failStart(rec, (e as Error).message, 'launch_threw')
-      return 'failed'
-    }
-    rec.q = q
-    launchOffOf(q, this.p.homePaths.home) // what this session starts denied, pinned now (mcp-off-list.ts)
-    void this.pump(rec, q, gen)
-    // the account is read BEFORE the first pointer (or a replayed turn): only the owner's own paid login goes on
-    try {
-      const init = (await bounded(this.p.clock, q.initializationResult(), this.bounds.initMs)) as
-        | { claude_code_version?: string; account?: unknown }
-        | undefined
-      const problem = accountProblem(init?.account, { fileToken: Boolean(options.env?.CLAUDE_CODE_OAUTH_TOKEN) })
-      if (problem !== null) {
-        if (rec.gen === gen && (rec.state === 'starting' || rec.state === 'running')) {
-          p.audit('sdk_account_refused', { thread: rec.id, why: problem })
-          this.say(rec.id, accountSentence(problem))
-          await this.failStart(rec, `the account is not the owner's paid plan (${problem})`)
-        }
-        return 'failed'
-      }
-      // an installed claude older than the one the pinned SDK was built with: a warning, never a refusal
-      const pinned = (p.pinnedClaudeVersion ?? pinnedClaudeVersion)()
-      if (olderVersion(init?.claude_code_version, pinned))
-        p.audit('sdk_claude_older', {
-          thread: rec.id,
-          installed: String(init?.claude_code_version),
-          sdk_wants: String(pinned),
-        })
-    } catch (e) {
-      if (rec.gen === gen && (rec.state === 'starting' || rec.state === 'running'))
-        await this.failStart(
-          rec,
-          e instanceof TimedOut ? 'the session did not finish starting in time' : (e as Error).message,
-          e instanceof TimedOut ? 'init_timeout' : 'init_error',
-        )
-      return 'failed'
-    }
-    if (rec.gen === gen && rec.state === 'starting') {
       // the message that started this goes in now (the pointer); with none owed the session waits
       const current = this.thread(rec.id)
       if (current && launchChanged(rec, current)) await this.endChild(rec, 'update', 'parked')
@@ -638,6 +574,45 @@ export class SdkThreadRunner {
       }
     }
     return rec.state === 'failed' ? 'failed' : 'started'
+  }
+
+  /** One try at a child (launch-try.ts): `mode` `c` plans with talos-app alone. */
+  private readonly launch = (
+    rec: Rec,
+    thread: WorkerThread,
+    session: Parameters<typeof launchTry>[3],
+    mode: StallMode,
+  ) => launchTry(this.tryHost, rec, thread, session, mode)
+
+  /**
+   * Between two tries: the child that never answered is let go as OUR end (the generation moves first, so its exit is no crash and no crash
+   * loop), its group is ended and proved gone, and the thread stays `starting`. A result when the start is no longer ours to go on with.
+   */
+  private async endTry(rec: Rec): Promise<NotifyResult | null> {
+    sayStartFailed(this.p, rec, 'the session did not finish starting in time')
+    const gen = rec.gen
+    const gone = await reapChild(rec, this.p, this.bounds)
+    const lost =
+      (this.draining && rec.gen === gen ? null : this.stale(rec, gen)) ??
+      (rec.state === 'starting' ? null : 'delivered')
+    if (lost) return lost
+    if (!gone) {
+      // as the hung start was before the chain: a start that did not come up, retried (each try ends the old group first)
+      this.fail(rec, 'start_failed', 'the session ended, but some of its processes did not', 'init_timeout')
+      return 'failed'
+    }
+    forgetChild(rec)
+    if (!this.draining) return null
+    this.fail(rec, 'start_failed', 'the session did not finish starting in time', 'init_timeout') // a planned stop: no new child
+    return 'failed'
+  }
+
+  /** Is the start that began at generation `gen` no longer this runner's to go on with? The result to give then, else null. */
+  private stale(rec: Rec, gen: number): NotifyResult | null {
+    if (this.detached) return 'unavailable'
+    if (this.recs.get(rec.id) !== rec || this.p.runtime(rec.id) !== 'sdk') return 'not_sdk'
+    if (this.draining || rec.gen !== gen) return 'delivered'
+    return null
   }
 
   /** Types the pointer line into the session's stream; the session is in a turn from here. */
@@ -658,6 +633,7 @@ export class SdkThreadRunner {
     const now = turnStamp(rec, this.p.clock.now())
     rec.entry = { ...rec.entry, turn_started_at: now, last_active_at: now }
     this.go(rec, 'running')
+    startRequestWatch(rec, this.p.clock, this.requestSilent)
     return true
   }
 
@@ -698,6 +674,9 @@ export class SdkThreadRunner {
       // a trace that cannot be written never stops the session
     }
     this.debt.feed(rec, m)
+    if (noteBackgroundTasks(rec, m) && rec.state === 'idle' && !rec.owed) this.armIdle(rec)
+    noteRequestFrame(rec, m, this.p.clock, this.requestSilent) // a subagent's frames too: only the retry wait reads them
+    noteSteerMoves(rec, m, this.p)
     if (m.parent_tool_use_id != null) return
     if (recordReportedMode(rec, m)) this.save(rec)
     if (m.type === 'system' && m.subtype === 'init') {
@@ -950,13 +929,9 @@ export class SdkThreadRunner {
   private readonly retryBegin = (rec: Rec, t = this.thread(rec.id)) =>
     t && !this.detached && !this.draining && this.p.runtime(rec.id) === 'sdk' ? this.begin(rec, t) : null
 
-  private armIdle(rec: Rec): void {
-    clearTimer(rec, this.p.clock, 'idleTimer')
-    const min = this.thread(rec.id)?.idleParkMin ?? DEFAULT_IDLE_PARK_MIN
-    rec.idleTimer = this.p.clock.setTimeout(() => {
-      rec.idleTimer = null
-      if (rec.state === 'idle' && !rec.owed && !rec.hasCrons) void this.endChild(rec, 'idle', 'parked')
-    }, min * 60_000)
+  /** The idle park comes `ms` from now (default: the thread's limit); a background task that still runs puts it off (background-tasks.ts). */
+  private armIdle(rec: Rec, ms = (this.thread(rec.id)?.idleParkMin ?? DEFAULT_IDLE_PARK_MIN) * 60_000): void {
+    armIdleTimer(rec, this.p.clock, ms, () => void this.endChild(rec, 'idle', 'parked'))
   }
 
   /** The one place a state is written (through moveTo), and the file's word with it. */

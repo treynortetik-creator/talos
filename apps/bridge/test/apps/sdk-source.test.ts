@@ -64,16 +64,19 @@ describe('the Agent SDK is used in one place only, always with the installed cla
     // the scan: its options are built in sdk-source.ts and carry the path (tested below)
     const scan = readFileSync(join(src, 'apps/sdk-source.ts'), 'utf8')
     expect(scan).toMatch(/pathToClaudeCodeExecutable:\s*i\.claudePath/)
-    // the runner: the only caller of its query is the runner, which builds the options with buildSdkThreadOptions and refuses a plan
-    // with no program; those options always set the path, and the runner always adds the spawn hook
+    // the runner: the only caller of its query is the runner's launch try (launch-try.ts), which builds the options with
+    // buildSdkThreadOptions and refuses a plan with no program; those options always set the path, and it always adds the spawn hook
     const options = readFileSync(join(src, 'sdk-thread/options.ts'), 'utf8')
     expect(options).toMatch(/pathToClaudeCodeExecutable:\s*realFile\(program\)/)
     expect(options).toMatch(/the plan has no program/)
     const runner = readFileSync(join(src, 'sdk-thread/runner.ts'), 'utf8')
+    const launchTry = readFileSync(join(src, 'sdk-thread/launch-try.ts'), 'utf8')
     const launch = readFileSync(join(src, 'sdk-thread/session-launch.ts'), 'utf8')
-    expect(runner).toMatch(/options = checkedSessionOptions\(plan,/)
+    expect(launchTry).toMatch(/options = checkedSessionOptions\(plan,/)
     expect(launch).toMatch(/buildSdkThreadOptions\(plan,/)
-    expect(runner).toMatch(/spawnClaudeCodeProcess:/)
+    expect(launchTry).toMatch(/spawnClaudeCodeProcess:/)
+    expect((launchTry.match(/\.queryFn\(/g) ?? []).length).toBe(1) // one call, with those options
+    expect(runner).not.toMatch(/\.queryFn\(/) // the runner itself never calls the query
     // and nothing else in the bridge calls the runner's port with its own options: the query function is wired in one place
     const wiring = readFileSync(join(src, 'sdk-thread/wiring.ts'), 'utf8')
     expect((wiring.match(/sdkQuery/g) ?? []).length).toBe(2) // the import and the default queryFn

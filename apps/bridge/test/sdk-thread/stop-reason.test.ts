@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'bun:test'
 import type { SDKResultMessage } from '@anthropic-ai/claude-agent-sdk'
 import {
+  requestSilenceLine,
   resultUserFacingError,
   SDK_STOP_LINE,
   sdkStopLine,
@@ -156,5 +157,14 @@ describe('the recorded fixtures', () => {
     for await (const m of replayFixture('crash')) seen.push(m.type)
     expect(seen).not.toContain('result')
     expect(await lines('crash')).toEqual([])
+  })
+})
+
+describe('the line for a request that had no answer', () => {
+  it('names the thread first, says 10 minutes and what to do, and carries nothing from the SDK', () => {
+    expect(requestSilenceLine(AGENT)).toBe(
+      "Trip: Claude's request has had no answer for 10 minutes, so it was ended. Send again to retry.",
+    )
+    expect(requestSilenceLine(AGENT).startsWith(`${AGENT}:`)).toBe(true)
   })
 })

@@ -125,6 +125,8 @@ export function lockedThreadMcp(
     dry: boolean
     /** The thread's own plugins (installed ones), counted as switched on for this thread. */
     ownPlugins?: readonly string[]
+    /** The file holds talos-app alone: a start that leaves the user servers out (worker-mcp.ts `onlyTalos`). Its own bytes, rechecked at the start. */
+    onlyTalos?: boolean
   },
 ): { refusal: string } | { mcp: WorkerMcpPlan } {
   const c = mcpHardenContext(
@@ -167,6 +169,7 @@ export function lockedThreadMcp(
     talosHome: i.talosHome,
     threadId: o.threadId,
     ...(o.ownPlugins ? { ownPlugins: o.ownPlugins } : {}),
+    ...(o.onlyTalos ? { onlyTalos: true } : {}),
   })
   if (!mcp) return { refusal: "the MCP list needs a talos-app server in the agent folder's .mcp.json" }
   return mcp.fatal ? { refusal: mcp.fatal } : { mcp }

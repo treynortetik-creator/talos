@@ -13,6 +13,7 @@ import Foundation
 /// A reason (`why`) names a part of the entry in words ("its command", "an argument") and never holds a value from it.
 public enum OsSandboxMcpHarden {
   private typealias P = OsSandboxPaths
+  private typealias N = OsSandboxMcpNames
 
   public enum Outcome {
     case ok([String: Any])
@@ -173,9 +174,6 @@ public enum OsSandboxMcpHarden {
     }
   }
 
-  /// Programs that start another program from their own arguments: a server through one is not what its entry says.
-  private static let wrappers: Set<String> = ["env", "nohup", "xargs", "timeout", "nice", "stdbuf", "busybox", "sudo", "doas", "exec", "command"]
-  private static let shells: Set<String> = ["sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh"]
   /// Flags that load a file or code the program was not named with.
   private static let loaders = ["-r", "--require", "--import", "--loader", "--experimental-loader", "--env-file", "--env-file-if-exists", "--preload"]
   /// Environment a server entry may carry: names of this shape, and no loader family.
@@ -187,18 +185,17 @@ public enum OsSandboxMcpHarden {
     pattern: #"^(?:NODE_|PYTHON|LD_|DYLD_|BASH_ENV\z|ENV\z|PATH\z|HOME\z|XDG_|npm_config_|UV_|PIP_|BUN_|DENO_|GIT_|PERL5LIB\z|RUBY|JAVA_TOOL_OPTIONS\z)"#, options: [.caseInsensitive])
   /// What a launcher path may not hold: a character the shell Claude Code runs a headersHelper line with would read (whitespace is checked besides).
   private static let launcherShellChars = CharacterSet(charactersIn: ";&|<>$`\\\"'*?(){}[]!#~")
-  private static let shellMeta = CharacterSet(charactersIn: ";&|<>$`\\\"'*?(){}[]!#~\n\r")
   private static let pythonName = try? NSRegularExpression(pattern: #"^python[0-9.]*\z"#)
   private static let shellDashC = try? NSRegularExpression(pattern: #"^-[A-Za-z]*c"#)
   private static let awkName = try? NSRegularExpression(pattern: #"^(?:awk|gawk|mawk|nawk)\z"#)
-  private static let runnerName = try? NSRegularExpression(pattern: #"^(?:npx|uvx|bunx|pnpx|npm|pnpm|yarn|uv|pipx|bun|deno)\z"#)
   /// A word that names a script file: by a relative path it is whatever the folder holds, so it is refused (an absolute one is judged by where it is).
   private static let scriptFile = try? NSRegularExpression(pattern: #"\.(?:py|sh|js|mjs|cjs|ts|mts|rb|pl|php|lua)\z"#)
   private static let shortFlagWithValue = try? NSRegularExpression(pattern: #"^-[A-Za-z]."#)
   /// Programs that run a program given in their own arguments (`python -c`, `node -e`, `perl -e`, ...): the code is as good as a file the entry names.
   private static let inlineCode: [(who: NSRegularExpression?, flag: NSRegularExpression?)] = [
     (try? NSRegularExpression(pattern: #"^(?:node|nodejs|bun)\z"#), try? NSRegularExpression(pattern: #"^(?:-[A-Za-z]*[ep][A-Za-z]*|--eval(?:=.*)?|--print(?:=.*)?)\z"#)),
-    (try? NSRegularExpression(pattern: #"^python[0-9.]*\z"#), try? NSRegularExpression(pattern: #"^-[A-Za-z]*c[A-Za-z]*\z"#)),
+    (try? NSRegularExpression(pattern: #"^(?:python|pypy)[0-9.]*\z"#), try? NSRegularExpression(pattern: #"^-[A-Za-z]*c[A-Za-z]*\z"#)),
+    (try? NSRegularExpression(pattern: #"^java\z"#), try? NSRegularExpression(pattern: #"^--source(?:=.*)?\z"#)),
     (try? NSRegularExpression(pattern: #"^(?:perl|ruby|lua)\z"#), try? NSRegularExpression(pattern: #"^-[A-Za-z]*[eE][A-Za-z]*\z"#)),
     (try? NSRegularExpression(pattern: #"^php\z"#), try? NSRegularExpression(pattern: #"^-[A-Za-z]*r[A-Za-z]*\z"#)),
   ]
@@ -319,6 +316,20 @@ public enum OsSandboxMcpHarden {
     return nil
   }
 
+  /// The reason a piece of a word (split on spaces, `=`, `:`, `,` and the characters a shell reads) cannot be allowed, or nil: an absolute path, or one under `~`, where a
+  /// session can write; a relative piece that holds a `/` is judged as "/" + piece (the program starts from "/"), the way argProblem judges a whole relative word.
+  static func pieceProblem(_ word: String, _ ctx: Context) -> String? {
+    for p in N.pieces(word) {
+      let path = p == "~" || starts(p, "~/") ? P.resolve(ctx.userHome, String(p.dropFirst(2))) : p
+      if starts(path, "/"), !outside(path, ctx.writable) { return "an argument is a path where a session can write" }
+      if !starts(path, "/"), path.utf8.contains(0x2F) {
+        if hasDotPart(path) { return "an argument is a path with a . or .. part" }
+        if !outside("/" + path, ctx.writable) { return "an argument is a path where a session can write" }
+      }
+    }
+    return nil
+  }
+
   /// One stdio server (its `$` already filled in).
   private static func stdio(_ def: [String: Any], _ ctx: Context) -> Outcome {
     if def.keys.contains("cwd") { return .why("it sets its own cwd") }
@@ -328,18 +339,27 @@ public enum OsSandboxMcpHarden {
       guard let list = raw as? [Any], list.allSatisfy({ $0 is String }) else { return .why("its arguments are not a list of words") }
       args = list.compactMap { $0 as? String }
     }
+    // the disk folds some characters onto ASCII letters (a long s is an s), so a name is read only when it is plain ASCII
+    if N.hasNonAscii(command) { return .why("its command has a character outside plain ASCII") }
+    if args.contains(where: N.hasNonAscii) { return .why("an argument has a character outside plain ASCII") }
+    // a quote, a backslash, `;`, `<` and the like hide a name from the piece rules (`'sh'` is sh to a shell), so an argument holding one is not read at all
+    if args.contains(where: { $0.unicodeScalars.contains(where: N.shellMeta.contains) }) { return .why("an argument has a character a shell reads") }
     guard let found = resolveProgram(command, ctx) else { return .why("its command is not an absolute path or a program on a safe PATH") }
     let real = found.real
     if !outside(real, ctx.writable) || ctx.writable.contains(where: { OsSandboxFolder.fenceUnder(OsSandboxFolder.foldName(found.written), OsSandboxFolder.foldName($0)) }) {
       return .why("its command is a file a session can write")
     }
-    let names = [base(command), base(real)]
-    if names.contains(where: wrappers.contains) { return .why("its command starts another program from its arguments") }
-    if names.contains(where: shells.contains), args.contains(where: { test(shellDashC, $0) }) { return .why("its command is a shell run on a line of text") }
-    let python = names.contains { test(pythonName, $0) }
+    let names = [N.lc(base(command)), N.lc(base(real))]
+    if names.contains(where: N.shells.contains), args.contains(where: { test(shellDashC, $0) }) { return .why("its command is a shell run on a line of text") }
+    if names.contains(where: N.wrappers.contains) || N.startsFromArguments(args, execOk: names.contains { $0 == "npm" || $0 == "pnpm" }) {
+      return .why("its command starts another program from its arguments")
+    }
+    // the word `exec` is a runner's own subcommand for npm and pnpm only (bun exec and yarn exec run what follows)
+    if names.contains(where: N.isRunner), args.contains(where: N.runnerLineOption) { return .why("its command is a runner given an option that runs a command line") }
+    let python = names.contains(where: N.isPythonLike)
     if let inline = inlineProblem(names, args) { return .why(inline) }
     if let download = OsSandboxMcpDownload.problem(names, args) { return .why(download) }
-    for a in args { if let bad = argProblem(a, python: python, ctx) { return .why(bad) } }
+    for a in args { if let bad = argProblem(a, python: python, ctx) ?? pieceProblem(a, ctx) { return .why(bad) } }
     // `python -m tmp.x` resolves from "/": a top-level folder that holds a folder a session can write is theirs
     if python, let module = pythonModule(args) {
       let top = "/" + (module.components(separatedBy: ".").first ?? "")
@@ -374,23 +394,25 @@ public enum OsSandboxMcpHarden {
   /// An http or sse server: copied as it is; a `headersHelper` (a program Claude Code runs) must pass the same command rule.
   private static func remote(_ def: [String: Any], _ ctx: Context) -> Outcome {
     guard let raw = def["headersHelper"] else { return .ok(def) }
-    guard let line = raw as? String, line.unicodeScalars.allSatisfy({ !shellMeta.contains($0) }) else { return .why("its headersHelper is not a plain command") }
+    guard let line = raw as? String, line.unicodeScalars.allSatisfy({ !N.shellMeta.contains($0) }) else { return .why("its headersHelper is not a plain command") }
+    if N.hasNonAscii(line) { return .why("its headersHelper has a character outside plain ASCII") }
     let words = line.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }
-    let found = words.first.flatMap { resolveProgram($0, ctx) }
-    guard let found, outside(found.real, ctx.writable) else { return .why("its headersHelper is not a program a session cannot write") }
+    // one program by an absolute path (no lookup on the PATH), outside every folder a session can write by the name written and by where it leads
+    let found = words.first.flatMap { starts($0, "/") ? resolveProgram($0, ctx) : nil }
+    guard let found, outside(found.real, ctx.writable),
+      !ctx.writable.contains(where: { OsSandboxFolder.fenceUnder(OsSandboxFolder.foldName(found.written), OsSandboxFolder.foldName($0)) })
+    else { return .why("its headersHelper is not a program a session cannot write") }
     let real = found.real
-    if wrappers.contains(base(real)) || shells.contains(base(real)) { return .why("its headersHelper starts another program") }
-    // it runs in the session's folder: no relative argument (a file there is the session's), no runner that fetches code, no -m
     let rest = Array(words.dropFirst())
-    let names = [base(words[0]), base(real)]
-    if names.contains(where: { test(runnerName, $0) }) { return .why("its headersHelper starts a runner") }
-    if let inline = inlineProblem(names, rest) { return .why("its headersHelper: \(inline)") }
-    if names.contains(where: { test(pythonName, $0) }), pythonModule(rest) != nil { return .why("its headersHelper runs a module") }
+    let names = [N.lc(base(words[0])), N.lc(base(real))]
+    if names.contains(where: N.isRunner) { return .why("its headersHelper starts a runner") }
+    if names.contains(where: N.startsProgram) || N.startsFromArguments(rest, execOk: false) { return .why("its headersHelper starts another program") }
     if let download = OsSandboxMcpDownload.problem(names, rest) { return .why(download.replacingOccurrences(of: "its command", with: "its headersHelper")) }
+    // it runs in the session's folder: no relative argument (a file there is the session's), no -m
     for a in rest {
       if a == "-m" { return .why("its headersHelper runs a module") }
       if !starts(a, "-"), !starts(a, "/") { return .why("its headersHelper has an argument that is not an absolute path or a flag") }
-      if let bad = argProblem(a, python: false, ctx) { return .why(bad) }
+      if let bad = argProblem(a, python: false, ctx) ?? pieceProblem(a, ctx) { return .why(bad) }
     }
     // run through Talos's launcher, so the helper gets the same TMPDIR and no DEVELOPER_DIR or SDKROOT (Claude Code gives a helper its own environment);
     // Claude Code reads the line with a shell, so a launcher path it would split or read cannot be used

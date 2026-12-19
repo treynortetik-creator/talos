@@ -50,6 +50,7 @@ export function threadMcp(
         loadsProject: isAgentFolder,
         dry: p.dry === true,
         ownPlugins,
+        ...(p.mcpOnlyTalos ? { onlyTalos: true } : {}),
       },
     )
     if ('refusal' in l) return { refusal: l.refusal }
@@ -69,6 +70,7 @@ export function threadMcp(
       talosHome: i.talosHome,
       threadId: p.thread.id,
       ownPlugins,
+      ...(p.mcpOnlyTalos ? { onlyTalos: true } : {}),
     })
     if (!mcp) return { refusal: "the MCP list needs a talos-app server in the agent folder's .mcp.json" }
   }

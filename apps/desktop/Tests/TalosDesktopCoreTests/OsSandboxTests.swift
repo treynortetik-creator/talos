@@ -1012,6 +1012,38 @@ struct OsSandboxCommandTests {
     #expect(!d.contains { $0.hasSuffix("/node_modules") || $0.hasSuffix("/__pycache__") })
   }
 
+  @Test func denyReadHoldsTheUsersKeychainsFolderOutsideTheTalosHome() throws {
+    let t = try tree()
+    defer { t.cleanup() }
+    let fs = try #require(try OsSandbox.settings(t.input()).sandbox["filesystem"] as? [String: Any])
+    let read = try #require(fs["denyRead"] as? [String])
+    let k = t.root + "/UserHome/Library/Keychains"
+    #expect(read.contains(k) && read.contains(k.lowercased()))
+    #expect(!read.contains(t.home + "/Library/Keychains"))
+  }
+
+  @Test func theKeychainsRuleIsTheRealPathWhenTheUserHomeIsALink() throws {
+    let t = try tree()
+    defer { t.cleanup() }
+    try t.link("HomeLink", to: t.root + "/UserHome")
+    var i = t.input()
+    i.userHome = t.root + "/HomeLink"
+    let read = try #require((try OsSandbox.settings(i).sandbox["filesystem"] as? [String: Any])?["denyRead"] as? [String])
+    #expect(read.contains(t.root + "/UserHome/Library/Keychains"))
+    #expect(!read.contains { $0.contains("Link") })
+  }
+
+  @Test func theKeychainsRuleNamesTheTargetWhenTheFolderIsItselfALink() throws {
+    let t = try tree()
+    defer { t.cleanup() }
+    let lib = t.root + "/UserHome/Library"
+    try FileManager.default.createDirectory(atPath: lib + "/Moved", withIntermediateDirectories: true)
+    try t.link("UserHome/Library/Keychains", to: lib + "/Moved")
+    let read = try #require((try OsSandbox.settings(t.input()).sandbox["filesystem"] as? [String: Any])?["denyRead"] as? [String])
+    #expect(read.contains(lib + "/Moved"))
+    #expect(!read.contains(lib + "/Keychains"))
+  }
+
   @Test func theRulesAreRealPathsWhenTheKitFolderAndTheHomeAreLinks() throws {
     let t = try tree()
     defer { t.cleanup() }

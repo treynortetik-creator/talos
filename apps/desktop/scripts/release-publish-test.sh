@@ -206,6 +206,14 @@ OUT="$(pub --dry-run)"; rc=$?
 OUT="$(pub)"; rc=$?
 [ "$rc" = 0 ] && [ "$OUT" = "release 1.5.0: ok" ] && grep -q "release create v1.5.0 --repo treynortetik-creator/talos --verify-tag .*Talos-1.5.0-universal.zip .*Talos-1.5.0-universal.zip.sha256 .*latest.json .*latest.json.sig" "$GHLOG" \
   && ok "for real (stub gh): the four files go up on the public repo" || bad "publish: exit $rc: $OUT; $(cat "$GHLOG")"
+# --rc: a prerelease that is not the latest, still with the four files (the feed stays on the old version until promote), every check kept
+OUT="$(pub --rc)"; rc=$?
+[ "$rc" = 0 ] && [ "$OUT" = "release 1.5.0: ok" ] && grep -q "release create v1.5.0 --repo treynortetik-creator/talos --verify-tag --prerelease --latest=false --title Talos 1.5.0 (release candidate) .*latest.json .*latest.json.sig" "$GHLOG" \
+  && ok "--rc makes a prerelease that is not the latest, with latest.json and its .sig on it" || bad "rc publish: exit $rc: $OUT; $(cat "$GHLOG")"
+OUT="$(pub)"; case "$(grep 'release create' "$GHLOG")" in *--prerelease*) bad "a plain publish became a prerelease" ;; *) ok "without --rc the release is not a prerelease" ;; esac
+rows failure; OUT="$(pub --rc --dry-run)"; rc=$?
+[ "$rc" = 1 ] && [ "$OUT" = "FAILED: local-ci/check on ${SRC_SHA:0:7} is failure, not success" ] && ok "--rc skips no check: a red status still refuses" || bad "rc red check: $OUT"
+rows success
 # the source tarball of an app that carries TalosSourceSHA256 (R2-2)
 printf 'source bytes' > "$T/src.tar"; SRCSHA="$(shasum -a 256 "$T/src.tar" | awk '{print $1}')"
 mkstamped() {  # mkstamped <dir> <stamp>: a signed release folder whose zip holds an app with that stamp

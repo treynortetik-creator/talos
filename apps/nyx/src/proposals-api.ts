@@ -1,6 +1,6 @@
 import { ApiError, COMPANY_TEAM, Fields, UUID_RE, notFound } from './http.ts';
 import { Conflict, CURSOR_TTL_MS, MAX_OFFSET, aliasList, bodyText, dec, enc, httpsOnly, parseLimit, singleLine, unknownFields } from './pages-api.ts';
-import { auditPropose, insertProposal, pickReviewer, ReviewerNotAllowed, ReviewerRequired } from './proposals-core.ts';
+import { auditPropose, insertProposalChecked, PageMoved, pickReviewer, ReviewerNotAllowed, ReviewerRequired } from './proposals-core.ts';
 import { unifiedDiff } from './diff.ts';
 import { LINK_CAP, loadPage, oneLine, person, placeRef, type Ctx } from './shape.ts';
 import { isoZ, reviewByOk, validDate } from './time.ts';
@@ -346,11 +346,12 @@ export async function createProposal(ctx: Ctx, body: Record<string, unknown>) {
   }
   let id: string;
   try {
-    id = await insertProposal(ctx.c, ctx.me, {
+    id = await insertProposalChecked(ctx.c, ctx.me, {
       pageId, place, teamId, base: pageId ? base : null, title: ch.title, one_line: ch.one_line, aliases: arr(ch.aliases), body: ch.body, section: ch.section,
       reason: reason!, source: source!.text, sourceDate: source!.date, sourceLink: source!.link, clearLink: source!.clearLink, reviewBy, reviewerId, broughtBackFrom: broughtBack,
     });
   } catch (e) {
+    if (e instanceof PageMoved) throw new Conflict(e.pageId);
     if (e instanceof ReviewerNotAllowed) { const g = new Fields(); g.add('reviewer_id', 'not_allowed', 'That person cannot decide here.'); g.done(); }
     if (e instanceof ReviewerRequired) { const g = new Fields(); g.add('reviewer_id', 'required', 'Name someone who can decide here.'); g.done(); }
     if ((e as { code?: string }).code === '42501') throw notFound();

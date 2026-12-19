@@ -498,6 +498,98 @@ describe('the plan', () => {
   })
 })
 
+describe('onlyTalos: the plan of a start that leaves the user servers out (#1662)', () => {
+  const only = (t: Tree, allow: string[] | 'all') =>
+    planWorkerMcp({
+      allow,
+      onlyTalos: true,
+      agentDir: t.agentDir,
+      cwd: t.cwd,
+      home: t.home,
+      claudeDir: t.claudeDir,
+      talosHome: t.talosHome,
+      threadId: 'trip',
+    }) as WorkerMcpPlan
+  const world = () => {
+    const t = new Tree()
+    t.standard({ approve: ['local-db'] })
+    t.installPlugins()
+    return t
+  }
+  const LIST = ['github', 'scoped', 'local-db', 'plugin:zoom:zoom-mcp']
+
+  it('cuts the file to talos-app and returns what it dropped, in the list’s order', () => {
+    const t = world()
+    const full = t.mustPlan(LIST)
+    expect(Object.keys(fileOf(full).mcpServers).sort()).toEqual([...LIST, 'talos-app'].sort())
+    expect(full.dropped).toBeUndefined()
+    const plan = only(t, LIST)
+    expect(Object.keys(fileOf(plan).mcpServers)).toEqual(['talos-app'])
+    expect(fileOf(plan).mcpServers['talos-app']).toEqual(fileOf(full).mcpServers['talos-app'])
+    expect(plan.dropped).toEqual(LIST)
+    expect(plan.allowed).toEqual([])
+    expect(plan.ownFolder).toEqual({})
+    expect(plan.configPath).toBe(full.configPath)
+  })
+
+  it('is never wider than the full plan: every deny rule, the connectors, and every plugin switch stay', () => {
+    const t = world()
+    const full = t.mustPlan(LIST)
+    const plan = only(t, LIST)
+    for (const rule of full.denyRules) expect(plan.denyRules).toContain(rule)
+    expect(plan.denyRules).toContain('mcp__claude_ai_*')
+    expect(plan.denyRules).toContain('mcp__claude-in-chrome__*')
+    expect(plan.disabledPlugins).toEqual(full.disabledPlugins)
+    expect(plan.disabledPlugins.length).toBeGreaterThan(0)
+    expect(plan.refused).toEqual(full.refused)
+    expect(plan.missing).toEqual(full.missing)
+    expect(plan.refusal).toBe(full.refusal)
+  })
+
+  it('denies each dropped server by Claude Code’s prefix, so a plugin or folder file cannot bring it back', () => {
+    const t = world()
+    const plan = only(t, LIST)
+    for (const n of ['github', 'scoped', 'local-db', 'plugin:zoom:zoom-mcp'])
+      expect(plan.denyRules).toContain(`mcp__${n.replaceAll(/[^A-Za-z0-9_-]/g, '_')}__*`)
+    expect(plan.denyRules).not.toContain('mcp__talos-app__*')
+    expect(new Set(plan.denyRules).size).toBe(plan.denyRules.length)
+  })
+
+  it('with no list the dropped servers are denied too, and nothing else is switched off', () => {
+    const t = world()
+    const everything = planWorkerMcp({
+      allow: 'all',
+      agentDir: t.agentDir,
+      cwd: t.cwd,
+      home: t.home,
+      claudeDir: t.claudeDir,
+      talosHome: t.talosHome,
+      threadId: 'trip',
+    }) as WorkerMcpPlan
+    expect(everything.denyRules).not.toContain('mcp__github__*')
+    const plan = only(t, 'all')
+    expect(Object.keys(fileOf(plan).mcpServers)).toEqual(['talos-app'])
+    expect(plan.dropped).toContain('github')
+    expect(plan.denyRules).toContain('mcp__github__*')
+    expect(plan.disabledPlugins).toEqual([])
+  })
+
+  it('carries no value from a dropped definition anywhere', () => {
+    const t = world()
+    const plan = only(t, LIST)
+    expect(plan.configJSON).not.toContain(SECRET)
+    expect(plan.configJSON).not.toContain(PROJECT_SECRET)
+    expect(planButFile(plan)).not.toContain(SECRET)
+    expect(planButFile(plan)).not.toContain(PROJECT_SECRET)
+  })
+
+  it('still has no plan without a talos-app entry in the agent folder', () => {
+    const t = new Tree()
+    t.write(join(t.agentDir, '.mcp.json'), { mcpServers: { other: { command: 'x' } } })
+    expect(only(t, [])).toBeNull()
+  })
+})
+
 describe('enabledPluginKeys: the set a launch is made with', () => {
   it('the plugins switched on at user scope, sorted; the channel plugins and the ones that are off are not in it', () => {
     const t = new Tree()

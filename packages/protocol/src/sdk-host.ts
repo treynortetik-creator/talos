@@ -301,6 +301,20 @@ export const SdkTraceItem = z.discriminatedUnion('type', [
     preTokens: count.optional(),
     postTokens: count.optional(),
   }),
+  z.object({
+    ...itemBase,
+    type: z.literal('api_retry'),
+    /** Which attempt this is, how many the CLI allows, and how long it waits before the next (ms). */
+    attempt: count,
+    maxRetries: count,
+    delayMs: count,
+    /** The HTTP status that failed the attempt; null for a connection error that had no response. */
+    errorStatus: z.number().int().min(100).max(599).nullable(),
+    /** The SDK's error word (`overloaded`, `rate_limit`, ...). */
+    error: z.string().max(64),
+    /** The API sent no response headers within the first-byte window. */
+    noResponse: z.boolean().optional(),
+  }),
   z.object({ ...itemBase, type: z.literal('error'), text: z.string().max(4096) }),
 ])
 export type SdkTraceItemT = z.infer<typeof SdkTraceItem>

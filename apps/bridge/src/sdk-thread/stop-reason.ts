@@ -141,6 +141,10 @@ export function emptyTaskNotification(m: SdkMessage): boolean {
 export const steerSilenceLine = (agent: string): string =>
   `${agent} went quiet while your message was waiting, so Talos restarted its session to deliver it.`
 
+/** The line the owner reads when a turn is ended because Claude's request went 10 minutes without an answer (request-watch.ts). */
+export const requestSilenceLine = (agent: string): string =>
+  `${agent}: Claude's request has had no answer for 10 minutes, so it was ended. Send again to retry.`
+
 /** The line for a turn cut because a park's wait for it ran out (the pane engine's `turnCut` says the same, worker-notices.ts). */
 export function turnCutLine(why: string): string {
   const verb = why === 'restart' || why === 'update' ? 'restart' : 'park'

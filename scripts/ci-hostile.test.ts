@@ -3,7 +3,18 @@
 // (hostile-ci/*, never main's verdict) and how the workflow names it. The alert and report are in ci-alert.test.ts. Fakes only:
 // a local "origin", a fake gh, sleeping burners (CPU_BURN_IDLE=1).
 import { type ChildProcess, execFileSync, spawn, spawnSync } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  cpSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -155,6 +166,41 @@ const setupSh = (cache: string, extra = '', env: Record<string, string> = {}) =>
   })
 
 describe('ci_hostile_setup and ci_hostile_env: the conditions, said in the log and kept for the report', () => {
+  it('the temp base is a symlink to a real folder (as /var/folders is on a Mac), still with a space; the conditions say so; setup is repeatable', () => {
+    const cache = join(scratch(), 'cache')
+    const link = join(cache, 'hostile tmp')
+    const run = () => {
+      const r = setupSh(cache, 'printf "%s\\n" "$CI_TMP_BASE"')
+      expect(r.status, r.stderr).toBe(0)
+      return r
+    }
+    const check = () => {
+      expect(lstatSync(link).isSymbolicLink()).toBe(true)
+      expect(realpathSync(link)).not.toBe(link)
+      expect(link).toContain(' ')
+      expect(realpathSync(link)).toBe(realpathSync(join(cache, 'hostile tmp real')))
+      const cond = readFileSync(join(cache, 'hostile', 'abc1234.conditions'), 'utf8')
+      expect(cond).toMatch(/^temp folder: .*hostile tmp' \(a link to '.*hostile tmp real', and a space in the path/m)
+    }
+    expect(run().stdout.trim().split('\n').pop()).toBe(link)
+    check()
+    // a second run keeps working, and a slot folder made through the link lands in the real folder
+    mkdirSync(join(link, 'talos-ci-s1'))
+    expect(existsSync(join(cache, 'hostile tmp real', 'talos-ci-s1'))).toBe(true)
+    const ino = lstatSync(link).ino
+    run()
+    check()
+    // a link that already points at the real folder is left alone (no gap where a second run sharing the cache finds none)
+    expect(lstatSync(link).ino).toBe(ino)
+    // an OLD real folder at the link path (with something in it, read-only) is replaced by the link
+    unlinkSync(link) // the link itself: Node's rmSync follows a link to a folder and refuses it (ERR_FS_EISDIR)
+    mkdirSync(join(link, 'old', 'sub'), { recursive: true })
+    writeFileSync(join(link, 'old', 'sub', 'f'), 'x', { mode: 0o444 })
+    run()
+    check()
+    expect(existsSync(join(link, 'old'))).toBe(false)
+  })
+
   it('a temp base with a space, under the cache (not /tmp, not /var/folders); the four conditions in the log and the file', () => {
     const cache = join(scratch(), 'cache')
     const r = setupSh(cache, 'printf "%s\\n" "$CI_TMP_BASE"')
@@ -376,13 +422,18 @@ function ciLocal(job: string, hostile = '1') {
 describe('ci-local.sh with CI_HOSTILE=1: hostile-ci/* only, and every job runs under the conditions', () => {
   it('the job sees the time zone, the temp folder with a space, the clock shift; it posts hostile-ci/long, never local-ci/*', async () => {
     const r = ciLocal(
-      `job_long() { { echo "TZ=$TZ"; echo "TMPDIR=$TMPDIR"; echo "MS=$TALOS_HOSTILE_CLOCK_MS"; echo "NO=$NODE_OPTIONS"; echo "child=$(bash -c 'echo "\${CI_HOSTILE:-unset}"')"
+      `job_long() { { echo "TZ=$TZ"; echo "TMPDIR=$TMPDIR"; echo "REAL=$(cd "$TMPDIR" && pwd -P)"; echo "MS=$TALOS_HOSTILE_CLOCK_MS"; echo "NO=$NODE_OPTIONS"; echo "child=$(bash -c 'echo "\${CI_HOSTILE:-unset}"')"
   node -e 'console.log("days=" + Math.round((Date.now() - performance.timeOrigin - performance.now()) / 864e5))'; } > "$HOME/seen"; ci_mutex "$LOCKS" suites true; }`,
     )
     expect(await r.done, r.out()).toBe(0)
     const seen = readFileSync(join(r.home, 'seen'), 'utf8')
     expect(seen).toMatch(/^TZ=Pacific\/(Kiritimati|Pago_Pago)$/m)
     expect(seen).toMatch(new RegExp(`^TMPDIR=${r.cache}/hostile tmp/talos-ci-s1$`, 'm'))
+    // the job's TMPDIR resolves into the real folder behind the link. Compared with that folder, not with "differs from
+    // TMPDIR": on a Mac the scratch cache already sits under /var/folders (a link), so "differs" holds without our link
+    const asWritten = /^TMPDIR=(.*)$/m.exec(seen)?.[1]
+    expect(/^REAL=(.*)$/m.exec(seen)?.[1]).toBe(join(realpathSync(r.cache), 'hostile tmp real', 'talos-ci-s1'))
+    expect(asWritten).not.toContain('hostile tmp real')
     expect(seen).toContain(`MS=${SHIFT}\n`)
     expect(seen).toMatch(/^NO=.*--require=\S+\/scripts\/ci-local\/hostile-clock\.cjs$/m)
     expect(seen).toContain('days=30\n')

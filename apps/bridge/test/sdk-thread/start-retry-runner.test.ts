@@ -232,7 +232,7 @@ it('starts at once on a message, and the wait is gone', async () => {
   r.state.refusal = null
   expect(await r.runner.notify(ID)).toBe('started')
   expect(r.sdk.children.length).toBe(1)
-  expect(r.clock.pending).toBe(0) // the retry wait is gone (the turn runs, so no idle timer)
+  expect(r.clock.pending).toBe(1) // the retry wait is gone; the turn runs, so no idle timer, only the request watch (request-watch.ts)
   const plans = r.state.plans
   await tick(r, 24 * 3600_000)
   expect(r.state.plans).toBe(plans)

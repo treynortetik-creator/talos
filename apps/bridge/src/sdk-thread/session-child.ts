@@ -1,10 +1,11 @@
 import type { SpawnedProcess, SpawnOptions } from '@anthropic-ai/claude-agent-sdk'
 import { type GroupBounds, stopGroup } from './group.ts'
 import type { SdkThreadPort } from './port.ts'
-import { dropChild, type Rec } from './rec.ts'
+import { clearTimers, dropChild, type Rec } from './rec.ts'
 import { storedOf } from './runner-util.ts'
 import { spawnDetached } from './spawn.ts'
 import { startFailureFields } from './start-diag.ts'
+import { releaseSteer } from './steer.ts'
 
 /** The group of the child is ended (SIGTERM, then SIGKILL) and proved gone: true when it is (or there is none). Every caller shares one end. */
 export function reapChild(rec: Rec, p: SdkThreadPort, bounds: GroupBounds, graceMs = 0): Promise<boolean> {
@@ -52,4 +53,25 @@ export function sayStartFailed(p: SdkThreadPort, rec: Rec, detail: string): void
   p.audit('sdk_start_diag', { thread: rec.id, ...startFailureFields(detail, rec.diag, { home: p.homePaths.home }) })
   rec.diag = undefined // used once: a later start that fails before it spawns must not report this child
   dropChild(rec)
+}
+
+/**
+ * The bridge is going away: one session is let go. Its timers and steer end, its query is closed, and nothing is written, so the next
+ * bridge finds the entry as it was. A child still in a turn when the drain is over is ended too (SIGTERM at once, SIGKILL after the
+ * bound), never left to run on unattended: its stream is gone with this bridge, and a restart finds it by pid and ends it first anyway.
+ */
+export function detachChild(rec: Rec, p: SdkThreadPort, bounds: GroupBounds): void {
+  clearTimers(rec, p.clock)
+  releaseSteer(rec, p.clock)
+  rec.gen++
+  rec.ending?.finish()
+  rec.ending = null
+  rec.asks.withdrawAll()
+  try {
+    rec.input?.end()
+    rec.q?.close()
+  } catch {
+    // already closed
+  }
+  if (rec.child) void reapChild(rec, p, bounds)
 }
