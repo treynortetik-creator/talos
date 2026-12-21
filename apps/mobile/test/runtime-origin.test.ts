@@ -1,3 +1,4 @@
+// gate-reads: apps/mobile/ios/App/App/*.swift apps/mobile/ios/TalosShareShared/* apps/mobile/ios/TalosShareExtension/* apps/mobile/ios/TalosPushShared/*
 import { readdirSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'

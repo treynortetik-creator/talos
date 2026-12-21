@@ -16,7 +16,11 @@ refuse to run without it. The report is `~/Talos-shared/reviews/reboot-test/<dat
 2. **The unit (once per machine).** `talos-app reboot-test unit > ~/.config/systemd/user/talos-reboot-test.service`, then
    `systemctl --user daemon-reload` and `systemctl --user enable talos-reboot-test.service`. At each boot it runs
    `reboot-test after --if-armed --wait 600`, which does nothing unless `before` armed it, and uses the arming up. Skip the
-   unit to run `talos-app reboot-test after` by hand instead.
+   unit to run `talos-app reboot-test after` by hand instead. The unit orders itself after `default.target` as well as the
+   supervisor and the relay; a copy installed before #2092 lacks that, and systemd then finds an ordering cycle at boot and
+   drops the check. Nothing regenerates an installed unit, so refresh it once: `talos-app reboot-test unit >
+   ~/.config/systemd/user/talos-reboot-test.service && systemctl --user daemon-reload`. `reboot-test before` says so when the
+   installed unit differs from what `unit` prints now (a warning; it still arms).
 3. **Restart the machine.** While it is down, send it a TASK from another machine (`peer_send`, label TASK). It queues at the
    sender and goes out when this machine's relay is back (the 24-hour outbox).
 4. **After.** Nobody touches the machine. The unit waits up to 10 minutes for what is still coming up, checks, and writes the
@@ -60,7 +64,8 @@ Same steps, inside the Talos distro, plus the Windows half:
    by automatic sign-in. With `-Trigger Startup` (S4U, nobody signed in) the distro should be held from Windows' own start; that
    is the thing to measure on this restart, and the report's `keepalive_trigger` says which one held.
 3. After the restart and sign-in, the keep-alive starts the distro, systemd starts the user units (lingering), and the one-shot
-   unit runs the check.
+   unit runs the check. The unit orders itself after `default.target` as well as the supervisor and the relay; without that
+   systemd finds an ordering cycle at boot and drops the check (#2092).
 
 ## What this does not cover
 

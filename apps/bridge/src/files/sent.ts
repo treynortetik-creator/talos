@@ -3,7 +3,7 @@
 // thread is no longer listed (deleted, or an id a peer made up) adds nothing. Voice notes and spoken replies are messages,
 // not files, as in search's "has a file".
 //
-// Paging is by position, never offset: (created_at, message id, attachment index), newest first, in an opaque cursor. The
+// Paging is by position, never offset: (the instant of created_at, message id, attachment index), newest first, in an opaque cursor. The
 // owner's name filter never reaches SQL: it is matched on each row in code (Unicode-folded), like the type chip (sentFileType,
 // by name and MIME type), so % and _ are just characters. Rows are read in batches and a page is cut at a hard cap of rows
 // scanned: a page can come back short with a cursor, and the app asks for the next one.
@@ -91,19 +91,20 @@ export class FilesSentService {
     const pos0: Pos | null = f.cursor ? decodeCursor(f.cursor) : null
     if (pos0) {
       // the cursor's own message stays in: its files before the cursor's index are still to come
-      where.push('(m.created_at < ? OR (m.created_at = ? AND m.id <= ?))')
-      args.push(pos0.at, pos0.at, pos0.id)
+      // one row-value test, so the planner takes it as a single range on messages_instant (an OR would sort)
+      where.push('(julianday(m.created_at), m.id) <= (julianday(?), ?)')
+      args.push(pos0.at, pos0.id)
     }
     // matched here, not in SQL: SQLite's lower() folds ASCII only, so "émile" would miss "Émile.pdf"
     const name = fold(filters.name.trim())
-    // one statement per page, read in the index's order (messages_time), stopped as soon as the page is full
+    // one statement per page, read in the index's order (messages_instant), stopped as soon as the page is full
     // a statement of its own, finalized below: Bun's cached query() left mid-step by the early stop answers the next page
     // with "bad parameter or other API misuse" (macOS system SQLite, Bun 1.3.11)
     const stmt = this.d.db.prepare<Row, (string | number)[]>(
       `SELECT m.id AS id, m.thread_id AS thread_id, m.author AS author, m.created_at AS created_at, m.json AS json
-         FROM messages m INDEXED BY messages_time
+         FROM messages m INDEXED BY messages_instant
         WHERE ${where.join(' AND ')}
-        ORDER BY m.created_at DESC, m.id DESC`,
+        ORDER BY julianday(m.created_at) DESC, m.id DESC`,
     )
     const rows = stmt.iterate(...args)
 
@@ -120,7 +121,7 @@ export class FilesSentService {
         const atts = attachmentsOf(r.json)
         // newest first within a message too: its last file first
         for (let i = atts.length - 1; i >= 0; i--) {
-          if (pos0 && r.created_at === pos0.at && r.id === pos0.id && i >= pos0.i) continue
+          if (pos0 && r.id === pos0.id && i >= pos0.i) continue
           pos = { at: r.created_at, id: r.id, i }
           const file = fileOf(atts[i])
           if (!file) continue

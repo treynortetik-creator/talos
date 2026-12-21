@@ -4,7 +4,7 @@
 // it finished and none of the one it was in.
 import { Database } from 'bun:sqlite'
 import { describe, expect, test } from 'bun:test'
-import { mkdirSync, renameSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fakeClock } from '@talos-app/testkit'
 import { nullLogger } from '../src/log.ts'
@@ -445,6 +445,47 @@ test('search uses the note heading when a code sample contains a heading', async
     await svc.idle()
     const result = await svc.search({ q: 'findthisnote', root_ids: [], limit: 10, cursor: null } as never)
     expect(result.hits.map((hit) => hit.title)).toEqual(['Actual heading'])
+  } finally {
+    svc.stop()
+  }
+})
+
+function truncatedNote(first: string) {
+  const home = homeWithNotes(1)
+  const config = join(home, 'memory.json')
+  writeFileSync(config, JSON.stringify({ ...JSON.parse(readFileSync(config, 'utf8')), max_file_kb: 1 }))
+  const file = join(home, 'agent/notes/d0/n0.md')
+  const prefix = 'a'.repeat(1024)
+  writeFileSync(file, prefix + first)
+  const svc = new MemoryBrowser({ home, clock: fakeClock(), log: nullLogger, watch: false, switchOn: () => true })
+  return { svc, file, prefix }
+}
+
+test('attaching a truncated note detects edits beyond its preview', async () => {
+  const { svc, file, prefix } = truncatedNote('first ending')
+  try {
+    await svc.idle()
+    const req = { root_id: 'notes', path: 'd0/n0.md' }
+    const note = await svc.read({ ...req, offset: 0 } as never)
+    expect(note.text).toBe(prefix)
+    writeFileSync(file, `${prefix}new ending`)
+    const result = svc.checkRefs([{ kind: 'memory', ...req, sha256: note.sha256 }])
+    expect(result.meta.memory_path).toBe(realpathSync(file))
+    expect(result.meta.memory_changed).toBe('true')
+  } finally {
+    svc.stop()
+  }
+})
+
+test('attaching a truncated note: an edit inside the preview is detected, no edit is not', async () => {
+  const { svc, file, prefix } = truncatedNote('tail')
+  try {
+    await svc.idle()
+    const req = { root_id: 'notes', path: 'd0/n0.md' }
+    const note = await svc.read({ ...req, offset: 0 } as never)
+    expect(svc.checkRefs([{ kind: 'memory', ...req, sha256: note.sha256 }]).meta.memory_changed).toBeUndefined()
+    writeFileSync(file, `b${prefix.slice(1)}tail`)
+    expect(svc.checkRefs([{ kind: 'memory', ...req, sha256: note.sha256 }]).meta.memory_changed).toBe('true')
   } finally {
     svc.stop()
   }

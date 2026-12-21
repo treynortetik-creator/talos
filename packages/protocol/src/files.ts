@@ -20,6 +20,8 @@ export const FILES_TEXT_CHUNK = 160 * 1024
 export const FILES_TEXT_MAX = 2 * 1024 * 1024
 /** An image is previewed only up to this size. */
 export const FILES_IMAGE_MAX = 10 * 1024 * 1024
+/** A PDF is opened in the viewer only up to this size. */
+export const FILES_PDF_MAX = 25 * 1024 * 1024
 /** The Mac gives a listing or a read this long before it says it took too long. */
 export const FILES_TIME_MS = 3000
 
@@ -40,6 +42,8 @@ export const FILES_WORDING = {
   noFolder: "This thread's folder isn't there any more.",
   hiddenRoot: "This thread's folder is inside a hidden or protected folder, so Talos doesn't show its files.",
   tooBig: 'This image is too big to preview.',
+  pdfTooBig: 'This PDF is too big to preview.',
+  office: "Talos can't preview Word, Excel or PowerPoint files yet. Open it from your Mac.",
   binary: "This file isn't text or an image Talos can show.",
   more: (n: number) => `${n} more not shown`,
   partial: 'This folder is very large: only part of it is shown.',
@@ -57,7 +61,7 @@ export const FilesEntry = z.strictObject({
 export type FilesEntryT = z.infer<typeof FilesEntry>
 
 /** How the viewer shows a file. An open string on the wire: a newer Mac's new kind shows as `binary`, it does not drop the frame. */
-export const FILES_KINDS = ['text', 'image', 'binary'] as const
+export const FILES_KINDS = ['text', 'image', 'pdf', 'binary'] as const
 
 /** `path` split into names, or null when it is not one this protocol allows (empty segments, '.', '..', a leading '/'). */
 export function filesPathParts(path: string): string[] | null {

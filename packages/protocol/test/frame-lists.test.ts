@@ -1,3 +1,4 @@
+// gate-reads: apps/relay/src/* packages/testkit/src/* apps/bridge/src/inbound.ts apps/bridge/src/hub/server.ts apps/bridge/src/relay-http.ts apps/bridge/src/transport.ts
 // One list per thing (AGENTS.md rule 4): which frame types are owner-signed, durable, consumable, pairing-only and so on is
 // read off the protocol's FRAME_TABLE. Hand-written subsets belong only where a consumer needs a narrower list.
 import { readdirSync, readFileSync, statSync } from 'node:fs'

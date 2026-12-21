@@ -1,3 +1,4 @@
+// gate-reads: packages/testkit/fixtures/chronos-0.3/*
 // The guard against real-vs-fake drift (SCHEDULES S9, WP-S0 acceptance): every golden the real Chronos CLI printed
 // parses with the protocol schema for its verb. A new golden that nobody mapped fails here too.
 import { readdirSync, readFileSync } from 'node:fs'

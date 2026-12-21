@@ -36,15 +36,17 @@ const cliIO = () => {
 }
 
 describe('reconnect', () => {
-  test('backoff sequence 1, 2, 5, 10, 30 s then every 60 s, with +/-20% jitter', () => {
-    expect([0, 1, 2, 3, 4, 5, 6, 20].map((i) => backoffMs(i, () => 0.5))).toEqual([
-      1000, 2000, 5000, 10_000, 30_000, 60_000, 60_000, 60_000,
+  test('backoff sequence 1, 2, 5, 10 s then every 15 s, with +/-20% jitter, and never past 15 s plus jitter', () => {
+    expect([0, 1, 2, 3, 4, 5, 6, 20, 1000].map((i) => backoffMs(i, () => 0.5))).toEqual([
+      1000, 2000, 5000, 10_000, 15_000, 15_000, 15_000, 15_000, 15_000,
     ])
     for (const i of [0, 1, 2, 3, 4, 5]) {
-      const base = [1000, 2000, 5000, 10_000, 30_000, 60_000][i] as number
+      const base = [1000, 2000, 5000, 10_000, 15_000, 15_000][i] as number
       expect(backoffMs(i, () => 0)).toBe(Math.round(base * 0.8))
       expect(backoffMs(i, () => 0.999999)).toBeLessThanOrEqual(Math.round(base * 1.2))
     }
+    const longest = Math.max(...[4, 5, 50].map((i) => backoffMs(i, () => 0.999999)))
+    expect(longest <= 18_000).toBe(true) // no wait past 15 s plus 20% jitter
   })
 
   test('after a dropped connection the bridge reconnects after the first backoff step and resends nothing twice', async () => {

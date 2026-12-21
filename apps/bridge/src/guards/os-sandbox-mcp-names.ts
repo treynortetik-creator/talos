@@ -107,6 +107,8 @@ export const PYTHON = /^(?:python|pypy)[\d.]*$/
  * `sh`). The Mac twin is OsSandboxMcpNames.shellMeta; the two hold the same characters.
  */
 export const SHELL_META = /[;&|<>$`\\"'*?(){}[\]!#~\n\r]/
+/** A whole argument that is a plain https address: none of its characters hides a name, so it is read though it holds `?`, `#` or `=`. Case-sensitive; the Mac twin is OsSandboxMcpNames.plainHttpsURL. */
+export const PLAIN_HTTPS_URL = /^https:\/\/[A-Za-z0-9.-]+(:[0-9]{1,5})?(\/[A-Za-z0-9._%/=?#+:@,-]*)?$/
 const PIECE_SEPARATORS = /[ \t\n\v\f\r=:,;&|<>$`\\"'*?(){}[\]!#~]+/
 
 /** A character outside plain ASCII: the disk folds some of them onto ASCII letters (U+017F, a long s, is an `s`), so a name holding one is not read. */

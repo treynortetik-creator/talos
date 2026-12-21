@@ -1,3 +1,4 @@
+// gate-reads: packages/protocol/fixtures/bridge-attest/vectors.json
 // BYOR phase 4: the attest and rotation-certificate bytes, and the phone's check over the shared vectors
 // (fixtures/bridge-attest/vectors.json, which the iPhone app's Swift twin runs too), plus the file's freshness.
 import { execFileSync } from 'node:child_process'

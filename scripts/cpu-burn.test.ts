@@ -78,9 +78,9 @@ describe('cpu-burn.sh: the heavy lock', () => {
   it('not inside the lock: re-runs itself through heavy-lock.sh run cpu-burn, and exits with the command', () => {
     const m = machine()
     const out = join(m.d, 'ran')
-    const r = m.run(['--cores', '2', '--', BASH, '-c', `echo yes > ${out}; exit 3`])
+    const r = m.run(['--cores', '2', '--', BASH, '-c', `echo yes > '${out}'; exit 3`])
     expect(r.status).toBe(3)
-    expect(m.lockLog()).toBe(`cpu-burn -- ${CB} --cores 2 --seconds 600 -- ${BASH} -c echo yes > ${out}; exit 3\n`)
+    expect(m.lockLog()).toBe(`cpu-burn -- ${CB} --cores 2 --seconds 600 -- ${BASH} -c echo yes > '${out}'; exit 3\n`)
     expect(readFileSync(out, 'utf8')).toBe('yes\n')
     expect(r.stderr).toContain('cpu-burn: 2 burners')
   })

@@ -1,3 +1,4 @@
+// gate-reads: .claude/settings.json
 // A session can unset CLAUDECODE and the worker nonce, so the installer's own refusal of a session is not the guard. The guard hook is: it
 // denies any command whose text names install.sh, bar its plan (which carries an old agent folder: a kit upgrade, a repair, the app's hooks), and
 // `talos-app repair-agent-folder` however they are spelled (an environment prefix, a path, a shell, a runner). The plan runs (no --apply)

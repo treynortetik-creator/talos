@@ -1,3 +1,4 @@
+// gate-reads: apps/relay/src/core/hub-app-frames.ts
 // "Behind the curtain" through the REAL relay hub: a signed `thread.trace.request` from the paired own app reaches the Mac, and the answer
 // comes back to the asking socket only. The request had no case in the hub's app-frame switch, so the real relay dropped it while the
 // testkit's fake passed it on (found by frame-table-fake-vs-real). The last test keeps the switch and the protocol's list of signed reads

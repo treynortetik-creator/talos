@@ -8,6 +8,7 @@ import tempfile
 os.environ["HOME"] = tempfile.mkdtemp(prefix="chronos-review-home-")      # never the real HOME (set before chronoslib is imported)
 
 import json  # noqa: E402
+import shlex  # noqa: E402
 import signal  # noqa: E402
 import subprocess  # noqa: E402
 import sys  # noqa: E402
@@ -206,7 +207,7 @@ class R8HeadlessRunsInheritTheCallersEnvironment(unittest.TestCase):
         e = Env([job("alpha", time="09:00")])
         dump = os.path.join(e.tmp, "envdump.txt")
         fake = os.path.join(e.tmp, "envclaude.sh")
-        open(fake, "w").write("#!/bin/bash\nenv > %s\necho '{\"type\":\"system\"}'\n" % dump)
+        open(fake, "w").write("#!/bin/bash\nenv > \"%s\"\necho '{\"type\":\"system\"}'\n" % dump)
         os.chmod(fake, 0o755)
         c = json.load(open(e.cfg_path))
         c["claude_bin"] = fake

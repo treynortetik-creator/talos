@@ -1,3 +1,4 @@
+// gate-reads: packages/protocol/fixtures/frames/*
 // How a turn ended, in a push (owner roadmap #2): the outcome on a reply changes the fixed text's verb ("Done in General") and
 // the start of the sealed body ("Done: {first line}"). No outcome, or one this build does not know: today's words, unchanged.
 import { readFileSync } from 'node:fs'

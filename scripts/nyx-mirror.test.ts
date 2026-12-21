@@ -1,10 +1,10 @@
 // scripts/nyx-mirror.sh against scratch repos only: a "talos" repo with apps/nyx history plus other files, and a bare "mirror".
 import { execFileSync, spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
+import { spaceFreeTmp } from './space-free-tmp.ts'
 
 const script = join(dirname(fileURLToPath(import.meta.url)), 'nyx-mirror.sh')
 const roots: string[] = []
@@ -15,7 +15,7 @@ afterEach(() => {
 
 // linked: every path the test uses goes through a symlink to the real temp dir, as macOS /var -> /private/var does
 function setup(opts: { linked?: boolean } = {}) {
-  const real = mkdtempSync(join(tmpdir(), 'nyxmirror-'))
+  const real = mkdtempSync(join(spaceFreeTmp(), 'nyxmirror-'))
   roots.push(real)
   let root = real
   if (opts.linked) {

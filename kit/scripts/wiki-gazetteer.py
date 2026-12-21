@@ -416,14 +416,20 @@ def has_personal_segment(rel: str) -> bool:
 
 
 def stored_file_ok(path: str) -> bool:
-    """True when the file at `path` was written by this exclusion format and lists no personal/ note. A missing,
+    """True when the file at `path` was written by this exclusion format and lists no personal/ note and no note that has since gone. A missing,
     unreadable or older file is NOT ok, so --if-stale and --check rebuild it even if no note is newer."""
     try:
         with open(path, encoding="utf-8") as fh:
             g = json.load(fh)
         if not isinstance(g, dict) or g.get("format") != FORMAT_VERSION or not isinstance(g.get("notes"), list):
             return False
-        return not any(has_personal_segment(str(n.get("p", ""))) for n in g["notes"] if isinstance(n, dict))
+        rows = [n for n in g["notes"] if isinstance(n, dict)]
+        if any(has_personal_segment(str(n.get("p", ""))) for n in rows):
+            return False
+        if g.get("source") != "bridge":
+            # a listed note that is gone (deleted, or renamed: a rename keeps its mtime, so no note looks newer) makes the file stale (#761)
+            return all(os.path.isfile(os.path.join(REPO, str(n.get("p", "")))) for n in rows)
+        return True
     except (OSError, ValueError):
         return False
 

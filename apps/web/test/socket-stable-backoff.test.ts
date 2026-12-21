@@ -217,3 +217,29 @@ describe('a blip, and a person tapping Retry', () => {
     expect(wait()).toBe(1000)
   })
 })
+
+describe('the default cap', () => {
+  it('no redial wait goes over 15 s plus the jitter, and the early steps are unchanged', () => {
+    client.close()
+    sockets = resetFakeSockets()
+    // No maxMs and no baseMs: the defaults. random 1 is the top of the jitter (x1.25).
+    client = createSocketClient({
+      storage: createMemoryStorage(),
+      wsUrl: 'ws://fake.invalid/ws',
+      WebSocketImpl: FakeWs as unknown as typeof WebSocket,
+      backoff: { random: () => 1 },
+      isOnline: () => true,
+      now: () => Date.now(),
+    })
+    return client.ensureDevice().then(async () => {
+      await client.start({ pinned: true })
+      const waits = Array.from({ length: 9 }, () => flap(0))
+      // the early steps grow (the first one after a ready link is the quick redial from 3bc7b3b65), each under the cap
+      const early = waits.slice(0, 4)
+      for (let n = 1; n < early.length; n++) expect(early[n]).toBeGreaterThanOrEqual(early[n - 1] as number)
+      for (const w of early) expect(w).toBeLessThanOrEqual(15_000)
+      for (const w of waits) expect(w).toBeLessThanOrEqual(15_000 * 1.25)
+      expect(waits.at(-1)).toBe(15_000 * 1.25)
+    })
+  })
+})

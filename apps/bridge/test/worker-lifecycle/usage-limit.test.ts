@@ -1,3 +1,4 @@
+// gate-reads: apps/bridge/src/*
 // The thread-session manager (P3d2) on a fake host and a fake clock: start, ready, live, park, stop, crash, wakes, the
 // session-not-saved rule. Temp Talos home for the shared files; nothing is launched.
 // Scenarios: a usage limit and the park skip. Each one's effects are compared with its golden trace (trace.ts); the hooks are scenario-hooks.ts.

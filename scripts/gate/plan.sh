@@ -71,7 +71,7 @@ reaches_bridge_suite() { # 0 when a change to `f` runs the whole bridge suite (t
 }
 reader_pools() { # GUARDS, the guards over test files, and READERS_POOL, every test file (for file_readers)
   # shellcheck disable=SC2086
-  GUARDS="$(grep -rlE --include='*.test.ts' '^// gate-reads:' $VITEST_ROOTS apps/bridge/test 2>/dev/null)"
+  GUARDS="$(grep -rlE --include='*.test.ts' --include='*.test.tsx' '^// gate-reads:' $VITEST_ROOTS apps/bridge/test 2>/dev/null)"
   # shellcheck disable=SC2086
   READERS_POOL="$(find $VITEST_ROOTS apps/bridge/test \( -name node_modules -prune \) -o \( -name '*.test.ts' -o -name '*.test.tsx' \) -type f -print 2>/dev/null)"
 }

@@ -33,6 +33,7 @@ export const FILES_TEXT = {
   crumbs: 'File path',
   siblings: (dir: string) => `Files in ${dir || 'the folder'}`,
   lineOutOfRange: (line: number, total: number) => `Line ${line} is past the end of this file, which has ${total}.`,
+  lineNotShown: (line: number) => `Line ${line} is past the part of this file shown here.`,
   close: 'Close Files',
   offline: "Your Mac is offline, so its files can't be shown.",
   moreCount: FILES_WORDING.more,

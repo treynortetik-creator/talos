@@ -1,3 +1,4 @@
+// gate-reads: apps/bridge/src/*
 // The owner's computer in every sentence that names it (owner-words.ts, Pantheon's no-Mac-words pass): the Mac's sentences are
 // unchanged (the rest of the suite pins them, with the tests' computer pinned to the Mac in preload.ts); no Linux or Windows
 // sentence says "Mac"; a Windows sentence never gives a command to run; and the sentences really follow the computer.

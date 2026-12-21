@@ -3159,3 +3159,35 @@ describe('reply debt at the end of a thread turn (#2058)', () => {
     expect(state(r, home, 'm_fg')).toBe('nudged')
   })
 })
+
+describe('HUNT: an SDK thread at its plan usage limit', () => {
+  it('is not told to send a message in a minute when the limit resets hours away', async () => {
+    const r = mk()
+    await r.runner.notify('trip')
+    await flush()
+    const c = r.sdk.last()
+    const resetsAt = Math.floor(r.clock.now() / 1000) + 4 * 3600
+    // what Claude Code sends at a 5-hour limit: a rejected rate_limit_event, then the turn's result with HTTP 429
+    c.say({
+      type: 'rate_limit_event',
+      session_id: SID(1),
+      rate_limit_info: { status: 'rejected', resetsAt, rateLimitType: 'five_hour', isUsageOverage: false },
+    })
+    c.say({
+      type: 'result',
+      subtype: 'success',
+      is_error: true,
+      api_error_status: 429,
+      terminal_reason: 'completed',
+      result: "You've hit your limit · resets 4pm",
+      session_id: SID(1),
+      errors: [],
+    })
+    await flush()
+    const said = r.posts.map(([, t]) => t).filter((t) => t.includes('stopped'))
+    expect(said.length).toBe(1)
+    expect(said[0]).not.toContain('in a minute')
+    expect(said[0]).toContain('5-hour')
+    expect(said[0]).toContain('4 hours')
+  })
+})

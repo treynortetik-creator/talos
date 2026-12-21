@@ -777,9 +777,9 @@ BRIDGE_HOME="${TALOS_APP_HOME:-$HOME/.config/talos/app}"; [ "${BRIDGE_HOME#/}" !
 # the agent folder shell-quoted: pasted as printed, a path with a space stays one argument
 BRIDGE_CMD="apps/bridge/scripts/install.sh --agent-dir $(printf '%q' "$AGENT_DIR") --relay-url https://<your relay host>"
 if [ "$DRY" = 1 ]; then
-  plan "talos-app install-mcp --agent-dir $AGENT_DIR   (writes $AGENT_DIR/.mcp.json)"
-  if [ -n "$RELAY_URL" ]; then plan "bash apps/bridge/scripts/install.sh --agent-dir $AGENT_DIR --relay-url $RELAY_URL   (creates the bridge key and settings in $BRIDGE_HOME; prints the BRIDGE_PUBKEY= line for Railway)"
-  elif [ ! -f "$BRIDGE_HOME/bridge.env" ] && [ ! -f "$BRIDGE_HOME/config.json" ]; then plan "bash apps/bridge/scripts/install.sh --agent-dir $AGENT_DIR   (no relay yet: settings and the talos-app command only, no bridge key; the relay is a later step: $BRIDGE_CMD)"; fi
+  plan "talos-app install-mcp --agent-dir $(printf '%q' "$AGENT_DIR")   (writes $AGENT_DIR/.mcp.json)"
+  if [ -n "$RELAY_URL" ]; then plan "bash apps/bridge/scripts/install.sh --agent-dir $(printf '%q' "$AGENT_DIR") --relay-url $RELAY_URL   (creates the bridge key and settings in $BRIDGE_HOME; prints the BRIDGE_PUBKEY= line for Railway)"
+  elif [ ! -f "$BRIDGE_HOME/bridge.env" ] && [ ! -f "$BRIDGE_HOME/config.json" ]; then plan "bash apps/bridge/scripts/install.sh --agent-dir $(printf '%q' "$AGENT_DIR")   (no relay yet: settings and the talos-app command only, no bridge key; the relay is a later step: $BRIDGE_CMD)"; fi
 else
   OUT="$("${CLI[@]}" install-mcp --agent-dir "$AGENT_DIR" 2>&1)" || { printf '%s\n' "$OUT" >&2; fail 1 "talos-app install-mcp failed."; }
   case "$OUT" in
@@ -983,7 +983,7 @@ if [ "${VERIFY_WARNED:-0}" -gt 0 ] 2>/dev/null; then say "Also: $([ "$VERIFY_WAR
 cat <<EOF
 
 What next:
-  Start:     $LAUNCH      (it loads the Talos mod and the channel; while the Mac app runs the agent, start it from the app, or run TALOS_EVEN_WITH_APP=1 $LAUNCH)
+  Start:     $(printf '%q' "$LAUNCH")      (it loads the Talos mod and the channel; while the Mac app runs the agent, start it from the app, or run TALOS_EVEN_WITH_APP=1 $(printf '%q' "$LAUNCH"))
 EOF
 if [ "$WANT_APP" = 1 ]; then
   printf '  Mac app:   open ~/Applications/Talos.app   (the same agent; it keeps it running and can start at login)\n'

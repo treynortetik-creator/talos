@@ -4,7 +4,7 @@
 // Files over LARGE_BYTES are cut into chunks (markdownDoc.ts) and drawn one chunk at a time as the reader scrolls.
 import type { AttachmentRefT } from '@talos-app/protocol'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import type { MdImages } from '../../lib/markdown.ts'
+import { type MdImages, parseMarkdown } from '../../lib/markdown.ts'
 import { markdownDefinitions, withMarkdownDefinitions } from '../../lib/markdownChunks.ts'
 import { cn } from '../../ui/cn.ts'
 import { IconClose, IconExpand } from '../../ui/icons.tsx'
@@ -12,7 +12,7 @@ import { OVERLAY_BOX_CLASS, useFrameOverlay } from '../../ui/SandboxedFrame.tsx'
 import { fileTarget, PinButton } from '../files/pins.tsx'
 import { Markdown } from './Markdown.tsx'
 import { MediaStatus } from './MediaStatus.tsx'
-import { type Chunk, type Heading, LARGE_BYTES, siblingImages, splitDoc } from './markdownDoc.ts'
+import { type Chunk, type Heading, isOutlineHeading, LARGE_BYTES, siblingImages, splitDoc } from './markdownDoc.ts'
 import { MD_TEXT } from './markdownViewerText.ts'
 import { mediaUrl, removedAfterDays, useMediaGate } from './media.ts'
 
@@ -42,12 +42,28 @@ export function useDocText(url: string, enabled: boolean) {
 }
 
 /** Gives the headings of a drawn chunk the ids the outline jumps to (kept if the markup is redrawn, e.g. when maths loads). */
-function useHeadingIds(box: React.RefObject<HTMLElement | null>, prefix: string, entries: Heading[], on: boolean) {
+function useHeadingIds(
+  box: React.RefObject<HTMLElement | null>,
+  prefix: string,
+  entries: Heading[],
+  on: boolean,
+  source: string,
+) {
   useEffect(() => {
     const el = box.current
     if (!el || !on) return
+    let parsed: ReturnType<typeof parseMarkdown> | undefined
     const assign = () => {
-      const dom = Array.from(el.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6'))
+      let dom = Array.from(el.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6'))
+      // A heading inside a quote or a list item may or may not be an outline entry (`> ## x` is not, an indented `## x` in an item
+      // is). Only then is the source read again, by the same parser that drew it, to leave out the ones Contents does not list.
+      if (dom.some((h) => h.closest('blockquote,li'))) {
+        parsed ??= parseMarkdown(source).filter((t) => t.type === 'heading_open')
+        if (parsed.length === dom.length) {
+          const lines = source.split('\n')
+          dom = dom.filter((_, i) => isOutlineHeading(lines, (parsed?.[i]?.map as [number, number] | null) ?? null))
+        }
+      }
       let at = 0
       for (const h of entries) {
         while (at < dom.length && dom[at]?.tagName !== `H${h.level}`) at++
@@ -61,7 +77,7 @@ function useHeadingIds(box: React.RefObject<HTMLElement | null>, prefix: string,
     const mo = new MutationObserver(assign)
     mo.observe(el, { childList: true, subtree: true })
     return () => mo.disconnect()
-  }, [box, prefix, entries, on])
+  }, [box, prefix, entries, on, source])
 }
 
 function ChunkView({
@@ -83,8 +99,8 @@ function ChunkView({
   definitions: string
 }) {
   const box = useRef<HTMLDivElement>(null)
-  useHeadingIds(box, prefix, entries, mode === 'rendered')
   const drawn = useMemo(() => withMarkdownDefinitions(chunk.text, definitions, n), [chunk.text, definitions, n])
+  useHeadingIds(box, prefix, entries, mode === 'rendered', drawn)
   return (
     <div ref={box} data-chunk={n}>
       {mode === 'source' ? (

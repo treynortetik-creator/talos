@@ -1,3 +1,4 @@
+// gate-reads: apps/bridge/src/*
 // The product names its own syncing for the bridge's SQLite files (src/sqlite-sync.ts): synchronous = FULL, fullfsync and
 // checkpoint_fullfsync ON, the same literal value on every platform (Bun's bundled SQLite on Linux and the system SQLite Bun uses
 // on macOS have different defaults, so a default is never trusted). Only the bridge's test run then lowers synchronous to NORMAL

@@ -69,6 +69,17 @@ printf '# STATE\n\n## HARD DATES\n| What | Date |\n|---|---|\n| File the quarter
 out="$(S)"; <<<"$out" head -1 | grep -q 'needs attention' && <<<"$out" grep -q 'overdue' && <<<"$out" grep -q 'tax payment.*\[4d overdue\]' && ok "state-sweep: a past hard date is listed as overdue and the headline says 'needs attention'" || no "overdue hard date missed" "$out"
 printf '# STATE\n\n## HARD DATES\n| What | Date |\n|---|---|\n| Passport renewal appointment | 2026-10-04 |\n' > "$A/memory/STATE.md"
 out="$(S)"; <<<"$out" head -1 | grep -q 'needs attention' && <<<"$out" grep -q 'Passport renewal.*\[in 2d\]' && ok "state-sweep: a date coming up alone makes the headline 'needs attention'" || no "coming-up date still reads 'nothing to do'" "$out"
+# a row with several dates counts as coming up when ANY date is in the window; the nearest upcoming one is shown (#1103)
+printf '# STATE\n\n## HARD DATES\n- Design review 2026-10-03, launch 2026-11-15\n' > "$A/memory/STATE.md"
+out="$(S)"; <<<"$out" grep -q 'Design review.*\[in 1d\]' && ok "state-sweep: a row with a near date and a later date still shows the near one as coming up" || no "near date hidden by a later date on the same row" "$out"
+printf '# STATE\n\n## HARD DATES\n- Launch 2026-11-15, review 2026-10-05, kickoff 2026-10-03\n' > "$A/memory/STATE.md"
+out="$(S)"; <<<"$out" grep -q 'Launch.*\[in 1d\]' && ! <<<"$out" grep -q '\[in 3d\]' && ok "state-sweep: a row with several upcoming dates shows the nearest, in any order" || no "nearest upcoming date not chosen" "$out"
+printf '# STATE\n\n## HARD DATES\n- Rent 2026-09-20, inspection 2026-10-04, lease end 2026-12-31\n' > "$A/memory/STATE.md"
+out="$(S)"; <<<"$out" grep -q 'inspection.*\[in 2d\]' && ! <<<"$out" grep -q 'overdue' && ok "state-sweep: a row mixing a past and a future date is coming up, not overdue" || no "mixed past and future row mishandled" "$out"
+printf '# STATE\n\n## HARD DATES\n- Rent due 2026-09-20 and 2026-09-25\n' > "$A/memory/STATE.md"
+out="$(S)"; <<<"$out" grep -q '\[7d overdue\]' && ! <<<"$out" grep -q 'coming up' && ok "state-sweep: a row whose dates are all past is overdue by its newest date and not coming up" || no "all-past row mishandled" "$out"
+printf '# STATE\n\n## HARD DATES\n- Year-end close 2027-01-03, audit 2027-02-20\n' > "$A/memory/STATE.md"
+out="$( cd "$A" && python3 scripts/state-sweep.py --today 2026-12-30 )"; <<<"$out" grep -q 'Year-end close.*\[in 4d\]' && ok "state-sweep: a date in early January is coming up from late December" || no "year rollover missed" "$out"
 printf '# STATE\n\n## HARD DATES\n| What | Date |\n|---|---|\n| Old tax payment, done | 2026-09-28 |\n| Q3 estimated tax: paid | 2026-09-15 |\n| Board deck submitted | 2026-09-16 |\n| Conference (cancelled) | 2026-09-17 |\n| Visa form filed | 2026-09-18 |\n| Invoice sent | 2026-09-19 |\n| Summit attended | 2026-09-20 |\n| Hotel booked | 2026-09-21 |\n| Lease closed | 2026-09-22 |\n| Gala (canceled) | 2026-09-23 |\n' > "$A/memory/STATE.md"
 out="$(S)"; <<<"$out" grep -q 'overdue' && no "a finished past hard date was called overdue" "$out" || ok "state-sweep: past hard dates that read paid, filed, submitted, sent, cancelled, canceled, attended, booked, done or closed are not overdue"
 printf '# STATE\n\n## HARD DATES\n| What | Date |\n|---|---|\n| Passport renewal must be done by | 2026-09-28 |\n| Report due by | 2026-09-29 |\n| Tax payment not done | 2026-09-30 |\n' > "$A/memory/STATE.md"
@@ -253,6 +264,7 @@ fi
 
 # the Apple Notes importer's unit tests (they build their own temp folders; nothing touches Notes)
 out="$(python3 -I "$KIT/scripts/tests/test_apple_notes_pull.py" 2>&1)"; [ "$?" = 0 ] && ok "apple-notes-pull: unit tests pass" || no "apple-notes-pull unit tests failed" "$(tail -5 <<<"$out")"
+out="$(python3 -I "$KIT/scripts/tests/test_gazetteer_removed_note.py" 2>&1)"; [ "$?" = 0 ] && ok "wiki-gazetteer: a removed or renamed note leaves the index (#761)" || no "wiki-gazetteer removed-note tests failed" "$(tail -5 <<<"$out")"
 
 export HOME="$REALHOME"
 echo "  extras: PASS $PASS FAIL $FAIL"

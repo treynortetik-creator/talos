@@ -147,7 +147,7 @@ refuse_mixed_overlap() {
 # Unmounted (not lazily: a share in use is not left writable behind its own removal), or already not mounted. A share whose
 # folder was deleted on Windows fails to mount at boot (nofail), so "not mounted" is not an error.
 unshare_at() {
-  $UMOUNT "$R$1" 2>/dev/null && return 0
+  "$UMOUNT" "$R$1" 2>/dev/null && return 0
   [ -f "$R/proc/mounts" ] && ! mounted_at "$1"
 }
 drop_line() {
@@ -165,11 +165,11 @@ change_mode() {
   local win="$1" at="$2" old="$3" mode="$4" new f
   new="$mode,${old#*,}"
   f="$(fstab_file)"
-  $UMOUNT "$R$at" ||
+  "$UMOUNT" "$R$at" ||
     die "could not unmount $win (a file in it may be open in the distro), so it stays $(mode_word "${old%%,*}"); close what uses it and try again"
-  if ! $MOUNT -t drvfs -o "$new" "$win" "$R$at"; then
+  if ! "$MOUNT" -t drvfs -o "$new" "$win" "$R$at"; then
     # the old mode back; if that fails too, say so (R3-6): it is not mounted now, and fstab still has the old line
-    $MOUNT -t drvfs -o "$old" "$win" "$R$at" ||
+    "$MOUNT" -t drvfs -o "$old" "$win" "$R$at" ||
       die "could not mount $win $(mode_word "$mode"), nor $(mode_word "${old%%,*}") again: it is not mounted now; fstab still shares it $(mode_word "${old%%,*}"), so it comes back so when the distro restarts"
     die "could not mount $win $(mode_word "$mode"); it is mounted $(mode_word "${old%%,*}") again, as before"
   fi
@@ -258,6 +258,15 @@ folder_add() {
     at="${existing%% *}"
     opts="${existing#* }"
     if [ "${opts%%,*}" = "$mode" ]; then
+      # recorded in fstab but not in the live mount table (a failed boot mount, a manual unmount): mount it again, with the
+      # saved options, and never say "shared" if that fails (#826)
+      if [ -f "$R/proc/mounts" ] && ! mounted_at "$at"; then
+        mkdir -p "$R$at"
+        "$MOUNT" -t drvfs -o "$opts" "$win" "$R$at" ||
+          die "could not mount $win again at $at (is it there, and a folder?); it is still recorded but not mounted"
+        printf 'mounted %s again (%s)\n%s\n' "$win" "$(mode_word "$mode")" "$at"
+        return
+      fi
       echo "already shared ($(mode_word "$mode"))"
       echo "$at"
       return
@@ -282,7 +291,7 @@ folder_add() {
   opts="$mode,metadata,nofail,uid=$OWN_UID,gid=$OWN_GID,umask=022,fmask=011"
   # mounted first: fstab gets the line only for a folder that mounts, so a bad one is never left for every start to trip on
   mkdir -p "$R$at"
-  if ! $MOUNT -t drvfs -o "$opts" "$win" "$R$at"; then
+  if ! "$MOUNT" -t drvfs -o "$opts" "$win" "$R$at"; then
     rmdir "$R$at" 2>/dev/null || true
     die "could not mount $win (is it there, and a folder?); nothing was changed"
   fi
@@ -290,7 +299,7 @@ folder_add() {
   if ! { cp -p "$f" "$f.talos-tmp" && last="$(tail -c 1 "$f.talos-tmp")" &&
     printf '%s%s\n' "${last:+$'\n'}" "$src $at drvfs $opts 0 0" >>"$f.talos-tmp" && mv "$f.talos-tmp" "$f"; }; then
     rm -f "$f.talos-tmp" || true
-    $UMOUNT "$R$at" 2>/dev/null ||
+    "$UMOUNT" "$R$at" 2>/dev/null ||
       die "could not record the share in fstab or unmount $at; it may still be mounted"
     rmdir "$R$at" 2>/dev/null || true
     die "could not record the share in fstab; it was unmounted again"

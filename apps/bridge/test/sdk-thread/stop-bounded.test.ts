@@ -159,7 +159,8 @@ describe('a bounded stop', () => {
       await stopping
       expect(groupGone(leader)).toBe(true)
       expect(x.w.runner.stateOf('trip')).toBe('off')
-      expect(x.audits.some(([event]) => event === 'sdk_descendants_deferred')).toBe(scenario !== 'no identities')
+      // a table that could not be read is read again later, even with nothing recorded: the jobs that carry the marker are looked for then (#1663)
+      expect(x.audits.some(([event]) => event === 'sdk_descendants_deferred')).toBe(true)
       rows = [{ pid: 1, ppid: 0, pgid: 1, started: 'init' }]
       await watch.poll()
       expect(fileSdkStore(x.home).load().trip?.owed).toBe(true)

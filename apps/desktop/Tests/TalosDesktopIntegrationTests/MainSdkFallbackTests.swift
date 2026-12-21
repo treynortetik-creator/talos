@@ -135,6 +135,75 @@ struct MainSdkFallbackTests {
     #expect(r.wait(10) { r.phonePosts.contains { $0.contains("claude-gone") && $0.contains("not there") } }, "\(r.phonePosts)")
   }
 
+  // MARK: the helper is made current before a switch (#1806)
+
+  /// A recorder for the switch's helper check: what it answers now, and how many times it was asked.
+  final class Prep: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _answer = SdkSwitchPrep.ready, _asked = 0
+    var answer: SdkSwitchPrep { get { lock.withLock { _answer } } set { lock.withLock { _answer = newValue } } }
+    var asked: Int { lock.withLock { _asked } }
+    func ask() -> SdkSwitchPrep { lock.withLock { _asked += 1; return _answer } }
+  }
+
+  private func prepRig(_ prep: Prep) throws -> Rig {
+    let r = try Rig(.direct, scenario: "idle.sh") { $0.args = ["--dangerously-skip-permissions"] }
+    r.tuneOptions = { $0.readsMainRuntime = true }
+    r.makeSupervisor()
+    r.sup.setSdkSwitchPrep { prep.ask() }
+    r.sup.drain()
+    try setRuntime(r, "cli")
+    return r
+  }
+
+  /// R1-4/R1-3: the check runs at the start of the switch, before the pane is held or stopped, and an idle pane (no start request ever follows) too.
+  @Test func theHelperIsCheckedBeforeThePaneStopsAndBeforeMainSettlesOnTheSdk() throws {
+    let prep = Prep()
+    prep.answer = .busy  // holds the switch, so the look at what happened before the answer is stable
+    let r = try prepRig(prep)
+    defer { r.teardown() }
+    runningFirstStart(r)
+    let pid = try #require(r.sup.status.childPid)
+    try setRuntime(r, "sdk")
+    settle(r, 3)
+    #expect(prep.asked >= 1 && alive(pid) && !r.audit.contains("main_runtime_switch"), "asked first, pane still up: \(r.audit)")
+    prep.answer = .ready
+    #expect(r.wait(30) { settle(r, 1); return r.sup.status.mainRuntime == .sdk && r.phase() == .idle }, "\(r.phase()), \(r.audit)")
+  }
+
+  /// R1-1: a helper that could not be restarted keeps Main on its pane, tells the owner once, and the next look asks again.
+  @Test func aRefusedHelperRestartKeepsThePaneAndTellsOnce() throws {
+    let prep = Prep()
+    prep.answer = .refused
+    let r = try prepRig(prep)
+    defer { r.teardown() }
+    runningFirstStart(r)
+    let pid = try #require(r.sup.status.childPid)
+    try setRuntime(r, "sdk")
+    settle(r, 12)
+    #expect(r.sup.status.mainRuntime == .cli && alive(pid) && r.starts.count == 1 && !r.audit.contains("main_runtime_switch"), "\(r.phase()), \(r.audit)")
+    #expect(prep.asked >= 2, "asked again, not a cached no")
+    #expect(r.phonePosts.filter { $0.contains("older code") }.count == 1, "said once: \(r.phonePosts)")
+    prep.answer = .ready
+    #expect(r.wait(30) { settle(r, 1); return r.sup.status.mainRuntime == .sdk && r.phase() == .idle }, "goes through once the helper is current: \(r.audit)")
+  }
+
+  /// R1-2: SDK work in a turn holds the switch (the pane stays), and the owner is told once; it goes on when quiet.
+  @Test func aBusyHelperHoldsTheSwitchUntilQuiet() throws {
+    let prep = Prep()
+    prep.answer = .busy
+    let r = try prepRig(prep)
+    defer { r.teardown() }
+    runningFirstStart(r)
+    let pid = try #require(r.sup.status.childPid)
+    try setRuntime(r, "sdk")
+    settle(r, 40)
+    #expect(r.sup.status.mainRuntime == .cli && alive(pid) && !r.audit.contains("main_runtime_switch"), "\(r.audit)")
+    #expect(r.phonePosts.filter { $0.contains("turn") && $0.contains("helper") }.count == 1, "said once: \(r.phonePosts)")
+    prep.answer = .ready
+    #expect(r.wait(30) { settle(r, 1); return r.sup.status.mainRuntime == .sdk && r.phase() == .idle }, "\(r.audit)")
+  }
+
   // MARK: the way back when the SDK gives up
 
   private func onTheSdk(_ r: Rig) {

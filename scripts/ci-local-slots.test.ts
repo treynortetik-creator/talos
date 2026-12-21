@@ -2,7 +2,16 @@
 // queue + head re-resolve end to end with a local "origin", a fake `gh` that records the statuses it is asked to post,
 // and a job name that does not exist (so the run is quick and posts pending + failure).
 import { type ChildProcess, execFileSync, spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -467,7 +476,7 @@ describe('ci-local.sh queued runs', () => {
     expect(await run.done).toBe(0)
     const probe = readFileSync(join(r.home, 'probe'), 'utf8').trim()
     expect(probe).toMatch(/tmp=.*\/talos-ci-s1 pw=4873 slot=1 marker=1$/)
-    const tmp = probe.match(/tmp=(\S+)/)?.[1] ?? ''
+    const tmp = probe.match(/tmp=(.*) pw=/)?.[1] ?? '' // the path may hold a space (the hostile lane's TMPDIR does)
     expect(existsSync(tmp)).toBe(false)
   }, 30_000)
 
@@ -482,7 +491,7 @@ describe('ci-local.sh queued runs', () => {
     )
     writeFileSync(copy, body)
     expect(await r.ciLocal('--ref', 'HEAD', '--jobs', 'probe', '--no-status').done).toBe(0)
-    const tmp = readFileSync(join(r.home, 'probe'), 'utf8').match(/tmp=(\S+)/)?.[1] ?? ''
+    const tmp = readFileSync(join(r.home, 'probe'), 'utf8').match(/^tmp=(.*)$/m)?.[1] ?? ''
     expect(tmp).toContain('talos-ci-s1')
     expect(existsSync(tmp)).toBe(false)
     expect(await r.ciLocal('--ref', 'HEAD', '--jobs', 'probe', '--no-status').done).toBe(0)
@@ -497,10 +506,13 @@ describe('ci-local.sh queued runs', () => {
     )
     writeFileSync(copy, body)
     expect(await r.ciLocal('--ref', 'HEAD', '--jobs', 'probe', '--no-status').done).toBe(0)
-    const tmp = readFileSync(join(r.home, 'probe'), 'utf8').match(/tmp=(\S+)/)?.[1] ?? ''
+    const tmp = readFileSync(join(r.home, 'probe'), 'utf8').match(/^tmp=(.*)$/m)?.[1] ?? ''
     mkdirSync(join(tmp, 'stale', 'kit'), { recursive: true })
     writeFileSync(join(tmp, 'stale', 'kit', 'f'), '')
-    spawnSync('chmod', ['-R', 'a-w', join(tmp, 'stale')])
+    // read-only all the way down, as `chmod -R a-w` leaves it (no child process: the bridge-spawn guard reads every spawn)
+    chmodSync(join(tmp, 'stale', 'kit', 'f'), 0o444)
+    chmodSync(join(tmp, 'stale', 'kit'), 0o555)
+    chmodSync(join(tmp, 'stale'), 0o555)
     expect(await r.ciLocal('--ref', 'HEAD', '--jobs', 'probe', '--no-status').done).toBe(0)
     expect(existsSync(join(tmp, 'stale'))).toBe(false)
   }, 30_000)

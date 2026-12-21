@@ -9,6 +9,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -28,7 +29,7 @@ afterEach(() => {
 
 type Opt = { loaded?: boolean; marker?: boolean; env?: Record<string, string> }
 function rig(o: Opt = {}) {
-  const root = mkdtempSync(join(tmpdir(), 'lfence-'))
+  const root = mkdtempSync(join(realpathSync(tmpdir()), 'lfence-')) // no link in the path: a case-changed spelling of it cannot be followed through one
   made.push(root)
   const home = join(root, 'home')
   const bin = join(root, 'bin')
@@ -142,7 +143,7 @@ describe('live-fence.sh', () => {
 
   const mut = (n: string, f: (r: ReturnType<typeof rig>) => string) => [n, f] as const
   it.each([
-    mut('the launchd job is booted out', (r) => `rm ${r.st}/pid`),
+    mut('the launchd job is booted out', (r) => `rm "${r.st}/pid"`),
     mut('the app config changes', (r) => `echo x >> "${r.home}/Library/Application Support/Talos/desktop.json"`),
   ])('ALERT (exit 67) when %s, with restore steps and never the config contents', (_n, mutate) => {
     const r = rig({ loaded: true })
@@ -156,13 +157,13 @@ describe('live-fence.sh', () => {
   })
 
   it.each([
-    mut('the launchd job restarts under a new pid', (r) => `echo 5000 > ${r.st}/pid`),
-    mut('the bridge process is replaced', (r) => `echo '9999 bun apps/bridge/src/server.ts' > ${r.st}/children`),
+    mut('the launchd job restarts under a new pid', (r) => `echo 5000 > "${r.st}/pid"`),
+    mut('the bridge process is replaced', (r) => `echo '9999 bun apps/bridge/src/server.ts' > "${r.st}/children"`),
     mut(
       'the bridge is a grandchild elsewhere (found by its command line, not as a child)',
-      (r) => `echo '777 bun /x/apps/bridge/src/cli.ts supervise' > ${r.st}/children`,
+      (r) => `echo '777 bun /x/apps/bridge/src/cli.ts supervise' > "${r.st}/children"`,
     ),
-    mut('a password dialog appears (the owner answering Touch ID)', (r) => `touch ${r.st}/dialog`),
+    mut('a password dialog appears (the owner answering Touch ID)', (r) => `touch "${r.st}/dialog"`),
   ])('only a warning, the command status stands, when %s', (_n, mutate) => {
     const r = rig({ loaded: true })
     const x = r.run(['sh', '-c', `${mutate(r)}; exit 4`])
@@ -176,7 +177,7 @@ describe('live-fence.sh', () => {
     const x = r.run([
       'sh',
       '-c',
-      `echo '4243 bun apps/bridge/src/cli.ts' > ${r.st}/children; echo '5555 claude' >> ${r.st}/children`,
+      `echo '4243 bun apps/bridge/src/cli.ts' > "${r.st}/children"; echo '5555 claude' >> "${r.st}/children"`,
     ])
     expect(x.status).toBe(0)
     expect(x.stderr).not.toContain('ALERT')

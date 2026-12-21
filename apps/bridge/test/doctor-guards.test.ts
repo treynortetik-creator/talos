@@ -1,3 +1,4 @@
+// gate-reads: kit/hooks/*
 // talos-app doctor's guard-timeout row: ok with none (or no file), a warning with the count and hooks for timeouts in the last 7 days.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'

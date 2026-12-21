@@ -41,7 +41,7 @@ A run used to start every job for every commit, so a one-line docs change waited
 | `packages/protocol`, `packages/testkit`, `scripts/`, `pnpm-lock.yaml`, root config, or any path not in this table | all five                      |
 | `apps/nyx` only (its source and its two npm locks)                                                                | nyx alone                     |
 
-The `nyx` job is a sixth, outside the five: it is selected only by a path under `apps/nyx` (alone, it skips check, mod and image; with other paths it is added to what they select), runs `npm ci` in `apps/nyx` and `apps/nyx/web`, then Nyx's typecheck and tests against a Postgres the machine already runs, named by `NYX_TEST_ADMIN_URL` (no default: the job fails at once without it). It is never in a default run for a Talos-only change. Only a machine with `NYX_TEST_ADMIN_URL` set (the runners set up for it) puts nyx in a default run or the plan, so any other machine neither runs nor posts `local-ci/nyx`, and the verdict never waits for it; a run that names `--jobs nyx` without the variable still fails at once. On such a machine a change under `apps/nyx` alone leaves nothing else to select, so the six run as for a run that cannot plan.
+The `nyx` job is a sixth, outside the five: it is selected only by a path under `apps/nyx` (alone, it skips check, mod and image; with other paths it is added to what they select), runs `npm ci` in `apps/nyx` and `apps/nyx/web`, then Nyx's typecheck and tests against a Postgres the machine already runs, named by `NYX_TEST_ADMIN_URL` (no default: the job fails at once without it). It is never in a default run for a Talos-only change. Only a machine with `NYX_TEST_ADMIN_URL` set (the runners set up for it) puts nyx in a default run or the plan, so any other machine neither runs nor posts `local-ci/nyx`, and the verdict never waits for it; a run that names `--jobs nyx` without the variable still fails at once. A `ci-runner.yml` dispatch may name `nyx` in `jobs` (alone or with the five), which is how a red `local-ci/nyx` on a release commit is requeued; it posts `local-ci/nyx` only, and on a tree without `apps/nyx` the job is "NOT RUN: no apps/nyx in this tree" (an error, never a pass). On such a machine a change under `apps/nyx` alone leaves nothing else to select, so the six run as for a run that cannot plan.
 
 Mobile does not read the web app: its `package.json` says the shell loads the relay origin and ships no web assets, and its tests do read `apps/web` (`apps/mobile/test/config.test.ts` reads `../../web/src`), which is harmless: the `check` job runs that test and is never skipped. `mod` and `image` are short (3 s and 15 to 30 s) and nothing here proves they can be dropped, so they always run. A change that
 spans classes runs the union: web and desktop together run check, desktop (+ mod, image). One unknown path anywhere in
@@ -404,6 +404,7 @@ gates waited a median 19 minutes for the heavy lock behind CI, and any bridge ch
   (`CI_NIGHTLY=1`) and in a release dispatch (`-f release=true`, `CI_RELEASE=1`, part of the run's settings key so a reuse never
   crosses it). Every other installer test stays in every run. A release dispatch marks `local-ci/check`'s text "(release)", and
   `release-publish.sh` and `publish-public.sh` accept a commit only with that mark or a green `nightly-ci/check` on it.
+  `TALOS_RACE_DENSE=1` (`race_dense` in `jobs-check.sh`) is set on check's bun test runs only under `CI_NIGHTLY=1` or `CI_HOSTILE=1` (those two are not exported to tests); the unpaced TOCTOU race in `apps/bridge/test/review-memory.test.ts` skips without it.
 
 Its personal-data step scans this change only: the changed files as they are on disk and the messages of its commits
 (`base..HEAD`), with the same rules, the private list included, so a hit refuses exactly as before. The full gate scans the
@@ -889,6 +890,7 @@ that sets them comes with phase A step 4.
 - `CI_OWNER_MACHINE=1` (Delphi): before its slot the run refuses, naming the reason, if the runner's user is an admin, can list
   the owner's home (`CI_LIVE_HOME`, default `/Users/$CI_LIVE_OWNER`), live folders or tmux folder (`CI_LIVE_TMUX`), has
   `claude` or `chronos` on `PATH`, or runs inside tmux.
+- `docker_up` on a Mac leaves a `colima-start` marker in the run's record only while a `colima start` it began runs, and only if `colima status` said the VM was down first. A reap (`ci_end_run`) stops that profile only if the marker is there and `docker info` still fails: a VM that is up and serving another run is never stopped.
 - `docker_up` on Linux starts rootless Docker with `systemctl --user start docker`; colima only on a Mac.
 
 Self-hosted jobs check the workspace filesystem before checkout or job work (not the close, inbox, relays and green jobs,

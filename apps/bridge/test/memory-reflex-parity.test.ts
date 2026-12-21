@@ -1,3 +1,4 @@
+// gate-reads: kit/hooks/*
 // The TypeScript name matcher (memory/reflex.ts) must give exactly what the kit hook (kit/hooks/memory-reflex.py) gives, for
 // the same gazetteer and the same words: the same notes in the same order, and no note that is not named (zero wrong
 // pointers). Each case runs BOTH: the python hook as a subprocess (the way kit/scripts/test-memory-reflex.sh runs it) and

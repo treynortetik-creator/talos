@@ -1,3 +1,4 @@
+// gate-reads: apps/bridge/test/*.test.ts
 // scripts/gate.sh --fast: the pre-push gate that CI backs up. Of the bridge tests it runs the changed ones, the ones whose own
 // quoted relative paths name a changed bridge file (direct importers only), and the guards that read it; no browser, e2e or
 // old-client step at all (browser tests are cut, 2026-12-11). Anything on the keep-out list, or anything the scan cannot follow, runs the full gate
@@ -93,6 +94,7 @@ function repo() {
   put('apps/bridge/test/near.test.ts', "import { x } from '../src/cc.ts'\nconst s = 'c.ts'\n") // names c.ts, not ../src/c.ts
   put('apps/bridge/test/helpers.ts', "import { a } from '../src/a.ts'\n")
   put('apps/bridge/test/uses-helpers.test.ts', "import { h } from './helpers.ts'\n")
+  put('apps/web/test/guard.test.tsx', '// gate-reads: apps/web/src/*.css\nconst all = 1\n')
   put('apps/bridge/test/guard-reader.test.ts', '// gate-reads: apps/bridge/src/c.ts\nconst all = 1\n')
   git('add', '-A')
   git('commit', '-qm', 'base')
@@ -145,6 +147,13 @@ describe('gate.sh --fast: which bridge tests it picks', () => {
       '\tapps/bridge/test/dyn.test.ts',
       '\tapps/bridge/test/guard-reader.test.ts',
     ])
+  })
+
+  it('a .test.tsx guard with a gate-reads line is planned for a file it reads, as a .test.ts one is (the planner and the second count agree)', () => {
+    const r = repo()
+    r.commit({ 'apps/web/src/zzz-new.css': 'a {}\n' })
+    const plan = r.plan('--fast').lines
+    expect(plan).toContain('\tapps/web/test/guard.test.tsx')
   })
 
   it('a changed test helper runs the files that import that helper; a changed test runs itself', () => {
@@ -998,7 +1007,7 @@ describe('gate.sh plans every test that reads a changed file (90eda966 and bc690
     }
     // a corepack that answers --version and, for `enable --install-directory <dir> pnpm`, links <dir>/pnpm to itself
     const fakeCorepack = (version: string) =>
-      `#!/bin/bash\nif [ "$1" = "--version" ]; then echo ${version}; exit 0; fi\necho "corepack $*" >> ${log}\nln -s "$0" "$3/pnpm"\n`
+      `#!/bin/bash\nif [ "$1" = "--version" ]; then echo ${version}; exit 0; fi\necho "corepack $*" >> "${log}"\nln -s "$0" "$3/pnpm"\n`
     if (opts.cached) {
       mkdirSync(join(cache, 'bin'), { recursive: true })
       writeFileSync(join(cache, 'bin', 'corepack'), fakeCorepack(opts.cached), { mode: 0o755 })
@@ -1010,7 +1019,7 @@ describe('gate.sh plans every test that reads a changed file (90eda966 and bc690
         opts.npm === 'fails'
           ? 'exit 7'
           : `prefix=""; while [ $# -gt 0 ]; do [ "$1" = "--prefix" ] && prefix="$2"; shift; done\nmkdir -p "$prefix/bin"\ncp "${bin}/corepack-template" "$prefix/bin/corepack"\nchmod +x "$prefix/bin/corepack"`
-      writeFileSync(join(bin, 'npm'), `#!/bin/bash\necho "npm $*" >> ${log}\n${install}\n`, { mode: 0o755 })
+      writeFileSync(join(bin, 'npm'), `#!/bin/bash\necho "npm $*" >> "${log}"\n${install}\n`, { mode: 0o755 })
     }
     const r = spawnSync(join(bin, 'bash'), [join(root, 'scripts/corepack-install-tests.sh'), '--help'], {
       env: { PATH: bin, TALOS_COREPACK_DIR: cache },

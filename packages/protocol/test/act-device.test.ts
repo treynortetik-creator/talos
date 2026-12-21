@@ -1,3 +1,4 @@
+// gate-reads: packages/protocol/fixtures/act-device/*
 // The act-device certificate and a card Approve signed by the key it names: the committed vectors, then every way the chain
 // must refuse. Keys here are throwaway software keys; on a phone the act key lives in the Secure Enclave.
 import { readFileSync } from 'node:fs'

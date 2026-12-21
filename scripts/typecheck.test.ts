@@ -1,3 +1,4 @@
+// gate-reads: package.json apps/*/package.json packages/*/package.json e2e/package.json
 // scripts/typecheck.mjs: the one place that picks the compiler of every typecheck (the gate, CI, each package's `typecheck`).
 // Default tsgo (the native compiler); TALOS_TYPECHECK=tsc is the fallback. tsc exits 2 on type errors and tsgo exits 1: both are a failure.
 import { spawnSync } from 'node:child_process'

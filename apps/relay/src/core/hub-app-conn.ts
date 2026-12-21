@@ -33,6 +33,8 @@ import {
   HANDLERS_RUN_BEFORE_ACK,
   HANDSHAKE_MS,
   PAIRING_IN,
+  PING_MS_PHONE,
+  pingMsForPlatform,
   QUEUE_CAP,
   RATE_PER_S,
   SHOWS_A_PERSON,
@@ -53,7 +55,7 @@ export type AppConnCtx = {
   sendApp(a: AppConn, frame: Record<string, unknown>): void
   appError(a: AppConn, code: string, message: string, ref?: unknown): void
   refreshPairing(a: AppConn): boolean
-  ready(forApp: boolean, readerFeatures?: readonly string[]): Record<string, unknown>
+  ready(forApp: boolean, readerFeatures?: readonly string[], pingMs?: number): Record<string, unknown>
   sendCatchup(a: AppConn, since: number): void
   onAppFrameBuiltin(a: AppConn, frame: Frame, raw: Record<string, unknown>): Promise<void>
   runAppHandlers(
@@ -78,6 +80,8 @@ export const appConnFrames = {
       session: args.session,
       deviceId: null,
       authed: false,
+      pingMs: PING_MS_PHONE,
+      pingedAt: now,
       visible: false,
       activeAt: 0,
       lastInbound: now,
@@ -202,7 +206,7 @@ export const appConnFrames = {
     }
     if (!sessionPinned(a.session)) return true
     a.limited = false
-    this.sendApp(a, this.ready(true, appReader(a)))
+    this.sendApp(a, this.ready(true, appReader(a), a.pingMs))
     if (a.helloSeq > 0) this.sendCatchup(a, a.helloSeq)
     return true
   },
@@ -216,6 +220,8 @@ export const appConnFrames = {
     if (!sessionActive(a.session))
       return void a.conn.close(WS_CLOSE.UNAUTHORIZED, sessionEndReason(a.session) ?? undefined)
     a.authed = true
+    a.pingMs = pingMsForPlatform(frame.client.platform, frame.client.features)
+    a.pingedAt = this.d.clock.now()
     a.deviceId = frame.device_id
     a.visible = frame.visible
     a.activeAt = this.d.clock.now()
@@ -226,7 +232,7 @@ export const appConnFrames = {
     a.quietLines = frame.client.features?.includes(QUIET_LINES_FEATURE) === true
     a.cardCode = frame.client.features?.includes(CARD_CODE_FEATURE) === true
     a.threadCommands = frame.client.features?.includes(SESSION_THREAD_COMMANDS_FEATURE) === true
-    this.sendApp(a, this.ready(!a.limited, appReader(a)))
+    this.sendApp(a, this.ready(!a.limited, appReader(a), a.pingMs))
     // the lists the Mac already sent, for an app that listed the feature (never to one that did not, nor to an unpaired socket)
     if (!a.limited && a.threadCommands) for (const text of this.ephemeral.threadLists.texts()) a.conn.send(text)
     if (!a.limited && frame.last_seq > 0) this.sendCatchup(a, frame.last_seq)

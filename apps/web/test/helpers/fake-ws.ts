@@ -17,6 +17,8 @@ export class FakeWs {
   readyState = 0
   /** When set, `send` throws on an open socket (a socket that broke under the page). */
   throwOnSend = false
+  /** Bytes the browser still holds to write (a slow uplink): a test sets it, the fake never drains it. */
+  bufferedAmount = 0
   /** How many times the client called `close()` on this socket. */
   closeCalls = 0
   sent: SentFrame[] = []
@@ -43,14 +45,16 @@ export class FakeWs {
     this.readyState = 1
     this.onopen?.()
   }
-  /** The relay's `ready`, on a socket that is open. */
-  ready() {
-    this.onmessage?.({ data: READY })
+  /** The relay's `ready`, on a socket that is open. `pingMs` overrides the fixture's policy.ping_ms (25 s). */
+  ready(pingMs?: number) {
+    if (pingMs === undefined) return this.onmessage?.({ data: READY })
+    const frame = JSON.parse(READY) as { policy: Record<string, unknown> }
+    this.onmessage?.({ data: JSON.stringify({ ...frame, policy: { ...frame.policy, ping_ms: pingMs } }) })
   }
   /** The socket opens and the relay answers its hello with `ready`: the link is up. */
-  up() {
+  up(pingMs?: number) {
     this.open()
-    this.ready()
+    this.ready(pingMs)
   }
   /** The relay sends a frame (through the real parser). */
   deliver(type: string, fields: Record<string, unknown> = {}) {

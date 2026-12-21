@@ -21,9 +21,9 @@ import type { KeyMaterial } from './keys.ts'
 import type { Logger } from './log.ts'
 import type { RelayFeaturesMemo } from './relay-features-memo.ts'
 
-/** 1, 2, 5, 10, 30 s, then every 60 s, each with +/-20% jitter (spec 4.1). `random` returns [0, 1). */
+/** 1, 2, 5, 10 s, then every 15 s, each with +/-20% jitter (spec 4.1), so a phone sees the link back soon after the relay is. `random` returns [0, 1). */
 export function backoffMs(attempt: number, random: () => number = Math.random): number {
-  const base = [1000, 2000, 5000, 10_000, 30_000][attempt] ?? 60_000
+  const base = [1000, 2000, 5000, 10_000][attempt] ?? 15_000
   return Math.round(base * (0.8 + 0.4 * random()))
 }
 

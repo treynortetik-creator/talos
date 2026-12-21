@@ -902,8 +902,7 @@ describe('the create still in flight', () => {
 })
 
 describe('first sighting plus 15 minutes', () => {
-  // skip: QUARANTINED 2026-12-04, flaky under load (4 thread lines, not 1, on CI 330ebd5); FOLLOWUPS Q-DCL, fixer Titan
-  test.skip('the card expires and exactly one thread line says what the Mac used to', async () => {
+  test('the card expires and exactly one thread line says what the Mac used to', async () => {
     const clock = fakeClock()
     await start({ clock })
     const x = h as Harness
@@ -923,6 +922,13 @@ describe('first sighting plus 15 minutes', () => {
     )
     expect(line.startsWith("This thread's session is waiting on a 'trust this folder' prompt")).toBe(true)
     await waitFor(() => notices(x).some((m) => m.text === line), 4000, 'the thread line')
+    // The bridge's idle flush sends an unacked durable frame again under the SAME frame id (the relay dedupes on it); on a
+    // loaded box that is what made one line show up four times. Resend it as the flush does: still one publication.
+    const sent = x.relay.rec.of('reply', 'from_bridge').find((f) => f.message?.text === line)
+    expect(sent).toBeDefined()
+    const client = x.bridge.client
+    expect(client).toBeDefined() // a missing client would make the resend a silent no-op and the check pass for nothing
+    for (let i = 0; i < 3; i++) client?.send(sent as unknown as Record<string, unknown>)
     // more ticks and more time: still one
     for (let i = 0; i < 3; i++) {
       writeWorkers(x, { trip: trust(x) })

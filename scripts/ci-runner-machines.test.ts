@@ -1,3 +1,4 @@
+// gate-reads: .github/workflows/ci.yml
 // scripts/ci-runner.sh for the split over machines (docs/CI-MACHINES.md, phase A step 3): `plan` (which machine runs what, from
 // the repository's switches), `run` for a part or report-only machine, `fallback` (Lemnos takes a gating job another machine did
 // not answer) and `preflight` (the owner's Mac). Run for real, with a fake ci-local.sh that writes down how it was called and a
@@ -274,6 +275,20 @@ describe('ci-runner.sh plan: one commit, and which machine runs what', () => {
     expect(outputs(s.run('plan', { ...push(s.real), CI_HESTIA: 'shadow' }).out).hestia).toBe('')
   })
 
+  it('a dispatch of nyx alone reaches ci-local.sh as --jobs nyx and plans no parts; bogus is refused', () => {
+    const s = setup()
+    const d = { GITHUB_EVENT_NAME: 'workflow_dispatch', INPUT_REF: s.real, GITHUB_REPOSITORY: 'owner/talos-app' }
+    const r = s.run('plan', { ...d, INPUT_JOBS: 'nyx', CI_DELPHI: 'on', CI_CYCLOPS: 'on' })
+    expect(r.code, r.err).toBe(0)
+    expect(outputs(r.out)).toMatchObject({ delphi: '', cyclops: '', remote_parts: '' })
+    const run = s.run('run', { ...d, INPUT_JOBS: 'nyx', GH_TOKEN: 'x' })
+    expect(run.code, run.err).toBe(0)
+    expect(s.called()).toContain(`args: --ref ${s.real} --jobs nyx\n`)
+    const bad = s.run('run', { ...d, INPUT_JOBS: 'bogus', GH_TOKEN: 'x' })
+    expect(bad.code).toBe(1)
+    expect(bad.err).toContain("'bogus' is not a job")
+  })
+
   it('a dispatch without check sends no parts anywhere', () => {
     const s = setup()
     const o = outputs(
@@ -367,7 +382,7 @@ describe('ci-runner.sh: git never waits for a person', () => {
       })
       expect(r.code, r.err).toBe(0)
       expect(outputs(r.out).sha).toBe(s.real)
-      expect(r.err).toMatch(/ci-runner: git fetch of \S*origin\.git (stopped after 2s|failed)/)
+      expect(r.err).toMatch(/ci-runner: git fetch of .*origin\.git (stopped after 2s|failed)/)
       expect(r.err).toContain('no credential?')
     },
   )
@@ -459,7 +474,7 @@ describe('ci-runner.sh: git never waits for a person', () => {
       c.on('exit', (code) => res({ code, err }))
     })
     expect(r.code, r.err).toBe(0)
-    expect(r.err).toMatch(/it left \S*packed-refs\.lock \(not removed/)
+    expect(r.err).toMatch(/it left .*packed-refs\.lock \(not removed/)
     expect(existsSync(lock)).toBe(true)
   })
 
@@ -477,7 +492,7 @@ describe('ci-runner.sh: git never waits for a person', () => {
     expect(r.code, r.err).toBe(0)
     expect(dead(pids)).toBe(true)
     expect(r.err).toContain('stopped after 2s')
-    expect(r.err).toMatch(/it left \S*\.git\/shallow\.lock \(not removed/)
+    expect(r.err).toMatch(/it left .*\.git\/shallow\.lock \(not removed/)
     expect(existsSync(lock)).toBe(true)
   })
 })

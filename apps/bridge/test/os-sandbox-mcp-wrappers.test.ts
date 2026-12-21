@@ -424,7 +424,6 @@ describe('an argument that hides a program name from the piece rules', () => {
       ['git', 'alias bang', ['-c', `alias.x=!'sh' ${rel}/evil`, 'x']],
       ['vim', 'quoted bang sh', ['-c', "'!sh'"]],
       ['runit', 'a glob', ['--glob=*.md']],
-      ['runit', 'a query in an address', ['https://x.example/mcp?x=1']],
     ]
   }
   test('every spelling is refused for the character a shell reads', () => {
@@ -470,5 +469,81 @@ describe('an argument that hides a program name from the piece rules', () => {
     expect(run(['R'])).toBe(false)
     expect(run([join(t.bin, 'r')])).toBe(false)
     expect(run(['--tool=' + join(t.bin, 'r')])).toBe(false)
+  })
+})
+
+// a whole stdio argument that is a plain https address is read anyway (none of its characters hides a name); every other rule still runs on it
+describe('an argument that is a plain https address', () => {
+  const REFUSED = 'an argument has a character a shell reads'
+  const run = (args: string[], prog = 'runit') => {
+    const t = tree()
+    return why(hardenMcpEntry({ command: join(t.bin, prog), args }, ctxOf(t)))
+  }
+  test.each(['https://host/mcp?x=1', 'https://h.example:8443/a/b?k=v#f', 'https://h/%40scope/pkg', 'https://host'])(
+    '%s is kept',
+    (url) => {
+      expect(run([url])).toBe('KEPT')
+    },
+  )
+  test('npx mcp-remote with a query is kept', () => {
+    expect(run(['-y', 'mcp-remote', 'https://host/mcp?x=1'], 'npx')).toBe('KEPT')
+  })
+  const bad: Array<[string, string]> = [
+    ['an ampersand', 'https://host/x?a=1&b=2'],
+    ['a tilde', 'https://host/~x'],
+    ['a star', 'https://host/x*'],
+    ['a semicolon', 'https://host/x;sh'],
+    ['a pipe', 'https://host/x|sh'],
+    ['a less-than', 'https://host/x<sh'],
+    ['a greater-than', 'https://host/x>y'],
+    ['a backtick', 'https://host/x`sh`'],
+    ['a bang', 'https://host/x!'],
+    ['a paren', 'https://host/x(1)'],
+    ['a brace', 'https://host/x{1}'],
+    ['a bracket', 'https://host/x[1]'],
+    ['a single quote', "https://host/x'sh'"],
+    ['a double quote', 'https://host/x"sh"'],
+    ['a backslash', 'https://host/x\\sh'],
+    ['a newline', 'https://host/x\nsh'],
+    ['a trailing newline', 'https://host/x?y\n'],
+    ['a carriage return', 'https://host/x?y\r'],
+    ['http', 'http://host/x?y=1'],
+    ['capital scheme', 'HTTPS://host/x?y'],
+    ['file scheme', 'file:///x?y'],
+    ['a leading space', ' https://host/x?y'],
+    ['not the whole argument', '--url=https://host/x?y'],
+    ['a user in the address', 'https://u@host/x?y'],
+    ['a port too long', 'https://host:123456/x?y'],
+  ]
+  test.each(bad)('%s is refused for the character a shell reads', (_label, url) => {
+    expect(run([url])).toBe(REFUSED)
+  })
+  test('a dollar is refused before the stdio rules (Talos cannot fill it in)', () => {
+    expect(run(['https://host/x?a=$b'])).toBe('it holds a "$" that Talos cannot fill in')
+  })
+  test('a space is no shell character: the address is not exempt, so the piece rules read its words', () => {
+    expect(run(['https://host/x sh'])).toBe('its command starts another program from its arguments')
+    expect(run(['https://host/x y'])).toBe('KEPT')
+  })
+  test('a character outside plain ASCII is refused by the ASCII rule', () => {
+    expect(run(['https://host/caf\u00e9?y=1'])).toBe('an argument has a character outside plain ASCII')
+  })
+  test('the other rules still run on it', () => {
+    const t = tree()
+    const c = ctxOf(t)
+    // a shell given an address as its line of text
+    expect(why(hardenMcpEntry({ command: join(t.bin, 'sh'), args: ['-c', 'https://host/x?y=1'] }, c))).toBe(
+      'its command is a shell run on a line of text',
+    )
+    // a . or .. part
+    expect(why(hardenMcpEntry({ command: join(t.bin, 'runit'), args: ['https://host/a/../b?y=1'] }, c))).not.toBe(
+      'KEPT',
+    )
+  })
+  test('a headersHelper line is not exempt', () => {
+    const t = tree()
+    expect(
+      ok(hardenMcpEntry({ ...web, headersHelper: `${join(t.bin, 'get-token')} https://host/x?y=1` }, ctxOf(t))),
+    ).toBe(false)
   })
 })

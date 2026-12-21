@@ -4,7 +4,13 @@ import type { TestRelay } from './harness.ts'
 
 export function kit(relay: TestRelay) {
   const app = (
-    opts: { deviceKey?: FakeApp['device']; visible?: boolean; lastSeq?: number; features?: string[] } = {},
+    opts: {
+      deviceKey?: FakeApp['device']
+      visible?: boolean
+      lastSeq?: number
+      features?: string[]
+      platform?: string
+    } = {},
   ) => new FakeApp({ relayWs: relay.wsBase, headers: relay.appHeaders, ...opts })
   const bridge = (opts: Partial<FakeBridgeOptions> = {}) =>
     new FakeBridge({ relayWs: relay.wsBase, key: relay.bridgeKey, ...opts })

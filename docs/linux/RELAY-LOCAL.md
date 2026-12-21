@@ -32,3 +32,5 @@ whether serve publishes the port and the name. `--port N` changes the loopback p
 
 The relay needs `apps/relay` and `apps/web` built (`pnpm --filter @talos-app/relay build`, `pnpm --filter @talos-app/web build`).
 To stop publishing, run `talos-app relay-local off` (it removes only the relay's handler and leaves another app's alone).
+
+To have your other machines use this machine's relay: run `talos-app peer create <name>` here, then on each OTHER machine run `talos-app peer add <name> --url <the new inbox url>` with the new secret (`peer add` sets where that machine sends). A fleet link keeps its mark only if you move it yourself and confirm in the terminal; see "Fleet messages" in [`../LINKED-AGENTS.md`](../LINKED-AGENTS.md).

@@ -1,3 +1,4 @@
+// gate-reads: packages/protocol/fixtures/frames/*
 // R1-1: the frames this branch sends must still parse in the last build that required a top-level `mirror` (origin/main
 // before the Telegram removal), run through that build's real parser from git, not a simulation. Skips without git or the commit.
 import { execFileSync } from 'node:child_process'

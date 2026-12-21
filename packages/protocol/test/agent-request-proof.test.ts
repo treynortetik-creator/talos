@@ -1,3 +1,4 @@
+// gate-reads: packages/protocol/fixtures/agent-request/*
 // The owner's proof in agent-request.json (frames.ts `AgentRequestProof`, built by `buildAgentRequestProof`). The fixtures in
 // fixtures/agent-request/ are shared with the Mac app's Swift tests (AgentRequestProofTests.swift): a real `agent.recover` signed with the
 // committed test device key exactly as the web app signs (signOwnerFrame), and the request file the bridge writes from it. Both sides check

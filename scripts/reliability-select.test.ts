@@ -1,3 +1,4 @@
+// gate-reads: docs/RELIABILITY.md CODING_STANDARDS.md
 // The reliability selector (scripts/reliability-select.ts): which catalog rows a patch selects, from real `git diff` output of
 // each kind of change (rename, deletion, quoted path, binary, mode-only, -U0 and -U3), plus the CLI's exit codes. Written red first.
 import { spawnSync } from 'node:child_process'

@@ -24,6 +24,7 @@ import {
   type ExplainShown,
   explainChip,
   explainShown,
+  LEGACY_TOO_LONG_BODY,
   PERMISSION_ASKED_WHY_TEXT,
   PERMISSION_DEFAULT_NO_WARNING,
   PERMISSION_DENY_NOTE_MAX,
@@ -77,9 +78,6 @@ type Props = {
   /** Deny with the owner's cleaned words (undefined: nothing left to say, a plain Deny). Offered only on a card with `deny_note`. */
   onDenyWithNote?: ((note: string | undefined) => void) | undefined
 }
-
-/** The placeholder an older bridge put in a too-long card's body (before 2026-11-13). */
-const LEGACY_TOO_LONG_BODY = 'This call is too long to show here whole. Approve or deny it at the Mac.'
 
 // A plan can carry extra tool arguments. Keep their bound preview on the card too.
 function proposedPlan(card: CardT): { text: string; hasOtherInputs: boolean } | undefined {

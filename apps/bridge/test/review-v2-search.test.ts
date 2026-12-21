@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { type FrameOf, type MessageT, newId, newUlid } from '@talos-app/protocol'
+import { type FrameOf, type MessageT, newId, newUlid, sha256Hex } from '@talos-app/protocol'
 import { bridgeChildEnv, mkFrame, waitScale } from '@talos-app/testkit'
 import { type HistoryStore, openHistory } from '../src/history-store.ts'
 import { RECONCILE_BATCH } from '../src/search/indexer.ts'
@@ -317,7 +317,7 @@ describe('index drift and rebuilds', () => {
           mime: 'text/markdown',
           name: 'trip.md',
           size: 26,
-          sha256: 'a'.repeat(64),
+          sha256: sha256Hex('the quetzalcoatl itinerary'),
         },
       ],
     })

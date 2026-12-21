@@ -190,10 +190,13 @@ def index_staged(out: str) -> dict[str, str]:
     return found
 
 
-def pull(folder: str, days: int, limit: int) -> list[dict]:
+def pull(folder: str, days: int, limit: int, dry_run: bool = False) -> list[dict]:
     """One osascript call per folder. Per-note calls are ~50x slower and a
     300-note store turns a 4-second pull into three minutes."""
     esc = folder.replace("\\", "\\\\").replace('"', '\\"')
+    # A dry run asks only for the fields the manifest shows; the body slot stays
+    # empty so the record layout (and the parser below) is the same either way.
+    body_expr = '""' if dry_run else "(body of n as text)"
     script = f'''tell application "Notes"
   set cutoff to (current date) - ({days} * days)
   set acc to ""
@@ -205,7 +208,7 @@ def pull(folder: str, days: int, limit: int) -> list[dict]:
     if (password protected of n) then
       set acc to acc & "{REC}" & "LOCKED" & "{FLD}" & (name of n as text) & "{FLD}" & "" & "{FLD}" & ""
     else
-      set acc to acc & "{REC}" & "OK" & "{FLD}" & (name of n as text) & "{FLD}" & ((modification date of n) as string) & "{FLD}" & (body of n as text) & "{FLD}" & (id of n as text)
+      set acc to acc & "{REC}" & "OK" & "{FLD}" & (name of n as text) & "{FLD}" & ((modification date of n) as string) & "{FLD}" & {body_expr} & "{FLD}" & (id of n as text)
     end if
   end repeat
   return acc
@@ -291,7 +294,7 @@ def main() -> int:
     excludes = [x.strip().lower() for x in a.exclude.split(",") if x.strip()]
 
     for folder in wanted:
-        for note in pull(folder, a.days, a.max):
+        for note in pull(folder, a.days, a.max, a.dry_run):
             if note["status"] == "LOCKED":
                 locked += 1
                 continue

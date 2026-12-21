@@ -93,18 +93,20 @@ export class AuthExpiry {
 /**
  * The hook for an SDK thread's messages: an assistant message whose `error` is `authentication_failed` is reported, and the owner is
  * told the line `report` chooses (null: not the first in the window). Never throws (a report never stops a session).
+ * True when the line was told, false otherwise: only a told line is the owner's one line for the turn.
  */
 export function watchAuthExpiry(
   report: (thread: string) => ExpiryLine | null,
   say: (thread: string, text: string) => void,
-): (thread: string, m: { type?: unknown; error?: unknown }) => void {
+): (thread: string, m: { type?: unknown; error?: unknown }) => boolean {
   return (thread, m) => {
-    if (m.type !== 'assistant' || m.error !== 'authentication_failed') return
+    if (m.type !== 'assistant' || m.error !== 'authentication_failed') return false
     try {
       const k = report(thread)
       if (k) say(thread, expiryText(k))
+      return k !== null
     } catch {
-      // nothing here may stop the stream
+      return false // nothing here may stop the stream
     }
   }
 }

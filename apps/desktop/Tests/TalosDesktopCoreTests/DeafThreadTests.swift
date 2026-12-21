@@ -8,6 +8,29 @@ import TalosTestSupport
 struct DeafThreadTests {
   // MARK: which screens count
 
+  /// #2105: Needs you (and with it the owner's alert and the bridge's fall back to Main) comes after 5 minutes of refusals, not 10, in the
+  /// alarm's own default, the manager's and the protocol's.
+  @Test func needsYouComesAfterFiveMinutesByDefault() throws {
+    #expect(DeafWatch().needsYouAfter == 300)
+    var w = DeafWatch()
+    var steps: [(Double, DeafWatch.Step)] = []
+    for t in stride(from: 0.0, through: 300, by: 5) { for st in w.observe(deaf: true, awake: t, wall: t) { steps.append((t, st)) } }
+    #expect(steps.map(\.0) == [60, 300], "\(steps)")
+    #expect(steps.map(\.1) == [.notice, .needsYou], "\(steps)")
+    let line = WorkerNotice.deafAlertLine(name: "Talos", id: "talos", seconds: 300)
+    #expect(line.hasPrefix("Needs you: ") && line.contains("5 minutes") && line.contains("Main"), "\(line)")
+  }
+
+  /// R1-7: the alert says how long the run really lasted: under a minute is not "1 minutes" (a refused pointer reaches Needs you in ~45 s).
+  @Test func theAlertSaysTheRealTimeInRightWords() {
+    #expect(WorkerNotice.deafSpan(45) == "under a minute")
+    #expect(WorkerNotice.deafSpan(60) == "1 minute")
+    #expect(WorkerNotice.deafSpan(119) == "1 minute")
+    #expect(WorkerNotice.deafSpan(300) == "5 minutes")
+    let line = WorkerNotice.deafAlertLine(name: "Talos", id: "talos", seconds: 45)
+    #expect(line.contains("for under a minute,") && !line.contains("1 minutes"), "\(line)")
+  }
+
   /// The screen that kept a thread deaf for hours: a menu under the empty box. The same guard that refuses the key says so, with no key.
   @Test func theScreenThatKeptThreadsDeafIsDeaf() throws {
     let rows = try RealScreens.rows("unknown-menu-under-box", in: "synthetic")

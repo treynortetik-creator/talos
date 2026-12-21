@@ -22,6 +22,8 @@ struct KeyGuardTests {
         var name: String
         var rows: [String]
         var box_empty: Bool
+        /// The rows above the box, when the vector says them (a dialog, a numbered list); else one line of Claude's reply.
+        var above: [String]?
       }
       var vectors: [Vector]
     }
@@ -206,12 +208,12 @@ struct KeyGuardTests {
       #expect(KeyGuard.allows(base + [a, "  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents"], intent: empty), "\(a)")
     }
     let refused: [[String]] = [
-      ["  Talos: Opus 5.5" + pad + "a user status line too long to pass"],  // longer than an unknown part may be
+      ["  Talos: Opus 5.5" + pad + String(repeating: "a user status line ", count: 3)],  // longer than a tip may be (48)
       ["  Not logged in" + pad + "Talos: Opus 5.5"],  // Talos's row is the first part or nothing
       ["  Talos: Opus  ❯ 1. Yes"], ["  Talos: Opus · Allow"],  // a select's marks after it
       ["  Talos: Opus  Talos: Opus"], ["  Talos: Opus · Talos"],  // two on one row: an unknown part never starts with the word Talos
       ["  ⏸ manual mode on · Talos: Opus"], ["  ⏸ manual mode on · Talos"], ["  ⏸ manual mode on · Talosx"],
-      ["  Talos: Opus 5.5" + pad + "USER-STATUS-LINE"],  // upper case is no unknown part's shape
+      ["  Talos: Opus 5.5" + pad + "USER_STATUS_LINE"],  // an underscore is in no part's shape, a tip's included (#2105: capitals are allowed there)
       ["  Talos: Opus 5.5" + pad + "Not logged in", "  Talos"],  // and still one row in all
       ["  Talos: Opus | 7d: \u{0663}%"], ["  Opus | 7d: \u{0663}\u{0660}%"],  // Arabic-Indic digits
       ["  Talos: Opus | 7d: \u{FF13}%"],  // a full-width digit
@@ -478,12 +480,13 @@ struct KeyGuardTests {
   /// or format character refused whole. Every vector both ways, and each refused one also refused for the Enter (`box-ours`).
   @Test func unknownStatusPartsAreAllowedOnlyAsTheSharedTableSays() throws {
     let v = try Self.vectors().status_row_vectors.vectors
-    #expect(v.count == 167)
+    #expect(v.count == 236)
     for t in v {
-      let rows = ["⏺ Done.", Self.rule, "❯ ", Self.rule] + t.rows
+      let above = t.above ?? ["⏺ Done."]
+      let rows = above + [Self.rule, "❯ ", Self.rule] + t.rows
       #expect(KeyGuard.allows(rows, intent: .box(.empty)) == t.box_empty, "\(t.name)")
       if !t.box_empty { #expect(KeyGuard.refusal(rows, intent: .box(.empty))?.why == "row_under_box", "\(t.name)") }
-      let ours = ["⏺ Done.", Self.rule, "❯ " + PointerTyper.text, Self.rule] + t.rows
+      let ours = above + [Self.rule, "❯ " + PointerTyper.text, Self.rule] + t.rows
       #expect(KeyGuard.allows(ours, intent: .box(.ours)) == t.box_empty, "\(t.name): the Enter")
     }
     // the shapes the audit gets: letters a, digits N, spaces and the rest kept, at most 40 code points, never the text
@@ -493,6 +496,21 @@ struct KeyGuardTests {
     let under = ["⏺ Done.", Self.rule, "❯ ", Self.rule, "  ⏸ manual mode on · 1 shell · ctrl+r to search · new thing"]
     #expect(KeyGuard.unknownStatusShapes(under) == ["aaaa+a aa aaaaaa", "aaa aaaaa"])
     #expect(KeyGuard.unknownStatusShapes(["⏺ Done.", Self.rule, "❯ ", Self.rule, "  ⏸ manual mode on · ? for shortcuts"]).isEmpty)
+  }
+
+  /// Claude Code 2.1.353 draws "N% until auto-compact" on the footer row; the key guard refused it for three hours (#2105). The rows are
+  /// built from that template (Fixtures/synthetic/context-hint-row*.txt), not a live capture.
+  @Test func theContextPartOf2_1_353IsOnClaudesStatusRow() throws {
+    for f in [
+      "synthetic/context-hint-row.txt", "synthetic/context-hint-row-busy.txt", "synthetic/context-hint-row-talos.txt",
+      "real-2.1.353-autocompact-next/bottom.rows", "real-2.1.353-voice-tip/bottom.rows",
+      "real-2.1.353-countdown/bottom.rows", "real-2.1.353-countdown/bottom-two-digits.rows",
+    ] {
+      let rows = try Self.capture(f)
+      #expect(rows.contains { $0.contains("until auto-compact") || $0.contains("auto-compact next") || $0.contains("talk with Claude") }, "control: \(f)")
+      #expect(KeyGuard.allows(rows, intent: .box(.empty)), "\(f)")
+      #expect(KeyGuard.refusal(rows, intent: .box(.empty)) == nil, "\(f)")
+    }
   }
 
   /// Pantheon's narrow refusals after Fable R3: an unknown part that starts with an option number, holds "y/n" or holds the word "enter"

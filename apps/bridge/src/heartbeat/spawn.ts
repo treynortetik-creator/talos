@@ -11,6 +11,10 @@ import { endLeftovers, recordSpawn } from './leftovers.ts'
 /** Not a secret, and enough for a source to find its own tools and its own credential files. Nothing else is inherited. */
 const BASE_PATH = '/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin'
 const STDERR_KEEP = 1024
+/** The pause between looks at a source's start time when ps could not answer in time. */
+const LOOK_AGAIN_MS = 1000
+/** Looks after the first, at most: an 'unknown' that never changes (ps missing or failing, an unreadable boot id) must not spawn a ps every few seconds for the whole source limit on a machine that is already loaded. */
+const MAX_LOOKS_AGAIN = 5
 
 export function baseEnv(userHome: string, extra: Record<string, string> = {}): Record<string, string> {
   return { PATH: BASE_PATH, HOME: userHome, LANG: 'C.UTF-8', TALOS_HEARTBEAT: '1', ...extra }
@@ -30,7 +34,8 @@ export type SpawnOptions = {
   maxBytes?: number
   /**
    * The process started: its group id, the command it was started with (`argv` as spawned: what ps shows can be the forked
-   * shell, "(sh)", before the exec) and the start time the system shows for it. Not called when the start time cannot be read.
+   * shell, "(sh)", before the exec) and the start time the system shows for it. Called late when the first look at the start time
+   * was too slow, and not at all when the source is over before any look answers.
    */
   onStart?: (p: { pgid: number; command: string; lstart: string }) => void
   /** The source is over: it exited (its leftovers are looked at just after, see leftovers.ts), or its group was signalled. Once,
@@ -146,10 +151,12 @@ export function runSource(o: SpawnOptions): Promise<SpawnResult> {
     let settled = false
     let started = false
     let timer: ReturnType<typeof setTimeout> | undefined
+    let lookTimer: ReturnType<typeof setTimeout> | undefined
     const done = (r: SpawnResult) => {
       if (settled) return
       settled = true
       clearTimeout(timer)
+      clearTimeout(lookTimer)
       o.signal?.removeEventListener('abort', onAbort)
       if (started) tell(o.onEnd)
       resolve(r)
@@ -190,16 +197,42 @@ export function runSource(o: SpawnOptions): Promise<SpawnResult> {
     })
     // a source that never reads its stdin must not crash the bridge with EPIPE
     child.stdin?.on('error', () => {})
-    // Recorded before the source can read its input, so a crash at any later point leaves a way to find the group. The lookup is
-    // asynchronous (the abort and the pipes above are already live); a source that is over by then is not recorded.
+    // Recorded before the source can read its input when the first look answers in time, so a crash at any later point leaves a
+    // way to find the group. When it does not (a loaded machine), the record comes late, after the source has its input; a crash
+    // before then leaves the group unrecorded. The lookup is asynchronous (the abort and the pipes above are already live); a
+    // source that is over by then is not recorded.
+    const record = (info: PsInfo) => {
+      started = true
+      tell(() => o.onStart?.({ pgid: child.pid as number, command: commandOf(o.argv), lstart: info.lstart }))
+    }
+    // A process's start time does not change while it lives, so a first look that ps could not answer in time (a loaded machine)
+    // is tried again in the background (MAX_LOOKS_AGAIN times at most) until one answers, the source is over, or ps says the
+    // process is gone. The record is then made late, never without the start time: the identity check stays as strict. It is
+    // never made once the run has settled or the child has exited (its number may be someone else's by then), and `done` clears
+    // the timer, so nothing is left running.
+    let looksLeft = MAX_LOOKS_AGAIN
+    const lookAgain = () => {
+      if (looksLeft-- <= 0) {
+        o.log?.(
+          `heartbeat: no start time for ${commandOf(o.argv)} after ${MAX_LOOKS_AGAIN + 1} looks; this run has no crash-recovery record`,
+        )
+        return
+      }
+      lookTimer = setTimeout(async () => {
+        lookTimer = undefined
+        if (settled || !child.pid || !stillRunning(child)) return
+        const info = await processInfo(child.pid)
+        if (settled || info === 'gone' || !stillRunning(child)) return
+        if (typeof info === 'string') return lookAgain()
+        record(info)
+      }, LOOK_AGAIN_MS)
+    }
     const begin = async () => {
       if (o.onStart && child.pid) {
         const info = await processInfo(child.pid)
         if (settled) return
-        if (typeof info !== 'string') {
-          started = true
-          tell(() => o.onStart?.({ pgid: child.pid as number, command: commandOf(o.argv), lstart: info.lstart }))
-        }
+        if (typeof info !== 'string') record(info)
+        else if (info === 'unknown') lookAgain()
       }
       // The source's own time starts here, once it has its input: the bookkeeping above is ours and is not charged to it.
       timer = setTimeout(() => {

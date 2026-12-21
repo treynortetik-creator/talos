@@ -1,3 +1,4 @@
+// gate-reads: apps/bridge/src/*
 // The bridge side of the events registry (docs/HOOKS-AND-COMMANDS.md B2): emitEvent refuses what is not registered, every call
 // site names a registered event, and the fields a real call carries parse against the registered payload.
 import { describe, expect, test } from 'bun:test'

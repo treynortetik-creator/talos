@@ -12,7 +12,7 @@ live sections. This finds both:
   stale           a live row whose newest date is more than 14 days old (an untouched bet should die by default)
   overdue         a HARD DATES row whose newest date has passed and that does not read as finished (paid, filed, submitted,
                   sent, cancelled, attended, booked, done, closed; "done by", "due by" and "not ..." do not count as finished)
-  coming up       a date inside the next 7 days in any live section
+  coming up       a row with a date inside the next 7 days in any live section (a row's nearest upcoming date is shown)
   prune           RECENTLY CLOSED holds more than 15 rows: move the oldest to the day's log
 
 A "row" is a table row or a bullet. Placeholder rows (empty cells, a lone "-") are ignored. Standard library only.
@@ -94,6 +94,18 @@ def newest_date(row):
     return max(ds) if ds else None
 
 
+def nearest_upcoming(row, today):
+    """The earliest date on the row that is today or later, or None. A row can carry several dates."""
+    ds = []
+    for y, m, d in DATE.findall(row):
+        try:
+            ds.append(datetime.date(int(y), int(m), int(d)))
+        except ValueError:
+            pass
+    up = [d for d in ds if d >= today]
+    return min(up) if up else None
+
+
 def sweep(text, today, ceiling):
     out = {"today": today.isoformat(), "chars": len(text), "ceiling": ceiling, "over_ceiling": len(text) > ceiling,
            "close_or_evict": [], "stale": [], "overdue": [], "coming_up": [], "recently_closed_rows": 0, "prune": 0, "rows": 0}
@@ -116,8 +128,9 @@ def sweep(text, today, ceiling):
                 out["stale"].append({"section": k, "row": short, "age_days": (today - nd).days})
             if nd is not None and nd < today and k == "HARD DATES" and not fin:
                 out["overdue"].append({"section": k, "row": short, "overdue_days": (today - nd).days})
-            if nd is not None and 0 <= (nd - today).days <= SOON_DAYS and not fin:
-                out["coming_up"].append({"section": k, "row": short, "in_days": (nd - today).days})
+            nu = nearest_upcoming(r, today)
+            if nu is not None and (nu - today).days <= SOON_DAYS and not fin:
+                out["coming_up"].append({"section": k, "row": short, "in_days": (nu - today).days})
     out["needs_attention"] = bool(out["over_ceiling"] or out["close_or_evict"] or out["stale"] or out["overdue"]
                                  or out["coming_up"] or out["prune"])
     return out

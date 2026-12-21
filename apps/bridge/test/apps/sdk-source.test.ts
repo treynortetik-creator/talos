@@ -1,3 +1,4 @@
+// gate-reads: apps/bridge/src/*
 import { describe, expect, it } from 'bun:test'
 import { chmodSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

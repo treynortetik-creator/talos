@@ -20,7 +20,13 @@
             "version": "0.0.0",
             "standalone": true,
             "platform": "replay",
-            "features": ["features-64/1", "quiet-lines/1", "card-code/1", "session-thread-commands/1"]
+            "features": [
+              "features-64/1",
+              "quiet-lines/1",
+              "card-code/1",
+              "session-thread-commands/1",
+              "keepalive-late/1"
+            ]
           }
         }
       },
@@ -198,7 +204,13 @@
             "version": "0.0.0",
             "standalone": true,
             "platform": "replay",
-            "features": ["features-64/1", "quiet-lines/1", "card-code/1", "session-thread-commands/1"]
+            "features": [
+              "features-64/1",
+              "quiet-lines/1",
+              "card-code/1",
+              "session-thread-commands/1",
+              "keepalive-late/1"
+            ]
           }
         }
       },
@@ -349,7 +361,13 @@
             "version": "0.0.0",
             "standalone": true,
             "platform": "replay",
-            "features": ["features-64/1", "quiet-lines/1", "card-code/1", "session-thread-commands/1"]
+            "features": [
+              "features-64/1",
+              "quiet-lines/1",
+              "card-code/1",
+              "session-thread-commands/1",
+              "keepalive-late/1"
+            ]
           }
         }
       },
@@ -514,7 +532,13 @@
             "version": "0.0.0",
             "standalone": true,
             "platform": "replay",
-            "features": ["features-64/1", "quiet-lines/1", "card-code/1", "session-thread-commands/1"]
+            "features": [
+              "features-64/1",
+              "quiet-lines/1",
+              "card-code/1",
+              "session-thread-commands/1",
+              "keepalive-late/1"
+            ]
           }
         }
       },
@@ -787,7 +811,13 @@
             "version": "0.0.0",
             "standalone": true,
             "platform": "replay",
-            "features": ["features-64/1", "quiet-lines/1", "card-code/1", "session-thread-commands/1"]
+            "features": [
+              "features-64/1",
+              "quiet-lines/1",
+              "card-code/1",
+              "session-thread-commands/1",
+              "keepalive-late/1"
+            ]
           }
         }
       },
@@ -892,7 +922,13 @@
             "version": "0.0.0",
             "standalone": true,
             "platform": "replay",
-            "features": ["features-64/1", "quiet-lines/1", "card-code/1", "session-thread-commands/1"]
+            "features": [
+              "features-64/1",
+              "quiet-lines/1",
+              "card-code/1",
+              "session-thread-commands/1",
+              "keepalive-late/1"
+            ]
           }
         }
       },
@@ -1004,7 +1040,13 @@
             "version": "0.0.0",
             "standalone": true,
             "platform": "replay",
-            "features": ["features-64/1", "quiet-lines/1", "card-code/1", "session-thread-commands/1"]
+            "features": [
+              "features-64/1",
+              "quiet-lines/1",
+              "card-code/1",
+              "session-thread-commands/1",
+              "keepalive-late/1"
+            ]
           }
         }
       },
@@ -1127,7 +1169,13 @@
             "version": "0.0.0",
             "standalone": true,
             "platform": "replay",
-            "features": ["features-64/1", "quiet-lines/1", "card-code/1", "session-thread-commands/1"]
+            "features": [
+              "features-64/1",
+              "quiet-lines/1",
+              "card-code/1",
+              "session-thread-commands/1",
+              "keepalive-late/1"
+            ]
           }
         }
       },
@@ -1193,7 +1241,13 @@
             "version": "0.0.0",
             "standalone": true,
             "platform": "replay",
-            "features": ["features-64/1", "quiet-lines/1", "card-code/1", "session-thread-commands/1"]
+            "features": [
+              "features-64/1",
+              "quiet-lines/1",
+              "card-code/1",
+              "session-thread-commands/1",
+              "keepalive-late/1"
+            ]
           }
         }
       },
@@ -1369,7 +1423,13 @@
             "version": "0.0.0",
             "standalone": true,
             "platform": "replay",
-            "features": ["features-64/1", "quiet-lines/1", "card-code/1", "session-thread-commands/1"]
+            "features": [
+              "features-64/1",
+              "quiet-lines/1",
+              "card-code/1",
+              "session-thread-commands/1",
+              "keepalive-late/1"
+            ]
           }
         }
       },
@@ -1485,7 +1545,13 @@
             "version": "0.0.0",
             "standalone": true,
             "platform": "replay",
-            "features": ["features-64/1", "quiet-lines/1", "card-code/1", "session-thread-commands/1"]
+            "features": [
+              "features-64/1",
+              "quiet-lines/1",
+              "card-code/1",
+              "session-thread-commands/1",
+              "keepalive-late/1"
+            ]
           }
         }
       },
@@ -1541,7 +1607,13 @@
             "version": "0.0.0",
             "standalone": true,
             "platform": "replay",
-            "features": ["features-64/1", "quiet-lines/1", "card-code/1", "session-thread-commands/1"]
+            "features": [
+              "features-64/1",
+              "quiet-lines/1",
+              "card-code/1",
+              "session-thread-commands/1",
+              "keepalive-late/1"
+            ]
           }
         }
       },

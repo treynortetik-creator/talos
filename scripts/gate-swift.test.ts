@@ -389,14 +389,38 @@ describe('the swift step builds the package with its tests, then runs them, and 
     expect(p.status, p.stderr).toBe(0)
   })
 
-  // skip: QUARANTINED 2026-12-10, exceeded its ~10.5 s test budget at load 16 on 18 cores (#1348's pre-push, untouched file); FOLLOWUPS Q-GSW, fixer Lemnos
-  it.skip('a test run slower than the limit is stopped and refuses, naming the limit', () => {
+  it('a test run slower than the limit is stopped and refuses, naming the limit', () => {
     const r = repo()
     r.commit(change)
-    const p = r.run({ uname: 'Darwin', swift: fakeSwift('sleep 30'), extra: { GATE_SWIFT_LIMIT: '2' } })
+    const p = r.run({ uname: 'Darwin', swift: fakeSwift('sleep 30'), extra: { GATE_SWIFT_TEST_LIMIT: '2' } })
     expect(p.status).toBe(1)
-    expect(p.stderr).toContain(`the swift tests of ${GUARD} were stopped after 2 s (GATE_SWIFT_LIMIT)`)
+    expect(p.stderr).toContain(`the swift tests of ${GUARD} were stopped after 2 s (GATE_SWIFT_TEST_LIMIT)`)
     expect(p.stderr).toContain(`gate: REFUSED: swift build (${GUARD}) failed`)
+  })
+
+  // 8 s, not 2: the build runs under the same limit here, and under load its own start can pass 2 s (Q-GSW-2)
+  it.each([
+    ['unset', undefined],
+    ['all zeros, which alarm would read as no limit', '00'],
+  ])('with the test limit %s, the test run falls back to GATE_SWIFT_LIMIT and names it', (_why, tl) => {
+    const r = repo()
+    r.commit(change)
+    const extra: Record<string, string> = { GATE_SWIFT_LIMIT: '8' }
+    if (tl !== undefined) extra.GATE_SWIFT_TEST_LIMIT = tl
+    const p = r.run({ uname: 'Darwin', swift: fakeSwift('sleep 30'), extra })
+    expect(p.status).toBe(1)
+    expect(p.stderr).toContain(`the swift tests of ${GUARD} were stopped after 8 s (GATE_SWIFT_LIMIT)`)
+  })
+
+  it('a slow build is not stopped by the test limit alone', () => {
+    const r = repo()
+    r.commit(change)
+    // the build takes 3 s, past GATE_SWIFT_TEST_LIMIT=2: only the test run is bound by that limit
+    const swift = '#!/bin/sh\n[ "$1" = test ] || { sleep 3; exit 0; }\n' + RAN + '\n'
+    const p = r.run({ uname: 'Darwin', swift, extra: { GATE_SWIFT_TEST_LIMIT: '2' } })
+    expect(p.status, p.stderr).toBe(0)
+    expect(p.stderr).not.toContain('were stopped after')
+    expect(p.stderr).not.toContain('was stopped after')
   })
 
   it('a failing build refuses, and says which package', () => {

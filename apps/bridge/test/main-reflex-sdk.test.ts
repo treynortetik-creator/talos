@@ -1,3 +1,4 @@
+// gate-reads: kit/hooks/* apps/bridge/src/supervisor/worker-allow.ts
 // SDK Main and the name reflex: Main reads the owner's words through `read_inbound` (a fixed pointer line goes into its input), so
 // that tool is where the owner's notes are pointed at, exactly as for a thread session. Real bridge (harness), the kit's own
 // gazetteer builder over a made-up wiki, the kit's own reset hook run as a process. Names are made up.

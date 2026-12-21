@@ -1,3 +1,4 @@
+// gate-reads: apps/*.ts apps/*.tsx e2e/*.ts e2e/*.tsx scripts/*.ts scripts/*.tsx packages/testkit/test/*.ts vitest.leak-guard.ts apps/bridge/test/preload-leak-guard.ts
 // ci-requires: tmux
 // The tmux servers a test run owns (src/tmux-owned.ts): a run that is killed leaves none behind, the leak guard's look names one a test
 // forgot, and every test takes its socket names from the helper, so neither can be stepped around.

@@ -155,7 +155,7 @@ describe('the parts of check that run on another machine, and the Linux report j
     const v = r.calledLines().filter((l) => l.startsWith('pnpm test '))
     expect(v).toEqual([
       expect.stringMatching(
-        /^pnpm test --maxWorkers=4 .*--retry=0 --reporter=default --reporter=\S+ci-flake-vitest\.ts/,
+        /^pnpm test --maxWorkers=4 .*--retry=0 --reporter=default --reporter=.+ci-flake-vitest\.ts/,
       ),
     ])
   })
@@ -201,6 +201,28 @@ describe('the parts of check that run on another machine, and the Linux report j
     expect(await lane([], {}, { uname: 'echo Linux' })).toMatch(/LANE=1$/) // Titan
     expect(await lane([], { CI_NIGHTLY: '1' })).toMatch(/LANE=1$/)
     expect(await lane(['--full'], {})).toMatch(/LANE=1$/)
+  })
+
+  it('check hands TALOS_RACE_DENSE=1 to every bun test run in the nightly and the hostile nightly, and to none on a push or --full run', async () => {
+    const bun = '[ "$1" = --version ] && { echo 1.4.4; exit 0; }\necho "bun $* DENSE=${TALOS_RACE_DENSE:-}" >> "$CALLS"'
+    const dense = async (args: string[], extra: Record<string, string>) => {
+      const r = repo('', { bun })
+      const run = r.start([...noStatus, '--jobs', 'check', ...args], { ...extra })
+      expect(await run.done, run.out()).toBe(0)
+      return r
+        .calledLines()
+        .filter((l) => l.startsWith('bun run apps/bridge/scripts/test-parallel.ts') && l.includes('--skip'))
+    }
+    const inherited = { TALOS_RACE_DENSE: '1' } // a stray value from outside is overridden, never passed on
+    const push = await dense([], inherited)
+    expect(push.length).toBeGreaterThan(0) // the bun run is there to look at
+    for (const l of push) expect(l).toMatch(/DENSE=$/)
+    for (const l of await dense(['--full'], inherited)) expect(l).toMatch(/DENSE=$/) // --full alone is not the nightly
+    for (const lane of ['CI_NIGHTLY', 'CI_HOSTILE']) {
+      const calls = await dense([], { [lane]: '1' })
+      expect(calls.length, lane).toBeGreaterThan(0)
+      for (const l of calls) expect(l, lane).toMatch(/DENSE=1$/)
+    }
   })
 
   it('linux runs the supervisor files, the permission hook, the secret store and history-corrupt.test.ts on 2 processes, then the WSL distro’s Vitest file, under report-ci/', async () => {
@@ -251,7 +273,7 @@ exit 0`
       expect(await run.done, run.out()).toBe(allSkipped ? 1 : 0)
       const vitest = r.calledLines().filter((l) => l.includes('vitest run'))
       expect(vitest[1]).toMatch(
-        /vitest run --project scripts scripts\/a-linux\.test\.ts +--retry=0 --reporter=default --reporter=\S+ci-no-silent-skip\.ts/,
+        /vitest run --project scripts scripts\/a-linux\.test\.ts +--retry=0 --reporter=default --reporter=.+ci-no-silent-skip\.ts/,
       )
       expect(vitest.join('\n')).not.toContain('b-mac')
       expect(r.log('linux')).toContain('the script tests that skip on macOS, run here: scripts/a-linux.test.ts')

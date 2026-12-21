@@ -214,7 +214,7 @@ describe('ci_tmux_ok: the desktop job needs the tmux the desktop tests look for'
       return f
     })
     return spawnSync('bash', ['-c', `. "${script}"\nci_tmux_ok`], {
-      env: { ...cleanEnv(), CI_TMUX_PATHS: paths.join(' ') },
+      env: { ...cleanEnv(), CI_TMUX_PATHS: paths.join(':') },
     }).status
   }
   it('is true for 3.2 or newer, with the odd version strings tmux has', () => {

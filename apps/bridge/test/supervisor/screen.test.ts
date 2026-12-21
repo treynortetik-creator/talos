@@ -1,3 +1,4 @@
+// gate-reads: apps/desktop/Tests/Fixtures/*
 // The screen readers against the Mac's real Claude Code captures (apps/desktop/Tests/Fixtures; their READMEs say where each
 // came from), and the auto-confirm guard condition by condition.
 import { describe, expect, it } from 'bun:test'

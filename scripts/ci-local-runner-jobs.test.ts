@@ -1,3 +1,4 @@
+// gate-reads: .github/workflows/ci.yml
 // The runner, part 2: the desktop and mobile jobs on main, e2e workers, status contexts (split from ci-local-runner.test.ts so the parts run side by side; the setup below is the same).
 // scripts/ci-local.sh as the self-hosted runner uses it (docs/CI-LOCAL.md, "On the self-hosted runner"): what a cancelled run leaves behind
 // (nothing: no held lock, no stale container, no half-started colima, no status stuck pending), what a status says and links to,

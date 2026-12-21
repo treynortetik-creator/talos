@@ -123,6 +123,7 @@ export function createSdkRunner(p: SdkWiringPieces) {
         ...p.ownerCard,
       })
     : undefined
+  const signInTold = new Set<string>() // threads whose turn read an authentication_failed that the sign-in line tells
   const port: SdkThreadPort = {
     clock: p.clock,
     queryFn: p.queryFn ?? (sdkQuery as unknown as SdkQueryFn),
@@ -157,11 +158,15 @@ export function createSdkRunner(p: SdkWiringPieces) {
     trace: {
       append: (t, m) => trace.append(t, m),
       error: (t, x) => trace.error(t, x),
-      begin: (t) => trace.clearLive(t),
+      begin: (t) => {
+        signInTold.delete(t)
+        trace.clearLive(t)
+      },
     },
     audit: p.audit,
+    signInTold: (t) => signInTold.delete(t),
     usage: (t, s, m, q) => {
-      expired?.(t, m)
+      if (expired?.(t, m)) signInTold.add(t) // only a line that was told, a sub-agent's too
       noteInit(p.home, t, m) // what a start shows of Nyx, for an agent the owner added it to
       usage.onMessage(t, s, m, q)
       shareCommandsOf(p.home, p.clock, t, m, q, s) // the thread's own `/` list, for the app's picker (command-share.ts)

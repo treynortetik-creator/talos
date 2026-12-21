@@ -174,6 +174,8 @@ export const publishPage: ToolRecord = {
         const row: PendingRow = pending ?? { settles }
         pendingRows.set(key, row)
         try {
+          // the thread may have been archived while the page was sent (issue 1988): the page is published, the row is not posted
+          postThreadArg(ctx, args)
           row.sending ??= announcePage(ctx, row, out.data, { threadId, title, pageId })
           await row.sending
           pendingRows.delete(key)

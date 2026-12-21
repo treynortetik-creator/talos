@@ -4,7 +4,10 @@
 # do: the clock about 30 days ahead, a far time zone, a temp folder reached through a symlink with a space in its path, and CPU load. Every condition is
 # said in the run's log and written to <cache>/hostile/<sha7>.conditions, which the alert step copies into the report.
 #
-#   ci_hostile_setup <cache> <sha7>  before the slot's temp folder is made: picks the conditions, sets CI_TMP_BASE, says them
+#   ci_hostile_setup <cache> <sha7> [<logs dir>]  before the slot's temp folder is made: picks the conditions, sets CI_TMP_BASE, says
+#                                    them; a copy of the file goes beside the job logs too (<logs dir>/<sha7>-hostile.conditions), which
+#                                    the report falls back on: the one in <cache>/hostile/ was missing from the report of ba70855 (the
+#                                    run's .load beside it was there), and the job logs are what the report already reads for the rest
 #   ci_hostile_env                   in each job's shell: exports the clock shift and the time zone to everything the job runs
 #   ci_hostile_noclock               in a subshell, for the nyx job's commands: takes the clock shift back out (the zone stays), because
 #                                    Postgres's now() is not shifted and every JS-date-against-DB-date test would be 30 days off
@@ -15,7 +18,7 @@ CI_HOSTILE_CLOCK_MS=2592000000 # 30 days
 CI_HOSTILE_FILE="" CI_HOSTILE_TZ=""
 
 ci_hostile_setup() {
-  local cache="$1" short="$2" shim="$CI_HOSTILE_DIR/hostile-clock.cjs" cores
+  local cache="$1" short="$2" logs="${3:-}" shim="$CI_HOSTILE_DIR/hostile-clock.cjs" cores
   mkdir -p "$cache/hostile" || return 1
   CI_HOSTILE_FILE="$cache/hostile/$short"
   : > "$CI_HOSTILE_FILE.load" || return 1
@@ -53,6 +56,9 @@ ci_hostile_setup() {
     echo "temp folder: TMPDIR under '$CI_TMP_BASE' (a link to '$real', and a space in the path, emptied first)"
     echo "load: $cores CPU burner(s) (half the cores, scripts/cpu-burn.sh) while this run holds the heavy lock, at most 600 s per hold"
   } > "$CI_HOSTILE_FILE.conditions" || return 1
+  # a failed copy loses nothing the run needs: the file above is the record, this is its spare
+  [ -z "$logs" ] || cp -f "$CI_HOSTILE_FILE.conditions" "$logs/$short-hostile.conditions" 2>/dev/null ||
+    echo "ci-local: hostile: could not keep a copy of the conditions beside the job logs ($logs/$short-hostile.conditions)"
   sed 's/^/ci-local: hostile: /' "$CI_HOSTILE_FILE.conditions"
 }
 

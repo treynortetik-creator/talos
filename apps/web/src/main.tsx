@@ -11,6 +11,7 @@ import { installProblems } from './features/problems/controller.ts'
 import { startReadSync } from './features/pwa/readSync.ts'
 import { audioPlayer } from './features/threads/audioPlayer.ts'
 import { installNativePlatform } from './lib/capacitorPlatform.ts'
+import { readClientPlatform } from './lib/clientPlatform.ts'
 import { createFakeClient } from './lib/fakeClient.ts'
 import { installShell } from './lib/native/shell.ts'
 import { onNativePushAction } from './lib/nativePush.ts'
@@ -65,7 +66,7 @@ const client =
         clientInfo: {
           version: import.meta.env.VITE_APP_VERSION ?? '0.0.0',
           standalone: getPlatform().installState() === 'installed',
-          platform: getPlatform().isIos() ? 'ios' : /Android/.test(navigator.userAgent) ? 'android' : 'desktop',
+          platform: readClientPlatform(),
         },
       })
 

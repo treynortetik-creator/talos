@@ -1,3 +1,4 @@
+// gate-reads: apps/bridge/src/*
 // R0754 step 1 audit: which source files may load bridge.key (or its .next or .prev) into memory, read its path, or import its
 // private half. Only the live bridge, and the few places named here, each with its reason. A new reader is a decision: it fails
 // this test until it is listed on purpose. The checks look at names, not only calls: an aliased import, a namespace import, a

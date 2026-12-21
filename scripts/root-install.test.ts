@@ -12,6 +12,7 @@ import {
   flag,
   MOD,
   mac,
+  printedPath,
   REPO,
   run,
   SCRIPT,
@@ -93,7 +94,7 @@ echo ${version}
     expect(JSON.parse(readFileSync(join(sb.agent, '.mcp.json'), 'utf8')).mcpServers['talos-app']).toBeTruthy()
     const launch = readFileSync(join(sb.agent, 'start-talos.sh'), 'utf8')
     expect(launch).toContain(`--plugin-dir ${MOD}`)
-    expect(launch).toContain(sb.agent)
+    expect(launch).toContain(printedPath(sb.agent))
     // the default homes: nothing baked in, so the bridge and the CLI keep finding them the usual way
     expect(launch).not.toContain('export ')
     const v = spawnSync('bash', [join(sb.agent, 'scripts', 'verify-install.sh')], {

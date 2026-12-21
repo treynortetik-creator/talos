@@ -1621,7 +1621,7 @@ describe('ci-local.sh: it runs the jobs the change can affect and answers honest
     expect(withBase.vitest).toHaveLength(1)
     expect(withBase.vitest[0]).toContain(`--changed ${withBase.g0}`)
     // no retry, and the flake reporter, as in check's own Vitest
-    expect(withBase.vitest[0]).toMatch(/--retry=0 --reporter=default --reporter=\S+\/scripts\/ci-flake-vitest\.ts/)
+    expect(withBase.vitest[0]).toMatch(/--retry=0 --reporter=default --reporter=.+\/scripts\/ci-flake-vitest\.ts/)
     // check's own base, when the jobs' bases differ: check passed at c1, mobile was only skipped there (its base is g0)
     {
       const r = run()
@@ -1683,7 +1683,7 @@ describe('ci-local.sh: it runs the jobs the change can affect and answers honest
     expect(skipped.args).toEqual([expect.stringContaining(EXCLUDE)])
     // no retry, and the reporter that would log a test that passed only on one
     expect(skipped.args).toEqual([
-      expect.stringMatching(/ --retry=0 --reporter=default --reporter=\S+\/scripts\/ci-flake-vitest\.ts( |$)/),
+      expect.stringMatching(/ --retry=0 --reporter=default --reporter=.+\/scripts\/ci-flake-vitest\.ts( |$)/),
     ])
     expect(skipped.out).toContain('install and kit tests skipped')
     expect(vitestArgs({ 'kit/install.sh': 'changed' }).args).toEqual([expect.not.stringContaining(KIT)])

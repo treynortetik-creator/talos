@@ -21,11 +21,16 @@
 //                     over 1 s (addingTimeInterval, Date(timeIntervalSinceNow:), DispatchTime.now() + ...) and a literal timeout
 //                     (`timeout: 5`, `callTimeout = 1`, `statusTimeout: 10`) on a line with no waitScale / scaled( / timeFactor. The
 //                     waits that scale themselves (the rig's wait(n), waitUntil(timeout:) and poll(n), which multiply by waitScale) pass.
+//   (e) raw-pid-read  a pid file read as a bare number in a test: Number(readFileSync(..)), parseInt(readFileSync(..)) or +readFileSync(..)
+//                     with pid in the path or the target name, inside a pid-named helper, or with a `|| 0` fallback; and waitForPid(file, n)
+//                     with a raw n (unscaled). The shell makes the file before it writes the number, so an early read gives "" -> 0, and
+//                     process.kill(0, 0) signals our own group and never throws. Use readPid / waitForPid from @talos-app/testkit.
 // `// timing-ok: <reason>` on the line, or the line before, allows one. --changed <base> reports only added or changed lines.
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { scanPidReads } from './timing-lint-pid.ts'
 import { lintSwiftWaits } from './timing-lint-swift.ts'
 
 export type Rule =
@@ -36,6 +41,7 @@ export type Rule =
   | 'cannot-prove'
   | 'long-advance'
   | 'unreasoned-skip'
+  | 'raw-pid-read'
 export type Hit = {
   file: string
   line: number
@@ -109,7 +115,7 @@ type Arg = { s: number; e: number }
 type Call = { at: number; open: number; close: number; args: Arg[] }
 
 /** Each call whose callee `re` (global, ending at the open paren) matches, with its top-level arguments. */
-function calls(masked: string, re: RegExp): Call[] {
+export function calls(masked: string, re: RegExp): Call[] {
   const out: Call[] = []
   for (const m of masked.matchAll(re)) {
     const open = m.index + m[0].length - 1
@@ -266,7 +272,7 @@ const LIMIT_CALLEE = /^(?:test|it|describe|configure|setConfig|setTimeout|waitFo
 
 type Wait = { at: number; ms: number; what: string; refs: string[] }
 type TestCall = Call & { bodyFrom: number; bodyTo: number; line: number }
-type Ctx = {
+export type Ctx = {
   file: string
   masked: string
   runner: Runner
@@ -844,6 +850,7 @@ export function lintSource(file: string, text: string, opts: Opts = {}): Hit[] {
   scanLiterals(c, tests)
   scanSpeedAndAdvance(c)
   checkExceeds(c, tests)
+  if (isTestFile(file)) scanPidReads(c, text)
   out.push(...lintSkips(file, text))
   return out.sort((a, b) => a.line - b.line || a.rule.localeCompare(b.rule))
 }

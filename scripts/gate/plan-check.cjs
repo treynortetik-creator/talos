@@ -128,7 +128,10 @@ const marksOf = (files) =>
         .filter((p) => p !== ''),
     ])
     .filter(([, ps]) => ps.length)
-const guards = marksOf(grepTree([...ROOTS, 'apps/bridge/test']))
+const guards = marksOf([
+  ...grepTree([...ROOTS, 'apps/bridge/test']),
+  ...grepTree([...ROOTS, 'apps/bridge/test'], '.test.tsx'),
+])
 const guardsReading = (f) => guards.filter(([, ps]) => glob(...ps)(f)).map(([t]) => t)
 const scriptTests = grepTree(ROOTS)
 const bridgeTests = grepTree(['apps/bridge/test'])

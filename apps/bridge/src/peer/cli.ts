@@ -46,6 +46,7 @@ export const PEER_USAGE = `usage: talos-app peer link <name> [--cap N]          
        talos-app peer accept <code> --name <name> [--cap N]   (on the other Talos: paste the code; <name> is what you call the first one)
        talos-app peer create <name> [--cap N]
        talos-app peer add <name> --url <https inbox url> [--cap N] [--secret-file <file>]   (the secret is asked for, or read from the file; never typed on the command line)
+       talos-app peer fleet <name> on|off      (the owner's own machines only; typed at the computer, on both machines)
        talos-app peer list | peer remove <name> [--inbox-only] | peer rotate <name> | peer secret-forget <name>
 The one-paste link: on the first Talos run "peer link work" (work is what it calls the second one) and give the code it prints to the
 second Talos, which runs "peer accept <code> --name home" (home is what the second one calls the first). The code works once, for 15 minutes.
@@ -68,6 +69,8 @@ export type PeerCliDeps = {
   link?: LinkCliDeps
   secrets?: SecretStore /** Run with no terminal (an agent): no secret is printed or read from stdin. */
   agent?: boolean
+  /** The agent markers in the environment (CLAUDECODE or TALOS_APP_WORKER_NONCE; cli-main.ts sets it): with `agent` or no terminal, a run is an agent's for the owner-only fleet paths. */
+  agentEnv?: boolean
   /** Tests: removes an agent run's secret file (default: deletePeerSecretFile). */
   deleteSecretFile?: (home: string, name: string) => boolean
 }
@@ -86,6 +89,14 @@ const parseCap = (v: string | undefined): number | undefined | 'bad' => {
   const n = Number(v)
   return Number.isInteger(n) && n >= 1 && n <= PEER_DAILY_CAP_MAX ? n : 'bad'
 }
+
+/** The agent markers in an environment: the same two signals `join` goes by (cli-main.ts). */
+export const agentMarkers = (raw: Record<string, string | undefined>): boolean =>
+  Boolean(raw.CLAUDECODE || raw.TALOS_APP_WORKER_NONCE)
+
+/** Is this run an agent's, for what only the owner may do at the computer: no terminal, the agent profile, or an agent marker. */
+const byAgent = (io: Pick<CliIO, 'isTerminal'>, deps: PeerCliDeps): boolean =>
+  deps.agent === true || deps.agentEnv === true || io.isTerminal === false
 
 export async function cmdPeer(
   env: BridgeEnv,
@@ -341,6 +352,9 @@ async function runPeer(
         ...(existing?.fleet !== undefined && existing.url === values.url ? { fleet: existing.fleet } : {}),
       })
       if (!entry.success) return fail(io, 'the url must be an https address (the inbox url the other install printed).')
+      const asked = await askFleetMove(io, deps, n, existing, entry.data.url)
+      if (typeof asked === 'number') return asked
+      if (asked === true) entry.data.fleet = true
       if (!existing && file.load().peers.length >= PEER_MAX)
         return fail(io, `this Talos already has ${PEER_MAX} linked agents.`)
       const secretFile = values['secret-file']
@@ -368,21 +382,12 @@ async function runPeer(
       await (await secrets()).set(PEER_SECRET_SERVICE, peerSecretAccount(n), secret)
       file.update((c) => ({ ...c, peers: [...c.peers.filter((p) => p.name !== n), entry.data] }))
       withLedger(env, (l) => l.clearRevoked(n)) // linked again: sending is allowed once more
-      if (secretFile !== undefined && fileId) {
-        try {
-          if (deleteIfSame(secretFile, fileId) === 'changed')
-            io.err(
-              `talos-app: the secret is stored, but ${secretFile} is no longer the file that was read (it was replaced), so it was not deleted.`,
-            )
-        } catch (e) {
-          io.err(
-            `talos-app: the secret is stored, but ${secretFile} could not be deleted (${(e as Error).message}); delete it yourself.`,
-          )
-        }
-      }
+      if (secretFile !== undefined && fileId) deleteReadSecretFile(io, secretFile, fileId)
       io.out(
         `Linked "${n}" (${new URL(entry.data.url).host}), up to ${entry.data.daily_cap} messages a day. Your agent can message it now.`,
       )
+      if (asked === true) io.out(keptFleetLine(n, entry.data.url))
+      else if (asked === false) io.out(droppedFleetLine(n, entry.data.url))
       // messages queued for the old address are held, and the owner is asked in the app (peer/address-ask.ts)
       const held =
         existing && existing.url !== entry.data.url ? withLedger(env, (l) => l.waitingElsewhere(n, entry.data.url)) : 0
@@ -396,6 +401,8 @@ async function runPeer(
         )
       return 0
     }
+    case 'fleet':
+      return runFleet(env, io, deps, positionals, values, config())
     case 'list': {
       if (positionals.length > 0 || values.cap || values.url) {
         io.err(PEER_USAGE)
@@ -514,6 +521,96 @@ async function runPeer(
   }
 }
 
+/** After `peer add --secret-file` stored the secret: deletes the file, unless it is no longer the one that was read. */
+function deleteReadSecretFile(io: CliIO, secretFile: string, fileId: FileId): void {
+  try {
+    if (deleteIfSame(secretFile, fileId) === 'changed')
+      io.err(
+        `talos-app: the secret is stored, but ${secretFile} is no longer the file that was read (it was replaced), so it was not deleted.`,
+      )
+  } catch (e) {
+    io.err(
+      `talos-app: the secret is stored, but ${secretFile} could not be deleted (${(e as Error).message}); delete it yourself.`,
+    )
+  }
+}
+
+/** Does this `peer add` move a fleet link to another address? */
+const movesFleet = (existing: { url: string; fleet?: boolean } | undefined, url: string): boolean =>
+  existing?.fleet === true && existing.url !== url
+
+/**
+ * Moving a fleet link sends the owner's fleet messages somewhere else, so the mark follows only when the owner at a terminal types the
+ * new host. An agent is refused (an exit code). Otherwise: true keeps the mark, false moves the link without it, undefined is no
+ * fleet link moving at all.
+ */
+async function askFleetMove(
+  io: CliIO,
+  deps: PeerCliDeps,
+  n: string,
+  existing: { url: string; fleet?: boolean } | undefined,
+  url: string,
+): Promise<number | boolean | undefined> {
+  if (!existing || !movesFleet(existing, url)) return undefined
+  if (byAgent(io, deps))
+    return fail(
+      io,
+      `${n} is a fleet link; only you, at the computer, can move it: run talos-app peer add ${n} --url ${url} in your own terminal`,
+    )
+  const host = new URL(url).host
+  io.out(`${n} is a fleet link. It will send to ${host} from now on (it sent to ${new URL(existing.url).host}).`)
+  const answer = (
+    await io.prompt('Keep it a fleet link? Type the new host to keep the mark, or press Enter to move it without: ')
+  ).trim()
+  return answer === host
+}
+
+const droppedFleetLine = (n: string, url: string): string =>
+  `${n} now sends to ${new URL(url).host}; it is no longer a fleet link. Mark it again with talos-app peer fleet ${n} on`
+
+const keptFleetLine = (n: string, url: string): string =>
+  `kept the fleet mark on ${n} (it now sends to ${url}); run talos-app peer fleet ${n} off to drop it`
+
+/** `peer fleet <name> on|off`: the owner's mark on one link, written by the same config writer as `peer add`. */
+function runFleet(
+  env: BridgeEnv,
+  io: CliIO,
+  deps: PeerCliDeps,
+  positionals: string[],
+  values: Record<string, unknown>,
+  file: ConfigFile,
+): number {
+  if (byAgent(io, deps)) return fail(io, 'only you, at the computer, can mark a fleet link')
+  const word = positionals[1]
+  if (
+    positionals.length !== 2 ||
+    (word !== 'on' && word !== 'off') ||
+    Object.values(values).some((v) => v !== undefined)
+  ) {
+    io.err(PEER_USAGE)
+    return 2
+  }
+  const n = positionals[0]?.toLowerCase() ?? ''
+  if (!PeerName.safeParse(n).success) return fail(io, `"${positionals[0]}" is not a name a linked agent can have.`)
+  if (!file.load().peers.some((p) => p.name === n))
+    return fail(io, `there is no linked agent "${n}" to mark. See: talos-app peer list`)
+  file.update((c) => ({
+    ...c,
+    peers: c.peers.map((p) => {
+      if (p.name !== n) return p
+      const { fleet: _drop, ...plain } = p
+      return word === 'on' ? { ...plain, fleet: true as const } : plain
+    }),
+  }))
+  io.out(
+    word === 'on'
+      ? `Marked "${n}" as a fleet link: fleet messages may now go over it.`
+      : `Took the fleet mark off "${n}": fleet messages no longer go over it.`,
+  )
+  io.out('Note: the other machine needs the same mark on its link to this one.')
+  return 0
+}
+
 const linkEnvOf = (
   env: BridgeEnv,
   io: CliIO,
@@ -574,7 +671,7 @@ async function listPeers(
         }
       }
       const sent = out ? (ledger?.sentSince(nm, utcDayStart(Date.now())) ?? 0) : 0
-      const row = `${nm}  sends to: ${out ? `${new URL(out.url).host}, cap ${out.daily_cap}/day, sent today ${sent}, secret ${has}` : 'not set up (peer add)'}  |  inbox: ${inb ? `cap ${inb.daily_cap}/day, received today ${inb.received_today}` : 'none (peer create)'}`
+      const row = `${nm}  sends to: ${out ? `${new URL(out.url).host}, cap ${out.daily_cap}/day, sent today ${sent}, secret ${has}, fleet: ${out.fleet === true ? 'yes' : 'no'}` : 'not set up (peer add)'}  |  inbox: ${inb ? `cap ${inb.daily_cap}/day, received today ${inb.received_today}` : 'none (peer create)'}`
       io.out(row)
       if (out && has === 'no') io.out(`  ${relinkLine(nm)}`)
     }

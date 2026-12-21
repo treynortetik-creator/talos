@@ -898,7 +898,36 @@ describe('a Windows folder for a thread', () => {
     ).toEqual(at)
   })
 
-  it('a folder with spaces shared twice is still one line (found live on Titan: the escaped spaces did not compare)', () => {
+  it('retrying a recorded but unmounted share mounts it again', () => {
+    const path = 'D:\\Work\\atlas'
+    expect(run('folder-add', path).code).toBe(0)
+    mkdirSync(join(root, 'proc'))
+    writeFileSync(join(root, 'proc', 'mounts'), '/dev/root / ext4 rw 0 0\n')
+    rmSync(join(root, '.calls'))
+    expect(run('folder-add', path).code).toBe(0)
+    expect(calls()).toHaveLength(1)
+    expect(calls()[0]).toContain('-t drvfs -o rw,metadata,nofail,uid=1000,gid=1000,umask=022,fmask=011')
+    // a mount that fails is not reported as shared
+    rmSync(join(root, '.calls'))
+    const failed = runWith({ MOUNT_FAILS: '1' }, 'folder-add', path)
+    expect(failed.code).not.toBe(0)
+    expect(failed.err).toContain('could not mount')
+    expect(fstabLines()).toHaveLength(1)
+  })
+
+  it('a recorded share that is already mounted makes no mount call when asked for again', () => {
+    const path = 'D:\\Work\\atlas'
+    const added = run('folder-add', path)
+    const at = lastLine(added.out) as string
+    mkdirSync(join(root, 'proc'))
+    writeFileSync(join(root, 'proc', 'mounts'), `/dev/root / ext4 rw 0 0\nD:\\134Work\\134atlas ${at} drvfs rw 0 0\n`)
+    rmSync(join(root, '.calls'))
+    const again = run('folder-add', path)
+    expect({ code: again.code, out: again.out.includes('already shared') }).toEqual({ code: 0, out: true })
+    expect(calls()).toHaveLength(0)
+  })
+
+  it('a folder with spaces shared twice is still one line(found live on Titan: the escaped spaces did not compare)', () => {
     run('folder-add', 'C:\\Users\\Public\\Documents\\Talos E2E Test')
     const again = run('folder-add', 'C:\\Users\\Public\\Documents\\Talos E2E Test')
     expect(again.out).toContain('already shared')
@@ -1194,6 +1223,22 @@ describe('the status the tray reads every 30 s (Windows step 2; Fable R1-1, R1-2
     expect(r.out).toBe('isolated=yes\nsupervisor=active main=unknown launch=unknown\n')
     expect(stops()).toEqual([])
   })
+
+  // skip: the stand-in runuser and the /proc layout the status reads are Linux-only
+  it.skipIf(linuxOnly)(
+    "the supervisor's first-start waiting reasons reach the tray; other words stay unknown (#835, Linux)",
+    () => {
+      proc()
+      const last = (main: string) =>
+        runWith(withState('active', 0, main), 'status')
+          .out.trim()
+          .split('\n')
+          .pop()
+      for (const reason of ['theme', 'security_notes'])
+        expect(last(`main=waiting:${reason}`)).toBe(`supervisor=active main=waiting:${reason} launch=unknown`)
+      expect(last('main=waiting:made_up')).toBe('supervisor=active main=unknown launch=unknown')
+    },
+  )
 
   it.skipIf(linuxOnly)('a supervisor restarting or stopped, as systemd names it (Linux)', () => {
     proc()
@@ -2708,6 +2753,26 @@ describe('signin.py, run for real against a stand-in claude (Fable R1-2, R1-8 on
   const SIGNIN = join(ROOT, 'apps', 'windows', 'distro', 'signin.py')
   const py = spawnSync('python3', ['-c', 'import pty'], { encoding: 'utf8' }).status === 0
   const me = spawnSync('id', ['-un'], { encoding: 'utf8' }).stdout.trim()
+
+  it('an exited sign-in helper never asks the tray for a code (#836)', () => {
+    const home = mkdtempSync(join(root, 'signin-'))
+    const cli = join(home, 'claude')
+    writeFileSync(cli, '#!/bin/sh\necho https://claude.ai/oauth/authorize\nexit 1\n', { mode: 0o755 })
+    const r = spawnSync('python3', ['-I', SIGNIN], {
+      input: '',
+      encoding: 'utf8',
+      env: { ...process.env, TALOS_SIGNIN_CLAUDE: cli, TALOS_SIGNIN_HOME: home, TALOS_SIGNIN_USER: me },
+    })
+    const lines = r.stdout
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+    expect(lines.map((l) => l.event)).toEqual(['url', 'error'])
+    expect(lines[1].why).toBe('other')
+    expect(lines[1].message).toContain('exit code 1')
+    expect(r.status).toBe(1)
+  })
+
   const URL = 'https://claude.ai/oauth/authorize?code=true&client_id=abc&response_type=code&state=xyz'
   const TOKEN = `sk-ant-oat01-${'A1b2_C3d4-'.repeat(9)}xyz`
   // a stand-in for `claude setup-token` that writes in pieces, with pauses, as a pty read can see it: $1 how it ends

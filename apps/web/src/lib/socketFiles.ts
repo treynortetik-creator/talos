@@ -65,7 +65,7 @@ export function toFilesListing(f: Record<string, unknown>, threadId: string, pat
 
 export function toFilesFile(f: Record<string, unknown>, threadId: string, path: string): FilesFile {
   if (f.thread_id !== threadId || f.path !== path) refuse()
-  const kind = f.kind === 'text' || f.kind === 'image' ? f.kind : 'binary'
+  const kind = f.kind === 'text' || f.kind === 'image' || f.kind === 'pdf' ? f.kind : 'binary'
   return {
     threadId,
     path,
@@ -76,7 +76,9 @@ export function toFilesFile(f: Record<string, unknown>, threadId: string, path: 
     ...(typeof f.offset === 'number' ? { offset: count(f.offset) } : {}),
     nextOffset: kind === 'text' && typeof f.next_offset === 'number' ? count(f.next_offset) : null,
     truncated: f.truncated === true,
-    ...(kind === 'image' && f.media && typeof f.media === 'object' ? { media: f.media as FilesFile['media'] } : {}),
+    ...((kind === 'image' || kind === 'pdf') && f.media && typeof f.media === 'object'
+      ? { media: f.media as FilesFile['media'] }
+      : {}),
     ...(typeof f.message === 'string' ? { message: f.message.slice(0, 300) } : {}),
   }
 }

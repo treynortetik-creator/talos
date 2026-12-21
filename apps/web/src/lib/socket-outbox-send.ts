@@ -25,6 +25,7 @@ export function createOutboxSend(c: SocketCtx) {
       const marked = await c.markWritten(fresh, began)
       if (c.epoch !== began || !c.canSend() || discarding.has(clientMsgId)) return false
       c.ws?.send(marked.bytes)
+      c.noteOwnerSend() // after the write: a dead link found now replaces the socket and this goes out again on the next
       writtenOn.set(clientMsgId, c.connection)
       holdUntilAck(clientMsgId) // in flight on this socket until the relay's ack (or the socket goes)
       return true

@@ -704,13 +704,15 @@ export class SdkThreadRunner {
     rec.asks.withdrawAll() // the turn is over: an ask that is still open never outlives it, whatever comes next
     const ownersEnd = !!rec.ending || rec.stoppedTurn === (rec.entry.turn_started_at ?? '') // an end or Stop the owner asked for
     const steer = steerResult(rec, m, this.p.clock, this.late, ownersEnd)
-    const unclaimed = ownersEnd ? null : judgeTurn(rec.seen, m, rec.pointerTurn)
+    const told = this.p.signInTold?.(rec.id) === true // its sign-in line is the owner's one line for the turn
+    const unclaimed = ownersEnd || told ? null : judgeTurn(rec.seen, m, rec.pointerTurn)
+    const limit = { hit: rec.seen.limit, nowMs: this.p.clock.now() }
     rec.seen = { tools: [] }
     rec.pointerTurn = false
     rec.turn = null
     if (unclaimed) reportUnclaimed(this.p.audit, rec.id, unclaimed, (line) => this.say(rec.id, line))
     this.p.turnUsage?.(rec.id, m, rec.entry.turn_started_at)
-    if (!ownersEnd) this.say(rec.id, sdkStopLine(m, this.thread(rec.id)?.name || rec.id)) // the result's own words, never the transcript
+    if (!ownersEnd && !told) this.say(rec.id, sdkStopLine(m, this.thread(rec.id)?.name || rec.id, undefined, limit)) // the result's own words
     const at = isoOf(this.p.clock.now())
     rec.entry = { ...rec.entry, last_turn_at: at, last_active_at: at, turn_started_at: null }
     this.event({ kind: 'turn_ended', at, thread: rec.id, sessionId: rec.entry.session_id, transcriptPath: null })

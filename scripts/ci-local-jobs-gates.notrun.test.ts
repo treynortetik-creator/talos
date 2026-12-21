@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { dirs, here, noStatus, renameLink, repo } from './ci-local-jobs-gates-helpers'
 import { fixtureGitEnv, REFUSED_TOOLS } from './harness-path'
 
@@ -446,7 +446,9 @@ describe('the harness PATH is an allow-list: nothing unlisted is found, every re
 // that passed in the gate on exactly this commit stands in for CI's two bridge steps; everything else about the run is as ever.
 describe("the gate's result for the whole bridge suite, reused by the CI run of the same commit", () => {
   const BUN_CMD = 'bun run scripts/test-parallel.ts'
-  const NOW = () => Math.floor(Date.now() / 1000)
+  // The real clock, not Date.now(): the hostile nightly shifts JavaScript's Date by 30 days but not the shell's `date`, which is what
+  // reuse_gate_step compares a record's `at` with. A record stamped from the shifted Date is "from the future" to it (44 tests red).
+  const NOW = () => Math.floor((performance.timeOrigin + performance.now()) / 1000)
   const hostName = execFileSync('hostname', ['-s'], { encoding: 'utf8' }).trim()
   const sha256 = (v: string) => createHash('sha256').update(v).digest('hex')
   type Over = Record<string, string | null>
@@ -492,6 +494,16 @@ describe("the gate's result for the whole bridge suite, reused by the CI run of 
     chmodSync(f, opts.mode ?? 0o600)
     return f
   }
+
+  it("the record's stamps come from the real clock, whatever JavaScript's Date says (the hostile nightly's shift)", () => {
+    const real = Math.floor((performance.timeOrigin + performance.now()) / 1000)
+    vi.setSystemTime(Date.now() + 30 * 86_400_000)
+    try {
+      expect(Math.abs(NOW() - real)).toBeLessThan(5)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 
   describe('reuse_gate_step, the decision (jobs-check.sh sourced alone, in a one-commit repo)', () => {
     function fixture() {

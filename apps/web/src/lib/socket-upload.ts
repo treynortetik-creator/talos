@@ -57,16 +57,22 @@ export function createSocketUpload(c: SocketCtx) {
     if (textType) headers['X-Talos-File-Type'] = textType
     if (m.durationMs) headers['X-Talos-Duration-Ms'] = String(Math.round(m.durationMs))
     if (m.signal?.aborted) throw new TalosClientError('internal', 'Cancelled')
-    const res =
-      m.onProgress && !c.opts.fetchImpl && typeof XMLHttpRequest !== 'undefined'
-        ? await xhrUpload('/api/media', headers, bytes, m.onProgress, m.signal)
-        : await (c.opts.fetchImpl ?? ((...a) => fetch(...a)))('/api/media', {
-            method: 'POST',
-            credentials: 'same-origin',
-            headers,
-            body: bytes,
-            ...(m.signal ? { signal: m.signal } : {}),
-          })
+    c.uploads++
+    let res: Response
+    try {
+      res =
+        m.onProgress && !c.opts.fetchImpl && typeof XMLHttpRequest !== 'undefined'
+          ? await xhrUpload('/api/media', headers, bytes, m.onProgress, m.signal)
+          : await (c.opts.fetchImpl ?? ((...a) => fetch(...a)))('/api/media', {
+              method: 'POST',
+              credentials: 'same-origin',
+              headers,
+              body: bytes,
+              ...(m.signal ? { signal: m.signal } : {}),
+            })
+    } finally {
+      c.uploads--
+    }
     if (!res.ok) {
       // Keep the server's reason (`{ error | message }`) so the composer can say why, e.g. a full disk.
       const body = await res.json().catch(() => undefined)

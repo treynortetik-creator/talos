@@ -74,10 +74,13 @@ function writeNonce(home: string, id: string) {
 }
 const myPgid = () => pgidOf(process.pid) as number
 
-async function waitTicking(clock: ReturnType<typeof fakeClock>, cond: () => boolean, ms = 4000) {
-  const start = Date.now()
-  while (!cond()) {
-    if (Date.now() - start > ms) throw new Error('timed out waiting for condition')
+/**
+ * Tick the fake clock until `cond` holds. The bound is a count of ticks (each one a real 20 ms yield for socket and
+ * file I/O), never wall time: under load the same work takes more wall time but not more ticks, so load cannot run it out.
+ */
+async function waitTicking(clock: ReturnType<typeof fakeClock>, cond: () => boolean, maxTicks = 1000) {
+  for (let tick = 0; !cond(); tick++) {
+    if (tick >= maxTicks) throw new Error(`condition still false after ${maxTicks} ticks`)
     clock.advance(50)
     await sleep(20)
   }
@@ -321,8 +324,7 @@ describe('PR65 review: routing and claims', () => {
     HARNESS_START_MS + t(30_000),
   )
 
-  // skip: QUARANTINED 2026-12-19, its 4 s wall-clock wait for the re-armed offer card (line ~357) ran out in the 0.1.40 release run on 35e98a89d under the desktop suite's load; no router, inbound, claim or card code changed since 0.1.39; FOLLOWUPS Q-PR65-REARM
-  test.skip(
+  test(
     'holds: a deadline routed before a live-bridge restart is re-armed; the owner is offered Main (nothing goes to it by itself); once they tap, main is told once, with fallback meta and a system row',
     async () => {
       const clock = fakeClock(new Date().toISOString())
@@ -350,11 +352,15 @@ describe('PR65 review: routing and claims', () => {
       extra.start()
       writeWorkers(hh.home, clock.now(), { trip: { state: 'live', pane_pid: myPgid() } })
       await pastClaimDeadline(clock, CLAIM_DEADLINE_MS + 1_000)
-      const offer = () =>
-        hh.relay.frames
+      // Distinct cards, not frames: the bridge re-sends an unacknowledged card.create (same frame, same card id) when the
+      // acknowledgement is slow, as it is under load. Counting frames made one card read as two and the wait never matched.
+      const offer = () => {
+        const cards = hh.relay.frames
           .filter((r) => r.direction === 'from_bridge' && r.frame.type === 'card.create')
           .map((r) => (r.frame as { card: { id: string; payload_hash: string; payload?: unknown } }).card)
           .filter((c) => typeof (c.payload as { thread_offer?: unknown } | undefined)?.thread_offer === 'object')
+        return cards.filter((c, i) => cards.findIndex((o) => o.id === c.id) === i)
+      }
       await waitTicking(clock, () => offer().length === 1)
       expect(notes.filter((n) => n.meta.message_id === sent.client_msg_id)).toHaveLength(0)
       await pastClaimDeadline(clock, CLAIM_DEADLINE_MS)

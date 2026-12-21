@@ -1,3 +1,4 @@
+// gate-reads: packages/testkit/fixtures/captured/*
 // WP-S2 acceptance (docs/SCHEDULES.md S9): the REAL relay over HTTP and WebSocket, a FakeApp in front, a FakeBridge with a
 // FakeScheduler behind. When the WP-S1 captures exist in packages/testkit/fixtures/captured/, the last block replays them
 // through the same relay (the merge gate).

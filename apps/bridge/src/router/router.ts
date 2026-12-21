@@ -40,11 +40,13 @@ import { placeFilesInInbox } from '../worker/inbox.ts'
 import { type RouteRow, SupersededByMain, WorkerStore } from '../worker/store.ts'
 import { settleWorkingRows, startRow } from '../worker/working-row.ts'
 import { noteMainHandled } from './deaf.ts'
+import { logLateFallback, logThreadFallback } from './fallback-log.ts'
 import { type Asked, fleetFallbackLine, postFallbackNotice } from './fallback-notice.ts'
 import { type GovernorReading, governorNow } from './governor.ts'
+import { type LinkedReturnDeps, leadGoneWhy, returnLinked } from './linked-return.ts'
 import { tellOldSupervisor } from './old-supervisor-notice.ts'
 import { wireQuiet } from './quiet-wiring.ts'
-import { type Decision, HubLiveNotes, reachThread } from './reach.ts'
+import { type Decision, fallbackFor, HubLiveNotes, reachThread } from './reach.ts'
 import { failureReason, REASON_TEXT, wakeDropReason } from './reasons.ts'
 import { debtReportFor } from './reply-debt-report.ts'
 import { GoneWatch } from './rewake.ts'
@@ -258,10 +260,22 @@ export class ThreadRouter {
       // a reason only when the router knows one; a warm lead gets no guess
       const why = d.to === 'fallback' ? (REASON_TEXT[d.reason] ?? d.reason) : 'not picked up within 15 minutes'
       const what = `"${firstWords(row.notification.content.split('\n\n').slice(1).join(' '), 12)}"`
+      // a linked task: the thread that sent it is told, not Main (unless Main answers that thread)
+      if (returnLinked(this.linkedDeps(), this.handoffs, row, why)) continue
       void this.tellMain(
         row.thread_id,
         `The ${threadRef(ctx, row.thread_id).name} lead didn't pick this up (TASK ${what}): ${why}.`,
       )
+    }
+  }
+
+  private linkedDeps(): LinkedReturnDeps {
+    return {
+      ctx: this.ctx,
+      store: this.store,
+      reach: (t) => this.reach(t),
+      wake: (t) => this.wake(t, 'message'),
+      arm: (r) => this.arm(r),
     }
   }
 
@@ -303,32 +317,30 @@ export class ThreadRouter {
       if (!raiser) return { to: 'main' }
       thread = raiser
     } else if (kind === 'schedule_run') {
-      // A job firing in a thread that has its own session runs there (docs/OPTION-C.md "Thread schedules"). A heartbeat wake is the
-      // bridge's own check-in and stays main's, whichever thread it posts to; so does a held notice or anything not `trust=owner`.
+      // A job in a thread with its own session runs there (docs/OPTION-C.md "Thread schedules"); a heartbeat wake, a held notice and non-owner trust stay main's.
       if (n.meta.trust !== 'owner' || n.meta.heartbeat !== undefined) return { to: 'main' }
       // only a plain session job: a headless or "both" job, a command and a job nobody can read are main's
       if (!ctx.schedules?.sessionOnly(n.meta.schedule_id ?? '')) return { to: 'main' }
     } else if (kind === 'wake') {
-      // A wake_me timer goes back to the session that set it: a thread session's own wake wakes that session (starting it if
-      // parked), main's is main's. Only the bridge's own wake (trust=agent) is ever routed to a thread.
+      // A wake_me timer goes back to the session that set it (starting it if parked); main's is main's. Only the bridge's own wake (trust=agent) is routed to a thread.
       if (n.meta.trust !== 'agent' || n.meta.wake_for !== 'thread') return { to: 'main' }
       // never main's to take: a session that can't have it any more drops it (fallback -> dropWake)
       const t = ctx.config.thread(thread)
       if (!t || t.archived || threadSessionMode(ctx.config.config, thread) !== 'dedicated')
-        return { to: 'fallback', thread, reason: 'worker_unavailable' }
+        return fallbackFor(thread, 'wake_no_session')
       return this.reach(thread)
     } else if (kind === 'fleet') {
-      // to the fleet lead's own session (wakes it if parked, like a hand-off); Main only when that thread has no session
+      // to the fleet lead's own session (wakes it if parked); Main only when that thread has none
       const own = n.meta.trust === 'agent' && threadSessionMode(ctx.config.config, thread) === 'dedicated'
       if (own) return this.reach(thread)
-      return n.meta.fleet_type === 'TASK' ? { to: 'fallback', thread, reason: 'worker_unavailable' } : { to: 'main' }
+      return n.meta.fleet_type === 'TASK' ? fallbackFor(thread, 'fleet_task_no_session') : { to: 'main' }
     } else if (!WORKER_KINDS.has(kind) || n.meta.trust !== 'owner') return { to: 'main' }
     if (kind === 'schedule_run') {
       // a job runs in its own thread's session only; a sub-thread without a lead of its own leaves its jobs to main
       if (threadSessionMode(ctx.config.config, thread) !== 'dedicated') return { to: 'main' }
-      // a session that is already running and did not say it can take a scheduled run (an older worker) is not handed one: main runs it
+      // a running session that did not say it takes scheduled runs (an older worker) is not handed one: main runs it
       const f = this.workerFeatures(thread)
-      if (f && !f.includes(HUB_FEATURE_SCHEDULES)) return { to: 'fallback', thread, reason: 'worker_unavailable' }
+      if (f && !f.includes(HUB_FEATURE_SCHEDULES)) return fallbackFor(thread, 'no_schedules_feature')
       return this.reach(thread)
     }
     // a card's answer goes back to the session that raised it, or to main: never on to a parent's lead, which did not raise it
@@ -357,8 +369,7 @@ export class ThreadRouter {
   /** The emit the bridge installs (after driving-mode meta). */
   async route(n: Notification, supersedes?: string): Promise<void> {
     const first = this.decide(n)
-    // nothing starts a turn in a folder being undone (an owner message, a scheduled run, a notice alike); then decide
-    // again, on what is true after the wait. pointBefore waits once more right before each hand-over.
+    // nothing starts a turn in a folder being undone (a message, a run, a notice alike); then decide again after the wait. pointBefore waits once more.
     await waitForRestore(
       this.ctx,
       first.to === 'worker' ? { worker: workerFolder(this.ctx, this.workers.read(), first.thread) } : 'main',
@@ -376,6 +387,7 @@ export class ThreadRouter {
       await pointBefore(this.ctx, n, 'main')
       return this.mainEmit(n)
     }
+    if (d.to === 'fallback') logThreadFallback(this.ctx, n, d, this.workers.read(), this.workerFeatures)
     if (d.to === 'fallback')
       return keepWake(this, n, d.thread, () =>
         this.routeFallback(n, d.thread, d.reason, messageId, undefined, supersedes),
@@ -513,6 +525,7 @@ export class ThreadRouter {
     }
     if (!this.claimLate(row.message_id)) return // the worker got it
     const reason: ErrorCodeT = entry?.state === 'failed' ? failureReason(entry) : 'worker_unavailable'
+    logLateFallback(this.ctx, row, reason, this.workers.read(), this.workerFeatures)
     await this.fallbackLate(row.notification, row.thread_id, reason, row.message_id)
   }
 
@@ -795,9 +808,10 @@ export class ThreadRouter {
           this.switchedOff(row)
           continue
         }
-        // the lead is gone: the TASK comes back to main, which is told
+        // the lead is gone: the TASK comes back to main, which is told (a linked task, to the thread that sent it)
         if (!this.store.claim(row.message_id, 'main', ctx.clock.now())) continue
         this.handoffs.close(row.message_id)
+        if (returnLinked(this.linkedDeps(), this.handoffs, row, leadGoneWhy(ctx, row.thread_id))) continue
         const body = row.notification.content.split('\n\n').slice(1).join(' ').slice(0, 200)
         void this.tellMain(
           linked && msgThread ? msgThread : row.thread_id,

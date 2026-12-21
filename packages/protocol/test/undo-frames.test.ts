@@ -1,3 +1,4 @@
+// gate-reads: packages/protocol/fixtures/frames/*
 // "Undo to here" frames: the owner's signed undo.request and its result, and a message's undo point on the message and
 // on its `delivered` receipt. An older peer (the parser from the commit before this one, via git archive) must keep a
 // receipt or a message that carries `undo` (dropping the field), and refuse the request (fails closed).

@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, test } from 'bun:test'
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { t } from '@talos-app/testkit'
+import { readPid, t, waitForPid } from '@talos-app/testkit'
 import {
   createUsageRunner,
   USAGE_OUTPUT_MAX,
@@ -52,8 +52,13 @@ const alive = (pid: number) => {
     return false
   }
 }
+/** The fake has written the pids in `files` (the shell makes a file before it writes the number: waitForPid skips an empty one). */
+const started = async (what: string, ...files: string[]) => {
+  for (const f of files) await waitForPid(join(dir, f), t(10_000), what)
+}
 const dead = async (...files: string[]) => {
-  const pids = files.map((f) => Number(readFileSync(join(dir, f), 'utf8')))
+  await started('the fake to write its pids', ...files)
+  const pids = files.map((f) => readPid(join(dir, f)))
   await waitFor(() => pids.every((p) => !alive(p)), 5000, 'the fake and its child to be killed')
 }
 
@@ -179,7 +184,7 @@ describe('the limits and the process group', () => {
       setMode('sleep')
       const r = await make({ timeoutMs: 400 }).run()
       expect(r).toEqual({ ok: false, reason: 'timeout' })
-      await waitFor(() => existsSync(join(dir, 'child')), 3000, 'the fake to start its child')
+      await started('the fake to start its child', 'child')
       await dead('pid', 'child')
     },
     t(20_000),
@@ -199,20 +204,19 @@ describe('the limits and the process group', () => {
       answer({ subscription_type: 'team', rate_limits: null })
       const r = await make().run()
       expect(r.ok).toBe(true)
-      await waitFor(() => existsSync(join(dir, 'child')), 3000, 'the fake to start its child')
+      await started('the fake to start its child', 'child')
       await dead('pid', 'child')
     },
     t(20_000),
   )
 
-  // skip: QUARANTINED 2026-12-12, failed in the 0.1.24 main check lane (b3cf976) at load ~19 on 18 cores while a full Swift suite ran beside CI; passes alone at load 6; FOLLOWUPS Q-LOAD, fixer Lemnos
-  test.skip(
+  test(
     'close() kills a run in progress and later runs fail at once without starting anything',
     async () => {
       setMode('sleep')
       const rn = make({ timeoutMs: 60_000 })
       const p = rn.run()
-      await waitFor(() => existsSync(join(dir, 'child')), 5000, 'the fake to start its child')
+      await started('the fake to start its child', 'child')
       rn.close()
       expect(await p).toEqual({ ok: false, reason: 'closed' })
       await dead('pid', 'child')

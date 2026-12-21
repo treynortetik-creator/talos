@@ -40,9 +40,11 @@ export function workerAwaitingLaunch(home: string, thread: string, runtime: 'cli
   if (sdk.unavailable.includes(thread)) return false
   const pane = panes.threads[thread]
   const query = sdk.threads[thread]
-  const resting = (e: WorkerEntryT) =>
-    e.pane_pid === 0 && (e.state === 'parked' || e.state === 'off' || e.state === 'failed')
   const owner = runtime === 'sdk' ? query : pane
+  // only the owner's launch in progress is a known next launch; a `starting` entry in the other registry is not
+  const resting = (e: WorkerEntryT) =>
+    (e === owner && e.state === 'starting') ||
+    (e.pane_pid === 0 && (e.state === 'parked' || e.state === 'off' || e.state === 'failed'))
   return !!owner && (!pane || resting(pane)) && (!query || resting(query))
 }
 

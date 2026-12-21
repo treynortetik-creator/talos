@@ -508,4 +508,63 @@ describe('UndoPoints', () => {
     expect(existsSync(join(store, 'main', 'm_9', 'x.txt'))).toBe(true)
     expect(existsSync(join(elsewhere, 'm_2', 'keep.txt'))).toBe(true)
   })
+
+  // skip: root ignores directory modes, so nothing here would be read-only
+  test.skipIf(process.getuid?.() === 0)('prunes a saved copy with read-only directories', async () => {
+    const { chmodSync } = await import('node:fs')
+    const pts = new UndoPoints(db())
+    const folder = fresh('plain')
+    const undoDir = fresh('store')
+    const sub = join(folder, 'assets')
+    mkdirSync(sub)
+    writeFileSync(join(sub, 'logo'), 'sample')
+    chmodSync(sub, 0o555)
+    const s = await snapshotFolder({ folder, undoDir, thread: 'main', turn: 'm_1', env })
+    try {
+      if (s.state !== 'ready' || s.kind !== 'copy') throw new Error('expected a saved copy')
+      pts.record({ message_id: 'm_1', thread_id: 'main', turn: 'm_1', at: 1, snapshot: s })
+      await pts.prune('main', { undoDir, keep: { git: 0, copy: 0 } })
+      expect({ row: !!pts.get('m_1'), copy: existsSync(s.path) }).toEqual({ row: false, copy: false })
+    } finally {
+      chmodSync(sub, 0o755)
+      if (s.state === 'ready' && s.kind === 'copy' && existsSync(join(s.path, 'assets')))
+        chmodSync(join(s.path, 'assets'), 0o755)
+    }
+  })
+
+  // skip: root ignores directory modes, so nothing here would be read-only
+  test.skipIf(process.getuid?.() === 0)(
+    'pruning a copy never changes the mode of a folder a link in it points at',
+    async () => {
+      const { chmodSync, statSync } = await import('node:fs')
+      const pts = new UndoPoints(db())
+      const folder = fresh('plain')
+      const undoDir = fresh('store')
+      const outside = fresh('outside')
+      writeFileSync(join(outside, 'keep'), 'sample')
+      chmodSync(outside, 0o555)
+      const sub = join(folder, 'assets')
+      mkdirSync(sub)
+      writeFileSync(join(sub, 'logo'), 'sample')
+      symlinkSync(outside, join(sub, 'away'))
+      chmodSync(sub, 0o555)
+      const s = await snapshotFolder({ folder, undoDir, thread: 'main', turn: 'm_1', env })
+      try {
+        if (s.state !== 'ready' || s.kind !== 'copy') throw new Error('expected a saved copy')
+        pts.record({ message_id: 'm_1', thread_id: 'main', turn: 'm_1', at: 1, snapshot: s })
+        await pts.prune('main', { undoDir, keep: { git: 0, copy: 0 } })
+        expect({ row: !!pts.get('m_1'), copy: existsSync(s.path), outside: statSync(outside).mode & 0o777 }).toEqual({
+          row: false,
+          copy: false,
+          outside: 0o555,
+        })
+        expect(existsSync(join(outside, 'keep'))).toBe(true)
+      } finally {
+        chmodSync(outside, 0o755)
+        chmodSync(sub, 0o755)
+        if (s.state === 'ready' && s.kind === 'copy' && existsSync(join(s.path, 'assets')))
+          chmodSync(join(s.path, 'assets'), 0o755)
+      }
+    },
+  )
 })

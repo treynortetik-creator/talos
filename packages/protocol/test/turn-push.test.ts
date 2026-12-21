@@ -1,3 +1,4 @@
+// gate-reads: packages/protocol/fixtures/frames/*
 // The turn push frame (turn-push.ts): bridge to relay only, its fixture parses, and it is read tolerantly (any outcome, a newer field).
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'

@@ -1,3 +1,4 @@
+// gate-reads: apps/mobile/ios/App/App/*.swift
 // A link to another site opens OUTSIDE Talos on the iPhone (the owner, 2026-11-20: a Google Docs link started a Google sign-in
 // inside Talos). The shell used to present SFSafariViewController, an in-app browser with no Safari sign-ins that also keeps a
 // Drive or Docs link out of its app. Now every non-relay web link goes through UIApplication.shared.open, so the system picks:

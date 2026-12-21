@@ -2,14 +2,15 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
-import { t } from '@talos-app/testkit'
+import { fakeClock, t } from '@talos-app/testkit'
 import { desktopJsonPath } from '../src/app-managed.ts'
 import { runCli } from '../src/cli.ts'
 import { paths } from '../src/config.ts'
 import { ConfigFile, parseConfig } from '../src/config-file.ts'
 import { type McpEntry, mcpEntry, mergeMcpConfig } from '../src/mcp-config.ts'
 import { readSupervisorConfig } from '../src/supervisor/main-config.ts'
-import { postSystemRow } from '../src/system-post.ts'
+import { noticeOutbox } from '../src/supervisor/notice-outbox.ts'
+import { postSystemFrame, postSystemRow, systemRowFrame } from '../src/system-post.ts'
 import { type Harness, startHarness, tempHome, writeKit } from './helpers.ts'
 import { readyClaude } from './ready-claude.ts'
 
@@ -239,6 +240,57 @@ describe('talos-app post, digest, status, doctor', () => {
     const bad = cliIO()
     expect(await runCli(['post', '--system', 'inbox', 'x'], bad.io, env(h))).toBe(1)
     expect(h.relay.http.filter((r) => r.path === '/bridge/post')).toHaveLength(1)
+  })
+
+  // #2090: the supervisor's line is sent again after a DNS failure and after an answer that never came back; the relay keeps one
+  test('a system row sent again after a DNS failure and a lost answer is held once by the relay, under one message id', async () => {
+    h = await startHarness({ startBridge: false })
+    const realFetch = globalThis.fetch
+    let calls = 0
+    const fetchFn = (async (input: string | URL | Request, init?: RequestInit) => {
+      calls++
+      if (calls === 1) throw Object.assign(new Error('getaddrinfo EAI_AGAIN relay.example.com'), { code: 'EAI_AGAIN' })
+      const res = await realFetch(input, init)
+      await res.clone().arrayBuffer()
+      // the relay stored the line, but the answer is lost on the way back
+      if (calls === 2) throw new Error('socket hang up')
+      return res
+    }) as typeof fetch
+    const clock = fakeClock('2026-03-02T10:00:00.000Z')
+    const audits: string[] = []
+    const posts: Array<Promise<unknown>> = []
+    const outbox = noticeOutbox<ReturnType<typeof systemRowFrame>>({
+      clock,
+      post: (frame) => {
+        const p = postSystemFrame(env(h as Harness), frame, fetchFn)
+        posts.push(p)
+        return p
+      },
+      mainRunning: () => false,
+      audit: (e, f) => audits.push(`${e} ${JSON.stringify(f)}`),
+    })
+    const frame = systemRowFrame('inbox', 'Main could not start', clock.now())
+    outbox.send({ bound: 'stop', thread: 'inbox', text: 'Main could not start', frame })
+    const settle = async () => {
+      await Promise.allSettled(posts)
+      for (let i = 0; i < 30; i++) await Promise.resolve()
+    }
+    await settle()
+    expect(calls).toBe(1)
+    clock.advance(5000)
+    await settle()
+    expect(calls).toBe(2)
+    clock.advance(10_000)
+    await settle()
+    expect(calls).toBe(3)
+    expect(outbox.size()).toBe(0)
+    const sent = h.relay.frames.filter((r) => r.direction === 'from_bridge' && r.frame.type === 'reply')
+    expect(sent).toHaveLength(2)
+    const held = h.relay.frames.filter(
+      (r) => r.direction === 'to_app' && r.frame.type === 'reply' && r.frame.message.id === frame.message.id,
+    )
+    expect(held).toHaveLength(1)
+    expect(audits.at(-1)).toBe('post {"ok":"1","try":"3"}')
   })
 
   test('digest prints the relay digest inside the untrusted wrapper', async () => {

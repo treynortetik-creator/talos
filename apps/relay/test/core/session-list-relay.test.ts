@@ -1,3 +1,4 @@
+// gate-reads: apps/relay/src/session/index.ts
 // session.list through the REAL relay hub. The protocol lists it among the bridge's session frames the relay keeps for
 // `ready` (frames.ts SESSION_BRIDGE_FRAME_TYPES, ready.session_list), but the relay's session module had no handler for it,
 // so the bus dropped it: an open app never saw it and a reconnecting one found no `session_list` in `ready`. The last test

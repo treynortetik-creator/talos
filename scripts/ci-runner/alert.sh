@@ -186,7 +186,11 @@ ci_alert_hostile() {
   {
     printf '\n## %s, %s UTC: %s\n\nrun: %s\n\n' "$short" "$(date -u +%H:%M)" "$cls" "$url"
     echo "Conditions:"
-    if [ -s "$cache/hostile/$short.conditions" ]; then sed 's/^/- /' "$cache/hostile/$short.conditions"; else echo "- none recorded (the run did not get as far as its slot)"; fi
+    # the file in <cache>/hostile/, else the copy ci_hostile_setup leaves beside the job logs (the first went missing once)
+    if [ -s "$cache/hostile/$short.conditions" ]; then sed 's/^/- /' "$cache/hostile/$short.conditions"
+    elif [ -s "$ld/$short-hostile.conditions" ]; then sed 's/^/- /' "$ld/$short-hostile.conditions"
+    elif [ -f "$cache/hostile/$short.load" ]; then echo "- none recorded, though the run's load record is there (so it did get to its slot: the conditions file was lost)"
+    else echo "- none recorded (the run did not get as far as its slot)"; fi
     if [ -f "$cache/hostile/$short.load" ]; then
       printf -- '- load per hold of the heavy lock: %s with a burner (its first 600 s), %s not applied, %s with burners left over (killed)\n' \
         "$(grep -c 'none left' "$cache/hostile/$short.load")" "$(grep -c 'not applied' "$cache/hostile/$short.load")" "$(grep -c 'still there' "$cache/hostile/$short.load")"

@@ -1,3 +1,4 @@
+// gate-reads: .github/workflows/ci-runner.yml
 // ci-runner.sh relays: a relay that must run only five-green commits and runs one whose own statuses are not green is an ALERT (an ::error::
 // line, an alert file for the lead, a non-zero exit); so is every error and warning of the check itself. A fake gh answers the deployments,
 // statuses and runs APIs from files. The environment names here are neutral inventions: the real list is not in the repository.

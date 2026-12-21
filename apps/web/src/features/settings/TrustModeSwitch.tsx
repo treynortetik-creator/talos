@@ -11,9 +11,9 @@ const OLDER =
   'Your Talos server or your Mac is older than this setting. Update Talos on your Mac, and redeploy your Talos server to update it, then try again.'
 
 export const TRUST_HELP_ON =
-  'Your own messages run without a card unless they send as you, spend money or delete for good.'
+  "After your agent's next restart, your own messages run without a card unless they send as you, spend money or delete for good. Claude Code's own permission prompts (Ask me) are unchanged."
 export const TRUST_HELP_OFF =
-  'Off: cards as usual. On: your own messages run without a card unless they send as you, spend money or delete for good.'
+  "Off: cards as usual. On: after your agent's next restart, your own messages run without a card unless they send as you, spend money or delete for good. Claude Code's own permission prompts (Ask me) are unchanged."
 
 export function TrustModeSwitch() {
   const client = useTalosClient()

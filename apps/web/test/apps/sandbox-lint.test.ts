@@ -1,4 +1,5 @@
 // @vitest-environment node
+// gate-reads: apps/web/src/*
 // The rule that keeps third-party pages in an opaque origin, enforced on the source: one component builds iframes,
 // its attributes are fixed, and nothing in the app names a sandbox token that would widen them.
 import { readdirSync, readFileSync, statSync } from 'node:fs'

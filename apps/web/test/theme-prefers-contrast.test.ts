@@ -1,3 +1,4 @@
+// gate-reads: apps/web/src/theme/tokens.css
 // Increase contrast (macOS Accessibility) reaches WebKit as `prefers-contrast: more`: the theme answers it with stronger
 // secondary text and borders, in light, in dark (system) and for an explicit Dark choice (#1808).
 import { readFileSync } from 'node:fs'

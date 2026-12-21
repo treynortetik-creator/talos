@@ -4,7 +4,8 @@ import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { firstInstall, REPO, run, type Sandbox, sandbox, snapshot } from './root-install-harness.ts'
+import { t as scaled } from '../packages/testkit/src/time-factor.ts'
+import { firstInstall, printedPath, REPO, run, type Sandbox, sandbox, snapshot } from './root-install-harness.ts'
 
 describe('root install.sh', () => {
   describe('kit flags, the bridge step and Chronos on an existing agent (SETUP.md promises these)', () => {
@@ -88,14 +89,17 @@ describe('root install.sh', () => {
       expect(run(sb, ['--dry-run', '--no-app', '--with-chronos', '--no-chronos']).code).toBe(0)
     })
 
-    // skip: QUARANTINED 2026-12-13, timed out at 30 s in the gate's vitest-related run (539 files, load ~6, factor 1; ~7 s alone) on the push-A tree; FOLLOWUPS Q-RIC, fixer Lemnos
-    it.skip('--with-chronos does nothing now: one line says Chronos always installs, and the install is the same', () => {
-      const sb = sandbox()
-      const r = run(sb, ['--no-app', '--yes', '--no-load', '--with-chronos'])
-      expect(r.code, r.out).toBe(0)
-      expect(r.out.match(/Chronos always installs now/g)).toHaveLength(1)
-      expect(existsSync(join(sb.home, '.config', 'chronos', 'config.json'))).toBe(true)
-    })
+    it(
+      '--with-chronos does nothing now: one line says Chronos always installs, and the install is the same',
+      () => {
+        const sb = sandbox()
+        const r = run(sb, ['--no-app', '--yes', '--no-load', '--with-chronos'])
+        expect(r.code, r.out).toBe(0)
+        expect(r.out.match(/Chronos always installs now/g)).toHaveLength(1)
+        expect(existsSync(join(sb.home, '.config', 'chronos', 'config.json'))).toBe(true)
+      },
+      scaled(60_000),
+    ) // one real install: ~7 s alone, past vitest's flat 30 s with 539 files running at once (Q-RIC)
 
     it('a flag that needs a value says so instead of eating the next flag', () => {
       const r = run(sandbox(), ['--dry-run', '--no-app', '--with-vault'])
@@ -157,7 +161,8 @@ describe('root install.sh', () => {
         join(sb.bin, 'talos-app'),
       )
       const cfg = JSON.parse(readFileSync(join(sb.home, '.config', 'chronos', 'config.json'), 'utf8'))
-      expect(cfg.notify).toBe(join(sb.home, '.config', 'talos', 'notify', 'talos.sh'))
+      const notifyPath = join(sb.home, '.config', 'talos', 'notify', 'talos.sh')
+      expect(cfg.notify).toBe(/\s/.test(notifyPath) ? `'${notifyPath}'` : notifyPath) // a spaced path is stored single-quoted
     }, 180_000)
 
     it('--relay-url runs the bridge step: key, bridge.env and the BRIDGE_PUBKEY line for Railway', () => {
@@ -177,7 +182,7 @@ describe('root install.sh', () => {
       const r = run(sb, ['--no-app', '--yes'])
       expect(r.code, r.out).toBe(0)
       expect(r.out).toContain(
-        `apps/bridge/scripts/install.sh --agent-dir ${sb.agent} --relay-url https://<your relay host>`,
+        `apps/bridge/scripts/install.sh --agent-dir ${printedPath(sb.agent)} --relay-url https://<your relay host>`,
       )
       expect(existsSync(join(sb.home, '.config', 'talos', 'app', 'bridge.env'))).toBe(false)
     }, 120_000)
@@ -214,6 +219,39 @@ describe('root install.sh', () => {
       expect(lines.some((l) => l.includes('Mac app:') && l.includes('First run:'))).toBe(false)
       expect(lines.some((l) => l.includes('Start:') && l.includes('start-talos.sh'))).toBe(true)
     }, 120_000)
+
+    // #1099: a command the installer prints is meant to be pasted, so the shell must read the folder as one word, whatever the name holds
+    for (const name of ['Project Notes', "it's mine", 'cost$HOME']) {
+      it(`#1099. the printed Start and bridge commands keep the agent folder "${name}" as one argument`, () => {
+        const sb = sandbox()
+        const agent = join(sb.home, name)
+        const r = run(sb, ['--dry-run', '--no-app', '--agent-dir', agent])
+        expect(r.code, r.out).toBe(0)
+        // what a shell makes of a printed command (the note after the command starts at the first run of spaces and a bracket)
+        const words = (cmd: string) => {
+          const p = spawnSync('bash', ['-c', `for a in ${cmd.split(/\s{3,}\(/)[0]}; do printf '%s\\n' "$a"; done`], {
+            encoding: 'utf8',
+          })
+          return p.stdout.split('\n').filter(Boolean)
+        }
+        // the home may be printed by a linked spelling (macOS TMPDIR is under /var, a link to /private/var): compare the
+        // part under the home as text, and the home itself by its real path
+        const home = realpathSync(sb.home)
+        const under = (printed: string, rel: string) => {
+          expect(printed.endsWith(`/${rel}`), printed).toBe(true)
+          expect(realpathSync(printed.slice(0, -rel.length - 1))).toBe(home)
+        }
+        const start = r.out.split('\n').find((l) => l.trim().startsWith('Start:'))
+        expect(start, r.out).toBeDefined()
+        under(words((start as string).trim().slice('Start:'.length).trim())[0] as string, `${name}/start-talos.sh`)
+        const bridge = r.out.split('\n').filter((l) => l.includes('bash apps/bridge/scripts/install.sh --agent-dir'))
+        expect(bridge.length, r.out).toBeGreaterThan(0)
+        for (const l of bridge) {
+          const w = words(l.slice(l.indexOf('bash apps/')))
+          under(w[w.indexOf('--agent-dir') + 1] as string, name)
+        }
+      })
+    }
   })
   describe('review fixes on the setup path', () => {
     const STUB_CHRONOS = join(REPO, 'kit', 'scripts', 'fixtures', 'fake-chronos')
@@ -317,17 +355,20 @@ describe('root install.sh', () => {
       }
     })
 
-    // skip: QUARANTINED 2026-12-04, timed out at 60 s under CI load on 6bb64e70d (a version-only commit); FOLLOWUPS Q-RIL, fixer Lemnos
-    it.skip('5. a bare https origin is accepted, with or without one trailing slash', () => {
-      for (const ok of [
-        'https://relay.example.test',
-        'https://relay.example.test/',
-        'https://relay.example.test:8443',
-      ]) {
-        const r = run(sandbox(), ['--no-app', '--dry-run', '--relay-url', ok])
-        expect(r.code, `${ok}: ${r.out}`).toBe(0)
-      }
-    }, 60_000) // three whole install.sh dry runs, about 10 s each on a busy Mac
+    it(
+      '5. a bare https origin is accepted, with or without one trailing slash',
+      () => {
+        for (const ok of [
+          'https://relay.example.test',
+          'https://relay.example.test/',
+          'https://relay.example.test:8443',
+        ]) {
+          const r = run(sandbox(), ['--no-app', '--dry-run', '--relay-url', ok])
+          expect(r.code, `${ok}: ${r.out}`).toBe(0)
+        }
+      },
+      scaled(60_000),
+    ) // three whole install.sh dry runs: ~7 s each alone, 20 s at load 15, far more at load 30 (Q-RIL)
 
     it('9. an old ~/my-agent and no ~/talos-agent: stops and asks instead of creating a second agent', () => {
       const sb = sandbox()

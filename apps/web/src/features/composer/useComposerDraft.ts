@@ -4,6 +4,7 @@
 import { ownValue } from '@talos-app/protocol'
 import { type Dispatch, type RefObject, type SetStateAction, useEffect, useRef, useState } from 'react'
 import type { Storage as AppStorage } from '../../lib/storage.ts'
+import { addMention } from '../files/mention.ts'
 import { composerResets, draftUnsaved, loadDraft, noteDraftEdit, saveDraft, useComposerStore } from './composerStore.ts'
 import { restoreKept } from './fileWords.ts'
 
@@ -135,7 +136,8 @@ export function useComposerDraft(o: {
       const v = consume(threadId)
       if (v !== undefined) {
         // Append keeps a draft the owner typed meanwhile; replace is for "Ask <agent>" and the like.
-        setText((cur) => (v.mode === 'append' && cur.trim() ? `${cur.replace(/\s+$/, '')}\n\n${v.text}` : v.text))
+        if (v.mode === 'mention') setText((cur) => addMention(cur, v.text))
+        else setText((cur) => (v.mode === 'append' && cur.trim() ? `${cur.replace(/\s+$/, '')}\n\n${v.text}` : v.text))
         // After the commit: focusing now fires onFocus -> syncFromDom, which reads the not-yet-updated DOM ('') and wipes the prefill
         setTimeout(() => taRef.current?.focus(), 0)
       }

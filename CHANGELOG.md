@@ -1,5 +1,108 @@
 # Changelog
 
+## The Mac app says version 0.1.41
+
+- On the Mac, Talos no longer goes deaf to a thread when Claude Code shows its context hints under the input box ("N% until auto-compact", "auto-compact next", "Context low") or a rotating tip. A thread Talos cannot type into for 5 minutes now posts an alert to your notify thread (up to 3 tries); its scheduled runs go to Main at once, and your messages to it are offered to Main from a card (#2105).
+- If your agent runs in Talos's own terminal and exits right after it starts, the Terminal window now shows what it printed and how it ended, and the menu says "last run exited with code 1" while it starts again. Switching Main to the SDK first brings an out-of-date background helper up to date, and keeps Main in its terminal window if the helper cannot be restarted.
+- On Linux, a job an SDK chat (or SDK Main) started in the background and detached (for example `nohup server &`) now ends with the session, with the bridge running as its normal service. On macOS 26 those jobs are not found yet; older macOS versions get the same cleanup (#1663).
+- On Linux and WSL, if Main cannot start and the phone line saying so fails to go out, Talos sends it again, waiting longer each time (5 s up to 5 min), until it arrives or Main is running. On Linux and WSL, `talos-app doctor` flags a Claude path in `supervisor.json` that no longer leads to a program (#2090).
+- The after-restart check on a Linux machine now actually starts. A machine set up before this needs one refresh of its unit; the changelog section below says how.
+- A forged restart request's phone alert is no longer lost when the alert before it failed to send (#2106). The next alert of its kind, and the same rule for the "Main was not restarted" refusal line, may now go once inside the usual 2-minute spacing. If a failed send had in fact been delivered, both alerts can arrive.
+- `talos-app peer fleet <name> on|off` marks a link as one of your own machines' fleet links, and moving a fleet link to a new address now asks you to type the new host to keep the mark (#2093).
+- After your Talos server is blocked or restarts, the Mac and the web app wait about 15 s at most between tries to reconnect, and a web page in a desktop browser notices a silent connection in about 15 to 20 s. A phone keeps the slower 25 s check; the faster check is for a desktop page only (#1766).
+- A chat on the SDK stopped by your plan's usage limit says which limit and, when Claude reports it, when it resets (#1958). A signed-out chat gets one line, not two (#1967). A task nobody picks up now comes back to the thread that sent it (#1996).
+- A config.json edit by hand reaches your phone and the web page (#2009). A settings save your Mac refused is no longer shown as saved once your Mac has answered one save; the first save after it comes online is not covered yet (#2011). A cited line far into a long file is found (#2014).
+- With the extra lock on, an MCP server argument that is a whole plain https address (for example `npx -y mcp-remote https://host/mcp?x=1`) is no longer refused; an address with `&`, `~`, a quote or a backslash still is (#2042).
+- Files: a PDF in the thread folder opens inside Files (up to 25 MB) and Word, Excel and PowerPoint files are named plainly. A file row has "Mention in chat" (tap or the `m` key). A long text preview now ends on a whole character (#505). Sent Files orders and pages by the real time, so a time written with an offset no longer sorts out of place (#508).
+- Needs you: a permission row now shows the tool call (the command for Bash). A page no longer reloads for a new build while a reply plays aloud. Read aloud keeps words between a `<` and a `>` in ordinary text. Contents links in Markdown pages follow only the headings Contents lists (#2007).
+- Undo: a copy undo keeps folders that existed before the turn (#635); rerouting one message's saved copy no longer changes another message's restore, and the start-up sweep no longer loses a copy reached through a link (#644); a saved copy with read-only folders is now removed when it expires (#641); on a case-folding volume a saved folder renamed to another case is kept.
+- Search no longer indexes an attachment unless its bytes match the hash Talos recorded for it, so a file swapped or hard-linked into the media folder cannot leak into results (#1308).
+- A hand-off to a lead whose send failed is sent again on the next delivery (#1062). A long link shared into your inbox is filed in full, up to 2,000 characters (#1030). Peer message bodies already delivered are dropped after 30 days even while the bridge stays up (#1028). A reply or card is refused, and a published page gets no row in the thread, if the thread was archived while it was being made (#1988).
+- The note posted when you turn Trust mode on no longer says your messages run without a card now: the rules apply after the agent's next restart, and Claude Code's own permission prompts do not change (#1783).
+- On the web app, a connection check no longer cuts off a slow upload or a busy link: the link is kept while bytes are still going out, an upload is running, or any frame has arrived since the check began (#2054).
+- A task sent to a lead that is still starting now waits for it to launch instead of being refused (#397).
+- A heartbeat source that is slow to report its start time is looked for again in the background, so it still gets its crash-recovery record (#2100).
+- Windows: a shared folder that dropped off is mounted again when you add it (#826); signing in no longer asks for a code after the sign-in step quit early (#836); the tray now reads the "waiting" reasons theme and security notes on a first start (#835). Attaching a long note notices edits past the preview (#1000).
+- Installer: the printed Start command works for a folder name with spaces (#1099), and a rerun after an early install stop now sets up the phone's memory browser when neither memory.json nor history.sqlite exists yet.
+- The setup kit is now 1.2.7-cli (was 1.2.6-cli): the gazetteer drops a removed wiki note on the next `--if-stale` (#761), the state sweep shows a row's nearest upcoming date (#1103), and `apple-notes-pull --dry-run` no longer asks Notes for bodies (#768).
+- Diagnostics only, no change to routing: when a message to a thread falls back to Main, the bridge log now names the cause (for example a stale supervisor heartbeat, workers off, or the claim deadline passing), once per fallback and never with message text (#2105).
+
+## Smaller fixes
+
+- On Windows, a shared folder that dropped off (a failed mount at start-up, or a manual unmount) is mounted again when you add it (#826).
+- On Windows, signing in no longer asks for a code when the sign-in step quit early; it now says the sign-in failed, with the step's exit code when it is known (#836).
+- The installer's printed Start command now works for an agent folder whose name has spaces or quotes (#1099).
+- Attaching a long note now notices edits past the part shown in the preview (#1000).
+- The setup kit is now version 1.2.7-cli; its changes are in kit/CHANGELOG.md (#761, #1103).
+
+## A Mac without tmux no longer shows a blank pane when the agent exits at the start
+
+- If your agent runs in Talos's own terminal and exits right after it starts, the Terminal window now shows what it printed and how it ended (for example "The agent exited with code 1"), instead of a blank screen under "Starting". The menu's agent line says "last run exited with code 1" while it starts again (#1431).
+- Why the agent exited in the first place on a fresh install is not found yet; this shows the reason so it can be.
+
+## Switching Main to the SDK now brings an out-of-date background helper up to date first
+
+- When you switch Main from the terminal window to the SDK, Talos first checks that the background helper (the process that hosts SDK Main) runs the same code as the app. If it is older, Talos restarts it before the switch begins. If an SDK turn is running, Talos waits for it to end and tells you after a minute. If the helper cannot be restarted, Main stays in its terminal window and Talos tells you, then tries again. A helper that notices the switch before the app does may still start SDK Main once on its old code; Talos then restarts it onto the new code as soon as it is quiet (#1806).
+
+## You can mark a fleet link from the terminal, and moving one asks before it keeps the mark
+
+- `talos-app peer fleet <name> on` (or `off`) now marks a link as one of your own machines' fleet links, so you no longer edit config.json by hand. Run it at the computer on both machines. `talos-app peer list` shows `fleet: yes` or `fleet: no` on each link, and the default thread gets a row when a mark changes (#2093).
+- Pointing a fleet link at a new address with `talos-app peer add` used to drop the mark quietly, which ended fleet messages over it. Now Talos asks you to type the new host in the terminal to keep the mark. If you press Enter or type something else, the link still moves, loses the mark and tells you how to set it again.
+- Talos refuses both from your agent and your phone, and the move also asks you to type the host in the terminal. This keeps a careless agent out, not a determined program running as you; the extra lock and your own review are for that.
+
+## Trust mode note
+
+- The note posted when you turn Trust mode on no longer says your messages run without a card "now". It says the agent reads the new rules after its next restart, and that Claude Code's own permission prompts do not change, so with Settings > Permissions on Ask me you are still asked before each tool (#1783).
+
+## Reconnecting
+
+- After your Talos server is blocked or restarts, your Mac now waits at most 15 s between tries to reconnect (18 s at worst, with a little random spread), instead of up to a minute (#1766).
+- While your Talos server stays down, the web app now waits at most 15 s between tries to reconnect (19 s at worst, with a little random spread), instead of up to 30 s (#1766).
+- The web app in a desktop browser now checks the connection to your Talos server every 5 s, so a connection that has gone silent without closing is noticed in about 15 to 20 s, not after about a minute (#1766).
+- A phone keeps the slower check, every 25 s, so its mobile radio can rest while Talos is open. It tests the connection to your Talos server at once when you open the app, when the network comes back, when an Android phone switches network, and when you send something (#1766).
+
+## A plan usage limit says when it resets
+
+- When a chat on the SDK (or Main) stops because your Claude plan's usage limit was reached, it now says which limit and when it resets, instead of "send a message in a minute". A short rate limit keeps the short line (#1958).
+
+## A signed-out chat gets one line, not two
+
+- When Claude's sign-in has expired, a chat on the SDK (and Main) now gets just the sign-in line. It no longer adds "Open its terminal to check on it" or a "did not pick up the message" line right after. A 401 or 403 that the sign-in line does not cover keeps its own stop line (#1967).
+
+## A task nobody picks up comes back to the thread that sent it
+
+- When a thread passes a task to another thread and nobody picks it up in 15 minutes (or that thread goes back to the main session), the thread that sent it is now told, naming the thread the task was for. Before, only Main heard about it, though Main never sent it (#1996).
+
+## A config.json edit by hand is not missed
+
+- If you edit your Talos server's config.json by hand, the change now reaches your phone and the web page even when a tool call happened to read the file first. Before, that read could hide the edit, so the devices kept the old settings and a stale save from your phone could undo your edit (#2009).
+
+## A line cited in a long file is found
+
+- In Files, a link to a line far into a long text file now loads more of the file until that line is reached and scrolls to it (up to a fixed number of loads per opening). If it stops short, the pane says the line is past the part shown. A line beyond the 2 MiB the pane reads says that too, instead of "past the end of this file" (#2014).
+
+## A refused settings save is no longer shown as saved
+
+- In the web app, when your Mac refuses a settings change (for example because the settings changed under you), the page no longer marks it as saved just because some other update arrived. It waits for your Mac's own answer, or says it has not confirmed. This does not yet cover the first save after the page opens or reconnects, or after your Mac comes back online (#2011).
+
+## Jobs Claude started in the background now end with the session
+
+- On Linux and WSL, a job Claude started in the background and detached (for example `nohup server &`) used to keep running after its session ended. Those jobs now end with the session, Main's too (#1663). A bridge started by hand from a WSL terminal leaves such jobs running, on purpose.
+- On macOS 26, detached jobs are not found yet: Talos cannot read other programs' environment there, so only the existing cleanup of the processes under the session applies (#2091). Older macOS versions that show it get the same cleanup as Linux.
+- Left alone: tmux and screen servers and anything started inside them, ssh connections, the processes of apps you already had open, and on a Mac the apps a session opened.
+- To keep a job running on purpose, start it as its own service: `systemd-run --user <command>` on Linux (not with `--scope`).
+
+## Talos tells you when Main could not start, even if the network was not up yet
+
+- When Main cannot start, Talos sends a line to your phone. If that line failed to go out (on a computer that boots before its network is up), Talos used to forget it, and Main could sit stopped for days without you knowing. Talos now sends the same line again, waiting a little longer each time (5 seconds, then 10, up to 5 minutes), until it arrives. Those retries never add a second copy of a line. If Talos itself restarts while Main is still stopped, it raises the stop again, and that is a new line. A stop line is dropped when Main is running at the moment it is retried, and other lines are dropped after a day (#2090).
+- `talos-app doctor` now flags a Claude path in `supervisor.json` that no longer leads to a program, names the real Claude it found (reading past wrapper scripts, and preferring your distro's own launcher over any file your account could rewrite), and `talos-app doctor --fix-claude-path <path>` writes that one setting. The change has to be approved again, as the doctor tells you (#2090).
+
+## The after-restart check now runs by itself
+
+- On a machine that restarts, the check that runs after the restart now actually starts. Before, the system found a loop in its start order (the check waited for the supervisor, and the supervisor waited for the machine to finish booting), threw the check away, and nothing told you (#2092).
+- The check now says it starts after boot has finished, so the loop is gone. The supervisor and the relay are started the same way as before.
+- A machine set up before this keeps its old copy of the unit, so refresh it once: `talos-app reboot-test unit > ~/.config/systemd/user/talos-reboot-test.service && systemctl --user daemon-reload`. `talos-app reboot-test before` now tells you when the installed copy is out of date, and still arms the test.
+
 ## The Mac app says version 0.1.40
 
 - On the SDK, a resumed thread with its own tool list, or a locked one, now starts even when one of its MCP servers never connects. Talos tries once more, then starts the thread with only its own tools and tells you in the thread which servers were left out; the next start tries the full list again.

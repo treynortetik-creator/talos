@@ -1,3 +1,4 @@
+// gate-reads: apps/web/src/features/threads/QuietLines.tsx
 // The quiet notice's pane lines are drawn under it, as plain text, only while the app holds them (they are never saved, so a reload shows the
 // notice alone). A row without lines is exactly what it was.
 

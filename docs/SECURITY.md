@@ -89,7 +89,7 @@ or off. An older relay or Mac does not know the setting and refuses the patch in
 
 **What it does not stop.** The agent runs as the same macOS user as the owner, and its own shell can edit
 `config.json`: nothing stops that. What the bridge does instead is say so: every flip, including one made from the app or while
-the bridge was down, posts a note in the default thread and tells the agent.
+the bridge was down, posts a note in the default thread and tells the agent. The note for turning it on says only what holds: the agent reads the looser rules after its next restart, and Claude Code's own permission prompts are not changed (under Ask me each tool still asks).
 
 **What it changes when on.**
 
@@ -816,7 +816,7 @@ Until these are closed, treat the lock as one more layer, not a wall: keep threa
   parent or project `.mcp.json` inside one is not read either (its servers are left out and named; the session's own top-level `.mcp.json`, which the sandbox
   keeps unwritable, is read unless another session's folder holds it), and so is a git root inside one: a `.git` pointer a session writes cannot lend it
   another folder's local servers or approvals. Arguments that run code written into them (`python -c`, `node -e`/`-p`/`--eval`, `perl -e`, `ruby -e`,
-  `deno eval`, `awk`) are refused, and so is an argument that is a URL with a `.` or `..` part. A command, an argument or a `headersHelper` line with a character outside plain ASCII is refused. The disk folds some of them onto letters: a long s in `sh` still opens `sh`. An argument that holds a character a shell reads (a quote, a backslash, `;`, `&`, `|`, `<`, `>`, `$`, a backtick, `*`, `?`, a bracket or brace, `!`, `#`, `~` or a line break) is refused whole, because such a character can hide a name (`'sh'`, a backslash before the s and `s""h` are all `sh`); that also refuses a glob (`--glob=*.md`) and an address with a query (`https://host/mcp?x=1`). Every other argument is judged piece by piece, split on spaces, `=`, `:`, `,` and those characters, and on the value glued to a short flag (`-cpython3`). A piece that is a shell, an interpreter or a wrapper refuses the entry, and so does a piece that is a path where a session can write, absolute or relative (a relative path is read from `/`, where the program starts). So a command line written into one word (`ProxyCommand=sh /x`, `ProxyCommand=true tmp/evil`) does not get through. A runner (`npx`, `npm`, `pnpm`, `bun`, ...) given an option that takes a whole shell line (`-c`, `--call`, `--shell-mode`) is refused too. A `headersHelper` is kept only as one program by an absolute path (no
+  `deno eval`, `awk`) are refused, and so is an argument that is a URL with a `.` or `..` part. A command, an argument or a `headersHelper` line with a character outside plain ASCII is refused. The disk folds some of them onto letters: a long s in `sh` still opens `sh`. An argument that holds a character a shell reads (a quote, a backslash, `;`, `&`, `|`, `<`, `>`, `$`, a backtick, `*`, `?`, a bracket or brace, `!`, `#`, `~` or a line break) is refused whole, because such a character can hide a name (`'sh'`, a backslash before the s and `s""h` are all `sh`); that also refuses a glob (`--glob=*.md`) and an address with an `&` (`https://host/mcp?x=1&y=2`). The one exception is an argument that is, whole, a plain `https://` address (letters, digits and `. _ % / = ? # + : @ , -` only, with an optional port): none of its characters hides a name, so it is read piece by piece like any other argument, and `https://host/mcp?x=1` is kept. A `headersHelper` line gets no such exception. Every other argument is judged piece by piece, split on spaces, `=`, `:`, `,` and those characters, and on the value glued to a short flag (`-cpython3`). A piece that is a shell, an interpreter or a wrapper refuses the entry, and so does a piece that is a path where a session can write, absolute or relative (a relative path is read from `/`, where the program starts). So a command line written into one word (`ProxyCommand=sh /x`, `ProxyCommand=true tmp/evil`) does not get through. A runner (`npx`, `npm`, `pnpm`, `bun`, ...) given an option that takes a whole shell line (`-c`, `--call`, `--shell-mode`) is refused too. A `headersHelper` is kept only as one program by an absolute path (no
   lookup on the `PATH`) that is outside every folder a session can write, by the path written and by where it leads, with plain arguments. It may not be a shell, an
   interpreter (`python`, `node`, `perl`, `ruby`, `osascript`, `awk`, ...), a runner (`npx`, `uvx`, ...) or a wrapper, and none of its arguments may be one; it may have no
   relative argument and no `-m`. A helper that cannot be shown to fit is left out and named, never started. A managed `deniedMcpServers` entry that names a command line (`serverCommand`) or an address
@@ -1037,8 +1037,14 @@ whatever scopes the app has: revoke it in Slack's app settings if it may have le
   rename folders next to the root. Closing it needs a kernel feature this code cannot use on macOS. The attacker already
   needs write access beside the folder, which also lets them copy the files, so we accept it and say so.
 - **Hard links and copies.** A hard link to a protected file is refused by name rules only; `isSensitive` guards
-  against accidents, not against someone who can already read the file. Media attachments with more than one hard link
-  (for example after `cp -al` of the bridge home) are skipped by search for good.
+  against accidents, not against someone who can already read the file. Search indexes a media attachment only when its
+  bytes are the attachment's own: it opens the file through the checked handle, reads the whole file (at most 1 MiB), and
+  compares its sha256 and size with the ones in the attachment's row in history.sqlite (the attachment ref's own hash: signed by the owner for
+  an inbound file, computed by the bridge for an upload; history.sqlite is not in the media folder). A file that does not match, for any reason (a hard link to an outside
+  file, however it is linked, unlinked or relinked around the read; a file changed after it was sent), is skipped for good,
+  and only the first 200 KB of matching bytes are indexed. No link count, name or inode in the media folder is trusted, since
+  whoever controls that folder can write them. Bytes whose hash is the attachment's own reveal nothing new. The limit is the
+  row: someone who can write history.sqlite can already forge any message (see "Same-user limits").
 - **Setup codes can be replaced by a leaker.** The five-failures rule counts misses per address (one valid `X-Real-IP`
   behind the proxy, or the socket peer), so five wrong guesses lock out only the guesser for ten minutes and burn no code.
   When the relay cannot tell the address (no single valid `X-Real-IP`), it counts nothing and locks nothing. A guesser who

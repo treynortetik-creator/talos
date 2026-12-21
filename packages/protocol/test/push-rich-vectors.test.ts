@@ -1,3 +1,4 @@
+// gate-reads: packages/protocol/fixtures/push-rich/*
 // The fixed bytes the phone's Swift code is checked against (apps/mobile/ios/TalosPushCore RichPushTests reads the same
 // file). If the seal format, the signing input or the shown-text hash changes here, this goes red and the file must be
 // regenerated (`node scripts/gen-push-rich-vectors.ts`), which in turn makes the Swift tests fail until the phone matches.

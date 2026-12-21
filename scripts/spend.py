@@ -4,7 +4,8 @@
     python3 scripts/spend.py [--days N] [--by agent|model|project|runtime] [--json] [--root DIR] [--until YYYY-MM-DD] [--machine NAME]
 
 The window is the N whole UTC days before --until (default: today, UTC), so `--days 1` is the previous UTC day.
-Reads ~/.claude/projects (or $CLAUDE_CONFIG_DIR/projects), and on WSL the Windows user's too: each project's <session>.jsonl (the session itself, counted as
+Reads ~/.claude/projects (or $CLAUDE_CONFIG_DIR/projects) and the projects folder of every ~/.claude-* beside it (a folder reached twice,
+by a symlink, counts once; --root PATH, repeatable, names the projects folders instead and replaces that list), and on WSL the Windows user's too: each project's <session>.jsonl (the session itself, counted as
 `main`) and <session>/subagents/**/agent-*.jsonl, named by the sibling agent-*.meta.json (its name, else its agentType).
 Every assistant message counts once (Claude Code writes one line per content block, each with the same usage), by its
 message.id, and only when its timestamp is inside the window. Project folders of scratch and temp runs are skipped.
@@ -138,6 +139,25 @@ def windows_projects():
     return p if os.path.isdir(p) else None
 
 
+def config_roots():
+    """The projects folder of every Claude config folder on this machine: the default (~/.claude, or $CLAUDE_CONFIG_DIR) and each
+    ~/.claude-* that has one (sessions started with CLAUDE_CONFIG_DIR=~/.claude-plan1 write there, not in ~/.claude)."""
+    default = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+    extra = sorted(glob.glob(os.path.join(glob.escape(os.path.expanduser("~")), ".claude-*", "projects")))
+    return [os.path.join(default, "projects")] + [d for d in extra if os.path.isdir(d)]
+
+
+def unique_roots(roots):
+    """The roots with any that resolve to the same real folder (a symlink) kept once, in order."""
+    seen, out = set(), []
+    for r in roots:
+        real = os.path.realpath(r)
+        if real not in seen:
+            seen.add(real)
+            out.append(r)
+    return out
+
+
 def transcripts(root):
     """(project, agent, path) for every session and subagent transcript under the projects folder."""
     for proj in sorted(os.listdir(root)) if os.path.isdir(root) else []:
@@ -259,10 +279,11 @@ def main(argv):
     start = end - dt.timedelta(days=a.days)
     roots = a.root
     if not roots:
-        roots = [os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "projects")]
+        roots = config_roots()
         win = windows_projects()
-        if win and os.path.realpath(win) != os.path.realpath(roots[0]):
+        if win:
             roots.append(win)
+    roots = unique_roots(roots)
     sdk_ids = frozenset()
     if a.by == "runtime":
         home = os.environ.get("TALOS_APP_HOME") or os.path.expanduser("~/.config/talos/app")

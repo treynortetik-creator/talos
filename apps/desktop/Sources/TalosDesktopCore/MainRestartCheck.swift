@@ -417,20 +417,39 @@ public enum MainRestartCheck {
   /// the other's place), and tried again once the post has ended, the forged proof's alert first, each through `take` with its own
   /// kind's 120 s: it goes if they are over, and is dropped as spaced if not. A kept routine refusal is dropped when a later request is
   /// acted on (a forged proof's alert, and a refusal with the phone-clock lead, are not). Each hold, replacement and drop is an audit row.
+  /// One more exception, for a post that FAILED (nothing reached the phone): its mark stays, but the next line of a refusal kind
+  /// (`refused`, `proofBad`: the lines that are held) may go once past the spacing, whether it was held behind that post or came after it
+  /// (`take`); that retry is not itself retried until a line of the kind has gone by the normal rule. A post that fails fast and one
+  /// that is slow are treated alike. `LiveSystem.postOutcome` reports any non-zero exit as failed, so a CLI that delivers and then exits
+  /// non-zero can have both lines arrive: at most 2 per kind per gap (about 60 an hour) when a post is reported failed after delivering.
   /// Every request is still recorded in `last` and in the audit log; only the phone line is spaced.
   public struct PhoneLines: Equatable, Sendable {
     var postedAt: [PhoneLine: Double] = [:]
     public private(set) var inFlight = false
+    /// Kinds whose last post failed, and kinds whose last line went out as a retry after a failure.
+    var failedLast: Set<PhoneLine> = []
+    var retried: Set<PhoneLine> = []
     public init() {}
 
     /// Whether a line of `kind` may go out now; when it may, it is counted as posted and in flight until `finished()`.
+    /// A refusal kind whose last post failed may go once inside the spacing (no retry has gone since the last line that went by the
+    /// normal rule).
     public mutating func take(_ kind: PhoneLine, awake: Double) -> Bool {
       guard !inFlight else { return false }
-      if let t = postedAt[kind], awake - t < MainRestartCheck.phoneLineGap { return false }
+      var retry = false
+      if let t = postedAt[kind], awake - t < MainRestartCheck.phoneLineGap {
+        guard kind == .proofBad || kind == .refused, failedLast.contains(kind), !retried.contains(kind) else { return false }
+        retry = true
+      }
+      if retry { retried.insert(kind) } else { retried.remove(kind) }
+      failedLast.remove(kind)
       postedAt[kind] = awake
       inFlight = true
       return true
     }
+
+    /// The post that `take` let go for `kind` failed (said before `finished()`): its mark stays.
+    public mutating func failed(_ kind: PhoneLine) { failedLast.insert(kind) }
 
     public mutating func finished() { inFlight = false }
   }

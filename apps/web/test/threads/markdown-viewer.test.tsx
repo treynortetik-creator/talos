@@ -420,3 +420,43 @@ describe('outline matches the drawn headings', () => {
     expect(splitDoc(src).headings.map((h) => h.text)).toEqual(['One', 'Two', 'Three'])
   })
 })
+
+describe('Contents ids match the drawn headings (#2007)', () => {
+  const jump = async (src: string, name: string) => {
+    await show(src)
+    fireEvent.click(screen.getByRole('button', { name: 'Contents' }))
+    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name }))
+    await act(async () => {})
+    return document.activeElement?.textContent
+  }
+  it('jumps to the real heading, not one quoted above it', async () => {
+    const src =
+      '# Guide\n\n> ## Setup\n> (quoted from the old README)\n\n## Install\n\ntext\n\n## Setup\n\nreal setup\n'
+    expect(await jump(src, 'Install')).toBe('Install')
+  })
+  it('a quoted heading with the same text as a later real one is skipped', async () => {
+    expect(await jump('# Guide\n\n> ## Setup\n\n## Setup\n\nreal\n\n## Last\n', 'Setup')).toBe('Setup')
+    expect(document.activeElement?.closest('blockquote')).toBeNull()
+  })
+  it('a list-item heading that Contents lists still gets its id', async () => {
+    const src = '# Guide\n\n- step one\n\n  ## Nested\n\n  detail\n\n## Install\n\ntext\n'
+    expect(await jump(src, 'Nested')).toBe('Nested')
+  })
+  it('the entry after a listed list-item heading keeps its id', async () => {
+    const src = '# Guide\n\n- step one\n\n  ## Nested\n\n  detail\n\n## Install\n\ntext\n'
+    expect(await jump(src, 'Install')).toBe('Install')
+  })
+  it('a list-item heading that Contents does not list does not shift the ids', async () => {
+    expect(await jump('# Guide\n\n- ## Step\n\n## Install\n\ntext\n\n## Last\n', 'Install')).toBe('Install')
+  })
+  it('a label that differs from the drawn text (snake_case) still lands on its heading', async () => {
+    expect(await jump('# Guide\n\n- ## Step\n\n## snake_case\n\n## Last\n', 'snakecase')).toBe('snake_case')
+  })
+  it('a label that differs from the drawn text (:shortcode:) still lands on its heading', async () => {
+    const src = '# Guide\n\n- ## Step\n\n## :rocket: Launch\n\n## Last\n'
+    expect(await jump(src, ':rocket: Launch')).toBe('🚀 Launch')
+  })
+  it('a heading whose label repeats later does not skip the ones between', async () => {
+    expect(await jump('# G\n\n## a\\_b\n\n## Mid\n\n## a\\b\n\n## End\n', 'Mid')).toBe('Mid')
+  })
+})

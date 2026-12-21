@@ -1,3 +1,4 @@
+// gate-reads: examples/config.default.json
 // Independent review of PR #63 (Option C WP-OC0): protocol seams. REVIEW-FAIL tests fail on 9b0aa80 and pin a
 // finding (fields OC1-OC5 will need that would otherwise force a protocol change later); the rest are controls.
 import { readFileSync } from 'node:fs'

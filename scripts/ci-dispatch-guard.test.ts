@@ -1,3 +1,4 @@
+// gate-reads: .github/workflows/ci-runner.yml
 // ci-runner.sh dispatch-wait: a workflow_dispatch run for commit S never takes a slot beside a push run of main for a newer commit
 // that contains S. It waits behind that run's Lemnos job; when that run ends with a verdict, the dispatch is closed as superseded
 // (report-ci/superseded on S, "not tested:", never a verdict) unless it was started with run_anyway. Delphi's pinned dispatches

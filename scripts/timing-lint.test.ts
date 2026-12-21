@@ -627,3 +627,96 @@ describe('(a) swift: a wait, a deadline or a timeout in a desktop test that is n
     expect(lintChanged(root, 'HEAD~1').map((h) => `${h.file}:${h.line}:${h.rule}`)).toEqual([`${f}:2:unscaled`])
   })
 })
+
+describe('(e) raw-pid-read: a pid file read as a bare number', () => {
+  const f = 'apps/bridge/test/a.test.ts'
+  const line = (s: string) => `${BUN}test('x', async () => {\n  ${s}\n})\n`
+  it('Number, parseInt and unary plus over a read of a pid path are hits', () => {
+    expect(rules(f, line("const n = Number(readFileSync(join(dir, 'child.pid'), 'utf8').trim())"))).toEqual([
+      'raw-pid-read',
+    ])
+    expect(rules(f, line("const n = parseInt(readFileSync(pidFile, 'utf8'), 10)"))).toEqual(['raw-pid-read'])
+    expect(rules(f, line("const n = +readFileSync(join(dir, 'PIDS'), 'utf8')"))).toEqual(['raw-pid-read'])
+    expect(rules(f, line("const n = Number(fs.readFileSync(PID_PATH, 'utf8'))"))).toEqual(['raw-pid-read'])
+  })
+  it('a result assigned to a name with pid in it is a hit, whatever the path is called', () => {
+    expect(rules(f, line("const childPid = Number(readFileSync(join(dir, 'kid'), 'utf8'))"))).toEqual(['raw-pid-read'])
+    expect(rules(f, line("pid = Number(readFileSync(file, 'utf8').trim())"))).toEqual(['raw-pid-read'])
+  })
+  it('the shapes of the old spend-runner bug: a pid-named helper, a zero fallback, a ternary', () => {
+    expect(
+      rules(
+        f,
+        line("const pidIn = (file: string) => {\n    return Number(readFileSync(join(dir, file), 'utf8')) || 0\n  }"),
+      ),
+    ).toEqual(['raw-pid-read'])
+    expect(
+      rules(f, line("function readChildPid(f: string) {\n    return +readFileSync(f, 'utf8').trim()\n  }")),
+    ).toEqual(['raw-pid-read'])
+    expect(rules(f, line("const v = Number(readFileSync(join(dir, file), 'utf8')) || 0"))).toEqual(['raw-pid-read'])
+    expect(rules(f, line("const v = +readFileSync(join(dir, file), 'utf8').trim() ?? 0"))).toEqual(['raw-pid-read'])
+    expect(rules(f, line("const pid = ok ? Number(readFileSync(file, 'utf8')) : 0"))).toEqual(['raw-pid-read'])
+  })
+  it('a name or path with pid inside another word (rapid, tepid, cupid) is not a pid', () => {
+    expect(rules(f, line("const rapid = Number(readFileSync(join(dir, 'count'), 'utf8'))"))).toEqual([])
+    expect(rules(f, line("const n = Number(readFileSync(join(dir, 'tepid.txt'), 'utf8'))"))).toEqual([])
+    expect(rules(f, line("const cupidCount = parseInt(readFileSync(file, 'utf8'), 10)"))).toEqual([])
+    expect(rules(f, line("const n = Number(readFileSync(join(dir, 'server-pid'), 'utf8'))"))).toEqual(['raw-pid-read'])
+    expect(rules(f, line("const n = Number(readFileSync(PID_FILE, 'utf8'))"))).toEqual(['raw-pid-read'])
+  })
+  it('a function after a pid-named one has ended is not inside it', () => {
+    expect(
+      rules(
+        f,
+        line(
+          "const pidIn = () => {\n    return 1\n  }\n  const count = () => Number(readFileSync(join(dir, 'count'), 'utf8'))",
+        ),
+      ),
+    ).toEqual([])
+  })
+  it('a one-line pid-named arrow ends with its expression: a later count read is not inside it (R2-1)', () => {
+    expect(
+      rules(
+        f,
+        line(
+          "const pidFile = (d: string) => join(d, 'server')\n  it('counts', () => {\n    const n = Number(readFileSync(countFile, 'utf8'))\n  })",
+        ),
+      ),
+    ).toEqual([])
+    // an expression body that starts on the next line is still the helper's body
+    expect(
+      rules(f, line("const pidIn = (file: string) =>\n    Number(readFileSync(join(dir, file), 'utf8'))")),
+    ).toEqual(['raw-pid-read'])
+  })
+  it('waitForPid(file, <literal>) is an unscaled wait like waitFor(fn, n); t(n) and the default are not', () => {
+    expect(rules(f, line("const pid = await waitForPid(pidFile, 10_000, 'the child')"))).toEqual(['unscaled'])
+    expect(rules(f, line("const pid = await waitForPid(pidFile, t(10_000), 'the child')"))).toEqual([])
+    expect(rules(f, line("const pid = await waitForPid(pidFile, undefined, 'the child')"))).toEqual([])
+    expect(rules(f, line('const pid = await waitForPid(pidFile)'))).toEqual([])
+  })
+  it('other numeric reads, and the testkit helpers, pass', () => {
+    expect(rules(f, line("const n = Number(readFileSync(join(dir, 'count'), 'utf8'))"))).toEqual([])
+    expect(rules(f, line('const pid = readPid(pidFile)'))).toEqual([])
+    expect(rules(f, line('const pid = await waitForPid(pidFile)'))).toEqual([])
+    expect(rules(f, line("const s = readFileSync(pidFile, 'utf8')"))).toEqual([])
+  })
+  it('only test files are read, and a comment or string is not code', () => {
+    expect(rules('apps/bridge/src/a.ts', "const pid = Number(readFileSync(pidFile, 'utf8'))\n")).toEqual([])
+    expect(rules(f, line("// const pid = Number(readFileSync(pidFile, 'utf8'))"))).toEqual([])
+  })
+  it('// timing-ok: <reason> on the line or the line before allows one', () => {
+    expect(
+      rules(
+        f,
+        line("const pid = Number(readFileSync(pidFile, 'utf8')) // timing-ok: the file is written before the run ends"),
+      ),
+    ).toEqual([])
+    expect(
+      rules(f, line("// timing-ok: written before the run ends\n  const pid = Number(readFileSync(pidFile, 'utf8'))")),
+    ).toEqual([])
+    expect(rules(f, line("const pid = Number(readFileSync(pidFile, 'utf8')) // timing-ok:"))).toEqual([
+      'empty-reason',
+      'raw-pid-read',
+    ])
+  })
+})

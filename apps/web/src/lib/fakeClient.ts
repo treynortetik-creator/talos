@@ -251,6 +251,8 @@ export const DEMO_FILES: FakeFilesTree = {
     'apps/web/src/app.ts': "export function start(el: HTMLElement) {\n  el.textContent = 'Hello'\n}\n",
     'scripts/build.sh': '#!/bin/sh\nset -e\npnpm build\n',
     'assets/logo.png': { image: true },
+    'reports/q3.pdf': { pdf: true },
+    'reports/deck.pptx': { office: true },
     'assets/font.woff2': { binary: true },
     '.env': 'TOKEN=not-shown',
     '.git/config': '[core]',

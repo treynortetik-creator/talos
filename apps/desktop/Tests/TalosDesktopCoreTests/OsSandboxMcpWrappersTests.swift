@@ -251,7 +251,6 @@ struct OsSandboxMcpWrappersTests {
       ("git", ["alias bang"], ["-c", "alias.x=!'sh' \(rel)/evil", "x"]),
       ("vim", ["quoted bang sh"], ["-c", "'!sh'"]),
       ("runit", ["a glob"], ["--glob=*.md"]),
-      ("runit", ["a query in an address"], ["https://x.example/mcp?x=1"]),
     ]
     for (prog, label, args) in cases {
       #expect(whyOf(t, ["command": b + prog, "args": args]) == "an argument has a character a shell reads", "\(label)")
@@ -279,5 +278,38 @@ struct OsSandboxMcpWrappersTests {
     #expect(kept(t, ["command": b + "npm", "args": ["exec", "--", "some-pkg"]]))
     for a in ["ssh://h/r", "-vr", "--mode=r"] { #expect(kept(t, ["command": b + "runit", "args": [a]]), "\(a)") }
     for a in ["r", "R", b + "r", "--tool=" + b + "r"] { #expect(!kept(t, ["command": b + "runit", "args": [a]]), "\(a)") }
+  }
+
+  /// a whole stdio argument that is a plain https address is read anyway (none of its characters hides a name); every other rule still runs on it
+  @Test func aPlainHttpsAddressArgumentIsKeptAndTheOtherRulesStillRun() throws {
+    let t = try tree()
+    defer { t.cleanup() }
+    let b = t.root + "/Bin/"
+    let shell = "an argument has a character a shell reads"
+    for url in ["https://host/mcp?x=1", "https://h.example:8443/a/b?k=v#f", "https://h/%40scope/pkg", "https://host"] {
+      #expect(kept(t, ["command": b + "runit", "args": [url]]), "\(url)")
+    }
+    #expect(kept(t, ["command": b + "npx", "args": ["-y", "mcp-remote", "https://host/mcp?x=1"]]))
+    let bad: [(String, String)] = [
+      ("an ampersand", "https://host/x?a=1&b=2"), ("a tilde", "https://host/~x"), ("a star", "https://host/x*"),
+      ("a semicolon", "https://host/x;sh"), ("a pipe", "https://host/x|sh"), ("a less-than", "https://host/x<sh"), ("a greater-than", "https://host/x>y"), ("a backtick", "https://host/x`sh`"), ("a bang", "https://host/x!"),
+      ("a paren", "https://host/x(1)"), ("a brace", "https://host/x{1}"), ("a bracket", "https://host/x[1]"),
+      ("a single quote", "https://host/x'sh'"), ("a double quote", "https://host/x\"sh\""), ("a backslash", "https://host/x\\sh"),
+      ("a newline", "https://host/x\nsh"), ("a trailing newline", "https://host/x?y\n"), ("a carriage return", "https://host/x?y\r"),
+      ("http", "http://host/x?y=1"), ("capital scheme", "HTTPS://host/x?y"), ("file scheme", "file:///x?y"), ("a leading space", " https://host/x?y"),
+      ("not the whole argument", "--url=https://host/x?y"), ("a user in the address", "https://u@host/x?y"), ("a port too long", "https://host:123456/x?y"),
+    ]
+    for (label, url) in bad { #expect(whyOf(t, ["command": b + "runit", "args": [url]]) == shell, "\(label)") }
+    // a dollar is refused before the stdio rules
+    #expect(whyOf(t, ["command": b + "runit", "args": ["https://host/x?a=$b"]]) == "it holds a \"$\" that Talos cannot fill in")
+    // a space is no shell character: the address is not exempt, so the piece rules read its words
+    #expect(whyOf(t, ["command": b + "runit", "args": ["https://host/x sh"]]) == "its command starts another program from its arguments")
+    #expect(kept(t, ["command": b + "runit", "args": ["https://host/x y"]]))
+    #expect(whyOf(t, ["command": b + "runit", "args": ["https://host/x?y=1\u{00E9}"]]) == "an argument has a character outside plain ASCII")
+    // the other rules still run: a shell given an address as its line of text, and a . or .. part
+    #expect(whyOf(t, ["command": b + "sh", "args": ["-c", "https://host/x?y=1"]]) == "its command is a shell run on a line of text")
+    #expect(!kept(t, ["command": b + "runit", "args": ["https://host/a/../b?y=1"]]))
+    // a headersHelper line is not exempt
+    #expect(!kept(t, web("\(b)get-token https://host/x?y=1")))
   }
 }

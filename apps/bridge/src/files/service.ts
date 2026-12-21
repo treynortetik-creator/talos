@@ -15,7 +15,7 @@
 //     the folder, or to .env inside it, passes every path check, so a file with more than one name is not shown);
 //   - reads go through the thread pool (a file iCloud still has to download, or a stalled network disk, never freezes the
 //     bridge), at most MAX_BUSY at once, and an answer past the time limit stops the work (no upload after a timeout);
-//   - a text read is capped per answer and in all; a listing is cut to fit one frame; an image is uploaded only under its cap.
+//   - a text read is capped per answer and in all; a listing is cut to fit one frame; an image or PDF is uploaded only under its cap.
 // Every refusal is the same sentence, for a missing path and a refused one alike, whatever the disk said: no oracle.
 //
 // ACCEPTED LIMIT (as for the folder picker and safe-open.ts): a listing reads the folder by name. A writer in the folder who
@@ -31,6 +31,7 @@ import {
   FILES_IMAGE_MAX,
   FILES_LIST_MAX,
   FILES_NAME_MAX,
+  FILES_PDF_MAX,
   FILES_TEXT_CHUNK,
   FILES_TEXT_MAX,
   FILES_TIME_MS,
@@ -56,6 +57,7 @@ export type FilesDeps = {
   textChunk?: number
   textMax?: number
   imageMax?: number
+  pdfMax?: number
   timeMs?: number
   /** Entries looked at in one folder before the listing stops and says it is partial (default SCAN_MAX). */
   scanMax?: number
@@ -89,13 +91,15 @@ const IMAGE_MIME: Record<string, string> = {
   '.webp': 'image/webp',
   '.heic': 'image/heic',
 }
+/** Word, Excel and PowerPoint files (and their open-format cousins): named for what they are, never uploaded. */
+const OFFICE_EXT = new Set(['.docx', '.xlsx', '.pptx', '.doc', '.xls', '.ppt', '.odt', '.ods', '.odp'])
 /** The most JSON one answer carries, well under a frame (MAX_FRAME_BYTES = 256 KiB) with room for the rest of it. */
 const ANSWER_JSON_MAX = 200 * 1024
 /** Requests worked on at once; more are told the folder is slow. Each holds at most one handle and one chunk. */
 const MAX_BUSY = 4
 /** Work still out after its answer was given (a disk call that has not come back); past this, new requests wait. */
 const MAX_LINGERING = 8
-/** An image upload that takes longer than this is given up on, so the work behind a read always ends. */
+/** An image or PDF upload that takes longer than this is given up on, so the work behind a read always ends. */
 const UPLOAD_MS = 30_000
 /** How long a finished image upload is reused for the same bytes, and how many are remembered. */
 const UPLOAD_KEEP_MS = 60 * 60_000
@@ -468,10 +472,14 @@ export class FilesService {
         // a second name for the same file (a hard link) passes every path check: to a file outside, or to .env inside
         if (st.nlink !== 1) this.refuse()
         const base = { thread_id: f.thread_id, path: f.path, size: st.size, mtime: st.mtime.toISOString() }
-        const mime = IMAGE_MIME[extname(real).toLowerCase()]
+        const ext = extname(real).toLowerCase()
+        if (OFFICE_EXT.has(ext)) return { ...base, kind: 'binary', truncated: false, message: FILES_WORDING.office }
+        const isPdf = ext === '.pdf'
+        const mime = isPdf ? 'application/pdf' : IMAGE_MIME[ext]
         if (mime) {
-          if (st.size > (this.d.imageMax ?? FILES_IMAGE_MAX))
-            return { ...base, kind: 'image', truncated: false, message: FILES_WORDING.tooBig }
+          const kind = isPdf ? 'pdf' : 'image'
+          if (st.size > (isPdf ? (this.d.pdfMax ?? FILES_PDF_MAX) : (this.d.imageMax ?? FILES_IMAGE_MAX)))
+            return { ...base, kind, truncated: false, message: isPdf ? FILES_WORDING.pdfTooBig : FILES_WORDING.tooBig }
           // the bytes live only in here: a try that joins another's upload keeps none of them while it waits
           const up = await (async () => {
             const bytes = await readAt(fd, 0, st.size, stop)
@@ -484,11 +492,21 @@ export class FilesService {
             stop.release?.()
           }
           const media = await withinMs(up.p, UPLOAD_MS, this.d.timers ?? realTimers)
-          return { ...base, kind: 'image', truncated: false, media }
+          // a PDF also carries the plain words: an app from before PDFs shows a binary file, with no media, and would say "pick a file"
+          return { ...base, kind, truncated: false, ...(isPdf ? { message: FILES_WORDING.binary } : {}), media }
         }
         if ((await readAt(fd, 0, Math.min(8192, st.size), stop)).includes(0))
           return { ...base, kind: 'binary', truncated: false, message: FILES_WORDING.binary }
-        const end = Math.min(st.size, this.d.textMax ?? FILES_TEXT_MAX)
+        let end = Math.min(st.size, this.d.textMax ?? FILES_TEXT_MAX)
+        if (end < st.size) {
+          // the preview cap, not the end of the file: when it falls inside a character, the preview ends at that character's start
+          const from = Math.max(0, end - 3)
+          const near = await readAt(fd, from, end - from + 1, stop)
+          let back = 0
+          while (back < 3 && end - back > from && ((near[end - from - back] ?? 0) & 0xc0) === 0x80) back++
+          // a run of continuation bytes longer than any character is not UTF-8: keep the cap as it is
+          if (((near[end - from - back] ?? 0) & 0xc0) !== 0x80) end -= back
+        }
         const offset = Math.min(f.offset, end)
         const len = Math.min(this.d.textChunk ?? FILES_TEXT_CHUNK, end - offset)
         // one byte past the chunk tells whether the cut falls inside a character; it is then moved back to that character's start

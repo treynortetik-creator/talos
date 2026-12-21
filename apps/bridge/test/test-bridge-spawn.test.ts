@@ -1,3 +1,4 @@
+// gate-reads: apps/bridge/test/*.ts apps/bridge/test-contract/*.ts apps/relay/test/*.ts apps/web/test/*.ts packages/*.ts e2e/*.ts scripts/*.ts
 // Every test that starts the real bridge (src/server.ts) gets an isolated env, never the owner's real home, inbox, Claude folder or
 // Chronos. One place makes that env (testkit bridgeChildEnv): FakeClaude calls it for every command that is the bridge, and a test
 // that spawns the bridge by hand must call it too. This file checks the helper, and that no spawn in the repo bypasses it.
@@ -292,6 +293,63 @@ ${lines}
       const source = `${declaration}\nspawn('bun', ['run', 'src/server.ts'], { env: { HOME: ${value} } })`
       expect(scan(source), source).toHaveLength(1)
     }
+  })
+})
+
+describe('the scan: comments, regexes and strings are not code', () => {
+  const run = (text: string) => scanSource(text, 'fixture.test.ts', {})
+
+  test('an apostrophe in a trailing comment of a declaration does not open a string that swallows later text', () => {
+    const r = run(`
+      const tmp = join(root, 'x') // the hostile lane's folder
+      spawnSync('chmod', ['-R', 'a-w', join(tmp, 'stale')])
+      test("the CLI starts", () => { expect(1).toBe(1) })
+      const other = 'it'
+    `)
+    expect(r).toEqual({ bad: [], seen: 0 })
+  })
+
+  test('a block comment and a regex with a quote in them do not open a string either', () => {
+    const r = run(`
+      const a = 1 /* don't */
+      const b = /^it's (.*)$/.exec(out)
+      spawnSync('chmod', ['-R', 'a-w', join(a, b)])
+      test("the CLI starts", () => { expect(1).toBe(1) })
+      const other = 'it'
+    `)
+    expect(r).toEqual({ bad: [], seen: 0 })
+  })
+
+  test('a word that appears only inside a regex is not resolved to a declaration of that name', () => {
+    const r = run(`
+      const tmp = join(root, 'src/cli.ts')
+      const m = /^tmp=(.*)$/m.exec(out)
+      spawnSync('chmod', ['-R', 'a-w', m])
+    `)
+    expect(r).toEqual({ bad: [], seen: 0 })
+  })
+
+  test('a word that appears only inside a string or a comment is not resolved either, one in a template interpolation is', () => {
+    const quiet = run(`
+      const tmp = join(root, 'src/cli.ts')
+      spawnSync('chmod', ['tmp', "tmp", \`tmp\`]) // tmp
+    `)
+    expect(quiet).toEqual({ bad: [], seen: 0 })
+    const real = run(`
+      const tmp = join(root, 'src/cli.ts')
+      spawnSync('bun', [\`\${tmp}\`])
+    `)
+    expect(real.seen).toBe(1)
+  })
+
+  test('a real bridge spawn is still caught past a comment with an apostrophe and a regex', () => {
+    const r = run(`
+      const ENTRY = join(root, 'src', 'server.ts') // the bridge's entry
+      const re = /ENTRY/
+      spawn('bun', ['run', ENTRY], { env: process.env })
+    `)
+    expect(r.seen).toBe(1)
+    expect(r.bad).toHaveLength(1)
   })
 })
 

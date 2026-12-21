@@ -42,8 +42,46 @@ export function releaseAllAcks(): void {
   ackHolds.clear()
 }
 
+// Media that plays aloud (the message player's element, Drive's): a reply being listened to is not idle, however long the owner
+// has not touched the screen, and a reload would cut it off and iOS would not start it again without a tap.
+const media = new Set<HTMLMediaElement>()
+/** Registers a page-lifetime audio/video element (never a per-message one: the set keeps it for good); a reload waits while it plays. */
+export function trackMedia(el: HTMLMediaElement): void {
+  media.add(el)
+}
+// The phone voice (speechSynthesis) is not a media element: Drive registers its bounded "speaking" probe here.
+const speaking = new Set<() => boolean>()
+/** Registers a probe for the phone voice; a reload waits while it says true. */
+export function trackSpeaking(probe: () => boolean): void {
+  speaking.add(probe)
+}
+// Drive reading replies to a driver: between two clips nothing plays, yet a reload would end the audio session.
+const reading = new Set<() => boolean>()
+/** Registers a probe for "this device is reading replies aloud"; the idle-timer reload waits while it says true. */
+export function trackReading(probe: () => boolean): void {
+  reading.add(probe)
+}
+/** This device is reading replies aloud (Drive on), even between two clips. */
+export function readingAloud(): boolean {
+  for (const f of reading) if (f()) return true
+  return false
+}
+/** Something is playing aloud: a tracked or in-page element, or the phone voice. */
+export function mediaPlaying(doc: Document | undefined = globalThis.document): boolean {
+  for (const f of speaking) if (f()) return true
+  const playing = (m: HTMLMediaElement) => !m.paused && !m.ended
+  for (const m of media) if (playing(m)) return true
+  // A muted or volume-0 element makes no sound: the looping mascot clip is "playing" for as long as it is on screen.
+  for (const m of doc?.querySelectorAll<HTMLMediaElement>('audio, video') ?? [])
+    if (playing(m) && !m.muted && m.volume > 0) return true
+  return false
+}
+
 /** Tests only. */
 export function resetReloadHolds(): void {
+  media.clear()
+  speaking.clear()
+  reading.clear()
   releaseAllAcks()
   reloadHolds.setState({ holds: 0 })
 }

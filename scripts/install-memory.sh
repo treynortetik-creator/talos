@@ -43,8 +43,11 @@ memsearch_default() {
 # no --agent-dir: that is the only form the bridge lets run without a terminal, and only before any conversation (no
 # history.sqlite) and with no memory.json yet (on-request-cli.ts). On a computer whose Talos has talked before (a second
 # agent), it is refused there and this says how to set it up instead.
+# An agent that already existed is left alone, unless this computer's Talos holds neither memory.json nor history.sqlite (the
+# bridge's own rule for this form): an earlier run that stopped before this step, at the first commit, verify-install or step 5,
+# never ran it, and the rerun finds the agent folder done. Nothing is left in the agent folder to say so.
 memory_browser_step() {
-  [ "$ALREADY" = 1 ] && return 0
+  [ "$ALREADY" = 1 ] && { [ -e "$BRIDGE_HOME/memory.json" ] || [ -e "$BRIDGE_HOME/history.sqlite" ]; } && return 0
   local out
   if [ "$DRY" = 1 ]; then
     plan "(cd $AGENT_DIR && talos-app memory init --defaults)   (the phone's memory browser: memory/ and wiki/; an existing memory.json is kept)"

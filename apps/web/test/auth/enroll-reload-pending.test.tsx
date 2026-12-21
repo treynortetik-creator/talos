@@ -1,3 +1,4 @@
+// gate-reads: apps/desktop/Sources/TalosDesktopCore/EnrollOutput.swift
 // #850: a reload while the computer still asks to confirm must come back to the pending confirmation (same four words), and
 // the approval then opens Talos. The real EnrollPage; only the passkey call and the network are stubbed.
 import { readFileSync } from 'node:fs'

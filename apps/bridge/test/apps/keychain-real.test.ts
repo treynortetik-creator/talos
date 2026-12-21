@@ -33,7 +33,9 @@ const tempKeychainSpawn: KeychainSpawn = async (argv, stdin) => {
     const lines = (stdin ?? '').split('\n').filter((l) => l !== '')
     for (const l of lines)
       if (!KNOWN.includes(l.split(' ')[0] as string)) throw new Error('unexpected command on stdin')
-    return bunKeychainSpawn(argv, `${lines.map((l) => `${l} ${kc}`).join('\n')}\n`)
+    // `security -i` splits a stdin line on spaces: a path with one (a spaced TMPDIR) goes in double quotes, with \ and " escaped
+    const kcArg = `"${kc.replace(/(["\\])/g, '\\$1')}"`
+    return bunKeychainSpawn(argv, `${lines.map((l) => `${l} ${kcArg}`).join('\n')}\n`)
   }
   // the throwaway keychain stands in for the default one
   if (argv[1] === 'default-keychain') return { code: 0, stdout: `    "${kc}"\n` }

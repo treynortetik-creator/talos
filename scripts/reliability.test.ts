@@ -1,3 +1,4 @@
+// gate-reads: docs/RELIABILITY.md CODING_STANDARDS.md
 // The reliability catalog (docs/RELIABILITY.md): every row parses, names a class that CODING_STANDARDS.md has, has triggers whose
 // regexes compile, a check and an incident; every class has a row; ids are unique and never move. Written red first.
 import { readFileSync } from 'node:fs'

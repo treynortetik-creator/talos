@@ -1,3 +1,4 @@
+// gate-reads: apps/desktop/Tests/Fixtures/*
 // Claude Code's usage-limit screen on Linux (supervisor/usage-limit.ts, the Mac's UsageLimitScreenTests ported): read loosely on
 // the words and strictly on the shape, never a key, the owner's line, one line an hour, and the reset as a moment. The screens are
 // SYNTHETIC (apps/desktop/Tests/Fixtures/synthetic/usage-limit*.txt, README): no real capture exists yet.
@@ -39,7 +40,7 @@ const VECTORS = JSON.parse(
   captures: Record<string, string[]>
   usage_limit: Record<string, { model: string | null; resets: string | null }>
   not_usage_limit: string[]
-  status_row_vectors: { vectors: Array<{ name: string; rows: string[]; box_empty: boolean }> }
+  status_row_vectors: { vectors: Array<{ name: string; rows: string[]; box_empty: boolean; above?: string[] }> }
   status_row_probes: { probes: Array<{ name: string; rows: string[]; note: string; box_empty: boolean }> }
 }
 const rows = (name: string) =>
@@ -566,8 +567,34 @@ describe('the key guard: an allowlist, by what the sender means to press (key-gu
     expect(VECTORS.status_row_vectors.vectors.length).toBeGreaterThanOrEqual(110)
     expect(VECTORS.status_row_probes.probes.length).toBeGreaterThanOrEqual(271)
     for (const v of [...VECTORS.status_row_vectors.vectors, ...VECTORS.status_row_probes.probes]) {
-      const screen = ['⏺ Done.', ...box, ...v.rows]
+      const screen = [...('above' in v && v.above ? v.above : ['⏺ Done.']), ...box, ...v.rows]
       expect(keysAllowed(screen, { type: 'box', holds: 'empty' }), v.name).toBe(v.box_empty)
+    }
+  })
+  it('2.1.353 draws "N% until auto-compact" on the footer row (synthetic rows built from its template, #2105): the empty box takes keys', () => {
+    for (const f of [
+      'synthetic/context-hint-row.txt',
+      'synthetic/context-hint-row-busy.txt',
+      'synthetic/context-hint-row-talos.txt',
+      'real-2.1.353-autocompact-next/bottom.rows',
+      'real-2.1.353-voice-tip/bottom.rows',
+      'real-2.1.353-countdown/bottom.rows',
+      'real-2.1.353-countdown/bottom-two-digits.rows',
+    ]) {
+      const rows = readFileSync(join(import.meta.dir, '../../../desktop/Tests/Fixtures', f), 'utf8').split('\n')
+      expect(
+        rows.some(
+          (r) => r.includes('until auto-compact') || r.includes('auto-compact next') || r.includes('talk with Claude'),
+        ),
+        `control: ${f} has the part`,
+      ).toBe(true)
+      expect(
+        keysAllowed(
+          rows.filter((r) => r !== ''),
+          { type: 'box', holds: 'empty' },
+        ),
+        f,
+      ).toBe(true)
     }
   })
   it('2.1.330 draws "⧉ <artifact name>" after the mode head (real-2.1.330-canvas): the empty box takes keys, nothing looser does', () => {

@@ -48,6 +48,7 @@ export function overFrameLimit(frame: string): boolean {
  * replacement costs a reconnect and a slow link (a phone just off the radio's sleep) answers late; a dead socket is found
  * within the same wait by the keepalive anyway.
  */
+export const SEND_PROBE_FRESH_MS = 3_000 // a pong this fresh proves the link; any older one is checked when the owner sends
 export const WAKE_PROBE_MS = 10_000
 /**
  * Hidden for at least this long, the page coming back opens a second socket beside the probe of the first (a socket that died
@@ -86,3 +87,9 @@ export const HANDSHAKE_GIVE_UP_MS = 20_000
 export const EAGER_DIAL_MS = 10_000
 /** A timer this late (a hidden tab holds timers back for minutes) still counts a link that answered lately; later is a sleep. */
 export const STABLE_LATE_MAX_MS = 10 * 60_000
+
+/**
+ * In the hello's features: this build forgives a keepalive timer that fires late, so the relay may ask it for a 5 s ping. Without it
+ * the relay asks 25 s. The relay's own copy is KEEPALIVE_LATE_FEATURE (apps/relay/src/core/hub-types.ts); a test on each side pins it.
+ */
+export const KEEPALIVE_LATE_FEATURE = 'keepalive-late/1'

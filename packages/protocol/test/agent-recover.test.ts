@@ -1,3 +1,4 @@
+// gate-reads: packages/protocol/fixtures/frames/*
 // Phone recovery frames: a signed agent.recover and its result, and the request file the Mac app reads. An older relay
 // (the parser from the commit before this one, via git archive) must refuse the frame, so a new app against it fails closed.
 import { execFileSync } from 'node:child_process'

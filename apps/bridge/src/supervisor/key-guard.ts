@@ -22,7 +22,7 @@
 // - And, independently, never any other key while Claude Code's usage-limit menu is anywhere on the pane (usage-limit.ts), nor
 //   when the pane cannot be read, nor with no intent stated.
 import { type DialogKeyKind, WORKER_POINTER_TEXT } from '@talos-app/protocol'
-import { boxAtColumn0, exactBoxText, strangeRowUnder } from './box-frame.ts'
+import { boxAtColumn0, exactBoxText, freshUnderBox, strangeRowUnder } from './box-frame.ts'
 import { confirmNamesAccount, detectPrompt, readAccountConfirm, readDialog } from './dialog-reader.ts'
 import { firstStartScreen } from './first-start.ts'
 import { buttonNumbers, readPaneSelect, takesDigits } from './pane-select.ts'
@@ -78,6 +78,23 @@ function allowed(notes: { unknown: string[] }): null {
   return null
 }
 
+/** A dialog or select is drawn on `rows` (`login_expired` is the sign-in hint under a live box, not a select an Enter could answer). */
+function selectUp(rows: string[]): boolean {
+  const dialog = liveDialog(rows).kind
+  return (dialog !== 'none' && dialog !== 'login_expired') || detectPrompt(rows) !== null
+}
+
+/**
+ * A dialog or select drawn in the same frame as the box, above its top rule (`top`): the readers above take a dialog followed by a box as
+ * one quoted in the conversation, so this reads the marks a live one has and the reply's text does not: a selector row with an option
+ * number (`❯ 1. Yes`), a tool footer (`Esc to cancel`, `Enter to select`), or a solid rule (a second frame). A numbered list in Claude's
+ * reply has none of them. BoxFrame.swift's twin, `KeyGuard.dialogAbove`.
+ */
+const DIALOG_MARKS = [/^\s*❯\s*\d+[.)]\s/, /^\s*(?:Esc to cancel|Enter to (?:select|confirm)|↑\/↓ to navigate)/i]
+function dialogAbove(rows: string[], top: number): boolean {
+  return rows.slice(0, top).some((r) => isFrameRule(r) || DIALOG_MARKS.some((m) => m.test(r)))
+}
+
 /** Claude's input box is what is live, empty or holding exactly Talos's line, with only status rows under it. */
 function boxRefusal(escaped: string[], rows: string[], holds: 'empty' | 'ours'): KeyRefusal | null {
   const box = inputBox(rows)
@@ -91,6 +108,10 @@ function boxRefusal(escaped: string[], rows: string[], holds: 'empty' | 'ours'):
     note('status_part_refused', shapes.refused)
     return { why: 'row_under_box', row: auditRow(strange) }
   }
+  // a context part or a tip is read only when no dialog or select is drawn above the box (#2105): otherwise the row reads strictly, as before 2.1.353
+  const fresh = freshUnderBox(rows, box[1])
+  if (fresh !== null && (selectUp(rows.slice(0, box[1] + 1)) || dialogAbove(rows, box[0] - 1)))
+    return { why: 'row_under_box', row: auditRow(fresh) }
   const draft = draftPresent(escaped)
   if (holds === 'empty') return draft === false ? allowed(shapes) : { why: 'box_not_empty' }
   if (draft !== true || exactBoxText(rows, box) !== WORKER_POINTER_TEXT) return { why: 'box_not_our_line' }
@@ -98,8 +119,7 @@ function boxRefusal(escaped: string[], rows: string[], holds: 'empty' | 'ours'):
   // between this verdict and the key (tmux-host.ts unlessInMode). A select drawn after this capture is the residual (SECURITY.md);
   // enter-check.ts detects it after the Enter.
   // (`login_expired` is the sign-in hint under a live box, not a select an Enter could answer)
-  const dialog = liveDialog(rows).kind
-  if ((dialog !== 'none' && dialog !== 'login_expired') || detectPrompt(rows) !== null) return { why: 'prompt_on_pane' }
+  if (selectUp(rows)) return { why: 'prompt_on_pane' }
   return allowed(shapes)
 }
 

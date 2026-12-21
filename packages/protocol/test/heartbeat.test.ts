@@ -1,3 +1,4 @@
+// gate-reads: packages/testkit/fixtures/heartbeat/*
 // HB1b: the Heartbeat contract (docs/SCHEDULES.md S1.7). Strict where Talos writes, tolerant where it reads. Everything here
 // is fictional. "BUG n" is the item number in the HB1b review fix round.
 import { readFileSync } from 'node:fs'

@@ -1,3 +1,4 @@
+// gate-reads: apps/desktop/Tests/Fixtures/*
 // The tool permission and the agent's own question on a thread session's pane (supervisor/pane-select.ts), the Mac's
 // PaneSelectTests on the same captures (apps/desktop/Tests/Fixtures). The reader is exact: a screen it cannot read whole is null.
 import { describe, expect, it } from 'bun:test'

@@ -836,6 +836,38 @@ describe('ci-runner.sh alert for the hostile nightly: a report, and one "hostile
     expect(report(s.cache).split(`## ${c2.slice(0, 7)}`)[1]).toContain('NOT RUN, left out (0):\n- none recorded\n')
   })
 
+  it('conditions: the file in hostile/ first, else the copy beside the job logs; a missing file with a load record is not "did not get as far as its slot"', () => {
+    const s = setup()
+    const run = (c: string) => {
+      writeFileSync(
+        join(s.T, 'status', c),
+        ROWS('hostile-ci/', () => 'success'),
+      )
+      expect(s.alert(c, { CI_HOSTILE: '1' }).status).toBe(0)
+      return report(s.cache).split(`## ${c.slice(0, 7)}`)[1] as string
+    }
+    // the file in hostile/ went missing (ba70855): the copy ci_hostile_setup left beside the job logs is read
+    const c1 = s.commit('one')
+    conditions(s.cache, c1)
+    rmSync(join(s.cache, 'hostile', `${c1.slice(0, 7)}.conditions`))
+    mkdirSync(join(s.cache, 'logs/hostile'), { recursive: true })
+    writeFileSync(
+      join(s.cache, 'logs/hostile', `${c1.slice(0, 7)}-hostile.conditions`),
+      'time zone: TZ=Pacific/Kiritimati (+1400)\n',
+    )
+    expect(run(c1)).toContain('Conditions:\n- time zone: TZ=Pacific/Kiritimati (+1400)\n')
+    // neither file, but the load record: it did get to its slot, and the report says the file is lost
+    const c2 = s.commit('two')
+    conditions(s.cache, c2)
+    rmSync(join(s.cache, 'hostile', `${c2.slice(0, 7)}.conditions`))
+    const two = run(c2)
+    expect(two).toContain('the conditions file was lost')
+    expect(two).not.toContain('did not get as far as its slot')
+    // neither file and no load record: the run never reached its slot
+    const c3 = s.commit('three')
+    expect(run(c3)).toContain('- none recorded (the run did not get as far as its slot)')
+  })
+
   it('green: no alert; a second run appends a section of its own', () => {
     const s = setup()
     const c1 = s.commit('base')

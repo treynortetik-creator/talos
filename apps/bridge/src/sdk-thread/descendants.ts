@@ -1,13 +1,15 @@
-// Ported from t3code apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts, commit a22a4f9b (MIT, Copyright (c) 2026 T3 Tools Inc.; licence text: THIRD_PARTY_NOTICES.md)
+// Ported from t3code apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts, commit a22a4f9b, and the marked-job sweep from commits 8c9654f3 and 1235b0cb (MIT, Copyright (c) 2026 T3 Tools Inc.; licence text: THIRD_PARTY_NOTICES.md)
 // What an SDK child leaves behind when it leaves its process group. A group signal reaches everything that stayed in the child's
 // group, but a job that started its own group or session (an MCP server, a shell's background job) is out of its reach. So the
 // process table is read while the child works, each process under it is recorded by pid AND start time (a reused pid is a different
-// process and never passes), and what is still running from that record when the child ends is signalled.
+// process and never passes), and what is still running from that record when the child ends is signalled. A job that left the tree
+// before any read saw it is found once, by the marker in its launch environment (marked.ts), in the first read after the child ended.
 import { execFile } from 'node:child_process'
 import { psEnv } from '../proc-identity.ts'
+import { findMarked, groupSignalOk, type MarkDeps, spared, systemMarkDeps } from './marked.ts'
 
 export type ProcessRow = { pid: number; ppid: number; pgid: number; started: string }
-/** One read of the process table; an empty list is a failed read. */
+/** One read of the process table; an empty list is a read that listed nothing (`ps -A` lists itself, so it is a failed one in effect), a rejection a read that did not happen. */
 export type ReadTable = () => Promise<ProcessRow[]>
 
 /** Parses `ps -A -o pid=,ppid=,pgid=,lstart=`; pid plus start time tells a process from a reused pid. */
@@ -24,14 +26,14 @@ export function parseProcessTable(table: string): ProcessRow[] {
   })
 }
 
-/** The real table: `ps` in the C locale and, off Linux, UTC (the start time's text is then the same on every read, whatever the Mac's zone), or no rows when it does not answer. */
+/** The real table: `ps` in the C locale and, off Linux, UTC (the start time's text is then the same on every read, whatever the Mac's zone). Rejects when `ps` does not answer. */
 export const readProcessTable: ReadTable = () =>
-  new Promise((resolve) => {
+  new Promise((resolve, reject) => {
     execFile(
       'ps',
       ['-A', '-o', 'pid=,ppid=,pgid=,lstart='],
       { encoding: 'utf8', timeout: 2000, env: { ...process.env, ...psEnv() }, maxBuffer: 16 * 1024 * 1024 },
-      (err, out) => resolve(err ? [] : parseProcessTable(out)),
+      (err, out) => (err ? reject(err) : resolve(parseProcessTable(out))),
     )
   })
 
@@ -56,8 +58,16 @@ function descendantsOf(rows: ProcessRow[], rootPids: number[]): ProcessRow[] {
 const identity = (r: ProcessRow) => `${r.pid} ${r.started}`
 
 /** What one child started, by pid and start time, recorded from each table read while it runs. */
-function makeTracker(cliPid: number, audit?: CleanupAudit, report?: (text: string) => void) {
+function makeTracker(
+  cliPid: number,
+  audit?: CleanupAudit,
+  report?: (text: string) => void,
+  start = '',
+  marker?: string,
+) {
   const tracked = new Map<string, ProcessRow>()
+  const marked = new Set<string>() // the identities found by the marker, not by the tree
+  const exempt = new Set<string>() // identities that are never signalled (marked.ts spared): they do not hold the cleanup open
   // After exit the child's pid may belong to an unrelated process, so only tracked jobs are roots then.
   const record = (rows: ProcessRow[], cliRunning: boolean) => {
     const running = new Set(rows.map(identity))
@@ -70,20 +80,35 @@ function makeTracker(cliPid: number, audit?: CleanupAudit, report?: (text: strin
     for (const row of descendantsOf(rows, roots)) tracked.set(identity(row), row)
     return running
   }
-  return { pid: cliPid, tracked, record, audit, report, attempts: 0 }
+  return {
+    pid: cliPid,
+    start,
+    marker,
+    marksDone: false,
+    tableFails: 0,
+    tracked,
+    marked,
+    exempt,
+    record,
+    audit,
+    report,
+    attempts: 0,
+  }
 }
 
 export type CleanupAudit = (event: string, fields: Record<string, string>) => void
 type Cleanup = 'gone' | 'unknown' | 'present'
 const MAX_CLEANUP_RETRIES = 10
+const MAX_TABLE_FAILS = 3
 
-export type KillRow = (row: ProcessRow) => void
+/** `groupOk` false: signal the pid alone even when it leads a group (someone in the group is not ours). */
+export type KillRow = (row: ProcessRow, groupOk?: boolean) => void
 
 /** A job leading its own group takes the processes it started since with it; any other is signalled alone. Never this process or its group, never pid 0 or 1. */
-export function killRow(row: ProcessRow, own: { pid: number; pgid: number | null }): void {
+export function killRow(row: ProcessRow, own: { pid: number; pgid: number | null }, groupOk = true): void {
   if (own.pgid === null || row.pid <= 1 || row.pid === own.pid || row.pgid <= 1 || row.pgid === own.pgid) return
   try {
-    if (row.pgid === row.pid) process.kill(-row.pid, 'SIGKILL')
+    if (row.pgid === row.pid && groupOk) process.kill(-row.pid, 'SIGKILL')
     else process.kill(row.pid, 'SIGKILL')
   } catch {
     // gone
@@ -99,6 +124,8 @@ export type WatchDeps = {
   sleep?: (ms: number) => Promise<void>
   /** Test seam: how a leftover is ended. */
   kill?: KillRow
+  /** Test seam: what the marked-job scan reads of the system (marked.ts). */
+  marks?: MarkDeps
 }
 
 /**
@@ -106,7 +133,18 @@ export type WatchDeps = {
  * of sessions. Reads run one at a time, so each table is newer than all that were recorded.
  */
 export function makeDescendantWatch(d: WatchDeps = {}) {
-  const read = () => (d.read ?? readProcessTable)().catch((): ProcessRow[] => [])
+  let readFailed = false // the last read rejected (ps could not run), as opposed to listing nothing
+  const read = async (): Promise<ProcessRow[]> => {
+    try {
+      const rows = await (d.read ?? readProcessTable)()
+      readFailed = false
+      return rows
+    } catch {
+      readFailed = true
+      return []
+    }
+  }
+  const marks = d.marks ?? systemMarkDeps()
   const sleep = d.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
   const pollMs = d.pollMs ?? 1000
   const key = (pid: number, start: string) => `${pid}:${start}`
@@ -125,23 +163,94 @@ export function makeDescendantWatch(d: WatchDeps = {}) {
     return next
   }
   type Tracker = ReturnType<typeof makeTracker>
-  const finish = (t: Tracker, rows: ProcessRow[], signalled?: Set<string>): Cleanup => {
+  const auditMarked = (t: Tracker, count: number, spare: Record<string, number>, unread: number, reason?: string) => {
+    const why = Object.entries(spare)
+      .sort(([x], [y]) => (x < y ? -1 : 1))
+      .map(([k, n]) => `${k}:${n}`)
+      .join(',')
+    if (count > 0 || why) t.audit?.('sdk_marked_swept', { pid: String(t.pid), count: String(count), spared: why })
+    if (unread > 0)
+      t.audit?.('sdk_marked_unread', { pid: String(t.pid), count: String(unread), ...(reason ? { reason } : {}) })
+  }
+  /** The one look for jobs that carry the child's marker: after it ended, in a read that listed something. */
+  const addMarked = async (t: Tracker, rows: ProcessRow[]) => {
+    if (!t.marker) return
+    try {
+      if ((await marks.startOf(t.pid)) === t.start) return // the child still lives: this is not its end
+      const skip = new Set([t.pid, ...[...t.tracked.values()].map((r) => r.pid)])
+      const scan = await findMarked(t.start, t.marker, rows, marks, skip)
+      for (const row of scan.rows) {
+        t.tracked.set(identity(row), row)
+        t.marked.add(identity(row))
+      }
+      // what was spared is never this child's to end: no later read adds it, or what is under it, as a descendant of a marked row
+      for (const row of scan.sparedRows) t.exempt.add(identity(row))
+      auditMarked(t, scan.rows.length, scan.spared, scan.unread, scan.unreadReason)
+    } catch {
+      auditMarked(t, 0, {}, 1) // nothing read is nothing signalled
+    }
+    t.marksDone = true
+  }
+  /** Rows that were spared, and everything under them, are no longer tracked: `record` finds them again from a marked or tracked root. */
+  const dropExempt = (t: Tracker, rows: ProcessRow[]) => {
+    if (!t.exempt.size) return
+    const byPid = new Map(rows.map((r) => [r.pid, r] as const))
+    for (const [id, row] of [...t.tracked]) {
+      const seen = new Set<number>()
+      for (let cur: ProcessRow | undefined = row; cur && !seen.has(cur.pid); cur = byPid.get(cur.ppid)) {
+        seen.add(cur.pid)
+        if (t.exempt.has(identity(cur))) {
+          t.exempt.add(id)
+          t.tracked.delete(id)
+          break
+        }
+      }
+    }
+  }
+  const finish = async (t: Tracker, rows: ProcessRow[], signalled?: Set<string>): Promise<Cleanup> => {
     t.record(rows, false)
+    dropExempt(t, rows)
+    if (t.marker && !t.marksDone) {
+      if (!rows.length) {
+        if (!readFailed || t.tracked.size) return 'unknown' // a read that listed nothing: the jobs are looked for in a later one
+        // ps could not run: asked again by the retry, three times in all. A host without ps then stops there, long before the ten
+        // retries that warn the owner.
+        if (++t.tableFails < MAX_TABLE_FAILS) return 'unknown'
+        t.marksDone = true
+        t.audit?.('sdk_marked_unread', { pid: String(t.pid), count: '1', reason: 'table' })
+        return 'gone'
+      }
+      await addMarked(t, rows)
+      dropExempt(t, rows)
+    }
     if (!t.tracked.size) return 'gone'
     if (!rows.length) return 'unknown'
     const owner = own(rows)
-    for (const row of rows) {
+    const todo = rows.filter((r) => t.tracked.has(identity(r)) && !signalled?.has(identity(r)))
+    const spare = new Map<string, string>()
+    for (const strict of [false, true]) {
+      const part = todo.filter((r) => t.marked.has(identity(r)) === strict)
+      const why = await spared(part, rows, marks, strict)
+      for (const r of part) if (why.has(r.pid)) spare.set(identity(r), why.get(r.pid) as string)
+    }
+    const ours = new Set([...t.tracked.values()].map((r) => r.pid))
+    for (const row of todo) {
       const id = identity(row)
-      if (!t.tracked.has(id) || signalled?.has(id)) continue
-      if (d.kill) d.kill(row)
-      else killRow(row, owner)
+      if (spare.has(id)) {
+        t.exempt.add(id)
+        t.tracked.delete(id)
+        continue
+      }
+      const groupOk = !t.marker || (await groupSignalOk(row, rows, ours, marks))
+      if (d.kill) d.kill(row, groupOk)
+      else killRow(row, owner, groupOk)
       signalled?.add(id)
     }
-    return 'present'
+    return t.tracked.size ? 'present' : 'gone'
   }
   const confirm = async (t: Tracker): Promise<Cleanup> => {
     const signalled = new Set<string>()
-    const check = () => serial(async () => finish(t, await read(), signalled))
+    const check = () => serial(async () => await finish(t, await read(), signalled))
     let result = await check()
     if (result !== 'present') return result
     const deadline = performance.now() + (d.confirmMs ?? 1000)
@@ -179,14 +288,14 @@ export function makeDescendantWatch(d: WatchDeps = {}) {
       if (!working.length && !pending.length) return
       const rows = await read()
       for (const [id, t] of working) if (live.get(id) === t) t.record(rows, true)
-      for (const [id, t] of pending) if (ended.get(id) === t && !sweeping.has(id)) settle(id, t, finish(t, rows))
+      for (const [id, t] of pending) if (ended.get(id) === t && !sweeping.has(id)) settle(id, t, await finish(t, rows))
     }).finally(() => {
       polling = null
     }))
   return {
-    /** Starts recording what the child `pid` (just spawned by this process) starts. */
-    track(pid: number, start = '', audit?: CleanupAudit, report?: (text: string) => void): void {
-      live.set(key(pid, start), makeTracker(pid, audit, report))
+    /** Starts recording what the child `pid` (just spawned by this process) starts. `marker` (`NAME=value`): the entry its jobs carry in their launch environment. */
+    track(pid: number, start = '', audit?: CleanupAudit, report?: (text: string) => void, marker?: string): void {
+      live.set(key(pid, start), makeTracker(pid, audit, report, start, marker))
       timer ??= setInterval(() => void poll(), pollMs)
       timer.unref?.()
     },

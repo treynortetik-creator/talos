@@ -1,3 +1,4 @@
+// gate-reads: THIRD_PARTY_NOTICES.md
 // Settings -> About -> Open-source licenses: the shipped notices (THIRD_PARTY_NOTICES.md) read from the app itself, offline.
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'

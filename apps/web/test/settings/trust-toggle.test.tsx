@@ -21,6 +21,8 @@ describe('Settings: trust mode switch', () => {
     const text = screen.getByTestId('trust-mode-state').textContent
     expect(text).toMatch(/without a card/)
     expect(text).toMatch(/send as you, spend money or delete for good/)
+    expect(text).toMatch(/next restart/)
+    expect(text).toMatch(/permission prompts \(Ask me\) are unchanged/)
     expect(text).not.toMatch(/passkey|face id/i)
   })
 

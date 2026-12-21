@@ -24,6 +24,7 @@ import {
 import { type ConnectionMeta, createMetaStore } from './connectionMeta.ts'
 import { createHttp } from './http.ts'
 import { DIAL_GIVE_UP_MS, HANDSHAKE_GIVE_UP_MS, INBOX_ANSWER_GRACE_MS, WAKE_PROBE_MS } from './socket-constants.ts'
+import { netKey } from './socket-network.ts'
 import type {
   InboxOutcome,
   InboxPatch,
@@ -76,6 +77,11 @@ export type SocketCtx = {
     }
   >
   settleConfig: (id: string, err?: TalosClientError) => boolean
+  /**
+   * Set once any `config.sync` carried `applied`: this bridge answers a save by naming it, so a sync without `applied` (an
+   * agent card, a poll, the conflict path) settles no save. Dropped when presence says the bridge is offline (the next one may be an older build or another Mac).
+   */
+  appliedSync: { seen: boolean }
   contextRequests: Set<string>
   historyGen: Map<string, number>
   latestRequests: Set<string>
@@ -127,6 +133,12 @@ export type SocketCtx = {
   retryTimer: ReturnType<typeof setTimeout> | null
   pingTimer: ReturnType<typeof setInterval> | null
   lastPong: number
+  /** When anything last arrived on the live socket (any frame, not only a pong): a probe that began before it finds the link alive. */
+  lastRxAt: number
+  /** Uploads running now (HTTP, beside the socket). A slow one holds the pong back behind it, so a probe does not replace the socket for it. */
+  uploads: number
+  /** When the latest probe began (local clock): a frame counts as proof of life only if the relay sent it after this. */
+  probeBeganAt: number
   pongs: number
   flushRetryTimer: ReturnType<typeof setTimeout> | null
   outbox: OutboxEntry[]
@@ -330,6 +342,14 @@ export type SocketCtx = {
   onVisibility: () => void
   onActivity: (e?: Event) => void
   onFocus: () => void
+  /** The Network Information API's `change`: probes when the kind of connection changed (socket-lifecycle.ts). */
+  onNetworkChange: () => void
+  /** The native shell's `resume`. */
+  onResume: () => void
+  /** The owner sent something: probes the link when nothing has answered for over one ping interval. */
+  noteOwnerSend: () => void
+  /** `netKey()` as last seen: only a change of it counts as the network changing. */
+  netKey: string
   onPageShow: (e?: Event) => void
   /** Ends the probe and the stable timer of the socket that is going (socket-connection.ts). */
   clearLinkTimers: () => void
@@ -354,7 +374,7 @@ export function createSocketCtx(opts: SocketClientOptions): SocketCtx {
     info: opts.clientInfo ?? { version: '0.0.0', standalone: false, platform: 'web' },
     rnd: opts.backoff?.random ?? Math.random,
     baseMs: opts.backoff?.baseMs ?? 1000,
-    maxMs: opts.backoff?.maxMs ?? 30_000,
+    maxMs: opts.backoff?.maxMs ?? 15_000,
     flushRetryMs: opts.flushRetryMs ?? 10_000,
     saveOrderCapMs: opts.saveOrderCapMs ?? 10_000,
     store,
@@ -368,6 +388,7 @@ export function createSocketCtx(opts: SocketClientOptions): SocketCtx {
     historyAsked: new Map(),
     historyErrors: new Map(),
     configWaiters,
+    appliedSync: { seen: false },
     contextRequests: new Set(),
     historyGen: new Map(),
     latestRequests: new Set(),
@@ -394,6 +415,9 @@ export function createSocketCtx(opts: SocketClientOptions): SocketCtx {
     retryTimer: null,
     pingTimer: null,
     lastPong: 0,
+    lastRxAt: 0,
+    uploads: 0,
+    probeBeganAt: 0,
     pongs: 0,
     flushRetryTimer: null,
     outbox: [],
@@ -421,6 +445,7 @@ export function createSocketCtx(opts: SocketClientOptions): SocketCtx {
     stableTimer: null,
     dialAt: 0,
     pingMs: 25_000,
+    netKey: netKey(),
     keepaliveNonce: null,
     keepaliveSentAt: 0,
     answeredPingAt: 0,

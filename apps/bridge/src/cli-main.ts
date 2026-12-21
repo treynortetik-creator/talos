@@ -709,9 +709,18 @@ async function cmdDoctor(env: BridgeEnv, args: string[], io: CliIO, deps: CliDep
       'key-details': { type: 'boolean' },
       'no-kit': { type: 'boolean' },
       'fix-mcp': { type: 'boolean' },
+      'fix-claude-path': { type: 'string' },
     },
     strict: true,
   })
+  if (values['fix-claude-path'] !== undefined) {
+    if (Object.keys(values).length > 1)
+      throw new CliError('--fix-claude-path runs alone; run doctor again without it for the rest')
+    const r = await (await import('./doctor-claude-path.ts')).fixClaudePath(env, values['fix-claude-path'], raw)
+    if (!r.ok) throw new CliError(r.error)
+    for (const line of r.lines) io.out(line)
+    return
+  }
   const { runDoctorChecks } = await import('./doctor-checks.ts')
   const { checks, key } = await runDoctorChecks(
     env,
@@ -1617,6 +1626,7 @@ export async function runCli(
           {
             ...deps.peer,
             agent: io.isTerminal === false || deps.peerAgentProfile === true,
+            agentEnv: (await import('./peer/cli.ts')).agentMarkers(raw),
           },
         )
       case 'relay':

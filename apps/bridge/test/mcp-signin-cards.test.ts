@@ -1,3 +1,4 @@
+// gate-reads: apps/bridge/src/*
 // The "Sign in to <server>" card and the thread's "from Main" note (src/mcp-signin-cards.ts): raised by the bridge only, once per (Main epoch,
 // server), with no sign-in address in the row. Main's host is played by the test: it writes the list (session/mcp-signin-needs.ts).
 import { afterEach, describe, expect, test } from 'bun:test'

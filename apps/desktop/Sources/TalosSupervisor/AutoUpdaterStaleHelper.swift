@@ -19,6 +19,25 @@ extension AutoUpdater {
       audit("helper_restarted", ["why": "stale", "from": String(r.from.prefix(12)), "to": String(head.prefix(12)), "answer": "\(r.answer)"])
     }
   }
+
+  /// #1806 (b): the check at the start of a switch to the SDK (`Supervisor.Options.prepareSdkSwitch`). A helper on older code than the kit is
+  /// restarted (a fresh attempt every time: a refusal for this head earlier is not remembered), unless SDK work is in a turn. Blocking (git and
+  /// launchctl): call it off the main thread. No kit, or a helper that runs the kit's head: ready, and nothing is logged.
+  public func prepareSdkSwitch() -> SdkSwitchPrep {
+    guard let co = hooks.checkout(), let head = git(co, ["rev-parse", "HEAD"])?.lowercased() else { return .ready }
+    switch hooks.kickHelperForSwitch(head) {
+    case .current: return .ready
+    case .busy: return .busy
+    case .kicked(let from, let answer):
+      let fields = ["why": "sdk_switch", "from": String(from.prefix(12)), "to": String(head.prefix(12)), "answer": "\(answer)"]
+      if answer == .refused {
+        audit("helper_restart_refused", fields)
+        return .refused
+      }
+      audit("helper_restarted", fields)
+      return .ready
+    }
+  }
 }
 
 /// `<talos home>/run/talos-helper-record.json`, written by the helper itself at start (`apps/bridge/src/supervisor/helper-record.ts`): its pid and commit.
@@ -65,5 +84,22 @@ extension SdkHelperRestarter {
     let rec = HelperRecord.parse(record)
     if let rec, rec.pid == Int32(pid), head.lowercased().hasPrefix(rec.commit) || rec.commit.hasPrefix(head.lowercased()) { return nil }
     return (from: rec?.commit ?? "unknown", answer: restart(for: head))
+  }
+
+  /// What the switch's check did (#1806).
+  public enum SwitchKick: Equatable, Sendable {
+    case current
+    case busy
+    case kicked(from: String, answer: AutoUpdate.MainRestart)
+  }
+
+  /// A running helper that is not on `head` (`restartIfStale`'s test) is kickstarted, now and for real: never the answer cached for this
+  /// commit, and never while `busy` (an SDK turn would be cut and not rerun). `.current` when it runs `head` or does not run at all.
+  public func restartForSwitch(head: String, record: Data?, busy: Bool) -> SwitchKick {
+    guard case .running(let pid) = SuperviseAgentRunner.state(uid: uid, via: run) else { return .current }
+    let rec = HelperRecord.parse(record)
+    if let rec, rec.pid == Int32(pid), head.lowercased().hasPrefix(rec.commit) || rec.commit.hasPrefix(head.lowercased()) { return .current }
+    if busy { return .busy }
+    return .kicked(from: rec?.commit ?? "unknown", answer: restart(for: head, fresh: true))
   }
 }

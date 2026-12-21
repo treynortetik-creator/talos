@@ -1,3 +1,4 @@
+// gate-reads: package.json pnpm-workspace.yaml .github/workflows/ci.yml scripts/ci-local/*
 // The two brakes on the supply chain, checked where they live: a day's wait before pnpm picks a new package version, and a
 // known-vulnerability audit of the production dependencies in every place checks run (the cloud workflow and ci-local.sh).
 // The plain `pnpm audit` is not used: it also reports dev-only tools that never ship, and would fail on those.

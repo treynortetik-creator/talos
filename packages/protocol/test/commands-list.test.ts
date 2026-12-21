@@ -1,3 +1,4 @@
+// gate-reads: packages/protocol/fixtures/commands-list.json
 // The commands JSON v1 (docs/HOOKS-AND-COMMANDS.md A): the shape `talos commands --json` prints, read by agents.
 import { readFileSync } from 'node:fs'
 import { describe, expect, test } from 'vitest'

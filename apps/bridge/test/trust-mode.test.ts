@@ -209,6 +209,25 @@ describe('the thread note on every flip', () => {
     expect(h.notes.filter((n) => /Trust mode/.test(n.content))).toHaveLength(0)
   })
 
+  test(
+    'the on note: Ask me still asks, rules read after a restart',
+    async () => {
+      h = await startHarness()
+      h.bridge.ctx.config.update((c) => ({ ...c, trust_mode: true }), { setsTrustMode: true })
+      await h.bridge.poll()
+      await h.bridge.poll()
+      await waitFor(() => h?.notes.filter((n) => /Trust mode is on/.test(n.content)).length === 1, 4000, 'the on note')
+      const said = h.notes.find((n) => /Trust mode is on/.test(n.content))?.content ?? ''
+      // true under Ask me, Auto and Bypass all alike: it names Ask me, and says the prompts are not touched
+      expect(said).toMatch(/Ask me, you are still asked before each tool/)
+      expect(said).toMatch(/It does not change Claude Code.s own permission prompts/)
+      expect(said).toMatch(/After your agent.s next restart/)
+      expect(said).not.toMatch(/\bnow run\b/)
+      expect(said).toMatch(/talos-app trust off/)
+    },
+    t(30_000),
+  )
+
   test('a flip while the bridge runs says so once each way', async () => {
     h = await startHarness()
     const cfg = h.bridge.ctx.config

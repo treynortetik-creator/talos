@@ -26,7 +26,10 @@ function mount(features: string[]) {
   const presence = (main?: string, online = true) =>
     act(() =>
       onPresence(
-        { set: (fn: (s: never) => object) => client.store.setState(fn(client.store.getState() as never)) } as never,
+        {
+          appliedSync: { seen: false },
+          set: (fn: (s: never) => object) => client.store.setState(fn(client.store.getState() as never)),
+        } as never,
         {
           bridge_online: online,
           last_seen: new Date().toISOString(),

@@ -35,7 +35,7 @@ import {
   writeFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, dirname, isAbsolute, join, normalize, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, normalize, relative, sep } from 'node:path'
 import { IN_PROGRESS } from '../git-in-progress.ts'
 import { type AsyncRunResult, type RunAsync, runCommandAsync } from '../run-command.ts'
 import { hasRealGit } from '../talos-python.ts'
@@ -198,6 +198,9 @@ export async function applyRestore(row: Point, o: RestoreOpts & { deletes: reado
     // folders the point had that are gone now: copyBack makes them again (with the umask's mode), so each gets its saved
     // mode once the files are in. A folder that is still there is never touched.
     const missingDirs = await goneDirs(copy, plan.root)
+    // folders the point had: an approved delete never takes one of them, even when it leaves it empty. Read before
+    // anything is written, so a failure here is a clean refusal, not a partial restore.
+    const savedDirs = new Set((await listTree(copy)).dirs.keys())
     // names that were one file in the point (hard links, which the copy keeps): the first of a group is copied back, the
     // others of it that this plan restores are linked to that one, so they are one file again
     const ids = await linkIds(copy)
@@ -217,7 +220,7 @@ export async function applyRestore(row: Point, o: RestoreOpts & { deletes: reado
     }
     await restoreDirModes(plan.root, missingDirs)
     // the files are already copied back: anything that throws from here on is a partial restore
-    const removed = await removeApproved(plan, o.deletes, put).catch(() => undefined)
+    const removed = await removeApproved(plan, o.deletes, put, savedDirs).catch(() => undefined)
     if (!removed)
       return { ok: false, partial: true, mayHaveChanged: put, why: 'The restore stopped partway: check the folder.' }
     return {
@@ -757,15 +760,52 @@ async function copyBack(from: string, root: string, rel: string): Promise<void> 
 // ---- deletes ---------------------------------------------------------------------------------------------------
 
 /**
- * Deletes the approved paths that are new files right now, and the folders that leaves empty. Nothing else: never a
+ * Does the folder's own volume fold case? Asked of the folder itself, not its ancestors (foldsCase answers true when any ancestor folds, so a
+ * case-sensitive volume mounted under /Volumes would look folding): a probe file with lower-case letters is made inside `root`, and the same
+ * name with its case swapped is looked up; the same dev and ino means the volume folds. The probe file is removed again. A root that cannot be
+ * written (or where the probe fails) answers false, the old exact-name match. `twin` is the look-up, a test swaps it.
+ */
+export async function rootFoldsCase(
+  root: string,
+  twin: (p: string) => Promise<{ dev: number; ino: number } | undefined> = (p) =>
+    lstat(p).then(
+      (st) => ({ dev: st.dev, ino: st.ino }),
+      () => undefined,
+    ),
+): Promise<boolean> {
+  const name = `.talos-case-probe-${randomBytes(4).toString('hex')}`
+  const file = join(root, name)
+  let made = false // remove only a probe this call created: an EEXIST means the name is someone else's file
+  try {
+    await writeFile(file, '', { flag: 'wx' })
+    made = true
+    const own = await lstat(file)
+    const other = await twin(join(root, name.toUpperCase()))
+    return other !== undefined && other.dev === own.dev && other.ino === own.ino
+  } catch {
+    return false
+  } finally {
+    if (made) await rm(file, { force: true }).catch(() => undefined)
+  }
+}
+
+/**
+ * Deletes the approved paths that are new files right now, and the folders that leaves empty, unless the saved copy had that folder. Nothing else: never a
  * folder, never through a link to a folder, never the file just restored under another case of the same name.
  */
 async function removeApproved(
   plan: Plan,
   approved: readonly string[],
   restored: readonly string[],
+  savedDirs: ReadonlySet<string> = new Set(), // folders the saved copy had: they stay, even when emptied
 ): Promise<{ deleted: string[]; kept: string[]; notDeleted: string[] }> {
   const extra = new Set(plan.extra)
+  // A volume that folds case (APFS by default, NTFS, casefold ext4) answers `incoming` to a saved `Incoming`: a turn that only renamed
+  // the folder's case still has the saved folder. Probed once per restore on the root's own volume, never by platform. The fold is toLowerCase plus NFC on both
+  // sides: it does not cover special folds (Turkish dotless i, German sharp s) or the volume's own Unicode table version.
+  const folds = savedDirs.size > 0 && (await rootFoldsCase(plan.root))
+  const dirKey = (rel: string) => (folds ? rel.normalize('NFC').toLowerCase() : rel)
+  const saved = folds ? new Set([...savedDirs].map(dirKey)) : savedDirs
   const keep = new Set<string>()
   for (const p of restored) {
     const st = await lstat(join(plan.root, p)).catch(() => undefined)
@@ -787,6 +827,7 @@ async function removeApproved(
     }
     deleted.push(p)
     for (let d = dirname(abs); d !== plan.root && d.startsWith(plan.root + sep); d = dirname(d)) {
+      if (saved.has(dirKey(relative(plan.root, d).split(sep).join('/')))) break // it existed before the turn
       try {
         await rmdir(d) // only when empty
       } catch {

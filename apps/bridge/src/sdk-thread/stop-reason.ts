@@ -5,6 +5,7 @@
 // no result (a crash) has no result to read: it is the runner's exit path (childEnded), not this file.
 import type { SDKResultMessage } from '@anthropic-ai/claude-agent-sdk'
 import { title } from '../router/session-error-words.ts'
+import { isUsageLimit, type UsageLimitHit, usageLimitWords } from '../router/stop-reason-words.ts'
 import type { SdkMessage } from './port.ts'
 
 type Terminal = SDKResultMessage['terminal_reason']
@@ -89,6 +90,8 @@ export const SDK_STOP_LINE = {
   reason: (agent: string, text: string) => `${agent} stopped early. ${text}`,
   overloaded: (agent: string) =>
     `${agent} stopped: Claude's servers are overloaded. That is usually temporary. Send a message to carry on.`,
+  usage: (agent: string, hit: UsageLimitHit | undefined, nowMs: number) =>
+    `${agent} stopped: ${usageLimitWords(hit, nowMs)}`,
   rate: (agent: string) => `${agent} stopped: Claude wants a short pause. Send a message in a minute to try again.`,
   maxTurns: (agent: string) =>
     `${agent} stopped: it reached the limit of steps for one turn. Send "go on" to have it carry on.`,
@@ -98,19 +101,29 @@ export const SDK_STOP_LINE = {
 } as const
 
 /** The one line a result gets, or null when the turn went well or the owner (or an interrupt) ended it. */
-export function sdkStopLine(message: SdkMessage, agent: string, failureHint?: string): string | null {
+export function sdkStopLine(
+  message: SdkMessage,
+  agent: string,
+  failureHint?: string,
+  limit?: { hit?: UsageLimitHit; nowMs: number },
+): string | null {
   if (message.type !== 'result') return null
   const result = message as unknown as SDKResultMessage
   if (terminalStatusFromResult(result, failureHint) !== 'failed') return null
   if (result.stop_reason === 'refusal') return title(agent, 'refusal')
   // An explicit 429 is rate-limit evidence: a blocking_limit carrying it is a pause to wait out, not a full context window.
   if (result.terminal_reason === 'blocking_limit' && 'api_error_status' in result && result.api_error_status === 429)
-    return SDK_STOP_LINE.rate(agent)
+    return isUsageLimit(result, limit?.hit)
+      ? SDK_STOP_LINE.usage(agent, limit?.hit, limit?.nowMs ?? 0)
+      : SDK_STOP_LINE.rate(agent)
   const text = terminalResultError(result.terminal_reason, failureHint)
   if (text !== undefined) return SDK_STOP_LINE.reason(agent, text)
   if (isOverloadedResult(result)) return SDK_STOP_LINE.overloaded(agent)
   if (result.subtype === 'success') {
-    return result.api_error_status === 429 ? SDK_STOP_LINE.rate(agent) : SDK_STOP_LINE.other(agent)
+    if (result.api_error_status !== 429) return SDK_STOP_LINE.other(agent)
+    return isUsageLimit(result, limit?.hit)
+      ? SDK_STOP_LINE.usage(agent, limit?.hit, limit?.nowMs ?? 0)
+      : SDK_STOP_LINE.rate(agent)
   }
   switch (result.subtype) {
     case 'error_max_turns':

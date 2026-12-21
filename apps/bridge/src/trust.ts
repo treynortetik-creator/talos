@@ -178,6 +178,13 @@ export const FENCE_ON_TEXT =
   "Thread fence on: a thread's own session and its sub-agents are kept out of the Talos home again, from their next start."
 const FENCE_SEEN_KEY = 'dev_thread_fence_seen'
 
+/**
+ * What the owner is told when trust mode goes on. It says only what holds: the agent reads the looser card rules after its next
+ * restart, and Claude Code's own permission prompts are not touched (docs/SECURITY.md "Trust mode"), so under Ask me each tool still asks.
+ */
+export const TRUST_ON_TEXT =
+  "Trust mode is on. After your agent's next restart, your own messages run without a card or passkey unless they send as you, spend money or delete for good. It does not change Claude Code's own permission prompts: with Settings › Permissions on Ask me, you are still asked before each tool. Turn it off in the app (Settings) or with: talos-app trust off"
+
 export async function noteTrustFlip(ctx: BridgeContext): Promise<boolean> {
   if (ctx.mode !== 'live' || ctx.worker) return false
   const on = trustOn(ctx.config.config)
@@ -186,9 +193,7 @@ export async function noteTrustFlip(ctx: BridgeContext): Promise<boolean> {
   ctx.store.kvSet(SEEN_KEY, on ? 'on' : 'off')
   await postSystemNotice(
     ctx,
-    on
-      ? 'Trust mode is on. Your own messages now run without a card or passkey unless they send as you, spend money or delete for good. Turn it off in the app (Settings) or with: talos-app trust off'
-      : 'Trust mode is off. Cards and passkey steps are back to the standard rules.',
+    on ? TRUST_ON_TEXT : 'Trust mode is off. Cards and passkey steps are back to the standard rules.',
     { toAgent: true },
   )
   return true

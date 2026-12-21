@@ -1,3 +1,4 @@
+// gate-reads: apps/bridge/src/*
 // The module's edge: outside apps/bridge/src/worker-lifecycle/ nothing reaches past index.ts, so nothing outside can tick the manager,
 // build one, or write a session's state. (Inside, transitions.test.ts scans for state writes.)
 import { describe, expect, it } from 'bun:test'

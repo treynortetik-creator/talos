@@ -45,6 +45,17 @@ const label = (s: string) =>
     .trim()
 
 /**
+ * Whether a drawn heading is one of `splitDoc`'s outline entries. `lines` is the source it was drawn from and `map` the heading
+ * token's `[first, end)` lines: an entry starts its line with the `#` (a quoted or list-marked `> ## x` / `- ## x` does not),
+ * or is a paragraph line underlined by `===` / `---` at the start of its line.
+ */
+export function isOutlineHeading(lines: readonly string[], map: readonly [number, number] | null): boolean {
+  if (!map) return false
+  if (HEADING.test(lines[map[0]] ?? '')) return true
+  return SETEXT.test(lines[map[1] - 1] ?? '') && PARA.test(lines[map[1] - 2] ?? '')
+}
+
+/**
  * Cuts the source into chunks and lists the headings, in one pass over the lines (cheap enough for tens of MB; the parser
  * only ever sees one chunk). A chunk never ends inside a fenced block. Under LARGE_BYTES there is one chunk.
  */

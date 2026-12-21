@@ -1,3 +1,4 @@
+// gate-reads: packages/protocol/fixtures/frames/*
 // Option C vs an OLDER web build, using the real protocol parser of the last commit before Option C landed (git archive
 // into a temp folder), not a simulation. Pinned: origin/main knows these frames now, so it can't play the older app. Skips
 // when there is no git or the commit isn't here (a source tarball, a shallow clone). docs/OPTION-C.md "Compatibility".

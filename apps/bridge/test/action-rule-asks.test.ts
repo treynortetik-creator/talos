@@ -1,3 +1,4 @@
+// gate-reads: kit/hooks/*
 // The kit's "ask first" rules on the phone (audit item 28). The review question: can anything but the owner's signed tap on the
 // "Allow once" card (or a kind he always allows) make an approval? Each way it must not is a test here. Real live bridge, the hub
 // socket, FakeRelay and a signing FakeApp; the last block runs the REAL kit/hooks/action-rules.py the way Claude Code does.

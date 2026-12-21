@@ -4,7 +4,7 @@
 // only text that is not ours is a validated peer name or a device label with its odd characters taken out. No url, conn id or secret.
 // Compared against a snapshot kept in kv, so a restart re-posts nothing and a change made while the bridge was down is told once at the
 // next start. Called from the bridge's poll (every 10 s, and at once on a change in the Talos home: bridge.ts noteTrust). What is told:
-// a peer added, removed, or changed (its url's host, its url on the same host, or its daily cap), an inbox made, removed or replaced (a new conn id under the same
+// a peer added, removed, or changed (its url's host, its url on the same host, its daily cap, or its fleet mark), an inbox made, removed or replaced (a new conn id under the same
 // name), an approved device revoked, and an AGENT run of `peer rotate` (it leaves a `secret_file` mark in the inbox record with a newer
 // time). A `peer rotate` typed in a terminal changes nothing this bridge can see (the relay swaps the secret, the record stays the
 // same), so it has no row.
@@ -14,7 +14,7 @@ import { type BridgeContext, postSystemNotice } from '../context.ts'
 import { readInboundPeersChecked } from './records.ts'
 
 const KEY = 'peer_changes_seen'
-type PeerSeen = { name: string; host: string; urlh?: string; cap: number; legacy?: true; via?: true }
+type PeerSeen = { name: string; host: string; urlh?: string; cap: number; fleet?: true; legacy?: true; via?: true }
 type InboxSeen = { name: string; conn_id: string; rotated?: number; legacy?: true; via?: true; waiting?: true }
 type Seen = { peers: PeerSeen[]; inbox: InboxSeen[]; devices: Array<{ id: string; label: string }> }
 
@@ -84,6 +84,7 @@ function read(ctx: BridgeContext, before: Seen | undefined): Seen {
         host: hostOf(p.url),
         urlh: urlHash(p.url),
         cap: p.daily_cap,
+        ...(p.fleet === true ? { fleet: true as const } : {}),
         ...via(p.name),
       })),
     ),
@@ -178,8 +179,11 @@ async function look(ctx: BridgeContext, post: (text: string) => Promise<unknown>
           : was.urlh !== undefined && was.urlh !== p.urlh && p.host
             ? ` now sends to a different inbox at host ${p.host}`
             : ''
-      rows.push({ text: `Linked peer changed: ${n}${where}`, apply })
+      rows.push({ text: `Linked peer changed: ${n}${where}${where && p.fleet ? ' (a fleet link)' : ''}`, apply })
     }
+    // the fleet mark: an older snapshot has none, which reads as "not a fleet link"
+    if (was && !was.legacy && (was.fleet === true) !== (p.fleet === true))
+      rows.push({ text: `${n} is ${p.fleet ? 'now' : 'no longer'} a fleet link`, apply })
   }
   for (const n of oldPeers.keys())
     if (!newPeers.has(n))

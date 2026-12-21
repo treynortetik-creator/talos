@@ -58,6 +58,31 @@ describe('socket files client', () => {
     expect(f.nextOffset).toBeNull()
   })
 
+  it('a pdf keeps its media; a text kind never carries one', () => {
+    const media = {
+      media_id: 'md_x',
+      kind: 'file',
+      role: 'attachment',
+      mime: 'application/pdf',
+      name: 'a.pdf',
+      size: 9,
+    }
+    const f = toFilesFile(
+      { thread_id: 'general', path: 'a.pdf', kind: 'pdf', size: 9, mtime: 'x', truncated: false, media },
+      'general',
+      'a.pdf',
+    )
+    expect(f.kind).toBe('pdf')
+    expect(f.media).toEqual(media)
+    expect(f.nextOffset).toBeNull()
+    const t = toFilesFile(
+      { thread_id: 'general', path: 'a.md', kind: 'text', size: 1, mtime: 'x', text: 'a', truncated: false, media },
+      'general',
+      'a.md',
+    )
+    expect(t.media).toBeUndefined()
+  })
+
   it('asks with the thread and path, for the matching answer type', async () => {
     const asked: Array<[Record<string, unknown>, string]> = []
     const c = createSocketFiles({

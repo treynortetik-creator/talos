@@ -49,6 +49,7 @@ describe('the presence frame', () => {
   it('keeps the superseded mark', () => {
     let state: { presence?: unknown } = {}
     const ctx = {
+      appliedSync: { seen: false },
       set: (fn: (s: typeof state) => typeof state) => {
         state = { ...state, ...fn(state) }
       },

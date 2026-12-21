@@ -2191,6 +2191,75 @@ it('reports a failed SDK result once in the owner’s words and keeps interrupti
   await w.host.stop()
 })
 
+// What Claude Code sends at a plan limit: a rejected rate_limit_event, then the turn's result with HTTP 429 (#1958).
+const rejected = (resetsAtS: number) => ({
+  type: 'rate_limit_event',
+  rate_limit_info: { status: 'rejected', resetsAt: resetsAtS, rateLimitType: 'five_hour' },
+})
+const rate429 = {
+  type: 'result',
+  subtype: 'success',
+  is_error: true,
+  api_error_status: 429,
+  result: 'Overloaded',
+  errors: [],
+}
+const sdkLines = (events: unknown[]) =>
+  (events as { kind: string; text: string }[]).filter((e) => e.kind === 'sdk_line').map((e) => e.text)
+
+it('Main at its plan usage limit tells which limit and when it resets, not to try again in a minute (#1958)', async () => {
+  const w = world()
+  const events: unknown[] = []
+  w.deps.tell = (e) => events.push(e)
+  await w.host.start()
+  w.sdk.last().say(rejected(Math.floor(w.deps.wallMs() / 1000) + 4 * 3600))
+  w.sdk.last().say(rate429)
+  await flush()
+  const lines = sdkLines(events)
+  expect(lines).toHaveLength(1)
+  expect(lines[0]).toContain('5-hour')
+  expect(lines[0]).toContain('4 hours')
+  expect(lines[0]).not.toContain('in a minute')
+  await w.host.stop()
+})
+
+it('Main forgets a rejected event once its turn ended: the next plain 429 is a short pause again (#1958)', async () => {
+  const w = world()
+  const events: unknown[] = []
+  w.deps.tell = (e) => events.push(e)
+  await w.host.start()
+  w.sdk.last().say(rejected(Math.floor(w.deps.wallMs() / 1000) + 4 * 3600))
+  w.sdk.last().say(rate429)
+  w.sdk.last().say(rate429)
+  await flush()
+  const lines = sdkLines(events)
+  expect(lines).toHaveLength(2)
+  expect(lines[0]).toContain('5-hour')
+  expect(lines[1]).toContain('in a minute')
+  await w.host.stop()
+})
+
+it('Main forgets a rejected event of a child that died before its result (#1958)', async () => {
+  const w = world()
+  const events: unknown[] = []
+  w.deps.tell = (e) => events.push(e)
+  await w.host.start()
+  w.sdk.last().say(rejected(Math.floor(w.deps.wallMs() / 1000) + 4 * 3600))
+  w.sdk.last().exit(1)
+  await flush()
+  await w.advance(2)
+  await w.host.tick()
+  await w.advance(4)
+  await w.host.tick()
+  expect(w.sdk.children).toHaveLength(2)
+  w.sdk.last().say(rate429)
+  await flush()
+  const lines = sdkLines(events).filter((l) => l.includes('stopped') || l.includes('limit') || l.includes('minute'))
+  expect(lines.at(-1)).toContain('in a minute')
+  expect(lines.some((l) => l.includes('5-hour'))).toBe(false)
+  await w.host.stop()
+})
+
 it('Main reads authentication_failed: the first report tells the owner the sign-in line, a later one in the window does not', async () => {
   const w = world()
   const events: unknown[] = []
@@ -2208,6 +2277,32 @@ it('Main reads authentication_failed: the first report tells the owner the sign-
   await flush()
   expect(events).toHaveLength(1)
   expect(events[0]).toMatchObject({ kind: 'sdk_line', text: expect.stringContaining('Claude could not authenticate') })
+  await w.host.stop()
+})
+
+it('Main: a turn that told the sign-in line ends with no stop line, and the next failed turn gets its own', async () => {
+  const w = world()
+  const events: Array<{ text?: string }> = []
+  w.deps.tell = (e) => events.push(e as { text?: string })
+  w.deps.authExpired = () => 'card'
+  await w.host.start()
+  const failed = {
+    type: 'result',
+    subtype: 'success',
+    is_error: true,
+    api_error_status: 401,
+    terminal_reason: 'completed',
+    result: 'Invalid API key',
+    errors: [],
+  }
+  w.sdk.last().say({ type: 'assistant', error: 'authentication_failed', message: { content: [] } })
+  w.sdk.last().say(failed)
+  await flush()
+  expect(events.filter((e) => e.text?.includes('stopped'))).toEqual([])
+  expect(events.filter((e) => e.text?.startsWith('Claude could not authenticate'))).toHaveLength(1)
+  w.sdk.last().say(failed)
+  await flush()
+  expect(events.filter((e) => e.text?.includes('stopped'))).toHaveLength(1)
   await w.host.stop()
 })
 
@@ -2778,10 +2873,25 @@ it('keeps one owner-facing reason for each refused Main launch', async () => {
       note: expect.stringContaining(why),
     })
     expect(w.host.status().needsYou).toBeUndefined()
-    expect(events).toEqual([{ kind: 'sdk_line', text: w.host.status().note }])
+    expect(events).toEqual([{ kind: 'sdk_line', text: w.host.status().note, stopped: true }])
     expect(JSON.stringify(events)).not.toContain('private-value')
     expect(w.sdk.children).toHaveLength(0)
   }
+})
+
+it('a claude_path that no longer exists stops Main with one stopped line (what the outbox retries)', async () => {
+  const w = world()
+  w.cfg.claude_path = join(w.home, 'removed', 'claude')
+  w.save()
+  // the real lookup: the path in supervisor.json leads nowhere
+  w.deps.resolveClaude = (path) => (existsSync(path) ? path : null)
+  const events: unknown[] = []
+  w.deps.tell = (e) => events.push(e)
+  await w.host.start()
+  expect(w.host.status()).toMatchObject({ phase: 'stopped', stopReason: 'start_failed' })
+  expect(events).toEqual([{ kind: 'sdk_line', text: w.host.status().note, stopped: true }])
+  expect(w.host.status().note).toContain('configured Claude')
+  expect(w.sdk.children).toHaveLength(0)
 })
 
 it('retries signed-out SDK Main once with a new tray token when there is no pane', async () => {
@@ -4376,4 +4486,119 @@ it('a Stop whose result starts the queued next turn does not keep the stop flag 
   expect(debtState(w, 'm_ten')).toBe('nudged')
   expect(typedLines(w)).toContain('call no_answer instead')
   await w.host.stop({ quiet: true })
+})
+
+it('Main: a session cut between its sign-in line and its result leaves no mark for the next session', async () => {
+  const w = world()
+  const events: Array<{ text?: string }> = []
+  w.deps.tell = (e) => events.push(e as { text?: string })
+  w.deps.authExpired = () => 'card'
+  await w.host.start()
+  w.sdk.last().say({ type: 'assistant', error: 'authentication_failed', message: { content: [] } })
+  await flush()
+  await w.host.stop()
+  await w.host.start()
+  w.sdk.last().say({
+    type: 'result',
+    subtype: 'success',
+    is_error: true,
+    api_error_status: 401,
+    terminal_reason: 'completed',
+    result: 'Invalid API key',
+    errors: [],
+  })
+  await flush()
+  expect(events.filter((e) => e.text?.includes('stopped'))).toHaveLength(1)
+  await w.host.stop()
+})
+
+it('Main: a background task result between the sign-in line and the foreground result does not use up the mark', async () => {
+  const w = world()
+  const events: Array<{ text?: string }> = []
+  w.deps.tell = (e) => events.push(e as { text?: string })
+  w.deps.authExpired = () => 'card'
+  await w.host.start()
+  const child = w.sdk.last()
+  raiseMainWake(w.home)
+  await w.host.tick()
+  await flush()
+  expect(w.host.turnIdle()).toBe(false) // the owner's turn is in flight
+  child.say({ type: 'assistant', error: 'authentication_failed', message: { content: [] } })
+  await flush()
+  child.say({
+    type: 'result',
+    subtype: 'success',
+    result: 'A background task finished.',
+    is_error: false,
+    num_turns: 1,
+    origin: { kind: 'task-notification' },
+  })
+  await flush()
+  child.say({
+    type: 'result',
+    subtype: 'success',
+    is_error: true,
+    api_error_status: 401,
+    terminal_reason: 'completed',
+    result: 'Invalid API key',
+    errors: [],
+  })
+  await flush()
+  expect(events.filter((e) => e.text?.includes('stopped'))).toEqual([])
+  await w.host.stop()
+})
+
+const authFailed = { type: 'assistant', error: 'authentication_failed', message: { content: [] } }
+const result = (status: number) => ({
+  type: 'result',
+  subtype: 'success',
+  is_error: true,
+  api_error_status: status,
+  terminal_reason: 'completed',
+  result: 'failed',
+  errors: [],
+})
+
+it('Main: a second turn in the window, whose sign-in line was not told, still gets its 401 stop line (#1967)', async () => {
+  const w = world()
+  const events: Array<{ text?: string }> = []
+  let first = true
+  w.deps.tell = (e) => events.push(e as { text?: string })
+  w.deps.authExpired = () => {
+    const was = first
+    first = false
+    return was ? 'card' : null // the window tells one line
+  }
+  await w.host.start()
+  w.sdk.last().say(authFailed)
+  w.sdk.last().say(result(401))
+  await flush()
+  expect(events.filter((e) => e.text?.includes('stopped'))).toEqual([])
+  w.sdk.last().say(authFailed) // this turn's line is the window's second: nothing is told
+  w.sdk.last().say(result(401))
+  await flush()
+  expect(events.filter((e) => e.text?.startsWith('Claude could not authenticate'))).toHaveLength(1)
+  expect(events.filter((e) => e.text?.includes('stopped'))).toHaveLength(1)
+  await w.host.stop()
+})
+
+it('Main: a crash after the sign-in line, then an automatic restart, leaves no mark for the next failure (#1967)', async () => {
+  const w = world()
+  const events: Array<{ text?: string }> = []
+  w.deps.tell = (e) => events.push(e as { text?: string })
+  w.deps.authExpired = () => 'card'
+  await w.host.start()
+  w.sdk.last().say(authFailed)
+  await flush()
+  w.sdk.last().exit(1)
+  await flush()
+  await w.advance(2)
+  await w.host.tick()
+  await w.advance(4)
+  await w.host.tick()
+  expect(w.sdk.children).toHaveLength(2)
+  w.sdk.last().say(result(529))
+  await flush()
+  expect(events.filter((e) => e.text?.includes('stopped') || e.text?.includes('overload')).length).toBeGreaterThan(0)
+  await w.host.stop()
 })

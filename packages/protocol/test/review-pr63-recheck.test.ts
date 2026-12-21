@@ -1,3 +1,4 @@
+// gate-reads: packages/protocol/fixtures/frames/*
 // Independent re-review of PR #63 (Option C WP-OC0) at b6d3ff8: forward compatibility of what `ready` carries. The web
 // app parses every relay frame with parseFrame(direction relay_to_app) and DROPS a frame that fails
 // (apps/web/src/lib/socketClient.ts onmessage: `if (!res.ok) return`). A dropped `ready` leaves the app unconnected.

@@ -7,10 +7,11 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { killPid } from '../packages/testkit/src/pid-guard.ts'
@@ -26,6 +27,7 @@ import {
   waitForFile,
 } from './land-broker-helpers'
 import { FAKE } from './personal-watch-fixture'
+import { spaceFreeTmp } from './space-free-tmp.ts'
 
 describe('land-broker.sh: the pinned checkout', () => {
   it('runs every helper from a checkout of origin/main that is reset each pass: an edit in the session checkout, or in the pin, is not used', () => {
@@ -263,8 +265,7 @@ describe('land-broker.sh: taking over a dead lock', () => {
     expect(existsSync(f.p('state/run.lock'))).toBe(false)
   })
 
-  // skip: QUARANTINED 2026-12-09, load race: no pass logged a takeover on 8b5c65b09 in local-ci/check; FOLLOWUPS Q-LBD, fixer Lemnos
-  it.skip('several passes started at once on a dead lock: one takes it over, one runs the gate, the rest see it running', async () => {
+  it('several passes started at once on a dead lock: one takes it over, one runs the gate, the rest see it running', async () => {
     const f = fixture()
     deadLock(f)
     f.ready('race1', { 'apps/web/src/b.ts': 'b\n' })
@@ -279,6 +280,86 @@ describe('land-broker.sh: taking over a dead lock', () => {
     expect(f.results().map((x) => x.verdict)).toEqual(['LANDED'])
     expect(f.mainSubjects().filter((s) => s === 'change race1')).toHaveLength(1)
     expect(existsSync(f.p('state/run.lock'))).toBe(false)
+  })
+})
+
+describe('land-broker.sh: trimming the log at the start of a pass', () => {
+  // Q-LBD: the trim rewrote the log (a new file moved over it) at every start, with no lock, so a line another pass had just
+  // appended to the old file was lost. It may only rewrite when the log has a line older than a week.
+  const inode = (path: string) => statSync(path).ino
+
+  it('a log with nothing older than a week is not replaced (same file, so a line appended by another pass cannot be lost)', () => {
+    const f = fixture()
+    mkdirSync(f.p('state'), { recursive: true })
+    writeFileSync(f.p('broker.log'), `${new Date().toISOString().replace(/\.\d+Z$/, 'Z')} a fresh line\n`)
+    const before = inode(f.p('broker.log'))
+    f.run(['run', '--once', '--dry'])
+    expect(inode(f.p('broker.log'))).toBe(before)
+    expect(f.brokerLog()).toContain('a fresh line')
+  })
+
+  const iso = (msAgo: number) => new Date(Date.now() - msAgo).toISOString().replace(/\.\d+Z$/, 'Z')
+
+  it('a 200-hour log is trimmed once (down to 7 days); a second pass keeps the file, so the trim does not run at every pass', () => {
+    const f = fixture()
+    mkdirSync(f.p('state'), { recursive: true })
+    const hour = 3600_000
+    const lines = Array.from({ length: 200 }, (_, i) => `${iso((200 - i) * hour)} line ${i}`)
+    writeFileSync(f.p('broker.log'), `${lines.join('\n')}\n`)
+    f.run(['run', '--once', '--dry'])
+    expect(f.brokerLog()).not.toContain(' line 0\n')
+    const kept = f
+      .brokerLog()
+      .split('\n')
+      .filter((l) => / line \d+$/.test(l))
+    expect(kept.length).toBeLessThan(200)
+    expect(kept.length).toBeGreaterThan(150)
+    const after = inode(f.p('broker.log'))
+    f.run(['run', '--once', '--dry'])
+    expect(inode(f.p('broker.log'))).toBe(after)
+  })
+
+  it('hysteresis: a first line between 7 and 8 days old does not start a rewrite (it would leave a first line just inside the cutoff, and the next pass would rewrite again)', () => {
+    const f = fixture()
+    mkdirSync(f.p('state'), { recursive: true })
+    writeFileSync(f.p('broker.log'), `${iso(7.5 * 86400_000)} a week-old line\n${iso(1000)} a fresh line\n`)
+    const before = inode(f.p('broker.log'))
+    f.run(['run', '--once', '--dry'])
+    expect(inode(f.p('broker.log'))).toBe(before)
+    expect(f.brokerLog()).toContain('a week-old line')
+  })
+
+  it('a first line with no timestamp does not stop the trim: the age is taken from the first timestamped line', () => {
+    const f = fixture()
+    mkdirSync(f.p('state'), { recursive: true })
+    writeFileSync(f.p('broker.log'), `fatal: x\n2001-01-01T00:00:00Z an old line\n${iso(1000)} a fresh line\n`)
+    f.run(['run', '--once', '--dry'])
+    expect(f.brokerLog()).not.toContain('an old line')
+    expect(f.brokerLog()).not.toContain('fatal: x')
+    expect(f.brokerLog()).toContain('a fresh line')
+  })
+
+  it('a temp file a killed trim left, older than a day, is swept; a newer one stays', () => {
+    const f = fixture()
+    mkdirSync(f.p('state'), { recursive: true })
+    writeFileSync(f.p('broker.log'), `${iso(1000)} a fresh line\n`)
+    writeFileSync(f.p('broker.log.tmp.111'), 'x')
+    writeFileSync(f.p('broker.log.tmp.222'), 'x')
+    const old = new Date(Date.now() - 3 * 86400_000)
+    utimesSync(f.p('broker.log.tmp.111'), old, old)
+    f.run(['run', '--once', '--dry'])
+    expect(existsSync(f.p('broker.log.tmp.111'))).toBe(false)
+    expect(existsSync(f.p('broker.log.tmp.222'))).toBe(true)
+  })
+
+  it('a log with a line older than a week is trimmed: the old line goes, the fresh one stays', () => {
+    const f = fixture()
+    mkdirSync(f.p('state'), { recursive: true })
+    const fresh = new Date().toISOString().replace(/\.\d+Z$/, 'Z')
+    writeFileSync(f.p('broker.log'), `2001-01-01T00:00:00Z an old line\n${fresh} a fresh line\n`)
+    f.run(['run', '--once', '--dry'])
+    expect(f.brokerLog()).not.toContain('an old line')
+    expect(f.brokerLog()).toContain('a fresh line')
   })
 })
 
@@ -515,7 +596,7 @@ describe('land-broker.sh: tools a ref could plant or configure', () => {
     expect(step).toContain('--config.global-pnpmfile=')
     expect(step).toContain('--ignore-scripts')
     const project = (name: string) => {
-      const d = mkdtempSync(join(tmpdir(), `pnpmfile-${name}-`))
+      const d = mkdtempSync(join(spaceFreeTmp(), `pnpmfile-${name}-`))
       dirs.push(d)
       writeFileSync(join(d, 'package.json'), '{"name":"x","version":"1.0.0","private":true}\n')
       writeFileSync(join(d, 'pnpm-workspace.yaml'), 'packages: []\n')

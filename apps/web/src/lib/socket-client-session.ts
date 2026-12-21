@@ -7,6 +7,7 @@ import { releaseAllAcks } from './reloadHold.ts'
 import { detachCandidate } from './socket-candidate.ts'
 import { ACTIVITY_EVENTS, SNAPSHOT } from './socket-constants.ts'
 import type { SocketCtx } from './socket-ctx.ts'
+import { netConnection, netKey } from './socket-network.ts'
 import { pickSnapshot } from './socket-state.ts'
 import type { OutboxEntry, SocketClient } from './socket-types.ts'
 
@@ -50,6 +51,9 @@ export function createClientSession(
         window.addEventListener('focus', c.onFocus)
         window.addEventListener('pageshow', c.onPageShow)
         document.addEventListener('visibilitychange', c.onVisibility)
+        document.addEventListener('resume', c.onResume)
+        c.netKey = netKey()
+        netConnection()?.addEventListener?.('change', c.onNetworkChange)
         window.addEventListener('pagehide', c.onPageHide)
         document.addEventListener('visibilitychange', c.onHiddenFlush)
         for (const ev of ACTIVITY_EVENTS) window.addEventListener(ev, c.onActivity, { passive: true, capture: true })
@@ -154,6 +158,8 @@ export function createClientSession(
         window.removeEventListener('focus', c.onFocus)
         window.removeEventListener('pageshow', c.onPageShow)
         document.removeEventListener('visibilitychange', c.onVisibility)
+        document.removeEventListener('resume', c.onResume)
+        netConnection()?.removeEventListener?.('change', c.onNetworkChange)
         window.removeEventListener('pagehide', c.onPageHide)
         document.removeEventListener('visibilitychange', c.onHiddenFlush)
         for (const ev of ACTIVITY_EVENTS) window.removeEventListener(ev, c.onActivity, { capture: true })

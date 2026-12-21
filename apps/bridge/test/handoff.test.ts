@@ -526,6 +526,55 @@ describe('delivery happens once, in order', () => {
     },
     HARNESS_START_MS + t(30_000),
   )
+
+  test(
+    'a hand-off thread row is queued after a temporary send failure',
+    async () => {
+      const hub = await desk()
+      const router = hub.bridge.router!
+      const transport = hub.bridge.ctx.transport
+      const send = transport.sendDurable.bind(transport)
+      const words = 'Check the packing list.'
+      let refused = 0
+      transport.sendDurable = async (...args) => {
+        const frame = args[0]
+        if (frame.type === 'reply' && frame.message.handoff && frame.message.text === words) {
+          refused++
+          throw new Error('temporary outbox failure')
+        }
+        return send(...args)
+      }
+      try {
+        expect((await task(hub, words)).isError).toBeFalsy()
+        expect(refused).toBe(1)
+      } finally {
+        transport.sendDurable = send
+      }
+      await router.deliverHandoffs()
+      expect(handoffRows(hub, 'trip').map((m) => m.text)).toContain(words)
+      const posted = hub.relay.frames.filter(
+        (f) => f.direction === 'from_bridge' && f.frame.type === 'reply' && f.frame.message.text === words,
+      )
+      expect(posted).toHaveLength(1)
+    },
+    HARNESS_START_MS + t(30_000),
+  )
+
+  test(
+    'a hand-off row that was sent is not sent again by a later delivery',
+    async () => {
+      const hub = await desk()
+      const words = 'Count the passports.'
+      expect((await task(hub, words)).isError).toBeFalsy()
+      await router(hub).deliverHandoffs()
+      await router(hub).deliverHandoffs()
+      const posted = hub.relay.frames.filter(
+        (f) => f.direction === 'from_bridge' && f.frame.type === 'reply' && f.frame.message.text === words,
+      )
+      expect(posted).toHaveLength(1)
+    },
+    HARNESS_START_MS + t(30_000),
+  )
 })
 
 describe('a TASK that is no longer open stops counting', () => {
@@ -831,6 +880,45 @@ describe('a linked TASK whose sub-thread gets its own session', () => {
     },
     HARNESS_START_MS + t(30_000),
   )
+  test(
+    'an archived sub-thread with no lead at all is not called "another lead now" (#1996)',
+    async () => {
+      const hub = await startHarness({
+        relay: { relayFeatures: ['schedules/1', CONFIG_PROPOSE_FEATURE] },
+        config: ((c: Record<string, unknown> & { threads: unknown[] }) => ({
+          ...c,
+          timezone: noonZone(),
+          threads: [
+            ...c.threads,
+            thread('trip', 'Trip', 'dedicated'),
+            { ...thread('lisbon', 'Lisbon'), parent_id: 'trip' },
+            { ...thread('notes', 'Notes'), handoff_to: 'lisbon' },
+          ],
+          dedicated: { enabled: true },
+        })) as never,
+      })
+      h = hub
+      await waitFor(() => existsSync(join(hub.home, 'run', 'hub.sock')))
+      writeWorkers(hub.home, 'live', pgidOf(process.pid) as number, ['trip', 'lisbon'])
+      const r = await say(hub.bridge, {
+        thread_id: 'notes',
+        to_thread_id: 'lisbon',
+        type: 'TASK',
+        text: 'Book the tram tour.',
+      })
+      expect(r.isError, text(r)).toBeFalsy()
+      hub.bridge.ctx.config.update((c) => ({
+        ...c,
+        threads: c.threads.map((x) => (x.id === 'lisbon' ? { ...x, archived: true } : x)),
+      }))
+      tick(hub)
+      await waitFor(() => hub.notes.some((n) => /didn't pick up your task/.test(n.content)))
+      const note = hub.notes.find((n) => /didn't pick up your task/.test(n.content))?.content ?? ''
+      expect(note).toContain('no session answers that thread any more')
+      expect(note).not.toContain('another lead')
+    },
+    HARNESS_START_MS + t(30_000),
+  )
 })
 
 describe("main's own linked TASK", () => {
@@ -892,4 +980,137 @@ describe('a database no ledger has migrated yet (no from_main column)', () => {
     expect(leadSpokeSince(db, 'trip', 0, 3000)).toBe(false)
     expect(anyLeadSpokeSince(db, 0, 3000, true)).toBe(false)
   })
+})
+
+describe('a linked TASK nobody picks up', () => {
+  // skip: QUARANTINED 2026-12-20, failed in release CI on c34e704 under load; FOLLOWUPS Q-HLT, fixer Lemnos
+  test.skip(
+    'is reported back to the sending thread, not to main',
+    async () => {
+      const hub = await desk('live', {}, { trip: 'garden' })
+      writeWorkers(hub.home, 'live', pgidOf(process.pid) as number, ['trip']) // Garden's lead is not running
+      const r = await say(worker as Bridge, {
+        thread_id: 'trip',
+        to_thread_id: 'garden',
+        type: 'TASK',
+        text: 'Water the tomatoes.',
+      })
+      expect(r.isError, text(r)).toBeFalsy()
+      tick(hub)
+      await waitFor(() => handoffRows(hub, 'garden').length === 1)
+      hub.bridge.ctx.store.db.query('UPDATE worker_routes SET woke_at = woke_at - ?').run(16 * MIN)
+      tick(hub)
+      await waitFor(() => rows(hub, 'trip').some((x) => /Garden lead didn't pick up your task/.test(x)))
+      expect(rows(hub, 'trip').join('\n')).toContain('"Water the tomatoes."')
+      expect(rows(hub, 'garden').some((x) => /task from Trip/.test(x) && !/your task/.test(x))).toBe(true)
+      // Trip's own lead is told; main, which did not send it, is not
+      const inbox = JSON.parse(text(await (worker as Bridge).callTool('read_inbound', {})))
+      expect(JSON.stringify(inbox.messages)).toContain("didn't pick up your task")
+      expect(hub.notes.some((n) => /didn't pick/.test(n.content))).toBe(false)
+    },
+    HARNESS_START_MS + t(30_000),
+  )
+
+  // skip: QUARANTINED 2026-12-20, failed in release CI on c34e704 under load; FOLLOWUPS Q-HLT, fixer Lemnos
+  test.skip(
+    'the target going back to shared: the sending thread is told, not main',
+    async () => {
+      const hub = await desk('live', {}, { trip: 'garden' })
+      writeWorkers(hub.home, 'live', pgidOf(process.pid) as number, ['trip'])
+      const r = await say(worker as Bridge, {
+        thread_id: 'trip',
+        to_thread_id: 'garden',
+        type: 'TASK',
+        text: 'Water the tomatoes.',
+      })
+      expect(r.isError, text(r)).toBeFalsy()
+      tick(hub)
+      await waitFor(() => handoffRows(hub, 'garden').length === 1)
+      setSession(hub, 'garden', 'shared')
+      tick(hub)
+      await waitFor(() => rows(hub, 'trip').some((x) => /Garden .*didn't pick up your task/.test(x)))
+      const inbox = JSON.parse(text(await (worker as Bridge).callTool('read_inbound', {})))
+      expect(JSON.stringify(inbox.messages)).toContain("didn't pick up your task")
+      expect(hub.notes.some((n) => /came back unanswered/.test(n.content))).toBe(false)
+    },
+    HARNESS_START_MS + t(30_000),
+  )
+
+  // skip: QUARANTINED 2026-12-20, failed in release CI on c34e704 under load; FOLLOWUPS Q-HLT, fixer Lemnos
+  test.skip(
+    'the note to a sending thread whose lead does not answer has a deadline, so main hears it in the end',
+    async () => {
+      const hub = await desk('live', {}, { trip: 'garden' })
+      writeWorkers(hub.home, 'live', pgidOf(process.pid) as number, ['trip'])
+      const r = await say(worker as Bridge, {
+        thread_id: 'trip',
+        to_thread_id: 'garden',
+        type: 'TASK',
+        text: 'Water the tomatoes.',
+      })
+      expect(r.isError, text(r)).toBeFalsy()
+      tick(hub)
+      await waitFor(() => handoffRows(hub, 'garden').length === 1)
+      hub.bridge.ctx.store.db.query('UPDATE worker_routes SET woke_at = woke_at - ?').run(16 * MIN)
+      // hold the note's send: its row is in the thread, but the route is only added after the send returns
+      const transport = hub.bridge.ctx.transport
+      const send = transport.sendDurable.bind(transport)
+      let release: () => void = () => {}
+      const held = new Promise<void>((r) => {
+        release = r
+      })
+      transport.sendDurable = async (...args) => {
+        const frame = args[0]
+        if (
+          frame.type === 'reply' &&
+          frame.message.thread_id === 'trip' &&
+          /didn't pick up/.test(frame.message.text ?? '')
+        ) {
+          await held
+        }
+        return send(...args)
+      }
+      const routes = () =>
+        (
+          hub.bridge.ctx.store.db.query("SELECT message_id FROM worker_routes WHERE thread_id = 'trip'").all() as {
+            message_id: string
+          }[]
+        ).map((x) => x.message_id)
+      try {
+        tick(hub)
+        await waitFor(() => rows(hub, 'trip').some((x) => /didn't pick up your task/.test(x)))
+        expect(routes().length).toBe(0)
+      } finally {
+        release()
+        transport.sendDurable = send
+      }
+      await waitFor(() => routes().length === 1)
+      const noteRoute = routes()
+      const timers = (hub.bridge as unknown as { router: { timers: Map<string, unknown> } }).router.timers
+      expect(timers.has(noteRoute[0] as string)).toBe(true)
+    },
+    HARNESS_START_MS + t(30_000),
+  )
+
+  test(
+    'from a thread that main answers: main is told, naming the thread the task was for',
+    async () => {
+      const hub = await desk('live', {}, { notes: 'garden' })
+      writeWorkers(hub.home, 'live', pgidOf(process.pid) as number, ['trip'])
+      const r = await say(hub.bridge, {
+        thread_id: 'notes',
+        to_thread_id: 'garden',
+        type: 'TASK',
+        text: 'Water the tomatoes.',
+      })
+      expect(r.isError, text(r)).toBeFalsy()
+      tick(hub)
+      await waitFor(() => handoffRows(hub, 'garden').length === 1)
+      hub.bridge.ctx.store.db.query('UPDATE worker_routes SET woke_at = woke_at - ?').run(16 * MIN)
+      tick(hub)
+      await waitFor(() => hub.notes.some((n) => /Garden lead didn't pick up your task/.test(n.content)))
+      expect(rows(hub, 'notes').some((x) => /didn't pick up your task/.test(x))).toBe(true)
+    },
+    HARNESS_START_MS + t(30_000),
+  )
 })

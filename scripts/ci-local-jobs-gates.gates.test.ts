@@ -577,7 +577,7 @@ exit 0`
     expect(await run.done, run.out()).toBe(0)
     const calls = r.calledLines().filter((l) => l.includes('test-parallel.ts') && l.includes('--shard 2/2'))
     expect(calls.length).toBeGreaterThan(0)
-    for (const l of calls) expect(l).toMatch(/--pile-tools tmux\|tmux,macos --macos-only \S*macos-only\.bun/)
+    for (const l of calls) expect(l).toMatch(/--pile-tools tmux\|tmux,macos --macos-only .*macos-only\.bun/)
     expect(readFileSync(join(r.T, 'calls.list'), 'utf8')).toContain('test/mac-thing.test.ts\n')
     expect(readFileSync(join(r.T, 'calls.list'), 'utf8')).not.toContain('plain.test.ts')
   })

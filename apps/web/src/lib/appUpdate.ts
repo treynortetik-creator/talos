@@ -7,6 +7,7 @@
 // happens at a safe moment, once per new version, or the owner taps "Update ready" (features/pwa/UpdateReady.tsx); that
 // line shows only once a reload would load the new build, and not again for a version a reload already came back from.
 import { create } from 'zustand'
+import { mediaPlaying } from './reloadHold.ts'
 
 export const RUNNING_VERSION: string = import.meta.env.VITE_APP_VERSION ?? '0.0.0'
 /** When this page loaded (wall clock: a performance clock can stand still while the Mac sleeps). */
@@ -134,12 +135,13 @@ export function reloadWouldHelp(sw: ServiceWorkerContainer | undefined = globalT
 }
 
 /**
- * Nothing on screen would be lost by a reload: the page is visible, not Settings (a form may be half changed), no dialog or
+ * Nothing on screen would be lost by a reload: the page is visible, not Settings (a form may be half changed), nothing plays aloud, no dialog or
  * sheet is open, no text is typed into a field, nothing is held by the composer or in flight (`busy`: attachments, a quote,
  * words of a failed send, a send not yet acked, a card answer waiting).
  */
 export function safeToReload(o: { busy: boolean; path: string }, doc: Document = document): boolean {
   if (o.busy || doc.visibilityState !== 'visible' || o.path.startsWith('/settings')) return false
+  if (mediaPlaying(doc)) return false // a reply is being played aloud: a reload would cut it off, and it would not restart
   if (doc.querySelector('[role="dialog"], [role="alertdialog"]')) return false
   for (const el of doc.querySelectorAll<HTMLTextAreaElement | HTMLInputElement>(
     'textarea, input[type="text"], input[type="search"], input:not([type])',

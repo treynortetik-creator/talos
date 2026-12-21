@@ -4,6 +4,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { ConfigFile } from '../../src/config-file.ts'
 import { HistoryStore } from '../../src/history-store.ts'
 import { notePeerChanges } from '../../src/peer/changes.ts'
 import { addInboundPeer, removeInboundPeer } from '../../src/peer/records.ts'
@@ -428,4 +429,71 @@ test('a peer change gets queued after a temporary reply outbox failure', async (
   } finally {
     await h.stop()
   }
+})
+
+describe('the fleet mark is told (#2093)', () => {
+  /** The real ConfigFile and the real changes code; only the post is caught. */
+  async function real() {
+    const h = await startHarness({ startBridge: false, cliStub: true })
+    const home = h.home
+    const file = new ConfigFile(join(home, 'config.json'))
+    const store = new HistoryStore(join(home, 'history.sqlite'))
+    const ctx = {
+      mode: 'live',
+      log: { warn: () => {} },
+      worker: false,
+      store,
+      env: { home },
+      config: file,
+      devices: { list: () => [], isCorrupt: () => false },
+    }
+    const posted: string[] = []
+    const note = () => notePeerChanges(ctx as never, async (t) => void posted.push(t))
+    const setPeer = (p: { url: string; fleet?: true }) =>
+      file.update((c) => ({ ...c, peers: [{ name: 'work', daily_cap: 9, ...p }] }))
+    return {
+      note,
+      posted,
+      setPeer,
+      close: async () => {
+        store.close()
+        await h.stop()
+      },
+    }
+  }
+  const URL1 = 'https://relay.example.com/hook/peer/cn_a'
+
+  test('turning the mark on and off each posts one row; nothing else changed', async () => {
+    const m = await real()
+    m.setPeer({ url: URL1 })
+    await m.note() // the first look tells nothing
+    m.setPeer({ url: URL1, fleet: true })
+    expect(await m.note()).toBe(1)
+    expect(m.posted).toEqual(['work is now a fleet link'])
+    expect(await m.note()).toBe(0)
+    m.setPeer({ url: URL1 })
+    expect(await m.note()).toBe(1)
+    expect(m.posted[1]).toBe('work is no longer a fleet link')
+    await m.close()
+  })
+
+  test('a move that keeps the mark says it is still a fleet link', async () => {
+    const m = await real()
+    m.setPeer({ url: URL1, fleet: true })
+    await m.note()
+    m.setPeer({ url: 'https://other.example.com/hook/peer/cn_b', fleet: true })
+    expect(await m.note()).toBe(1)
+    expect(m.posted).toEqual(['Linked peer changed: work now sends to host other.example.com (a fleet link)'])
+    await m.close()
+  })
+
+  test('a move that drops the mark posts the move and the dropped mark', async () => {
+    const m = await real()
+    m.setPeer({ url: URL1, fleet: true })
+    await m.note()
+    m.setPeer({ url: 'https://other.example.com/hook/peer/cn_b' })
+    expect(await m.note()).toBe(2)
+    expect(m.posted.join('|')).toContain('work is no longer a fleet link')
+    await m.close()
+  })
 })

@@ -22,7 +22,7 @@ import {
 } from '@talos-app/protocol'
 import type { DEFAULT_AGENT_CONFIG } from './default-config.ts'
 import { relayFeatureList } from './features.ts'
-import { type HubDeps, PING_MS } from './hub-types.ts'
+import { type HubDeps, LEGACY_PING_MS } from './hub-types.ts'
 import { mkFrame } from './util.ts'
 
 /** What `ready` uses of Hub, and nothing else. Hub builds it in its constructor. */
@@ -61,10 +61,15 @@ export function uncappedReadyFeatures(): string[] {
 
 export const readyFrames = {
   /** `readerFeatures`: the hello's own list: the bridge's for its `ready`, an app's `features-64/1` for an app's. */
-  ready(this: ReadyCtx, forApp: boolean, readerFeatures: readonly string[] = []): Record<string, unknown> {
+  ready(
+    this: ReadyCtx,
+    forApp: boolean,
+    readerFeatures: readonly string[] = [],
+    pingMs: number = LEGACY_PING_MS, // the bridge's ready, and any caller that names none: the slow rate
+  ): Record<string, unknown> {
     const base = mkFrame(this.d.clock, 'ready', {
       session_id: `sess_${newUlid().slice(-12)}`,
-      policy: { max_frame_bytes: MAX_FRAME_BYTES, ping_ms: PING_MS },
+      policy: { max_frame_bytes: MAX_FRAME_BYTES, ping_ms: pingMs },
       server_seq: this.d.store.maxSeq(),
       presence: this.presence(),
       // what this reader may read (readyFeaturesFor): the V1 twenty first, in their frozen order, then what only a reader that listed

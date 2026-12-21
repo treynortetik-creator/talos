@@ -1,3 +1,4 @@
+// gate-reads: scripts/check-token-shapes.sh scripts/token-shapes-allow.txt
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -66,6 +67,13 @@ const gitEnv = {
   GIT_AUTHOR_EMAIL: 't@example.com',
   GIT_COMMITTER_NAME: 't',
   GIT_COMMITTER_EMAIL: 't@example.com',
+  // `git commit` otherwise starts a detached `git maintenance run --auto` that outlives it and may write into .git while
+  // afterEach removes the repo (ENOTEMPTY under load). Switch it off for every git call here.
+  GIT_CONFIG_COUNT: '2',
+  GIT_CONFIG_KEY_0: 'maintenance.auto',
+  GIT_CONFIG_VALUE_0: 'false',
+  GIT_CONFIG_KEY_1: 'gc.auto',
+  GIT_CONFIG_VALUE_1: '0',
 }
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, env: gitEnv, encoding: 'utf8' }).trim()
 
@@ -313,6 +321,17 @@ describe('check-token-shapes.sh, review fixes', () => {
     })
     const r = scan(root)
     expect({ code: r.code, out: r.out.trim() }).toEqual({ code: 1, out: 'a.ts:1' })
+  })
+
+  it('building a test repository starts no detached git maintenance that could outlive the commit', () => {
+    const trace = join(mkdtempSync(join(tmpdir(), 'cts-trace-')), 'trace')
+    dirs.push(dirname(trace))
+    const root = repo({ 'a.txt': 'x\n' })
+    put(root, { 'b.txt': 'y\n' })
+    git(root, 'add', '-A')
+    execFileSync('git', ['commit', '-q', '-m', 'second'], { cwd: root, env: { ...gitEnv, GIT_TRACE: trace } })
+    // The trace names every child git starts; a "maintenance run" child is the detached writer.
+    expect(readFileSync(trace, 'utf8')).not.toMatch(/maintenance run|\bgc\b/)
   })
 
   it('a scan of a repository of 2000 files finishes well inside the test timeout', () => {

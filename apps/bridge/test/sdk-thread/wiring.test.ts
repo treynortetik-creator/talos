@@ -613,6 +613,97 @@ describe('the token ledger’s transcript folder', () => {
 describe('a turn that ends on authentication_failed, through the real wiring', () => {
   const expired = { type: 'assistant', error: 'authentication_failed', message: { content: [] } }
 
+  async function signedOutRig() {
+    const { signInDriverFor } = await import('../../src/supervisor/signin-wiring.ts')
+    const driver = signInDriverFor({
+      home: dirs[0] ?? tmpdir(),
+      env: () => ({ HOME: '/home/alex', PATH: '/usr/bin' }),
+      claude: () => '/usr/bin/claude',
+      main: {
+        signedOut: () => false,
+        status: () => ({ phase: 'running' }) as never,
+        stop: async () => {},
+        start: async () => {},
+      },
+      stoppedFlag: join(tmpdir(), 'no-such-stop-flag'),
+      runtime: () => 'sdk',
+      login: () => ({ rows: () => [], write: () => true, alive: () => true, kill: () => {}, pid: null }),
+      probe: async () => true,
+      threads: () => [],
+      workers: { entry: () => undefined, restart: async () => {} },
+      audit: () => {},
+      startLogins: false,
+    })
+    const posts: Array<[string, string]> = []
+    const x = rig(() => [SDK], undefined, { authExpired: (t) => driver.expired(t), posts })
+    await x.w.runner.restore()
+    x.wake('trip')
+    await x.w.tick()
+    await flush()
+    return { x, driver, posts, c: x.sdk.last() }
+  }
+  const failed = (status: number) => ({
+    type: 'result',
+    subtype: 'success',
+    is_error: true,
+    api_error_status: status,
+    terminal_reason: 'completed',
+    result: 'Invalid API key',
+    errors: [],
+  })
+
+  it('the sign-in line is the only line the owner reads for that turn', async () => {
+    const { driver, posts, c } = await signedOutRig()
+    c.say({ ...expired, session_id: c.sessionId })
+    c.say(failed(401))
+    await flush()
+    const texts = posts.map(([, t]) => t)
+    expect(texts).toHaveLength(1) // not the stop line, not the lost-message line: the sign-in line only
+    expect(texts[0]).toStartWith('Claude could not authenticate')
+    driver.cancel()
+    await driver.settled()
+  })
+
+  it('a sign-in line told for a sub-agent alone is still the only line for that turn', async () => {
+    const { driver, posts, c } = await signedOutRig()
+    c.say({ ...expired, parent_tool_use_id: 'toolu_1', session_id: c.sessionId })
+    c.say(failed(401))
+    await flush()
+    const texts = posts.map(([, t]) => t)
+    expect(texts).toHaveLength(1)
+    expect(texts[0]).toStartWith('Claude could not authenticate')
+    driver.cancel()
+    await driver.settled()
+  })
+
+  it('a second chat inside the window, whose sign-in line was not told, still gets its 401 stop line (#1967)', async () => {
+    const posts: Array<[string, string]> = []
+    // the window already told its one line to another chat: this chat's report comes back null
+    const x = rig(() => [SDK], undefined, { authExpired: () => null, posts })
+    await x.w.runner.restore()
+    x.wake('trip')
+    await x.w.tick()
+    await flush()
+    const c = x.sdk.last()
+    c.say({ ...expired, session_id: c.sessionId })
+    c.say(failed(401))
+    await flush()
+    const texts = posts.map(([, t]) => t)
+    expect(texts.filter((t) => t.includes('stopped'))).toHaveLength(1)
+    expect(texts.filter((t) => t.startsWith('Claude could not authenticate'))).toEqual([])
+  })
+
+  it('a 403 that is not an expired sign-in keeps its stop line', async () => {
+    const { driver, posts, c } = await signedOutRig()
+    c.say({ type: 'assistant', error: 'account_on_hold', message: { content: [] }, session_id: c.sessionId })
+    c.say(failed(403))
+    await flush()
+    const texts = posts.map(([, t]) => t)
+    expect(texts.filter((t) => t.includes('stopped'))).toHaveLength(1)
+    driver.cancel()
+    await driver.settled()
+  })
+
   it('several sdk threads reporting give one owner line, and every one of them is on the driver’s list', async () => {
     const { signInDriverFor } = await import('../../src/supervisor/signin-wiring.ts')
     const spawned: string[] = []

@@ -257,7 +257,7 @@ describe('hub entry points, app socket', () => {
     }
     untouched(rp, seq)
     // nothing an app sent as a Mac frame was passed on to the apps either
-    expect(sent(rp, 'app', heard).filter((f) => f.type !== 'error')).toEqual([])
+    expect(sent(rp, 'app', heard).filter((f) => f.type !== 'error' && f.type !== 'ping')).toEqual([]) // the relay's keep-alive ping may land here
     expect(s.conn.closed).toBeNull()
     expect(bridge.conn.closed).toBeNull()
     // control: the same kind of frame from the Mac itself is stored

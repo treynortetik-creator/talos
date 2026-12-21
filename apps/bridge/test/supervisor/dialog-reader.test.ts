@@ -1,3 +1,4 @@
+// gate-reads: apps/desktop/Tests/Fixtures/*
 // The dialog reader and the prompt detector against the Mac's real Claude Code captures (apps/desktop/Tests/Fixtures; their
 // READMEs say where each came from). The cases are those of DialogReaderTests.swift, PromptDetectorTests.swift and
 // PromptDetectorReviewTests.swift; a case that changes rows of a real capture says SYNTHETIC, as the Swift does.

@@ -1,3 +1,4 @@
+// gate-reads: apps/mobile/ios/*
 // WP-I6: Associated Domains (passkeys in the iPhone web view) lives ONLY in the opt-in push entitlements file, so a free
 // Personal Team build stays signable. These read the committed files; a drift fails here, not on someone's phone.
 import { readFileSync } from 'node:fs'

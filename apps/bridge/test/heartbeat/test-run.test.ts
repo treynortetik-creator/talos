@@ -13,7 +13,7 @@ import {
   newUlid,
   parseHeartbeatTestResult,
 } from '@talos-app/protocol'
-import { mkFrame } from '@talos-app/testkit'
+import { mkFrame, readPid, t, waitForDead, waitForPid } from '@talos-app/testkit'
 import { bridgeFeatures } from '../../src/handshake.ts'
 import { BUSY_SUMMARY } from '../../src/heartbeat/run-parts.ts'
 import { hasFreshPass, testsFile } from '../../src/heartbeat/tested.ts'
@@ -168,17 +168,8 @@ describe('heartbeat.test answered by the bridge', () => {
     expect(Date.now() - t0).toBeLessThan(3200) // the source's own limit is 3.6 s here; the run's is 1.8 s
     expect(res.sources[0]).toMatchObject({ id: 'slow', ok: false })
     expect(res.sources[0].error).toContain('time limit')
-    const pid = Number(readFileSync(pidFile, 'utf8').trim())
-    const gone = () => {
-      try {
-        process.kill(pid, 0)
-        return false
-      } catch {
-        return true
-      }
-    }
-    await waitFor(gone, 1000, 'the hung child to die').catch(() => {}) // a loaded machine reaps it late
-    expect(() => process.kill(pid, 0)).toThrow()
+    const pid = readPid(pidFile)
+    expect(await waitForDead(pid)).toBe(true) // killed: gone, or a zombie that init has not reaped yet
     expect(existsSync(testsFile(h.home))).toBe(false)
   })
 
@@ -326,33 +317,39 @@ describe('what the bridge refuses', () => {
 })
 
 describe('turning off reaches a test in flight', () => {
-  // skip: QUARANTINED 2026-12-11, children not killed in time in the 0.1.20 check lane (load ~16); FOLLOWUPS Q-HBK, fixer Lemnos // timing-ok: quarantined, Q-HBK fixes its budget
-  test.skip('stopping the bridge while a test runs kills its source and its children, and writes no pass', async () => {
-    // real-time limits (150 s for the run), so only the stop can be what ends the source inside this test
-    dir = tmpDir('hb-tr-')
-    h = await startSched({ now: T0950, heartbeat: { secondMs: 1000 } })
-    const pidFile = join(dir, 'child.pid')
-    const hang = script(dir, 'hang', `sleep 60 &\necho $! > '${pidFile}'\nwait`)
-    const f = await h.app.testHeartbeat(config([cmd('slow', hang, { timeout_s: 60 })], { run_timeout_s: 150 }) as never)
-    await h.app.expectFrame('ack', (x) => x.ref === f.id, { direction: 'in' })
-    await waitFor(() => existsSync(pidFile), 10_000, 'the source to start')
-    const pid = Number(readFileSync(pidFile, 'utf8').trim())
-    await h.stop()
-    await waitFor(
-      () => {
-        try {
-          process.kill(pid, 0)
-          return false
-        } catch {
-          return true
-        }
-      },
-      8000,
-      'the source children to be killed',
-    )
-    expect(existsSync(testsFile(h.home))).toBe(false)
-    h = undefined as unknown as SchedHarness
-  })
+  test(
+    'stopping the bridge while a test runs kills its source and its children, and writes no pass',
+    async () => {
+      // real-time limits (150 s for the run), so only the stop can be what ends the source inside this test
+      dir = tmpDir('hb-tr-')
+      h = await startSched({ now: T0950, heartbeat: { secondMs: 1000 } })
+      const pidFile = join(dir, 'child.pid')
+      // the pid file exists (empty) well before the pid is in it, as it does when the machine is loaded
+      const hang = script(dir, 'hang', `sleep 60 &\nkid=$!\n: > '${pidFile}'\nsleep 1\necho $kid > '${pidFile}'\nwait`)
+      const f = await h.app.testHeartbeat(
+        config([cmd('slow', hang, { timeout_s: 60 })], { run_timeout_s: 150 }) as never,
+      )
+      await h.app.expectFrame('ack', (x) => x.ref === f.id, { direction: 'in' })
+      // wait for the pid itself: an empty file reads as 0, and kill(0, 0) succeeds for ever
+      const pid = await waitForPid(pidFile, t(10_000), 'the source to write its child pid')
+      await h.stop()
+      await waitFor(
+        () => {
+          try {
+            process.kill(pid, 0)
+            return false
+          } catch {
+            return true
+          }
+        },
+        8000,
+        'the source children to be killed',
+      )
+      expect(existsSync(testsFile(h.home))).toBe(false)
+      h = undefined as unknown as SchedHarness
+    },
+    t(60_000),
+  ) // the waits above sum to 18 s, scaled like the waits
 })
 
 describe('the feature and the busy words', () => {

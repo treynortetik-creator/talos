@@ -45,6 +45,12 @@ public enum SdkMainSwitchCheck {
     return "Main is back on Terminal because the SDK \(reason == "start_failed" ? "could not start" : "stopped")\(why)."
   }
 
+  /// #1806: the switch waits because the background helper is on older code and could not be restarted. Said once; the pane keeps Main and the check is made again.
+  public static let helperRefusedLine = "Main stays on Terminal because the background helper runs older code than this app and could not be restarted. Talos tries again."
+
+  /// #1806: the helper is on older code and an SDK turn is running; the switch goes on when it ends. Said once, after the wait has gone on for a while.
+  public static let helperBusyLine = "Main stays on Terminal for now: the background helper runs older code and an SDK turn is still running. It switches when that turn ends."
+
   /// The stops of the helper that end Main's SDK for good (`SdkMainStop.failures`, and the clean-exit loop): the app falls back to the pane.
   /// Not `crashed_no_auto_restart`: the owner turned auto-restart off, so a crash that stays stopped is what they asked for.
   public static let giveUpReasons: Set<String> = SdkMainStop.failures.union(["clean_exit_loop"])

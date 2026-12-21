@@ -1,6 +1,6 @@
 // "Update ready": a newer build is out (lib/appUpdate.ts). Once a reload would load it, it reloads by itself, once per new
 // version, with nothing to lose: at a cold start, when the page comes back to the front, or on the minute timer after the
-// owner has been still for a while (never mid-recording, mid-typing, mid-send, in a dialog, on a call or in Settings); otherwise one
+// owner has been still for a while (never mid-recording, while a reply plays aloud, mid-typing, mid-send, in a dialog, on a call or in Settings); otherwise one
 // line with Reload, shown only once a reload would load the new build.
 import { useEffect, useRef, useState } from 'react'
 import { useLocation } from 'react-router'
@@ -22,7 +22,7 @@ import {
   VERSION_CHECK_EVERY_MS,
   watchServiceWorker,
 } from '../../lib/appUpdate.ts'
-import { reloadHolds } from '../../lib/reloadHold.ts'
+import { readingAloud, reloadHolds } from '../../lib/reloadHold.ts'
 import { Button } from '../../ui/index.ts'
 import { useSession } from '../auth/session.ts'
 import { useComposerStore } from '../composer/composerStore.ts'
@@ -48,6 +48,10 @@ const ACTIVITY = [
 /** The safe check, with what is in flight read now (the render's copy of it can be a beat behind a tap). */
 const okNow = (l: { busy: boolean; path: string }) =>
   safeToReload({ ...l, busy: l.busy || reloadHolds.getState().holds > 0 })
+/** What every automatic reload asks (the cold start, a late hand-over, the return to the front, the minute timer): the safe check,
+ * which refuses while a reply plays (lib/reloadHold.ts mediaPlaying), and not while Drive is reading replies on this device, since
+ * between two clips nothing plays yet a reload would end the audio session. The Reload button is the owner's own tap and skips it. */
+const quietNow = (l: { busy: boolean; path: string }) => okNow(l) && !readingAloud()
 
 export function UpdateReady({
   reload = defaultReload,
@@ -102,7 +106,7 @@ export function UpdateReady({
       const reloadIfSafe = () => {
         const st = useAppUpdate.getState()
         const l = live.current
-        if (st.ready && reloadWouldHelp() && okNow(l) && claimAutoReload(st.target)) l.reload()
+        if (st.ready && reloadWouldHelp() && quietNow(l) && claimAutoReload(st.target)) l.reload()
       }
       void checkServerVersion(live.current.running ? { running: live.current.running } : {}).then(() => {
         if (timer) {
@@ -135,7 +139,7 @@ export function UpdateReady({
     if (!ready) return
     const tryNow = () => {
       const l = live.current
-      if (reloadWouldHelp() && okNow(l) && claimAutoReload(target)) l.reload()
+      if (reloadWouldHelp() && quietNow(l) && claimAutoReload(target)) l.reload()
     }
     // The cold start, or the moment a hand-over (or the update itself) came late for an update first seen during it (a slow
     // install after a reboot): never again later in the page's life, and never once anything has been in flight.

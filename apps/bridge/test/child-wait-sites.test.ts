@@ -100,6 +100,9 @@ const elapsed = async <T>(f: () => Promise<T>) => {
   return { r, ms: Date.now() - t0 }
 }
 
+/** A deadline handed to a call that is not meant to reach it: far past a process start on a loaded machine, short of the held sleep. */
+const FAR_DEADLINE_MS = 20_000
+
 describe('discovery', () => {
   const env = (bin: string) =>
     ({
@@ -131,8 +134,7 @@ describe('discovery', () => {
       scutilBin: scutilStub(),
     }) as unknown as Parameters<typeof discover>[1]
 
-  // skip: QUARANTINED 2026-12-12, failed in the 0.1.24 main check lane (b3cf976) at load ~19 on 18 cores while a full Swift suite ran beside CI; passes alone at load 6; FOLLOWUPS Q-LOAD, fixer Lemnos
-  test.skip(
+  test(
     'an old Chronos whose `version` exits while a grandchild holds stdout is read as old, at once, with no signal',
     async () => {
       const pf = pidFile()
@@ -142,12 +144,15 @@ describe('discovery', () => {
         pf,
         'if [ "$1" = api ]; then echo usage >&2; exit 2; fi; echo "chronos 0.2.2"',
       )
-      const { r, signals } = await signalsDuring(() => elapsed(() => discover(env(bin), deps(3000))))
+      const { r, signals } = await signalsDuring(() => elapsed(() => discover(env(bin), deps(FAR_DEADLINE_MS))))
+      // The call's own deadline is far past any start-up delay on a loaded machine, so what is checked is the state: the exit was
+      // read without waiting for 'close' (waiting would run into the deadline: unanswered, and a kill), and the held sleep is
+      // still there when discover returns.
       expect(r.r.state).toBe('unsupported')
-      expect(r.ms).toBeLessThan(t(5000))
       expect(signals).toEqual([])
+      expect(alive(pidsIn(pf)[0] as number)).toBe(true)
     },
-    t(20_000),
+    t(60_000),
   )
 
   // skip: QUARANTINED 2026-12-12, failed in the 0.1.24 main check lane (b3cf976) at load ~19 on 18 cores while a full Swift suite ran beside CI; passes alone at load 6; FOLLOWUPS Q-LOAD, fixer Lemnos

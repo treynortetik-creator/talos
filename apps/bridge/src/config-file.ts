@@ -220,15 +220,28 @@ export class ConfigFile {
 
   private reloadConfig(): boolean {
     const m = mtimeMs(this.path)
-    if (m === this.seenMtime) return false
+    // `refresh()` may already have loaded an outside write (and moved seenMtime): it still has to be bumped and synced here
+    const pending = this.refreshedFromRev
+    if (m === this.seenMtime && pending === undefined) return false
+    if (pending !== undefined && this.current && m === this.seenMtime) {
+      this.refreshedFromRev = undefined
+      const cur = this.current
+      const unswitched = clearUnswitchedSessions(cur)
+      this.current = clearArchivedSessions(unswitched)
+      this.keepSwitch(this.current)
+      if (this.current.rev <= pending || this.current !== cur)
+        this.write({ ...this.current, rev: Math.max(this.current.rev, pending + 1) })
+      return true
+    }
     const before = this.current ? jcs(this.current) : ''
     const raw = readJsonFile(this.path)
     const r = raw === undefined ? undefined : parseConfig(raw, this.schema)
     this.seenMtime = m
-    if (!r?.ok) return false // keep the last good config; the owner is probably mid-edit
+    if (!r?.ok) return false // keep the last good config (and the pending bump); the owner is probably mid-edit
     if (this.overTotalCap(r.config)) return false
-    if (jcs(r.config) === before) return false
-    const prevRev = this.current ? this.current.rev : -1
+    this.refreshedFromRev = undefined
+    if (jcs(r.config) === before && pending === undefined) return false
+    const prevRev = pending ?? (this.current ? this.current.rev : -1)
     const unswitched = clearUnswitchedSessions(r.config)
     if (unswitched !== r.config)
       this.log?.warn(
@@ -257,9 +270,16 @@ export class ConfigFile {
     const r = raw === undefined ? undefined : parseConfig(raw, this.schema)
     this.seenMtime = m
     const ok = !!r?.ok && !this.overTotalCap(r.config)
-    if (r?.ok && ok) this.current = clearUnswitchedSessions(r.config)
+    if (r?.ok && ok) {
+      // the live poll must still see this write (rev bump + config.sync): remember the rev it replaced
+      if (base && this.refreshedFromRev === undefined && jcs(r.config) !== jcs(base)) this.refreshedFromRev = base.rev
+      this.current = clearUnswitchedSessions(r.config)
+    }
     this.noticeRuntime(base, ok)
   }
+
+  /** The rev `refresh()` replaced when it loaded an outside write that `reloadIfChanged()` has not yet reported. */
+  private refreshedFromRev: number | undefined
 
   markSynced(config: AgentConfigT) {
     this.syncedKey = jcs(config)

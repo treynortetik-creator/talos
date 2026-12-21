@@ -2,6 +2,7 @@
 import { newId } from '@talos-app/protocol'
 import { fakeClock, waitFor } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { PING_MS } from '../../src/core/hub-types.ts'
 import type { Logger } from '../../src/services.ts'
 import { startTestRelay, type TestRelay } from './harness.ts'
 import { advance, kit } from './helpers.ts'
@@ -95,7 +96,7 @@ describe('bridge frames reach the apps', () => {
 })
 
 describe('keep-alive', () => {
-  it('pings both sockets every 25 s and drops one that stays silent for over 75 s', async () => {
+  it('pings the bridge every PING_MS (5 s) and an app of unknown platform every 25 s, and drops one that stays silent for over 75 s', async () => {
     const c = fakeClock(new Date().toISOString())
     relay = await startTestRelay({ clock: c })
     const k = kit(relay)
@@ -149,5 +150,13 @@ describe('logs', () => {
     expect(all).toContain('push') // a push was tried, so the lines above had the chance to leak the subscription
     expect(all).not.toContain(sent.osig)
     expect(all).not.toContain(relay.bridgeKey.keyId)
+  })
+})
+
+describe('keepalive timing', () => {
+  it('advertises a ping interval that lets a silent link be noticed within 15 s (clients trip after 2.5 intervals, at a tick)', () => {
+    // both clients check at each tick and give up once the silence passes 2.5 intervals: the third tick
+    expect(PING_MS * 3).toBeLessThanOrEqual(15_000) // trips at the third tick: 15 s
+    expect(PING_MS * 3).toBeGreaterThanOrEqual(10_000)
   })
 })

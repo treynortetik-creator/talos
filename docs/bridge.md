@@ -850,6 +850,8 @@ Reads onboarding facts locally, including before the bridge or relay starts. The
 
 The same checks appear in `talos-app doctor`, alongside the installed Claude Agent SDK version. Doctor reports a missing or outdated Claude executable and a confirmed sign-in problem as failures. Missing tmux is optional and produces a warning.
 
+When `claude_path` in `supervisor.json` is an absolute path that is no longer an executable file (a version manager moved it, a link dangles, it is a folder), doctor adds a `Claude path` failure. It names the bad path and why, and suggests the real program: every `claude` on the launch PATH in order, each followed through wrapper scripts by reading them (one that cannot be followed is skipped and named). A root-owned launcher that only sets variables and then runs the real program is suggested itself (it keeps the packager's variables and a path that survives updates); otherwise the real program is. A file your own account can rewrite is never suggested as a launcher. The only command run is `<suggestion> --version`. It is Linux only; the Mac app repairs this itself. `talos-app doctor --fix-claude-path <path>` writes that suggestion into `claude_path` and changes nothing else in the file. It refuses unless `<path>` is exactly what doctor suggests now, the current path is broken, and `supervisor.json` is a regular file (never a link). It needs a terminal. Because the launch changes, an approved launch has to be approved again (on WSL from the tray, on Linux as root); until then the supervisor does not answer Main's start questions itself.
+
 A completed check exits zero and prints one JSON object. A null fact means the probe could not establish it.
 
 ### Installing Claude from an app button

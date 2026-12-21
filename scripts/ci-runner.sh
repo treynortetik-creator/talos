@@ -159,13 +159,14 @@ ci_guard() {
       case "$ref" in '' | -* | *[!A-Za-z0-9._/-]* | *..* | *//*) echo "ci-runner: refusing: ref '$ref' is not a plain branch, tag or sha" >&2; return 1 ;; esac
       [ "${#ref}" -le 200 ] || { echo "ci-runner: refusing: ref is too long" >&2; return 1; }
       # Optional: a comma list of job names for a quick look at one job (ci-local.sh --jobs). Only the real jobs: a typo would
-      # otherwise run as a job that does not exist and leave a red `local-ci/<typo>` status on the commit.
+      # otherwise run as a job that does not exist and leave a red `local-ci/<typo>` status on the commit. The five, and nyx: the
+      # sixth, outside the default list, which a release needs on a tree with apps/nyx (release-cut.sh) and so must be requeueable.
       if [ -n "${INPUT_JOBS:-}" ]; then
         local j
         case "$INPUT_JOBS" in *[!a-z,]* | ,* | *, | *,,*) echo "ci-runner: refusing: jobs '$INPUT_JOBS' is not a comma list of job names" >&2; return 1 ;; esac
         for j in $(printf '%s' "$INPUT_JOBS" | tr ',' ' '); do
-          case "$j" in check | mod | image | desktop | mobile) ;;
-            *) echo "ci-runner: refusing: '$j' is not a job (check, mod, image, desktop, mobile)" >&2; return 1 ;; esac
+          case "$j" in check | mod | image | desktop | mobile | nyx) ;;
+            *) echo "ci-runner: refusing: '$j' is not a job (check, mod, image, desktop, mobile, nyx)" >&2; return 1 ;; esac
         done
       fi ;;
     *) echo "ci-runner: refusing: '${GITHUB_EVENT_NAME:-}' is not an event this runner handles" >&2; return 1 ;;

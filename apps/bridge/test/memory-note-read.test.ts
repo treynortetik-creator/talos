@@ -1,3 +1,4 @@
+// gate-reads: kit/hooks/*
 // "Notes that may matter": a thread's own session gets pointers to the owner's notes that an owner message names (read_inbound),
 // and reads one with `memory_note_read`, through the same MemoryScope the memory browser uses. Everything out of scope is
 // "not found", for every reason alike. Real bridge (harness), a real MemoryScope over a temp agent folder, the kit's own

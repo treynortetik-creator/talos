@@ -426,6 +426,43 @@ describe('gate.sh picks the suites from the changed paths', () => {
       expect(stray.suites).toBe('suites-mark=none\n')
       expect(stray.record).not.toContain('TALOS_TIME_FACTOR_SOURCE')
     })
+    it('a TALOS_RACE_DENSE inherited by the gate reaches no suite and no CI record (only the nightly lane sets it, jobs-check.sh)', () => {
+      const r = repo()
+      for (const f of ['check-no-personal.sh', 'check-token-shapes.sh', 'denylist.generic.txt'])
+        cpSync(join(here, f), join(r.T, 'scripts', f))
+      r.put('node_modules/.bin/biome', '#!/bin/sh\nexit 0\n')
+      chmodSync(join(r.T, 'node_modules/.bin/biome'), 0o755)
+      const bin = join(r.T, 'bin')
+      mkdirSync(bin)
+      writeFileSync(join(bin, 'pnpm'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+      // the suites' bun: says whether the variable reached it
+      writeFileSync(
+        join(bin, 'bun'),
+        '#!/bin/sh\ncase "$1" in --version) echo 1.4.4 ;; -e) echo 3.99.1 ;; *) echo "dense=${TALOS_RACE_DENSE-none}" >> "$0.log" ;; esac\nexit 0\n',
+        { mode: 0o755 },
+      )
+      r.put('scripts/heavy-lock.sh', 'while [ "$1" != -- ]; do shift; done\nshift\nexec "$@"\n')
+      r.commit({ '.gitignore': 'node_modules\nbin\nlock.log\ncache\n' })
+      const base = r.git('rev-parse', 'HEAD')
+      r.commit({ 'apps/bridge/src/notify.ts': 'export const n = 2\n' }) // the whole bridge suite, under the lock
+      const sha = r.git('rev-parse', 'HEAD')
+      const cache = join(r.T, 'cache')
+      const out = spawnSync(...groupLimited(scaled(240_000) / 1000, ['bash', 'scripts/gate.sh', '--base', base]), {
+        cwd: r.T,
+        env: {
+          ...env,
+          PATH: `${bin}:${env.PATH}`,
+          GATE_CORES: '18',
+          GATE_LOAD: '0',
+          TALOS_CI_CACHE: cache,
+          TALOS_RACE_DENSE: '1',
+        },
+        encoding: 'utf8',
+      })
+      expect(out.status, out.stderr).toBe(0)
+      expect(readFileSync(join(bin, 'bun.log'), 'utf8')).toBe('dense=none\n')
+      expect(readFileSync(join(cache, 'gate-results', sha, 'bun-all'), 'utf8')).not.toContain('TALOS_RACE_DENSE')
+    })
     it('says the factor and its reason in the gate line', () => {
       const p = plan(18, '40')
       expect(p.err).toMatch(/time factor: 3 \(test budgets x3; load 40 on 18 cores/)
@@ -509,6 +546,7 @@ describe('gate.sh picks the suites from the changed paths', () => {
     for (const f of [
       'test-delta.ts',
       'timing-lint.ts',
+      'timing-lint-pid.ts',
       'timing-lint-swift.ts',
       'check-no-personal.sh',
       'check-token-shapes.sh',
@@ -1004,6 +1042,37 @@ describe('gate.sh picks the suites from the changed paths', () => {
     r.git('rm', '-q', 'apps/bridge/test/supervisor/cli.test.ts')
     r.git('commit', '-qm', 'rm')
     expect(r.plan('--base', base)).toEqual([...CHECKS, 'vitest', titan, '\tscripts/test-parallel.test.ts', 'bun-all'])
+  })
+
+  it("a changed .ts file under the spawn scan's roots runs the spawn guard (60e596d0c: a scripts-only test change broke it)", () => {
+    const guard = 'apps/bridge/test/test-bridge-spawn.test.ts'
+    const text = readFileSync(join(here, '..', guard), 'utf8')
+    const r = repo()
+    r.put(guard, text)
+    r.put('scripts/x.test.ts')
+    r.commit({ 'apps/web/src/a.ts': 'x\n' })
+    const planAfter = (files: Record<string, string>) => {
+      const base = r.git('rev-parse', 'HEAD')
+      r.commit(files)
+      return r.plan('--base', base)
+    }
+    const p = planAfter({ 'scripts/x.test.ts': 'y\n' })
+    expect(p).toContain('\tscripts/x.test.ts')
+    expect(p).toContain(`\t${guard}`)
+    // the roots are read from the guard itself, so a new root cannot be left out of the mapping
+    const roots = [...(/const ROOTS = \[([^\]]*)\]/.exec(text)?.[1] ?? '').matchAll(/'([^']+)'/g)].map(
+      (m) => m[1] as string,
+    )
+    expect(roots.length).toBeGreaterThan(3)
+    for (const root of roots) {
+      const p = planAfter({ [`${root}/deep/y.ts`]: 'y\n' })
+      // a file under apps/bridge/ plans the whole bridge suite, the guard with it
+      if (root.startsWith('apps/bridge/')) expect(p, root).toContain('bun-all')
+      else expect(p, root).toContain(`\t${guard}`)
+    }
+    // a file outside the roots, or not a .ts file, does not
+    expect(planAfter({ 'docs/a.md': 'y\n' })).not.toContain(`\t${guard}`)
+    expect(planAfter({ 'scripts/z.sh': 'y\n' })).not.toContain(`\t${guard}`)
   })
 
   it('counts uncommitted and untracked files too: the gate checks what is on disk', () => {

@@ -200,6 +200,8 @@ export const card: ToolRecord = {
         cliFieldsOut = cliFields(parsedCli.argvs, notes)
       }
       const attachments = await uploadAll(ctx, (attachmentPaths as string[] | undefined) ?? [])
+      // the thread may have been archived while the files uploaded (issue 1988): no pending card in a thread the owner cannot see
+      postThreadArg(ctx, args)
       const candidate: Record<string, unknown> = {
         id: newId('c'),
         thread_id: threadId,

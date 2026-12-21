@@ -1,3 +1,4 @@
+// gate-reads: packages/testkit/review-fixtures/*
 // Review of PR #29 (Schedules S0): the PR's Chronos schemas against what the REAL Chronos CLI prints.
 //   review-fixtures/chronos-c2/  every golden from chronos feat/0.3-runs (e5e8b7e), byte for byte; regenerated with
 //                                tests/golden.py in a temp HOME and identical to the committed files.

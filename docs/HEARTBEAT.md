@@ -25,7 +25,10 @@ the bridge wires the real one (`heartbeat/wake.ts`).
    the look at its group (one `ps`, at most 5 s, plus the grace when it signals) comes just after, once its `running`
    record below is cleared: a bridge crash inside that short window can leave such a child that no record points to. A process
    that leaves the group on purpose (`setsid`) is out of reach: a known limit. While a source runs, its
-   group id and command line are in the job's store (`running`) with its start time, cleared when it ends. If the bridge
+   group id and command line are in the job's store (`running`) with its start time, cleared when it ends. The record is
+   written before the source gets its input when `ps` answers within its 2 s; on a loaded machine where it does not, later
+   looks (at most 5 more, 1 s apart) write it late, after the source has its input, and a crash before then leaves the group
+   unrecorded. It is never written without the start time. If the bridge
    crashed in between, the next start (before
    any slot) kills a recorded group only if it is alive and either its leader is gone (a group id cannot be handed out again
    while the group has a member) or its leader still has the recorded command and start time (pids get reused). The command

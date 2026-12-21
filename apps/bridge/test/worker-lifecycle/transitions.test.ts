@@ -1,3 +1,4 @@
+// gate-reads: apps/bridge/src/worker-lifecycle/*
 // Every change of a thread session's state goes through transitions.ts: a legal move lands, any other is refused and audited, and
 // nothing else in the module assigns a state.
 import { describe, expect, it } from 'bun:test'

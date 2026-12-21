@@ -780,7 +780,16 @@ trim_log() {
   local cutoff
   [ -f "$LOG" ] || return 0
   cutoff="$(iso_of $(($(date +%s) - 7 * 86400)))"
-  awk -v c="$cutoff" '$1 >= c' "$LOG" >"$LOG.tmp" 2>/dev/null && mv -f "$LOG.tmp" "$LOG" 2>/dev/null
+  # Called by the pass that holds the lock. Rewrite only when the first timestamped line is older than 8 days, and keep 7: with no
+  # gap the first line left after a trim is just inside the cutoff and the next pass trims again. An unconditional rewrite moves a
+  # new file over the log and loses a line another pass has just appended (Q-LBD). A line without a timestamp (raw git stderr)
+  # goes with the timestamped line before it (one before the first timestamp goes at the trim).
+  if awk -v c="$(iso_of $(($(date +%s) - 8 * 86400)))" '$1 ~ /^[0-9][0-9][0-9][0-9]-/ { old = ($1 < c); exit } END { exit !old }' "$LOG" 2>/dev/null; then
+    awk -v c="$cutoff" '$1 ~ /^[0-9][0-9][0-9][0-9]-/ { keep = ($1 >= c) } keep' "$LOG" >"$LOG.tmp.$$" 2>/dev/null && mv -f "$LOG.tmp.$$" "$LOG" 2>/dev/null
+    rm -f "$LOG.tmp.$$"
+  fi
+  # a pass killed mid-trim leaves its temp file: one a day old goes
+  find "$(dirname "$LOG")" -maxdepth 1 -type f -name "$(basename "$LOG").tmp.*" -mtime +1 -exec rm -f {} + 2>/dev/null
   # the gate logs of a ref, a week old, in the state folder only
   if [ -d "$STATE/logs" ]; then find "$STATE/logs" -maxdepth 1 -type f -name 'gate-*' -mtime +7 -exec rm -f {} + 2>/dev/null; fi
 }
@@ -797,7 +806,6 @@ cmd_run() {
   valid_machine "$MACHINE" || die "set TALOS_MACHINE to this machine's fleet name (one lowercase word)" 2
   mkdir -p "$STATE" 2>/dev/null && chmod 700 "$STATE" 2>/dev/null
   [ -d "$STATE" ] || die "cannot make the state folder"
-  trim_log
   if kill_switch; then
     log "the kill switch is on ($(basename "$OFF_FILE")): nothing to do"
     echo "off $(now_iso)" >"$STATE/last-pass"
@@ -807,6 +815,7 @@ cmd_run() {
   acquire_lock || return 0
   trap cleanup EXIT
   trap 'on_signal' INT TERM
+  trim_log # the lock winner only, and after the traps, so a signal during the trim still releases the lock
   wt_sweep_old
   if ! fetch_all; then
     log "ERROR: cannot fetch from $REMOTE: the queue could not be read"

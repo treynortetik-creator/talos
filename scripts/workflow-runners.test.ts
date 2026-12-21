@@ -1,3 +1,4 @@
+// gate-reads: .github/workflows/*
 // Every job of this repository's workflows runs on our own runners: it has no GitHub-hosted minutes (docs/CI-MACHINES.md, "Hosted
 // jobs on our runners"), and a job left on a hosted label would never start. The one exception is a job whose `if:` limits it to
 // another repository (the public one), which keeps a hosted label: a self-hosted runner never goes on a public repository, so a

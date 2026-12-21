@@ -1,3 +1,4 @@
+// gate-reads: packages/protocol/test-vectors/invite-parse.json
 // The invite-text parser against the vectors the Swift twin shares (test-vectors/invite-parse.json).
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'

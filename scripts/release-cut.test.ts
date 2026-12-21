@@ -1,3 +1,4 @@
+// gate-reads: scripts/release-cut.sh scripts/release-cut-world.ts scripts/leftover-check.sh scripts/check-no-personal.sh scripts/denylist.generic.txt scripts/export-public.sh scripts/*noci* apps/desktop/scripts/*noci*
 // scripts/release-cut.sh, run for real against a throwaway release machine (scripts/release-cut-world.ts): a real git checkout, real
 // bare origin and public repos, the real leftover-check.sh, and stand-ins for gh, curl, the signing and build scripts. One test per
 // lesson of 12/17-12/18 (the lesson- tests), one per refusal. A refusal is ONE line, "release-cut: step N: <why>", exit 1.
@@ -461,6 +462,22 @@ describe('step 2: the release run', () => {
     const w = world()
     w.setStatuses(FIVE, {}, [`local-ci/quick\terror\tthe Mac slept\t${FRESH}`])
     refused(w.cut(), 2, /local-ci\/quick on \w+ is error .* every local-ci\/\* context of a release sha must pass/)
+  })
+  it('RELEASE-CUT-EXTRA-CTX: a cancelled extra local-ci/* context (the push run the release run cancelled) is ignored', () => {
+    const w = world()
+    w.setStatuses(FIVE, {}, [
+      `local-ci/quick\terror\tnot tested: run cancelled before this job reported (on delphi); re-run\t${FRESH}`,
+    ])
+    expect(w.cut().status).toBe(0)
+  })
+  it('RELEASE-CUT-EXTRA-CTX: a cancelled REQUIRED job still refuses', () => {
+    const w = world()
+    w.setStatuses(
+      FIVE,
+      { check: ['error', 'not tested: run cancelled before this job reported (on delphi); re-run'] },
+      [],
+    )
+    refused(w.cut(), 2, /local-ci\/check on \w+ is error, not success/)
   })
   it('R1-2: a stale failing local-ci/* context beside a fresh pass is ignored', () => {
     const ok = world()

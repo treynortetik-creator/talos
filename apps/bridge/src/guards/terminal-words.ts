@@ -3,7 +3,7 @@ import { parseCommands } from './shell-words.ts'
 
 // Case does not matter: the Mac's usual disk ignores it, so `SCRIPT` and `TALOS-APP` run the same programs.
 export const FAKE_TTY =
-  /\b(?:script|unbuffer|expect|faketty|socat|pexpect|ptyprocess|tmux|screen|systemd-run)\b|\bpty\b|\bssh\b[^|;&]*\s-\w*t/i
+  /\b(?:script|unbuffer|expect|faketty|socat|pexpect|ptyprocess|tmux|screen|systemd-run)\b|\bpty\b|openpty|forkpty|posix_openpt|\bptmx\b|\bssh\b[^|;&]*\s-\w*t/i
 // Accept shell words and quoted argv lists in interpreter one-liners; talos.ts, cli.ts and cli-main.ts are the entry files.
 const SUPERVISE_START =
   /\b(?:talos-app|talos(?:\.ts)?|cli(?:-main)?\.ts)['",\s]+supervise['",\s]+start(?=$|[\s'",);&|\]\\])/i

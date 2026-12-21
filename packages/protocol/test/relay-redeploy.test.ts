@@ -1,3 +1,4 @@
+// gate-reads: packages/protocol/fixtures/relay-redeploy/*
 import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'

@@ -1,3 +1,4 @@
+// gate-reads: apps/mobile/* packages/protocol/src/push-rich.ts packages/protocol/src/push.ts
 // Rich notifications on the phone: the notification extension, the shared Keychain keys and the background buttons are native
 // code this suite cannot run, so it pins the wiring that keeps them honest. The behaviour itself is covered by
 // ios/TalosPushCore RichPushTests (`swift test`), which reads the vectors the TypeScript side generates.

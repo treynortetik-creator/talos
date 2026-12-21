@@ -228,7 +228,7 @@ describe.skipIf(!hasFlock)('the heavy lock shared across WSL distros (CI_SHARED_
     const inner = w.distro()
     // the outer holder runs heavy-lock.sh again with the other distro's cache: the marker lets it through instead of waiting
     // on its own parent's flock
-    const innerCmd = `TALOS_CI_CACHE=${inner.env.TALOS_CI_CACHE} HOME=${inner.env.HOME} bash ${HL} run inner -- bash -c 'echo inner >> ${w.marks}'`
+    const innerCmd = `TALOS_CI_CACHE='${inner.env.TALOS_CI_CACHE}' HOME='${inner.env.HOME}' bash '${HL}' run inner -- bash -c 'echo inner >> "${w.marks}"'`
     const a = w.distro().run('a', w.mark('a', innerCmd))
     expect(await exited(a)).toBe(0)
     expect(w.lines()).toEqual(['a start', 'inner', 'a end'])

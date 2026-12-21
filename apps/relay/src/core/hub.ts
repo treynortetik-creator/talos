@@ -61,6 +61,7 @@ import {
   PAIRING_OUT,
   PING_MS,
   PRESENCE_WINDOW_MS,
+  pingDue,
   REF_TTL_MS,
   RESEND_MS,
   type Ref,
@@ -299,7 +300,7 @@ export class Hub implements Bus {
       sendApp: (a, frame) => this.sendApp(a, frame),
       appError: (a, code, message, ref) => this.appError(a, code, message, ref),
       refreshPairing: (a) => this.refreshPairing(a),
-      ready: (forApp, readerFeatures) => this.ready(forApp, readerFeatures),
+      ready: (forApp, readerFeatures, pingMs) => this.ready(forApp, readerFeatures, pingMs),
       sendCatchup: (a, since) => this.sendCatchup(a, since),
       onAppFrameBuiltin: (a, frame, raw) => appFrames.onAppFrameBuiltin.call(this.appFramesCtx, a, frame, raw),
       runAppHandlers: (a, frame, raw, strict) => this.runAppHandlers(a, frame, raw, strict),
@@ -873,7 +874,7 @@ export class Hub implements Bus {
       for (const a of this.apps.values()) {
         if (!a.authed) continue
         if (now - a.lastInbound > DEAD_MS) a.conn.terminate()
-        else a.conn.send(ping())
+        else if (pingDue(a, now)) a.conn.send(ping())
       }
       const b = this.bridge
       if (b?.authed) {

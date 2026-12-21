@@ -475,6 +475,33 @@ describe('reading', () => {
     expect(uploads).toHaveLength(1)
   })
 
+  test('a PDF is uploaded as an attachment; one over the cap is not, and says why', async () => {
+    const pdf = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n')
+    put('report.pdf', pdf)
+    const f = await svc.read({ thread_id: T, path: 'report.pdf', offset: 0 })
+    expect(f.kind).toBe('pdf')
+    // an app from before PDFs maps the unknown kind to binary and drops the media: it needs words to show, not "pick a file"
+    expect(f.message).toBe(FILES_WORDING.binary)
+    expect(f.media?.media_id).toBe('md_test')
+    expect(uploads[0]?.mime).toBe('application/pdf')
+    expect(Buffer.from(uploads[0]?.bytes ?? []).equals(pdf)).toBe(true)
+    svc = make({ pdfMax: 4 })
+    const big = await svc.read({ thread_id: T, path: 'report.pdf', offset: 0 })
+    expect(big).toMatchObject({ kind: 'pdf', message: FILES_WORDING.pdfTooBig })
+    expect(big.media).toBeUndefined()
+    expect(uploads).toHaveLength(1)
+  })
+
+  test('an Office document is named as one, with no bytes sent', async () => {
+    for (const n of ['deck.pptx', 'book.xlsx', 'memo.docx']) {
+      put(n, Buffer.from([0x50, 0x4b, 3, 4, 0x7a, 0, 0]))
+      const f = await svc.read({ thread_id: T, path: n, offset: 0 })
+      expect(f).toMatchObject({ kind: 'binary', message: FILES_WORDING.office, truncated: false })
+      expect(f.media).toBeUndefined()
+    }
+    expect(uploads).toHaveLength(0)
+  })
+
   test('a binary file is named as such, with no bytes sent', async () => {
     put('blob.bin', Buffer.from([0, 1, 2, 0, 255, 0]))
     const f = await svc.read({ thread_id: T, path: 'blob.bin', offset: 0 })
@@ -745,4 +772,70 @@ test('a listing reports how many entries it left out for a path a read would ref
   const listing = await svc.list({ thread_id: T, path: parent })
   expect(listing.entries.map((e) => e.name)).toEqual(['a.txt'])
   expect(told).toEqual([1])
+})
+
+test('A truncated preview ends on a complete UTF-8 character', async () => {
+  const { FILES_TEXT_MAX, FILES_TEXT_CHUNK } = await import('@talos-app/protocol')
+  put('notes.txt', `${'a'.repeat(FILES_TEXT_MAX - 1)}€`)
+  const last = await svc.read({
+    thread_id: T,
+    path: 'notes.txt',
+    offset: Math.floor(FILES_TEXT_MAX / FILES_TEXT_CHUNK) * FILES_TEXT_CHUNK,
+  })
+  expect(last.truncated).toBe(true)
+  expect(last.text?.slice(-3)).toBe('aaa')
+})
+
+describe('a character straddling the preview cap', () => {
+  // the cap is 20 bytes and the chunk 8: a character of n bytes starting at 20 - k is cut by the cap for every k in 1..n-1
+  for (const [ch, n] of [
+    ['é', 2],
+    ['€', 3],
+    ['😀', 4],
+  ] as const) {
+    for (let k = 1; k < n; k++) {
+      test(`${n}-byte character with ${k} byte(s) inside the cap ends cleanly and pagination stops`, async () => {
+        put('t.txt', `${'a'.repeat(20 - k)}${ch}zz`)
+        svc = make({ textChunk: 8, textMax: 20 })
+        let text = ''
+        let offset = 0
+        let last = await svc.read({ thread_id: T, path: 't.txt', offset })
+        for (let i = 0; i < 10; i++) {
+          text += last.text
+          if (last.next_offset === null || last.next_offset === undefined) break
+          expect(last.next_offset).toBeGreaterThan(offset)
+          offset = last.next_offset
+          last = await svc.read({ thread_id: T, path: 't.txt', offset })
+        }
+        expect(last.next_offset).toBeNull()
+        expect(last.truncated).toBe(true)
+        expect(text).toBe('a'.repeat(20 - k))
+        expect(text).not.toContain('\uFFFD')
+      })
+    }
+  }
+
+  test('an ASCII file of exactly the cap is shown whole and is not truncated', async () => {
+    put('t.txt', 'a'.repeat(20))
+    svc = make({ textChunk: 8, textMax: 20 })
+    let text = ''
+    let offset = 0
+    let r = await svc.read({ thread_id: T, path: 't.txt', offset })
+    for (let i = 0; i < 10; i++) {
+      text += r.text
+      if (r.next_offset === null || r.next_offset === undefined) break
+      offset = r.next_offset
+      r = await svc.read({ thread_id: T, path: 't.txt', offset })
+    }
+    expect(text).toBe('a'.repeat(20))
+    expect(r.truncated).toBe(false)
+  })
+
+  test('a whole character ending exactly at the cap is kept', async () => {
+    put('t.txt', `${'a'.repeat(17)}€zz`)
+    svc = make({ textChunk: 8, textMax: 20 })
+    const r = await svc.read({ thread_id: T, path: 't.txt', offset: 16 })
+    expect(r.text).toBe('a€')
+    expect(r.truncated).toBe(true)
+  })
 })

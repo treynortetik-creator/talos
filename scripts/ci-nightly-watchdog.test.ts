@@ -1,3 +1,4 @@
+// gate-reads: .github/workflows/ci-runner.yml
 // scripts/ci-nightly-watchdog.sh: the machine-side check (02:45 for the nightly, 05:10 for the hostile nightly) that the night has a run
 // of its kind, and dispatches one when it has none. A fake gh and a fake clock (CI_NIGHTLY_WATCHDOG_NOW); never the real GitHub.
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process'

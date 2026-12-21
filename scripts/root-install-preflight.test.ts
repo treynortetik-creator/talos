@@ -338,21 +338,24 @@ describe('root install.sh pre-flight: tmux, Homebrew and the Command Line Tools'
     },
   )
 
-  // skip: QUARANTINED 2026-12-04, timed out at 60 s under CI load on 6bb64e70d (a version-only commit); FOLLOWUPS Q-RIL, fixer Lemnos
-  it.skip('a full-Xcode Mac: whatever folder xcode-select names, a swift that says 6.2+ passes, and /usr/bin/git is run as git', () => {
-    for (const named of ['/Applications/Xcode.app/Contents/Developer', join(tmpdir(), 'no-such-developer-dir'), '']) {
-      const sb = sandbox()
-      put(sb, 'xcode-select', `case "$1" in -p) [ -n "${named}" ] && echo "${named}"; exit 0 ;; esac`)
-      if (existsSync('/usr/bin/git')) {
-        hide(sb, 'git')
-        symlinkSync('/usr/bin/git', join(sb.bin, 'git'))
+  it(
+    'a full-Xcode Mac: whatever folder xcode-select names, a swift that says 6.2+ passes, and /usr/bin/git is run as git',
+    () => {
+      for (const named of ['/Applications/Xcode.app/Contents/Developer', join(tmpdir(), 'no-such-developer-dir'), '']) {
+        const sb = sandbox()
+        put(sb, 'xcode-select', `case "$1" in -p) [ -n "${named}" ] && echo "${named}"; exit 0 ;; esac`)
+        if (existsSync('/usr/bin/git')) {
+          hide(sb, 'git')
+          symlinkSync('/usr/bin/git', join(sb.bin, 'git'))
+        }
+        const r = run(sb, ['--dry-run'], { HOME: join(sb.root, 'some-other-home') })
+        expect(r.code, r.out).toBe(0)
+        expect(r.out).toContain('found swift 6.2.1')
+        expect(r.out).not.toContain("only Apple's stub")
       }
-      const r = run(sb, ['--dry-run'], { HOME: join(sb.root, 'some-other-home') })
-      expect(r.code, r.out).toBe(0)
-      expect(r.out).toContain('found swift 6.2.1')
-      expect(r.out).not.toContain("only Apple's stub")
-    }
-  }, 60_000) // two whole sandboxed installs: 32 s under load (2026-11-15)
+    },
+    scaled(60_000),
+  ) // three whole sandboxed dry runs: ~7 s each alone, 21 s at load 15, far more at load 30 (Q-RIL)
 
   it('xcode-select -p failing (a Mac without the tools) is "not installed", whatever swift would say', () => {
     const sb = sandbox()

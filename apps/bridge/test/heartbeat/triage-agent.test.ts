@@ -1,3 +1,4 @@
+// gate-reads: plugins/talos-app-mod/*
 // HB4: the agent that reads a run pack can read and nothing else. The file is the one Claude Code loads from the plugin's
 // agents folder, so this reads that file, not a copy.
 import { describe, expect, test } from 'bun:test'

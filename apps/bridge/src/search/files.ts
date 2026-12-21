@@ -2,6 +2,7 @@
 // tick, never on the inbound queue. Only files in the bridge's own media folder are read: the sidecar `<media_id>.json`
 // names a path, and a path that resolves outside that folder (an agent upload from elsewhere on the Mac) is skipped.
 import type { Database } from 'bun:sqlite'
+import { createHash } from 'node:crypto'
 import { closeSync, constants, existsSync, fstatSync, readSync, realpathSync } from 'node:fs'
 import { extname, join, sep } from 'node:path'
 import type { AttachmentRefT, MessageT } from '@talos-app/protocol'
@@ -58,7 +59,7 @@ export class FileIndexer {
         if (r.ord <= hwm) mark.run('skipped', r.ord, r.media_id)
         continue
       }
-      const text = this.read(r.media_id)
+      const text = this.read(r.media_id, this.ownRef(r.ord, r.media_id))
       if (text === null) {
         mark.run('skipped', r.ord, r.media_id)
         continue
@@ -106,10 +107,31 @@ export class FileIndexer {
     this.store.kvSet(KV_FILES_HWM, String((rows[rows.length - 1] as { ord: number }).ord))
   }
 
-  /** The first 200 KB as text, or null when the file is missing, outside the media folder, too big or binary. */
-  private read(mediaId: string): string | null {
+  /** The attachment's own hash and size from the bridge-owned history row (messages.json), or null when the row has none. */
+  private ownRef(ord: number, mediaId: string): { sha256: string; size: number } | null {
     try {
-      if (!/^md_[0-9A-HJKMNP-TV-Z]{26}$/.test(mediaId)) return null
+      const row = this.store.db.query('SELECT json FROM messages WHERE ord = ?').get(ord) as { json: string } | null
+      if (!row) return null
+      const msg = JSON.parse(row.json) as MessageT
+      const a = (Array.isArray(msg?.attachments) ? msg.attachments : []).find((x) => x?.media_id === mediaId)
+      if (!a || typeof a.sha256 !== 'string' || !Number.isSafeInteger(a.size) || a.size < 0) return null
+      return { sha256: a.sha256.toLowerCase(), size: a.size }
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * The first 200 KB as text, or null when the file is missing, outside the media folder, too big, binary, or not the bytes
+   * the attachment's own row names. The decision is on the BYTES: the whole file is read through the one open handle and
+   * hashed, and it is indexed only if its sha256 and size are the row's. A hard link that carries an outside file in under a
+   * media name, however it is linked, unlinked or relinked around this read, has other bytes and is refused; bytes whose hash
+   * is the attachment's own reveal nothing new. The row is the bridge's (history.sqlite, outside the media folder), and its
+   * hash was made over the bytes the bridge itself wrote or uploaded, so the sidecar (inside the media folder) is not trusted for it.
+   */
+  private read(mediaId: string, want: { sha256: string; size: number } | null): string | null {
+    try {
+      if (!want || !/^md_[0-9A-HJKMNP-TV-Z]{26}$/.test(mediaId)) return null
       const meta = join(this.mediaDir, `${mediaId}.json`)
       // read through the safe handle: a named pipe as the sidecar must not freeze the tick
       const raw = readRegularFile(meta, 64 * 1024)
@@ -123,11 +145,19 @@ export class FileIndexer {
       const fd = openResolvedNoFollow(real, constants.O_NONBLOCK)
       try {
         const st = fstatSync(fd)
-        // one name only: a hard link would carry a file from outside the media folder in under a media name
-        if (!st.isFile() || st.nlink !== 1 || st.size > MAX_FILE_BYTES) return null
-        const buf = Buffer.alloc(Math.min(st.size, READ_BYTES))
-        const n = readSync(fd, buf, 0, buf.length, 0)
-        const head = buf.subarray(0, n)
+        if (!st.isFile() || st.size > MAX_FILE_BYTES || st.size !== want.size) return null
+        // one extra byte so a file that grew after the fstat is seen
+        const buf = Buffer.alloc(st.size + 1)
+        let total = 0
+        for (;;) {
+          const n = readSync(fd, buf, total, buf.length - total, total)
+          if (n === 0) break
+          total += n
+          if (total === buf.length) break
+        }
+        if (total !== want.size || createHash('sha256').update(buf.subarray(0, total)).digest('hex') !== want.sha256)
+          return null
+        const head = buf.subarray(0, Math.min(total, READ_BYTES))
         // A UTF-16 byte-order mark says the zero bytes are text: decode by it before the binary check.
         if (head.length >= 2 && head[0] === 0xff && head[1] === 0xfe) {
           return clean(head.subarray(2, 2 + ((head.length - 2) & ~1)).toString('utf16le'))

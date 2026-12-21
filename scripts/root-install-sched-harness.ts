@@ -39,7 +39,7 @@ export const lcCalls = (sb: SB) => (existsSync(lc(sb, 'calls.log')) ? readFileSy
 
 /** The Mac: uname, plutil, a stateful launchctl (flags in <root>/lc: fail-bootstrap-tick|ui|all, print-lies, kill-on-bootstrap), ps and a bash that stubs the setups. */
 export function macSandbox(): SB {
-  const sb = sandbox()
+  const sb = sandbox({ spaceFree: true })
   mkdirSync(lc(sb, 'loaded'), { recursive: true })
   // uname (always a Mac) and plutil come from the shared sandbox. Its launchctl REFUSES and `run` fails any run that called it; this
   // file replaces it on purpose, with one that remembers what is loaded. Its calls go to <root>/lc/calls.log, never to the sandbox's

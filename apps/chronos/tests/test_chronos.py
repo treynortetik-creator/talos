@@ -12,6 +12,7 @@ import http.client
 import glob
 import json
 import os
+import shlex
 import shutil
 import socket
 import stat
@@ -84,7 +85,7 @@ class Env(object):
                "logs_dir": os.path.join(t, "home", "logs"), "home_dir": os.path.join(t, "home"),
                "jobs_file": os.path.join(t, "cfg", "jobs.json"), "jobs_dir": os.path.join(t, "cfg", "jobs"),
                "ui_port": 0, "claude_bin": FAKE, "claude_args": ["--dangerously-skip-permissions"],
-               "notify": notify_sh if notify else "", "timeout_min": 40, "grace_min": 10,
+               "notify": shlex.quote(notify_sh) if notify else "", "timeout_min": 40, "grace_min": 10,
                "claude_home": os.path.join(t, "claude-home"), "kill_switch_dir": os.path.join(t, "home", "switches"),
                "gh_bin": os.path.join(t, "no-such-gh")}          # tests never reach a real gh, gmail or claude
         cfg.update(cfg_over)
@@ -876,7 +877,7 @@ class GmailGithubTriggers(unittest.TestCase):
     def test_invalid_adapter_reply_leaves_other_triggers_running(self):
         watch = os.path.join(self.e.tmp, "watch")
         os.mkdir(watch)
-        self.set_cfg(gmail_command=self.adapter)
+        self.set_cfg(gmail_command=shlex.quote(self.adapter))
         self.e.set_jobs([event_job("mixed", [
             {"type": "gmail", "query": "is:unread"},
             {"type": "file", "path": watch, "glob": "*.txt"},
@@ -907,7 +908,7 @@ class GmailGithubTriggers(unittest.TestCase):
         self.assertIn("docs/triggers.md", res["error"])
 
     def test_gmail_adapter_baseline_new_mail_chronos_tag_and_arguments(self):
-        self.set_cfg(gmail_command=self.adapter)
+        self.set_cfg(gmail_command=shlex.quote(self.adapter))
         self.e.set_jobs([event_job("inbox", [{"type": "gmail", "query": "from:alice", "body": True}])])
         self.mails({"id": "m1", "subject": "old", "from": "a@example.com"})
         self.assertEqual(self.fire()[0], [])                                 # baseline
@@ -926,7 +927,7 @@ class GmailGithubTriggers(unittest.TestCase):
         self.set_cfg(gmail_command=os.path.join(self.e.tmp, "missing.sh"))
         self.assertIn("not found", self.fire()[1])
         open(self.mail, "w").write("not json at all")
-        self.set_cfg(gmail_command=self.adapter)
+        self.set_cfg(gmail_command=shlex.quote(self.adapter))
         self.assertIn("did not return JSON", self.fire()[1])
         open(self.mail, "w").write('{"nope": 1}')
         self.assertIn("no `emails` key", self.fire()[1])
@@ -1573,7 +1574,7 @@ class AgentFiles(unittest.TestCase):
 
     def test_workspace_claude_md_lint_runs_the_configured_command(self):
         lint = write(os.path.join(self.e.tmp, "lint.sh"), "#!/bin/bash\necho \"lint saw $(wc -w < CLAUDE.md | tr -d ' ') words\"\nexit 3\n", 0o755)
-        cfg = AF.Cfg(self.root, self.home, os.path.join(self.e.tmp, "history"), lint=lint)
+        cfg = AF.Cfg(self.root, self.home, os.path.join(self.e.tmp, "history"), lint=shlex.quote(lint))
         fid = [e["id"] for e in AF.enumerate_files(cfg) if e["name"] == "CLAUDE.md (workspace)"][0]
         r = AF.read_file(cfg, fid)
         self.assertEqual(r["guard"], "claude-md")

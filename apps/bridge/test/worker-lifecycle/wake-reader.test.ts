@@ -1,3 +1,4 @@
+// gate-reads: packages/protocol/fixtures/wake-decision/*
 // The Linux wake reader (supervisor/wake-reader.ts): the shared decision vectors (packages/protocol/fixtures/wake-decision) run
 // through the real reader, its state on disk and its clock, and the file handling a vector cannot show (one take, a link, a FIFO,
 // a big file, another thread's wake, unreadable or unwritable state).

@@ -1,3 +1,4 @@
+// gate-reads: packages/protocol/test/golden/settings-before.json
 // Field-by-field parity for every setting in config.json. `golden/settings-before.json` was captured from the code on
 // origin/main (43e9a58d), before the settings table grew its schema, label and reader columns. This test runs the same
 // questions against the code as it is now and demands the same answers, word for word: the default, whether the phone

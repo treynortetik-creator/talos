@@ -3,6 +3,7 @@
 Claude runs but not command jobs, and the session-wait notification."""
 import datetime
 import os
+import shlex
 import subprocess
 import sys
 import time
@@ -320,7 +321,7 @@ class SessionWaitNotify(unittest.TestCase):
         sh = os.path.join(self.e.tmp, "n.sh")
         open(sh, "w").write('#!/bin/bash\necho "${CHRONOS_JOB:-unset}|$1" >> "%s"\n' % self.out)
         os.chmod(sh, 0o755)
-        self.set_cfg(notify=sh)
+        self.set_cfg(notify=shlex.quote(sh))
 
     def set_cfg(self, **kw):
         c = json.load(open(self.e.cfg_path))

@@ -501,7 +501,7 @@ final class TerminalWindowController: NSObject, NSWindowDelegate, LocalProcessTe
       note?.isHidden = true
     }
     let rows = model.supervisor.hostScreen()
-    let shown = rows.isEmpty ? "(no agent session yet: Menu → Start your agent)" : rows.joined(separator: "\n")
+    let shown = HostScreenText.shown(rows: rows, lastExit: model.status.lastExit)
     if directText?.string != shown { directText?.string = shown }
   }
 

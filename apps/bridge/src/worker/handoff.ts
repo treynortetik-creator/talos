@@ -369,6 +369,14 @@ export class HandoffLedger {
     this.db.query('UPDATE handoffs SET open = 0 WHERE id = ?').run(id)
   }
 
+  /** The thread that sent a linked TASK (its ledger row is `id`), or undefined for any other hand-off. */
+  sourceOf(id: string): string | undefined {
+    const r = this.db.query("SELECT source FROM handoffs WHERE id = ? AND dir = 'linked'").get(id) as {
+      source: string | null
+    } | null
+    return r?.source ?? undefined
+  }
+
   /** The thread is no longer the lead's (back to shared): nothing it was handed is still open. */
   closeLead(lead: string): void {
     this.db.query('UPDATE handoffs SET open = 0 WHERE lead = ? AND open = 1').run(lead)
@@ -445,7 +453,7 @@ export async function postHandoffRows(
       handoff: source
         ? { label: `Task from ${cleanHandoffText(source.name)}`, type: row.type, other_thread_id: source.id }
         : { label: handoffLabel(row, ctx.config.config.agent.name, ref.name), type: row.type },
-      throwIfUnsent: !!source,
+      throwIfUnsent: true, // a row the outbox refused is removed again, so the next delivery sends it
     })
 }
 

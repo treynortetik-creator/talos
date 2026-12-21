@@ -1,3 +1,4 @@
+// gate-reads: apps/mobile/*
 // Regression tests for the iOS shell. Source-level checks: the Swift side needs a simulator to run.
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'

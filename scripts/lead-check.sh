@@ -20,7 +20,6 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="${LEAD_INBOX_REPO:-$(ci_gh_repo "$HERE/.." treynortetik-creator/talos-app)}" # the same as lead-inbox.sh reads
 HOME_DIR="${TALOS_LEAD_CHECK_HOME:-$HOME/.cache/talos-lead-check}"
 JOBS="check desktop image mobile mod"
-INBOX="${LEAD_CHECK_INBOX:-bash $HERE/lead-inbox.sh unread}" # a test's seam
 
 fail() { echo "lead-check: cannot read: $*" >&2; exit 2; }
 
@@ -59,7 +58,11 @@ for c in $shas; do
   break
 done
 
-if out="$($INBOX 2>/dev/null)"; then
+# LEAD_CHECK_INBOX: a test's seam, a command line run by eval so a path in it can be quoted; the default is never eval'd
+read_inbox() {
+  if [ -n "${LEAD_CHECK_INBOX:-}" ]; then eval "$LEAD_CHECK_INBOX"; else bash "$HERE/lead-inbox.sh" unread; fi
+}
+if out="$(read_inbox 2>/dev/null)"; then
   sum="$(printf '%s\n' "$out" | sed -n 's/^lead-inbox: \([0-9]*\) new (\([0-9]*\) red)$/\1 \2/p' | tail -1)"
   n="${sum% *}" r="${sum#* }"
   [ -n "$sum" ] || n=0 r=0

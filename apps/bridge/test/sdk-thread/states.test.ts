@@ -1,3 +1,4 @@
+// gate-reads: apps/bridge/src/sdk-thread/*
 // Every change of an SDK session's state goes through moveTo (src/sdk-thread/states.ts): a legal move lands, any other is refused
 // and audited as `sdk_bug`, and nothing else in the module assigns a state.
 import { describe, expect, it } from 'bun:test'

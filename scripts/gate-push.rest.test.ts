@@ -1,11 +1,12 @@
 // Part of what was gate-push.test.ts (helpers: gate-push-helpers.ts).
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { fakeTool } from './fake-tool'
 import { setup, TYPECHECK } from './gate-push-helpers'
+import { spaceFreeTmp } from './space-free-tmp.ts'
 
 describe('the stamp never carries a plan that could not be made', () => {
   it('the gate passes but its --plan fails: refused, no stamp, nothing pushed', () => {
@@ -443,9 +444,19 @@ describe('gate.sh --push --stop-refs: a stop ref on the remote ends the push, un
 })
 
 describe('gate.sh --push: GATE_TEST_WRAP (only the land broker sets it) wraps the test steps and nothing else', () => {
+  // GATE_TEST_WRAP is split into words on spaces (scripts/gate.sh twrap), so a wrapper script lives where no path holds a space
+  const wrapDirs: string[] = []
+  afterEach(() => {
+    for (const d of wrapDirs.splice(0)) rmSync(d, { recursive: true, force: true })
+  })
+  const wrapDir = () => {
+    const d = mkdtempSync(join(spaceFreeTmp(), 'gate-wrap-'))
+    wrapDirs.push(d)
+    return d
+  }
   /** A wrapper that writes down what it was asked to run, then runs it. */
   const wrapper = (r: ReturnType<typeof setup>) => {
-    const w = join(r.T, 'wrap.sh')
+    const w = join(wrapDir(), 'wrap.sh')
     writeFileSync(w, `#!/bin/sh\necho "wrapped $*" >> "$CALLS.wrap"\nexec "$@"\n`)
     return w
   }
@@ -482,7 +493,7 @@ describe('gate.sh --push: GATE_TEST_WRAP (only the land broker sets it) wraps th
   it('a wrapper that refuses to run its command fails the step (a sandbox that will not start is never a pass)', () => {
     const r = setup()
     r.change(r.clone, { 'apps/web/src/b.ts': 'y\n' })
-    const bad = join(r.T, 'bad-wrap.sh')
+    const bad = join(wrapDir(), 'bad-wrap.sh')
     writeFileSync(bad, '#!/bin/sh\nexit 71\n')
     const before = r.ok(r.origin, 'rev-parse', 'main')
     const p = r.gatePush({ GATE_TEST_WRAP: `sh ${bad}` })

@@ -22,6 +22,12 @@ struct DeafState {
   var lastRefusalAwake: Double?
   /// This run's notice was held back by the debounce (a thread that flaps is told once in `noticeDebounce`): so its clearing is not told either.
   var silent = false
+  /// The owner's alert for this run (`sendDeafAlert`): posted, or on its way. Cleared when the run ends or a post clearly failed.
+  var alerted = false
+  /// After a clear failure: not before this (awake clock), so a failing post is not made every look.
+  var alertRetryAt: Double = 0
+  /// Clear failures of this run's alert; after `deafAlertTries` the Mac stops (and says so in the log).
+  var alertFailures = 0
 }
 
 extension WorkerManager {
@@ -78,17 +84,55 @@ extension WorkerManager {
         dirty = true  // `needs_you` reaches workers.json (Runtime.persisted), from when the refusals began
         publish()  // what a reader of the event asks for is already there
         emit(.needsYou(thread: id, prompt: WorkerNotice.refusedKind))
+        sendDeafAlert(id)
       case .recovered(let sinceWall):
         audit("deaf_thread thread=\(id) step=recovered")
         recoverDeaf(id, sinceWall: sinceWall)
       }
     }
+    // the owner's alert too is tried again after a clear failure, as long as the run lasts
+    if rt[id]?.deaf.watch.needsYou == true, rt[id]?.deaf.alerted != true, (rt[id]?.deaf.alertFailures ?? 0) < Self.deafAlertTries,
+      awake() >= (rt[id]?.deaf.alertRetryAt ?? 0)
+    { sendDeafAlert(id) }
     // told once; a post that clearly failed is tried again on a later look. A run whose notice the debounce held back is not silent for
     // its whole length: once the window has passed it is told (it was never marked sent)
     if rt[id]?.deaf.watch.noticed == true {
       if rt[id]?.deaf.silent == true, !noticeSuppressed(id, kind: WorkerNotice.refusedKind, at: now()) { rt[id]?.deaf.silent = false }
       if rt[id]?.deaf.silent != true {
         sendNotice(id, \.deaf.note, kind: WorkerNotice.refusedKind, text: WorkerNotice.deafLine(name: threadName(id), id: id))
+      }
+    }
+  }
+
+  /// The alert for the owner, once per run, when the run reaches Needs you (5 minutes of refusals, whatever the row says): a post on the
+  /// thread he reads (the default one, as the frozen-file line), not in the stuck thread alone, whose quiet line after one minute went
+  /// unseen for three hours (#2105). A clear failure gives it back, to be tried again on a later look, at most `deafAlertTries` times.
+  /// Posts tried for one run's alert before the Mac gives up on it (the owner still has Needs you in the app, and the log says it stopped).
+  static let deafAlertTries = 3
+
+  func sendDeafAlert(_ id: String) {
+    guard let post = postAlert, rt[id]?.deaf.alerted != true, (rt[id]?.deaf.alertFailures ?? 0) < Self.deafAlertTries else { return }
+    rt[id]?.deaf.alerted = true
+    // the thread the Mac's other owner lines go to: the chosen notify thread, else the app's default one (`alertThread`, asked off this queue)
+    let fallback = lastSettings?.defaultThread ?? "general"
+    let ask = alertThread
+    let elapsed = rt[id]?.deaf.watch.sinceWall.map { max(0, now() - $0) } ?? 0
+    let text = WorkerNotice.deafAlertLine(name: threadName(id), id: id, seconds: elapsed)
+    audit("deaf_thread thread=\(id) step=alert")
+    Thread.detachNewThread { [weak self] in
+      let target = ask?() ?? fallback
+      let outcome = post(target, text)
+      self?.queue.async {
+        guard let self else { return }
+        self.audit("deaf_alert thread=\(id) to=\(target) outcome=\(outcome)")
+        if outcome == .failed {
+          self.rt[id]?.deaf.alerted = false
+          self.rt[id]?.deaf.alertFailures += 1
+          self.rt[id]?.deaf.alertRetryAt = self.awake() + self.options.deafAlertRetry
+          if (self.rt[id]?.deaf.alertFailures ?? 0) >= Self.deafAlertTries {
+            self.audit("deaf_alert thread=\(id) step=gave_up tries=\(Self.deafAlertTries)")
+          }
+        }
       }
     }
   }
@@ -134,6 +178,8 @@ extension WorkerManager {
   private func recoverDeaf(_ id: String, sinceWall: Double) {
     closeNoticeRecord(id, kind: WorkerNotice.refusedKind)
     rt[id]?.deaf.note.reset()
+    rt[id]?.deaf.alerted = false
+    rt[id]?.deaf.alertFailures = 0
     dirty = true
     if rt[id]?.deaf.silent == true {
       rt[id]?.deaf.silent = false

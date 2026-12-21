@@ -200,16 +200,18 @@ ci_ios_run() { # ci_ios_run <log> <this run's own output file> <command...>: the
 }
 # The desktop tests find tmux where Rig.tmuxPath looks (Rig.swift: these three paths, version 3.2 or newer, as TmuxPtyHost.isUsable
 # asks). Without one they do not fail: every tmux suite is switched off (`.enabled(if: Rig.hasTmux)`), about 130 tests, and the job
-# still ends green. So the desktop job checks first and fails when none is usable. CI_TMUX_PATHS is for the tests.
+# still ends green. So the desktop job checks first and fails when none is usable. CI_TMUX_PATHS (colon-separated, so a path may hold a space) is for the tests.
 ci_tmux_ok() {
   local p v
-  for p in ${CI_TMUX_PATHS:-/opt/homebrew/bin/tmux /usr/local/bin/tmux /usr/bin/tmux}; do
+  while IFS= read -r p; do
     [ -x "$p" ] || continue
     v="$("$p" -V 2>/dev/null | sed -n 's/^[^0-9]*\([0-9][0-9]*\)\.\([0-9][0-9]*\).*/\1 \2/p' | head -1)"
     [ -n "$v" ] || continue
     set -- $v
     if [ "$1" -gt 3 ] || { [ "$1" -eq 3 ] && [ "$2" -ge 2 ]; }; then return 0; fi
-  done
+  done <<PATHS
+$(printf '%s\n' "${CI_TMUX_PATHS:-/opt/homebrew/bin/tmux:/usr/local/bin/tmux:/usr/bin/tmux}" | tr : '\n')
+PATHS
   return 1
 }
 # The desktop job's pty use (two Swift suites at once exhausted them: kern.tty.ptmx_max is 511 on Lemnos, one test process peaked at

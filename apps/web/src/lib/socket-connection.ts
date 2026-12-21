@@ -86,6 +86,8 @@ export function createSocketConnection(c: SocketCtx) {
       }, c.handshakeGiveUpMs)
     }
     sock.onopen = () => {
+      // a bridge may have gone and come back while this socket was down: what was learned about it is read afresh
+      c.appliedSync.seen = false
       if (c.ws === sock || c.cand === sock) sendHello(c, sock)
     }
     sock.onmessage = (ev) => {
@@ -96,6 +98,10 @@ export function createSocketConnection(c: SocketCtx) {
       } catch {
         return
       }
+      // Only a frame the relay sent after the probe began shows the link works: the browser can hand over, on waking, frames
+      // sent before the link died. A frame with no usable time counts for nothing.
+      const sentAt = Date.parse(String((raw as { ts?: unknown } | null)?.ts))
+      if (c.ws === sock && Number.isFinite(sentAt) && sentAt - c.clockOffset > c.probeBeganAt) c.lastRxAt = now()
       const res = parseFrame(raw, { direction: 'relay_to_app' })
       if (!res.ok) {
         if (c.ws === sock) c.noteUnknown(unknownOfFrame(raw)) // a socket let go of (below) is not ours to report
@@ -223,9 +229,17 @@ export function createSocketConnection(c: SocketCtx) {
   function startPing(ms: number) {
     stopPing()
     c.pingMs = ms
+    // A tick that fires far later than due (a hidden tab runs its timers about once a minute, a phone app is suspended) says
+    // nothing about the link: with a 5 s ping it would otherwise read as a minute of silence and close a healthy socket. Such
+    // a tick only pings; a tick a little late is measured up to when it was due. This is the web client's own rule, which is why its hello lists KEEPALIVE_LATE_FEATURE; the bridge gets the same rule with #2094.
+    let due = now() + ms
     c.pingTimer = setInterval(() => {
       if (!canSend()) return
-      if (now() - c.lastPong > ms * 2.5) {
+      const t = now()
+      const late = t - due
+      const measuredTo = Math.min(t, due)
+      due = t + ms
+      if (late <= ms * 2 && measuredTo - c.lastPong > ms * 2.5) {
         if (c.ws) giveUpOn(c.ws, 4000, 'no answer to the keepalive', true)
         return
       }

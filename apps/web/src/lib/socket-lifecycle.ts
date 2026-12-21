@@ -2,8 +2,9 @@
 import { newId, newUlid } from '@talos-app/protocol'
 import { NoAnswerError } from './client.ts'
 import { armRace } from './socket-candidate.ts'
-import { ACTIVITY_REPORT_MS, EAGER_DIAL_MS, RESUME_RACE_AFTER_MS } from './socket-constants.ts'
+import { ACTIVITY_REPORT_MS, EAGER_DIAL_MS, RESUME_RACE_AFTER_MS, SEND_PROBE_FRESH_MS } from './socket-constants.ts'
 import type { SocketCtx } from './socket-ctx.ts'
+import { netKey } from './socket-network.ts'
 
 export function createSocketLifecycle(c: SocketCtx) {
   const { isVisible, meta, now, set, setMeta } = c
@@ -11,6 +12,31 @@ export function createSocketLifecycle(c: SocketCtx) {
   function onOnline() {
     setMeta({ networkOffline: false })
     probeSocket('online')
+  }
+  /**
+   * The connection moved (wifi to cellular, say): the old link is likely dead. Only a change of the kind of connection counts;
+   * the quality estimate moves all day on cellular, and a ping each time would keep the radio awake. Where the browser has no
+   * network information this never runs.
+   */
+  function onNetworkChange() {
+    const key = netKey()
+    if (key === c.netKey) return
+    c.netKey = key
+    if (c.ws && c.ready && !c.closed) probeSocket('online')
+  }
+  /** The native shell came back to the front (Capacitor's `resume`): the same as the page coming back. */
+  function onResume() {
+    if (isVisible()) probeSocket('back', awayMs())
+  }
+  /**
+   * The owner just sent something. If nothing has answered for longer than SEND_PROBE_FRESH_MS, the link may be dead and the
+   * words with it: probe it now, so a dead one is replaced and the words go out again on the new one, not after the next ping
+   * (up to 25 s on a phone). A link that answered lately is left alone.
+   */
+  function noteOwnerSend() {
+    if (c.closed || !c.ws || !c.ready) return
+    if (now() - c.lastPong <= SEND_PROBE_FRESH_MS) return
+    probeSocket('send')
   }
   function onOffline() {
     setMeta({ networkOffline: true })
@@ -56,10 +82,10 @@ export function createSocketLifecycle(c: SocketCtx) {
   /**
    * The page came back (online, to the front, focused, restored from the cache): find out whether the link still works, and
    * replace it only if not. A healthy socket is left exactly as it is: no new socket, nothing rejected, nothing written again.
-   * A phone that slept can hold a dead socket for ~25 s (until the next ping), so ask now, and if the pong with this ask's
+   * A phone that slept can hold a dead socket until the next ping (a few seconds), so ask now, and if the pong with this ask's
    * nonce is not back within wakeProbeMs (WAKE_PROBE_MS), let go of it and dial at once. Events that arrive together share one probe.
    */
-  function probeSocket(reason: 'online' | 'back', awayFor = 0) {
+  function probeSocket(reason: 'online' | 'back' | 'send', awayFor = 0) {
     if (c.closed) return
     const sock = c.ws
     if (!sock) {
@@ -98,10 +124,15 @@ export function createSocketLifecycle(c: SocketCtx) {
       return
     }
     c.probeNonce = nonce
+    const began = now()
+    c.probeBeganAt = began
     c.wakeTimer = setTimeout(() => {
       c.wakeTimer = null
       c.probeNonce = null
       if (c.ws !== sock) return // it closed, or was replaced, meanwhile: nothing left to decide
+      // No pong is not death. Bytes still leaving (a big send on a slow uplink), an upload running, or any frame heard since the
+      // probe began mean the link works: replacing it would cut the send off to start over (#2054). The keepalive judges it later.
+      if (sock.bufferedAmount > 0 || c.uploads > 0 || c.lastRxAt > began) return
       replaceSocket(sock)
     }, c.wakeProbeMs)
     // Back after a long absence: a socket that died asleep says nothing for the whole probe window, so if the pong is not back
@@ -138,6 +169,9 @@ export function createSocketLifecycle(c: SocketCtx) {
   }
 
   c.onActivity = onActivity
+  c.onNetworkChange = onNetworkChange
+  c.onResume = onResume
+  c.noteOwnerSend = noteOwnerSend
   c.onFocus = onFocus
   c.onPageShow = onPageShow
   c.onOffline = onOffline

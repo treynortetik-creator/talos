@@ -36,7 +36,7 @@ describe('media upload limits', () => {
     const big = new Uint8Array(600 * 1024).fill(97)
     expect((await upload(relay, big, { 'content-type': 'text/plain' })).status).toBe(200)
     expect((await upload(relay, big, { 'content-type': 'text/plain' })).status).toBe(429)
-    c.advance(25 * 3600_000)
+    c.jump(25 * 3600_000) // a long jump: advance would replay every 5 s keep-alive ping on the way
     expect((await upload(relay, big, { 'content-type': 'text/plain' })).status).toBe(200)
   })
 

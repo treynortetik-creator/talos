@@ -1,3 +1,4 @@
+// gate-reads: packages/protocol/fixtures/permission-rule-grammar.json
 // The grammar a thread folder's carried permission rules are held to (permissionRuleProblem), against shared vectors: a rule that
 // fails it refuses the thread session's start (never dropped). Every rule real Claude Code 2.1.322 skipped (with a start-blocking
 // dialog) fails it.

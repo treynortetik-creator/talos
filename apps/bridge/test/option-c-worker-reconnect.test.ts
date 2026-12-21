@@ -288,6 +288,24 @@ describe('a verified session is connected but the supervisor says it is going aw
     await hh.waitNotes(1)
     expect(hh.notes[0]?.meta).toMatchObject({ routed: 'fallback' })
   })
+
+  test('a fallback logs one structured line with the binding and the specific reason, and no message text', async () => {
+    const hh = await hub()
+    writeWorkers(hh.home, 'live')
+    asSessionJob(hh)
+    await connectWorker(hh)
+    writeWorkers(hh.home, 'stopping', { stopped_why: 'governor' })
+    await hh.bridge.router?.route(scheduleRun('s4') as never)
+    await hh.waitNotes(1)
+    const lines = logLines.filter((l) => l.includes('thread_fallback_binding'))
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain('"why":"stopping_governor"')
+    expect(lines[0]).toContain('"thread":"trip"')
+    expect(lines[0]).toContain('"session":"6f1c2a9e"')
+    expect(lines[0]).toContain('"hub_connected":true')
+    expect(lines[0]).not.toContain('weekly report')
+    expect(lines[0]).not.toContain(NONCE)
+  })
 })
 
 describe('a verified hello', () => {
@@ -357,6 +375,25 @@ describe('a verified hello', () => {
     // the second death parks it for the owner (main=0: nothing is given to main on its own); no further wake for the same recovery
     expect(seen).toEqual(['1:wake=true main=0', '2:wake=false main=0', '3:wake=false main=0', '4:wake=false main=0'])
     expect(offerCards(hh)).toHaveLength(1)
+  })
+
+  test('a schedule nobody claims before the deadline reaches Main and the log says claim_deadline_passed, with the wait', async () => {
+    const clock = fakeClock(new Date().toISOString())
+    const hh = await hub(clock)
+    writeWorkers(hh.home, 'busy', {}, { now: clock.now() })
+    asSessionJob(hh)
+    await hh.bridge.router?.route(scheduleRun('s5') as never)
+    for (let t = 0; t < 12 * MIN && hh.notes.length === 0; t += 10_000) {
+      await advanceSteps(clock, 10_000, 10_000)
+      writeWorkers(hh.home, 'busy', {}, { now: clock.now() })
+      await sleep(5) // timing-ok: the router's deadline callback runs off the timer
+    }
+    await hh.waitNotes(1)
+    const lines = logLines.filter((l) => l.includes('thread_fallback_binding'))
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain('"why":"claim_deadline_passed"')
+    expect(lines[0]).toMatch(/"waited_ms":\d{6,}/)
+    expect(lines[0]).not.toContain('"why":"no_schedules_feature"')
   })
 
   test('a busy session is not woken again every minute', async () => {

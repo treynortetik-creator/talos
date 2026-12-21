@@ -15,13 +15,14 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { newUlid } from '@talos-app/protocol'
+import { newUlid, sha256Hex } from '@talos-app/protocol'
 import { fakeClock, mkFrame, waitScale } from '@talos-app/testkit'
 import { normaliseToolResponse } from '../src/apps/captures.ts'
 import { nullLogger } from '../src/log.ts'
@@ -37,6 +38,7 @@ const cleanup: string[] = []
 afterEach(() => {
   openSeam.beforeOpen = undefined
   openSeam.afterOpen = undefined
+  openSeam.afterVerified = undefined
   openSeam.betweenRechecks = undefined
   for (const d of cleanup.splice(0)) rmSync(d, { recursive: true, force: true })
 })
@@ -200,20 +202,35 @@ describe('listings do not name folders that lead out of the root', () => {
 
 describe('the search attachment reader', () => {
   const ID = 'md_00000000000000000000000000'
+  type Want = { sha256: string; size: number }
+  /** What the history row says about the attachment: the hash and size of the bytes the bridge itself wrote or uploaded. */
+  const want = (body: string | Buffer): Want => ({ sha256: sha256Hex(body), size: Buffer.byteLength(body) })
+  /** The attachment's own bytes, as long as the outside file: only the hash, not the size, tells them apart. */
+  const MINE = 'x'.repeat(`${SECRET}\n`.length)
   function media() {
     const base = mk()
     const dir = join(base, 'media')
     mkdirSync(dir)
-    const idx = new FileIndexer(null as never, dir) as unknown as { read: (id: string) => string | null }
-    const sidecar = (path: string) => writeFileSync(join(dir, `${ID}.json`), JSON.stringify({ path }))
+    const idx = new FileIndexer(null as never, dir) as unknown as {
+      read: (id: string, want: Want | null) => string | null
+    }
+    const sidecar = (path: string, extra: Record<string, unknown> = {}) =>
+      writeFileSync(join(dir, `${ID}.json`), JSON.stringify({ path, ...extra }))
     return { base, dir, idx, sidecar }
   }
 
-  test('control: a text file reads', () => {
+  test('control: a text file whose bytes match its own row reads', () => {
     const { dir, idx, sidecar } = media()
     put(join(dir, `${ID}.txt`), 'hello\n')
     sidecar(join(dir, `${ID}.txt`))
-    expect(idx.read(ID)).toBe('hello\n')
+    expect(idx.read(ID, want('hello\n'))).toBe('hello\n')
+  })
+
+  test('no row for the attachment (no hash to compare with): refused', () => {
+    const { dir, idx, sidecar } = media()
+    put(join(dir, `${ID}.txt`), 'hello\n')
+    sidecar(join(dir, `${ID}.txt`))
+    expect(idx.read(ID, null)).toBeNull()
   })
 
   test('a hard link to a file outside the media folder is not indexed', () => {
@@ -221,20 +238,93 @@ describe('the search attachment reader', () => {
     put(join(base, 'outside.txt'), `${SECRET}\n`)
     linkSync(join(base, 'outside.txt'), join(dir, `${ID}.txt`))
     sidecar(join(dir, `${ID}.txt`))
-    expect(idx.read(ID)).toBeNull()
+    expect(idx.read(ID, want(MINE))).toBeNull()
   })
 
-  test('a hard link whose in-folder name is removed after the open is refused: the outside name keeps the handle linked', () => {
+  test("a hard link (nlink 2) with a sidecar that carries the outside file's own device and inode is refused: the bytes are not the attachment's", () => {
+    const { base, dir, idx, sidecar } = media()
+    put(join(base, 'outside.txt'), `${SECRET}\n`)
+    linkSync(join(base, 'outside.txt'), join(dir, `${ID}.txt`))
+    const st = statSync(join(dir, `${ID}.txt`), { bigint: true })
+    expect(st.nlink).toBe(2n)
+    // the attacker writes the sidecar too: every field a sidecar could carry is forged to look right
+    sidecar(join(dir, `${ID}.txt`), { dev: String(st.dev), ino: String(st.ino), ref: want(`${SECRET}\n`) })
+    expect(idx.read(ID, want(MINE))).toBeNull()
+  })
+
+  test('a hard link whose in-folder name is removed after the handle check passed is refused (the old link-count guard read 1 here)', () => {
     const { base, dir, idx, sidecar } = media()
     put(join(base, 'outside.txt'), `${SECRET}\n`)
     linkSync(join(base, 'outside.txt'), join(dir, `${ID}.txt`))
     sidecar(join(dir, `${ID}.txt`))
-    openSeam.afterOpen = (p) => {
+    let fired = 0
+    openSeam.afterVerified = (p) => {
       if (!p.endsWith('.txt')) return // the sidecar is opened first
-      openSeam.afterOpen = undefined
-      unlinkSync(join(dir, `${ID}.txt`)) // now only the outside name is left, so the handle's link count reads 1
+      openSeam.afterVerified = undefined
+      fired++
+      unlinkSync(join(dir, `${ID}.txt`)) // only the outside name is left: the handle's link count reads 1
     }
-    expect(idx.read(ID)).toBeNull()
+    expect(idx.read(ID, want(MINE))).toBeNull()
+    expect(fired).toBe(1)
+  })
+
+  test('an unlink then relink to the outside file after the handle check is refused', () => {
+    const { base, dir, idx, sidecar } = media()
+    put(join(base, 'outside.txt'), `${SECRET}\n`)
+    const mine = join(dir, `${ID}.txt`)
+    linkSync(join(base, 'outside.txt'), mine)
+    sidecar(mine)
+    openSeam.afterVerified = (p) => {
+      if (!p.endsWith('.txt')) return
+      openSeam.afterVerified = undefined
+      unlinkSync(mine)
+      unlinkSync(join(base, 'outside.txt'))
+      writeFileSync(mine, MINE) // a fresh name: the handle still is the outside file
+    }
+    expect(idx.read(ID, want(MINE))).toBeNull()
+  })
+
+  test('a racer process that unlinks and relinks the outside file for the whole run never gets it indexed', async () => {
+    const { base, dir, idx, sidecar } = media()
+    const outside = join(base, 'outside.txt')
+    const mine = join(dir, `${ID}.txt`)
+    put(outside, `${SECRET}\n`)
+    sidecar(mine)
+    const racer = Bun.spawn(['bash', '-c', 'while :; do rm -f "$1"; ln "$2" "$1"; done', 'racer', mine, outside], {
+      stdout: 'ignore',
+      stderr: 'ignore',
+    })
+    let leaks = 0
+    try {
+      for (let i = 0; i < 3000; i++) {
+        const got = idx.read(ID, want(MINE))
+        if (got !== null) leaks++
+      }
+    } finally {
+      process.kill(racer.pid, 'SIGKILL')
+      await racer.exited
+    }
+    expect(leaks).toBe(0)
+  })
+
+  test('a file larger than 200 KB (under the cap) whose bytes match is indexed: the first 200 KB only', () => {
+    const { dir, idx, sidecar } = media()
+    const body = `${'a'.repeat(300 * 1024)} tailword`
+    put(join(dir, `${ID}.txt`), body)
+    sidecar(join(dir, `${ID}.txt`))
+    const got = idx.read(ID, want(body))
+    expect(got?.startsWith('aaaa')).toBe(true)
+    expect(got?.length).toBe(200 * 1024)
+    expect(got).not.toContain('tailword')
+  })
+
+  test('a file changed after it was sent (other bytes, same size) is refused; so is one of another size', () => {
+    const { dir, idx, sidecar } = media()
+    put(join(dir, `${ID}.txt`), 'hellp\n')
+    sidecar(join(dir, `${ID}.txt`))
+    expect(idx.read(ID, want('hello\n'))).toBeNull()
+    expect(idx.read(ID, { ...want('hello\n'), size: 7 })).toBeNull()
+    expect(idx.read(ID, { sha256: 'a'.repeat(64), size: 6 })).toBeNull()
   })
 
   test('a named pipe is refused without waiting for a writer (a blocked open would freeze the whole bridge)', async () => {
@@ -243,7 +333,7 @@ describe('the search attachment reader', () => {
     Bun.spawnSync(['mkfifo', fifo])
     sidecar(fifo)
     const script = `import { FileIndexer } from ${JSON.stringify(join(import.meta.dir, '../src/search/files.ts'))}
-console.log(String(new FileIndexer(null, ${JSON.stringify(dir)}).read(${JSON.stringify(ID)})))`
+console.log(String(new FileIndexer(null, ${JSON.stringify(dir)}).read(${JSON.stringify(ID)}, { sha256: '0'.repeat(64), size: 0 })))`
     const p = Bun.spawn([process.execPath, '-e', script], { stdout: 'pipe', stderr: 'ignore' })
     // a blocked open never ends, so this only has to outlast a slow start of a fresh bun on a loaded machine
     const timer = setTimeout(() => p.kill(9), Math.min(4000 * waitScale(), 25_000))

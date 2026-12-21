@@ -11,9 +11,12 @@ docker_up() {
     local ctx prof=""
     ctx="$(docker context show 2>/dev/null)"
     case "$ctx" in colima-?*) prof="${ctx#colima-}" ;; esac
-    # The marker stays only if this is cut off part way (a cancelled run): ci_end_run then stops the half-started VM. It holds the
-    # profile (empty for the default one), so that stop hits the same VM.
-    [ -z "$RUN_DIR" ] || printf '%s' "$prof" > "$RUN_DIR/colima-start"
+    # The marker stays only if this is cut off part way (a cancelled run): ci_end_run then stops the half-started VM, if it is still
+    # unhealthy. It holds the profile (empty for the default one), so that stop hits the same VM. It is written only when colima says
+    # the VM is down now: a VM that is up (another run's jobs use it; `docker info` failed only briefly) is never this run's to stop.
+    if [ -n "$RUN_DIR" ]; then
+      if [ -n "$prof" ]; then colima status --profile "$prof" >/dev/null 2>&1; else colima status >/dev/null 2>&1; fi || printf '%s' "$prof" > "$RUN_DIR/colima-start"
+    fi
     # The runner kills every process that carries its job's RUNNER_TRACKING_ID when the job ends (its log: "Terminate orphan
     # process ... (colima)"). The VM's daemon must outlive this run: Docker is the owner's too. So it starts without the id.
     if [ -n "$prof" ]; then

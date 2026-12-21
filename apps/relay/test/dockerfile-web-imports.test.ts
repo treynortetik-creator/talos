@@ -1,3 +1,4 @@
+// gate-reads: apps/web/src/* apps/relay/Dockerfile
 // The relay image builds apps/web inside Docker, from only what apps/relay/Dockerfile COPYs. A web source file that imports a
 // file from outside apps/ and packages/ (the repo root, e.g. THIRD_PARTY_NOTICES.md?raw) builds fine in the repo and fails in
 // the image. 0.1.35's image job failed that way. This test lists every such import and checks the Dockerfile COPYs it.

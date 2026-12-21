@@ -127,6 +127,8 @@ public final class AutoUpdater: @unchecked Sendable {
     public var helperStartedAfter: @Sendable (_ since: Double) -> Bool = { _ in true }
     /// #1806: restarts the launchd helper if it runs other code than `head` (nil: nothing done); `helperBusy`: an SDK turn is running.
     public var restartStaleHelper: @Sendable (_ head: String) -> (from: String, answer: AutoUpdate.MainRestart)? = { _ in nil }
+    /// #1806: the switch's own restart of a stale helper: fresh, and never while `helperBusy` (`SdkHelperRestarter.restartForSwitch`).
+    public var kickHelperForSwitch: @Sendable (_ head: String) -> SdkHelperRestarter.SwitchKick = { _ in .current }
     public var helperBusy: @Sendable () -> Bool = { false }
     /// #1871: the background helper already runs `commit` (its own record names it, and its process): recorded before the swap.
     public var helperRunsCommit: @Sendable (_ commit: String) -> Bool = { _ in false }

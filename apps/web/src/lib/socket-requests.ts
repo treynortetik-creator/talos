@@ -153,6 +153,7 @@ export function createSocketRequests(c: SocketCtx) {
         }, timeoutMs)
         pending.set(id, { resolve, reject, timer })
         c.ws?.send(JSON.stringify(signed))
+        c.noteOwnerSend()
       })
     } finally {
       release()

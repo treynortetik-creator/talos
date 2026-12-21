@@ -256,6 +256,10 @@ public enum KeyGuard {
     if !lenient, let strange = BoxFrame.strangeRowUnder(rows, bottomRule: box.upperBound), !(slashList && isSlashList(rows, below: box.upperBound)) {
       return Refusal("row_under_box", row: String(strange.prefix(120)))
     }
+    // a context part or a tip is read only when no dialog or select is drawn above the box (#2105): otherwise the row reads strictly, as before 2.1.353
+    if let fresh = BoxFrame.freshUnderBox(rows, bottomRule: box.upperBound), (selectUp(Array(rows[...box.upperBound])) || dialogAbove(rows, top: box.lowerBound - 1)) {
+      return Refusal("row_under_box", row: String(fresh.prefix(120)))
+    }
     let draft = InputBoxAttributes.draftPresent(escapedRows: escaped)
     switch holds {
     case .empty: return draft == false ? nil : Refusal("box_not_empty")
@@ -268,6 +272,22 @@ public enum KeyGuard {
       // then reads the pane down to the box's bottom rule only
       let checked = slashList && isSlashList(rows, below: box.upperBound) ? Array(rows[...box.upperBound]) : rows
       return !lenient && selectUp(checked) ? Refusal("prompt_on_pane") : nil
+    }
+  }
+
+  static let dialogMarks = [
+    try! NSRegularExpression(pattern: #"^\s*❯\s*\d+[.)]\s"#),
+    try! NSRegularExpression(pattern: #"^\s*(?:Esc to cancel|Enter to (?:select|confirm)|↑/↓ to navigate)"#, options: [.caseInsensitive]),
+  ]
+
+  /// A dialog or select drawn in the same frame as the box, above its top rule (`top`): `DialogMatcher.liveDialog` takes a dialog followed
+  /// by a box as one quoted in the conversation, so this reads the marks a live one has and the reply's text does not: a selector row with
+  /// an option number (`❯ 1. Yes`), a tool footer (`Esc to cancel`, `Enter to select`), or a solid rule (a second frame). A numbered list
+  /// in Claude's reply has none of them. box-frame's twin: key-guard.ts `dialogAbove`.
+  static func dialogAbove(_ rows: [String], top: Int) -> Bool {
+    rows.prefix(max(0, top)).contains { r in
+      DialogMatcher.isFrameRule(r)
+        || dialogMarks.contains { $0.firstMatch(in: r, range: NSRange(location: 0, length: (r as NSString).length)) != nil }
     }
   }
 
@@ -327,6 +347,13 @@ public enum KeyGuard {
     let rows = escaped.map(InputBoxAttributes.stripEscapes)
     guard let box = PointerTyper.inputBox(rows: rows) else { return [] }
     return BoxFrame.refusedShapes(rows, bottomRule: box.upperBound)
+  }
+
+  /// The refused parts themselves (`BoxFrame.refusedParts`) for the audit's one text line; empty when there is no box or none.
+  public static func refusedStatusParts(_ escaped: [String]) -> [(shape: String, part: String)] {
+    let rows = escaped.map(InputBoxAttributes.stripEscapes)
+    guard let box = PointerTyper.inputBox(rows: rows) else { return [] }
+    return BoxFrame.refusedParts(rows, bottomRule: box.upperBound)
   }
 
   /// A select or dialog is live on the pane, by the whole-pane readers: a live dialog (`DialogMatcher.liveDialog`; the sign-in hint under

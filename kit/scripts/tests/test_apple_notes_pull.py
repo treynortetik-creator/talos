@@ -1,4 +1,6 @@
+import contextlib
 import importlib.util
+import io
 import sys
 import tempfile
 import unittest
@@ -65,6 +67,43 @@ class EntityTextTest(unittest.TestCase):
         # The user typed "&amp;" and "&lt;b&gt;", so the HTML escapes them once.
         body = "<div>Use &amp;amp; and &amp;lt;b&amp;gt; in HTML &amp; XML</div>"
         self.assertEqual(notes.html_to_text(body), "Use &amp; and &lt;b&gt; in HTML & XML")
+
+
+class DryRunScriptTest(unittest.TestCase):
+    """A dry run must not even ask Notes for a body."""
+
+    def go(self, extra):
+        notes = load()
+        scripts = []
+
+        def fake(script):
+            scripts.append(script)
+            return notes.REC + notes.FLD.join(["OK", "Plan", "Monday", "", "x-coredata://9"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            argv = ["notes"] + extra + ["--folders", "Work", "--out", tmp]
+            out = io.StringIO()
+            with patch.object(sys, "platform", "darwin"), patch.object(sys, "argv", argv), \
+                 patch.object(notes, "list_folders", return_value=[("Work", 1)]), \
+                 patch.object(notes, "osascript", side_effect=fake), \
+                 contextlib.redirect_stdout(out):
+                rc = notes.main()
+            manifest = Path(tmp, "_manifest.md").read_text()
+        return rc, out.getvalue() + manifest, scripts
+
+    def test_dry_run_never_requests_body(self):
+        rc, text, scripts = self.go(["--dry-run"])
+        self.assertEqual(rc, 0)
+        self.assertIn("No bodies were touched", text)
+        self.assertTrue(scripts)
+        for s in scripts:
+            self.assertNotIn("body of n", s)
+        self.assertIn("Plan", text)
+
+    def test_full_import_still_requests_body(self):
+        rc, _, scripts = self.go([])
+        self.assertEqual(rc, 0)
+        self.assertTrue(any("body of n" in s for s in scripts))
 
 
 if __name__ == "__main__":

@@ -1,10 +1,13 @@
 // `talos-app peer create|add|list|remove|rotate` against a fake relay (the FakeRelay's peer routes) and a key store in memory.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, readFileSync, rmdirSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmdirSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { peerInboxUrl } from '@talos-app/protocol'
 import { runCli } from '../../src/cli.ts'
+import { paths } from '../../src/config.ts'
 import { ConfigFile } from '../../src/config-file.ts'
+import { openHistory } from '../../src/history-store.ts'
+import { PeerLedger } from '../../src/peer/ledger.ts'
 import { PEER_SECRET_SERVICE, PEERS_INBOUND_FILE, peerSecretAccount, readInboundPeers } from '../../src/peer/records.ts'
 import { type Harness, startHarness } from '../helpers.ts'
 import { FAKE_SECRET, memorySecrets } from './helpers.ts'
@@ -15,22 +18,34 @@ afterEach(async () => {
   h = undefined
 })
 
-async function cli(argv: string[], o: { secret?: string; terminal?: boolean; peer?: Record<string, unknown> } = {}) {
+async function cli(
+  argv: string[],
+  o: {
+    secret?: string
+    terminal?: boolean
+    peer?: Record<string, unknown>
+    env?: Record<string, string>
+    profile?: boolean
+    confirm?: string
+  } = {},
+) {
   const out: string[] = []
   const err: string[] = []
   const secrets = (h as Harness & { secrets?: ReturnType<typeof memorySecrets> }).secrets as ReturnType<
     typeof memorySecrets
   >
   let asked = 0
+  const questions: string[] = []
   const code = await runCli(
     argv,
     {
       isTerminal: o.terminal ?? true,
       out: (l) => out.push(l),
       err: (l) => err.push(l),
-      prompt: async () => {
+      prompt: async (q: string) => {
         asked++
-        return ''
+        questions.push(q)
+        return o.confirm ?? ''
       },
       readSecret: async () => {
         asked++
@@ -39,10 +54,10 @@ async function cli(argv: string[], o: { secret?: string; terminal?: boolean; pee
       sleep: async () => {},
       now: () => Date.now(),
     },
-    { TALOS_APP_HOME: (h as Harness).home, TALOS_APP_RELAY_URL: (h as Harness).relay.httpUrl },
-    { peer: { secrets, ...o.peer } },
+    { TALOS_APP_HOME: (h as Harness).home, TALOS_APP_RELAY_URL: (h as Harness).relay.httpUrl, ...o.env },
+    { peer: { secrets, ...o.peer }, ...(o.profile ? { peerAgentProfile: true } : {}) },
   )
-  return { code, out: out.join('\n'), err: err.join('\n'), asked }
+  return { code, out: out.join('\n'), err: err.join('\n'), asked, questions }
 }
 
 async function start() {
@@ -318,5 +333,226 @@ describe('hints that clear only the inbound side name --inbox-only', () => {
     const r = await cli(['peer', 'remove', 'work', '--inbox-only'])
     expect(r.code, r.err).toBe(0)
     expect(r.out).toContain('Removed only the inbox "work"')
+  })
+})
+
+describe('fleet links (#2093)', () => {
+  const OLD = 'https://relay.example.com/hook/peer/cn_old'
+  const NEW = 'https://other.example.com/hook/peer/cn_new'
+  const OLD_SECRET = `whsec_${Buffer.alloc(32, 3).toString('base64')}`
+  const AGENTS: Array<[string, { terminal?: boolean; profile?: boolean; env?: Record<string, string> }]> = [
+    ['the agent profile', { profile: true }],
+    ['CLAUDECODE in the environment', { env: { CLAUDECODE: '1' } }],
+    ['TALOS_APP_WORKER_NONCE in the environment', { env: { TALOS_APP_WORKER_NONCE: 'n1' } }],
+    ['not a terminal', { terminal: false }],
+  ]
+
+  /** A fleet link "work" at OLD with a stored secret, and a revoked mark in the ledger (a changed add would clear it). */
+  async function fleetLink(fleet = true) {
+    const hh = await start()
+    new ConfigFile(join(hh.home, 'config.json')).update((c) => ({
+      ...c,
+      peers: [
+        { name: 'work', url: OLD, daily_cap: 9, ...(fleet ? { fleet: true } : {}) },
+        { name: 'home', url: 'https://third.example.com/hook/peer/cn_t', daily_cap: 5 },
+      ],
+    }))
+    const secrets = (hh as unknown as { secrets: ReturnType<typeof memorySecrets> }).secrets
+    await secrets.set(PEER_SECRET_SERVICE, peerSecretAccount('work'), OLD_SECRET)
+    const hist = openHistory(paths(hh.home).historyDb)
+    new PeerLedger(hist.db).setRevoked('work', 5)
+    hist.close()
+    const file = join(hh.home, 'new.secret')
+    writeFileSync(file, `${FAKE_SECRET}\n`, { mode: 0o600 })
+    return { hh, secrets, file }
+  }
+  const revoked = (home: string) => {
+    const hist = openHistory(paths(home).historyDb)
+    try {
+      return new PeerLedger(hist.db).isRevoked('work')
+    } finally {
+      hist.close()
+    }
+  }
+  const bytes = (home: string) => readFileSync(join(home, 'config.json'), 'utf8')
+
+  test('an owner at a terminal who moves a fleet link types the new host, keeps the mark and is told', async () => {
+    const { secrets } = await fleetLink()
+    const r = await cli(['peer', 'add', 'work', '--url', NEW], { secret: FAKE_SECRET, confirm: 'other.example.com' })
+    expect(r.code, r.err).toBe(0)
+    expect(r.out).toContain(
+      'work is a fleet link. It will send to other.example.com from now on (it sent to relay.example.com).',
+    )
+    expect(r.questions).toEqual([
+      'Keep it a fleet link? Type the new host to keep the mark, or press Enter to move it without: ',
+    ])
+    expect(config().peers.find((p) => p.name === 'work')).toEqual({ name: 'work', url: NEW, daily_cap: 9, fleet: true })
+    expect(r.out).toContain(
+      'kept the fleet mark on work (it now sends to https://other.example.com/hook/peer/cn_new); run talos-app peer fleet work off to drop it',
+    )
+    expect(await secrets.get(PEER_SECRET_SERVICE, peerSecretAccount('work'))).toBe(FAKE_SECRET)
+  })
+
+  for (const answer of ['', 'yes', 'y', 'relay.example.com', 'OTHER.example.com.evil.test', 'other.example.com:444']) {
+    test(`a wrong answer (${JSON.stringify(answer)}) still moves the link, without the mark, and says so`, async () => {
+      const { secrets } = await fleetLink()
+      const r = await cli(['peer', 'add', 'work', '--url', NEW], { secret: FAKE_SECRET, confirm: answer })
+      expect(r.code, r.err).toBe(0)
+      expect(r.questions).toHaveLength(1)
+      expect(config().peers.find((p) => p.name === 'work')).toEqual({ name: 'work', url: NEW, daily_cap: 9 })
+      expect(r.out).toContain(
+        'work now sends to other.example.com; it is no longer a fleet link. Mark it again with talos-app peer fleet work on',
+      )
+      expect(r.out).not.toContain('kept the fleet mark')
+      expect(await secrets.get(PEER_SECRET_SERVICE, peerSecretAccount('work'))).toBe(FAKE_SECRET)
+    })
+  }
+
+  test('Enter moves a fleet link and reads and deletes its secret file', async () => {
+    const { hh, file } = await fleetLink()
+    const seen = new ConfigFile(join(hh.home, 'config.json')).load().peers.find((p) => p.name === 'work')
+    expect(seen?.fleet).toBe(true)
+    const r = await cli(['peer', 'add', 'work', '--url', NEW, '--secret-file', file], { confirm: '' })
+    expect(r.code, r.err).toBe(0)
+    expect(existsSync(file)).toBe(false)
+    expect('fleet' in (config().peers.find((p) => p.name === 'work') as object)).toBe(false)
+  })
+
+  test('the same address says nothing about the mark', async () => {
+    await fleetLink()
+    const r = await cli(['peer', 'add', 'work', '--url', OLD], { secret: FAKE_SECRET })
+    expect(r.code, r.err).toBe(0)
+    expect(config().peers.find((p) => p.name === 'work')?.fleet).toBe(true)
+    expect(r.out).not.toContain('fleet mark')
+    expect(r.questions).toEqual([])
+  })
+
+  for (const [label, how] of AGENTS) {
+    test(`moving a fleet link is refused when run by an agent (${label}), and nothing changes`, async () => {
+      const { hh, secrets, file } = await fleetLink()
+      const before = { cfg: bytes(hh.home), secrets: new Map(secrets.data) }
+      const r = await cli(['peer', 'add', 'work', '--url', NEW, '--secret-file', file], {
+        ...how,
+      })
+      expect(r.code).toBe(1)
+      expect(r.questions).toEqual([])
+      expect(r.err).toContain(
+        'work is a fleet link; only you, at the computer, can move it: run talos-app peer add work --url https://other.example.com/hook/peer/cn_new in your own terminal',
+      )
+      expect(bytes(hh.home)).toBe(before.cfg)
+      expect(secrets.data).toEqual(before.secrets)
+      expect(revoked(hh.home)).toBe(true)
+      expect(existsSync(file)).toBe(true)
+    })
+  }
+
+  test('CLAUDECODE alone (a terminal, no agent profile) also refuses the move', async () => {
+    const { hh, secrets } = await fleetLink()
+    const before = bytes(hh.home)
+    const r = await cli(['peer', 'add', 'work', '--url', NEW], {
+      secret: FAKE_SECRET,
+      env: { CLAUDECODE: '1' },
+    })
+    expect(r.code).toBe(1)
+    expect(r.err).toContain('is a fleet link')
+    expect(bytes(hh.home)).toBe(before)
+    expect(await secrets.get(PEER_SECRET_SERVICE, peerSecretAccount('work'))).toBe(OLD_SECRET)
+    expect(revoked(hh.home)).toBe(true)
+  })
+
+  test('an agent moving a link that is not a fleet link works as before', async () => {
+    const { hh, file } = await fleetLink(false)
+    const r = await cli(['peer', 'add', 'work', '--url', NEW, '--secret-file', file], { peer: { agent: true } })
+    expect(r.code, r.err).toBe(0)
+    expect(config().peers.find((p) => p.name === 'work')).toEqual({ name: 'work', url: NEW, daily_cap: 9 })
+    expect(revoked(hh.home)).toBe(false)
+  })
+
+  test('an agent re-adding a fleet link at the same address keeps the mark', async () => {
+    const { file } = await fleetLink()
+    const r = await cli(['peer', 'add', 'work', '--url', OLD, '--secret-file', file], { peer: { agent: true } })
+    expect(r.code, r.err).toBe(0)
+    expect(config().peers.find((p) => p.name === 'work')?.fleet).toBe(true)
+  })
+
+  test('peer fleet on and off change only that entry key, through the config writer', async () => {
+    const { hh } = await fleetLink(false)
+    const rev = config().rev
+    const rest = structuredClone(config())
+    const on = await cli(['peer', 'fleet', 'work', 'on'])
+    expect(on.code, on.err).toBe(0)
+    expect(on.out).toContain('the other machine needs the same mark on its link to this one')
+    expect(on.out).toContain('work')
+    const after = config()
+    expect(after.rev).toBe(rev + 1)
+    expect(after.peers.find((p) => p.name === 'work')?.fleet).toBe(true)
+    expect({ ...after, rev: 0, peers: after.peers.map((p) => ({ ...p, fleet: undefined })) }).toEqual({
+      ...rest,
+      rev: 0,
+      peers: rest.peers.map((p) => ({ ...p, fleet: undefined })),
+    })
+    expect(after.peers.find((p) => p.name === 'home')).toEqual(rest.peers.find((p) => p.name === 'home'))
+    const off = await cli(['peer', 'fleet', 'work', 'off'])
+    expect(off.code, off.err).toBe(0)
+    expect(off.out).toContain('the other machine needs the same mark on its link to this one')
+    expect(config().peers.find((p) => p.name === 'work')).toEqual({ name: 'work', url: OLD, daily_cap: 9 })
+    expect('fleet' in (config().peers.find((p) => p.name === 'work') as object)).toBe(false)
+    expect(config().rev).toBe(rev + 2)
+    expect(hh.home).toBeTruthy()
+  })
+
+  for (const [label, how] of AGENTS) {
+    test(`peer fleet is refused when run by an agent (${label}), and nothing is written`, async () => {
+      const { hh } = await fleetLink(false)
+      const before = bytes(hh.home)
+      const r = await cli(['peer', 'fleet', 'work', 'on'], how)
+      expect(r.code).toBe(1)
+      expect(bytes(hh.home)).toBe(before)
+      if (how.terminal !== false) expect(r.err).toContain('only you, at the computer, can mark a fleet link')
+    })
+  }
+
+  test('CLAUDECODE alone (a terminal) refuses peer fleet with the line', async () => {
+    const { hh } = await fleetLink(false)
+    const before = bytes(hh.home)
+    const r = await cli(['peer', 'fleet', 'work', 'on'], { env: { CLAUDECODE: '1' } })
+    expect(r.code).toBe(1)
+    expect(r.err).toContain('only you, at the computer, can mark a fleet link')
+    expect(bytes(hh.home)).toBe(before)
+  })
+
+  test('peer fleet refuses an unknown name, a bad word and a missing word', async () => {
+    const { hh } = await fleetLink(false)
+    const before = bytes(hh.home)
+    const unknown = await cli(['peer', 'fleet', 'nobody', 'on'])
+    expect(unknown.code).toBe(1)
+    expect(unknown.err).toContain('nobody')
+    expect((await cli(['peer', 'fleet', 'work', 'maybe'])).code).toBe(2)
+    expect((await cli(['peer', 'fleet', 'work'])).code).toBe(2)
+    expect(bytes(hh.home)).toBe(before)
+  })
+
+  test('peer fleet refuses any flag it does not use, with usage and nothing written', async () => {
+    const { hh, file } = await fleetLink(false)
+    const before = bytes(hh.home)
+    for (const flags of [
+      ['--secret-file', file],
+      ['--cap', '3'],
+      ['--url', NEW],
+      ['--name', 'x'],
+    ]) {
+      const r = await cli(['peer', 'fleet', 'work', 'on', ...flags])
+      expect(r.code, flags.join(' ')).toBe(2)
+      expect(r.err).toContain('talos-app peer fleet <name> on|off')
+    }
+    expect(bytes(hh.home)).toBe(before)
+    expect(existsSync(file)).toBe(true)
+  })
+
+  test('peer list shows fleet: yes or fleet: no on every link', async () => {
+    await fleetLink()
+    const rows = (await cli(['peer', 'list'])).out.split('\n')
+    expect(rows.find((l) => l.startsWith('work '))).toContain('fleet: yes')
+    expect(rows.find((l) => l.startsWith('home '))).toContain('fleet: no')
   })
 })

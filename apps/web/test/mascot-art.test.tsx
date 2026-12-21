@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// gate-reads: apps/web/public/brand/mascot/* apps/web/src/theme/app.css
 // A seasonal look plays only where its real art is shipped; never on phone widths; and the list of shipped stems
 // is the list of files under public/brand/mascot.
 import { existsSync, readdirSync, readFileSync } from 'node:fs'

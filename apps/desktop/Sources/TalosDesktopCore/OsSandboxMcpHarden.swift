@@ -342,8 +342,9 @@ public enum OsSandboxMcpHarden {
     // the disk folds some characters onto ASCII letters (a long s is an s), so a name is read only when it is plain ASCII
     if N.hasNonAscii(command) { return .why("its command has a character outside plain ASCII") }
     if args.contains(where: N.hasNonAscii) { return .why("an argument has a character outside plain ASCII") }
-    // a quote, a backslash, `;`, `<` and the like hide a name from the piece rules (`'sh'` is sh to a shell), so an argument holding one is not read at all
-    if args.contains(where: { $0.unicodeScalars.contains(where: N.shellMeta.contains) }) { return .why("an argument has a character a shell reads") }
+    // a quote, a backslash, `;`, `<` and the like hide a name from the piece rules (`'sh'` is sh to a shell), so an argument holding one is not read at all;
+    // a whole plain https address is read anyway, because none of its characters hides a name
+    if args.contains(where: { $0.unicodeScalars.contains(where: N.shellMeta.contains) && !N.isPlainHttpsURL($0) }) { return .why("an argument has a character a shell reads") }
     guard let found = resolveProgram(command, ctx) else { return .why("its command is not an absolute path or a program on a safe PATH") }
     let real = found.real
     if !outside(real, ctx.writable) || ctx.writable.contains(where: { OsSandboxFolder.fenceUnder(OsSandboxFolder.foldName(found.written), OsSandboxFolder.foldName($0)) }) {

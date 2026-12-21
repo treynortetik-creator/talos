@@ -1,3 +1,4 @@
+// gate-reads: scripts/*.test.ts
 // A file-level vi.setConfig replaces vitest.config.ts's budget, which is x TALOS_TEST_TIME_FACTOR (scripts/gate.sh). A flat
 // number there ignores the machine's factor: gate-push.test.ts (60 s), gate.test.ts and gate-fast.test.ts (30 s) timed out on a
 // loaded Mac at factor 3 (red at 94710fe, refused pushes 11-17). Every such budget scales: scaled(…) from the testkit, or x F.

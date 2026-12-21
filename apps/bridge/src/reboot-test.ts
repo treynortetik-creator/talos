@@ -49,6 +49,8 @@ export type RebootDeps = {
   reportDir: string
   /** What the printed unit runs. */
   unit: { bun: string; cli: string }
+  /** Where the owner installs the one-shot unit (~/.config/systemd/user/talos-reboot-test.service, or under XDG_CONFIG_HOME). */
+  installedUnitPath: string
 }
 
 type Check = { name: string; ok: boolean; detail: string; final?: boolean }
@@ -185,7 +187,10 @@ const slug = (s: string) =>
 export function rebootUnit(d: RebootDeps, home: string, machine: string): string {
   return `[Unit]
 Description=Talos reboot test (after the restart)
-After=${SUPERVISOR_UNIT} ${RELAY_UNIT} network-online.target
+# default.target is listed on purpose: a target waits on every unit it wants unless that unit already orders itself after the
+# target. The supervisor orders itself after default.target, and this unit waits on the supervisor, so without this line
+# systemd finds an ordering cycle at boot and deletes this unit's start job.
+After=default.target ${SUPERVISOR_UNIT} ${RELAY_UNIT} network-online.target
 
 [Service]
 Type=oneshot
@@ -197,6 +202,26 @@ TimeoutStartSec=${DEFAULT_WAIT_S + 120}
 [Install]
 WantedBy=default.target
 `
+}
+
+/** A warning when the owner's installed unit differs from what `unit` prints now (nothing regenerates it); undefined otherwise. */
+function staleInstalledUnit(d: RebootDeps, home: string, machine: string): string | undefined {
+  let have: string
+  try {
+    have = readFileSync(d.installedUnitPath, 'utf8')
+  } catch {
+    return undefined
+  }
+  let want: string
+  try {
+    want = rebootUnit(d, home, machine)
+  } catch {
+    return undefined
+  }
+  if (have.trim() === want.trim()) return undefined
+  // The path the unit was read from (XDG_CONFIG_HOME may move it), single-quoted for the shell.
+  const to = `'${d.installedUnitPath.replaceAll("'", "'\\''")}'`
+  return `talos-app reboot-test: the installed after-boot unit is out of date (an old one can fail to start at boot); refresh it with: talos-app reboot-test unit > ${to} && systemctl --user daemon-reload`
 }
 
 export async function cmdRebootTest(
@@ -238,6 +263,8 @@ export async function cmdRebootTest(
       relay_local: word(await p.unitActive(RELAY_UNIT)),
       main: readMain(env.home)?.line ?? 'none',
     }
+    const stale = staleInstalledUnit(deps, env.home, machine)
+    if (stale) io.err(stale)
     const marker: Marker = { v: 1, machine, armed_at: io.now(), boot_id: p.bootId(), before: state }
     mkdirSync(join(env.home, 'run'), { recursive: true })
     writeFileAtomic(markerPath, `${JSON.stringify(marker)}\n`, 0o600)
@@ -350,6 +377,10 @@ export function defaultRebootDeps(env: BridgeEnv): RebootDeps {
     },
     machine: process.env.TALOS_MACHINE,
     reportDir: process.env.TALOS_REBOOT_REPORT_DIR || join(homedir(), 'Talos-shared', 'reviews', 'reboot-test'),
+    installedUnitPath: join(
+      process.env.XDG_CONFIG_HOME || join(homedir(), '.config'),
+      'systemd/user/talos-reboot-test.service',
+    ),
     unit: { bun: process.execPath, cli: join(dirname(fileURLToPath(import.meta.url)), 'cli.ts') },
   }
 }

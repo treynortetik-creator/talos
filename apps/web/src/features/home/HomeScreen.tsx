@@ -1,6 +1,6 @@
 // The Needs-you home (spec 8.2). Tabs, grouped rows, long-press menu, "What did I miss?" chip, "Ask {agent}" FAB.
-import type { ThreadStatusT } from '@talos-app/protocol'
-import { ownValue } from '@talos-app/protocol'
+import type { CardT, ThreadStatusT } from '@talos-app/protocol'
+import { LEGACY_TOO_LONG_BODY, ownValue, PERMISSION_TOO_LONG_BODY } from '@talos-app/protocol'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { NavigateFunction } from 'react-router'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
@@ -27,6 +27,7 @@ import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
 import { BugHeaderButton } from '../bugreport/BugButton.tsx'
 import { isAltered, killedWord, resultOverdue } from '../cards/logic.ts'
 import { NavScope } from '../cards/nav.tsx'
+import { talosToolWordsOf } from '../cards/talosToolWords.ts'
 import { revealHidden, useNow, useRelayNow } from '../cards/util.ts'
 import type { HomeScreenProps } from '../contracts.ts'
 import { HealthBanner } from '../health/HealthBanner.tsx'
@@ -99,9 +100,36 @@ function rowStatus(row: HomeRow, nowMs: number): Status {
   return { word: 'Ready', tone: 'text-ok' }
 }
 
+/** "2 lines: " goes first, so a long first line cannot clip the flag off the row and let a harmless first line stand in for the whole call. */
+function withLineCount(lines: string[]): string | undefined {
+  const shown = lines.filter((l) => l.trim() !== '').map((l) => l.trim())
+  if (shown.length === 0) return undefined
+  return shown.length > 1 ? `${shown.length} lines: ${shown[0]}` : shown[0]
+}
+
+/** What a tool-permission card asks to run, on one line: the command when the call carries one, else the call's first line. More lines are counted up front. */
+function permissionCallLine(card: CardT): string | undefined {
+  if (card.kind !== 'permission') return undefined
+  const body = card.body ?? ''
+  if (body === '' || body === PERMISSION_TOO_LONG_BODY || body === LEGACY_TOO_LONG_BODY) return undefined
+  const words = talosToolWordsOf(card)
+  if (words) return withLineCount(words.lines)
+  let text = body
+  try {
+    const input = JSON.parse(body)
+    if (input && typeof input.command === 'string' && input.command.trim()) text = input.command
+  } catch {
+    // a shortened preview is not JSON: its own first line is the call
+  }
+  return withLineCount(text.split('\n'))
+}
+
 function rowReason(row: HomeRow): string {
   if (row.kind === 'card') {
     const { card } = row
+    const call = card.state === 'pending' && isAltered(card) ? undefined : permissionCallLine(card)
+    if (call && card.state === 'failed' && card.result?.text) return revealHidden(`${call}: ${card.result.text}`)
+    if (call) return revealHidden(call)
     if (card.state === 'pending' && isAltered(card)) return 'Altered in transit. Do not approve.'
     if (card.state === 'pending')
       return revealHidden(card.summary ?? card.destination[0]?.value ?? `${card.primary_label}?`)

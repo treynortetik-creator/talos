@@ -64,6 +64,64 @@ struct DeafThreadIntegrationTests {
     #expect(log.all.first?.text == words)
   }
 
+  /// Five minutes of refusals alert the owner on the thread he reads, once, with plain words (#2105: the quiet line in the stuck thread
+  /// alone went unseen for three hours). The alert is a post of its own, apart from the stuck thread's notices.
+  @Test func aRunThatReachesNeedsYouAlertsTheOwnerOnceOnTheDefaultThread() throws {
+    let r = try WorkerRig(scenario: "worker-real.sh", extraEnv: ["FAKE_REAL_START": "screen:unknown-menu-under-box"])
+    defer { r.teardown() }
+    let alerts = AlertSpy()
+    r.mgr.postAlert = { thread, text in
+      alerts.add(thread, text)
+      return .sent
+    }
+    r.mgr.tune { $0.deafAfter = (1.5, 4, 1.5) }
+    r.mgr.startTicking()
+    try r.wake("trip")
+    #expect(r.wait(15) { alerts.all.count == 1 }, "\(alerts.all) \(r.mgr.needsYou()) \(r.why("trip"))")
+    let a = alerts.all.first
+    #expect(a?.text.hasPrefix("Needs you: Talos has not been able to send anything to the") == true, "\(String(describing: a))")
+    #expect(a?.thread == "general")
+    usleep(3_000_000)  // timing-ok: nothing more may come
+    #expect(alerts.all.count == 1, "once per run: \(alerts.all)")
+  }
+
+  /// R1-2: the alert goes where the Mac's other owner lines go (the notify thread, else the app's default one: `alertThread`).
+  @Test func theAlertGoesToTheThreadTheMacsOtherOwnerLinesUse() throws {
+    let r = try WorkerRig(scenario: "worker-real.sh", extraEnv: ["FAKE_REAL_START": "screen:unknown-menu-under-box"])
+    defer { r.teardown() }
+    let alerts = AlertSpy()
+    r.mgr.postAlert = { thread, text in
+      alerts.add(thread, text)
+      return .sent
+    }
+    r.mgr.alertThread = { "ops-room" }
+    r.mgr.tune { $0.deafAfter = (1.5, 4, 1.5) }
+    r.mgr.startTicking()
+    try r.wake("trip")
+    #expect(r.wait(15) { alerts.all.count == 1 }, "\(alerts.all) \(r.mgr.needsYou()) \(r.why("trip"))")
+    #expect(alerts.all.first?.thread == "ops-room", "\(alerts.all)")
+  }
+
+  /// R1-2: a post that keeps failing is tried 3 times in a run, then given up on.
+  @Test func aFailingAlertIsTriedThreeTimesAndThenLeftAlone() throws {
+    let r = try WorkerRig(scenario: "worker-real.sh", extraEnv: ["FAKE_REAL_START": "screen:unknown-menu-under-box"])
+    defer { r.teardown() }
+    let alerts = AlertSpy()
+    r.mgr.postAlert = { thread, text in
+      alerts.add(thread, text)
+      return .failed
+    }
+    r.mgr.tune {
+      $0.deafAfter = (1.5, 4, 1.5)
+      $0.deafAlertRetry = 1
+    }
+    r.mgr.startTicking()
+    try r.wake("trip")
+    #expect(r.wait(25) { alerts.all.count == 3 }, "\(alerts.all.count) \(r.mgr.needsYou()) \(r.why("trip"))")
+    usleep(5_000_000)  // timing-ok: a fourth post would come within a few retries
+    #expect(alerts.all.count == 3, "stops after 3: \(alerts.all.count)")
+  }
+
   /// A thread that flaps (deaf, fine, deaf again within the debounce): one line pair per 10 minutes, but Needs you comes back at once.
   @Test func aThreadThatFlapsIsToldOncePerDebounceAndStaysFlagged() throws {
     let s1 = TestTemp.base + "talos-deaf-flap1-\(UUID().uuidString.prefix(6))"
@@ -195,4 +253,12 @@ struct DeafThreadIntegrationTests {
     child.waitUntilExit()
     #expect(waitUntil(timeout: Double(lifetime) + 20 * waitScale, exact: true) { ours().isEmpty }, "the task ended by itself: \(ours())")
   }
+}
+
+/// The owner's alert posts a run made, in order.
+final class AlertSpy: @unchecked Sendable {
+  private let lock = NSLock()
+  private var items: [(thread: String, text: String)] = []
+  func add(_ thread: String, _ text: String) { lock.lock(); items.append((thread, text)); lock.unlock() }
+  var all: [(thread: String, text: String)] { lock.lock(); defer { lock.unlock() }; return items }
 }

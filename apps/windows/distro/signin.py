@@ -143,6 +143,20 @@ def end_child(pid):
         time.sleep(0.05)
 
 
+def exit_code(pid):
+    """The child's exit code (128 + signal when a signal ended it), waiting at most 3 s for it; None when unknown."""
+    end = time.time() + 3.0
+    while time.time() < end:
+        try:
+            done, status = os.waitpid(pid, os.WNOHANG)
+        except ChildProcessError:
+            return None
+        if done:
+            return os.WEXITSTATUS(status) if os.WIFEXITED(status) else 128 + os.WTERMSIG(status)
+        time.sleep(0.02)
+    return None
+
+
 def plain(raw):
     return ANSI.sub(b"", raw).decode("utf8", "replace")
 
@@ -274,7 +288,12 @@ def main():
         if not url:
             fail("no_link", "Claude Code did not give a sign-in link. Try again in a minute.")
         say("url", url=url.group(1))
-        read_until(10, lambda t: "code" in t.lower() and ">" in t)
+        prompted = read_until(10, lambda t: "code" in t.lower() and ">" in t)
+        if prompted is None:
+            # Claude Code's output ended before any code prompt: it has exited, so nothing can take a code (#836)
+            code = exit_code(pid)
+            fail("other", "The sign-in ended before it asked for a code%s. Try again." % (
+                "" if code is None else " (exit code %d)" % code))
         warmer = warm(WARM_HOSTS, fd)
         say("code")
         # at most CODE_WAIT_S for her to sign in and paste; the tray closing ends stdin, which ends this too

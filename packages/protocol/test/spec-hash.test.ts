@@ -1,3 +1,4 @@
+// gate-reads: packages/protocol/fixtures/spec-hash/vectors.json
 // specHash (spec-hash.ts) against the shared vectors (fixtures/spec-hash/vectors.json), which the Mac's twin reads too; and the
 // two WorkerLaunched fields that keep it.
 import { readFileSync } from 'node:fs'

@@ -7,6 +7,47 @@ const windowWords = (ms: number): string => {
   return `${n} ${unit}${n === 1 ? '' : 's'}`
 }
 
+/** A plan usage limit a turn ran into: the rejected `rate_limit_event`'s reset (epoch seconds) and kind, when the stream carried one. */
+export type UsageLimitHit = { resetsAt?: number; type?: string }
+
+const LIMIT_KIND: Record<string, string> = {
+  five_hour: 'the 5-hour',
+  seven_day: 'the weekly',
+  seven_day_opus: 'the weekly Opus',
+  seven_day_sonnet: 'the weekly Sonnet',
+}
+
+/** The usage limit a `rate_limit_event` message reports, when it is a rejected one with no extra usage to carry on: reset time and kind are numbers and a fixed name, never text. */
+export function limitFromEvent(m: { type?: unknown; rate_limit_info?: unknown }): UsageLimitHit | undefined {
+  if (m.type !== 'rate_limit_event') return undefined
+  const i = (m.rate_limit_info ?? {}) as {
+    status?: unknown
+    resetsAt?: unknown
+    rateLimitType?: unknown
+    overageStatus?: unknown
+  }
+  if (i.status !== 'rejected' || i.overageStatus === 'allowed') return undefined
+  return {
+    ...(typeof i.resetsAt === 'number' && Number.isFinite(i.resetsAt) ? { resetsAt: i.resetsAt } : {}),
+    ...(typeof i.rateLimitType === 'string' ? { type: i.rateLimitType } : {}),
+  }
+}
+
+/** Whether a success-shaped 429 result is the plan's usage limit, not a short pause: a rejected event was seen, or Claude's own words say so. */
+export function isUsageLimit(result: { result?: unknown; errors?: unknown }, hit: UsageLimitHit | undefined): boolean {
+  if (hit) return true
+  const texts = [result.result, ...(Array.isArray(result.errors) ? result.errors : [])]
+  return texts.some((t) => typeof t === 'string' && /hit your (?:\w+ )?limit|usage limit/i.test(t))
+}
+
+/** "the 5-hour limit is reached; it resets in about 4 hours." Fixed words and numbers only. */
+export function usageLimitWords(hit: UsageLimitHit | undefined, nowMs: number): string {
+  const kind = (hit?.type && LIMIT_KIND[hit.type]) || "your plan's usage"
+  const left = hit?.resetsAt !== undefined ? hit.resetsAt * 1000 - nowMs : Number.NaN
+  const when = Number.isFinite(left) && left > 0 ? `It resets in about ${windowWords(left)}.` : 'It resets later.'
+  return `${kind} limit is reached. ${when} Sending a message before then will fail the same way.`
+}
+
 export const STOP_LINE = {
   /** An open AskUserQuestion that no card on the phone shows (tool-prompt cards off): it waits at the terminal. */
   ask: (agent: string) => `${agent} is asking you something at its terminal. Open it to answer.`,
@@ -71,6 +112,7 @@ export const STOP_CARD = {
  */
 export const MAIN_AGENT = 'The main agent'
 export const MAIN_ERROR_LINE = {
+  usage: (hit: UsageLimitHit | undefined, nowMs: number) => `${MAIN_AGENT} stopped: ${usageLimitWords(hit, nowMs)}`,
   refusal: `${MAIN_AGENT} stopped: Claude's safety filter refused its last reply. Asking again will usually stop the same way. Open its terminal to look.`,
   too_big: `${MAIN_AGENT} stopped: the conversation or a file in it is too big for Claude to take. Open its terminal to start fresh.`,
   servers: `${MAIN_AGENT} stopped: Claude's servers had a problem. That is usually temporary. Send it a message here to carry on, or open its terminal.`,

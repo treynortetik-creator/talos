@@ -36,6 +36,8 @@ CREATE INDEX IF NOT EXISTS messages_noseq ON messages(thread_id, ord) WHERE seq 
 CREATE INDEX IF NOT EXISTS messages_author_time ON messages(thread_id, author, created_at);
 -- files.sent (files/sent.ts): every thread's messages newest first, read in index order, never sorted per page
 CREATE INDEX IF NOT EXISTS messages_time ON messages(created_at, id);
+-- files.sent: the same walk by instant (created_at may carry any UTC offset), so order and cursor never sort per page
+CREATE INDEX IF NOT EXISTS messages_instant ON messages(julianday(created_at), id);
 CREATE TABLE IF NOT EXISTS seen_ids (id TEXT PRIMARY KEY, at INTEGER NOT NULL, outcome TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS cards (
   id TEXT PRIMARY KEY,

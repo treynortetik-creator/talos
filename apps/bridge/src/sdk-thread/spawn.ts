@@ -1,4 +1,4 @@
-// Ported from t3code apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts, commit a22a4f9b, and the watcher's PATH prefix from commit 0fa3c084 (MIT, Copyright (c) 2026 T3 Tools Inc.; licence text: THIRD_PARTY_NOTICES.md)
+// Ported from t3code apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts, commit a22a4f9b, the watcher's PATH prefix from commit 0fa3c084, and the CLI marker from commit 8c9654f3 (MIT, Copyright (c) 2026 T3 Tools Inc.; licence text: THIRD_PARTY_NOTICES.md)
 // How an SDK session's child is started: through the SDK's own `spawnClaudeCodeProcess` option, DETACHED, so the child leads its
 // own process group. That is what the hub's proof needs (the pid of a process in the child's group must equal the entry's
 // `pane_pid`, hub/server.ts checkWorkerProof) and what a stop needs (one signal reaches the child and everything under it).
@@ -7,8 +7,11 @@
 //
 // Two things beyond the group, from T3's spawnClaudeProcessGroup (kept in its order, with plain async in place of Effect):
 // a watcher in the group that ends it when the pipe only this process holds is closed (so a crash of the bridge leaves no child
-// behind), and the recording of what the child starts (descendants.ts), for the jobs that leave the group.
+// behind), and the recording of what the child starts (descendants.ts), for the jobs that leave the group. Every child also gets a
+// marker of its own in its environment (TALOS_SDK_CLI=<uuid>, new for each spawn): a job that left before it was recorded is found by it
+// when the child has ended (marked.ts).
 import { type ChildProcess, spawn as nodeSpawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import type { SpawnedProcess, SpawnOptions } from '@anthropic-ai/claude-agent-sdk'
 import { processGroup, processStartTime } from '../proc-identity.ts'
 import { signalOwnGroup, systemIdentity } from '../supervisor/proc.ts'
@@ -51,6 +54,9 @@ const GROUP_WATCH_SCRIPT = [
 /** The child, its pid (which is also its group id) and its start time; `pid` is null when the spawn itself failed (the SDK then reports the error). */
 export type Spawned = { proc: SpawnedProcess; pid: number | null; start: string | null } & StartDiag
 
+/** The name of the variable that carries a child's marker. */
+export const CLI_MARKER_ENV = 'TALOS_SDK_CLI'
+
 /** A shell function exported through the environment (`BASH_FUNC_<name>%%`) could take over `kill`, `cd` or `read` in the watcher: none is passed on. */
 function cleanEnv(env: NodeJS.ProcessEnv | undefined): NodeJS.ProcessEnv | undefined {
   if (!env) return env
@@ -60,11 +66,12 @@ function cleanEnv(env: NodeJS.ProcessEnv | undefined): NodeJS.ProcessEnv | undef
 export function spawnDetached(o: SpawnOptions, d: SpawnDeps = {}): Spawned {
   // Relative to this process's cwd, as a native cwd is; the `./` keeps CDPATH out of it.
   const cwd = o.cwd ?? '.'
+  const markerId = randomUUID() // never taken from the caller: a value it sets is overwritten
   const child: ChildProcess = (d.spawn ?? nodeSpawn)(
     '/bin/sh',
     ['-c', GROUP_WATCH_SCRIPT, 'talos-sdk-child', cwd.startsWith('/') ? cwd : `./${cwd}`, o.command, ...o.args],
     {
-      env: cleanEnv(o.env as NodeJS.ProcessEnv),
+      env: { ...cleanEnv((o.env ?? process.env) as NodeJS.ProcessEnv), [CLI_MARKER_ENV]: markerId },
       stdio: ['pipe', 'pipe', 'pipe', 'pipe', 'pipe'],
       detached: true,
       ...(o.signal ? { signal: o.signal } : {}),
@@ -121,7 +128,7 @@ export function spawnDetached(o: SpawnOptions, d: SpawnDeps = {}): Spawned {
     if (d.allowLaunch && !d.allowLaunch()) gate?.end()
     else if (start === null) child.kill('SIGKILL')
     else if (child.exitCode === null && child.signalCode === null) {
-      watch.track(pid, start, d.audit, d.reportCleanupProblem)
+      watch.track(pid, start, d.audit, d.reportCleanupProblem, `${CLI_MARKER_ENV}=${markerId}`)
       gate?.end('ready\n')
     }
   })

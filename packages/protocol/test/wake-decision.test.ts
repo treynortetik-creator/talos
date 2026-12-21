@@ -1,3 +1,4 @@
+// gate-reads: packages/protocol/fixtures/wake-decision/*
 // The reader-side checks on a thread's wake file (wake-decision.ts). Same-uid code can write `workers/<id>/wake`, so the reader
 // (the Mac's WorkerWakes.takeWakes, the Linux supervisor's takeWake) is the place of record: freshness by `at`, the reader's own
 // gap and hourly cap on restart and fresh, fresh only when idle, and a notice for every control it carries out. The vectors in

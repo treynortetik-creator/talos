@@ -140,6 +140,13 @@ export async function runDoctorChecks(
     : resolveClaudeLaunch(env, raw)
   const readiness = deps.readReadiness ? await deps.readReadiness(env, raw) : await readLaunchReadiness(env, launch)
   checks.push(...readinessChecks(readiness))
+  // a claude_path that leads nowhere (#2090): the lookup is the launch's, so a sandboxed test never scans the real PATH
+  const claudePath = await (await import('./doctor-claude-path.ts')).claudePathCheck(env, launch.lookup, {
+    launchEnv: launch.launchEnv,
+    ...(deps.platform ? { platform: deps.platform } : {}),
+    ...(deps.wsl?.wsl !== undefined ? { wsl: deps.wsl.wsl } : {}),
+  })
+  if (claudePath) checks.push(claudePath)
   const agentDir = opts.agentDir ? resolve(opts.agentDir) : process.cwd()
   // start refuses such a folder unless --no-kit, so the doctor fails it unless told the same: the bridge alone, with none of
   // Talos around it

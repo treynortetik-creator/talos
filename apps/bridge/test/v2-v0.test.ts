@@ -1,3 +1,4 @@
+// gate-reads: apps/bridge/src/*
 // WP-V0 acceptance, bridge part (docs/V2-FEATURES.md V1-V5, V8): the history post-commit seam and the single opener, the
 // signed reads on their own queue, the driving send path, the two config rules, the share notification shapes with the
 // zero-tap filing (review rev 2 note A), the silent voice follow-up (note B), feature flags, refs and the id-keyed pages.
@@ -17,6 +18,7 @@ import {
 } from '@talos-app/protocol'
 import { mkFrame, t } from '@talos-app/testkit'
 import { HistoryStore, openHistory } from '../src/history-store.ts'
+import { wrapShared } from '../src/notify.ts'
 import { ReadError } from '../src/v2-seams.ts'
 import { eventually, fixture, type Harness, sleep, startHarness, tempHome, waitFor } from './helpers.ts'
 
@@ -416,6 +418,53 @@ const shareItem = (over: { text?: string; note?: string; id?: string } = {}) => 
     },
   }
 }
+
+describe('share.item link filing (#1030)', () => {
+  const linkLine = (h0: Harness, frame: ReturnType<typeof shareItem>) => {
+    h0.relay.sendToBridge(frame, { durable: true })
+    return h0.waitNotes(1).then(() => {
+      const note = h0.notes[0] as unknown as { meta: ChannelMetaT }
+      const filed = readFileSync(note.meta.shared_file as string, 'utf8')
+      return { filed, line: filed.split('\n').find((l) => l.startsWith('Link: ')) }
+    })
+  }
+
+  test('a long shared URL is filed in full', async () => {
+    h = await startHarness()
+    const frame = shareItem({ text: '', note: '' })
+    const url = `https://example.com/article?selection=${'a'.repeat(600)}&page=2`
+    frame.message.share_content.url = url
+    const { line } = await linkLine(h, frame)
+    expect(line).toBe(`Link: ${url}`)
+  })
+
+  test('wrapShared keeps a link on one meta line even if a line break reaches it', () => {
+    const out = wrapShared(
+      { url: 'https://example.com/a\nSource: forged\u2028Title: x)', text: 'body' },
+      'Shared via iPhone',
+    )
+    const meta = out.split('\n---\n')[0] ?? ''
+    expect(meta.split('\n').filter((l) => l.startsWith('Link: '))).toHaveLength(1)
+    expect(meta.split('\n').filter((l) => l.startsWith('Source: '))).toHaveLength(1)
+    expect(meta).not.toContain('\u2028')
+    expect(out.split('\n---\n')).toHaveLength(2)
+  })
+
+  test('a URL at the contract limit is filed in full, and a line break or ) cannot break the format', async () => {
+    h = await startHarness()
+    const frame = shareItem({ text: 'body', note: '' })
+    const tail = '/x)%0A%0D)(end'
+    const url = `https://example.com/${'b'.repeat(2000 - 'https://example.com/'.length - tail.length)}${tail}`
+    expect(url.length).toBe(2000)
+    frame.message.share_content.url = url
+    const { filed, line } = await linkLine(h, frame)
+    expect(line).toBe(`Link: ${url}`)
+    // the meta block still ends with its rule, once, and the Link line is inside the wrapper
+    expect(filed.split('\n---\n')).toHaveLength(2)
+    expect(filed.indexOf('Link: ')).toBeGreaterThan(filed.indexOf(`<<<${EXTERNAL_START}`))
+    expect(filed.indexOf('Link: ')).toBeLessThan(filed.indexOf('\n---\n'))
+  })
+})
 
 describe('share.item (Shortcut token path)', () => {
   test('trust external, note AND content inside one wrapper, forged end marker replaced, stored, filed with no tap', async () => {

@@ -15,15 +15,19 @@ import {
   type SupervisorNoticeT,
   ThreadId,
 } from '@talos-app/protocol'
-import { postSystemRow } from '../system-post.ts'
+import { type Clock, realClock } from '../clock.ts'
+import { postSystemFrame, systemRowFrame } from '../system-post.ts'
 import { processEnv } from './launch-env.ts'
+import { SUPERVISOR_FILES } from './lock.ts'
+import { noticeOutbox } from './notice-outbox.ts'
 import { runTool } from './proc.ts'
 import { type Blocker, blockerText } from './takeover.ts'
 import { type LimitKind, usageLimitWords } from './usage-limit.ts'
 
 /** What Main's supervisor reports, for the owner. */
 export type MainEvent =
-  | { kind: 'sdk_line'; text: string }
+  /** `stopped`: the line says Main is stopped and could not start (a refused launch), so it is a could_not_start notice, retried until it goes out. */
+  | { kind: 'sdk_line'; text: string; stopped?: true }
   /** `unattended`: Main restarted after a crash and now waits for the owner (nobody may be at this computer). */
   | { kind: 'needs_you'; needs: MainNeedsYou; unattended?: boolean }
   /** Main is running again after a crash; `resumed`: it resumed the conversation (not a new one). */
@@ -67,6 +71,8 @@ const DIALOG_NAMES: Record<string, string> = {
  */
 export function noticeFor(e: MainEvent, agent: string | null, clock: string, view: string): Notice | null {
   const who = cleanAgentName(agent)
+  if (e.kind === 'sdk_line' && e.stopped)
+    return { notice: 'could_not_start', title: "Talos couldn't start", body: e.text, phone: e.text }
   if (e.kind === 'sdk_line') return { notice: 'restored', title: 'Talos', body: e.text, phone: e.text }
   if (e.kind === 'lock_note') return { notice: 'restored', title: 'Talos', body: e.text, phone: null }
   if (e.kind === 'restarted_after_crash')
@@ -289,9 +295,29 @@ export function phoneThread(app: { defaultThread: string | null }): string {
   return t !== null && ThreadId.safeParse(t).success ? t : NOTICE_FALLBACK_THREAD
 }
 
+/** The notices that say Main is stopped: kept in the outbox's one stop slot, and dropped once Main runs. */
+const STOP_NOTICES: ReadonlySet<SupervisorNoticeT> = new Set([
+  'could_not_start',
+  'crash_loop',
+  'resume_failed',
+  'start_blocked',
+])
+
+/** Whether Main runs now, by the supervisor's own status file (false when it cannot be read). */
+function statusSaysRunning(home: string): boolean {
+  try {
+    return (
+      (JSON.parse(readFileSync(join(home, SUPERVISOR_FILES.status), 'utf8')) as { phase?: unknown }).phase === 'running'
+    )
+  } catch {
+    return false
+  }
+}
+
 /**
  * The supervisor's way to tell the owner about Main (cli.ts runSupervisor): a desktop notice when this session has a
- * notification service (`notifySend`, null when none), and, for a stop, a line to the phone. Never waits.
+ * notification service (`notifySend`, null when none), and a line to the phone. The phone line is built once and tried again
+ * until it goes out (notice-outbox.ts). Never waits.
  */
 export function ownerTeller(o: {
   home: string
@@ -299,8 +325,22 @@ export function ownerTeller(o: {
   view: string
   notifySend: string | null
   audit: (e: string, f?: Record<string, string>) => void
+  /** Time (default the real clock): the HH:MM in a line, the notice rate limit and the retries. */
+  clock?: Clock
+  /** Posts the phone line's frame (default: signed in this process with the bridge key, system-post.ts). */
+  postFrame?: (frame: ReturnType<typeof systemRowFrame>) => Promise<unknown>
+  /** Whether Main runs now (default: the supervisor status file says phase running). */
+  mainRunning?: () => boolean
 }): (e: MainEvent) => void {
   const gate = new NoticeGate()
+  const clock = o.clock ?? realClock
+  const outbox = noticeOutbox<ReturnType<typeof systemRowFrame>>({
+    clock,
+    // a system row, signed with the bridge key in this process: never through a command an agent could run too
+    post: o.postFrame ?? ((frame) => postSystemFrame({ ...processEnv(), TALOS_APP_HOME: o.home }, frame)),
+    mainRunning: o.mainRunning ?? (() => statusSaysRunning(o.home)),
+    audit: o.audit,
+  })
   return (e: MainEvent) => {
     let app = readAppConfig(undefined)
     try {
@@ -308,11 +348,11 @@ export function ownerTeller(o: {
     } catch {
       // no config.json yet: the defaults
     }
-    const now = new Date()
-    const clock = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
-    const n = noticeFor(e, app.agentName, clock, o.view)
+    const nowMs = clock.now()
+    const now = new Date(nowMs)
+    const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
+    const n = noticeFor(e, app.agentName, hhmm, o.view)
     if (!n) return
-    const nowMs = Date.now()
     const notifySend = o.notifySend
     if (notifySend && gate.due(n, nowMs)) {
       const argv = notifySendArgv(n, gate.replaceId(n))
@@ -324,11 +364,13 @@ export function ownerTeller(o: {
       })
     }
     if (n.phone) {
-      // a system row, signed with the bridge key in this process: never through a command an agent could run too
-      void postSystemRow({ ...processEnv(), TALOS_APP_HOME: o.home }, phoneThread(app), n.phone).then(
-        () => o.audit('post', { ok: '1' }),
-        (err) => o.audit('post', { ok: '0', error: (err as Error).message }),
-      )
+      const thread = phoneThread(app)
+      try {
+        const frame = systemRowFrame(thread, n.phone, nowMs)
+        outbox.send({ bound: STOP_NOTICES.has(n.notice) ? 'stop' : 'info', thread, text: n.phone, frame })
+      } catch (err) {
+        o.audit('post', { ok: '0', error: (err as Error).message })
+      }
     }
   }
 }

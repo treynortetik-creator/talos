@@ -1,24 +1,40 @@
 // The Files pane: a look at the thread's folder on the Mac, which can add a file (FilesUpload.tsx) but never change one. A tree (folders open in place; a filter keeps the matches
-// in every folder listed so far) and a viewer: Markdown rendered, any other text with line numbers, an image previewed, and
+// in every folder listed so far) and a viewer: Markdown rendered, any other text with line numbers, an image previewed, a PDF opened in the page viewer, and
 // anything else named for what it is. In the pane column the two sit side by side; in the phone's sheet one shows at a time.
-import { type AttachmentRefT, FILES_WORDING } from '@talos-app/protocol'
-import { Fragment, type KeyboardEvent, useMemo, useRef, useState } from 'react'
+import { type AttachmentRefT, FILES_TEXT_CHUNK, FILES_TEXT_MAX, FILES_WORDING } from '@talos-app/protocol'
+import {
+  type Dispatch,
+  Fragment,
+  type KeyboardEvent,
+  type SetStateAction,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
+import { useInRouterContext } from 'react-router'
 import { cn } from '../../ui/cn.ts'
 import { IconBack, IconChevron, IconFile } from '../../ui/icons.tsx'
 import { searchBoxKeys } from '../../ui/keys.ts'
+import { Link } from '../../ui/link.tsx'
+import { prefillComposer } from '../composer/composerStore.ts'
 import { DelimitedTable } from '../threads/DelimitedTable.tsx'
 import { Markdown } from '../threads/Markdown.tsx'
 import { seg } from '../threads/MarkdownFileCard.tsx'
 import { MediaStatus } from '../threads/MediaStatus.tsx'
 import { MD_TEXT } from '../threads/markdownViewerText.ts'
-import { removedAfterDays, useMediaSrc } from '../threads/media.ts'
+import { mediaUrl, removedAfterDays, useMediaGate, useMediaSrc } from '../threads/media.ts'
+import { PdfPreview } from '../threads/PdfPreview.tsx'
 import { parseDelimited } from '../threads/textFile.ts'
 import { CodeView } from './CodeView.tsx'
 import { type FilesUploader, UploadBar, useFilesUpload } from './FilesUpload.tsx'
+import { MENTION_TEXT, mentionText } from './mention.ts'
 import { dirAt, FILES_TEXT, type FilesBrowser, type Row } from './useFilesBrowser.ts'
 
 const isMarkdown = (path: string) => /\.(md|markdown|mdx)$/i.test(path)
 const delimiter = (path: string) => (/\.tsv$/i.test(path) ? '\t' : /\.csv$/i.test(path) ? ',' : null)
+/** Lines of a chunked text that are complete: a chunk ends at a code point, so a last line without its newline may be cut. */
+const fullLines = (t: string) => countLines(t) - (t !== '' && !t.endsWith('\n') ? 1 : 0)
 const countLines = (t: string) => t.split('\n').length - (t.endsWith('\n') ? 1 : 0)
 const sizeText = (n: number) =>
   n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`
@@ -27,6 +43,9 @@ export function FilesPane({ b, layout, line }: { b: FilesBrowser; layout: 'pane'
   const showViewer = layout === 'pane' || b.viewing !== null
   const showTree = layout === 'pane' || b.viewing === null
   const u = useFilesUpload(b)
+  // The files mentioned since this folder opened: the chat is another screen, so the tap says where the words went. It lives
+  // here, not in the tree, which the phone's sheet unmounts while a file is open.
+  const [added, setAdded] = useState<string[]>([])
   return (
     <div className={cn('flex min-h-0 flex-1', layout === 'pane' ? 'flex-row' : 'flex-col')}>
       {showTree && (
@@ -49,7 +68,7 @@ export function FilesPane({ b, layout, line }: { b: FilesBrowser; layout: 'pane'
             )}
           />
           <UploadBar u={u} layout={layout} />
-          <Tree b={b} layout={layout} u={u} />
+          <Tree b={b} layout={layout} u={u} added={added} setAdded={setAdded} />
         </div>
       )}
       {showViewer && (
@@ -72,8 +91,21 @@ export function FilesPane({ b, layout, line }: { b: FilesBrowser; layout: 'pane'
   )
 }
 
-function Tree({ b, layout, u }: { b: FilesBrowser; layout: 'pane' | 'sheet'; u: FilesUploader }) {
+function Tree({
+  b,
+  layout,
+  u,
+  added,
+  setAdded,
+}: {
+  b: FilesBrowser
+  layout: 'pane' | 'sheet'
+  u: FilesUploader
+  added: string[]
+  setAdded: Dispatch<SetStateAction<string[]>>
+}) {
   const list = useRef<HTMLDivElement>(null)
+  const inRouter = useInRouterContext()
   const st = b.rootState
   if (!st || st.state === 'loading') return <p className="m-0 p-2 text-sm text-text-2">{FILES_TEXT.loading}</p>
   if (st.state === 'error')
@@ -106,111 +138,185 @@ function Tree({ b, layout, u }: { b: FilesBrowser; layout: 'pane' | 'sheet'; u: 
       else b.toggle(r.path)
     } else if (e.key === 'ArrowLeft' && r.kind === 'dir' && opened && b.filter.trim() === '') b.toggle(r.path)
     else if (e.key === 'Enter' || e.key === ' ') activate(r)
+    else if ((e.key === 'm' || e.key === 'M') && r.kind === 'file' && !e.ctrlKey && !e.metaKey && !e.altKey) mention(r)
     else return
     e.preventDefault()
+  }
+  const mention = (r: Row) => {
+    prefillComposer(b.threadId, mentionText(r.path), 'mention')
+    setAdded((a) => (a.includes(r.path) ? a : [...a, r.path]))
   }
   const activate = (r: Row) => (r.kind === 'dir' ? b.toggle(r.path) : void b.view(r.path))
   const more = st.listing.more
   return (
-    // a drop anywhere in the tree but on a folder row puts the file in the thread's folder
-    <div
-      {...u.dropOn('')}
-      data-testid="files-drop"
-      className={cn('min-h-0 flex-1 overflow-y-auto rounded-button', u.over === '' && 'outline-2 outline-focus')}
-    >
-      {rows.length === 0 ? (
-        <p className="m-0 p-2 text-sm text-text-2">{b.filter.trim() ? FILES_TEXT.noMatch : FILES_TEXT.empty}</p>
-      ) : (
-        <div ref={list} role="tree" aria-label={FILES_TEXT.title}>
-          {rows.map((r, i) => {
-            const opened = r.kind === 'dir' && isExpanded(r, i)
-            const dir = dirAt(b.dirs, r.path)
-            return (
-              <Fragment key={r.path}>
-                <div
-                  role="treeitem"
-                  aria-level={r.depth + 1}
-                  aria-selected={r.path === selected}
-                  {...(r.kind === 'dir' ? { 'aria-expanded': opened } : {})}
-                  tabIndex={r.path === tabRow ? 0 : -1}
-                  onClick={() => activate(r)}
-                  onKeyDown={(e) => onKey(e, r, i)}
-                  {...u.dropOn(
-                    r.kind === 'dir' ? r.path : r.path.includes('/') ? r.path.slice(0, r.path.lastIndexOf('/')) : '',
-                  )}
-                  style={{ paddingLeft: `${0.375 + r.depth * 0.875}rem` }}
-                  className={cn(
-                    'flex cursor-pointer items-center gap-1.5 rounded-button pr-1.5 text-sm text-text focus-visible:outline-2 focus-visible:outline-focus',
-                    layout === 'pane' ? 'min-h-8' : 'min-h-11 border-b border-line last:border-b-0',
-                    r.path === selected ? 'bg-surface-2 font-medium' : 'hover:bg-surface-2',
-                    r.kind === 'dir' && u.over === r.path && 'outline-2 outline-focus',
-                  )}
-                >
-                  {r.kind === 'dir' ? (
-                    <IconChevron
-                      width={14}
-                      height={14}
-                      aria-hidden="true"
-                      className={cn('shrink-0 text-text-3 transition-transform', opened && 'rotate-90')}
-                    />
-                  ) : (
-                    <IconFile width={14} height={14} aria-hidden="true" className="shrink-0 text-text-3" />
-                  )}
-                  <span className="min-w-0 truncate" title={r.name}>
-                    {r.name}
-                  </span>
-                  {r.kind === 'dir' && dir?.state === 'loading' && (
-                    <span className="ml-auto text-xs text-text-3">{FILES_TEXT.loading}</span>
-                  )}
-                </div>
-                {r.kind === 'dir' && opened && dir?.state === 'error' && (
+    // the status line sits outside the scroller, so it is in view wherever in a long folder the tap was
+    <div className="flex min-h-0 flex-1 flex-col">
+      {/* a drop anywhere in the tree but on a folder row puts the file in the thread's folder */}
+      <div
+        {...u.dropOn('')}
+        data-testid="files-drop"
+        className={cn('min-h-0 flex-1 overflow-y-auto rounded-button', u.over === '' && 'outline-2 outline-focus')}
+      >
+        {rows.length === 0 ? (
+          <p className="m-0 p-2 text-sm text-text-2">{b.filter.trim() ? FILES_TEXT.noMatch : FILES_TEXT.empty}</p>
+        ) : (
+          <div ref={list} role="tree" aria-label={FILES_TEXT.title}>
+            {rows.map((r, i) => {
+              const opened = r.kind === 'dir' && isExpanded(r, i)
+              const dir = dirAt(b.dirs, r.path)
+              return (
+                <Fragment key={r.path}>
                   <div
-                    role="alert"
-                    style={{ paddingLeft: `${1.5 + r.depth * 0.875}rem` }}
-                    className="flex flex-wrap items-center gap-2 py-1 pr-1.5 text-xs text-danger"
+                    role="treeitem"
+                    aria-label={r.name} // the Mention button inside is not part of the row's name
+                    aria-level={r.depth + 1}
+                    aria-selected={r.path === selected}
+                    {...(r.kind === 'dir' ? { 'aria-expanded': opened } : {})}
+                    tabIndex={r.path === tabRow ? 0 : -1}
+                    onClick={() => activate(r)}
+                    onKeyDown={(e) => onKey(e, r, i)}
+                    {...(r.kind === 'file' ? { 'aria-keyshortcuts': 'm' } : {})}
+                    {...u.dropOn(
+                      r.kind === 'dir' ? r.path : r.path.includes('/') ? r.path.slice(0, r.path.lastIndexOf('/')) : '',
+                    )}
+                    style={{ paddingLeft: `${0.375 + r.depth * 0.875}rem` }}
+                    className={cn(
+                      'flex cursor-pointer items-center gap-1.5 rounded-button pr-1.5 text-sm text-text focus-visible:outline-2 focus-visible:outline-focus',
+                      layout === 'pane' ? 'min-h-8' : 'min-h-11 border-b border-line last:border-b-0',
+                      r.path === selected ? 'bg-surface-2 font-medium' : 'hover:bg-surface-2',
+                      r.kind === 'dir' && u.over === r.path && 'outline-2 outline-focus',
+                    )}
                   >
-                    <span className="min-w-0 break-words">{dir.message}</span>
-                    <button
-                      type="button"
-                      onClick={() => b.reload(r.path)}
-                      className="min-h-8 rounded-pill border border-line px-3 text-xs font-medium text-text hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-focus"
-                    >
-                      {FILES_TEXT.retry}
-                    </button>
+                    {r.kind === 'dir' ? (
+                      <IconChevron
+                        width={14}
+                        height={14}
+                        aria-hidden="true"
+                        className={cn('shrink-0 text-text-3 transition-transform', opened && 'rotate-90')}
+                      />
+                    ) : (
+                      <IconFile width={14} height={14} aria-hidden="true" className="shrink-0 text-text-3" />
+                    )}
+                    <span className="min-w-0 truncate" title={r.name}>
+                      {r.name}
+                    </span>
+                    {r.kind === 'dir' && dir?.state === 'loading' && (
+                      <span className="ml-auto text-xs text-text-3">{FILES_TEXT.loading}</span>
+                    )}
+                    {r.kind === 'file' && (
+                      <button
+                        type="button"
+                        aria-label={MENTION_TEXT.actionFor(r.name)}
+                        title={MENTION_TEXT.action}
+                        onClick={(e) => {
+                          e.stopPropagation() // not "open this file"
+                          mention(r)
+                        }}
+                        onKeyDown={(e) => e.stopPropagation()}
+                        tabIndex={-1} // arrows and m reach it from the row; a button in the tab order would be skipped by the tree
+                        className={cn(
+                          'ml-auto grid shrink-0 place-items-center rounded-pill text-xs font-medium text-text-2 hover:bg-surface hover:text-text focus-visible:outline-2 focus-visible:outline-focus',
+                          layout === 'pane' ? 'size-6' : 'min-h-11 min-w-11',
+                        )}
+                      >
+                        @
+                      </button>
+                    )}
                   </div>
-                )}
-                {r.kind === 'dir' &&
-                  b.filter.trim() === '' &&
-                  b.open.has(r.path) &&
-                  dir?.state === 'ok' &&
-                  dir.listing.entries.length === 0 && (
-                    <p
-                      role="status"
+                  {r.kind === 'dir' && opened && dir?.state === 'error' && (
+                    <div
+                      role="alert"
                       style={{ paddingLeft: `${1.5 + r.depth * 0.875}rem` }}
-                      className="m-0 py-1 text-xs text-text-3"
+                      className="flex flex-wrap items-center gap-2 py-1 pr-1.5 text-xs text-danger"
                     >
-                      {FILES_TEXT.emptyFolder}
+                      <span className="min-w-0 break-words">{dir.message}</span>
+                      <button
+                        type="button"
+                        onClick={() => b.reload(r.path)}
+                        className="min-h-8 rounded-pill border border-line px-3 text-xs font-medium text-text hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-focus"
+                      >
+                        {FILES_TEXT.retry}
+                      </button>
+                    </div>
+                  )}
+                  {r.kind === 'dir' &&
+                    b.filter.trim() === '' &&
+                    b.open.has(r.path) &&
+                    dir?.state === 'ok' &&
+                    dir.listing.entries.length === 0 && (
+                      <p
+                        role="status"
+                        style={{ paddingLeft: `${1.5 + r.depth * 0.875}rem` }}
+                        className="m-0 py-1 text-xs text-text-3"
+                      >
+                        {FILES_TEXT.emptyFolder}
+                      </p>
+                    )}
+                  {r.kind === 'dir' && b.open.has(r.path) && dir?.state === 'ok' && dir.listing.partial && (
+                    <p style={{ paddingLeft: `${1.5 + r.depth * 0.875}rem` }} className="m-0 py-1 text-xs text-text-3">
+                      {FILES_WORDING.partial}
                     </p>
                   )}
-                {r.kind === 'dir' && b.open.has(r.path) && dir?.state === 'ok' && dir.listing.partial && (
-                  <p style={{ paddingLeft: `${1.5 + r.depth * 0.875}rem` }} className="m-0 py-1 text-xs text-text-3">
-                    {FILES_WORDING.partial}
-                  </p>
-                )}
-              </Fragment>
-            )
-          })}
-        </div>
-      )}
-      {more > 0 && <p className="m-0 px-2 py-1 text-xs text-text-3">{FILES_TEXT.moreCount(more)}</p>}
-      {st.listing.partial && <p className="m-0 px-2 py-1 text-xs text-text-3">{FILES_WORDING.partial}</p>}
+                </Fragment>
+              )
+            })}
+          </div>
+        )}
+        {more > 0 && <p className="m-0 px-2 py-1 text-xs text-text-3">{FILES_TEXT.moreCount(more)}</p>}
+        {st.listing.partial && <p className="m-0 px-2 py-1 text-xs text-text-3">{FILES_WORDING.partial}</p>}
+      </div>
+      <p
+        aria-live="polite"
+        data-testid="mention-status"
+        className="m-0 shrink-0 px-2 py-1 text-xs break-all text-text-2 empty:hidden"
+      >
+        {added.length > 0 && (
+          <>
+            {MENTION_TEXT.added(added)}
+            {inRouter && (
+              <>
+                {' '}
+                <Link to={`/t/${encodeURIComponent(b.threadId)}`} className="underline">
+                  {MENTION_TEXT.open}
+                </Link>
+              </>
+            )}
+          </>
+        )}
+      </p>
     </div>
   )
 }
 
+/** Most chunks one cited line may load by itself: the whole 2 MiB a file is shown to, in 160 KiB chunks, plus a few. */
+const AUTO_CHUNKS = Math.ceil(FILES_TEXT_MAX / FILES_TEXT_CHUNK) + 2
+
 function Viewer({ b, line }: { b: FilesBrowser; line?: number }) {
   const v = b.viewing
   const [source, setSource] = useState(false)
+  // a cited line past what has been read: keep reading chunks until it is loaded. It stops when a read failed (Show more
+  // retries) and after a fixed number of chunks, so a file that keeps changing cannot keep the pane reading. The count
+  // starts again whenever the file is opened again (the viewer leaves the 'ok' state while it loads).
+  const { more } = b
+  const [autoN, setAutoN] = useState(0)
+  const ok = v?.state === 'ok' ? v : null
+  const wanted =
+    ok !== null &&
+    ok.file.kind === 'text' &&
+    Boolean(line) &&
+    ok.file.nextOffset !== null &&
+    (line ?? 0) > fullLines(ok.text)
+  const needMore = wanted && !ok?.loadingMore && !ok?.moreError && autoN < AUTO_CHUNKS
+  // the cited line is still not loaded and nothing is reading it any more
+  const gaveUp = wanted && !ok?.loadingMore && (Boolean(ok?.moreError) || autoN >= AUTO_CHUNKS)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `more` changes with each chunk; needMore and the text length are the trigger
+  useEffect(() => {
+    if (ok === null) setAutoN(0)
+    else if (needMore) {
+      setAutoN((n) => n + 1)
+      void more()
+    }
+  }, [needMore, ok === null, ok?.text.length])
   return (
     <div data-testid="files-viewer" className="min-h-0 flex-1 overflow-auto p-3 text-sm">
       {v === null ? (
@@ -234,11 +340,29 @@ function Viewer({ b, line }: { b: FilesBrowser; line?: number }) {
             <Breadcrumbs b={b} path={v.path} />
             <span>· {sizeText(v.file.size)}</span>
           </div>
-          {v.file.kind === 'text' && line && v.file.nextOffset === null && line > countLines(v.text) && (
+          {v.file.kind === 'text' &&
+            line &&
+            v.file.nextOffset === null &&
+            !v.file.truncated &&
+            line > countLines(v.text) && (
+              <p role="status" className="m-0 mb-2 text-xs text-text-2">
+                {FILES_TEXT.lineOutOfRange(line, countLines(v.text))}
+              </p>
+            )}
+          {gaveUp && (
             <p role="status" className="m-0 mb-2 text-xs text-text-2">
-              {FILES_TEXT.lineOutOfRange(line, countLines(v.text))}
+              {FILES_TEXT.lineNotShown(line ?? 0)}
             </p>
           )}
+          {v.file.kind === 'text' &&
+            line &&
+            v.file.nextOffset === null &&
+            v.file.truncated &&
+            line > countLines(v.text) && (
+              <p role="status" className="m-0 mb-2 text-xs text-text-2">
+                {FILES_TEXT.lineNotShown(line)}
+              </p>
+            )}
           {v.file.kind === 'text' ? (
             isMarkdown(v.path) && !line ? (
               <>
@@ -270,6 +394,8 @@ function Viewer({ b, line }: { b: FilesBrowser; line?: number }) {
             )
           ) : v.file.kind === 'image' && v.file.media ? (
             <ImagePreview key={v.file.media.media_id} att={v.file.media} />
+          ) : v.file.kind === 'pdf' && v.file.media ? (
+            <PdfFile key={v.file.media.media_id} att={v.file.media} />
           ) : (
             <p className="m-0 text-text-2">{v.file.message ?? FILES_TEXT.pick}</p>
           )}
@@ -422,6 +548,22 @@ function Breadcrumbs({ b, path }: { b: FilesBrowser; path: string }) {
         )
       })}
     </nav>
+  )
+}
+
+/** A PDF from the folder: probed like any attachment (a file the relay dropped comes back from the Mac, or says so with Retry), then opened in the page viewer. */
+function PdfFile({ att }: { att: AttachmentRefT }) {
+  const { state, retry, load, url } = useMediaGate(att, mediaUrl(att.media_id))
+  if (state === 'ready') return <PdfPreview url={url} id={att.media_id} name={att.name} size={att.size} />
+  if (state === 'checking') return <span role="status">Loading {att.name}…</span>
+  return (
+    <MediaStatus
+      what={att.name}
+      state={state}
+      removedDays={removedAfterDays(att.media_id)}
+      onRetry={retry}
+      onLoad={load}
+    />
   )
 }
 

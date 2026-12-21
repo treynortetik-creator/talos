@@ -176,6 +176,7 @@ export function createSocketDispatch(c: SocketCtx) {
     emit: c.emit,
     settleConfig,
     configWaiters,
+    appliedSync: c.appliedSync,
     mediaFetchIds,
     pending,
     historyGen,

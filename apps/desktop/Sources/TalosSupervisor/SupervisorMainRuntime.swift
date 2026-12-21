@@ -42,6 +42,17 @@ struct MainRuntimeState {
   var heldLookAt: Double = -.infinity
   /// The reason the last switch to the SDK was refused before its pane stopped (told once per reason; `SupervisorMainFallback.swift`).
   var switchRefusal: String?
+  /// #1806: where the helper check before a switch stands (`idle`: not asked or asked and not ready; `asking`: on its thread; `ready`), when it was
+  /// last asked, since when it has answered busy, and which of its two lines were said (each once per switch wish).
+  enum Prep { case idle, asking, ready }
+  /// Asked (on a thread of its own) at the start of every switch from the pane to the SDK, before the pane is held or stopped: the background
+  /// helper that will host SDK Main is made current first. nil: nothing to check (a supervisor with no helper). Set by the app's wiring (`setSdkSwitchPrep`).
+  var prepareSdkSwitch: (@Sendable () -> SdkSwitchPrep)?
+  var prep = Prep.idle
+  var prepAt: Double = -.infinity
+  var busySince: Double?
+  var prepBusyTold = false
+  var prepRefusedTold = false
   /// When (wall clock, epoch ms) the app last asked for an SDK start (a switch settled, or the owner pressed Start): a give-up stamped before
   /// it is an earlier start's. nil until then: after a relaunch every give-up on file belongs to the helper's life that is still running.
   var sdkAskedAtMs: Double?
@@ -209,6 +220,7 @@ extension Supervisor {
     mainRuntime.switching = false
     mainRuntime.since = nil
     mainRuntime.quietLooks = 0
+    resetSdkPrep()  // the next switch checks the helper again
     // The agent lock stays held on purpose: other checks read it as "the app owns Main", and on the SDK the app still does (the bridge hosts
     // the conversation, but the app decides its runtime). Releasing it here would tell them nobody does.
     releaseSwitchHold()
@@ -283,7 +295,7 @@ extension Supervisor {
     }
     sdkGaveUpTick()
     fellBackTellTick()
-    if mainRuntime.desired != .sdk { mainRuntime.switchRefusal = nil }  // a second wish for the SDK is told again
+    if mainRuntime.desired != .sdk { mainRuntime.switchRefusal = nil; resetSdkPrep() }  // a second wish for the SDK is told again
     // the file is held only for a stop that is in flight, or while Main is waiting to be idle for it
     let waiting = mainRuntime.active == .cli && mainRuntime.desired == .sdk && phase == .running
     if !waiting, !mainRuntime.switching {
@@ -295,7 +307,9 @@ extension Supervisor {
       return
     }
     switch mainRuntime.desired {
-    case .sdk: cliToSdk(now)
+    case .sdk:
+      guard sdkSwitchPrepared(now) else { return }  // first, before the pane is held or stopped: the helper that will host Main is current
+      cliToSdk(now)
     case .cli: sdkToCli()
     }
   }

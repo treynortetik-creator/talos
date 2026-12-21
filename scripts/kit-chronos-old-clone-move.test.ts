@@ -38,6 +38,7 @@ import {
   type SB,
   TEST_ENV,
 } from './root-install-sched-harness.ts'
+import { spaceFreeTmp } from './space-free-tmp.ts'
 
 const OWNER =
   'Your scheduler now runs from the copy that comes with Talos. The old copy is no longer used and can be deleted.'
@@ -798,7 +799,8 @@ describe('a temp folder behind a link (macOS: /var is a link to /private/var)', 
     'a Desktop checkout is still seen as under Desktop when the home path goes through a link: the setting names the ~/.local/share/chronos copy',
     () => {
       // the whole machine lives under a linked folder, as every macOS temp HOME does; pwd -P then gives the other spelling
-      const realRoot = mkdtempSync(join(tmpdir(), 'x56-real-'))
+      // space-free: the sandbox moves off a spaced temp folder (root-install-sched-harness), which would leave the link behind
+      const realRoot = mkdtempSync(join(spaceFreeTmp(), 'x56-real-'))
       const link = `${realRoot}-link`
       symlinkSync(realRoot, link)
       const was = process.env.TMPDIR

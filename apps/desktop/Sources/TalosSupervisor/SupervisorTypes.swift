@@ -467,3 +467,13 @@ struct TranscriptLook {
   var file: String?
   var lookedAt: Double?
 }
+
+/// What the check before a switch to the SDK found (#1806).
+public enum SdkSwitchPrep: Sendable, Equatable {
+  /// The helper runs the app's code (it was already current, or has just been restarted): the switch may go on.
+  case ready
+  /// It is older and SDK work is in a turn: not a moment to restart it. The pane keeps Main; asked again.
+  case busy
+  /// It is older and could not be restarted: the pane keeps Main and the owner is told.
+  case refused
+}

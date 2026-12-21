@@ -16,7 +16,7 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { REPO, run, type Sandbox, sandbox, treeHash } from './root-install-harness.ts'
+import { printedPath, REPO, run, type Sandbox, sandbox, treeHash } from './root-install-harness.ts'
 
 const KIT = join(REPO, 'kit')
 // The owner's own files: every one must be byte-for-byte the same after --apply.
@@ -61,7 +61,7 @@ describe('root install.sh on an unstamped kit 1.x agent folder', () => {
     expect(r.code, r.out).toBe(10)
     expect(r.out).toContain('an agent from kit 1.x with no .talos-version')
     // a) the connect step: repair-agent-folder, then adopt, shown as the command it runs
-    expect(r.out).toContain(`adopt --agent-dir ${dir}`)
+    expect(r.out).toContain(`adopt --agent-dir ${printedPath(dir)}`)
     // b) upgrade.sh's own dry run: the pre-tool guard is new, the stale hook is updated, the owner's files are protected
     expect(r.out).toContain('+ hooks/pre-tool-guard.py')
     expect(r.out).toContain('~ hooks/session-start.py')
@@ -70,7 +70,7 @@ describe('root install.sh on an unstamped kit 1.x agent folder', () => {
     // c) settings-merge.py's dry run
     expect(r.out).toContain('would add pre-tool-guard.py on PreToolUse')
     expect(r.out).toContain('Nothing was changed.')
-    expect(r.out).toContain(`--agent-dir ${dir} --apply`)
+    expect(r.out).toContain(`--agent-dir ${printedPath(dir)} --apply`)
     expect(treeHash(dir)).toBe(before)
     // Library: a newer Bun (1.4.4) keeps its transpiler cache in ~/Library/Caches/bun when it runs a .ts file (adopt's dry
     // run); that is Bun's, not something the installer left next to the folder
@@ -142,7 +142,7 @@ describe('root install.sh on an unstamped kit 1.x agent folder', () => {
     // the gate is the installer's own run (upgrade.sh --no-gate), here the suite's test hook, and the output says so
     expect(r.out).toContain('this installer runs the same gate right after it')
     expect(r.out).toContain('TALOS_INSTALL_GATE_CMD runs instead of scripts/self-test.sh')
-    expect(r.out).toContain(`./install.sh --agent-dir ${dir}`)
+    expect(r.out).toContain(`./install.sh --agent-dir ${printedPath(dir)}`)
   }, 180_000)
 
   it('after --apply the folder is a Talos agent: the next run takes the normal path', () => {

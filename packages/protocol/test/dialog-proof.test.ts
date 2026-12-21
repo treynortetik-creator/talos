@@ -1,3 +1,4 @@
+// gate-reads: packages/protocol/fixtures/needs-you/*
 // The proof an answer file carries and the check the Mac makes before it presses a key (dialog-files.ts lists the steps). The
 // fixtures in fixtures/needs-you/ are what the Swift side is built against: real answers signed with the committed test device
 // key, and the tampered ones a Mac must refuse. This is the reference check, run against them.

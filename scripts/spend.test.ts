@@ -1,7 +1,7 @@
 // scripts/spend.py (one machine's token spend from its Claude Code transcripts) and scripts/spend-summary.py (Lemnos: keeps
 // each machine's line and prints the daily summary). A tracker only: nothing here blocks or slows work.
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -23,7 +23,7 @@ const py = (
   input?: string,
   o: { path?: string; cwd?: string; env?: Record<string, string> } = {},
 ) =>
-  spawnSync('python3', [join(here, script), ...args], {
+  spawnSync('python3', ['-I', join(here, script), ...args], {
     encoding: 'utf8',
     input,
     cwd: o.cwd,
@@ -434,5 +434,47 @@ describe('spend.py --by runtime', () => {
     const r = py('spend.py', [...DAY, '--by', 'runtime', '--root', w.root, '--sdk-workers', w.sdk])
     expect(r.status, r.stderr).toBe(0)
     expect(r.stdout.split('\n')[0]).toMatch(/^runtime\s+runs\s+turns/)
+  })
+})
+
+describe('spend.py: every Claude config folder on the machine', () => {
+  const day = '2026-11-11T10:00:00Z'
+  const fixture = (home: string, dir: string, id: string, out: number) =>
+    write(join(home, dir, 'projects', '-p', `${id}.jsonl`), turn(id, day, 'claude-opus-5-5', usage(1, 1, 1, out)))
+  const total = (home: string, extra: string[] = []) => {
+    const r = py('spend.py', [...DAY, '--json', '--machine', 'lemnos', ...extra], undefined, { env: { HOME: home } })
+    expect(r.status, r.stderr).toBe(0)
+    return JSON.parse(r.stdout).total as { runs: number; turns: number; output: number }
+  }
+
+  it('counts ~/.claude and every ~/.claude-* that holds projects/; a folder without projects/ is ignored', () => {
+    const home = tmp()
+    fixture(home, '.claude', 'a', 10)
+    fixture(home, '.claude-plan1', 'b', 100)
+    mkdirSync(join(home, '.claude-x'), { recursive: true })
+    write(join(home, '.claude-x', 'junk.jsonl'), turn('z', day, 'm', usage(9, 9, 9, 9999)))
+    const t = total(home)
+    expect(t.output).toBe(110)
+    expect(t.turns).toBe(2)
+  })
+
+  it('--root replaces the auto list (repeatable)', () => {
+    const home = tmp()
+    fixture(home, '.claude', 'a', 10)
+    fixture(home, '.claude-plan1', 'b', 100)
+    fixture(home, '.claude-plan2', 'c', 1000)
+    expect(total(home, ['--root', join(home, '.claude-plan1', 'projects')]).output).toBe(100)
+    const two = ['--root', join(home, '.claude', 'projects'), '--root', join(home, '.claude-plan2', 'projects')]
+    expect(total(home, two).output).toBe(1010)
+  })
+
+  it('a symlinked duplicate root is read once', () => {
+    const home = tmp()
+    fixture(home, '.claude', 'a', 10)
+    fixture(home, '.claude-plan1', 'b', 100)
+    symlinkSync(join(home, '.claude-plan1'), join(home, '.claude-link'))
+    const t = total(home)
+    expect(t.output).toBe(110)
+    expect(t.turns).toBe(2)
   })
 })

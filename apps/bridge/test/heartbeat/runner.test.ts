@@ -1465,24 +1465,32 @@ describe('the group of a running source is recorded in the store', () => {
     HARNESS_START_MS + t(30_000),
   )
 
-  // skip: QUARANTINED 2026-12-11, the running record was missing when the source read its input (line ~1449) in the 0.1.20 push gate, heartbeat untouched since; FOLLOWUPS Q-HBR, fixer Lemnos
-  test.skip(
+  test(
     'the record is there before the source reads its input even when ps is slow',
     async () => {
       await start()
       const fake = join(dir, 'fakebin')
       mkdirSync(fake)
-      writeFileSync(join(fake, 'ps'), '#!/bin/sh\nsleep 0.5\nexec /bin/ps "$@"\n', { mode: 0o755 })
+      const started = join(dir, 'slowrec-started')
+      // ps is slow by state, not by the clock: it answers only once the source is up and waiting on its input. A fixed sleep here
+      // pushed ps past the 2 s it is given when the machine was busy, so no record was made and the test saw none (Q-HBR).
+      writeFileSync(
+        join(fake, 'ps'),
+        `#!/bin/sh\nwhile [ ! -e '${started}' ]; do sleep 0.02; done\nexec /bin/ps "$@"\n`,
+        { mode: 0o755 },
+      )
       const realPath = process.env.PATH
       process.env.PATH = `${fake}:${realPath}`
       try {
         const seen = join(dir, 'slow.json')
-        const src = script(
-          dir,
-          'slowrec',
-          `cat > /dev/null\ncp '${storeFile(h.home, false, 'beat')}' '${seen}'\ncat <<'JSON_END'\n${ok([])}\nJSON_END`,
+        // Not script(): that helper reads its input on its first line, and the marker has to be written before that.
+        const src = join(dir, 'slowrec.sh')
+        writeFileSync(
+          src,
+          `#!/bin/sh\necho up > '${started}'\ncat > /dev/null\ncp '${storeFile(h.home, false, 'beat')}' '${seen}'\ncat <<'JSON_END'\n${ok([])}\nJSON_END\n`,
+          { mode: 0o755 },
         )
-        await k.run(config([cmd('slowrec', src, { timeout_s: 30 })])) // 6 s here: a loaded machine is not the thing under test
+        await k.run(config([cmd('slowrec', src, { timeout_s: 30 })]))
         const rec = JSON.parse(readFileSync(seen, 'utf8')).running.slowrec
         expect(rec.command).toContain(src)
         expect(rec.bridge_pid).toBe(process.pid)

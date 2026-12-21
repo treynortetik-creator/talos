@@ -1,3 +1,4 @@
+// gate-reads: packages/protocol/fixtures/needs-you/*
 // Needs-you prompts, protocol side: the dialog card, the owner's choice on card.resolve, who answered on card.update, and the
 // files the Mac and the bridge share (docs/OPTION-C.md "Needs-you prompts").
 

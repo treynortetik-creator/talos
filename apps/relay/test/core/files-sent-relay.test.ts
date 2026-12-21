@@ -1,3 +1,4 @@
+// gate-reads: apps/relay/src/core/hub-bridge-frames.ts
 // Files -> Sent through the REAL relay hub: a signed `files.sent` goes to the Mac and its `files.sent_list` comes back to the
 // asking socket. The answer had no case in the hub's bridge-frame switch, so it was dropped and the app timed out with "Your
 // Mac is offline" (Delphi's simulator, 2026-11-14) while every test passed against the testkit's fake relay. The second test

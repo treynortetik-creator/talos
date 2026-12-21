@@ -1,3 +1,4 @@
+// gate-reads: packages/protocol/fixtures/release-manifest/*
 // The signed release manifest: the shared vectors (which the Mac's ReleaseManifestTests reads too) against hand-written expectations,
 // the rotation rules, the signature's one form (raw, low-S), the vectors' freshness, and the pinned list's placeholder.
 import { spawnSync } from 'node:child_process'

@@ -4,15 +4,29 @@
 import { Database } from 'bun:sqlite'
 import { afterAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fakeClock } from '@talos-app/testkit'
 import { nullLogger } from '../src/log.ts'
+import { processStartTime } from '../src/proc-identity.ts'
+import { runCommandAsync } from '../src/run-command.ts'
 import { RestoringRoots } from '../src/undo/busy.ts'
-import { UndoPoints } from '../src/undo/points.ts'
+import { sweepFreshCopies, UndoPoints } from '../src/undo/points.ts'
 import { UNDO_HOLD_MS, UndoService } from '../src/undo/service.ts'
 import { type Snapshot, type SnapshotOpts, snapshotFolder } from '../src/undo/snapshot.ts'
+import { StoreLock } from '../src/undo/store-lock.ts'
 
 const root = mkdtempSync(join(tmpdir(), 'talos-undo-service-'))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
@@ -391,7 +405,6 @@ describe('RestoringRoots', () => {
 })
 
 describe('UndoService tells the app of each point it records (marks.ts)', () => {
-  setDefaultTimeout(30_000)
   test('a point taken, and the not_saved rows of a turn whose other message was handed over before', async () => {
     const { svc, recorded } = service()
     const r = repo()
@@ -431,4 +444,378 @@ test('a reroute into an ignored subfolder restores the folder that ran the turn'
   const done = await applyRestore(row, { undoDir, deletes: [] })
   expect(done.ok).toBe(true)
   expect(readFileSync(note, 'utf8')).toBe('before')
+})
+
+describe('a reroute leaves the other messages sharing a copy alone', () => {
+  const setup = async () => {
+    const s = service()
+    const first = plain()
+    const second = plain()
+    writeFileSync(join(first, 'a.txt'), 'first folder before turn')
+    writeFileSync(join(second, 'a.txt'), 'second folder before turn')
+    const a = { id: 'm_1', thread: 'general' }
+    const b = { id: 'm_2', thread: 'trip' }
+    await s.svc.before({ messages: [a, b], folder: first })
+    await s.svc.before({ messages: [b], folder: second, replace: 'elsewhere' })
+    await s.svc.exclusive(['trip', 'general'], async () => {})
+    return { ...s, first, second, a, b }
+  }
+
+  test('rerouting one backlog message preserves the other saved copy', async () => {
+    const { applyRestore } = await import('../src/undo/restore.ts')
+    const { readFileSync } = await import('node:fs')
+    const { points, undoDir, first, second, a, b } = await setup()
+    writeFileSync(join(first, 'a.txt'), 'turn edit')
+    writeFileSync(join(second, 'a.txt'), 'turn edit')
+    const rowA = points.get(a.id)
+    const rowB = points.get(b.id)
+    if (rowA?.state !== 'ready' || rowB?.state !== 'ready') throw new Error('expected retained points')
+    expect(rowA.path).not.toBe(rowB.path)
+    expect((await applyRestore(rowA, { undoDir, deletes: [] })).ok).toBe(true)
+    expect(readFileSync(join(first, 'a.txt'), 'utf8')).toBe('first folder before turn')
+    expect((await applyRestore(rowB, { undoDir, deletes: [] })).ok).toBe(true)
+    expect(readFileSync(join(second, 'a.txt'), 'utf8')).toBe('second folder before turn')
+  })
+
+  test('retention frees a copy only when no message names it, and its own folder goes too', async () => {
+    const { points, undoDir, a, b } = await setup()
+    const pathA = points.get(a.id)?.path as string
+    const pathB = points.get(b.id)?.path as string
+    expect(existsSync(pathA)).toBe(true)
+    expect(existsSync(pathB)).toBe(true)
+    const prune = (thread: string) => points.prune(thread, { undoDir, env, keep: { git: 0, copy: 0 } })
+    expect(await prune('general')).toBe(1)
+    expect(existsSync(pathA)).toBe(false)
+    expect(existsSync(pathB)).toBe(true)
+    expect(await prune('trip')).toBe(1)
+    expect(existsSync(pathB)).toBe(false)
+    expect(existsSync(join(pathB, '..'))).toBe(false)
+  })
+
+  test('a copy two messages still name survives the reroute of both only until neither names it', async () => {
+    const { svc, points, first, second, a, b } = await setup()
+    const old = points.get(a.id)?.path as string
+    expect(existsSync(old)).toBe(true) // b moved away; a still names it
+    await svc.before({ messages: [a, b], folder: second, replace: 'elsewhere' })
+    await svc.exclusive(['trip', 'general'], async () => {})
+    expect(existsSync(old)).toBe(false) // nothing names it now
+    expect(points.get(a.id)?.path).toBe(points.get(b.id)?.path)
+    expect(first).not.toBe(second)
+  })
+})
+
+describe('a reroute of a git point leaves the other messages sharing it alone', () => {
+  const rerouted = async () => {
+    const s = service()
+    const x = repo()
+    const y = repo()
+    writeFileSync(join(x, 'a.txt'), 'x before turn')
+    const c = { id: 'm_1', thread: 'general' }
+    const a = { id: 'm_2', thread: 'general' }
+    const b = { id: 'm_3', thread: 'trip' }
+    await s.svc.before({ messages: [c, a, b], folder: x })
+    const shared = s.points.get(a.id)
+    await s.svc.before({ messages: [b], folder: y, replace: 'elsewhere' })
+    return { ...s, x, y, a, b, c, shared }
+  }
+
+  test('rerouting b into a second repo keeps a restorable from its own point', async () => {
+    const { applyRestore } = await import('../src/undo/restore.ts')
+    const { readFileSync } = await import('node:fs')
+    const { svc, points, undoDir, x, a } = await rerouted()
+    await svc.exclusive(['trip', 'general'], async () => {})
+    const row = points.get(a.id)
+    if (row?.state !== 'ready' || !row.ref) throw new Error('expected a git point')
+    expect(git(x, 'rev-parse', '-q', '--verify', row.ref).out).toBe(row.commit_id as string)
+    writeFileSync(join(x, 'a.txt'), 'turn edit')
+    expect((await applyRestore(row, { undoDir, deletes: [] })).ok).toBe(true)
+    expect(readFileSync(join(x, 'a.txt'), 'utf8')).toBe('x before turn')
+  })
+
+  test('rerouting b away and back never moves the ref a and c still name', async () => {
+    const { svc, points, x, a, b, c, shared } = await rerouted()
+    await svc.before({ messages: [b], folder: x, replace: 'elsewhere' })
+    await svc.exclusive(['trip', 'general'], async () => {})
+    for (const id of [a.id, c.id]) {
+      const row = points.get(id)
+      expect(row?.ref).toBe(shared?.ref as string)
+      expect(row?.commit_id).toBe(shared?.commit_id as string)
+    }
+    expect(points.get(b.id)?.ref).not.toBe(shared?.ref as string)
+    expect(git(x, 'rev-parse', '-q', '--verify', shared?.ref as string).out).toBe(shared?.commit_id as string)
+    git(x, 'gc', '-q', '--prune=now')
+    expect(git(x, 'cat-file', '-e', shared?.commit_id as string).code).toBe(0)
+  })
+
+  test('retention deletes exactly the ref a pruned fresh point holds', async () => {
+    const { svc, points, undoDir, x, a, b, shared } = await rerouted()
+    await svc.before({ messages: [b], folder: x, replace: 'elsewhere' })
+    await svc.exclusive(['trip', 'general'], async () => {})
+    const fresh = points.get(b.id)?.ref as string
+    await points.prune('trip', { undoDir, env, keep: { git: 0, copy: 0 } })
+    expect(git(x, 'rev-parse', '-q', '--verify', fresh).code).not.toBe(0)
+    expect(git(x, 'rev-parse', '-q', '--verify', shared?.ref as string).code).toBe(0)
+    expect(points.get(a.id)).toBeDefined()
+  })
+})
+
+describe('fresh copies never leak', () => {
+  const freshDirs = (undoDir: string) => readdirSync(undoDir).filter((n) => n.includes('.r-'))
+
+  test('a bridge that stops while a rerouted point is being taken releases the fresh copy', async () => {
+    const g = gated()
+    const { svc, points, undoDir } = service({ snapshot: g.snapshot })
+    const done = svc.before({ messages: [{ id: 'm_1', thread: 'trip' }], folder: plain(), replace: true })
+    await settle(() => g.waiting() === 1)
+    expect(freshDirs(undoDir).length).toBe(1) // the copy is made, its row is not
+    svc.abandon()
+    g.release()
+    await done
+    await svc.exclusive(['trip'], async () => {})
+    expect(freshDirs(undoDir)).toEqual([])
+    expect(points.get('m_1')).toBeUndefined()
+  })
+
+  test('the start-up sweep removes an unnamed fresh copy, keeps a named one, and leaves normal folders alone', async () => {
+    const points = new UndoPoints(new Database(':memory:'))
+    const undoDir = fresh('store')
+    const put = (dir: string, turn: string) => {
+      mkdirSync(join(undoDir, dir, turn), { recursive: true })
+      writeFileSync(join(undoDir, dir, turn, 'a.txt'), 'x')
+      return join(undoDir, dir, turn)
+    }
+    const unnamed = put('trip.r-abcd1234', 'm_9')
+    const named = put('trip.r-abcd1235', 'm_8')
+    const normal = put('trip', 'm_7')
+    const lookalike = put('trip.r-nothex', 'm_6')
+    points.record({
+      message_id: 'm_8',
+      thread_id: 'trip',
+      turn: 'm_8',
+      snapshot: { state: 'ready', kind: 'copy', root: plain(), path: named },
+      at: 1,
+    })
+    const svc = new UndoService({ points, undoDir, clock: fakeClock(), log: nullLogger, env })
+    await svc.ready()
+    expect(existsSync(unnamed)).toBe(false)
+    expect(existsSync(join(undoDir, 'trip.r-abcd1234'))).toBe(false) // its empty folder goes too
+    expect(existsSync(named)).toBe(true)
+    expect(existsSync(normal)).toBe(true)
+    expect(existsSync(lookalike)).toBe(true)
+  })
+
+  test('a fresh copy that fails leaves no empty folder of its own', async () => {
+    const undoDir = fresh('store')
+    const run = async (cmd: string[], cwd: string, opts?: Parameters<typeof runCommandAsync>[2]) =>
+      /(^|\/)cp$/.test(cmd[0] ?? '') ? { code: 1, stdout: '', stderr: 'no space' } : runCommandAsync(cmd, cwd, opts)
+    const s = await snapshotFolder({ folder: plain(), thread: 'trip', turn: 'm_1', undoDir, env, fresh: true, run })
+    expect(s.state).toBe('not_saved')
+    expect(freshDirs(undoDir)).toEqual([])
+  })
+})
+
+describe('the start-up sweep compares paths with links resolved', () => {
+  /** A copy a row names by one spelling of the store; the service then starts on another. */
+  const sweepWith = async (rowSpelling: 'link' | 'real', startSpelling: 'link' | 'real') => {
+    const real = fresh('realhome')
+    const link = join(fresh('links'), 'home')
+    symlinkSync(real, link)
+    const spell = { real, link }
+    mkdirSync(join(real, 'store', 'trip.r-abcd1234', 'm_8'), { recursive: true })
+    writeFileSync(join(real, 'store', 'trip.r-abcd1234', 'm_8', 'a.txt'), 'x')
+    const points = new UndoPoints(new Database(':memory:'))
+    points.record({
+      message_id: 'm_8',
+      thread_id: 'trip',
+      turn: 'm_8',
+      snapshot: {
+        state: 'ready',
+        kind: 'copy',
+        root: plain(),
+        path: join(spell[rowSpelling], 'store', 'trip.r-abcd1234', 'm_8'),
+      },
+      at: 1,
+    })
+    const svc = new UndoService({
+      points,
+      undoDir: join(spell[startSpelling], 'store'),
+      clock: fakeClock(),
+      log: nullLogger,
+      env,
+    })
+    await svc.ready()
+    return join(real, 'store', 'trip.r-abcd1234', 'm_8')
+  }
+
+  test('a row written under a linked spelling still names its copy after a start by the real path', async () => {
+    expect(existsSync(await sweepWith('link', 'real'))).toBe(true)
+  })
+
+  test('a row written by the real path still names its copy after a start through the link', async () => {
+    expect(existsSync(await sweepWith('real', 'link'))).toBe(true)
+  })
+
+  test('a second live bridge mid-take keeps its fresh copy from the other bridge sweep, and the skip is logged', async () => {
+    const undoDir = fresh('store')
+    const g = gated()
+    const mk = (extra: Partial<ConstructorParameters<typeof UndoService>[0]> = {}) =>
+      new UndoService({
+        points: new UndoPoints(new Database(':memory:')),
+        undoDir,
+        clock: fakeClock(),
+        log: nullLogger,
+        env,
+        ...extra,
+      })
+    const a = mk({ snapshot: g.snapshot })
+    await a.ready()
+    const done = a.before({ messages: [{ id: 'm_1', thread: 'trip' }], folder: plain(), replace: true })
+    await settle(() => g.waiting() === 1) // the copy is made, its row is not, and a holds the lock
+    const copy = readdirSync(undoDir).find((n) => n.includes('.r-')) as string
+    expect(copy).toBeDefined()
+    const said: string[] = []
+    const b = mk({ log: { ...nullLogger, info: (m: string) => void said.push(m) } })
+    await b.ready()
+    expect(existsSync(join(undoDir, copy, 'm_1'))).toBe(true)
+    expect(said.some((m) => m.includes('sweep skipped'))).toBe(true)
+    g.release()
+    await done
+    await a.exclusive(['trip'], async () => {})
+    expect(existsSync(join(undoDir, '.undo.lock'))).toBe(false) // the last hold gives it back
+  })
+
+  test('a lock left by a process that is gone does not stop the sweep', async () => {
+    const undoDir = fresh('store')
+    const dead = join(undoDir, 'trip.r-abcd1234', 'm_3')
+    mkdirSync(dead, { recursive: true })
+    writeFileSync(
+      join(undoDir, '.undo.lock'),
+      JSON.stringify({ pid: 2_147_483_000, start: 'linux:000000000000:1', token: 'x' }),
+    )
+    const svc = new UndoService({
+      points: new UndoPoints(new Database(':memory:')),
+      undoDir,
+      clock: fakeClock(),
+      log: nullLogger,
+      env,
+    })
+    await svc.ready()
+    expect(existsSync(dead)).toBe(false)
+  })
+
+  test('a reroute that starts while another bridge sweeps waits for the lock, and its copy survives that sweep', async () => {
+    const undoDir = fresh('store')
+    const points = new UndoPoints(new Database(':memory:'))
+    const a = new UndoService({ points, undoDir, clock: fakeClock(), log: nullLogger, env })
+    await a.ready()
+    const sweeper = new StoreLock(undoDir) // bridge B, inside its sweep
+    expect(sweeper.tryHold()).toBe(true)
+    const done = a.before({ messages: [{ id: 'm_1', thread: 'trip' }], folder: plain(), replace: true })
+    await Bun.sleep(150) // timing-ok: a bounded look at A waiting; the copy must not exist while B holds the lock
+    expect(readdirSync(undoDir).filter((n) => n.includes('.r-'))).toEqual([])
+    await sweepFreshCopies(new UndoPoints(new Database(':memory:')), undoDir) // B's sweep, with no row for A's copy
+    sweeper.release()
+    await done
+    await a.exclusive(['trip'], async () => {})
+    const row = points.get('m_1')
+    if (row?.state !== 'ready') throw new Error('expected a ready point')
+    expect(existsSync(row.path as string)).toBe(true)
+  })
+
+  test('a reroute that never gets the lock makes no fresh copy and leaves the row not_saved', async () => {
+    const undoDir = fresh('store')
+    const points = new UndoPoints(new Database(':memory:'))
+    const a = new UndoService({
+      points,
+      undoDir,
+      clock: fakeClock(),
+      log: nullLogger,
+      env,
+      lockWait: { tries: 3, gapMs: 5 },
+    })
+    await a.ready()
+    const sweeper = new StoreLock(undoDir)
+    expect(sweeper.tryHold()).toBe(true)
+    await a.before({ messages: [{ id: 'm_1', thread: 'trip' }], folder: plain(), replace: true })
+    await a.exclusive(['trip'], async () => {})
+    sweeper.release()
+    expect(points.get('m_1')?.state).toBe('not_saved')
+    expect(readdirSync(undoDir).filter((n) => n.includes('.r-'))).toEqual([])
+  })
+
+  const reroute = async (lockFile: (undoDir: string) => void) => {
+    const undoDir = fresh('store')
+    lockFile(join(undoDir, '.undo.lock'))
+    const points = new UndoPoints(new Database(':memory:'))
+    // no wait at all: a take that got through did it by taking the lock over, on its first look
+    const a = new UndoService({
+      points,
+      undoDir,
+      clock: fakeClock(),
+      log: nullLogger,
+      env,
+      lockWait: { tries: 0, gapMs: 0 },
+    })
+    await a.ready()
+    await a.before({ messages: [{ id: 'm_1', thread: 'trip' }], folder: plain(), replace: true })
+    await a.exclusive(['trip'], async () => {})
+    return points.get('m_1')?.state
+  }
+  const longAgo = new Date(Date.now() - 600_000)
+
+  test('a live holder whose start token cannot be read is held, not stale: the reroute waits out and the sweep skips', async () => {
+    const holder = Bun.spawn(['sleep', '60'])
+    try {
+      const undoDir = fresh('store')
+      mkdirSync(undoDir, { recursive: true })
+      writeFileSync(
+        join(undoDir, '.undo.lock'),
+        JSON.stringify({ pid: holder.pid, start: 'linux:000000000000:1', token: 'x' }),
+      )
+      const startOf = (p: number) => (p === holder.pid ? null : processStartTime(p))
+      const lines: string[] = []
+      const log = { ...nullLogger, info: (m: string) => void lines.push(m) }
+      const points = new UndoPoints(new Database(':memory:'))
+      const a = new UndoService({
+        points,
+        undoDir,
+        clock: fakeClock(),
+        log,
+        env,
+        startOf,
+        lockWait: { tries: 3, gapMs: 5 },
+      })
+      await a.ready()
+      expect(lines.some((l) => l.includes('sweep skipped'))).toBe(true)
+      await a.before({ messages: [{ id: 'm_1', thread: 'trip' }], folder: plain(), replace: true })
+      await a.exclusive(['trip'], async () => {})
+      expect(points.get('m_1')?.state).toBe('not_saved')
+      expect(readdirSync(undoDir).filter((n) => n.includes('.r-'))).toEqual([])
+      expect(JSON.parse(readFileSync(join(undoDir, '.undo.lock'), 'utf8')).token).toBe('x')
+    } finally {
+      holder.kill()
+      await holder.exited
+    }
+  })
+
+  test('a reroute takes over a lock left by a dead process at once and makes its fresh copy', async () => {
+    const state = await reroute((f) =>
+      writeFileSync(f, JSON.stringify({ pid: 2_147_483_000, start: 'linux:000000000000:1', token: 'x' })),
+    )
+    expect(state).toBe('ready')
+  })
+
+  test('a reroute takes over an empty or corrupt lock file once it is older than the write grace', async () => {
+    for (const body of ['', '{"pid":']) {
+      const state = await reroute((f) => {
+        writeFileSync(f, body)
+        utimesSync(f, longAgo, longAgo)
+      })
+      expect(state).toBe('ready')
+    }
+  })
+
+  test('a lock file that is empty but new is a holder mid-write: no fresh copy', async () => {
+    expect(await reroute((f) => writeFileSync(f, ''))).toBe('not_saved')
+  })
 })

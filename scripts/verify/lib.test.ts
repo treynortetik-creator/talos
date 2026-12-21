@@ -194,7 +194,7 @@ describe('runGroup: the limit stops the whole group', () => {
   it('at the limit a child that ignores nothing AND its own child are both gone', async () => {
     const d = tmp()
     const pidFile = join(d, 'child.pid')
-    const r = await runGroup('sh', ['-c', `sleep 60 & echo $! > ${pidFile}; wait`], { timeoutMs: 800 })
+    const r = await runGroup('sh', ['-c', `sleep 60 & echo $! > '${pidFile}'; wait`], { timeoutMs: 800 })
     expect(r.timedOut).toBe(true)
     const pid = Number(readFileSync(pidFile, 'utf8').trim())
     await new Promise((res) => setTimeout(res, 300))

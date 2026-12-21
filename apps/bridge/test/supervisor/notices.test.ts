@@ -1,5 +1,7 @@
 // What the owner is told, and how: notify-send's argv (never run here: no notification reaches the desktop from a test).
 import { describe, expect, it } from 'bun:test'
+import { mkdirSync } from 'node:fs'
+import { fakeClock } from '@talos-app/testkit'
 import {
   cleanAgentName,
   escapeMarkup,
@@ -8,6 +10,7 @@ import {
   NoticeGate,
   noticeFor,
   notifySendArgv,
+  ownerTeller,
   phoneThread,
   readAppConfig,
   viewCommand,
@@ -179,5 +182,63 @@ describe('the notices', () => {
     expect(phoneThread({ defaultThread: 'general' })).toBe('general')
     expect(phoneThread({ defaultThread: null })).toBe('inbox')
     expect(phoneThread({ defaultThread: '--relay-url' })).toBe('inbox') // never a value that is not a thread id
+  })
+})
+
+describe('a stopped sdk line (#2090)', () => {
+  it('maps to could_not_start with the same words for the banner and the phone; a plain one is still restored', () => {
+    const n = must(
+      noticeFor(
+        { kind: 'sdk_line', text: 'Main could not find its configured Claude executable', stopped: true },
+        'Ada',
+        '14:05',
+        VIEW,
+      ),
+    )
+    expect(n).toEqual({
+      notice: 'could_not_start',
+      title: "Talos couldn't start",
+      body: 'Main could not find its configured Claude executable',
+      phone: 'Main could not find its configured Claude executable',
+    })
+    expect(must(noticeFor({ kind: 'sdk_line', text: 'API is back' }, 'Ada', '14:05', VIEW))).toEqual({
+      notice: 'restored',
+      title: 'Talos',
+      body: 'API is back',
+      phone: 'API is back',
+    })
+  })
+
+  it('ownerTeller sends the phone line again after a failed post, with the same frame, and says the clock time from its clock', async () => {
+    const home = (await import('../helpers.ts')).tempHome()
+    mkdirSync(home, { recursive: true })
+    const clock = fakeClock('2026-03-02T10:00:00.000Z')
+    const frames: Array<Parameters<NonNullable<Parameters<typeof ownerTeller>[0]['postFrame']>>[0]> = []
+    let down = true
+    const audits: string[] = []
+    const tell = ownerTeller({
+      home,
+      view: VIEW,
+      notifySend: null,
+      audit: (e, f) => audits.push(`${e} ${JSON.stringify(f)}`),
+      clock,
+      mainRunning: () => false,
+      postFrame: async (f) => {
+        frames.push(f)
+        if (down) throw new Error('getaddrinfo EAI_AGAIN relay.example.com')
+      },
+    })
+    tell({ kind: 'stopped', reason: 'start_failed' })
+    for (let i = 0; i < 20; i++) await Promise.resolve()
+    expect(frames).toHaveLength(1)
+    const hhmm = `${String(new Date(clock.now()).getHours()).padStart(2, '0')}:${String(new Date(clock.now()).getMinutes()).padStart(2, '0')}`
+    expect(frames[0]?.message.text).toContain(`(${hhmm})`)
+    down = false
+    clock.advance(5000)
+    for (let i = 0; i < 20; i++) await Promise.resolve()
+    expect(frames).toHaveLength(2)
+    expect(frames[1]).toBe(frames[0])
+    expect(audits.at(-1)).toBe('post {"ok":"1","try":"2"}')
+    expect(clock.pending).toBe(0)
   })
 })

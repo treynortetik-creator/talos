@@ -1,3 +1,4 @@
+// gate-reads: apps/relay/package.json
 // What the relay ships. Bundles the relay entry in memory with the production build's own settings (apps/relay/scripts/build.mjs)
 // and checks the result: nothing test-only is in it, and every package it imports at run time is a declared dependency of the
 // relay. Ports "no test hook or fake client in the shipped bundles" and "every package the relay bundle imports ..." from the

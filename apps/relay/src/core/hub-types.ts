@@ -22,7 +22,34 @@ export interface Conn {
 export const CATCHUP_PAGE = 200
 export const REF_TTL_MS = 10 * 60_000
 export const HANDSHAKE_MS = 10_000
-export const PING_MS = 25_000
+/**
+ * The fast keepalive, for a desktop page whose hello lists KEEPALIVE_LATE_FEATURE: each side pings this often and calls the link
+ * dead after 2.5 intervals of silence (about 15 to 20 s, as each side checks only at its own ticks). It is also the relay's timer tick.
+ */
+export const PING_MS = 5_000
+/**
+ * What every other socket is told: the Mac's bridge, a page from before KEEPALIVE_LATE_FEATURE and anything that did not say. Their
+ * watchdogs have no rule for a timer that runs late (a hidden tab), so a 5 s beat would read as silence and cut a healthy link.
+ * The bridge keeps this rate until it has its own late-tick rule.
+ */
+export const LEGACY_PING_MS = 25_000
+/**
+ * A phone's keepalive. A ping every 5 s keeps the cellular radio awake for as long as Talos is open, so a phone pings this rarely
+ * and checks the link at once instead when the app comes to the front, the network changes or the owner sends (the web client's
+ * probeSocket).
+ */
+export const PING_MS_PHONE = LEGACY_PING_MS
+/**
+ * In an app's `hello.client.features`: this page forgives a keepalive timer that fires late (a hidden tab), so it can take the 5 s
+ * beat. The web client sends the same string (apps/web/src/lib/socket-constants.ts); each side's test pins it.
+ */
+export const KEEPALIVE_LATE_FEATURE = 'keepalive-late/1'
+/**
+ * Which keepalive an app socket gets, from the `platform` and `features` its hello names. Only a page that says it is a desktop AND
+ * lists KEEPALIVE_LATE_FEATURE gets the fast one; a phone, an older page, and a client that did not say get the slow one.
+ */
+export const pingMsForPlatform = (platform: string, features?: readonly string[]): number =>
+  platform === 'desktop' && features?.includes(KEEPALIVE_LATE_FEATURE) === true ? PING_MS : LEGACY_PING_MS
 export const DEAD_MS = 75_000
 export const QUEUE_CAP = 500
 export const TWO_STAGE_KEY = 'bridge_two_stage' // set once the bridge sends a `consumed` ack
@@ -46,6 +73,16 @@ export const PAIRING_IN = FRAME_SETS.pairingIn
  */
 export const SHOWS_A_PERSON = FRAME_SETS.showsPerson
 
+/**
+ * Whether this socket is due a ping on this tick, and if so notes it. The relay ticks at PING_MS, the fastest rate; a slower
+ * socket takes the tick nearest its own interval (a timer that fires a little early still counts).
+ */
+export function pingDue(a: { pingMs: number; pingedAt: number }, now: number): boolean {
+  if (now - a.pingedAt + PING_MS / 2 < a.pingMs) return false
+  a.pingedAt = now
+  return true
+}
+
 export type AppConn = {
   id: string
   conn: Conn
@@ -53,6 +90,10 @@ export type AppConn = {
   session: Session | null
   deviceId: string | null
   authed: boolean
+  /** How often this socket is pinged, and what its `ready` says (pingMsForPlatform of its hello; the slow rate until then). */
+  pingMs: number
+  /** Relay clock time of the last ping sent to this socket. */
+  pingedAt: number
   visible: boolean
   /** Relay clock time of the last sign someone is at this screen: a hello, or any visibility frame (the web app re-sends one on activity). */
   activeAt: number

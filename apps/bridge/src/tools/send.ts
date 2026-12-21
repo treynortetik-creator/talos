@@ -275,6 +275,8 @@ export const reply: ToolRecord = {
           if (voiceText) noVoice = got.reason
         }
       }
+      // the thread may have been archived while the files uploaded or the audio was made (issue 1988)
+      postThreadArg(ctx, args)
       const replyTo = str(args.reply_to)
       const message: MessageT = {
         id: newId('m'),

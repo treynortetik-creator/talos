@@ -17,6 +17,7 @@ import { downloadProblem } from './os-sandbox-mcp-download.ts'
 import {
   hasNonAscii,
   lc,
+  PLAIN_HTTPS_URL,
   PYTHON,
   pieces,
   RUNNERS,
@@ -358,8 +359,10 @@ function stdio(def: Json, ctx: HardenCtx): { def: Json } | { why: string } {
   // the disk folds some characters onto ASCII letters (a long s is an s), so a name is read only when it is plain ASCII
   if (hasNonAscii(command)) return { why: 'its command has a character outside plain ASCII' }
   if ((args as string[]).some(hasNonAscii)) return { why: 'an argument has a character outside plain ASCII' }
-  // a quote, a backslash, `;`, `<` and the like hide a name from the piece rules (`'sh'` is sh to a shell), so an argument holding one is not read at all
-  if ((args as string[]).some((a) => SHELL_META.test(a))) return { why: 'an argument has a character a shell reads' }
+  // a quote, a backslash, `;`, `<` and the like hide a name from the piece rules (`'sh'` is sh to a shell), so an argument holding one is not read at all;
+  // a whole plain https address is read anyway, because none of its characters hides a name
+  if ((args as string[]).some((a) => SHELL_META.test(a) && !PLAIN_HTTPS_URL.test(a)))
+    return { why: 'an argument has a character a shell reads' }
   const found = resolveProgram(command, ctx)
   if (!found) return { why: 'its command is not an absolute path or a program on a safe PATH' }
   const { real, written } = found

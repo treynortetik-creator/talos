@@ -105,6 +105,7 @@ export class MainRuntime {
     if (this.mac && appWillFallBack(this.bridgeHome(), this.d.wallMs())) return // a live app that falls back to its pane says so itself (#1814): no second, conflicting line
     this.d.tell?.({
       kind: 'sdk_line',
+      stopped: true,
       // the Mac app has a Settings screen; a Linux or WSL host with no tmux has none and cannot run a pane (#1815)
       text: this.mac
         ? 'Main could not resume this conversation under the SDK, so it stays stopped. Switch Main back to Terminal in Settings, then start it again.'

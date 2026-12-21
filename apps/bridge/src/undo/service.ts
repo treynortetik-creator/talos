@@ -9,7 +9,14 @@ import type { Clock } from '../clock.ts'
 import { KeyedChain } from '../keyed-chain.ts'
 import type { Logger } from '../log.ts'
 import { runCommandAsync } from '../run-command.ts'
-import { type PointLocation, releasePoint, type UNDO_RETENTION, type UndoPointRow, type UndoPoints } from './points.ts'
+import {
+  type PointLocation,
+  releasePoint,
+  sweepFreshCopies,
+  type UNDO_RETENTION,
+  type UndoPointRow,
+  type UndoPoints,
+} from './points.ts'
 import {
   cleanEnv,
   realpathOrAncestor,
@@ -18,6 +25,7 @@ import {
   snapshotFolder,
   snapshotGitRoot,
 } from './snapshot.ts'
+import { StoreLock } from './store-lock.ts'
 
 export const UNDO_HOLD_MS = 5000
 const RELEASE_TIMEOUT_MS = 10_000
@@ -31,6 +39,10 @@ export type UndoDeps = {
   env?: Record<string, string | undefined>
   snapshot?: (o: SnapshotOpts) => Promise<Snapshot>
   keep?: typeof UNDO_RETENTION
+  /** How long a take that needs a fresh copy waits for the store lock (default 100 looks, 25 ms apart). */
+  lockWait?: { tries: number; gapMs: number }
+  /** The start token of a pid, for the store lock (default: the real one); a test stubs it. */
+  startOf?: (pid: number) => string | null
   /** Notify the app when a point arrives late, changes or is pruned. */
   changed?: (messageIds: readonly string[]) => void
 }
@@ -53,7 +65,33 @@ export class UndoService {
   private readonly holds = new Set<() => void>()
   private abandoned = false
 
-  constructor(readonly deps: UndoDeps) {}
+  /** Ends once the store's leftover fresh copies are swept; no point is taken before. */
+  private readonly swept: Promise<void>
+
+  /** Held for the sweep and for each point's take, so a second live bridge on this store never sweeps a copy in the making. */
+  private readonly lock: StoreLock
+
+  constructor(readonly deps: UndoDeps) {
+    this.lock = new StoreLock(deps.undoDir, deps.startOf)
+    this.swept = this.sweep().catch((e) => deps.log.warn('undo store not swept', { error: (e as Error).message }))
+  }
+
+  private async sweep(): Promise<void> {
+    if (!this.lock.tryHold()) {
+      this.deps.log.info('undo store sweep skipped: another bridge holds the store lock')
+      return
+    }
+    try {
+      await sweepFreshCopies(this.deps.points, this.deps.undoDir)
+    } finally {
+      this.lock.release()
+    }
+  }
+
+  /** Resolves once the start-up sweep is over. */
+  ready(): Promise<void> {
+    return this.swept
+  }
 
   /** Runs `fn` on these threads' chain: no point is taken, recorded or pruned for them until it ends. */
   exclusive<T>(threads: readonly string[], fn: () => Promise<T>): Promise<T> {
@@ -122,6 +160,30 @@ export class UndoService {
     last: { id: string; thread: string },
     o: { signal: AbortSignal; isLate: () => boolean; isAbandoned: () => boolean; recorded: () => void },
   ): Promise<void> {
+    await this.swept
+    let held = this.lock.tryHold()
+    // A fresh copy is what another bridge's sweep could remove while its row is not written, so a take that needs one waits
+    // for the lock (a sweep is short) and, when it never comes, makes none. Any other take goes on without the lock.
+    if (!held && t.replace) {
+      const { tries, gapMs } = this.deps.lockWait ?? { tries: 100, gapMs: 25 }
+      for (let i = 0; i < tries && !held && !o.isAbandoned(); i++) {
+        await new Promise<void>((r) => setTimeout(r, gapMs))
+        held = this.lock.tryHold()
+      }
+    }
+    try {
+      await this.takeLocked(t, last, o, held)
+    } finally {
+      if (held) this.lock.release()
+    }
+  }
+
+  private async takeLocked(
+    t: UndoTurn,
+    last: { id: string; thread: string },
+    o: { signal: AbortSignal; isLate: () => boolean; isAbandoned: () => boolean; recorded: () => void },
+    locked: boolean,
+  ): Promise<void> {
     const { points, clock } = this.deps
     if (o.isAbandoned()) return // the bridge started to stop while this waited its turn on the thread's chain
     const at = clock.now()
@@ -160,10 +222,12 @@ export class UndoService {
           const roots = await Promise.all(had.map((r) => (r?.kind === kind ? realpathOrAncestor(r.root) : undefined)))
           if (roots.every((root) => root === here)) return
         }
+        if (t.replace && !locked) throw new Error('the undo store is busy: no fresh copy was made')
         s = await (this.deps.snapshot ?? snapshotFolder)({
           folder: t.folder,
           thread: last.thread,
           turn: last.id,
+          ...(t.replace ? { fresh: true } : {}),
           undoDir: this.deps.undoDir,
           env,
           signal: o.signal,
@@ -175,9 +239,10 @@ export class UndoService {
     }
     if (o.isAbandoned()) {
       // the bridge is stopping and this message was not handed over: no row, so the next bridge takes its own point when the
-      // message is replayed (a row here would make that one "handed over before"). What the snapshot made is left where it
-      // is, not released: the next bridge's point for this turn has the same name and takes its place, and a release from
-      // here could remove that one.
+      // message is replayed (a row here would make that one "handed over before"). A normal point is left where it is, not
+      // released: the next bridge's point for this turn has the same name and takes its place, and a release from here
+      // could remove that one. A fresh point (a reroute) has a random name no later point can share, so it is released.
+      if (t.replace && s.state === 'ready') await release(location(s, last.id))
       return
     }
     if (o.isLate()) {
@@ -201,6 +266,8 @@ export class UndoService {
       if (old?.state !== 'ready' || overwrites(s, old)) continue
       const key = `${old.root}\0${old.ref}\0${old.path}`
       if (released.has(key)) continue
+      // another message may still restore from it (a backlog shares one point): it goes with the last row that names it
+      if (points.isShared(old)) continue
       released.add(key)
       await release(old)
     }

@@ -478,7 +478,7 @@ if [ "$STATUS" = 1 ] && [ "${CI_STATUS_PREFIX:-local-ci}" = local-ci ]; then for
 
 T_SLOT=$(date +%s)
 # the hostile nightly: its temp folder (CI_TMP_BASE) and the other conditions, said here and kept for the report
-if [ "${CI_HOSTILE:-}" = 1 ]; then . "$CI_LOCAL_LIB/hostile.sh" && ci_hostile_setup "$CACHE" "$SHORT" || exit 1; fi
+if [ "${CI_HOSTILE:-}" = 1 ]; then . "$CI_LOCAL_LIB/hostile.sh" && ci_hostile_setup "$CACHE" "$SHORT" "$LOGS" || exit 1; fi
 ci_slot_env "$CI_SLOT"
 { chmod -R u+w "${SLOT_TMP:?}" 2>/dev/null; rm -rf "${SLOT_TMP:?}"; } && mkdir -p "$SLOT_TMP" || exit 1 # anything here was left by a run that died in this slot
 export PW_PORT="$SLOT_PW_PORT" TMPDIR="$SLOT_TMP"

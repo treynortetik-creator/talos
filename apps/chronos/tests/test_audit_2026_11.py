@@ -4,6 +4,7 @@ Each class names the finding it pins. Everything runs against a throwaway home w
 import http.client
 import json
 import os
+import shlex
 import plistlib
 import socket
 import stat
@@ -56,7 +57,7 @@ class TriggerHitsSurviveADeadline(unittest.TestCase):
         self.e.cleanup()
 
     def test_hits_printed_before_the_deadline_still_run(self):
-        r = self.e.run(["/bin/bash", TICK], CHRONOS_GMAIL_COMMAND=self.adapter)          # tick 1: baselines only
+        r = self.e.run(["/bin/bash", TICK], CHRONOS_GMAIL_COMMAND=shlex.quote(self.adapter))          # tick 1: baselines only
         self.assertEqual(r.returncode, 0, r.stderr)
         sp = os.path.join(self.e.cfg["trigger_state_dir"], "slowmail.json")
         st = json.load(open(sp))
@@ -67,7 +68,7 @@ class TriggerHitsSurviveADeadline(unittest.TestCase):
         open(f, "w").write("x")
         old(f)
         open(self.flag, "w").close()                                                  # the mail adapter now hangs past the 3 s deadline
-        r = self.e.run(["/bin/bash", TICK], CHRONOS_GMAIL_COMMAND=self.adapter)
+        r = self.e.run(["/bin/bash", TICK], CHRONOS_GMAIL_COMMAND=shlex.quote(self.adapter))
         self.assertEqual(r.returncode, 0, r.stderr)
         log = open(os.path.join(self.e.cfg["logs_dir"], "chronos.log")).read()
         self.assertIn("DEADLINE triggers", log)                                       # the pass really was killed

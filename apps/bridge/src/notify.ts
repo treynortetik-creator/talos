@@ -211,16 +211,30 @@ export function quoteOf(text: string): string {
 /** Shares carry up to 32k of text plus a 4k note. */
 const SHARE_WRAP_MAX = 36_500
 
-/** Shared material as one wrapExternal block. The title and link ride as wrapper meta, the text (and note) as body. */
+/** The share contract accepts a link of up to 2,000 characters (HttpsUrl and CanonicalUrl .max(2000) in packages/protocol/src/ids.ts and share.ts; neither is exported, so keep them in step);
+ * the wrapper's own meta cap is 500. */
+const SHARE_LINK_MAX = 2000
+
+/**
+ * Shared material as one wrapExternal block. The title rides as wrapper meta, the text (and note) as body. The link is
+ * added to the meta here, because the generic wrapper cuts every meta line at 500 characters and a valid share link may
+ * run to 2,000. It gets the same treatment as any wrapper meta line: sanitized, then on one line.
+ */
 export function wrapShared(content: ShareContentT, source: string, note?: string, fileNames: string[] = []): string {
   const names = fileNames.length ? `Files: ${fileNames.map(shownName).join(', ')}` : ''
   const body = [note ? `Note: ${note}` : '', names, content.text ?? ''].filter(Boolean).join('\n')
-  return wrapExternal(body || '(no text)', {
+  const wrapped = wrapExternal(body || '(no text)', {
     source,
     ...(content.title ? { title: content.title } : {}),
-    ...(content.url ? { link: content.url } : {}),
     maxChars: SHARE_WRAP_MAX,
   })
+  if (!content.url) return wrapped
+  const link = sanitizeExternal(content.url, SHARE_LINK_MAX).replace(/[\p{Cc}\u2028\u2029]+/gu, ' ')
+  // Meta lines are single lines, so the first rule line is the end of the meta block.
+  const at = wrapped.indexOf('\n---\n')
+  // never drop the link silently: wrapExternal always writes the rule, so a layout without one is a bug to surface
+  if (at < 0) throw new Error('wrapShared: no meta rule in the wrapped block, so the link has nowhere to go')
+  return `${wrapped.slice(0, at)}\nLink: ${link}${wrapped.slice(at)}`
 }
 
 /**

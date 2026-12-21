@@ -14,12 +14,12 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { CliIO } from '../src/cli-main.ts'
 import type { BridgeEnv } from '../src/config.ts'
 import type { KeepAlive } from '../src/doctor-wsl.ts'
 import { PeerLedger } from '../src/peer/ledger.ts'
-import { cmdRebootTest, MARKER_FILE, type RebootDeps, type RebootProbes } from '../src/reboot-test.ts'
+import { cmdRebootTest, MARKER_FILE, type RebootDeps, type RebootProbes, rebootUnit } from '../src/reboot-test.ts'
 
 const dirs: string[] = []
 afterEach(() => {
@@ -67,6 +67,7 @@ function world(over: { probes?: Partial<RebootProbes>; machine?: string | undefi
     machine: 'machine' in over ? over.machine : 'Box-2',
     reportDir: reports,
     unit: { bun: '/usr/bin/bun', cli: '/opt/talos/apps/bridge/src/cli.ts' },
+    installedUnitPath: join(root, 'systemd-user', 'talos-reboot-test.service'),
   }
   const env = { home } as BridgeEnv
   /** Main's state file, written at `at` (default: 20 s after the boot). */
@@ -88,7 +89,7 @@ function world(over: { probes?: Partial<RebootProbes>; machine?: string | undefi
       keepalive_trigger: string
     }
   }
-  return { home, reports, out, err, state, mainState, run, report, io, clock: () => clock }
+  return { home, reports, out, err, deps, state, mainState, run, report, io, clock: () => clock }
 }
 
 /** The machine as it is after a good restart, with one TASK that came in during it and was answered. */
@@ -389,15 +390,51 @@ describe('reboot-test unit', () => {
     expect(w.out.join(' ')).toContain('Environment="TALOS_MACHINE=Box$2"')
   })
 
-  test('prints a one-shot user unit that runs `after --if-armed` after the supervisor and the relay, with the machine name', async () => {
+  test('prints a one-shot user unit that runs `after --if-armed` after the supervisor and the relay, with the machine name (the network-online.target entry is only checked as present: a user manager has no such target)', async () => {
     const w = world()
     expect(await w.run('unit')).toBe(0)
     const u = w.out.join('\n')
     expect(u).toContain('Type=oneshot')
-    expect(u).toContain('After=talos-supervisor.service talos-relay-local.service')
+    expect(u).toContain('After=default.target talos-supervisor.service talos-relay-local.service network-online.target')
     expect(u).toContain('Environment="TALOS_MACHINE=Box-2"')
     expect(u).toContain('reboot-test after --if-armed')
     expect(u).toContain('WantedBy=default.target')
+  })
+})
+
+describe('`before` and an installed after-boot unit that is out of date (#2092)', () => {
+  const installed = (w: ReturnType<typeof world>, text: string) => {
+    mkdirSync(dirname(w.deps.installedUnitPath), { recursive: true })
+    writeFileSync(w.deps.installedUnitPath, text)
+  }
+  const warned = (w: ReturnType<typeof world>) => w.err.filter((l) => /out of date/.test(l))
+
+  test('an installed unit with the old text gets a warning with the refresh command, and the machine is still armed', async () => {
+    const w = world()
+    installed(w, rebootUnit(w.deps, w.home, 'Box-2').replace('After=default.target ', 'After='))
+    expect(await w.run('before')).toBe(0)
+    const l = warned(w)
+    expect(l).toHaveLength(1)
+    // The command writes where the unit was read from (XDG_CONFIG_HOME may move it), not a fixed ~/.config.
+    expect(l[0]).toContain(
+      `talos-app reboot-test unit > '${w.deps.installedUnitPath}' && systemctl --user daemon-reload`,
+    )
+    expect(existsSync(join(w.home, MARKER_FILE))).toBe(true)
+  })
+
+  test('an installed unit with the current text (as `unit` prints it into a file) gets no warning', async () => {
+    const w = world()
+    expect(await w.run('unit')).toBe(0)
+    installed(w, `${w.out.join('\n')}\n`)
+    w.out.length = 0
+    expect(await w.run('before')).toBe(0)
+    expect(warned(w)).toHaveLength(0)
+  })
+
+  test('no installed unit gives no warning', async () => {
+    const w = world()
+    expect(await w.run('before')).toBe(0)
+    expect(warned(w)).toHaveLength(0)
   })
 })
 

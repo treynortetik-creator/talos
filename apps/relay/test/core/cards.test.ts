@@ -58,7 +58,7 @@ describe('card checks', () => {
     await app.close()
     await bridge.close()
     // a long jump with nobody connected: the sockets would otherwise be reaped for missing pongs (fake time passes in one step)
-    c.advance(25 * 3_600_000)
+    c.jump(25 * 3_600_000)
     const back = k.app({ lastSeq: seen })
     await back.connect()
     const batch = await back.expectFrame('catchup.batch')

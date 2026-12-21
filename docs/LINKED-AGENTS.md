@@ -76,6 +76,16 @@ marks them at the computer; neither the agent nor a phone can turn either mark o
 - `peers[].fleet: true` in config.json, on BOTH machines: a **fleet link**. Fleet text goes over no other link: the sender refuses it,
   and a machine drops a fleet message that comes in over a link it did not mark.
 
+**Marking a fleet link.** At the computer, on BOTH machines, run `talos-app peer fleet <name> on` (`<name>` is what that machine calls the
+other one); `talos-app peer fleet <name> off` takes the mark away. It changes only that link's `fleet` and says the other machine needs the
+same mark. To check, have the lead send a small `fleet_send` TASK and see it arrive on the other machine. `talos-app peer list` shows
+`fleet: yes` or `fleet: no` on each link, and the default thread gets a row when a mark is turned on or off.
+
+Moving a fleet link to a new address (`peer add <name> --url <new>`) sends your fleet messages somewhere else, so Talos asks you to type
+the new host to keep the mark. Press Enter, or type anything else, and the link still moves but loses the mark; mark it again with
+`talos-app peer fleet <name> on`. Talos refuses `peer fleet` and that move from your agent and your phone, and the move also asks you to type the host in the
+terminal; this keeps a careless agent out, not a determined program running as you, which the extra lock and your own review are for.
+
 `fleet_send {machine, type: TASK|RESULT|BLOCK, text, task?}` is a tool of a thread's own session (SDK or CLI alike), and the lead's only:
 any other thread, and the main session, are refused with a plain line. `machine` is the name of the link. It queues at once and goes
 over the same signed route as `peer_send`, with the same outbox, retries, 8 KB limit, redaction and daily cap.

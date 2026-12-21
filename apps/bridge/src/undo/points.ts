@@ -3,15 +3,16 @@
 //
 // Retention: per thread, the newest 50 git points and the newest 10 copies (rows of any state count). A pruned point's
 // ref is deleted with `update-ref -d <ref> <commit>`, so a ref that something else has moved since is left alone, and
-// its objects go with git's normal gc. A pruned copy's folder is removed only when it is exactly <store>/<thread>/<turn>
-// once links are resolved. A row goes once its ref or copy is gone or is no longer ours; a ref that could not be
+// its objects go with git's normal gc. A pruned copy's folder is removed only when it is exactly
+// <store>/<thread>[.r-<hex>]/<turn> once links are resolved (a point retaken for another folder gets its own copy folder
+// and its own git ref <turn>-r<hex>, so it never overwrites what other messages of a backlog still name). A row goes once its ref or copy is gone or is no longer ours; a ref that could not be
 // deleted (a lock held by another git) keeps its row, so the next prune tries again. A copy's folder is named by thread
 // and turn only, so record and prune for one thread must not run at the same time: the caller runs both on the
 // thread's own chain.
 // A column added later follows history-store.ts: PRAGMA table_info, then ALTER TABLE ... ADD COLUMN.
 import type { Database } from 'bun:sqlite'
 import { existsSync } from 'node:fs'
-import { rm } from 'node:fs/promises'
+import { lstat, readdir, realpath, rm, rmdir } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { type RunAsync, runCommandAsync } from '../run-command.ts'
 import { addColumnIfMissing } from '../sqlite-add-column.ts'
@@ -20,6 +21,7 @@ import { overlaps } from './busy.ts'
 import type { IgnoredStat } from './ignored-digest.ts'
 import {
   cleanEnv,
+  discardPartialCopy,
   ignoredJson,
   NAMES_DIFFER,
   QUIET,
@@ -198,7 +200,7 @@ export class UndoPoints {
         try {
           // one turn's point can be shared by several messages (a backlog): it goes with the last row that names it
           gone =
-            this.shared(row) ||
+            this.isShared(row) ||
             (await releasePoint(row, { run, env, store, timeoutMs: o.gitTimeoutMs ?? GIT_TIMEOUT_MS }))
         } catch {
           gone = false
@@ -219,8 +221,14 @@ export class UndoPoints {
     return dropped
   }
 
+  /** The copy paths, as each row spelled them, of the rows that name a fresh copy (any state). */
+  freshPaths(): string[] {
+    const rows = this.db.query("SELECT path FROM undo_points WHERE path LIKE '%.r-%'").all() as Array<{ path: string }>
+    return rows.map((r) => r.path)
+  }
+
   /** True when another message's row names the same ref or copy. */
-  private shared(row: UndoPointRow): boolean {
+  isShared(row: UndoPointRow): boolean {
     return (
       this.db
         .query(
@@ -308,9 +316,47 @@ export async function releasePoint(row: PointLocation, o: ReleaseOpts): Promise<
     return now.code === 1 || (now.code === 128 && !existsSync(join(row.root, '.git')))
   }
   if (!row.path || !existsSync(row.path)) return true
-  // only a folder this store made: <store>/<thread>/<turn>, links resolved
+  // only a folder this store made: <store>/<thread>[.r-<hex>]/<turn>, links resolved
   const real = await realpathOrAncestor(row.path)
   if (basename(real) !== row.turn || dirname(dirname(real)) !== o.store) return true
-  await rm(real, { recursive: true, force: true })
+  await discardPartialCopy(real)
+  // a fresh copy's own folder (<thread>.r-<hex>) goes with it; rmdir refuses a folder that still holds anything
+  if (basename(dirname(real)).includes('.r-')) await rmdir(dirname(real)).catch(() => undefined)
   return !existsSync(real)
+}
+
+const FRESH_DIR = /^[A-Za-z0-9_-]{1,100}\.r-[0-9a-f]{8}$/
+const FRESH_TURN = /^[A-Za-z0-9_-]{1,100}(\.part-[0-9a-f]{8})?$/
+const SWEEP_LIMIT = 1000
+
+/**
+ * Removes the fresh copies no row names: <store>/<thread>.r-<hex>/<turn> left by a crash between the copy and its row.
+ * Only folders of exactly that name, only with links resolved to a place directly under the store; the normal
+ * <store>/<thread>/<turn> folders are never looked at. Run before any point of this bridge is taken, and under the store lock
+ * (store-lock.ts), which a second live bridge holds while it takes a point: none is in flight. At most
+ * SWEEP_LIMIT entries of the store are read. Returns how many copies went.
+ */
+export async function sweepFreshCopies(points: UndoPoints, undoDir: string): Promise<number> {
+  const store = await realpathOrAncestor(undoDir)
+  // A row keeps the spelling of the store it was taken under (a home reached through a link, a later start by the real
+  // path), so rows and candidates are compared with links resolved.
+  const named = new Set<string>()
+  for (const p of points.freshPaths()) named.add(await realpathOrAncestor(p))
+  const names = await readdir(store).catch(() => [] as string[])
+  let removed = 0
+  for (const name of names.slice(0, SWEEP_LIMIT)) {
+    if (!FRESH_DIR.test(name)) continue
+    const dir = join(store, name)
+    if (!(await lstat(dir).catch(() => undefined))?.isDirectory()) continue
+    if ((await realpath(dir).catch(() => '')) !== dir) continue
+    for (const turn of (await readdir(dir).catch(() => [] as string[])).slice(0, SWEEP_LIMIT)) {
+      if (!FRESH_TURN.test(turn)) continue
+      if (named.has(join(dir, turn))) continue
+      if (!(await lstat(join(dir, turn)).catch(() => undefined))?.isDirectory()) continue
+      await rm(join(dir, turn), { recursive: true, force: true })
+      removed++
+    }
+    await rmdir(dir).catch(() => undefined)
+  }
+  return removed
 }

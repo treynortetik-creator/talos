@@ -1,3 +1,4 @@
+// gate-reads: apps/bridge/src/term/*
 // The Mac's terminal view (src/term/service.ts) against a made-up pane and a fake clock: what goes out, in what order, how
 // much, and when it ends. The real tmux is in tmux-real.test.ts. Nothing here waits on the wall clock.
 import { Database } from 'bun:sqlite'

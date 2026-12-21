@@ -5,6 +5,23 @@ import Foundation
 /// live box is quoted in the conversation, not live). The Linux supervisor's twin is apps/bridge/src/supervisor/box-frame.ts; the two read
 /// the same rows the same way.
 public enum BoxFrame {
+  /// The context parts Claude Code 2.1.353 draws, kept apart from the rest of `statusParts`: with a dialog or a select drawn above the box they
+  /// are not read (`freshUnderBox`, used by the key guard). box-frame.ts `CONTEXT_PARTS`.
+  static let contextParts: [NSRegularExpression] = [
+    // the context parts Claude Code 2.1.353 draws (named in its bundle; a "% until auto-compact" row was refused for three hours, #2105):
+    // the countdown, the next-compact hint and the low-context warning, the percentage read as N
+    #"^N% until auto-compact$"#,
+    #"^auto-compact next$"#,
+    #"^N% context used$"#,
+    #"^Context low \(N% (?:context used|remaining)\)$"#,
+    // the hint after the low-context warning (2.1.353 bundle: "% remaining) · /compact to free up space"; 2.1.322 per a string read of it:
+    // "Run /compact to compact & continue"), and what shows while it compacts or when that fails (2.1.353 bundle)
+    #"^/compact to free up space$"#,
+    #"^Run /compact to compact & continue$"#,
+    #"^Compacting conversation…$"#,
+    #"^Error compacting conversation$"#,
+  ].map { try! NSRegularExpression(pattern: $0) }
+
   /// One part of a status row under the box (rows are split on runs of two or more spaces and on " · "), digits read as N. Taken from every
   /// real capture with an input box (Tests/Fixtures/real-*): the permission mode, its hints, the effort, the sign-in reminder.
   static let statusParts: [NSRegularExpression] = [
@@ -27,7 +44,7 @@ public enum BoxFrame {
     #"^Ctrl\+Y to paste deleted text$"#,
     #"^tmux focus-events off$"#,
     #"^add 'set -g focus-events on' to ~/\.tmux\.conf and reattach for focus tracking$"#,
-  ].map { try! NSRegularExpression(pattern: $0) }
+  ].map { try! NSRegularExpression(pattern: $0) } + contextParts
 
   /// The artifact part Claude Code 2.1.330 draws on the footer row once an Artifact canvas is open (real-2.1.330-canvas:
   /// `⏵⏵ bypass permissions on (shift+tab to cycle) · ⧉ canvas · esc to interrupt`): `⧉` and the artifact's name (file name without its
@@ -145,6 +162,11 @@ public enum BoxFrame {
   static let cuttableParts = [
     "esc to interrupt", "? for shortcuts", "← for agents", "/tasks to see subagents", "↓ to manage", "N shell", "N shells",
     "Not logged in", "Run /login", "/effort", "ctrl+t to hide tasks",
+  ] + contextCutParts
+
+  static let contextCutParts = [
+    "N% until auto-compact", "auto-compact next", "N% context used", "Context low (N% context used)", "Context low (N% remaining)",
+    "/compact to free up space",
   ]
 
   /// The last part of a row, cut at the pane's edge: at least two characters of a `cuttableParts` entry, then "…".
@@ -258,7 +280,8 @@ public enum BoxFrame {
   /// How one row reads: accepted, or refused (with, when it was refused for a part's shape or an unseen mode head, that shape).
   enum RowRead {
     case row(RowReading)
-    case refused(shape: String?)
+    /// `part`: the trimmed text of the part that refused the row for its shape (for `refusedParts`, which the audit cleans), else nil.
+    case refused(shape: String?, part: String? = nil)
   }
 
   /// Claude Code 2.1.332 draws `/rc` at the right edge of the status row of a session connected through Remote Control (real-2.1.332-remote-control,
@@ -298,7 +321,7 @@ public enum BoxFrame {
   /// one of Claude's mode heads (`modeHead`) or Talos's current row may also carry up to `unknownPartsPerRow` parts Talos does not know
   /// (`unknownPart`); the last part may be a known one cut at the edge. The old recorder row opens none. Any other row is read
   /// exactly. A row with a hidden character is refused whole. box-frame.ts `rowKind`.
-  static func readRowDetailed(_ row: String) -> RowRead {
+  static func readRowDetailed(_ row: String, tip: Bool = true) -> RowRead {
     let raw = DialogMatcher.clean(row)
     if hasHiddenScalars(raw) { return .refused(shape: nil) }
     let c = digitsAsN(raw)
@@ -312,6 +335,8 @@ public enum BoxFrame {
     let ours = current || matches(oldRecorderRow, first)
     let rest = Array(ps.dropFirst())
     if ours && claudeParts(rest) { return .row(RowReading(kind: .recorder, unknown: [], notice: notice)) }
+    // Claude Code's rotating tip at the right end of Talos's own row (the voice tip of 2.1.353, real-2.1.353-voice-tip): `tipSlot`
+    if tip && current && tipSlot(raw, first: first, rest: rest) { return .row(RowReading(kind: .recorder, unknown: [], notice: notice)) }
     // only a mode head seen in the captures, or Talos's current row, opens unknown parts. A mode head of the general mode-part shape
     // that is not one of them: the row reads exactly (refused), and the head's shape is audited
     let head = matches(modeHead, first)
@@ -325,15 +350,67 @@ public enum BoxFrame {
       if claudePart(p) || (i == rest.count - 1 && cutPart(p)) { continue }
       // the artifact part: only after a mode part, once
       if sawMode && !sawArtifact && artifactPart(p) { sawArtifact = true; continue }
-      guard unknownPart(p) else { return .refused(shape: refusedShape(p)) }
+      guard unknownPart(p) else { return .refused(shape: refusedShape(p), part: jsTrim(p)) }
       unknown.append(jsTrim(p))
     }
     guard unknown.count <= unknownPartsPerRow else { return .refused(shape: nil) }
     return .row(RowReading(kind: current ? .recorder : .claude, unknown: unknown, notice: notice))
   }
 
-  static func readRow(_ row: String) -> RowReading? {
-    if case .row(let r) = readRowDetailed(row) { return r }
+  // MARK: the tip slot at the right end of Talos's own row (#2105)
+
+  /// Claude Code 2.1.353 rotates a tip into the right end of the status line's row, after a wide run of spaces ("talk with Claude out
+  /// loud · /voice call"), in words nobody can list. It is read ONLY there: on Talos's current row (`talosStatusLine` first, so the row
+  /// is the status line Talos set, never a mode row or any other), after at least `tipGapMin` spaces, as the last one or two parts of the
+  /// row split only by " · ", each of 1 to `tipPartMax` code points of `tipShape`, with no option number first, no "y/n" and no answer or
+  /// confirm word. Every other row keeps its strict rules. box-frame.ts `tipSlot`, the same.
+  static let tipGapMin = 4
+  static let tipPartMax = 48
+  static let tipPartsMax = 2
+  static let tipShape = try! NSRegularExpression(pattern: #"^[A-Za-z0-9 /+.:,\-%()&'…]+\z"#)
+  static let tipWords = try! NSRegularExpression(
+    pattern: #"(?<![A-Za-z0-9])(?:yes|no|ok|y|n|enter|press|return|allow|deny|always|approve|reject|accept|trust|cancel|esc|continue|submit|select|proceed|talos)(?![A-Za-z0-9])"#, options: [.caseInsensitive])
+
+  static func tipPart(_ p: String) -> Bool {
+    let t = jsTrim(p)
+    let n = t.unicodeScalars.count
+    guard n >= 1, n <= tipPartMax, t == p, !t.hasPrefix(remoteMarker), !t.hasPrefix("--") else { return false }
+    let range = NSRange(location: 0, length: (t as NSString).length)
+    return matches(tipShape, t) && optionFirst.firstMatch(in: t, range: range) == nil && !t.lowercased().contains("y/n")
+      && tipWords.firstMatch(in: t, range: range) == nil
+  }
+
+  static func tipSlot(_ raw: String, first: String, rest: [String]) -> Bool {
+    guard !rest.isEmpty, rest.count <= tipPartsMax, rest.allSatisfy(tipPart), let r = raw.range(of: first) else { return false }
+    let tail = String(raw[r.upperBound...])
+    let gap = tail.unicodeScalars.prefix { jsSpace.contains($0) }.count
+    guard gap >= tipGapMin else { return false }
+    return jsTrim(tail).components(separatedBy: " · ") == rest
+  }
+
+  static func readRow(_ row: String, tip: Bool = true) -> RowReading? {
+    if case .row(let r) = readRowDetailed(row, tip: tip) { return r }
+    return nil
+  }
+
+  /// The first row under the box that reads only through what Claude Code 2.1.353 added (a context part, or Talos's row with a tip at its
+  /// right end), cleaned; nil when none does. With a dialog or a select drawn above the box the key guard reads those rows strictly (as
+  /// before 2.1.353) and refuses such a row (#2105, R1-1): a tip or a countdown is no sign the box is the live frame. box-frame.ts `freshUnderBox`.
+  static func freshUnderBox(_ rows: [String], bottomRule: Int) -> String? {
+    guard bottomRule + 1 < rows.count else { return nil }
+    for r in rows[(bottomRule + 1)...] {
+      if DialogMatcher.isFrameRule(r) { continue }
+      let raw = DialogMatcher.clean(r)
+      let ps = parts(raw).map(jsTrim)
+      let ctx = ps.enumerated().contains { k, p in
+        let n = digitsAsN(p)
+        if contextParts.contains(where: { matches($0, n) }) { return true }
+        guard k == ps.count - 1, n.hasSuffix("…") else { return false }
+        let head = String(n.dropLast())
+        return head.count >= 2 && contextCutParts.contains { $0.hasPrefix(head) && $0 != head }
+      }
+      if ctx || (readRow(r) != nil && readRow(r, tip: false) == nil) { return raw }
+    }
     return nil
   }
 
@@ -351,11 +428,21 @@ public enum BoxFrame {
   public static func refusedShapes(_ rows: [String], bottomRule: Int) -> [String] {
     guard bottomRule + 1 < rows.count else { return [] }
     var out = rows[(bottomRule + 1)...].compactMap { r -> String? in
-      if case .refused(let shape?) = readRowDetailed(r) { return shape }
+      if case .refused(let shape?, _) = readRowDetailed(r) { return shape }
       return nil
     }
     if let p = strangeRowDetail(rows, bottomRule: bottomRule)?.panel { out.append(p) }
     return out
+  }
+
+  /// The parts that refused rows under the box for their shape, each with its shape (`refusedShape`) and its trimmed text, in order. For the
+  /// audit line a long refusal says once (`RefusalLog.partsText`, which masks and cuts the text); never for anything else.
+  public static func refusedParts(_ rows: [String], bottomRule: Int) -> [(shape: String, part: String)] {
+    guard bottomRule + 1 < rows.count else { return [] }
+    return rows[(bottomRule + 1)...].compactMap { r -> (shape: String, part: String)? in
+      if case .refused(let shape?, let part?) = readRowDetailed(r) { return (shape, part) }
+      return nil
+    }
   }
 
   /// The row is (or begins with) Talos's own thread status line (`rowKind`).

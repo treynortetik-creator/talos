@@ -19,6 +19,11 @@ extension Supervisor {
     q.async { [self] in mainRuntime.updateGateOpen = open }
   }
 
+  /// #1806: the helper check made at the start of every switch to the SDK (`SdkSwitchPrep`). Safe from any thread.
+  public func setSdkSwitchPrep(_ check: @escaping @Sendable () -> SdkSwitchPrep) {
+    q.async { [self] in mainRuntime.prepareSdkSwitch = check }
+  }
+
   /// The owner (or the app for the owner) asks for an SDK start now: a give-up stamped before this belongs to an earlier start. Safe from any thread.
   /// `startId`: the start attempt on file, read by the CALLER before it sends the start (`SdkMainStop.anyStartId(of:)`): read later on the queue it
   /// could already be the new attempt's, and the ask would ignore that attempt's own give-up. The time is the caller's too.
@@ -74,6 +79,64 @@ extension Supervisor {
       _ = postToPhone { _ in why }
     }
     return true
+  }
+
+  static let prepRetryBusy = 5.0, prepRetryRefused = 30.0, prepBusyTellAfter = 60.0
+
+  func resetSdkPrep() {
+    mainRuntime.prep = .idle
+    mainRuntime.prepAt = -.infinity
+    mainRuntime.busySince = nil
+    mainRuntime.prepBusyTold = false
+    mainRuntime.prepRefusedTold = false
+  }
+
+  /// #1806: true when the background helper is known to run the app's code, so the switch may begin. The check runs at the start of the switch
+  /// (a helper that is told "runtime is sdk" while the pane is idle starts SDK Main by itself, on whatever code it holds, so no start request
+  /// from the app can be relied on), on a thread of its own, and again at each look until it passes. Busy SDK work holds it (the owner is told
+  /// once after a minute, and it goes on when quiet: the smaller choice, with no way to cut a turn); a helper that cannot be restarted keeps the pane.
+  func sdkSwitchPrepared(_ now: Double) -> Bool {
+    guard let ask = mainRuntime.prepareSdkSwitch else { return true }
+    switch mainRuntime.prep {
+    case .ready: return true
+    case .asking: return false
+    case .idle:
+      let every = mainRuntime.busySince == nil ? Self.prepRetryRefused : Self.prepRetryBusy
+      guard now < mainRuntime.prepAt || now - mainRuntime.prepAt >= every else { return false }
+      mainRuntime.prepAt = now
+      mainRuntime.prep = .asking
+      options.background { [weak self] in
+        let answer = ask()
+        self?.q.sync { self?.sdkPrepAnswered(answer) }
+      }
+      return false
+    }
+  }
+
+  private func sdkPrepAnswered(_ answer: SdkSwitchPrep) {
+    guard mainRuntime.desired == .sdk, mainRuntime.active == .cli else { mainRuntime.prep = .idle; return }  // the wish changed meanwhile
+    let now = clock.now()
+    switch answer {
+    case .ready:
+      mainRuntime.prep = .ready
+    case .busy:
+      mainRuntime.prep = .idle
+      let since = mainRuntime.busySince ?? now
+      mainRuntime.busySince = since
+      if !mainRuntime.prepBusyTold, now - since >= Self.prepBusyTellAfter {
+        mainRuntime.prepBusyTold = true
+        audit("main_sdk_helper_busy", [:])
+        _ = postToPhone { _ in SdkMainSwitchCheck.helperBusyLine }
+      }
+    case .refused:
+      mainRuntime.prep = .idle
+      mainRuntime.busySince = nil
+      if !mainRuntime.prepRefusedTold {
+        mainRuntime.prepRefusedTold = true
+        audit("main_sdk_helper_refused", [:])
+        _ = postToPhone { _ in SdkMainSwitchCheck.helperRefusedLine }
+      }
+    }
   }
 
   /// The fall-back line, once the pane it speaks of is running (a start that never gets there says nothing false). Called by every tick.

@@ -1,3 +1,4 @@
+// gate-reads: .github/workflows/ci-runner.yml
 // The hostile nightly (docs/CI-MACHINES.md, "The hostile nightly"): main's tests under conditions the other runs never see. Its
 // clock shift (scripts/ci-local/hostile-clock.cjs), its conditions and load (scripts/ci-local/hostile.sh), its own contexts
 // (hostile-ci/*, never main's verdict) and how the workflow names it. The alert and report are in ci-alert.test.ts. Fakes only:
@@ -22,6 +23,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { t as scaled } from '../packages/testkit/src/time-factor.ts'
 import { cleanEnv, copyCiLocalParts } from './ci-test-env'
 import { fakeTool } from './fake-tool'
+import { spaceFreeTmp } from './space-free-tmp.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = join(here, '..')
@@ -42,7 +44,7 @@ afterAll(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
 })
 const scratch = () => {
-  const d = mkdtempSync(join(tmpdir(), 'cih-'))
+  const d = mkdtempSync(join(spaceFreeTmp(), 'cih-')) // hostile.sh leaves its clock shift out when the clone's path has a space, by design
   dirs.push(d)
   return d
 }
@@ -199,6 +201,19 @@ describe('ci_hostile_setup and ci_hostile_env: the conditions, said in the log a
     run()
     check()
     expect(existsSync(join(link, 'old'))).toBe(false)
+  })
+
+  it('a third argument, the logs folder, gets a copy of the conditions file', () => {
+    const cache = join(scratch(), 'cache')
+    const logs = join(scratch(), 'logs')
+    mkdirSync(logs)
+    const r = spawnSync('bash', ['-c', `. "${HOSTILE}"\nci_hostile_setup "${cache}" abc1234 "${logs}" || exit 9`], {
+      env: base(),
+      encoding: 'utf8',
+    })
+    expect(r.status, r.stderr).toBe(0)
+    const kept = readFileSync(join(cache, 'hostile', 'abc1234.conditions'), 'utf8')
+    expect(readFileSync(join(logs, 'abc1234-hostile.conditions'), 'utf8')).toBe(kept)
   })
 
   it('a temp base with a space, under the cache (not /tmp, not /var/folders); the four conditions in the log and the file', () => {
@@ -446,6 +461,10 @@ describe('ci-local.sh with CI_HOSTILE=1: hostile-ci/* only, and every job runs u
     expect(r.out()).toMatch(/ci-local: hostile: clock: \+30 days/)
     expect(r.out()).toMatch(/ci-local: hostile: temp folder: /)
     expect(readFileSync(join(r.cache, 'hostile', `${r.short}.conditions`), 'utf8')).toMatch(/^time zone: /m)
+    // and a copy beside the job logs, which the report falls back on
+    expect(readFileSync(join(r.cache, 'logs', 'hostile', `${r.short}-hostile.conditions`), 'utf8')).toMatch(
+      /^time zone: /m,
+    )
     expect(readFileSync(join(r.cache, 'hostile', `${r.short}.load`), 'utf8')).toMatch(
       /^load: burner stopped, none left \(group \d+\)$/m,
     )

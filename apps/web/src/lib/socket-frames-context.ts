@@ -36,6 +36,7 @@ export type FrameContext = {
   addSystemRow: (text: string, id: string, threadId?: string, at?: string) => void
   emit: (type: string, frame: Record<string, unknown>, meta?: { catchup?: boolean }) => void
   settleConfig: (id: string, err?: TalosClientError) => boolean
+  appliedSync: { seen: boolean }
   configWaiters: Map<
     string,
     {

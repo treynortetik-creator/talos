@@ -183,6 +183,8 @@ export interface SdkThreadPort extends SdkHostPort {
   }
   /** Every message of a thread's query, with the session id the entry holds and the query (usage/sdk-usage-recorder.ts). It never throws; none: no usage is recorded. */
   usage?(thread: string, sessionId: string, m: SdkMessage, q: SdkQuery | null): void
+  /** Did this thread's turn read an `authentication_failed` that the sign-in line tells (auth-expiry.ts)? Asked once at the result, which then posts no stop line; asking clears it. None: false. */
+  signInTold?(thread: string): boolean
   /** Who shows a tool ask to the owner and takes it down again (#172). None: an ask is denied at once, as a session with no callback did. */
   toolAsks?: ToolAskSink
   /** The pointer line (default: WORKER_POINTER_TEXT, the one a pane gets). */

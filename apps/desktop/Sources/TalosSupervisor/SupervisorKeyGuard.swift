@@ -29,6 +29,7 @@ extension Supervisor {
         for shape in KeyGuard.refusedStatusShapes(rows ?? []) where keyGuardState.refusedShapesSeen.insert(shape).inserted {
           audit("status_part_refused", ["session": "main", "shape": shape])
         }
+        if let say = keyGuardState.refusalLog.partsText(KeyGuard.refusedStatusParts(rows ?? [])) { audit(say.event, say.fields) }
       }
       return .refused
     }

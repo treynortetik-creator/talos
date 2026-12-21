@@ -26,6 +26,7 @@ import {
   supervisorDenyRules,
 } from '../src/guards/rules.ts'
 import { isSearchCommand } from '../src/guards/search-words.ts'
+import { FAKE_TTY } from '../src/guards/terminal-words.ts'
 import {
   MAIN_COMMAND_ANSWER_FILE,
   MAIN_COMMAND_FILE,
@@ -884,6 +885,34 @@ describe('guard decisions', () => {
     expect(bash('talos-app enroll --confirm')).toBeDefined()
     expect(bash('cd /x && bun run src/cli.ts rotate')).toBeDefined()
     expect(bash('cd /x && bun run cli devices revoke d_1')).toBeDefined()
+  })
+  test('denies the pty makers that FAKE_TTY missed: openpty, forkpty, pty.fork, pty.spawn, socat pty, unbuffer (#2093)', () => {
+    const run = (call: string) =>
+      `python3 -c "import os, subprocess; m, s = os.openpty(); subprocess.run(${call}, stdin=s, stdout=s, stderr=s)"`
+    expect(bash(run("['bun', 'src/cli.ts', 'peer', 'fleet', 'work', 'on']"))?.deny).toContain('terminal')
+    expect(
+      bash(`env -u CLAUDECODE -u TALOS_APP_WORKER_NONCE ${run("['talos-app', 'peer', 'fleet', 'work', 'on']")}`),
+    ).toBeDefined()
+    expect(
+      bash(
+        "python3 -c \"import os; os.forkpty(); os.execvp('talos-app', ['talos-app', 'peer', 'fleet', 'work', 'on'])\"",
+      ),
+    ).toBeDefined()
+    expect(bash('python3 -c "import pty; pty.fork()" ; talos-app peer fleet work on')).toBeDefined()
+    expect(bash("python3 -c \"import pty; pty.spawn(['talos-app','peer','fleet','work','on'])\"")).toBeDefined()
+    expect(bash("socat - EXEC:'talos-app peer fleet work on',pty")).toBeDefined()
+    expect(bash('unbuffer talos-app peer fleet work on')).toBeDefined()
+  })
+  test('FAKE_TTY itself names each way to open a terminal by hand, apart from the human-only command words (#2093)', () => {
+    // The pattern alone, not through the gated command words: each of these would slip past without its own entry.
+    for (const cmd of [
+      'python3 -c "import os; os.openpty()"',
+      'python3 -c "import os; os.forkpty()"',
+      'python3 -c "import os; os.posix_openpt(os.O_RDWR)"',
+      'perl -e \'open(my $m, "+<", "/dev/ptmx")\'',
+    ])
+      expect(FAKE_TTY.test(cmd)).toBe(true)
+    expect(FAKE_TTY.test('python3 -c "print(1)"')).toBe(false)
   })
   test('denies claude plugin and the plugin and mod folders from a shell', () => {
     expect(bash('claude plugin install x')?.deny).toContain('claude plugin')

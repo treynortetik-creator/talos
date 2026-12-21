@@ -127,6 +127,7 @@ function editDistance(a: string, b: string): number {
 export function unknownSubcommand(argv: readonly string[]): string | undefined {
   const [group, word] = argv
   if ((group !== 'peer' && group !== 'devices') || word === undefined || agentUnlessLocked(argv)) return undefined
+  if (group === 'peer' && word === 'fleet') return undefined // the owner's own, terminal-only: the gate's sentence says so
   const known = AGENT_UNLESS_LOCKED.filter((n) => n.startsWith(`${group} `)).map((n) => n.slice(group.length + 1))
   const alias = Object.hasOwn(SUBCOMMAND_ALIASES[group] ?? {}, word) ? SUBCOMMAND_ALIASES[group]?.[word] : undefined
   let best = alias
@@ -320,7 +321,7 @@ export const COMMANDS: readonly CommandInfo[] = [
   ownerTerminal(
     'peer',
     'Link this Talos to another of yours (your agent may, unless settings are locked)',
-    'link <name> | accept <code> --name <name> | create <name> | add <name> --url <https url> [--secret-file <file>] | list | remove <name> | rotate <name> | secret-forget <name>',
+    'link <name> | accept <code> --name <name> | create <name> | add <name> --url <https url> [--secret-file <file>] | list | remove <name> | rotate <name> | secret-forget <name> | fleet <name> on|off (you only, at the computer)',
   ),
   ownerTerminal(
     'sandbox',

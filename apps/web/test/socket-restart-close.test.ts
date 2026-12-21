@@ -1,4 +1,5 @@
 // @vitest-environment node
+// gate-reads: packages/protocol/fixtures/frames/ready.json
 // Close code 1012 ("Service Restart") means the relay is stopping for a deploy and will be back in about a second: the
 // client retries on a short fixed delay for 30 s instead of the 1-2-4-8 s backoff. Every other code keeps the backoff.
 import { readFileSync } from 'node:fs'

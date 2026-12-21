@@ -2,6 +2,7 @@
 // was refused one of the talos-app channel tools, or it never called the inbox read at all. Without this the only sign is the router's
 // own deadline, minutes later, when Main answers instead. Only tool NAMES are looked at, kept and audited: never an input, a result or
 // the message text.
+import { limitFromEvent, type UsageLimitHit } from '../router/stop-reason-words.ts'
 import { CHANNEL_TOOLS } from '../supervisor/worker-allow.ts'
 import type { SdkMessage } from './port.ts'
 import { initCommandNames } from './slash.ts'
@@ -9,7 +10,13 @@ import { initCommandNames } from './slash.ts'
 const [READ_INBOUND, REPLY] = CHANNEL_TOOLS as readonly [string, string]
 
 /** What one turn showed so far: the tools it called, each call's id and tool in call order, and the ids of the calls that came back without an error. */
-export type TurnSeen = { tools: string[]; calls?: Record<string, string>; order?: string[]; okIds?: string[] }
+export type TurnSeen = {
+  tools: string[]
+  calls?: Record<string, string>
+  order?: string[]
+  okIds?: string[]
+  limit?: UsageLimitHit
+}
 
 /** Notes, for one root message, which tool each call id belongs to and which tool had a call answered without an error (names and ids only). */
 export function noteToolOutcomes(seen: TurnSeen, m: SdkMessage): void {
@@ -37,6 +44,7 @@ export function noteToolOutcomes(seen: TurnSeen, m: SdkMessage): void {
  */
 export function noteRoot(rec: { seen: TurnSeen; initCommands: string[] }, m: SdkMessage): void {
   rec.seen.tools.push(...toolsCalled(m))
+  rec.seen.limit = limitFromEvent(m) ?? rec.seen.limit
   noteToolOutcomes(rec.seen, m)
   if (m.type === 'system' && m.subtype === 'commands_changed' && Array.isArray(m.commands))
     rec.initCommands = initCommandNames(m.commands.map((c: { name?: unknown } | null) => c?.name))

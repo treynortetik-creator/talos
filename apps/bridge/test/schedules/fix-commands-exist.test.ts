@@ -1,3 +1,4 @@
+// gate-reads: apps/bridge/src/schedules/* apps/bridge/src/cli-main.ts apps/chronos/bin/chronos apps/chronos/lib/chronos_api.py docs/SCHEDULES.md docs/SETUP.md
 // #2039: a fix text or a doc that tells the owner to run `chronos <x>` or `talos-app <x>` must name a command the CLI has.
 import { describe, expect, test } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'

@@ -1,3 +1,4 @@
+// gate-reads: .github/workflows/silent-ci.yml
 // scripts/silent-ci.ts: the silent-failure sweep's rules on fixed data, and its command line against a gh that cannot be read.
 import { execFileSync } from 'node:child_process'
 import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'

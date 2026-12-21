@@ -2,6 +2,7 @@
 // page, so replies keep playing when the owner leaves /drive for another screen.
 import type { TalosClient } from '../../lib/client.ts'
 import { getPlatform } from '../../lib/platform.ts'
+import { trackMedia, trackReading, trackSpeaking } from '../../lib/reloadHold.ts'
 import { loadSpeed } from '../threads/speed.ts'
 import { DriveController } from './controller.ts'
 import {
@@ -28,6 +29,7 @@ function createAudio(): HTMLAudioElement {
   el.preload = 'auto'
   el.hidden = true
   document.body.appendChild(el)
+  trackMedia(el)
   return el
 }
 
@@ -85,6 +87,8 @@ export function getDrive(client: TalosClient): Drive {
       persist: { loadHeard, saveHeard, loadTouch, saveTouch, loadLocal, saveLocal },
     })
     controller.watch()
+    trackSpeaking(() => speech.speaking())
+    trackReading(() => controller.isLocal())
     d = { controller, queue, audio }
     instances.set(client, d)
   }

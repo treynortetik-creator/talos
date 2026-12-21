@@ -1,3 +1,4 @@
+// gate-reads: packages/protocol/fixtures/frames/*
 // An app from before the undo card (the parser at the commit before 135f9a7f, via git archive) meets one: a live
 // `card.create` of kind 'undo' is refused as a newer card kind, never as a broken frame, and a `ready` or catch-up page
 // that holds one keeps everything else: the other open cards, the unread counts, the other stored frames. The undo

@@ -251,30 +251,30 @@ ci_settle_list() { # ci_settle_list <record dir> <list>: one list of the record.
   rm -f "$mine"
 }
 ci_end_run() { # ci_end_run <record dir> [locks dir] [own]: stop everything a run left, then the record goes, so finding no record means
-  # nothing left. With a locks dir, the run's locks go too, just before the record: only for a run that is gone or is ending (a
-  # waiter taking one lock from a dead run must not release the lock it is taking over, so it passes none).
-  local rec="$1" wt cprof
+  # nothing left. With a locks dir, the run's locks go too, just before the record: only for a run that is gone or ending (a waiter
+  # taking a lock from a dead run passes none: it must not release the lock it is taking over).
+  local rec="$1" wt cprof vm=""
   [ -d "$rec" ] || return 0
   ci_settle_run "$rec" # first, in parallel and quick: a runner gives a cancelled job only seconds
   ci_stop_groups "$rec/groups" "${3:-}" # own: the run itself ending (its cleanup, its watchdog); else a reap of a run that is gone
   [ ! -f "$rec/worktree" ] || ci_kill_inside "$(cat "$rec/worktree")"
   [ ! -s "$rec/container" ] || docker rm -f "$(cat "$rec/container")" >/dev/null 2>&1
   [ ! -s "$rec/image" ] || docker image rm -f "$(cat "$rec/image")" >/dev/null 2>&1
-  # A colima start that was cut off leaves the VM half up, and the next `colima start` or `docker info` fails on it. The marker is
-  # there only while a start is running (docker_up) and holds its profile (empty: default), so the stop hits the same VM.
-  [ ! -e "$rec/colima-start" ] || { cprof="$(cat "$rec/colima-start" 2>/dev/null)"; colima stop --force ${cprof:+--profile "$cprof"} >/dev/null 2>&1; }
+  [ ! -e "$rec/colima-start" ] || { vm=1; cprof="$(cat "$rec/colima-start" 2>/dev/null)"; } # docker_up's marker: the profile; stopped last, below
   if [ ! -e "$rec/keep" ]; then
     wt="$(cat "$rec/worktree" 2>/dev/null)"
     case "$wt" in */talos-ci-*) rm -rf "${wt:?}" ;; esac
     [ -s "$rec/repo" ] && git -C "$(cat "$rec/repo")" worktree prune >/dev/null 2>&1
   fi
   # The slot's temp dir goes whether or not the worktree is kept, and before the slot is released (below): holding the slot is
-  # what makes the directory ours to empty.
-  # chmod first: a test that leaves a read-only folder behind (a real kit release is read-only by design) must not jam every
-  # later run on this slot.
+  # what makes the directory ours to empty. chmod first: a read-only folder (a real kit release is) must not jam the slot.
   [ ! -s "$rec/tmp" ] || case "$(cat "$rec/tmp")" in */talos-ci-s[0-9]* | */talos-hv-s[0-9]*) chmod -R u+w "$(cat "$rec/tmp")" 2>/dev/null; rm -rf "$(cat "$rec/tmp")" ;; esac
   [ -z "${2:-}" ] || [ ! -s "$rec/owner" ] || ci_release_owned "$2" "$(cat "$rec/owner")"
   rm -rf "$rec"
+  # Last, so a kill in the wait leaves no lock or record. A cut-off colima start leaves a half-up VM (a guest with its dockerd cut
+  # off may still say running) that fails the next start and `docker info`: stopped if 3 looks, 2 s apart, at the marker's VM all fail.
+  [ -z "$vm" ] || { for _ in 1 2 3; do docker --context "colima${cprof:+-$cprof}" info >/dev/null 2>&1 && return 0; [ "$_" = 3 ] || sleep "${CI_REAP_VM_SLEEP:-2}"; done; colima stop --force ${cprof:+--profile "$cprof"} >/dev/null 2>&1; }
+  return 0
 }
 ci_release_owned() { # ci_release_owned <locks dir> <owner text>: let go of every lock that owner holds, including the ones its job
   # subshells took (a mutex is taken inside a job, so the run's own list of locks never saw it). Owner text is the run's

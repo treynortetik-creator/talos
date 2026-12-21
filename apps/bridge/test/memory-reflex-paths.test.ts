@@ -1,3 +1,4 @@
+// gate-reads: kit/hooks/*
 // Issue 2057, step 3: the notes reflex on all four paths, on an agent folder where the kit never built a name index and the notes
 // sit in a memory root named in Talos (not in the kit's wiki/ folder): Main in a terminal, Main on the SDK, a thread's terminal
 // session, a thread's SDK session. Where the kit hook and the bridge both look at one message, the owner gets one set of pointers.

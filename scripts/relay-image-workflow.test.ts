@@ -1,3 +1,4 @@
+// gate-reads: .github/workflows/relay-image.yml apps/desktop/Sources/TalosSupervisor/CloneProvisioner.swift
 // .github/workflows/relay-image.yml: the release image workflow. It reads the YAML as text (the repo has no YAML parser, like the
 // other workflow tests) and runs the two decision steps' own bash against a stub gh, so the version and :stable rules are the real ones.
 import { spawnSync } from 'node:child_process'

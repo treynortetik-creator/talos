@@ -380,6 +380,12 @@ extension Supervisor {
     return true
   }
 
+  /// The thread the Mac's other owner lines go to, as `postToPhone` picks it: the chosen notify thread, else the app's default thread.
+  /// Takes the supervisor's queue, so never from the worker queue.
+  public func ownerLineThread() -> String? {
+    q.sync { config.notifyThread ?? CrashPost.readAppConfig(probe.readFile(talosAppHome + "/config.json")).defaultThread }
+  }
+
   /// `talos-app post <thread> <text>` for a thread session's notice (a worker waiting on a prompt). Blocking, so callers run it
   /// off the main thread and off the worker queue. Returns whether it was sent; a missing `talos-app` is a no, and the audit
   /// log says which.

@@ -164,10 +164,11 @@ ci_turn_ahead() { # ci_turn_ahead <locks dir> <ci|gate> <my ticket> <my jump>: t
   [ -n "$mine" ] || mine="~" # no ticket: every gate of the old code is ahead
   # a CI run defers to the waiting gates' queue (suites) and to the waiting desktop holds (desktop: heavy-lock.sh desktop; its CI job tickets are
   # CI's, skipped below); a gate defers to the CI runs that are starved
-  if [ "$2" = gate ]; then qs="$locks.queue/admit"; else qs="$locks.queue/suites $locks.queue/desktop"; fi
+  if [ "$2" = gate ]; then qs="admit"; else qs="suites desktop"; fi # queue names, no space: $locks may hold one
   [ "$2" != gate ] || [ "$4" != jump ] || return 0
   if [ "$2" = ci ] && ci_turn_starved "$locks" "$3"; then starved=1; fi
   for q in $qs; do
+    q="$locks.queue/$q"
     [ -d "$q" ] || continue
     while IFS= read -r t; do
       [ -n "$t" ] && [ "$t" != "$3" ] || continue

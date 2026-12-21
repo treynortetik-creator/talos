@@ -50,6 +50,34 @@ export type Speakable = {
 // biome-ignore lint/suspicious/noControlCharactersInRegex: strips control characters (NUL would make the command fail to start)
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g
 
+// Real HTML only. A comparison ("count<limit and size>0") or a generic type ("Map<string, number>") is prose and stays.
+// Every form below ends in a body of at most 200 characters with no `<` or `>` in it, and nothing nests a repeat, so a
+// hostile run of hyphens, braces or openers costs at most 200 steps per `<` (no catastrophic backtracking).
+//  1. a known element name (more than one letter), then anything: bare attributes (`<details open>`), a spaced `=`,
+//     JSX props (`<div {...props}>`) all go. Cost: a prose word that is also an element name ("size<time and x>0") goes too.
+//  2. a one-letter name (a b i p q s u) is also a variable in prose ("a<b and c>d"), so it counts only as `<b>`, `</b>`
+//     or with `name=value` attributes. A bare attribute on one (`<a name>`) is kept as prose: a known trade-off.
+//  3. a custom element: a name with a hyphen (`<my-widget>`). A placeholder like `<branch-name>` goes, as it always did.
+//  4. any other name followed by `name=value` attributes (`<Foo bar="1">`), or a self-closing `<Foo />`.
+//  5. any closing tag with no attributes (`</Foo>`): prose does not close what it never opened.
+const HTML_NAMES =
+  'abbr|address|area|article|aside|audio|base|bdi|bdo|big|blockquote|body|br|button|canvas|caption|center|cite|code|col|colgroup|data|dd|del|details|dfn|dialog|dir|div|dl|dt|em|embed|fieldset|figcaption|figure|font|footer|form|h[1-6]|head|header|hr|html|iframe|img|input|ins|kbd|label|legend|li|link|main|map|marquee|mark|math|menu|meta|meter|nav|nobr|noscript|object|ol|optgroup|option|output|param|picture|pre|progress|rp|rt|ruby|samp|script|search|section|select|slot|small|source|span|strike|strong|style|sub|summary|sup|svg|table|tbody|td|template|textarea|tfoot|th|thead|time|title|tr|track|tt|ul|var|video|wbr'
+const BODY = String.raw`[^<>\n]{0,200}>`
+const KV = String.raw`[A-Za-z_:@][\w:.-]*[ \t]*=[ \t]*(?:"[^"\n]*"|'[^'\n]*'|[^\s"'>]+)`
+const HTML_TAG = new RegExp(
+  [
+    String.raw`(?:${HTML_NAMES})(?=[\s/>])${BODY}`,
+    String.raw`[abipqsu](?=[\s/>])(?=${BODY})(?:[ \t]+${KV})*[ \t]*/?>`,
+    String.raw`[A-Za-z]\w*-[\w-]*(?=[\s/>])${BODY}`,
+    String.raw`[A-Za-z][\w:.-]*(?=[ \t]+[A-Za-z_:@][\w:.-]*[ \t]*=)${BODY}`,
+    String.raw`[A-Za-z]\w*[ \t]*/>`,
+  ]
+    .map((alt) => `</?(?:${alt})`)
+    .concat(String.raw`</[A-Za-z][\w:.-]*[ \t]*>`)
+    .join('|'),
+  'gi',
+)
+
 /** Drops fenced code blocks entirely (an unclosed fence takes the rest of the message). */
 function dropFences(md: string): string {
   const out: string[] = []
@@ -71,7 +99,7 @@ export function speakableText(md: string): Speakable {
   let s = stripExternalBlocks(md.length > SPEAK_INPUT_CAP ? md.slice(0, SPEAK_INPUT_CAP) : md)
   s = dropFences(s)
   s = s
-    .replace(/<\/?[A-Za-z][^>\n]{0,200}>/g, ' ') // html tags
+    .replace(HTML_TAG, ' ') // html tags
     .replace(/!\[[^\]\n]*\]\([^)\n]*\)/g, ' ') // images say nothing aloud
     .replace(/\[([^\]\n]+)\]\([^)\n]*\)/g, '$1') // a link reads as its words, not its address
     .replace(/\bhttps?:\/\/[^\s)>\]]+/gi, 'a link')

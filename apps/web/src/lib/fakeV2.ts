@@ -415,7 +415,7 @@ export type FakeFilesTree = {
   /** Threads whose folder is another one (a thread with its own session and folder). */
   roots?: Record<string, string>
   /** Relative path -> its text, or an image / a file that is not text. Folders come from the paths. */
-  files: Record<string, string | { image: true } | { binary: true }>
+  files: Record<string, string | { image: true } | { pdf: true } | { office: true } | { binary: true }>
 }
 
 export type FakeFiles = FilesClient & {
@@ -488,7 +488,21 @@ export function createFakeFiles(deps: { macOnline: () => boolean; chunk?: number
       if (typeof body !== 'string') {
         if ('binary' in body)
           return { ...base, kind: 'binary', size: 4096, nextOffset: null, message: FILES_WORDING.binary }
+        if ('office' in body)
+          return { ...base, kind: 'binary', size: 4096, nextOffset: null, message: FILES_WORDING.office }
         const name = path.split('/').pop() ?? 'image.png'
+        if ('pdf' in body) {
+          const media = {
+            media_id: `md_files_${name.replace(/\W/g, '_')}`,
+            kind: 'file',
+            role: 'attachment',
+            mime: 'application/pdf',
+            name,
+            size: 4096,
+            sha256: '0'.repeat(64),
+          }
+          return { ...base, kind: 'pdf', size: 4096, nextOffset: null, media: media as never }
+        }
         const media = {
           media_id: `md_files_${name.replace(/\W/g, '_')}`,
           kind: 'image',

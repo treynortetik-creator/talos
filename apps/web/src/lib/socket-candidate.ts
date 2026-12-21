@@ -8,7 +8,7 @@ import {
   WIDE_FEATURES_FEATURE,
 } from '@talos-app/protocol'
 import { releaseAllAcks } from './reloadHold.ts'
-import { RESUME_RACE_GRACE_MS } from './socket-constants.ts'
+import { KEEPALIVE_LATE_FEATURE, RESUME_RACE_GRACE_MS } from './socket-constants.ts'
 import type { SocketCtx } from './socket-ctx.ts'
 
 /** The probe was answered, or the old socket is gone anyway: the candidate is no longer wanted. It never carried anything. */
@@ -79,7 +79,13 @@ export function sendHello(c: SocketCtx, sock: WebSocket) {
       // (CardCodeSheet), so the relay may send this socket a `card.code` after its own tap
       client: {
         ...c.info,
-        features: [WIDE_FEATURES_FEATURE, QUIET_LINES_FEATURE, CARD_CODE_FEATURE, SESSION_THREAD_COMMANDS_FEATURE],
+        features: [
+          WIDE_FEATURES_FEATURE,
+          QUIET_LINES_FEATURE,
+          CARD_CODE_FEATURE,
+          SESSION_THREAD_COMMANDS_FEATURE,
+          KEEPALIVE_LATE_FEATURE, // may be asked for a 5 s ping: a late tick is not silence here (socket-connection.ts startPing)
+        ],
       },
     }),
   )

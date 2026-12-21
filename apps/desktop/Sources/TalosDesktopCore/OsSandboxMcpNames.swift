@@ -48,6 +48,10 @@ enum OsSandboxMcpNames {
   static let shellMeta = CharacterSet(charactersIn: shellMetaText)
   private static let shellMetaScalars: Set<UInt32> = Set(shellMetaText.unicodeScalars.map { $0.value })
 
+  /// A whole argument that is a plain https address: none of its characters hides a name, so it is read though it holds `?`, `#` or `=`. Case-sensitive; the twin of PLAIN_HTTPS_URL in os-sandbox-mcp-names.ts (`\z` is that side's `$`).
+  private static let plainHttpsURL = try? NSRegularExpression(pattern: #"^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._%/=?#+:@,-]*)?\z"#)
+  static func isPlainHttpsURL(_ s: String) -> Bool { test(plainHttpsURL, s) }
+
   /// A character outside plain ASCII: the disk folds some of them onto ASCII letters (U+017F, a long s, is an `s`), so a name holding one is not read.
   static func hasNonAscii(_ s: String) -> Bool { s.unicodeScalars.contains { $0.value > 0x7F } }
 

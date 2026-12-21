@@ -22,7 +22,9 @@ export function onStatus(ctx: FrameContext, frame: FrameOf<'status'>): void {
 }
 
 export function onPresence(ctx: FrameContext, frame: FrameOf<'presence'>): void {
-  const { set } = ctx
+  const { set, appliedSync } = ctx
+  // the bridge went away: the next one may be an older build, or another Mac, so what was learned about it is dropped
+  if (!frame.bridge_online) appliedSync.seen = false
   rememberHost(hostOf(frame.features)) // the words before sign-in and while offline (lib/hostWords.ts)
   set(() => ({
     // the bridge's features ride every presence (S1.5): dropping them here hid Schedules behind "Update Talos"
@@ -95,11 +97,16 @@ export function onThreadUnread(ctx: FrameContext, frame: FrameOf<'thread.unread'
 }
 
 export function onConfigSync(ctx: FrameContext, frame: FrameOf<'config.sync'>): void {
-  const { set, bumpSeq, settleConfig, configWaiters } = ctx
+  const { set, bumpSeq, settleConfig, configWaiters, appliedSync } = ctx
   set(() => ({ config: frame.config, threads: frame.config.threads }))
   bumpSeq(frame)
-  if (frame.applied) settleConfig(frame.applied)
-  // a bridge from before `applied`: any newer config is taken as ours (the old behaviour)
-  else for (const [id, w] of configWaiters) if (frame.rev > w.baseRev) settleConfig(id)
+  if (frame.applied) {
+    appliedSync.seen = true
+    settleConfig(frame.applied)
+  } else if (!appliedSync.seen) {
+    // a bridge from before `applied`: any newer config is taken as ours (the old behaviour). Once a bridge has sent `applied`, a sync without it (an agent card, a poll,
+    // the conflict path) says nothing about a save in flight: the save waits for its own `applied`, its own error, or the timeout.
+    for (const [id, w] of configWaiters) if (frame.rev > w.baseRev) settleConfig(id)
+  }
   return
 }

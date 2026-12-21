@@ -1,0 +1,16 @@
+7[r8[?25h[?25l[?2004h[?2031h[?1004h[<u[>5u[>4;2m[?2026h
+[38;2;255;107;128m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  [1mWARNING: Loading development channels
+
+  [m--dangerously-load-development-channels is for local channel development only. Do not use this option to run
+  channels you have downloaded off the internet.
+
+  Please use --channels to run a list of approved channels.
+
+  [38;2;153;153;153mChannels: server:talos-app
+
+  [38;2;177;185;249m❯ [38;2;153;153;153m1. [38;2;177;185;249mI am using this for local development
+    [38;2;153;153;153m2. [mExit
+
+  [38;2;153;153;153menter to confirm · esc to cancel
+[m[3G[4A[?2026l[>0q[?u]7501;?\[c

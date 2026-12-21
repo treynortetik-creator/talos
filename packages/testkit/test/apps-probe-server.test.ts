@@ -1,3 +1,4 @@
+// gate-reads: packages/testkit/fixtures/apps-probe-server/*
 // The committed MCP Apps probe fixture, driven by the real MCP SDK client (1.32.2) and its real output run through the
 // real protocol parsers. Nothing here mocks the server: it is a child process speaking JSON-RPC.
 import { type ChildProcess, spawn } from 'node:child_process'

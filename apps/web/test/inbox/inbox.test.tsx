@@ -200,6 +200,50 @@ describe('InboxScreen', () => {
     expect(client.store.getState().inbox.find((i) => i.id === items[0]?.id)?.state).toBe('new')
   })
 
+  it('does not treat two fingers touching the same row as a swipe', () => {
+    const item = makeItem({ title: 'Keep open' })
+    const client = setup({ inbox: [item] })
+    renderWith(<InboxScreen />, client)
+    const row = screen.getByText('Keep open').closest('button')!
+    const first = { pointerType: 'touch', pointerId: 1, clientX: 220, clientY: 30 }
+    const second = { ...first, pointerId: 2, clientX: 100 }
+    fireEvent.pointerDown(row, first)
+    fireEvent.pointerDown(row, second)
+    fireEvent.pointerMove(row, { ...first, clientX: 221 })
+    fireEvent.pointerUp(row, { ...first, clientX: 221 })
+    fireEvent.pointerUp(row, second)
+    expect(client.store.getState().inbox[0]?.state).toBe('new')
+  })
+
+  it('a second finger arriving mid-swipe does not turn the swipe into an action', () => {
+    const item = makeItem({ title: 'Mid swipe' })
+    const client = setup({ inbox: [item] })
+    renderWith(<InboxScreen />, client)
+    const row = screen.getByText('Mid swipe').closest('button')!
+    const first = { pointerType: 'touch', pointerId: 1, clientY: 30 }
+    fireEvent.pointerDown(row, { ...first, clientX: 20 })
+    fireEvent.pointerMove(row, { ...first, clientX: 120 })
+    fireEvent.pointerDown(row, { ...first, pointerId: 2, clientX: 300 })
+    fireEvent.pointerMove(row, { ...first, clientX: 200 })
+    fireEvent.pointerUp(row, { ...first, clientX: 200 })
+    fireEvent.pointerUp(row, { ...first, pointerId: 2, clientX: 300 })
+    expect(client.store.getState().inbox[0]?.state).toBe('new')
+  })
+
+  it('a pointerup from another pointer does not end the tracked swipe', () => {
+    const item = makeItem({ title: 'Own pointer' })
+    const client = setup({ inbox: [item] })
+    renderWith(<InboxScreen />, client)
+    const row = screen.getByText('Own pointer').closest('button')!
+    const mine = { pointerType: 'touch', pointerId: 1, clientY: 30 }
+    fireEvent.pointerDown(row, { ...mine, clientX: 20 })
+    fireEvent.pointerMove(row, { ...mine, clientX: 140 })
+    fireEvent.pointerUp(row, { ...mine, pointerId: 9, clientX: 140 })
+    expect(client.store.getState().inbox[0]?.state).toBe('new')
+    fireEvent.pointerUp(row, { ...mine, clientX: 140 })
+    expect(client.store.getState().inbox[0]?.state).toBe('done')
+  })
+
   it('shows the truncated notice', () => {
     const client = setup({ inbox: [makeItem()] })
     client.store.setState((s) => ({ ...s, inboxTruncated: true }))

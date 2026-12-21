@@ -57,6 +57,14 @@ function flap(upMs: number): number {
   return w
 }
 
+describe('the hello tells the relay this build can take a 5 s ping', () => {
+  it('lists keepalive-late/1 (the string the relay checks before it asks for 5 s)', () => {
+    last().open()
+    const hello = last().of('hello')[0] as unknown as { client: { features: string[] } }
+    expect(hello.client.features).toContain('keepalive-late/1')
+  })
+})
+
 describe('a socket the client closes itself is dropped at that moment', () => {
   it('the keepalive gives up on a silent link: not "online" any more, and a new socket comes up promptly', () => {
     const dead = last()
@@ -73,10 +81,13 @@ describe('a socket the client closes itself is dropped at that moment', () => {
     expect(client.store.getState().connection).toBe('online')
   })
 
-  it('after a sleep the first tick of the keepalive does it', () => {
+  it('after a sleep the first tick only pings (a held-back tick is not silence); the next on-time tick with no pong gives up', () => {
     last().up()
     vi.setSystemTime(Date.now() + 8 * 3_600_000) // asleep
-    advance(PING_MS) // on waking the interval fires: no pong for hours
+    advance(PING_MS) // on waking the interval fires, hours late: it probes
+    expect(last().closeCalls).toBe(0)
+    expect(last().of('ping')).toHaveLength(1)
+    advance(PING_MS) // on time again, and nothing answered the probe
     expect(last().closeCalls).toBe(1)
     expect(client.store.getState().connection).not.toBe('online')
   })
@@ -132,6 +143,31 @@ describe('a socket the client closes itself is dropped at that moment', () => {
     expect(client.meta.getState().authFailed).toBe(true)
     advance(120_000)
     expect(sockets).toHaveLength(1)
+  })
+})
+
+describe('the keepalive at a 5 s ping: a late tick is not silence', () => {
+  const BEAT = 5000
+  it('a tick 60 s late (a hidden tab) after a fresh pong does not give up; the next on-time tick with no pong does', () => {
+    const s = last()
+    s.up(BEAT)
+    advance(BEAT) // an on-time tick: a ping goes out
+    s.pong()
+    vi.setSystemTime(Date.now() + 60_000) // the browser held the interval back for a minute
+    advance(BEAT) // it fires 60 s late
+    expect(s.closeCalls).toBe(0)
+    expect(s.of('ping')).toHaveLength(2) // it probed instead of judging
+    advance(BEAT) // on time again, and the probe was never answered
+    expect(s.closeCalls).toBe(1)
+  })
+
+  it('an on-time silence of over 12.5 s still gives up, at the third tick (about 15 s)', () => {
+    const s = last()
+    s.up(BEAT)
+    advance(BEAT * 2) // 10 s of silence: two beats are not yet 2.5
+    expect(s.closeCalls).toBe(0)
+    advance(BEAT) // 15 s
+    expect(s.closeCalls).toBe(1)
   })
 })
 
@@ -205,6 +241,20 @@ describe('what an answer to the keepalive is worth for the stable reset', () => 
     last().pong()
     vi.setSystemTime(Date.now() + 35_000)
     advance(STABLE_MS - PING_MS + 5000) // the window's timer is 65 s late
+    last().fail(1006)
+    expect(wait()).toBe(187.5)
+  })
+  it('at a 5 s ping, a hidden tab that holds the stable timer 40 s late after a pong still resets', () => {
+    flap(1000)
+    flap(1000)
+    last().up(5000)
+    for (let i = 0; i < 5; i++) {
+      advance(5000) // each on-time tick pings and the relay answers
+      last().pong()
+    }
+    vi.setSystemTime(Date.now() + 40_000) // the tab goes hidden: the stable timer and the keepalive wake 40 s late
+    advance(5000) // the window's timer: 70 s after ready, the last answer 45 s old
+    expect(last().closeCalls).toBe(0)
     last().fail(1006)
     expect(wait()).toBe(187.5)
   })

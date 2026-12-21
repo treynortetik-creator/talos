@@ -18,8 +18,8 @@ export const MAIN_HANDLED_MAX_BYTES = 256 * 1024
 
 /** Seconds of continuous refusal before the thread is told (once). */
 export const DEAF_NOTICE_AFTER_S = 60
-/** Seconds of continuous refusal before it shows as Needs you (the phone, the thread list). */
-export const DEAF_NEEDS_YOU_AFTER_S = 600
+/** Seconds of continuous refusal before it shows as Needs you (the phone, the thread list), the owner is alerted, and the bridge routes around it. */
+export const DEAF_NEEDS_YOU_AFTER_S = 300
 /** The supervisor rewrites deaf-threads.json at least this often while a thread is deaf. */
 export const DEAF_FILE_WRITE_MS = 15_000
 /** Older than this by its own `at`: the supervisor is not running, and an old wait must not read as now. */

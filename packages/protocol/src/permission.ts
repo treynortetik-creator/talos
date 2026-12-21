@@ -173,6 +173,8 @@ export const PERMISSION_TAIL_CHARS = 120
 export const PERMISSION_NOTICE_MAX_CHARS = 150
 /** Kept for older imports; a too-long card now shows the start of its call, with the hidden note saying so. */
 export const PERMISSION_TOO_LONG_BODY = 'This call is too long to show here whole; the start is shown.'
+/** The placeholder an older bridge put in a too-long card's body (before 2026-11-13). */
+export const LEGACY_TOO_LONG_BODY = 'This call is too long to show here whole. Approve or deny it at the Mac.'
 export const PERMISSION_MAYBE_ANSWERED = 'May already be answered at the Mac'
 
 /** Longest input_preview / description a card shows whole (Card.body and CardField.value caps). */

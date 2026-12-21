@@ -50,7 +50,7 @@ esac
         ...process.env,
         PATH: `${bin}:${process.env.PATH}`,
         TALOS_LEAD_CHECK_HOME: join(d, 'home'),
-        LEAD_CHECK_INBOX: `sh ${join(d, 'inbox.sh')}`,
+        LEAD_CHECK_INBOX: `sh '${join(d, 'inbox.sh').replaceAll("'", "'\\''")}'`,
         GH_TOKEN: 't', // the account itself: ci-gh-account.test.ts
       },
     })

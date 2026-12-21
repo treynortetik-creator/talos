@@ -1,3 +1,4 @@
+// gate-reads: evals/reviewer/README.md
 // The reviewer eval's scorer and runner (evals/reviewer/README.md), with no model: the matcher (file, lines, severity, the
 // must groups), the reader of a reviewer's answer, the case checks (every stored case is well formed and has its patch), and a
 // whole run with a stand-in `claude` that answers fixed JSON, so the staging (one commit of the tree before the change, the

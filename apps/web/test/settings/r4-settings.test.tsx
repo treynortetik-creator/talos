@@ -1,3 +1,4 @@
+// gate-reads: apps/web/src/theme/*
 // R4: D53 text size, D48 the Mac's notification row, D62 Copy diagnostics.
 
 import { readFileSync } from 'node:fs'

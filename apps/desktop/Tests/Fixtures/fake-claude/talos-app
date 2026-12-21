@@ -1,7 +1,12 @@
 #!/bin/bash
 # Fake `talos-app`: records each call in $FAKE_POST_LOG. A restore prints $FAKE_RESTORE_OUTPUT (\n for new lines), if set.
 # While a file "$FAKE_POST_LOG.fail" exists the call is refused like a relay that is down: it is logged in "$FAKE_POST_LOG.failed" (not in the post log) and exits 1.
-if [ -f "$FAKE_POST_LOG.fail" ]; then printf '%s\n' "$*" >> "$FAKE_POST_LOG.failed"; exit 1; fi
+# With a "$FAKE_POST_LOG.hold" too, the refused call stays running until that file is removed, then exits 1 (a slow post that fails).
+if [ -f "$FAKE_POST_LOG.fail" ]; then
+  printf '%s\n' "$*" >> "$FAKE_POST_LOG.failed"
+  n=0; while [ -f "$FAKE_POST_LOG.hold" ] && [ "$n" -lt 1200 ]; do sleep 0.05; n=$((n+1)); done
+  exit 1
+fi
 printf '%s\n' "$*" >> "${FAKE_POST_LOG:-/dev/null}"
 # While a file "$FAKE_POST_LOG.hold" exists each call stays running after it was logged (a post that takes long to end): the test ends it by
 # removing the file. A call also ends by itself after 60 s, and when the test folder is gone.

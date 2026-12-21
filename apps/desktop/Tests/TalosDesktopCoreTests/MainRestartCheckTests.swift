@@ -348,6 +348,44 @@ struct MainRestartCheckPhoneLinesTests {
     for t in at { #expect(at.filter { $0 >= t && $0 < t + 3600 }.count <= 30) }
   }
 
+  /// A post that failed took nothing to the phone: the line held behind it may go once inside the spacing (its mark stays), in the
+  /// production order: `failed` (the result) before `finished` (done). A second failure does not earn a second retry.
+  @Test func aLineHeldBehindAFailedPostGoesOnceInsideTheSpacing() {
+    var l = MainRestartCheck.PhoneLines()
+    let first = l.take(.proofBad, awake: 0)
+    #expect(first)
+    l.failed(.proofBad)
+    l.finished()
+    let otherKind = l.take(.refused, awake: 10)
+    #expect(otherKind, "its own kind had no failed post, nor a mark: it goes by the normal rule")
+    l.finished()
+    l.failed(.refused)
+    let stalled = l.take(.stalled, awake: 11)
+    #expect(stalled)
+    l.failed(.stalled)
+    l.finished()
+    let noRetry = l.take(.stalled, awake: 12)
+    #expect(!noRetry, "only the refusal kinds get the retry")
+    let retry = l.take(.proofBad, awake: 10)
+    #expect(retry, "the held line goes")
+    l.failed(.proofBad)
+    l.finished()
+    let again = l.take(.proofBad, awake: 20)
+    #expect(!again, "the retry failed too: no second retry inside the gap")
+    let after = l.take(.proofBad, awake: 130)
+    #expect(after, "the normal rule is unchanged: after the gap it goes")
+  }
+
+  /// A kind whose last post was delivered gets no retry bypass, whatever the flag says.
+  @Test func aDeliveredPostIsNeverRetriedInsideTheSpacing() {
+    var l = MainRestartCheck.PhoneLines()
+    let first = l.take(.proofBad, awake: 0)
+    #expect(first)
+    l.finished()
+    let retry = l.take(.proofBad, awake: 10)
+    #expect(!retry, "a delivered post gets no retry")
+  }
+
   /// One post in flight at a time, across the kinds: a line due while one runs is dropped, not queued.
   @Test func oneInFlightAndDroppedNotQueued() {
     var l = MainRestartCheck.PhoneLines()

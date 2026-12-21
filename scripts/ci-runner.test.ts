@@ -1,3 +1,4 @@
+// gate-reads: .github/workflows/ci.yml .github/workflows/ci-runner.yml
 // scripts/ci-runner.sh (the glue for .github/workflows/ci-runner.yml) and the workflow files themselves. The script is tested by
 // running it, with a fake `gh`, `caffeinate`, `sysctl` and tools on the PATH and a fake ci-local.sh that writes down how it was
 // called. The workflows are plain text, so what is checked is what they say: their triggers, their token, their pins.
@@ -239,11 +240,14 @@ describe('ci-runner.sh guard: the optional job list of a dispatch', () => {
     }
   })
   it('refuses a name that is not one of the five jobs (a typo would leave a red local-ci/<typo> on the commit)', () => {
-    for (const j of ['dekstop', 'desktop,mobil', 'nope', 'checks']) {
+    for (const j of ['dekstop', 'desktop,mobil', 'nope', 'checks', 'nyxx', 'nyx,bogus']) {
       const r = run('guard', { ...d, INPUT_JOBS: j })
       expect(r.code, j).toBe(1)
       expect(r.err, j).toContain('is not a job')
     }
+  })
+  it('takes nyx, the sixth job a release needs when the tree has apps/nyx, alone or beside the five', () => {
+    for (const j of ['nyx', 'check,nyx', 'nyx,mobile']) expect(run('guard', { ...d, INPUT_JOBS: j }).code, j).toBe(0)
   })
   it('knows exactly the jobs ci-local.sh runs by default', () => {
     const local = readFileSync(join(here, 'ci-local.sh'), 'utf8')

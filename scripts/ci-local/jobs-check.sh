@@ -221,10 +221,13 @@ step_bun_schedules() {
   ! reuse_gate_step bun-all "$GATE_BUN_ALL" step_bun_schedules || return 0
   bun run "$BUN_RUNNER" --jobs "$CI_SCHED_JOBS" --only "$SLOW_PREFIX"
 }
+# TALOS_RACE_DENSE=1 for the bun tests of the nightly and the hostile nightly (CI_NIGHTLY/CI_HOSTILE are not exported to tests): the
+# dense TOCTOU race in apps/bridge/test/review-memory.test.ts runs only then. Empty on a push run and on --full.
+race_dense() { if [ "${CI_NIGHTLY:-}" = 1 ] || [ "${CI_HOSTILE:-}" = 1 ]; then echo 1; fi; }
 step_bun_rest() {
   if [ -f "$BUN_RUNNER" ]; then
     ! reuse_gate_step bun-all "$GATE_BUN_ALL" step_bun_rest || return 0
-    bun run "$BUN_RUNNER" --jobs "$CI_WORKERS" --skip "$SLOW_PREFIX"
+    TALOS_RACE_DENSE="$(race_dense)" bun run "$BUN_RUNNER" --jobs "$CI_WORKERS" --skip "$SLOW_PREFIX"
   else pnpm test:bun; fi
 }
 # Chronos's own suite (apps/chronos), by Chronos's own runner: tests/run.sh runs each test file by itself, as Chronos has always run
@@ -390,13 +393,17 @@ macos_list() {
 # A runner from before --macos-only does not know the tool `macos` (it exits 64 on it): it is not passed that tool, and a machine
 # that is not a Mac refuses the pile (part_tools_ok), as it cannot tell which files are macOS-only.
 runner_macos_ok() { grep -q -- '--macos-only' "$BUN_RUNNER" 2>/dev/null; }
-pile_tools() {
+# pile_args sets PILE_ARGS (an array: the macos list's path may hold a space, a spaced TMPDIR). Used as ${PILE_ARGS[@]+"${PILE_ARGS[@]}"}
+# so an empty one is fine under set -u in bash 3.2.
+pile_args() {
   local tools="${CI_SHARD_TOOLS:-}"
+  PILE_ARGS=()
   [ -z "$tools" ] || ! grep -q -- '--pile-tools' "$BUN_RUNNER" 2>/dev/null || {
     runner_macos_ok || tools="$(printf '%s' "$tools" | sed -e 's/,macos//g' -e 's/macos,//g' -e 's/macos//g')"
-    echo --pile-tools "$tools"
+    PILE_ARGS=(--pile-tools "$tools")
   }
-  case "${CI_SHARD_TOOLS:-}" in *macos*) ! runner_macos_ok || echo --macos-only "$(macos_list)" ;; esac
+  case "${CI_SHARD_TOOLS:-}" in *macos*) ! runner_macos_ok || PILE_ARGS+=(--macos-only "$(macos_list)") ;; esac
+  return 0
 }
 part_tools_ok() { # part_tools_ok <log> <K>: this machine has every tool its pile needs, or the part is refused (an error)
   local need t
@@ -406,8 +413,9 @@ part_tools_ok() { # part_tools_ok <log> <K>: this machine has every tool its pil
       return 1
     fi ;;
   esac
-  [ -n "$(pile_tools)" ] || return 0
-  need="$(bun run "$BUN_RUNNER" --skip "$SLOW_PREFIX" --shard "$2/2" $(pile_tools) --needs 2>>"$1")" || return 1
+  pile_args
+  [ ${#PILE_ARGS[@]} -gt 0 ] || return 0
+  need="$(bun run "$BUN_RUNNER" --skip "$SLOW_PREFIX" --shard "$2/2" "${PILE_ARGS[@]}" --needs 2>>"$1")" || return 1
   for t in $need; do
     case "$t" in tmux) ! ci_tmux_ok || continue; t="tmux 3.2+" ;; macos) [ "$(uname -s)" != Darwin ] || continue; t=macOS ;; esac
     echo "bridge-shard-$2 needs $t, which $WHERE does not have; it runs on Lemnos" | tee -a "$1" > "$RESULTS/bridge-shard-$2.refused"
@@ -418,7 +426,8 @@ part_bridge_shard() { # part_bridge_shard <log> <K>
   setup_ok "$1" &&
   job_tmp "bridge-shard-$2" &&
   part_tools_ok "$1" "$2" &&
-  run "$1" bun run "$BUN_RUNNER" --jobs "${CI_PART_JOBS:-$CI_WORKERS}" --skip "$SLOW_PREFIX" --shard "$2/2" $(pile_tools)
+  pile_args &&
+  TALOS_RACE_DENSE="$(race_dense)" run "$1" bun run "$BUN_RUNNER" --jobs "${CI_PART_JOBS:-$CI_WORKERS}" --skip "$SLOW_PREFIX" --shard "$2/2" ${PILE_ARGS[@]+"${PILE_ARGS[@]}"}
 }
 job_bridge-shard-1() { part_bridge_shard "$1" 1; }
 job_bridge-shard-2() { part_bridge_shard "$1" 2; }
@@ -706,8 +715,8 @@ part_stuck_why() { # part_stuck_why <"stuck <total> <what>"> <machine>: for the 
   read -r _ n what <<< "$1"
   echo "waiting for a lock on $2 for ${n}s in all, over its queue cap ($(part_lock_cap "$2")s): $what"
 }
-step_bun_shard1() { bun run "$BUN_RUNNER" --jobs "$CI_WORKERS" --skip "$SLOW_PREFIX" --shard 1/2 $(pile_tools); }
-step_bun_shard2() { bun run "$BUN_RUNNER" --jobs "$CI_WORKERS" --skip "$SLOW_PREFIX" --shard 2/2 $(pile_tools); }
+step_bun_shard1() { pile_args; TALOS_RACE_DENSE="$(race_dense)" bun run "$BUN_RUNNER" --jobs "$CI_WORKERS" --skip "$SLOW_PREFIX" --shard 1/2 ${PILE_ARGS[@]+"${PILE_ARGS[@]}"}; }
+step_bun_shard2() { pile_args; TALOS_RACE_DENSE="$(race_dense)" bun run "$BUN_RUNNER" --jobs "$CI_WORKERS" --skip "$SLOW_PREFIX" --shard 2/2 ${PILE_ARGS[@]+"${PILE_ARGS[@]}"}; }
 parts_here() { # parts_here <log> <part...>: those parts side by side, here
   local log="$1" steps=() s1=0 s2=0 p
   shift
@@ -854,8 +863,8 @@ step_macos_subset() { # each file through check's own runner (scripts/ci-local/m
   echo "the macOS-only tests, here: $(printf '%s' "$list" | awk '{ print $2 }' | tr '\n' ' ')"
   subset_load start
   if [ -n "$bun" ] && [ -f "$BUN_RUNNER" ]; then
-    for f in $(printf '%s\n' "$bun" | grep "^$SLOW_PREFIX"); do bun run "$BUN_RUNNER" --jobs 1 --only "$f" || rc=1; done
-    printf '%s\n' "$bun" | { grep -v "^$SLOW_PREFIX" || true; } | xargs -P "$CI_WORKERS" -I{} bun run "$BUN_RUNNER" --jobs 1 --only {} || rc=1
+    for f in $(printf '%s\n' "$bun" | grep "^$SLOW_PREFIX"); do TALOS_RACE_DENSE="$(race_dense)" bun run "$BUN_RUNNER" --jobs 1 --only "$f" || rc=1; done
+    printf '%s\n' "$bun" | { grep -v "^$SLOW_PREFIX" || true; } | TALOS_RACE_DENSE="$(race_dense)" xargs -P "$CI_WORKERS" -I{} bun run "$BUN_RUNNER" --jobs 1 --only {} || rc=1
   fi
   subset_load "after the bun files"
   # shellcheck disable=SC2086 # file names, one word each

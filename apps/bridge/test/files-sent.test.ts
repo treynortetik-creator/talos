@@ -72,6 +72,85 @@ describe('files.sent', () => {
     expect(r.next_cursor).toBeNull()
   })
 
+  const addAt = (store: HistoryStore, name: string, created_at: string) =>
+    store.addMessage({
+      id: `m_${newUlid()}`,
+      thread_id: 'general',
+      author: 'owner',
+      kind: 'file',
+      attachments: [att(name, 'text/plain')],
+      created_at,
+    } as unknown as MessageT)
+
+  test('Sent files sort offset timestamps by instant', () => {
+    const { store, svc } = setup()
+    addAt(store, 'older.txt', '2026-01-01T12:00:00+02:00')
+    addAt(store, 'newer.txt', '2026-01-01T11:00:00Z')
+    expect(svc.list(ask()).files.map((row) => row.file.name)).toEqual(['newer.txt', 'older.txt'])
+  })
+
+  test('paging through mixed-offset rows gives each once, in instant order', () => {
+    const { store, svc } = setup()
+    // instants (UTC): 06:00 c, 07:00 b, 08:00 a, 09:00 e, 10:00 d, 11:00 f; text order differs
+    const rows: [string, string][] = [
+      ['a', '2026-01-01T10:00:00+02:00'],
+      ['b', '2026-01-01T07:00:00Z'],
+      ['c', '2026-01-01T06:00:00Z'],
+      ['d', '2026-01-01T12:00:00+02:00'],
+      ['e', '2026-01-01T09:00:00Z'],
+      ['f', '2026-01-01T11:00:00Z'],
+    ]
+    for (const [name, at] of rows) addAt(store, name, at)
+    const seen: string[] = []
+    let cursor: string | null = null
+    for (let guard = 0; guard < 10; guard++) {
+      const r = svc.list(ask({}, { cursor, limit: 2 }))
+      seen.push(...r.files.map((f) => f.file.name))
+      cursor = r.next_cursor
+      if (!cursor) break
+    }
+    expect(seen).toEqual(['f', 'd', 'e', 'a', 'b', 'c'])
+  })
+
+  test('the page query walks messages_instant, with no sort step, also with a cursor', () => {
+    const { store } = setup()
+    addAt(store, 'a', '2026-01-01T10:00:00+02:00')
+    addAt(store, 'b', '2026-01-01T07:00:00Z')
+    const sqls: string[] = []
+    const db = new Proxy(store.db, {
+      get: (t, k) =>
+        k === 'prepare'
+          ? (sql: string) => {
+              sqls.push(sql)
+              return t.prepare(sql)
+            }
+          : (t as never)[k],
+    })
+    const svc = new FilesSentService({ db, threads: () => ['general'], removed: () => false, historyDays: () => 90 })
+    const first = svc.list(ask({}, { limit: 1 }))
+    svc.list(ask({ after: '2025-12-31T00:00:00Z' }, { cursor: first.next_cursor }))
+    expect(sqls.length).toBe(2)
+    for (const sql of sqls) {
+      const params = Array(sql.split('?').length - 1).fill('x')
+      const plan = (store.db.query(`EXPLAIN QUERY PLAN ${sql}`).all(...params) as { detail: string }[])
+        .map((r) => r.detail)
+        .join('\n')
+      expect(plan).toContain('messages_instant')
+      expect(plan).not.toContain('USE TEMP B-TREE FOR ORDER BY')
+    }
+  })
+
+  test('a store opened on an older history without the instant index gets it', () => {
+    const path = join(tempHome(), 'old.sqlite')
+    const old = new HistoryStore(path)
+    old.db.exec('DROP INDEX messages_instant')
+    old.db.close()
+    const store = new HistoryStore(path)
+    const found = store.db.query(`SELECT name FROM sqlite_master WHERE name = 'messages_instant'`).all()
+    expect(found.length).toBe(1)
+    store.db.close()
+  })
+
   test('a thread the Mac no longer lists (deleted, or made up) contributes nothing, even when asked for', () => {
     const { svc, add } = setup(['general'])
     add('general', 'agent', [att('kept.md', 'text/markdown')], 1)

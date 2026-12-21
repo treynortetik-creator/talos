@@ -1,3 +1,4 @@
+// gate-reads: packages/protocol/src/address.ts packages/protocol/src/index.ts
 // The one web-address check. Every entry point in the repo runs the same corpus (fixtures/address-corpus.json).
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'

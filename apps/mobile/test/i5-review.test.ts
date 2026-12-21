@@ -1,3 +1,4 @@
+// gate-reads: apps/mobile/* scripts/ci-local/jobs-swift.sh
 // Push-notification regression tests, shell and repo side. Each test pins a bug that was found and fixed. The Swift below imports UIKit, so `swift test` cannot reach it;
 // these read the source the same way config.test.ts does. They pin the behaviour named in each finding, not one exact fix.
 import { spawnSync } from 'node:child_process'

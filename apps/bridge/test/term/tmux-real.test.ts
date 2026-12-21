@@ -163,6 +163,22 @@ const collect = (s: PaneSource) => {
   s.onOutput((d) => got.push(...d))
   return got
 }
+/** Index of the first byte where `got` and `want` differ, or of the end of the shorter one if one is a prefix of the other and longer; -1 when equal over `want`'s length. */
+function firstDiff(got: number[], want: number[]): number {
+  for (let i = 0; i < want.length; i++) if (got[i] !== want[i]) return i
+  return -1
+}
+/** A readable account of where the received bytes part from the sent ones: lengths and a hex window around the first mismatch. */
+function hexDiff(got: number[], want: number[]): string {
+  let i = firstDiff(got, want)
+  if (i === -1 && got.length !== want.length) i = want.length
+  const hex = (a: number[]) =>
+    a
+      .slice(Math.max(0, i - 12), i + 12)
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join(' ')
+  return `got ${got.length} bytes, sent ${want.length}; first difference at ${i}; got [${hex(got)}] sent [${hex(want)}]`
+}
 const rowsOf = (frame: Uint8Array) =>
   dec
     .decode(frame)
@@ -265,21 +281,29 @@ describe.skipIf(!haveTmux)('the control-mode reader (real tmux, private socket)'
     expect(s.offset()).toBe(0)
   })
 
-  // skip: QUARANTINED 2026-12-17, one byte more than sent (4693 vs 4692) in the whole-suite run of land-d 6701cf0c6, which touches no terminal code; FOLLOWUPS Q-TMR, fixer Lemnos
-  test.skip('live output arrives in order, byte for byte, with UTF-8 and escapes intact, and the offset counts it', async () => {
-    const p = pane()
+  test('live output arrives in order, byte for byte, with UTF-8 and escapes intact, and the offset counts it', async () => {
+    // raw pane: the pty does no \n to \r\n translation, because under load that translation has been seen to emit the \r twice
+    // (0d 0d 0a, Q-TMR); the stream must carry exactly the bytes written, and the decoder never adds or drops one
+    const p = pane({ raw: true })
     const s = await source(p.socket)
     const got = collect(s)
     const want: number[] = []
-    // the pty turns each \n the pane prints into \r\n on its way out: that is what the stream must carry
     const put = async (b: Uint8Array) => {
-      for (const x of b) want.push(...(x === 0x0a ? [0x0d, 0x0a] : [x]))
+      want.push(...b)
       await p.write(b)
     }
     const text = new TextEncoder()
     for (let i = 1; i <= 120; i++) await put(text.encode(`line ${i} café € \x1b[1mbold\x1b[0m \\ done\n`))
-    await waitFor(() => got.length >= want.length, t(8000), 'the pane output')
-    expect(got.length).toBe(want.length)
+    // wait for the CONTENT (the sent bytes are all in, in order), not for a length: a length can be reached with a wrong byte in it
+    await waitFor(() => got.length >= want.length && firstDiff(got, want) === -1, t(8000), 'the pane output').catch(
+      (e) => {
+        throw new Error(`${e instanceof Error ? e.message : e}: ${hexDiff(got, want)}`)
+      },
+    )
+    // a late extra byte would show up now, so let the stream settle once more before the exact check
+    await new Promise((r) => setTimeout(r, t(200)))
+    if (firstDiff(got, want) !== -1 || got.length !== want.length)
+      throw new Error(`stream differs: ${hexDiff(got, want)}`)
     expect(got).toEqual(want)
     expect(s.offset()).toBe(want.length)
   })

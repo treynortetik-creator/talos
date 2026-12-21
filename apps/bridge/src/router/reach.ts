@@ -6,6 +6,7 @@
 // is started by the wake.
 import {
   type ErrorCodeT,
+  NEEDS_YOU_UNTYPEABLE,
   supervisorFresh,
   trustOn,
   type WorkerStoppedWhyT,
@@ -16,9 +17,17 @@ import { configuredRuntime } from '../sdk-thread/default-runtime.ts'
 import { allowsStart, type GovernorReading } from './governor.ts'
 import { failureReason } from './reasons.ts'
 
+/** A fallback to Main, with the named cause the log prints. */
+export const fallbackFor = (thread: string, why: string, reason: ErrorCodeT = 'worker_unavailable'): Decision => ({
+  to: 'fallback',
+  thread,
+  reason,
+  why,
+})
+
 export type Decision =
   | { to: 'main' }
-  | { to: 'fallback'; thread: string; reason: ErrorCodeT }
+  | { to: 'fallback'; thread: string; reason: ErrorCodeT; why: string }
   | { to: 'worker'; thread: string; cold: boolean }
 
 /** A stop that says nothing about the owner having asked for it (the same set rewake.ts wakes again). */
@@ -54,18 +63,24 @@ export function reachThread(
   thread: string,
 ): Decision {
   const { ctx, file } = d
-  const gone: Decision = { to: 'fallback', thread, reason: 'worker_unavailable' }
-  if (!file || !supervisorFresh(file, ctx.clock.now()) || !file.supervisor.workers_supported) return gone
+  const goneBecause = (why: string): Decision => ({ to: 'fallback', thread, reason: 'worker_unavailable', why })
+  if (!file) return goneBecause('no_workers_file')
+  if (!supervisorFresh(file, ctx.clock.now())) return goneBecause('supervisor_stale')
+  if (!file.supervisor.workers_supported) return goneBecause('workers_off')
   const warm = (why: string): Decision => {
     d.notes.note(ctx, thread, why)
     return { to: 'worker', thread, cold: false }
   }
   // an entry the Mac set aside or this build cannot read: never "off", never started on a guess (protocol audit O3); a session
   // the hub hears is there whatever that entry says
-  if (file.unavailable.includes(thread)) return d.hears ? warm('entry_unavailable') : gone
+  if (file.unavailable.includes(thread)) return d.hears ? warm('entry_unavailable') : goneBecause('entry_unavailable')
   const entry = file.threads[thread]
   const state = entry?.state ?? 'off'
-  if (state === 'failed' && entry) return { to: 'fallback', thread, reason: failureReason(entry) }
+  if (state === 'failed' && entry) return { to: 'fallback', thread, reason: failureReason(entry), why: 'failed' }
+  // The Mac has flagged this pane as one it will not type into (the deaf-thread alarm's Needs you, after 5 minutes of refusals; issue
+  // 2105): a pointer would be refused, so the work does not wait out its claim deadline: it falls back now. An owner message is parked
+  // and offered, a run goes to Main. Typing works again, the flag goes, and the next arrival is routed to the session as before.
+  if (entry?.needs_you?.kind === NEEDS_YOU_UNTYPEABLE) return goneBecause('deaf_thread_flagged')
   if (state === 'stopping') {
     // The pane records a config switch as an owner stop. Its runtime and the new config identify the handover.
     if (entry?.runtime !== 'sdk') {
@@ -73,11 +88,13 @@ export function reachThread(
       if (target && configuredRuntime(ctx.config.config, target, ctx.config.sdkDefault) === 'sdk')
         return { to: 'worker', thread, cold: true }
     }
-    return d.hears && UNASKED_STOP.has(entry?.stopped_why) ? warm('entry_stopping_unasked') : gone
+    return d.hears && UNASKED_STOP.has(entry?.stopped_why)
+      ? warm('entry_stopping_unasked')
+      : goneBecause(`stopping_${entry?.stopped_why ?? 'unrecorded'}`)
   }
   // live/busy workers keep getting pointers under the governor; anything that would need a start or resume does not
   const live = state === 'live' || state === 'busy'
   if (!live && !allowsStart(d.governor(), { trust: trustOn(ctx.config.config) }))
-    return { to: 'fallback', thread, reason: 'usage_governor' }
+    return { to: 'fallback', thread, reason: 'usage_governor', why: 'governor' }
   return { to: 'worker', thread, cold: !live }
 }

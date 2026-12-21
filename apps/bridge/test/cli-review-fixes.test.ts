@@ -1,3 +1,4 @@
+// gate-reads: apps/bridge/src/*
 // Review fixes on the setup-and-recovery PR (#125): a missing `uqr` must not break other commands, a clock that is off must
 // not send the owner to Railway, and the bridge CLI must never load the current folder's .env.
 import { describe, expect, test } from 'bun:test'

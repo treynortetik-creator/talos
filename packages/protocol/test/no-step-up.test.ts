@@ -1,3 +1,4 @@
+// gate-reads: apps/relay/src/*.ts apps/bridge/src/*.ts apps/web/src/*.ts apps/web/src/*.tsx packages/protocol/src/*.ts
 // The owner's ruling, 2026-11-14 16:56: "There should be zero Face ID approvals. End of story. Don't ever use those again in the
 // app, anywhere, ever." Only sign-in keeps the passkey. This fails if any setting, card or route asks for a passkey step-up again.
 import { readdirSync, readFileSync, statSync } from 'node:fs'

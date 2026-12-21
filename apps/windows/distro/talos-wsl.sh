@@ -194,24 +194,24 @@ isolate_mounts() {
   # Interop in this distro is what wsl.conf says, which `isolation` checks.
   # parents first: /mnt/wslg before /mnt/wslg/distro
   for m in $(awk "$WSLG_MOUNTS" "$R/proc/mounts" | sort -u); do
-    $MOUNT --make-rprivate "$R$m" || die "could not make $m private; nothing was unmounted (an unmount would reach other distros)"
+    "$MOUNT" --make-rprivate "$R$m" || die "could not make $m private; nothing was unmounted (an unmount would reach other distros)"
   done
   # then the deepest first, so no parent is busy
   for m in $(awk "$WSLG_MOUNTS" "$R/proc/mounts" | sort -ru); do
     mounted_at "$m" || continue # a parent's lazy unmount took it already
-    $UMOUNT -l "$R$m" || die "could not unmount $m"
+    "$UMOUNT" -l "$R$m" || die "could not unmount $m"
   done
   if [ "$(wsl_top)" != "talos-private tmpfs" ]; then
     dns="$(grep -E '^(nameserver|search) ' "$R/mnt/wsl/resolv.conf" 2>/dev/null || true)"
     for i in 1 2 3 4; do
       mounted_at /mnt/wsl || break
-      $MOUNT --make-rprivate "$R/mnt/wsl" || die "could not make /mnt/wsl private; nothing was mounted on it"
-      $UMOUNT -l "$R/mnt/wsl" || die "could not unmount the shared /mnt/wsl"
+      "$MOUNT" --make-rprivate "$R/mnt/wsl" || die "could not make /mnt/wsl private; nothing was mounted on it"
+      "$UMOUNT" -l "$R/mnt/wsl" || die "could not unmount the shared /mnt/wsl"
     done
     mounted_at /mnt/wsl && die "/mnt/wsl is still mounted after 4 unmounts"
     mkdir -p "$R/mnt/wsl"
-    $MOUNT -t tmpfs -o size=64k,mode=755 talos-private "$R/mnt/wsl"
-    $MOUNT --make-private "$R/mnt/wsl"
+    "$MOUNT" -t tmpfs -o size=64k,mode=755 talos-private "$R/mnt/wsl"
+    "$MOUNT" --make-private "$R/mnt/wsl"
     if [ -n "$dns" ]; then dns_with_fallback "$dns" >"$R/mnt/wsl/resolv.conf"; fi
   fi
   isolation
@@ -360,7 +360,7 @@ status() {
   main="$(timeout -k 5 2 runuser -u "$USER_NAME" -- head -c 64 "$(app_home)/run/main-state" 2>/dev/null | head -1 || true)"
   case "$main" in
   main=running | main=starting | main=stopped | main=signin | main=no_bridge) main="${main#main=}" ;;
-  main=waiting:trust | main=waiting:mcp_consent | main=waiting:dev_channels | main=waiting:api_key | main=waiting:bypass | main=waiting:usage_limit | main=waiting:unknown) main="${main#main=}" ;;
+  main=waiting:theme | main=waiting:security_notes | main=waiting:trust | main=waiting:mcp_consent | main=waiting:dev_channels | main=waiting:api_key | main=waiting:bypass | main=waiting:usage_limit | main=waiting:unknown) main="${main#main=}" ;;
   *) main=unknown ;;
   esac
   # whether a launch waits for the owner's approval, from root's own check (launch.py state; Fable R3-5 on a44344c2),

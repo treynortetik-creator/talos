@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useComposerStore } from '../../src/features/composer/composerStore.ts'
 import { registerServiceWorker } from '../../src/features/pwa/register.ts'
 import { UpdateReady, VISIBLE_RELOAD_DELAY_MS } from '../../src/features/pwa/UpdateReady.tsx'
+import { audioElement } from '../../src/features/threads/audioPlayer.ts'
 import {
   askWorkerForUpdate,
   checkServerVersion,
@@ -25,7 +26,15 @@ import {
   watchServiceWorker,
 } from '../../src/lib/appUpdate.ts'
 import { createMetaStore, MetaProvider } from '../../src/lib/connectionMeta.ts'
-import { HOLD_CAP_MS, holdReload, reloadHolds, resetReloadHolds } from '../../src/lib/reloadHold.ts'
+import {
+  HOLD_CAP_MS,
+  holdReload,
+  reloadHolds,
+  resetReloadHolds,
+  trackMedia,
+  trackReading,
+  trackSpeaking,
+} from '../../src/lib/reloadHold.ts'
 
 type Listener = () => void
 /** A service worker container: `controller` set means a worker already serves this page. */
@@ -657,5 +666,146 @@ describe('a hand-over that happens before UpdateReady is mounted', () => {
     ).unmount()
     w.handOver()
     expect(useAppUpdate.getState().handedOver).toBe(true)
+  })
+})
+
+// The owner plays a reply aloud (a message's audio, or Drive reading replies while they drive) and does not touch the phone.
+describe('a reload for a new build while audio is playing', () => {
+  const run = async (playing: boolean) => {
+    vi.useFakeTimers()
+    try {
+      fakeWorker(false) // the iPhone app: no service worker, so a reload loads the new build
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => ({ ok: true, json: async () => ({ ok: true, version: 'b81c0de' }) }) as unknown as Response),
+      )
+      const el = audioElement() // the app's one message audio element
+      Object.defineProperty(el, 'paused', { configurable: true, get: () => !playing })
+      const reload = vi.fn()
+      render(
+        <MemoryRouter initialEntries={['/t/general']}>
+          <UpdateReady reload={reload} running="a446f3e" />
+        </MemoryRouter>,
+      )
+      await act(async () => {
+        vi.advanceTimersByTime(VERSION_CHECK_EVERY_MS + 1)
+      })
+      return reload
+    } finally {
+      vi.unstubAllGlobals()
+      vi.useRealTimers()
+    }
+  }
+  it('waits while a reply is being played aloud', async () => {
+    expect(await run(true), 'the page reloads under playing audio').not.toHaveBeenCalled()
+  })
+  it('reloads once nothing plays (control)', async () => {
+    expect(await run(false)).toHaveBeenCalled()
+  })
+  it('a playing Drive element (in the page) holds the reload too', () => {
+    const el = document.createElement('audio')
+    Object.defineProperty(el, 'paused', { configurable: true, get: () => false })
+    document.body.appendChild(el)
+    expect(safeToReload(safe)).toBe(false)
+    el.remove()
+    expect(safeToReload(safe)).toBe(true)
+  })
+  it('a muted looping clip (the mascot) is not playing aloud and never holds the reload', () => {
+    const v = document.createElement('video')
+    v.muted = true
+    v.loop = true
+    Object.defineProperty(v, 'paused', { configurable: true, get: () => false })
+    document.body.appendChild(v)
+    expect(safeToReload(safe)).toBe(true)
+    v.remove()
+  })
+  it('a volume-0 element in the page is silent too', () => {
+    const v = document.createElement('audio')
+    v.volume = 0
+    Object.defineProperty(v, 'paused', { configurable: true, get: () => false })
+    document.body.appendChild(v)
+    expect(safeToReload(safe)).toBe(true)
+    v.remove()
+  })
+  it('a tracked element that stopped playing does not carry over after a reset', () => {
+    const el = document.createElement('audio')
+    Object.defineProperty(el, 'paused', { configurable: true, get: () => false })
+    trackMedia(el)
+    expect(safeToReload(safe)).toBe(false)
+    resetReloadHolds()
+    expect(safeToReload(safe)).toBe(true)
+  })
+  it('the phone voice speaking (Drive reading a reply with no clip) holds the reload', () => {
+    let speaking = true
+    trackSpeaking(() => speaking)
+    expect(safeToReload(safe)).toBe(false)
+    speaking = false
+    expect(safeToReload(safe)).toBe(true)
+  })
+  it('the minute timer waits while Drive reads replies, even between two clips', async () => {
+    vi.useFakeTimers()
+    try {
+      fakeWorker(false)
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => ({ ok: true, json: async () => ({ ok: true, version: 'b81c0de' }) }) as unknown as Response),
+      )
+      let reading = true
+      trackReading(() => reading)
+      const reload = vi.fn()
+      render(
+        <MemoryRouter initialEntries={['/t/general']}>
+          <UpdateReady reload={reload} running="a446f3e" />
+        </MemoryRouter>,
+      )
+      await act(async () => {
+        vi.advanceTimersByTime(VERSION_CHECK_EVERY_MS + 1)
+      })
+      expect(reload, 'the timer reload lands between two Drive replies').not.toHaveBeenCalled()
+      reading = false
+      await act(async () => {
+        vi.advanceTimersByTime(VERSION_CHECK_EVERY_MS + 1)
+      })
+      expect(reload).toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+      vi.useRealTimers()
+    }
+  })
+  // Every automatic reload goes through one check; "Drive is reading" (between two clips nothing plays) joins the playing-audio test in it.
+  const front = async (reading: boolean) => {
+    vi.useFakeTimers()
+    try {
+      fakeWorker(false)
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => ({ ok: true, json: async () => ({ ok: true, version: 'b81c0de' }) }) as unknown as Response),
+      )
+      const on = reading
+      trackReading(() => on)
+      const reload = vi.fn()
+      render(
+        <MemoryRouter initialEntries={['/t/general']}>
+          <UpdateReady reload={reload} running="a446f3e" />
+        </MemoryRouter>,
+      )
+      act(() => noteServerVersion('b81c0de', 'a446f3e')) // the cold-start path
+      const coldStart = reload.mock.calls.length
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange')) // back to the front
+        vi.advanceTimersByTime(3 * VISIBLE_RELOAD_DELAY_MS)
+      })
+      return { coldStart, front: reload.mock.calls.length - coldStart }
+    } finally {
+      vi.unstubAllGlobals()
+      vi.useRealTimers()
+    }
+  }
+  it('neither the cold start nor a return to the front reloads while Drive is reading replies', async () => {
+    expect(await front(true)).toEqual({ coldStart: 0, front: 0 })
+  })
+  it('the same two paths reload once Drive is not reading (control)', async () => {
+    const r = await front(false)
+    expect(r.coldStart + r.front).toBeGreaterThan(0)
   })
 })

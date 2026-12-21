@@ -642,7 +642,7 @@ esac`,
   it('cut off in the middle of `colima start`, the half-started VM is stopped; a start that finished is left running', async () => {
     const docker = `echo "docker $*" >> "$CALLS"; [ -f "$HOME/up" ] && exit 0; exit 1`
     const colima = `echo "colima $*" >> "$CALLS"
-case "$1" in start) echo "$$" > "$HOME/starting"; sleep 120 ;; *) exit 0 ;; esac`
+case "$1" in start) echo "$$" > "$HOME/starting"; sleep 120 ;; status) [ -f "$HOME/up" ]; exit ;; *) exit 0 ;; esac`
     // colima is the Mac's way to Docker (docker_up takes systemctl on Linux), so the Mac's path is what this tests: on every OS,
     // uname -s says Darwin here (anything else goes to the real uname)
     const uname = `case "$1" in -s) echo Darwin ;; *) PATH=/usr/bin:/bin exec uname "$@" ;; esac`
@@ -654,9 +654,12 @@ case "$1" in start) echo "$$" > "$HOME/starting"; sleep 120 ;; *) exit 0 ;; esac
     expect(readFileSync(r.env.CALLS as string, 'utf8')).toContain('colima stop --force')
 
     // Under a colima-<profile> docker context the start, and so the stop, name that profile.
+    // status answers for talos-ci only: the default profile's VM (asked without --profile) is up, so a wrong profile shows
+    const profColima = `echo "colima $*" >> "$CALLS"
+case "$1" in start) echo "$$" > "$HOME/starting"; sleep 120 ;; status) case "$*" in "status --profile talos-ci") [ -f "$HOME/up" ]; exit ;; *) exit 0 ;; esac ;; *) exit 0 ;; esac`
     const prof = repo('', {
       docker: `echo "docker $*" >> "$CALLS"; case "$1" in context) echo "$CTX"; exit 0 ;; *) [ -f "$HOME/up" ]; exit ;; esac`,
-      colima,
+      colima: profColima,
       uname,
     })
     const cut = prof.start(['--no-status', '--ref', 'HEAD', '--jobs', 'image'], { CTX: 'colima-talos-ci' })
@@ -677,6 +680,73 @@ case "$1" in start) echo "$$" > "$HOME/starting"; sleep 120 ;; *) exit 0 ;; esac
     await done.done
     const calls = readFileSync(ok.env.CALLS as string, 'utf8')
     expect(calls).toContain('colima start')
+    expect(calls).not.toContain('colima stop')
+  })
+
+  // CI-REAP-STOPS-LIVE-VM: a reap stopped a VM that was up and serving another run (the release run's nyx lost its Postgres).
+  it('cut off in `colima start` while the VM is up (another run uses it), the VM is never stopped', async () => {
+    const uname = `case "$1" in -s) echo Darwin ;; *) PATH=/usr/bin:/bin exec uname "$@" ;; esac`
+    const colima = `echo "colima $*" >> "$CALLS"
+case "$1" in start) echo "$$" > "$HOME/starting"; sleep 120 ;; status) exit 0 ;; *) exit 0 ;; esac`
+    // `docker info` fails for the run's first look (load), then answers: the VM was never down
+    const docker = `echo "docker $*" >> "$CALLS"; [ "$1" = --context ] && shift 2; case "$1" in info) if [ -f "$HOME/seen" ]; then exit 0; fi; touch "$HOME/seen"; exit 1 ;; *) exit 0 ;; esac`
+    const r = repo('', { docker, colima, uname })
+    const run = r.start(['--no-status', '--ref', 'HEAD', '--jobs', 'image'])
+    await started(join(r.home, 'starting'))
+    run.child.kill('SIGTERM')
+    expect(await run.done).toBe(130)
+    expect(readFileSync(r.env.CALLS as string, 'utf8')).not.toContain('colima stop')
+  })
+  it('started a VM that was down, and the VM answers by the reap (another run brought it up): not stopped', async () => {
+    const uname = `case "$1" in -s) echo Darwin ;; *) PATH=/usr/bin:/bin exec uname "$@" ;; esac`
+    const colima = `echo "colima $*" >> "$CALLS"
+case "$1" in start) echo "$$" > "$HOME/starting"; sleep 120 ;; status) exit 1 ;; *) exit 0 ;; esac`
+    const docker = `echo "docker $*" >> "$CALLS"; [ "$1" = --context ] && shift 2; case "$1" in info) [ -f "$HOME/up" ]; exit ;; *) exit 0 ;; esac`
+    const r = repo('', { docker, colima, uname })
+    const run = r.start(['--no-status', '--ref', 'HEAD', '--jobs', 'image'])
+    await started(join(r.home, 'starting'))
+    writeFileSync(join(r.home, 'up'), '')
+    run.child.kill('SIGTERM')
+    expect(await run.done).toBe(130)
+    expect(readFileSync(r.env.CALLS as string, 'utf8')).not.toContain('colima stop')
+  })
+  // CI-REAP-STOPS-LIVE-VM review R1-1/R1-2: one failed look is not proof; the marker's own VM is the one that is checked.
+  const reapCase = async (docker: string, colima: string, ctx = '') => {
+    const uname = `case "$1" in -s) echo Darwin ;; *) PATH=/usr/bin:/bin exec uname "$@" ;; esac`
+    const r = repo('', { docker, colima, uname })
+    const run = r.start(['--no-status', '--ref', 'HEAD', '--jobs', 'image'], { CTX: ctx, CI_REAP_VM_SLEEP: '0' })
+    await started(join(r.home, 'starting'))
+    run.child.kill('SIGTERM')
+    expect(await run.done).toBe(130)
+    return readFileSync(r.env.CALLS as string, 'utf8')
+  }
+  const downThenStart = `echo "colima $*" >> "$CALLS"
+case "$1" in start) echo "$$" > "$HOME/starting"; sleep 120 ;; status) exit 1 ;; *) exit 0 ;; esac`
+  it('the VM answers on the reap only after a failed look or two (load): not stopped', async () => {
+    // the run's own `docker info` fails; the VM's context fails twice, then answers
+    const docker = `echo "docker $*" >> "$CALLS"
+if [ "$1" = --context ]; then n=$(cat "$HOME/n" 2>/dev/null || echo 0); echo $((n + 1)) > "$HOME/n"; [ "$n" -ge 2 ]; exit; fi
+case "$1" in context) echo "$CTX"; exit 0 ;; info) exit 1 ;; *) exit 0 ;; esac`
+    expect(await reapCase(docker, downThenStart)).not.toContain('colima stop')
+  })
+  it('a guest that status calls running but whose docker fails all three looks (cut-off dockerd) is stopped', async () => {
+    const colima = `echo "colima $*" >> "$CALLS"
+case "$1" in start) echo "$$" > "$HOME/starting"; sleep 120 ;; status) if [ -f "$HOME/s" ]; then exit 0; fi; touch "$HOME/s"; exit 1 ;; *) exit 0 ;; esac`
+    const docker = `echo "docker $*" >> "$CALLS"; case "$1" in context) echo "$CTX"; exit 0 ;; *) exit 1 ;; esac`
+    const calls = await reapCase(docker, colima)
+    expect(calls.split('docker --context colima info').length - 1).toBe(3)
+    expect(calls).toContain('colima stop --force')
+  })
+  it('the default profile is the docker context `colima`: the VM answering there is not stopped', async () => {
+    const docker = `echo "docker $*" >> "$CALLS"
+case "$*" in "--context colima info") exit 0 ;; "context show") echo default; exit 0 ;; *) exit 1 ;; esac`
+    expect(await reapCase(docker, downThenStart)).not.toContain('colima stop')
+  })
+  it('the reaper is on another docker context, the marker VM answers there: not stopped', async () => {
+    const docker = `echo "docker $*" >> "$CALLS"
+case "$*" in "--context colima-talos-ci info") exit 0 ;; "context show") echo colima-talos-ci; exit 0 ;; "info") exit 1 ;; *) exit 0 ;; esac`
+    const calls = await reapCase(docker, downThenStart)
+    expect(calls).toContain('docker --context colima-talos-ci info')
     expect(calls).not.toContain('colima stop')
   })
 })

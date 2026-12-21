@@ -1,3 +1,4 @@
+// gate-reads: apps/mobile/ios/App/App/*.swift
 // The crash subscriber imports MetricKit, which `swift test` cannot reach and the simulator never fills, so this reads the three
 // places its wiring lives: the launch call, `start`, and what `didReceive` and `take` do.
 import { readFileSync } from 'node:fs'

@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 vi.setConfig({ testTimeout: t(30_000) })
 
 let relay: FakeRelay
+const clients: { close(): void }[] = []
 beforeEach(async () => {
   vi.resetModules()
   window.matchMedia = ((q: string) => ({
@@ -29,10 +30,17 @@ beforeEach(async () => {
   )
 })
 afterEach(async () => {
+  const logs = vi.spyOn(console, 'info')
   cleanup()
+  for (const c of clients.splice(0)) c.close()
   vi.unstubAllGlobals()
   window.localStorage.clear()
   await relay.stop()
+  // a client left open logs its dropped link (and redials) after the test: nothing may log once the test is over
+  await new Promise((r) => setTimeout(r, t(300))) // timing-ok: waits past the redial delay to see a late log
+  const late = logs.mock.calls.length
+  logs.mockRestore()
+  expect(late).toBe(0)
 })
 
 const PAIRING = /Set up .* on this device/
@@ -59,6 +67,7 @@ async function app(opts: { path?: string; paired?: boolean } = {}) {
   // saved straight to storage, as an earlier launch left it: this client has nothing in memory
   if (opts.paired !== false) await ensureDeviceKey(inner)
   if (opts.path) window.history.pushState({}, '', opts.path)
+  clients.push(client)
   const show = () => render(<App client={client} storage={storage} />)
   return { client, storage, phone, show }
 }

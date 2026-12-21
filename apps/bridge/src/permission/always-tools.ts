@@ -5,6 +5,7 @@
 // them into `permissions.allow` of the settings file of the session of that scope (always-rules.ts), at that session's next start. The
 // bridge never answers a call on a stored rule, so nothing here can let a call through.
 import { spawnSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import {
   type AgentConfigT,
   ALWAYS_TOOLS_MAX,
@@ -23,6 +24,16 @@ const STOP = 'To stop: Settings → Always allowed (a running session keeps it u
 
 /** The parent of a pid, or undefined when `ps` cannot say. */
 export function ppidViaPs(pid: number): number | undefined {
+  if (process.platform === 'linux') {
+    // /proc/<pid>/stat: "pid (comm) state ppid ..."; comm may hold spaces and parens, so cut at the last ')'.
+    try {
+      const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
+      const n = Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[1])
+      if (Number.isInteger(n)) return n
+    } catch {
+      return undefined
+    }
+  }
   try {
     const r = spawnSync('ps', ['-o', 'ppid=', '-p', String(pid)], { encoding: 'utf8', timeout: 3000 })
     const n = Number((r.stdout ?? '').trim())

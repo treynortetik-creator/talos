@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { HEARTBEAT_META_KEY, heartbeatConfigHashOf } from '@talos-app/protocol'
 import { t, timeFactor } from '@talos-app/testkit'
 import { packDir, packPath } from '../../src/heartbeat/pack.ts'
+import { SHADOW_LOG } from '../../src/heartbeat/run-parts.ts'
 import { storeFile } from '../../src/heartbeat/store.ts'
 import { recordPass } from '../../src/heartbeat/tested.ts'
 import {
@@ -181,12 +182,17 @@ describe('a wake through the real bridge', () => {
     t(480_000), // advance loops can't be summed: 6.2 s measured under cpu-burn, x3 = 19 s, below the sum of the other waits
   )
 
-  // skip: QUARANTINED 2026-12-13, timed out at 25 s under release-run load (load ~12); FOLLOWUPS Q-SMW, fixer Lemnos
-  test.skip(
+  test(
     'shadow mode never wakes through the real bridge',
     async () => {
       await begin([act('a')], { mode: 'shadow' })
       await waitFor(() => ran().length === 1, 20_000, 'the slot to close')
+      // The slot closing is the run having reached its wake step. The shadow log is the proof it did: the row lists the item live
+      // mode would have woken on, so the "nothing woke" checks below cannot pass by looking before the heartbeat ran.
+      const shadowLog = join(h.home, SHADOW_LOG)
+      await waitFor(() => existsSync(shadowLog), 10_000, 'the shadow log row')
+      const row = JSON.parse(readFileSync(shadowLog, 'utf8').trim().split('\n')[0] as string) as J
+      expect(row.would_wake).toEqual(['news|a'])
       expect(h.notesOf('schedule_run')).toEqual([])
       expect(h.notes).toEqual([])
       expect(existsSync(packDir(h.home))).toBe(false)

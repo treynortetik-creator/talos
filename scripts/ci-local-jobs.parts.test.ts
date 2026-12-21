@@ -25,8 +25,8 @@ exit 0`
     CI_PART_POLL: '0.2',
     CI_PART_WAIT: wait,
   })
-  const setup = (rows: string[], jobs: string[], inject = '') => {
-    const r = repo(inject, { gh: GH })
+  const setup = (rows: string[], jobs: string[], inject = '', tools: Record<string, string> = {}) => {
+    const r = repo(inject, { gh: GH, ...tools })
     writeFileSync(join(r.clone, 'apps/bridge/scripts/test-parallel.ts'), '// knows --shard K/N\n')
     r.git(r.clone, 'commit', '-qam', 'runner with --shard')
     writeFileSync(join(r.home, 'rows'), rows.length ? `${rows.join('\n')}\n` : '')
@@ -71,6 +71,25 @@ exit 0`
     expect(checkPosts(r)).toEqual([
       expect.stringMatching(/state=success .*\(shard 1 and vitest on delphi, shard 2 here: cyclops did not answer\)/),
     ])
+  })
+
+  it('the shard job in the nightly gets TALOS_RACE_DENSE=1 on its shard line (the nightly runs no remote parts, so it is its own job)', async () => {
+    const bun = '[ "$1" = --version ] && { echo 1.4.4; exit 0; }\necho "bun $* DENSE=${TALOS_RACE_DENSE:-}" >> "$CALLS"'
+    const shard = async (extra: Record<string, string>) => {
+      const r = setup([], [], '', { bun })
+      const run = r.start(['--ref', 'HEAD', '--no-status', '--jobs', 'bridge-shard-2'], {
+        CI_STATUS_PREFIX: 'ci-part',
+        ...extra,
+      })
+      expect(await run.done, run.out()).toBe(0)
+      return r.calledLines().filter((l) => l.includes('test-parallel.ts') && l.includes('--shard 2/2'))
+    }
+    const night = await shard({ CI_NIGHTLY: '1' })
+    expect(night.length).toBeGreaterThan(0)
+    for (const l of night) expect(l).toMatch(/DENSE=1$/)
+    const push = await shard({ TALOS_RACE_DENSE: '1' }) // a push run: an inherited 1 is emptied
+    expect(push.length).toBeGreaterThan(0)
+    for (const l of push) expect(l).toMatch(/DENSE=$/)
   })
 
   // A part machine that lacks a tool its pile needs refuses the part: `error` under its own link, nothing more. Whatever its job

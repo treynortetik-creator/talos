@@ -21,6 +21,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { afterAll, beforeAll, expect } from 'vitest'
+import { spaceFreeTmp } from './space-free-tmp.ts'
 
 export const REPO = resolve(__dirname, '..')
 export const SCRIPT = join(REPO, 'install.sh')
@@ -97,8 +98,10 @@ export type Sandbox = { home: string; bin: string; log: string; desktop: string;
 export const flag = (sb: Sandbox, name: string) => join(sb.root, name)
 
 /** A fresh HOME and a PATH folder holding only the tools the installer may use. */
-export function sandbox(opts: { claude?: boolean } = {}): Sandbox {
-  const root = mkdtempSync(join(tmpdir(), 'talos-root-install-'))
+// spaceFree: the folder is made where no space is in the path: with one, the installer leaves the memory job out of the restricted ones (it
+// cannot match a spaced agent folder by design), so a test that counts the jobs must not run in a spaced temp folder
+export function sandbox(opts: { claude?: boolean; spaceFree?: boolean } = {}): Sandbox {
+  const root = mkdtempSync(join(opts.spaceFree ? spaceFreeTmp() : tmpdir(), 'talos-root-install-'))
   made.push(root)
   const home = join(root, 'home')
   const bin = join(root, 'bin')
@@ -302,3 +305,6 @@ export function treeHash(dir: string): string {
 
 export const FLAGS = ['--plugin-dir', MOD, '--dangerously-load-development-channels', 'server:talos-app']
 export const mac = { TALOS_INSTALL_OS: 'Darwin' }
+
+/** A path as the installer prints it in a command line (printf %q): a space or other special character gets a backslash. */
+export const printedPath = (p: string) => p.replace(/[^A-Za-z0-9_/.,:@%+=-]/g, '\\$&')

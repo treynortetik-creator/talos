@@ -1215,6 +1215,629 @@
         "name": "issue 1586: the notice with a mode head and the artifact part",
         "rows": ["  ⏵⏵ bypass permissions on (shift+tab to cycle) · ⧉ canvas · ✔ Update installed · Restart to update"],
         "box_empty": true
+      },
+      {
+        "name": "issue 2105: the context part N% until auto-compact after the mode head",
+        "rows": ["  ⏵⏵ bypass permissions on (shift+tab to cycle) · 9% until auto-compact"],
+        "box_empty": true
+      },
+      {
+        "name": "issue 2105: the same with two digits and esc to interrupt",
+        "rows": ["  ⏵⏵ bypass permissions on (shift+tab to cycle) · 12% until auto-compact · esc to interrupt"],
+        "box_empty": true
+      },
+      {
+        "name": "issue 2105: auto-compact next",
+        "rows": ["  ⏵⏵ auto mode on · auto-compact next"],
+        "box_empty": true
+      },
+      {
+        "name": "issue 2105: Context low (N% context used)",
+        "rows": ["  ⏵⏵ bypass permissions on (shift+tab to cycle) · Context low (91% context used)"],
+        "box_empty": true
+      },
+      {
+        "name": "issue 2105: a context part with other words after it is no known part and has a percent sign",
+        "rows": ["  ⏵⏵ bypass permissions on · 9% until auto-compact now"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105: a context part alone on the row is a known part, like the others",
+        "rows": ["  9% until auto-compact"],
+        "box_empty": true
+      },
+      {
+        "name": "issue 2105: Context low with a question inside",
+        "rows": ["  ⏵⏵ bypass permissions on · Context low (91% context used?)"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105: Context low with N% remaining and the compact hint (2.1.353 bundle, 2.1.322 words)",
+        "rows": [
+          "  ⏵⏵ bypass permissions on (shift+tab to cycle) · Context low (9% remaining) · /compact to free up space"
+        ],
+        "box_empty": true
+      },
+      {
+        "name": "issue 2105: the 2.1.322 hint after the warning",
+        "rows": ["  ⏸ manual mode on · Context low (9% remaining) · Run /compact to compact & continue"],
+        "box_empty": true
+      },
+      {
+        "name": "issue 2105: the other setting, N% context used",
+        "rows": ["  ⏵⏵ accept edits on · 41% context used"],
+        "box_empty": true
+      },
+      {
+        "name": "issue 2105: compacting",
+        "rows": ["  ⏵⏵ auto mode on · Compacting conversation…"],
+        "box_empty": true
+      },
+      {
+        "name": "issue 2105: compacting failed",
+        "rows": ["  ⏵⏵ auto mode on · Error compacting conversation"],
+        "box_empty": true
+      },
+      {
+        "name": "issue 2105 scope: a queued-message hint stays refused",
+        "rows": ["  ⏵⏵ bypass permissions on · Press up to edit queued messages"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 scope: a press Enter row stays refused",
+        "rows": ["  ⏵⏵ bypass permissions on · Press Enter to confirm"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 scope: an exit hint stays refused",
+        "rows": ["  ⏵⏵ bypass permissions on · Press Ctrl-C again to exit"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105: auto-compact next at the right end of Talos's row (real, Cyclops 2.1.353)",
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 0%                                                                           auto-compact next",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": true
+      },
+      {
+        "name": "issue 2105: the countdown at the right end of Talos's row",
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 0%                                                                           9% until auto-compact",
+          "  ⏸ manual mode on · esc to interrupt"
+        ],
+        "box_empty": true
+      },
+      {
+        "name": "issue 2105: the countdown on Talos's row with no model part",
+        "rows": ["  Talos                                                                           41% context used"],
+        "box_empty": true
+      },
+      {
+        "name": "issue 2105 scope: an unknown capitalised hint at the right end of Talos's row stays refused",
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 0%                                                                           Press Enter to confirm",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105: the voice tip at the right end of Talos's row (real, Cyclops 2.1.353)",
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 1%                                                     talk with Claude out loud · /voice call",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": true
+      },
+      {
+        "name": "issue 2105: a rotating tip of one part, with a percent, brackets and an apostrophe",
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 1%                                                     Tip: try /compact (it's quick) at 50%",
+          "  ⏸ manual mode on · esc to interrupt"
+        ],
+        "box_empty": true
+      },
+      {
+        "name": "issue 2105 tip slot: an option number first stays refused",
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 1%                                                     1. Yes",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 tip slot: a confirm word stays refused",
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 1%                                                     Enter to confirm",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 tip slot: y/n stays refused",
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 1%                                                     Continue (y/n)",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 tip slot: an answer word stays refused",
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 1%                                                     Do it? Yes",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 tip slot: the prompt arrow stays refused",
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 1%                                                     ❯ talk with Claude",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 tip slot: a dialog glyph stays refused",
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 1%                                                     ◯ talk with Claude",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 tip slot: a third part stays refused",
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 1%                                                     talk with Claude · /voice call · /help",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 tip slot: a part over 48 code points stays refused",
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 1%                                                     talk with Claude out loud out loud out loud out loud out loud out loud ",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 tip slot: no wide gap stays refused",
+        "rows": ["  Talos: Opus 5.5 | 7d: 1% · talk with Claude out loud", "  ⏸ manual mode on"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 tip slot: two runs of spaces between tip parts stays refused",
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 1%                                                     talk with Claude  /voice call",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 tip slot: a mode row takes no tip (capital letters stay refused there)",
+        "rows": ["  ⏸ manual mode on                                                     talk with Claude out loud"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 tip slot: a press hint stays refused",
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 1%                                                     Press up to edit queued messages",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 tip slot: the old recorder row takes no tip",
+        "rows": [
+          "  Opus 4 | 7d: 1%                                                     talk with Claude out loud",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105: the countdown on Talos's row, one digit (real, Cyclops 2.1.353)",
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 1%                                                                       5% until auto-compact",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": true
+      },
+      {
+        "name": "issue 2105: the countdown on Talos's row, two digits",
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 1%                                                                      15% until auto-compact",
+          "  ⏸ manual mode on · esc to interrupt"
+        ],
+        "box_empty": true
+      },
+      {
+        "name": "issue 2105: the right-end hint Removed 1 invisible character from your prompt (real, Cyclops 2.1.353)",
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 1%                                        Removed 1 invisible character from your prompt",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": true
+      },
+      {
+        "name": "issue 2105 R1-1: a tip slot holding \"Allow once · Always allow\" is refused",
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 1%                                                            Allow once · Always allow",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R1-1: a tip slot holding \"Deny\" is refused",
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 1%                                                            Deny",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R1-1: a tip slot holding \"Approve · Reject\" is refused",
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 1%                                                            Approve · Reject",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R1-1: a tip slot holding \"Esc to cancel · Tab to amend\" is refused",
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 1%                                                            Esc to cancel · Tab to amend",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R1-1: a tip slot holding \"Trust this folder\" is refused",
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 1%                                                            Trust this folder",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R1-1: a tip slot holding \"Select model\" is refused",
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 1%                                                            Select model",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R1-1: a tip slot holding \"-- NORMAL --\" is refused",
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 1%                                                            -- NORMAL --",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R1-1: a tip slot holding \"Talos: Opus 5.5\" is refused",
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 1%                                                            Talos: Opus 5.5",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R1-1: a tip slot holding \"Approve tool calls from your phone · /remote-control\" is refused",
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 1%                                                            Approve tool calls from your phone · /remote-control",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R1-1: a tip slot holding \"tip: Allow it\" is refused",
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 1%                                                            tip: Allow it",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R1-1: a tip slot holding \"tip: Always it\" is refused",
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 1%                                                            tip: Always it",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R1-1: a tip slot holding \"tip: Approve it\" is refused",
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 1%                                                            tip: Approve it",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R1-1: a tip slot holding \"tip: Reject it\" is refused",
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 1%                                                            tip: Reject it",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R1-1: a tip slot holding \"tip: Accept it\" is refused",
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 1%                                                            tip: Accept it",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R1-1: a tip slot holding \"tip: Trust it\" is refused",
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 1%                                                            tip: Trust it",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R1-1: a tip slot holding \"tip: Cancel it\" is refused",
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 1%                                                            tip: Cancel it",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R1-1: a tip slot holding \"tip: Esc it\" is refused",
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 1%                                                            tip: Esc it",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R1-1: a tip slot holding \"tip: Continue it\" is refused",
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 1%                                                            tip: Continue it",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R1-1: a tip slot holding \"tip: Submit it\" is refused",
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 1%                                                            tip: Submit it",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R1-1: a tip slot holding \"tip: Select it\" is refused",
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 1%                                                            tip: Select it",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R1-1: a tip slot holding \"tip: Proceed it\" is refused",
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 1%                                                            tip: Proceed it",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R1-1: a tip slot holding \"tip: Talos it\" is refused",
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 1%                                                            tip: Talos it",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R1-1: a tip slot holding \"tip: Deny it\" is refused",
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 1%                                                            tip: Deny it",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R1-1: a tip slot holding \"--INSERT--\" is refused",
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 1%                                                            --INSERT--",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R1-1: the real tip \"talk with Claude out loud · /voice call\" stays allowed",
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 1%                                                            talk with Claude out loud · /voice call",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": true
+      },
+      {
+        "name": "issue 2105 R1-1: the real tip \"Removed 1 invisible character from your prompt\" stays allowed",
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 1%                                                            Removed 1 invisible character from your prompt",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": true
+      },
+      {
+        "name": "issue 2105 R1-1: the countdown on Talos's row with a permission dialog above the box",
+        "above": [
+          "",
+          " ▐▛███▛█   Claude Code v2.1.318",
+          "▝▜██████▀  Haiku 5.5 · Claude Enterprise",
+          " ▝▝   ▝▝   /private/tmp/tcap/proj",
+          "",
+          "",
+          "❯ Run the shell command: echo hi",
+          "",
+          "  Ran 1 shell command",
+          "",
+          "⏺ I ran echo hi and it printed hi.",
+          "",
+          "✻ Crunched for 3s · done 2:47 PM",
+          "",
+          "❯ Run the shell command: touch hello.txt",
+          "",
+          "  Creating hello.txt and confirm it exists",
+          "  ⎿  $ touch hello.txt && ls -l hello.txt",
+          "",
+          "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+          " Bash command",
+          " Tip: auto mode handles these prompts for you — choose \"switch to auto mode\" below",
+          " Create hello.txt and confirm it exists",
+          "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+          " touch hello.txt && ls -l hello.txt",
+          "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+          " Do you want to proceed?",
+          " ❯ 1. Yes",
+          "   2. Yes, and always allow access to /private/tmp/tcap/proj from this project",
+          "   3. Yes, and switch to auto mode · auto mode handles these prompts for you",
+          "   4. No",
+          "",
+          " Esc to cancel · Tab to amend"
+        ],
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 1%                                                                      5% until auto-compact",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R1-1: the countdown on Claude's own row with a permission dialog above the box",
+        "above": [
+          "",
+          " ▐▛███▛█   Claude Code v2.1.318",
+          "▝▜██████▀  Haiku 5.5 · Claude Enterprise",
+          " ▝▝   ▝▝   /private/tmp/tcap/proj",
+          "",
+          "",
+          "❯ Run the shell command: echo hi",
+          "",
+          "  Ran 1 shell command",
+          "",
+          "⏺ I ran echo hi and it printed hi.",
+          "",
+          "✻ Crunched for 3s · done 2:47 PM",
+          "",
+          "❯ Run the shell command: touch hello.txt",
+          "",
+          "  Creating hello.txt and confirm it exists",
+          "  ⎿  $ touch hello.txt && ls -l hello.txt",
+          "",
+          "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+          " Bash command",
+          " Tip: auto mode handles these prompts for you — choose \"switch to auto mode\" below",
+          " Create hello.txt and confirm it exists",
+          "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+          " touch hello.txt && ls -l hello.txt",
+          "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+          " Do you want to proceed?",
+          " ❯ 1. Yes",
+          "   2. Yes, and always allow access to /private/tmp/tcap/proj from this project",
+          "   3. Yes, and switch to auto mode · auto mode handles these prompts for you",
+          "   4. No",
+          "",
+          " Esc to cancel · Tab to amend"
+        ],
+        "rows": ["  ⏸ manual mode on · 5% until auto-compact"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R1-1: the voice tip with a permission dialog above the box",
+        "above": [
+          "",
+          " ▐▛███▛█   Claude Code v2.1.318",
+          "▝▜██████▀  Haiku 5.5 · Claude Enterprise",
+          " ▝▝   ▝▝   /private/tmp/tcap/proj",
+          "",
+          "",
+          "❯ Run the shell command: echo hi",
+          "",
+          "  Ran 1 shell command",
+          "",
+          "⏺ I ran echo hi and it printed hi.",
+          "",
+          "✻ Crunched for 3s · done 2:47 PM",
+          "",
+          "❯ Run the shell command: touch hello.txt",
+          "",
+          "  Creating hello.txt and confirm it exists",
+          "  ⎿  $ touch hello.txt && ls -l hello.txt",
+          "",
+          "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+          " Bash command",
+          " Tip: auto mode handles these prompts for you — choose \"switch to auto mode\" below",
+          " Create hello.txt and confirm it exists",
+          "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+          " touch hello.txt && ls -l hello.txt",
+          "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+          " Do you want to proceed?",
+          " ❯ 1. Yes",
+          "   2. Yes, and always allow access to /private/tmp/tcap/proj from this project",
+          "   3. Yes, and switch to auto mode · auto mode handles these prompts for you",
+          "   4. No",
+          "",
+          " Esc to cancel · Tab to amend"
+        ],
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 1%                                                            talk with Claude out loud · /voice call",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R1-1: the countdown on Talos's row with a plain numbered list in Claude's reply above the box",
+        "above": [
+          "⏺ Here is what I will do:",
+          "",
+          "  1. Install the package",
+          "  2. Run the build",
+          "  3. Check the output",
+          ""
+        ],
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 1%                                                                      5% until auto-compact",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": true
+      },
+      {
+        "name": "issue 2105 R1-1: the countdown on Claude's own row with a plain numbered list in Claude's reply above the box",
+        "above": [
+          "⏺ Here is what I will do:",
+          "",
+          "  1. Install the package",
+          "  2. Run the build",
+          "  3. Check the output",
+          ""
+        ],
+        "rows": ["  ⏸ manual mode on · 5% until auto-compact"],
+        "box_empty": true
+      },
+      {
+        "name": "issue 2105 R1-1: the voice tip with a plain numbered list in Claude's reply above the box",
+        "above": [
+          "⏺ Here is what I will do:",
+          "",
+          "  1. Install the package",
+          "  2. Run the build",
+          "  3. Check the output",
+          ""
+        ],
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 1%                                                            talk with Claude out loud · /voice call",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": true
       }
     ]
   },

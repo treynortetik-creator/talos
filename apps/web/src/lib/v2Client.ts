@@ -161,7 +161,7 @@ export type FilesListing = {
 export type FilesFile = {
   threadId: string
   path: string
-  kind: 'text' | 'image' | 'binary'
+  kind: 'text' | 'image' | 'pdf' | 'binary'
   size: number
   mtime: string
   text?: string

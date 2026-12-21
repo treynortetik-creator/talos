@@ -634,7 +634,7 @@ describe('how the reruns are made', () => {
     const d = tmp('rt-group-')
     const pidFile = join(d, 'child.pid')
     const t0 = Date.now()
-    const r = await runGroup(['sh', '-c', `sleep 60 & echo $! > ${pidFile}; wait`], { limit: 1, env: process.env })
+    const r = await runGroup(['sh', '-c', `sleep 60 & echo $! > '${pidFile}'; wait`], { limit: 1, env: process.env })
     expect(r.timedOut).toBe(true)
     expect(r.exit).toBe(142)
     expect(Date.now() - t0).toBeLessThan(scaled(20_000))

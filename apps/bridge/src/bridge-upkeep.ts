@@ -25,6 +25,7 @@ export function pruneAll(
     ctx.store.pruneSeen(now)
     pruneAttachmentRetries(ctx, now)
     routerStore?.prune(now)
+    ctx.peers?.ledger.prune(now) // settled peer outbox rows and records past the 30-day window
     // folders an earlier build made carry no marker: mark them once, and only in the default root (never a shared one)
     adoptLegacyInboxes(paths.inbox, join(ctx.env.userHome, '.talos-inbox'))
     pruneInboxes(paths.inbox, now)

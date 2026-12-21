@@ -1,3 +1,4 @@
+// gate-reads: packages/protocol/fixtures/option-c/*
 // Option C protocol (docs/OPTION-C.md 9.1, WP-OC0): the per-thread switch is opt-in and off by default, old configs and
 // frames are unchanged, and the shared files (workers.json, the wake file, hub lines) parse the same on every side.
 import { readFileSync } from 'node:fs'

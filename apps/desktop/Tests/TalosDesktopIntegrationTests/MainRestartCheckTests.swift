@@ -1205,12 +1205,132 @@ struct MainRestartCheckRound3Tests {
     #expect(
       r.wait(20) { r.sup.tickNow(); return r.phonePosts.contains { $0.hasSuffix(MainRestartCheck.proofBadPhoneLine) } },
       "the forged-proof alert never reached the phone: \(r.phonePosts), audit: \(r.audit)")
-    // its own 120 s: a second forged proof inside them is still spaced
+    // its own 120 s: a second forged proof inside them is still spaced. c2's post must have ended first (then c3 is judged against the
+    // mark at once); else c3 is held for it and `settle`'s 30 s clock steps carry the release past the 120 s (the flake of #2106).
+    #expect(r.wait(20) { r.sup.tickNow(); return r.audit.components(separatedBy: " post ok=").count - 1 == 2 }, "audit: \(r.audit)")
     r.clock.advance(10)
     try r.writeAgentRequest("c3", proof: r.ownerProof("other"))
     r.sup.tickNow()
     settle(r)
     #expect(r.phonePosts.filter { $0.hasSuffix(MainRestartCheck.proofBadPhoneLine) }.count == 1, "\(r.phonePosts)")
+  }
+
+  /// The rule as it was and stays (#2106): a held forged-proof line is judged when the post ends. Released more than 120 s after the
+  /// last mark, it posts: a slow post does not cost the owner an alert the spacing would have allowed at that moment.
+  @Test func aHeldForgedProofAlertReleasedAfterTheGapPosts() throws {
+    let r = try stoppedRig()
+    let hold = r.postLog + ".hold"
+    defer {
+      unlink(hold)
+      r.teardown()
+    }
+    try r.pinPhone()
+    FileManager.default.createFile(atPath: hold, contents: Data())
+    try r.writeAgentRequest("c2", proof: r.ownerProof("other"))
+    r.sup.tickNow()
+    #expect(r.wait(5) { r.phonePosts.filter { $0.hasSuffix(MainRestartCheck.proofBadPhoneLine) }.count == 1 }, "\(r.phonePosts)")
+    r.clock.advance(10)
+    try r.writeAgentRequest("c3", proof: r.ownerProof("other"))
+    r.sup.tickNow()
+    #expect(r.wait(5) { r.sup.tickNow(); return r.audit.contains("restart_line_held kind=proofBad") }, "audit: \(r.audit)")
+    r.clock.advance(130)  // the slow post ends 140 s after the first mark
+    unlink(hold)
+    #expect(
+      r.wait(40) { r.sup.tickNow(); return r.phonePosts.filter { $0.hasSuffix(MainRestartCheck.proofBadPhoneLine) }.count == 2 },
+      "the held alert was dropped: \(r.phonePosts), audit: \(r.audit)")
+  }
+
+  /// If the first alert's post fails, nothing reached the owner: the second forged proof's alert, held for it, still goes (before,
+  /// it was dropped as spaced: no alert at all).
+  @Test func aSecondForgedProofAlertGoesWhenTheFirstOnesPostFailed() throws {
+    let r = try stoppedRig()
+    let hold = r.postLog + ".hold"
+    defer {
+      unlink(hold)
+      unlink(r.postLog + ".fail")
+      r.teardown()
+    }
+    try r.pinPhone()
+    FileManager.default.createFile(atPath: hold, contents: Data())
+    FileManager.default.createFile(atPath: r.postLog + ".fail", contents: Data())
+    try r.writeAgentRequest("c2", proof: r.ownerProof("other"))
+    r.sup.tickNow()
+    #expect(r.wait(5) { r.sup.tickNow(); return r.audit.contains("restart_line_post kind=proofBad") }, "audit: \(r.audit)")
+    r.clock.advance(10)
+    try r.writeAgentRequest("c3", proof: r.ownerProof("other"))
+    r.sup.tickNow()
+    #expect(r.wait(5) { r.sup.tickNow(); return r.audit.contains("restart_line_held kind=proofBad") }, "audit: \(r.audit)")
+    unlink(r.postLog + ".fail")  // the relay is back for the second one
+    unlink(hold)
+    #expect(
+      r.wait(40) { r.sup.tickNow(); return r.phonePosts.contains { $0.hasSuffix(MainRestartCheck.proofBadPhoneLine) } },
+      "no alert ever reached the phone: \(r.phonePosts), audit: \(r.audit)")
+  }
+
+  /// The common timing of #2106: c2's post fails fast and has ENDED when c3 arrives, still inside the 120 s. Nothing is in flight, so
+  /// c3 is judged at once: the failed post's mark must not space it out (the owner has heard nothing yet).
+  @Test func aSecondForgedProofAlertGoesWhenTheFirstOnesFailedPostHasAlreadyEnded() throws {
+    let r = try stoppedRig()
+    let fail = r.postLog + ".fail"
+    defer {
+      unlink(fail)
+      r.teardown()
+    }
+    try r.pinPhone()
+    FileManager.default.createFile(atPath: fail, contents: Data())
+    try r.writeAgentRequest("c2", proof: r.ownerProof("other"))
+    r.sup.tickNow()
+    #expect(r.wait(10) { r.sup.tickNow(); return r.audit.contains(" post ok=0") }, "audit: \(r.audit)")
+    r.sup.drain()
+    unlink(fail)  // the relay is back
+    r.clock.advance(10)
+    try r.writeAgentRequest("c3", proof: r.ownerProof("other"))
+    r.sup.tickNow()
+    #expect(
+      r.wait(20) { r.sup.tickNow(); return r.phonePosts.contains { $0.hasSuffix(MainRestartCheck.proofBadPhoneLine) } },
+      "no alert reached the phone: \(r.phonePosts), audit: \(r.audit)")
+  }
+
+  /// The flood bound under failing posts: forged requests keep coming while every post fails. The newest line held behind the first
+  /// failure goes once; every later one is spaced, so no more than two posts (one failed, one retry) go inside the gap. (That a
+  /// line held behind the retry's own failure gets no second retry is `PhoneLines`' unit test: a post held by a file cannot be
+  /// told from the one before it, so the integration test does not race it.)
+  @Test func repeatedPostFailuresLetOnlyOneRetryThroughPerGap() throws {
+    let r = try stoppedRig()
+    let hold = r.postLog + ".hold"
+    let fail = r.postLog + ".fail"
+    defer {
+      unlink(hold)
+      unlink(fail)
+      r.teardown()
+    }
+    try r.pinPhone()
+    FileManager.default.createFile(atPath: fail, contents: Data())
+    let posts = { r.audit.components(separatedBy: "restart_line_post kind=proofBad").count - 1 }
+    let failed = { r.audit.components(separatedBy: " post ok=0").count - 1 }
+    FileManager.default.createFile(atPath: hold, contents: Data())
+    try r.writeAgentRequest("f1", proof: r.ownerProof("other"))
+    r.sup.tickNow()
+    #expect(r.wait(5) { r.sup.tickNow(); return posts() == 1 }, "audit: \(r.audit)")
+    for id in ["f2", "f3", "f4"] {  // each held behind f1's post, replacing the one before
+      try r.writeAgentRequest(id, proof: r.ownerProof("other"))
+      r.sup.tickNow()
+    }
+    #expect(r.wait(5) { r.sup.tickNow(); return r.audit.contains("restart_line_dropped kind=proofBad why=replaced") }, "audit: \(r.audit)")
+    unlink(hold)  // f1's post ends, failed; the held line goes once, and fails fast too
+    #expect(r.wait(10) { r.sup.tickNow(); return failed() == 2 && posts() == 2 }, "the held line did not go: \(r.audit)")
+    for id in ["f5", "f6", "f7"] {  // still failing, still inside the gap: all spaced
+      try r.writeAgentRequest(id, proof: r.ownerProof("other"))
+      r.sup.tickNow()
+      usleep(200_000)
+    }
+    for _ in 0..<5 {
+      r.sup.tickNow()
+      usleep(100_000)
+    }
+    r.sup.drain()
+    #expect(posts() == 2, "more than one retry went through the gap: \(posts()) posts, audit: \(r.audit)")
+    #expect(r.audit.contains("restart_line_dropped kind=proofBad why=spaced"), "audit: \(r.audit)")
   }
 
   /// R3-3: a refusal held for a running post is dropped once a later request is acted on: "Main was not restarted" must not land right

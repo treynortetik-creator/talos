@@ -1,3 +1,4 @@
+// gate-reads: kit/scripts/*
 // A kit test script that runs under `set -o pipefail` must not feed a reader that quits early (`grep -q`, `head`) from `printf`/`echo`.
 // The reader exits at its first match; `printf` builtin writes a long string in several chunks, so when the reader is quick
 // the next chunk meets a closed pipe: bash prints "printf: write error: Broken pipe", the writer fails, and pipefail turns that

@@ -44,16 +44,21 @@ function WindowedCode({ lines, cited, anchor }: { lines: string[]; cited?: numbe
   const jumpTo = cited && cited <= lines.length ? cited : anchor
   const [top, setTop] = useState(() => (jumpTo ? Math.max(0, (jumpTo - 1) * ROW - 200) : 0))
   const [height, setHeight] = useState(FALLBACK_HEIGHT)
-  // biome-ignore lint/correctness/useExhaustiveDependencies: jump when the cited line changes
+  // a later chunk can bring the cited line in after the window is up: jump when its row first exists too
+  const shown = !!cited && cited <= lines.length
+  // biome-ignore lint/correctness/useExhaustiveDependencies: jump when the cited line, or its row's presence, changes
   useLayoutEffect(() => {
     const el = box.current
     if (!el) return
     const measured = Number.parseFloat(window.getComputedStyle(el).lineHeight)
     const r = measured > 0 ? measured : ROW
     setRow(r)
-    if (jumpTo) el.scrollTop = Math.max(0, (jumpTo - 1) * r - 200)
+    if (jumpTo) {
+      el.scrollTop = Math.max(0, (jumpTo - 1) * r - 200)
+      setTop(el.scrollTop) // the window follows the jump even when no scroll event comes
+    }
     if (el.clientHeight) setHeight(el.clientHeight)
-  }, [cited])
+  }, [cited, shown])
   const first = Math.max(0, Math.floor(top / row) - SPARE)
   const last = Math.min(lines.length, Math.ceil((top + height) / row) + SPARE)
   const width = `${String(lines.length).length + 1}ch`
@@ -112,8 +117,10 @@ function WindowedCode({ lines, cited, anchor }: { lines: string[]; cited?: numbe
 function PlainCode({ lines, cited }: { lines: string[]; cited?: number }) {
   const [wrap, setWrap] = useState(getWrapDefault)
   const mark = useRef<HTMLTableRowElement>(null)
-  // biome-ignore lint/correctness/useExhaustiveDependencies: scroll when the cited line changes
-  useEffect(() => mark.current?.scrollIntoView?.({ block: 'center' }), [cited, lines.length > 0])
+  // scroll when the cited line changes, and when its row first exists (a later chunk can bring it in)
+  const shown = cited !== undefined && cited >= 1 && cited <= lines.length
+  // biome-ignore lint/correctness/useExhaustiveDependencies: scroll when the cited line or its row's presence changes
+  useEffect(() => mark.current?.scrollIntoView?.({ block: 'center' }), [cited, shown])
   const width = `${String(lines.length).length + 1}ch`
   return (
     <div

@@ -166,7 +166,7 @@ Use a fresh sandbox when a test leaves things in a state you cannot explain, and
 
 - `offline`, then `send` (it must fail loudly), `online`, `send` again.
 - `freeze-bridge`, `send --wait false` several times, `thaw-bridge`, `catchup`: every message answered once, in order.
-- `freeze-bridge` for longer than the relay's ping interval (25 s): what does `ready` say about presence, and does the
+- `freeze-bridge` for longer than the keepalive limit (about 75 s: the relay drops a silent Mac after 75 s, and the Mac's own check, at the relay's 25 s, after about 62 s): what does `ready` say about presence, and does the
   owner's message show as waiting rather than delivered?
 - `send --wait false`, then `offline` before the reply, `online`, `catchup`: the reply must arrive.
 - `kill-bridge` in the middle of a `!burst 50`.

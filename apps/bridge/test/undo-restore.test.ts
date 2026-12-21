@@ -14,6 +14,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -29,6 +30,7 @@ import {
   planRestore,
   probeBirthTimes,
   restoreDirModes,
+  rootFoldsCase,
   TRUST_TTL_MS,
   type TrustCache,
 } from '../src/undo/restore.ts'
@@ -1328,5 +1330,108 @@ describe('copy undo with folders it cannot read, recreate or keep linked', () =>
     expect(await linkBack(d, 'first', 'sub/second')).toBe(true)
     expect(statSync(join(d, 'sub', 'second')).ino).toBe(statSync(join(d, 'first')).ino)
     expect(readdirSync(d).sort()).toEqual(['first', 'sub'])
+  })
+})
+
+// The tmp volume's own answer: the gate for the folding tests below, and for the case-sensitive unit tests.
+const tmpFolds = await rootFoldsCase(tmpdir())
+
+describe("rootFoldsCase probes the root's own volume", () => {
+  test('a twin that does not resolve (a case-sensitive volume under a folding ancestor) is not folding', async () => {
+    const root = fresh('plain')
+    expect(await rootFoldsCase(root, async () => undefined)).toBe(false)
+  })
+
+  test('a twin that resolves to another file is not folding', async () => {
+    const root = fresh('plain')
+    expect(await rootFoldsCase(root, async () => ({ dev: 1, ino: 1 }))).toBe(false)
+  })
+
+  test('leaves no probe file behind', async () => {
+    const root = fresh('plain')
+    await rootFoldsCase(root)
+    expect(readdirSync(root)).toEqual([])
+  })
+
+  // skip: needs the OS temp volume to fold case to see a true answer
+  const foldTest = tmpFolds ? test : test.skip
+  foldTest('a real case-folding temp folder is folding', async () => {
+    expect(await rootFoldsCase(fresh('plain'))).toBe(true)
+  })
+})
+
+describe('copy undo and folders that were empty before the turn', () => {
+  test('keeps the directory that was empty before the turn', async () => {
+    const folder = fresh('plain')
+    mkdirSync(join(folder, 'incoming'))
+    const { row, undoDir } = await point(folder)
+    writeFileSync(join(folder, 'incoming', 'report.txt'), 'new report')
+    const done = await applyRestore(row, { ...trusted(), undoDir, deletes: ['incoming/report.txt'] })
+    expect(done).toMatchObject({ ok: true, deleted: ['incoming/report.txt'] })
+    expect(existsSync(join(folder, 'incoming'))).toBe(true)
+  })
+
+  test('removes a folder the turn made once its new file goes, but keeps the saved parent', async () => {
+    const folder = fresh('plain')
+    mkdirSync(join(folder, 'incoming'))
+    const { row, undoDir } = await point(folder)
+    mkdirSync(join(folder, 'incoming', 'made', 'deeper'), { recursive: true })
+    writeFileSync(join(folder, 'incoming', 'made', 'deeper', 'report.txt'), 'new report')
+    const done = await applyRestore(row, { ...trusted(), undoDir, deletes: ['incoming/made/deeper/report.txt'] })
+    expect(done).toMatchObject({ ok: true, deleted: ['incoming/made/deeper/report.txt'] })
+    expect(existsSync(join(folder, 'incoming', 'made'))).toBe(false)
+    expect(existsSync(join(folder, 'incoming'))).toBe(true)
+  })
+
+  // The temp volume must fold case for these two to mean anything; on a case-sensitive one they skip, never pass falsely.
+  const folds = tmpFolds
+  // skip: the OS temp folder is on a case-sensitive volume, so renaming a folder to another case cannot collide
+  const foldTest = folds ? test : test.skip
+
+  foldTest('keeps a saved folder the turn renamed to another case (volume folds case)', async () => {
+    const folder = fresh('plain')
+    mkdirSync(join(folder, 'Incoming'))
+    const { row, undoDir } = await point(folder)
+    renameSync(join(folder, 'Incoming'), join(folder, 'incoming'))
+    writeFileSync(join(folder, 'incoming', 'report.txt'), 'new report')
+    const done = await applyRestore(row, { ...trusted(), undoDir, deletes: ['incoming/report.txt'] })
+    expect(done).toMatchObject({ ok: true, deleted: ['incoming/report.txt'] })
+    expect(existsSync(join(folder, 'incoming', 'report.txt'))).toBe(false)
+    expect(existsSync(join(folder, 'incoming'))).toBe(true)
+  })
+
+  foldTest('still removes a folder the saved copy did not have, whatever its case', async () => {
+    const folder = fresh('plain')
+    mkdirSync(join(folder, 'Other'))
+    const { row, undoDir } = await point(folder)
+    mkdirSync(join(folder, 'incoming'))
+    writeFileSync(join(folder, 'incoming', 'report.txt'), 'new report')
+    const done = await applyRestore(row, { ...trusted(), undoDir, deletes: ['incoming/report.txt'] })
+    expect(done).toMatchObject({ ok: true, deleted: ['incoming/report.txt'] })
+    expect(existsSync(join(folder, 'incoming'))).toBe(false)
+    expect(existsSync(join(folder, 'Other'))).toBe(true)
+  })
+
+  foldTest('keeps both levels of a saved nested folder the turn renamed to another case', async () => {
+    const folder = fresh('plain')
+    mkdirSync(join(folder, 'Incoming', 'sub'), { recursive: true })
+    const { row, undoDir } = await point(folder)
+    renameSync(join(folder, 'Incoming'), join(folder, 'incoming'))
+    writeFileSync(join(folder, 'incoming', 'sub', 'report.txt'), 'new report')
+    const done = await applyRestore(row, { ...trusted(), undoDir, deletes: ['incoming/sub/report.txt'] })
+    expect(done).toMatchObject({ ok: true, deleted: ['incoming/sub/report.txt'] })
+    expect(existsSync(join(folder, 'incoming', 'sub'))).toBe(true)
+  })
+
+  foldTest('removes a new folder under a saved parent that differs only in case, keeps the parent', async () => {
+    const folder = fresh('plain')
+    mkdirSync(join(folder, 'A', 'x'), { recursive: true })
+    const { row, undoDir } = await point(folder)
+    mkdirSync(join(folder, 'A', 'y'))
+    writeFileSync(join(folder, 'a', 'y', 'f.txt'), 'new') // `a` is the saved `A` on a folding volume
+    const done = await applyRestore(row, { ...trusted(), undoDir, deletes: ['A/y/f.txt'] })
+    expect(done).toMatchObject({ ok: true, deleted: ['A/y/f.txt'] })
+    expect(existsSync(join(folder, 'A', 'y'))).toBe(false)
+    expect(existsSync(join(folder, 'A'))).toBe(true)
   })
 })

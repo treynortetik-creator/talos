@@ -16,8 +16,10 @@
 #  2. the release run: no nightly run is queued or running; dispatch ci-runner.yml with release=true for the sha and find that run (event
 #     workflow_dispatch, branch main, title "CI runner release", created after the dispatch); cancel the sha's push run; wait for the
 #     release run to complete; then every required local-ci/<job> on the sha (the list is `ci-local.sh --print-jobs --full <sha>`, so
-#     the runner and this script share it) must be success and say "passed on " (check: "(release)" too). Any "skipped" refuses. A
-#     release run is never dispatched twice for one sha (ci-local.sh does not rerun a sha whose first run failed): quarantine, new sha.
+#     the runner and this script share it) must be success and say "passed on " (check: "(release)" too). Any "skipped" refuses. Any
+#     other local-ci/* context must pass too, unless its newest status is a cancelled run's error ("not tested: run cancelled before
+#     this job reported", as the push run the release run cancels leaves it), which is ignored. A release run is
+#     never dispatched twice for one sha (ci-local.sh does not rerun a sha whose first run failed): quarantine, new sha.
 #     The desktop job of a release is a full run (it runs the integration tests), so its green status is the integration record.
 #  3. the public snapshot (publish-public.sh --parent), its commit with the notes, the tag; only the tag is pushed.
 #  4. release-app.sh (sign, notarize), release-sign-manifest.sh, release-publish.sh --rc (a prerelease that is not the latest, with
@@ -330,6 +332,8 @@ while IFS=$'\t' read -r ctx state desc _; do
   case " $(echo $REQ) " in *" ${ctx#local-ci/} "*) continue ;; esac
   case " $SEEN " in *" $ctx "*) continue ;; esac
   SEEN="${SEEN:-} $ctx"
+  # the release run cancels the sha's push run: its extra jobs are left "not tested: run cancelled ...", which is not a failure
+  if [ "$state" = error ]; then case "$desc" in "not tested: run cancelled before this job reported"*) continue ;; esac; fi
   { [ "$state" = success ] && case "$desc" in "passed on "*) true ;; *) false ;; esac; } || refuse "$ctx on ${SHA:0:7} is $state (\"$desc\"), not a pass: every local-ci/* context of a release sha must pass"
 done <<<"$ROWS"
 mwrite 2

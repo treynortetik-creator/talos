@@ -208,7 +208,10 @@ extension Supervisor {
     }
     audit("restart_line_post", ["kind": kind.rawValue])
     let me = WeakRef(self)
-    postToPhone(asMac: asMac, text, done: { me.value?.recovery.restartCheck.lines.finished() })
+    postToPhone(
+      asMac: asMac, text, done: { me.value?.recovery.restartCheck.lines.finished() },
+      // a post that failed told the owner nothing: the next refusal line of its kind may go once inside the spacing (its mark stays)
+      result: { if $0 == .failed { me.value?.recovery.restartCheck.lines.failed(kind) } })
   }
 
   /// Each tick: the refusal lines that waited for a running post go once no post runs, the forged proof's alert first, one at a time (the

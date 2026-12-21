@@ -1,6 +1,6 @@
 // Part of what was ci-local-jobs.test.ts (helpers: ci-local-jobs-helpers.ts).
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { askingGit, here, noStatus, realGit, repo } from './ci-local-jobs-helpers'
@@ -14,7 +14,7 @@ describe('ci-local.sh: git never waits for a person', () => {
       const code = await Promise.race([run.done, new Promise<string>((res) => setTimeout(() => res('hung'), 45_000))])
       expect(code, run.out()).toBe(0)
       // the remote it could not reach, and the likely reason
-      expect(run.out()).toMatch(/ci-local: git fetch of \S*origin\.git (stopped after 2s|failed)/)
+      expect(run.out()).toMatch(/ci-local: git fetch of .*origin\.git (stopped after 2s|failed)/)
       expect(run.out()).toContain('no credential?')
       if (how === 'hang') expect(run.out()).toContain('stopped after 2s')
     },
@@ -50,7 +50,7 @@ describe('ci-local.sh: git never waits for a person', () => {
       // TERM came first: the one that stops on TERM saw it
       if (how === 'slow-term') expect(existsSync(`${pids}.term`)).toBe(true)
       // the lock it left: named, still there (it may not be ours to remove)
-      expect(run.out()).toMatch(/it left \S*\.git\/FETCH_HEAD\.lock \(not removed/)
+      expect(run.out()).toMatch(/it left .*\.git\/FETCH_HEAD\.lock \(not removed/)
       expect(existsSync(lock)).toBe(true)
     },
   )
@@ -221,13 +221,39 @@ job_three() { sleep 1; }`)
     const sudo = (code: number) => `echo "sudo $*" >> "$CALLS"; exit ${code}`
     const fakeNpm = 'echo "npm $* DB=${NYX_TEST_ADMIN_URL:+set}" >> "$CALLS"; exit 0'
     const nyxLog = (r: ReturnType<typeof repo>) => r.log('nyx')
+    const linux = '[ "$1" = -s ] && { echo Linux; exit 0; }\nexec /usr/bin/uname "$@"'
+    const mac = linux.replace('Linux', 'Darwin')
+    // a colima VM that is down until `colima start`; docker answers once it is up
+    const vm = {
+      uname: mac,
+      colima: 'echo "colima $*" >> "$CALLS"; [ "$1" = start ] && touch "$HOME/vm-up"; [ "$1" = start ]',
+      docker: '[ "$1" = context ] && { echo colima-talos-ci; exit 0; }; [ -f "$HOME/vm-up" ]',
+      sleep: 'exit 0',
+    }
     // a node new enough for Nyx's version check (jobs-nyx.sh), unless a test brings its own
-    const go = async (tools: Record<string, string>, extra: Record<string, string>) => {
-      const r = repo('', { node: 'exit 0', ...tools })
+    const go = async (tools: Record<string, string>, extra: Record<string, string>, tree = true) => {
+      // not a Mac with colima, and a Postgres that answers at once, unless a test says otherwise (the colima tests below)
+      const r = repo('', { node: 'exit 0', uname: linux, pg_isready: 'exit 0', ...tools })
+      if (tree) {
+        mkdirSync(join(r.clone, 'apps/nyx'), { recursive: true })
+        writeFileSync(join(r.clone, 'apps/nyx/package.json'), '{}\n')
+        r.git(r.clone, 'add', 'apps/nyx')
+        r.git(r.clone, 'commit', '-qm', 'nyx')
+      }
       // NYX_CI_NO_DOCKER cleared: a runner that sets it for its own nyx job must not skip the Docker check under test
-      const run = r.start(['--ref', 'HEAD', '--jobs', 'nyx', '--no-status'], { NYX_CI_NO_DOCKER: '', ...extra })
+      const run = r.start(['--ref', 'HEAD', '--jobs', 'nyx', '--no-status'], {
+        NYX_CI_NO_DOCKER: '',
+        NYX_PG_WAIT: '0',
+        ...extra,
+      })
       return { r, run, code: await run.done }
     }
+    it('on a tree without apps/nyx it says not run, plainly, and installs nothing', async () => {
+      const { r, run, code } = await go({ npm: fakeNpm, sudo: sudo(0) }, URL, false)
+      expect(code, run.out()).toBe(1)
+      expect(nyxLog(r)).toContain('NOT RUN: install-core (no apps/nyx in this tree)')
+      expect(existsSync(join(r.T, 'calls'))).toBe(false)
+    })
     it('without NYX_TEST_ADMIN_URL it fails loudly, before any install', async () => {
       const { r, run, code } = await go({ npm: fakeNpm, sudo: sudo(0) }, { NYX_TEST_ADMIN_URL: '' })
       expect(code, run.out()).toBe(1)
@@ -247,6 +273,45 @@ job_three() { sleep 1; }`)
         'npm test --prefix apps/nyx/web DB=set',
       ])
       expect(nyxLog(r)).not.toContain('postgres://')
+    })
+    it('VM down at the start: colima starts through docker_up, Postgres is polled until it answers, then the tests run', async () => {
+      // the third look answers; the URL is fake and the stub never prints it
+      const pg =
+        'echo "pg_isready $*" >> "$CALLS"; n=$(cat "$HOME/pg-n" 2>/dev/null || echo 0); echo $((n + 1)) > "$HOME/pg-n"; [ "$n" -ge 2 ]'
+      const { r, run, code } = await go(
+        { npm: fakeNpm, sudo: sudo(0), ...vm, pg_isready: pg },
+        { ...URL, NYX_PG_WAIT: '20', NYX_PG_POLL: '0.05' },
+      )
+      expect(code, run.out()).toBe(0)
+      const calls = r.calledLines()
+      expect(calls).toContain('colima start --profile talos-ci')
+      expect(calls.filter((c) => c.startsWith('pg_isready')).length).toBe(3)
+      expect(calls.indexOf('colima start --profile talos-ci')).toBeLessThan(calls.indexOf('pg_isready -q -h h -p 1'))
+      expect(calls.some((c) => c.startsWith('npm test --prefix apps/nyx'))).toBe(true)
+      expect(nyxLog(r)).toMatch(/Postgres reachable after \d+s/)
+    })
+    it('Postgres never answers: NOT RUN, posted as a failure (never success), no install, no test; the URL is not in the log', async () => {
+      const secret = 'postgres://u:hunter2secret@example.com:5999'
+      const r = repo('', { node: 'exit 0', uname: linux, npm: fakeNpm, sudo: sudo(0), pg_isready: 'exit 2' })
+      mkdirSync(join(r.clone, 'apps/nyx'), { recursive: true })
+      writeFileSync(join(r.clone, 'apps/nyx/package.json'), '{}\n')
+      r.git(r.clone, 'add', 'apps/nyx')
+      r.git(r.clone, 'commit', '-qm', 'nyx')
+      const run = r.start(['--ref', 'HEAD', '--jobs', 'nyx'], {
+        NYX_CI_NO_DOCKER: '',
+        NYX_TEST_ADMIN_URL: secret,
+        NYX_PG_WAIT: '0',
+      })
+      expect(await run.done, run.out()).toBe(1)
+      expect(nyxLog(r)).toContain('NOT RUN: Postgres not reachable after 0 s')
+      expect(existsSync(join(r.T, 'calls'))).toBe(false)
+      const posted = readFileSync(r.env.GH_LOG, 'utf8')
+      expect(posted).toMatch(/state=failure .*context=local-ci\/nyx/)
+      expect(posted).not.toMatch(/state=success .*context=local-ci\/nyx/)
+      for (const text of [nyxLog(r), run.out(), posted]) {
+        expect(text).not.toContain('hunter2secret')
+        expect(text).not.toContain('postgres://')
+      }
     })
     it('with a Node older than Nyx needs it fails before any install, naming the version', async () => {
       const { r, run, code } = await go({ npm: fakeNpm, sudo: sudo(0), node: 'exit 1' }, URL)

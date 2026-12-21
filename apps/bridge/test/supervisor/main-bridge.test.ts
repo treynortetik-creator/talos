@@ -5,7 +5,7 @@ import type { Options } from '@anthropic-ai/claude-agent-sdk'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
-import { sleep, t, waitFor } from '@talos-app/testkit'
+import { sleep, t, waitFor, waitForDead } from '@talos-app/testkit'
 import { paths } from '../../src/config.ts'
 import { newStoredKey, writeKeyFile } from '../../src/keys.ts'
 import { mcpEntry } from '../../src/mcp-config.ts'
@@ -207,24 +207,35 @@ class SlowTransport extends StdioClientTransport {
     return super.start()
   }
 }
-const isDead = (pid: number) => {
-  try {
-    process.kill(pid, 0)
-    return false
-  } catch {
-    return true
+
+/**
+ * A relaunch transport that spawns its bridge late and then keeps the handshake waiting, so the process is observably alive
+ * when close() lands. close() cancels a launch only once connect() returns, so that process outlives close() by design.
+ */
+class LateTransport extends StdioClientTransport {
+  settled = false
+  spawnedPid: number | null = null
+  override async start() {
+    try {
+      await sleep(t(600)) // timing-ok: holds the relaunch open so the test can act during it
+      await super.start()
+      this.spawnedPid = this.pid // the SDK clears pid when it closes the process, so keep it
+      await sleep(t(HANDSHAKE_HOLD_MS)) // timing-ok: stands in for a bridge that is slow to answer under load
+    } finally {
+      this.settled = true
+    }
   }
 }
+const HANDSHAKE_HOLD_MS = 1500
 
-// skip: QUARANTINED 2026-12-09, the bridge was still alive 3.3 s after close() under CI load on 1a74cfbab and af5db679a; FOLLOWUPS Q-MBR, fixer Lemnos
-test.skip(
+test(
   'close() during a relaunch stops it: no revived bridge, no new try, no audit line',
   async () => {
     const events: string[] = []
     const made: StdioClientTransport[] = []
     const h = await hosted((e) => events.push(e), {
       makeTransport: (p) => {
-        const tr = made.length === 0 ? new StdioClientTransport(p) : new SlowTransport(p)
+        const tr = made.length === 0 ? new StdioClientTransport(p) : new LateTransport(p)
         made.push(tr)
         return tr
       },
@@ -234,11 +245,16 @@ test.skip(
       process.kill(h.holder()!.pid, 'SIGKILL')
       await waitFor(() => made.length === 2, 15_000, 'the relaunch started')
       await h.bridge.close() // lands while the relaunch is still starting its process
-      await sleep(t(1500)) // timing-ok: negative window: past the slow start (600 ms) and several base delays (20 ms)
+      const late = made[1] as LateTransport
+      // close() only signals what is live: the cancelled launch undoes itself when its handshake returns. Wait for that,
+      // then for the process it spawned (if it got that far) to be dead, instead of a fixed time.
+      await waitFor(() => late.settled, t(30_000), 'the cancelled launch finished')
+      if (late.spawnedPid !== null) {
+        expect(await waitForDead(late.spawnedPid, t(15_000))).toBe(true)
+      }
+      await sleep(t(300)) // timing-ok: negative window, started only after the launch is over: several base delays (20 ms) of a retry
       expect(made).toHaveLength(2)
       expect(events.filter((e) => e.startsWith('main_bridge_restart'))).toEqual([])
-      const pid = made[1]!.pid
-      expect(pid === null || isDead(pid)).toBe(true)
     } finally {
       await h.stop()
     }

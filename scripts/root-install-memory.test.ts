@@ -12,9 +12,10 @@ const memoryJson = (home: string) => join(home, '.config', 'talos', 'app', 'memo
 
 describe('root install.sh: memory for a new agent', () => {
   it('a new agent: the plan carries --with-memory-search and the memory browser step', () => {
-    const r = run(sandbox(), ['--dry-run', '--no-app'], ON)
+    const sb = sandbox()
+    const r = run(sb, ['--dry-run', '--no-app'], ON)
     expect(r.code, r.out).toBe(0)
-    expect(r.out).toMatch(/kit\/install\.sh --agent-dir \S+ --no-chronos --with-memory-search/)
+    expect(r.out).toContain(`kit/install.sh --agent-dir ${sb.agent} --no-chronos --with-memory-search`)
     expect(r.out).toContain('talos-app memory init --defaults)')
     // the kit's own dry run of the search: the model is chosen by this computer's memory
     expect(r.out).toMatch(/\(auto: (\d+ GiB of memory here|this computer's memory could not be read)/)
@@ -37,9 +38,10 @@ describe('root install.sh: memory for a new agent', () => {
   })
 
   it('a new agent: the plan carries --reranker-auto after --with-memory-search', () => {
-    const r = run(sandbox(), ['--dry-run', '--no-app'], ON)
+    const sb = sandbox()
+    const r = run(sb, ['--dry-run', '--no-app'], ON)
     expect(r.code, r.out).toBe(0)
-    expect(r.out).toMatch(/kit\/install\.sh --agent-dir \S+ --no-chronos --with-memory-search --reranker-auto/)
+    expect(r.out).toContain(`kit/install.sh --agent-dir ${sb.agent} --no-chronos --with-memory-search --reranker-auto`)
   })
 
   it('an explicit --with-memory-search on a new agent still carries --reranker-auto', () => {

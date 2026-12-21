@@ -116,10 +116,10 @@ public final class SdkHelperRestarter: @unchecked Sendable {
     if first { failed() }
   }
 
-  public func restart(for commit: String) -> AutoUpdate.MainRestart {
+  public func restart(for commit: String, fresh: Bool = false) -> AutoUpdate.MainRestart {
     lock.lock()
     defer { lock.unlock() }
-    if let a = answers[commit] { return a }
+    if !fresh, let a = answers[commit] { return a }
     // a timeout says nothing about whether the restart happened: the health proof (start times) decides, so it is not a failure here
     beforeKick()
     let out = SuperviseAgentRunner.kickstart(uid: uid, via: run)

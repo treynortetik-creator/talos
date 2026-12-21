@@ -1,6 +1,6 @@
 // Undo points: what a folder looked like just before a turn ran, so the owner can put the files back later.
 //
-// A git folder gets a commit under refs/talos/undo/<thread>/<turn>, built from a temporary index (GIT_INDEX_FILE): every
+// A git folder gets a commit under refs/talos/undo/<thread>/<turn> (a fresh point: <turn>-r<hex>), built from a temporary index (GIT_INDEX_FILE): every
 // file git would see, untracked ones included and ignored ones left out. Nothing the owner works with moves: HEAD, the
 // branch, the real index, the stash and the reflog stay byte for byte as they were. A repo inside the repo (a submodule or
 // an embedded clone) is kept as its commit id only, and an LFS file as its pointer, as `git add` would store them.
@@ -26,6 +26,7 @@ import {
   realpath,
   rename,
   rm,
+  rmdir,
   stat,
   utimes,
 } from 'node:fs/promises'
@@ -91,6 +92,8 @@ export type SnapshotOpts = {
   folder: string
   thread: string
   turn: string
+  /** A point of its own (a git ref `<turn>-r<hex>`, a copy folder `<thread>.r-<hex>`), so no earlier point of this turn (maybe still named by another message) is overwritten. */
+  fresh?: boolean
   /** Where copies go: `paths(home).undo`. */
   undoDir: string
   /** The environment the commands run with (default the bridge's own). Its GIT_* variables are never passed on. */
@@ -192,7 +195,7 @@ async function gitSnapshot(
   o: SnapshotOpts & { run: RunAsync; env: Record<string, string | undefined>; top: string },
 ): Promise<Snapshot> {
   const root = o.top
-  const ref = `refs/talos/undo/${o.thread}/${o.turn}`
+  const ref = `refs/talos/undo/${o.thread}/${o.turn}${o.fresh ? `-r${randomBytes(4).toString('hex')}` : ''}`
   const notSaved = (why: string): Snapshot => ({ state: 'not_saved', kind: 'git', root, why })
   let tmp: string | undefined
   const listing = new AbortController()
@@ -625,8 +628,8 @@ async function sameNames(a: string, b: string): Promise<boolean> {
   return x.size === y.size && [...x].every((n) => y.has(n))
 }
 
-/** A partial copy can inherit modes that prevent its removal. Only change directories inside that copy. */
-async function discardPartialCopy(part: string): Promise<void> {
+/** A copy (partial, or expired and validated by the caller) can hold modes that prevent its removal. Only directories inside it change mode, found with lstat, so a link is never followed. */
+export async function discardPartialCopy(part: string): Promise<void> {
   try {
     await rm(part, { recursive: true, force: true })
   } catch (e) {
@@ -738,6 +741,20 @@ async function copySnapshot(
   folder: string,
   env: Record<string, string | undefined>,
 ): Promise<Snapshot> {
+  // a fresh copy lives in <thread>.r-<hex>/<turn>: still two levels under the store, and the dot keeps it apart from thread ids
+  const threadDir = o.fresh ? `${o.thread}.r-${randomBytes(4).toString('hex')}` : o.thread
+  const s = await copyInto(o, folder, env, threadDir)
+  // a fresh copy that did not come out leaves no folder of its own behind (rmdir refuses one that holds anything)
+  if (o.fresh && s.state !== 'ready') await rmdir(join(o.undoDir, threadDir)).catch(() => undefined)
+  return s
+}
+
+async function copyInto(
+  o: SnapshotOpts,
+  folder: string,
+  env: Record<string, string | undefined>,
+  threadDir: string,
+): Promise<Snapshot> {
   let root = folder
   let part: string | undefined
   const notSaved = (why: string): Snapshot => ({ state: 'not_saved', kind: 'copy', root, why })
@@ -748,8 +765,8 @@ async function copySnapshot(
     if (await overLimits(root, { ...COPY_LIMITS, ...o.limits }, o.signal))
       return { state: 'too_large', kind: 'copy', root }
     ensureDir(o.undoDir)
-    ensureDir(join(o.undoDir, o.thread))
-    const dest = join(o.undoDir, o.thread, o.turn)
+    ensureDir(join(o.undoDir, threadDir))
+    const dest = join(o.undoDir, threadDir, o.turn)
     part = `${dest}.part-${randomBytes(4).toString('hex')}`
     // cp by full path: the PATH given may not have it. A clone first; a plain copy where the disk or cp cannot clone.
     const cp = ['/bin/cp', '/usr/bin/cp'].find((c) => existsSync(c))

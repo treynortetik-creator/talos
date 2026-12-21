@@ -1,3 +1,4 @@
+// gate-reads: packages/protocol/fixtures/frames/*
 // Independent review round 3 of PR #63 at fbdd8c8: the tolerant-read fix. `AgentConfig.dedicated` falls back to absent
 // (= off) when any field inside it is one this build can't read. A newer Mac that allows more workers, or a hand edit,
 // then makes an old app believe the master switch is OFF while the Mac has it ON, and the switch-off is not offered.

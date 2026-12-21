@@ -461,6 +461,11 @@ const FOLDER_ONLY: Record<string, string[]> = {
   'undo/busy.ts': ["import { realpathSync } from 'node:fs'", 'return realpathSync(p)'],
   // restoreDirModes: the restore's root FOLDER, and a path lstat has just found to be a folder (its real path must sit exactly
   // under the real root, so a link on the way is refused, never followed)
+  // the start-up sweep's fresh-copy FOLDER (lstat says a directory first): a linked folder is skipped, never followed (#644)
+  'undo/points.ts': [
+    "if ((await realpath(dir).catch(() => '')) !== dir) continue",
+    "import { lstat, readdir, realpath, rm, rmdir } from 'node:fs/promises'",
+  ],
   'undo/restore.ts': [
     'realpath,',
     'const realRoot = await realpath(root).catch(() => undefined)',

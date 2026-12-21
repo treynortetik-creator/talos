@@ -1,3 +1,4 @@
+// gate-reads: kit/scripts/*
 // Tests for the kit script runner itself (scripts/kit-run.ts): a hanging script must be stopped with its children, its partial
 // output reported, and its temp folder removed. Also the known-skips list.
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'

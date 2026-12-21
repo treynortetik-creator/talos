@@ -64,6 +64,8 @@ function macWhere(fd: number, resolved: string): string {
 export const openSeam: {
   beforeOpen?: (path: string) => void
   afterOpen?: (path: string) => void
+  /** Runs once the handle check has passed, before the caller looks at the handle: the window a link can change in. */
+  afterVerified?: (path: string) => void
   betweenRechecks?: () => void
 } = {}
 
@@ -130,6 +132,7 @@ function verified(
       undoCreate(fd, inFolder, extraFlags, where)
       throw new Error('opened file is not at the resolved path')
     }
+    openSeam.afterVerified?.(resolved)
     return fd
   } catch (e) {
     closeSync(fd)

@@ -6,6 +6,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  DEAF_NEEDS_YOU_AFTER_S,
+  DEAF_NOTICE_AFTER_S,
   DEAF_THREADS_FILE,
   MAIN_HANDLED_FILE,
   NEEDS_YOU_UNTYPEABLE,
@@ -335,5 +337,63 @@ describe('typing works again: nothing lost, nothing delivered twice', () => {
     })
     expect(r.status(file, g, now).threads[0]?.deaf).toBeUndefined() // the app stopped: an old wait is not now
     r.close()
+  })
+})
+
+describe('work for a thread the Mac flagged as deaf falls back now, not at its claim deadline (issue 2105)', () => {
+  const flag = (hh: Harness, kind: string) => {
+    const raw = JSON.parse(readFileSync(join(hh.home, 'workers.json'), 'utf8'))
+    raw.threads.trip.needs_you = { kind, since: new Date(Date.now() - 11 * 60_000).toISOString() }
+    writeFileSync(join(hh.home, 'workers.json'), JSON.stringify(raw))
+  }
+  const run = (id: string): Notification => ({
+    content: 'Hourly report',
+    meta: { message_id: id, thread_id: 'trip', kind: 'schedule_run', trust: 'owner', schedule_id: 'report' } as never,
+  })
+
+  test('a flagged thread: a scheduled run goes to Main at once and an owner message is parked at once, with no route to wait out', async () => {
+    const hh = await hub()
+    liveWorker(hh)
+    flag(hh, NEEDS_YOU_UNTYPEABLE)
+    // the job is a plain session job (the harness has no schedule store of its own)
+    const schedules = hh.bridge.ctx.schedules
+    Object.assign(hh.bridge.ctx, { schedules: { sessionOnly: () => true, markRanInMain: () => {} } })
+    try {
+      const store = workerStoreOf(hh.bridge.ctx)
+      const got: Notification[] = []
+      const r = new ThreadRouter(hh.bridge.ctx, async (n) => void got.push(n), { store })
+      expect(r.decide(run('r1'))).toMatchObject({
+        to: 'fallback',
+        thread: 'trip',
+        reason: 'worker_unavailable',
+        why: 'deaf_thread_flagged',
+      })
+      expect(r.decide(owner('m1'))).toMatchObject({ to: 'fallback', thread: 'trip' })
+      await r.route(run('r1'))
+      expect(got.map((n) => n.meta.message_id)).toEqual(['r1']) // Main has the run now
+      await r.route(owner('m1'))
+      expect(store.offer('m1')).toBeDefined() // parked for the owner's choice
+      expect(got).toHaveLength(1) // the message is not given to Main by itself
+      r.close()
+    } finally {
+      Object.assign(hh.bridge.ctx, { schedules })
+    }
+  })
+
+  test('not flagged, or flagged for a real prompt: still routed to the thread session, as before', async () => {
+    const hh = await hub()
+    liveWorker(hh)
+    const r = new ThreadRouter(hh.bridge.ctx, async () => {}, { store: workerStoreOf(hh.bridge.ctx) })
+    expect(r.decide(owner('m2'))).toMatchObject({ to: 'worker', thread: 'trip' })
+    flag(hh, 'a tool permission')
+    expect(r.decide(owner('m2'))).toMatchObject({ to: 'worker', thread: 'trip' })
+    r.close()
+  })
+})
+
+describe('the deaf-thread alarm raises Needs you after 5 minutes (#2105)', () => {
+  test('the protocol constant the Mac and the Linux supervisor follow is 300 s, after the 60 s notice', () => {
+    expect(DEAF_NEEDS_YOU_AFTER_S).toBe(300)
+    expect(DEAF_NOTICE_AFTER_S).toBeLessThan(DEAF_NEEDS_YOU_AFTER_S)
   })
 })

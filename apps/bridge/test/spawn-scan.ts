@@ -38,7 +38,7 @@ const FIXTURE_HOME: Readonly<Record<string, string>> = {
   'scripts/root-install-chronos.test.ts': 'sb.home', // sandbox() creates it under its own mkdtempSync root.
 }
 
-/** Position of the `)` / `]` / `}` that closes the bracket at `open`, or -1. Knows quotes, template strings and escapes; not regex literals. */
+/** Position of the `)` / `]` / `}` that closes the bracket at `open`, or -1. Knows quotes, template strings and escapes; the text is masked first (no comments or regexes). */
 function closeParen(text: string, open: number): number {
   let depth = 0
   for (let i = open; i < text.length; i++) {
@@ -52,6 +52,97 @@ function closeParen(text: string, open: number): number {
     }
   }
   return -1
+}
+
+/**
+ * `text` with its comments and regex literals blanked to spaces (line breaks kept, so every position stays where it was), and with
+ * the inside of its strings blanked too when `strings` is set. A template string's `${ ... }` is code and stays. What is left is
+ * what the scan may read: an apostrophe in a comment or a quote in a regex opens no string, and a word in either is no name.
+ */
+function mask(text: string, strings: boolean): string {
+  const out = text.split('')
+  const blank = (a: number, b: number) => {
+    for (let k = a; k < b && k < out.length; k++) if (out[k] !== '\n') out[k] = ' '
+  }
+  // a `/` after one of these starts a regex; after a name, a number or a closing bracket it divides
+  const REGEX_AFTER = new Set('(,=:[!&|?{};+-*%<>~^'.split(''))
+  const REGEX_KEYWORDS = new Set(['return', 'typeof', 'case', 'in', 'of', 'void', 'delete', 'throw', 'yield', 'await'])
+  const template = (start: number): number => {
+    let i = start + 1
+    while (i < text.length && text[i] !== '`') {
+      if (text[i] === '\\') i += 2
+      else if (text[i] === '$' && text[i + 1] === '{') i = code(i + 2, true) + 1
+      else {
+        if (strings) blank(i, i + 1)
+        i++
+      }
+    }
+    return i + 1
+  }
+  // code from `start` to the end, or (inBraces) to the `}` that closes a template's `${`; returns where it stopped
+  function code(start: number, inBraces: boolean): number {
+    let i = start
+    let depth = 0
+    let prev = ''
+    let word = ''
+    while (i < text.length) {
+      const c = text[i] as string
+      if (c === '/' && text[i + 1] === '/') {
+        const end = text.indexOf('\n', i)
+        const stop = end < 0 ? text.length : end
+        blank(i, stop)
+        i = stop
+      } else if (c === '/' && text[i + 1] === '*') {
+        const end = text.indexOf('*/', i + 2)
+        const stop = end < 0 ? text.length : end + 2
+        blank(i, stop)
+        i = stop
+      } else if (c === "'" || c === '"') {
+        let j = i + 1
+        for (; j < text.length && text[j] !== c && text[j] !== '\n'; j++) if (text[j] === '\\') j++
+        if (strings) blank(i + 1, j)
+        i = j + 1
+        prev = c
+        word = ''
+      } else if (c === '`') {
+        i = template(i)
+        prev = c
+        word = ''
+      } else if (c === '/' && (prev === '' || REGEX_AFTER.has(prev) || REGEX_KEYWORDS.has(word))) {
+        let j = i + 1
+        let inClass = false
+        for (; j < text.length && text[j] !== '\n'; j++) {
+          const d = text[j] as string
+          if (d === '\\') j++
+          else if (d === '[') inClass = true
+          else if (d === ']') inClass = false
+          else if (d === '/' && !inClass) break
+        }
+        if (text[j] === '/') {
+          blank(i, j + 1)
+          i = j + 1
+          prev = ')'
+          word = ''
+        } else {
+          prev = c
+          i++
+        }
+      } else {
+        if (c === '{') depth++
+        else if (c === '}') {
+          if (inBraces && depth === 0) return i
+          depth--
+        }
+        if (/[\w$]/.test(c)) word += c
+        else word = ''
+        if (!/\s/.test(c)) prev = /[\w$]/.test(c) ? 'a' : c
+        i++
+      }
+    }
+    return i
+  }
+  code(0, false)
+  return out.join('')
 }
 
 type Decl = { name: string; pos: number; expr: string }
@@ -102,9 +193,7 @@ function declarations(text: string): Decls {
   return out
 }
 
-const identifiers = (s: string): string[] => [
-  ...new Set(s.replace(/\/\/.*$/gm, '').match(/(?<![\w$.])[A-Za-z_$][\w$]*/g) ?? []),
-]
+const identifiers = (s: string): string[] => [...new Set(mask(s, true).match(/(?<![\w$.])[A-Za-z_$][\w$]*/g) ?? [])]
 
 /** `s` (used at `pos`) and, through the declarations of the names in it (a few hops), the text those names stand for. */
 function expand(s: string, decls: Decls, pos: number, hops = 4): string {
@@ -259,6 +348,7 @@ export function scanSource(
   const bad: string[] = []
   let seen = 0
   if (allowed[file] !== undefined) return { bad, seen }
+  text = mask(text, false) // no comment or regex literal is read as code
   const decls = declarations(text)
   const alias = aliasesOf(text).map((a) => a.replaceAll('$', '\\$'))
   const namespaces = [

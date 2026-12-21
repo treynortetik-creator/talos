@@ -1,3 +1,4 @@
+// gate-reads: apps/web/index.html apps/relay/Dockerfile apps/web/src/main.tsx
 // VITE_BRAND picks the brand at build time. main.tsx sets data-brand from it at start-up; index.html must carry the same
 // brand before any script runs, so the first paint, the icons and the stylesheet blocks agree.
 import { readFileSync } from 'node:fs'

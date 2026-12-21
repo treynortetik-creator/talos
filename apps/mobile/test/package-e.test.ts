@@ -1,3 +1,4 @@
+// gate-reads: apps/mobile/* assets/brand/talos-icon-1024.png
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'

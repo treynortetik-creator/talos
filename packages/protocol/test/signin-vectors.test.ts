@@ -1,3 +1,4 @@
+// gate-reads: packages/protocol/fixtures/signin/vectors.json
 // The sign-in card's shared vectors (fixtures/signin/vectors.json): the TypeScript checks and the Mac app's Swift twin
 // (SignInRulesTests.swift) read the same file and must give the same answers, reason for reason. Signed with the committed test
 // device key. Regenerate with UPDATE_SIGNIN_FIXTURES=1 (new random signatures each time).

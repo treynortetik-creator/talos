@@ -16,9 +16,8 @@ import {
 import { noteInit } from '../nyx-agents/entry.ts'
 import { accountReport } from '../readiness-account.ts'
 import { MainDebtGate } from '../reply-debt-turn.ts'
-import { claimSdkStop } from '../router/main-stop-claim.ts'
+import { limitFromEvent, type UsageLimitHit } from '../router/stop-reason-words.ts'
 import { withoutCanUseToolShadowedWarning } from '../sdk-thread/ask-wire.ts'
-import { expiryText } from '../sdk-thread/auth-expiry.ts'
 import { type AccountProblemCode, accountProblem, accountSentence } from '../sdk-thread/checks.ts'
 import { DEFAULT_BOUNDS, stopGroup } from '../sdk-thread/group.ts'
 import { APP_AWAY } from '../sdk-thread/host-gate.ts'
@@ -28,7 +27,6 @@ import { SdkOptionsRefused } from '../sdk-thread/options.ts'
 import type { SdkQuery, SdkQueryFn } from '../sdk-thread/port.ts'
 import { bounded, exitOf } from '../sdk-thread/runner-util.ts'
 import { SlashReply } from '../sdk-thread/slash-reply.ts'
-import { spawnDetached } from '../sdk-thread/spawn.ts'
 import { type StartDiag, startFailureFields } from '../sdk-thread/start-diag.ts'
 import { ClaudeResumeMissingError, classifyClaudeStartError } from '../sdk-thread/start-errors.ts'
 import { echoedUuids } from '../sdk-thread/steer.ts'
@@ -49,11 +47,13 @@ import { MAIN_HOLD_RETRY_S } from './main-mac-host.ts'
 import { MAIN_CONNECTION_WARNING } from './main-mcp-scope.ts'
 import { followMainMode, restoredMainMode } from './main-permission-state.ts'
 import { MainReach } from './main-reach.ts'
+import { mainSpawn } from './main-sdk-child.ts'
 import { answerMainCommand, shareMainCommands } from './main-sdk-command.ts'
 import { launchConfigDir } from './main-sdk-config-dir.ts'
 import { applyMainPermission, mainResultLine } from './main-sdk-control.ts'
 import { ownerRequestPending, readProcessRecord, readyMainHome } from './main-sdk-fs.ts'
 import { type EndReason, MAIN_INIT_MS, MARKER_REFRESH_MS } from './main-sdk-limits.ts'
+import { tellAuthExpired, tellStopLine } from './main-sdk-lines.ts'
 import { MainMcpSignIn } from './main-sdk-mcp.ts'
 import { MainMcpList } from './main-sdk-mcp-list.ts'
 import { mainSdkOptions } from './main-sdk-options.ts'
@@ -111,6 +111,8 @@ export class MainSdkHost {
   private drained: (() => void) | undefined
   private shutdown: Promise<unknown> | undefined
   private assistantUuid: unknown
+  /** This turn told the owner to sign in: its result posts no stop line. */
+  private authTold = false
   private model: string | undefined
   private startedModel: string | undefined // the model the CLI reported at init; dropped when `/model default` hands the choice back
   private watch = new MainStreamWatch()
@@ -144,6 +146,8 @@ export class MainSdkHost {
   private attempt = -1
   private cleanExits: number[] = []
   private seen = false
+  /** The plan's usage limit the running turn ran into (a rejected rate_limit_event): read at its result. */
+  private limitHit: UsageLimitHit | undefined
   private clean = false
   private cancelInit?: () => void
   private pendingStops = 0
@@ -362,31 +366,23 @@ export class MainSdkHost {
         this.asked.callbacks(() => started !== undefined && started === this.child),
       )
       const input = sdkInput()
-      options.spawnClaudeCodeProcess = (o) => {
-        if (this.halted || this.input !== input) throw new Error('Main’s SDK launch is no longer active.')
-        const child = spawnDetached(o, {
-          audit: this.d.audit,
-          reportCleanupProblem: (text) => this.d.tell?.({ kind: 'sdk_line', text }),
-        })
-        this.diag = child
-        if (child.pid !== null && child.start === null) {
-          child.proc.kill('SIGTERM')
-          throw new SdkOptionsRefused('Main’s process identity could not be verified.')
-        }
-        if (child.pid !== null && child.start !== null) {
-          this.process = { pid: child.pid, start: child.start }
-          try {
-            writeJsonAtomic(this.processFile, this.process, 0o600, { durable: true })
-          } catch {
-            child.proc.kill('SIGKILL')
-            throw new SdkOptionsRefused('Main could not save its process record.')
-          }
-          this.state.panePid = child.pid
-          this.asked.setChild(child.pid)
+      options.spawnClaudeCodeProcess = mainSpawn({
+        active: () => !this.halted && this.input === input,
+        audit: this.d.audit,
+        report: (text) => this.d.tell?.({ kind: 'sdk_line', text }),
+        processFile: this.processFile,
+        spawned: (child) => {
+          this.diag = child
+        },
+        adopt: (proc) => {
+          this.process = proc
+        },
+        recorded: (pid) => {
+          this.state.panePid = pid
+          this.asked.setChild(pid)
           this.writeLive()
-        }
-        return child.proc
-      }
+        },
+      })
       const say = (text: string) => this.d.tell?.({ kind: 'sdk_line', text })
       this.addedMcp = new AddedMcpSync({ home: bridgeHome, clock: realClock, audit: this.d.audit, say })
       this.addedMcp.started(options.mcpServers)
@@ -410,6 +406,8 @@ export class MainSdkHost {
       this.permissionLife = new AbortController()
       started = child
       this.child = child
+      this.limitHit = undefined // a rejected event of a child that died before its result is not this child's
+      this.authTold = false // nor is its sign-in mark, whether the next child comes from start() or a crash restart
       this.env = { ...env, TALOS_APP_HOME: bridgeHome, TALOS_APP_MAIN_RUNTIME: 'sdk' }
       this.started = this.d.now()
       const cancelled = Promise.withResolvers<void>()
@@ -485,7 +483,7 @@ export class MainSdkHost {
       const note = initError?.message ?? startRefusalLine(error, stage)
       this.state.note = note
       this.state.stage = stage
-      this.d.tell?.({ kind: 'sdk_line', text: note })
+      this.d.tell?.({ kind: 'sdk_line', text: note, stopped: true })
       this.d.audit('main_sdk_start_refused', { stage })
       const wakeHome = this.env?.TALOS_APP_HOME ?? this.home
       await this.finish('start_failed')
@@ -625,19 +623,13 @@ export class MainSdkHost {
         }
         this.mcp.onMessage(child, msg)
         if (this.agents?.message(msg, child)) this.writeLive() // the live file says whether a background task runs
+        this.limitHit = limitFromEvent(msg) ?? this.limitHit
         if (msg.type === 'system' && (msg.subtype === 'init' || msg.subtype === 'commands_changed'))
           void this.shareCommands(child, msg) // the `/` list of the app's picker (session/sdk-main-inventory.ts)
         if (msg.type === 'system' && (msg.subtype === 'init' || msg.subtype === 'status'))
           this.asked.setMode((msg as { permissionMode?: unknown }).permissionMode)
         if (msg.type === 'assistant' && rootOutput) this.assistantUuid = msg.uuid
-        if (msg.type === 'assistant' && (msg as { error?: unknown }).error === 'authentication_failed') {
-          try {
-            const line = this.d.authExpired?.()
-            if (line) this.d.tell?.({ kind: 'sdk_line', text: expiryText(line) })
-          } catch {
-            this.d.audit('main_auth_expired_failed')
-          }
-        }
+        if (tellAuthExpired(this.d, msg)) this.authTold = true
         this.trace?.append('main', msg)
         const apiChanged = this.watch.api(msg, this.d.wallMs())
         this.reach.noteOutput(this.watch, this.d.audit)
@@ -657,21 +649,21 @@ export class MainSdkHost {
             !(this.sentUuid !== undefined && echoedUuids(msg).includes(this.sentUuid))
           if (!background) this.asked.withdrawAll() // a card of the turn that ended is not the owner's to answer any more
           if (!background) this.agents?.turnEnded() // and a foreground subagent cannot outlive it
-          const line = mainResultLine(msg)
-          if (line) {
-            let report = true
-            try {
-              report = claimSdkStop(
-                this.env?.TALOS_APP_HOME ?? this.home,
-                this.state.sessionId,
-                background ? msg.uuid : (this.assistantUuid ?? msg.uuid),
-                this.d.wallMs(),
-              )
-            } catch {
-              this.d.audit('main_sdk_stop_line_failed')
-            }
-            if (report) this.d.tell?.({ kind: 'sdk_line', text: line })
-          }
+          const line = mainResultLine(
+            msg,
+            { hit: this.limitHit, nowMs: this.d.wallMs() },
+            !background && this.authTold, // a background result neither uses nor clears the foreground turn's mark
+          )
+          this.limitHit = undefined
+          if (!background) this.authTold = false
+          if (line)
+            tellStopLine(
+              this.d,
+              line,
+              this.env?.TALOS_APP_HOME ?? this.home,
+              this.state.sessionId,
+              background ? msg.uuid : (this.assistantUuid ?? msg.uuid),
+            )
           if (background) {
             // a notification turn that took the queued pointer answered it: the foreground turn's own result must not wait for it
             if (this.queuedPointer && echoedUuids(msg).includes(this.queuedPointer)) this.queuedPointer = undefined

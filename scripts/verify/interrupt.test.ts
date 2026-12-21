@@ -116,7 +116,7 @@ describe('SIGTERM mid-run', () => {
       '--route',
       'sigtest',
       '--run',
-      `sleep 60 & echo $! > ${pidFile}; wait`,
+      `sleep 60 & echo $! > '${pidFile}'; wait`,
     ])
     await r.until('the step to start', () => existsSync(pidFile) && readFileSync(pidFile, 'utf8').trim() !== '')
     const step = Number(readFileSync(pidFile, 'utf8').trim())
@@ -141,7 +141,7 @@ describe('SIGTERM mid-run', () => {
       '--cli',
       '0::errors list',
       '--run',
-      `sleep 60 & echo $! > ${pidFile}; wait`,
+      `sleep 60 & echo $! > '${pidFile}'; wait`,
     ])
     await r.until(
       'the step to start (after the relay is up)',
@@ -164,7 +164,7 @@ describe('SIGTERM mid-run', () => {
     mkdirSync(bin)
     const pidFile = join(w.T, 'build.pid')
     // the stand-in "pnpm" is the build: it hangs, so the interrupt arrives mid-build
-    fakeTool(bin, 'pnpm', `#!/bin/sh\necho $$ > ${pidFile}\nexec sleep 60\n`)
+    fakeTool(bin, 'pnpm', `#!/bin/sh\necho $$ > '${pidFile}'\nexec sleep 60\n`)
     const r = w.start(
       'capture.mjs',
       ['web', '--worktree', repo, '--label', 'before', '--routes', 'home', '--themes', 'talos'],
@@ -190,7 +190,7 @@ describe('SIGTERM mid-run', () => {
       '--route',
       'sigtest',
       '--run',
-      `sleep 60 & echo $! > ${pidFile}; wait`,
+      `sleep 60 & echo $! > '${pidFile}'; wait`,
     ])
     await r.until('the step to start', () => existsSync(pidFile) && readFileSync(pidFile, 'utf8').trim() !== '')
     const step = Number(readFileSync(pidFile, 'utf8').trim())
@@ -512,7 +512,7 @@ describe('bridge-run keeps its relay port', () => {
   it('after a retry, relay.pid is the new relay, the first is gone, and an interrupt stops everything (SIGTERM 143)', async () => {
     const s = stand({ node: 'take-once' })
     const stepPid = join(s.w.T, 'step.pid')
-    const r = s.run('portretrysig', ['--run', `sleep 60 & echo $! > ${stepPid}; wait`])
+    const r = s.run('portretrysig', ['--run', `sleep 60 & echo $! > '${stepPid}'; wait`])
     try {
       await r.until('the step to start', () => existsSync(stepPid) && readFileSync(stepPid, 'utf8').trim() !== '')
       const [tempName] = s.w.leftovers('talos-verify-bridge-')
@@ -596,7 +596,7 @@ describe('sim only drives a device it booted', () => {
     fakeTool(
       bin,
       'xcrun',
-      `#!/bin/sh\necho "$*" >> ${log}\ncase "$*" in *"list devices"*) cat ${join(w.T, 'devices.json')} ;; esac\nexit 0\n`,
+      `#!/bin/sh\necho "$*" >> "${log}"\ncase "$*" in *"list devices"*) cat "${join(w.T, 'devices.json')}" ;; esac\nexit 0\n`,
     )
     const run = (args: string[]) =>
       spawnSync('node', [join(here, 'capture.mjs'), 'sim', '--worktree', repo, '--routes', 'home', ...args], {

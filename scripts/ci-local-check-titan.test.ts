@@ -350,10 +350,10 @@ describe('check with CI_CHECK_PART: the macOS subset here, Titan folded in, toda
     const vitest = r.calls().filter((l) => / --passWithNoTests /.test(l))
     expect(vitest).toEqual([
       expect.stringMatching(
-        /^pnpm test --maxWorkers=2 --retry=0 --reporter=default --reporter=\S+\/ci-flake-vitest\.ts --reporter=\S+\/ci-test-results-vitest\.ts --passWithNoTests scripts\/mac-x\.test\.ts$/,
+        /^pnpm test --maxWorkers=2 --retry=0 --reporter=default --reporter=.+\/ci-flake-vitest\.ts --reporter=.+\/ci-test-results-vitest\.ts --passWithNoTests scripts\/mac-x\.test\.ts$/,
       ),
       expect.stringMatching(
-        /^pnpm --filter @talos-app\/bridge test:contract --retry=0 --reporter=default --reporter=\S+\/ci-test-results-vitest\.ts --passWithNoTests test-contract\/mac\.contract\.vitest\.ts$/,
+        /^pnpm --filter @talos-app\/bridge test:contract --retry=0 --reporter=default --reporter=.+\/ci-test-results-vitest\.ts --passWithNoTests test-contract\/mac\.contract\.vitest\.ts$/,
       ),
     ])
     // no bun call for a Vitest file

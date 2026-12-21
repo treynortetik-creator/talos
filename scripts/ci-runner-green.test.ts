@@ -1,3 +1,4 @@
+// gate-reads: .github/workflows/ci-runner.yml
 // ci-runner.sh green: after a push run of main whose commit has all five local-ci/* statuses passed (ci_classify's green), CI
 // fast-forwards refs/heads/green to that commit. Fast-forward only, never backwards, never forced; a green that is not an ancestor
 // of the commit is refused loudly. Real git (a bare origin and the runner's checkout of it), a fake gh for the statuses.

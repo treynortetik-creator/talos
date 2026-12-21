@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { type FrameOf, type MessageT, newId, newUlid, parseFrame } from '@talos-app/protocol'
+import { type FrameOf, type MessageT, newId, newUlid, parseFrame, sha256Hex } from '@talos-app/protocol'
 import { mkFrame } from '@talos-app/testkit'
 import { HistoryStore, openHistory } from '../src/history-store.ts'
 import { SENTINEL_CLOSE, SENTINEL_OPEN } from '../src/search/columns.ts'
@@ -108,7 +108,11 @@ describe('mixed versions: an older writer on the same history.sqlite', () => {
     const file = join(media, `${mediaId(1)}.md`)
     writeFileSync(file, 'marmalade schedule')
     writeFileSync(join(media, `${mediaId(1)}.json`), JSON.stringify({ path: file }))
-    const m = msg({ kind: 'file', text: '', attachments: [att('plan.md', { media_id: mediaId(1), size: 18 })] })
+    const m = msg({
+      kind: 'file',
+      text: '',
+      attachments: [att('plan.md', { media_id: mediaId(1), size: 18, sha256: sha256Hex('marmalade schedule') })],
+    })
     s.addMessage(m)
     // The older build owns these: its own list of files, its own marks. It reads the file into ITS table and marks it done,
     // advances its mark past everything, and clears rows.
@@ -561,6 +565,27 @@ describe('talos-app search reindex', () => {
 })
 
 describe('file contents (P1)', () => {
+  test('removing a queued attachment prevents its contents from being indexed (#605)', async () => {
+    const { s, svc, put } = setup()
+    for (let i = 1; i <= 20; i++) s.addMessage(msg({ attachments: [put(i, 'other.md', 'background')] }))
+    const m = msg({ text: 'caption', attachments: [put(21, 'notes.md', 'winterberry')] })
+    s.addMessage(m)
+    expect(svc.tickFiles()).toBe(true)
+    expect(ids(await svc.query(q('winterberry')))).toEqual([])
+    s.addMessage({ ...m, attachments: [] })
+    svc.tickFiles()
+    expect(ids(await svc.query(q('winterberry')))).toEqual([])
+  })
+  test('removing an attachment after its contents were indexed takes them out of search (#605)', async () => {
+    const { s, svc, put } = setup()
+    const m = msg({ text: 'caption', attachments: [put(1, 'notes.md', 'winterberry')] })
+    s.addMessage(m)
+    while (svc.tickFiles()) {}
+    expect(ids(await svc.query(q('winterberry')))).toEqual([m.id])
+    s.addMessage({ ...m, attachments: [] })
+    while (svc.tickFiles()) {}
+    expect(ids(await svc.query(q('winterberry')))).toEqual([])
+  })
   const setup = () => {
     const home = tempHome()
     const media = join(home, 'media')
@@ -572,10 +597,21 @@ describe('file contents (P1)', () => {
       const path = join(media, `${mediaId(n)}${name.slice(name.lastIndexOf('.'))}`)
       writeFileSync(path, body)
       writeFileSync(join(media, `${mediaId(n)}.json`), JSON.stringify({ path }))
-      return att(name, { media_id: mediaId(n), size: Buffer.byteLength(body), ...over })
+      return att(name, { media_id: mediaId(n), size: Buffer.byteLength(body), sha256: sha256Hex(body), ...over })
     }
     return { home, media, s, svc, put }
   }
+
+  test('a file changed after it was sent is skipped for good, not left pending, and its new text is never indexed', async () => {
+    const { s, svc, put, media } = setup()
+    const file = put(1, 'plan.txt', 'original words', { mime: 'text/plain' })
+    writeFileSync(join(media, `${mediaId(1)}.txt`), 'swapped words') // same size, other bytes
+    const m = msg({ attachments: [file] })
+    s.addMessage(m)
+    while (svc.tickFiles());
+    expect(s.db.query('SELECT state FROM fts_files_v2').values()).toEqual([['skipped']])
+    expect(ids(await svc.query(q('swapped')))).toEqual([])
+  })
 
   test('search finds words in a UTF-16 text file with a byte-order mark', async () => {
     const { s, svc, put } = setup()
@@ -670,12 +706,22 @@ describe('file contents (P1)', () => {
     const big = `${'filler '.repeat(40_000)}lategroup`
     const outside = join(home, 'elsewhere.txt')
     writeFileSync(outside, 'outsideword lives here')
-    const outsideRef = att('elsewhere.txt', { media_id: mediaId(5), size: 22, mime: 'text/plain' })
+    const outsideRef = att('elsewhere.txt', {
+      media_id: mediaId(5),
+      size: 22,
+      sha256: sha256Hex('outsideword lives here'),
+      mime: 'text/plain',
+    })
     writeFileSync(join(home, 'media', `${mediaId(5)}.json`), JSON.stringify({ path: outside }))
     const link = join(home, 'media', 'link.txt')
     symlinkSync(outside, link)
     writeFileSync(join(home, 'media', `${mediaId(6)}.json`), JSON.stringify({ path: link }))
-    const linkRef = att('link.txt', { media_id: mediaId(6), size: 22, mime: 'text/plain' })
+    const linkRef = att('link.txt', {
+      media_id: mediaId(6),
+      size: 22,
+      sha256: sha256Hex('outsideword lives here'),
+      mime: 'text/plain',
+    })
     const m = msg({
       kind: 'file',
       text: '',
@@ -930,7 +976,7 @@ test('a second restart after search table loss recovers message and file content
   const dir = tempHome()
   const path = join(dir, 'history.sqlite')
   const first = openHistory(path)
-  const attachment = att('notes.md')
+  const attachment = att('notes.md', { size: 5, sha256: sha256Hex('waltz') })
   const file = join(dir, attachment.name)
   writeFileSync(file, 'waltz')
   writeFileSync(join(dir, attachment.media_id + '.json'), JSON.stringify({ path: file }))
@@ -1004,7 +1050,7 @@ test('losing the attachment index bookkeeping queues recovery without losing his
   const path = join(dir, 'history.sqlite')
   const first = openHistory(path)
   stores.push(first)
-  const attachment = att('notes.md')
+  const attachment = att('notes.md', { size: 5, sha256: sha256Hex('waltz') })
   const file = join(dir, attachment.name)
   writeFileSync(file, 'waltz')
   writeFileSync(join(dir, `${attachment.media_id}.json`), JSON.stringify({ path: file }))
@@ -1115,7 +1161,7 @@ describe('shared page attachments stay out of owner-only search (#1527)', () => 
       const path = join(media, `${mediaId(n)}.md`)
       writeFileSync(path, body)
       writeFileSync(join(media, `${mediaId(n)}.json`), JSON.stringify({ path }))
-      return att(name, { media_id: mediaId(n), size: Buffer.byteLength(body) })
+      return att(name, { media_id: mediaId(n), size: Buffer.byteLength(body), sha256: sha256Hex(body) })
     }
     const shared = msg({
       text: '',
@@ -1237,7 +1283,7 @@ describe('upsert pools read text by whether the message is a share now (#1528 R1
     const path = join(media, `${mediaId(1)}.md`)
     writeFileSync(path, 'altissimo fingering charts')
     writeFileSync(join(media, `${mediaId(1)}.json`), JSON.stringify({ path }))
-    const file = att('notes.md', { media_id: mediaId(1), size: 26 })
+    const file = att('notes.md', { media_id: mediaId(1), size: 26, sha256: sha256Hex('altissimo fingering charts') })
     return { s, svc, file }
   }
   const owner = { filters: { ...F0, from: 'owner' } }
@@ -1271,7 +1317,9 @@ test('migrating from the old table: file text is read again, shared file text st
   const m = msg({
     text: '',
     share_content: { title: 'Reading' },
-    attachments: [att('article.md', { media_id: mediaId(1), size: 26 })],
+    attachments: [
+      att('article.md', { media_id: mediaId(1), size: 26, sha256: sha256Hex('altissimo fingering charts') }),
+    ],
   })
   first.addMessage(m)
   first.db.exec(`DROP TABLE IF EXISTS msg_fts_v2;

@@ -47,6 +47,8 @@ GS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # anything is spawned, so no step, test or CI record ever sees it
 TF_SOURCE="${TALOS_TIME_FACTOR_SOURCE:-}"
 unset TALOS_TIME_FACTOR_SOURCE
+# the nightly lane's dense race test (jobs-check.sh sets it there only): a landing gate never runs it, whatever it inherited
+unset TALOS_RACE_DENSE
 # GATE_GIT (set by the land broker): git is always this file, never whatever PATH finds first (a test may have planted one)
 if [ -n "${GATE_GIT:-}" ]; then git() { "$GATE_GIT" "$@"; }; export -f git; fi
 cd "$(git rev-parse --show-toplevel)" || exit 2
@@ -539,14 +541,19 @@ checks_stamp() {
 
 # swift_build <package folder>: swift build --build-tests there, then swift test --skip-build with the same flags (a test that
 # compiles can still fail), each in a process group of its own with a time limit (GATE_SWIFT_LIMIT seconds, 900 x the time
-# factor), under the machine's desktop mutex like the Mac app's Swift test script. The Mac app runs its Core tests only (CI runs
+# factor; the test run has its own GATE_SWIFT_TEST_LIMIT, which is the build's limit when unset), under the machine's desktop mutex like the Mac app's Swift test script. The Mac app runs its Core tests only (CI runs
 # its Integration and GUI tests), at test.sh's parallel width; every other package runs all its tests. A run that ran no test
 # fails: swift test exits 0 when a filter matches nothing. Without Xcode the Command Line Tools keep Testing.framework outside
 # the default search path: the same flags as test.sh.
 swift_build() {
-  local p="$1" lim="${GATE_SWIFT_LIMIT:-}" top="$PWD" F=/Library/Developer/CommandLineTools/Library/Developer/Frameworks rc out
+  local p="$1" lim="${GATE_SWIFT_LIMIT:-}" tlim="${GATE_SWIFT_TEST_LIMIT:-}" tvar=GATE_SWIFT_TEST_LIMIT top="$PWD" F=/Library/Developer/CommandLineTools/Library/Developer/Frameworks rc out
   local flags=() lock=() only=() # lock: swift_limited's prefix, always empty now (the hold is taken above)
-  case "$lim" in '' | *[!0-9]* | 0) lim=$((900 * TALOS_TEST_TIME_FACTOR)) ;; esac
+  # A limit is a positive whole number; anything else (empty, text, 0, 00) takes the fallback, since alarm 0 would mean no limit.
+  case "$lim" in '' | *[!0-9]*) lim=0 ;; esac
+  [ "$((10#$lim))" -gt 0 ] && lim=$((10#$lim)) || lim=$((900 * TALOS_TEST_TIME_FACTOR))
+  # the test run's own limit: the build's when unset or not a positive number, so a build that ran long cannot use up a short test limit
+  case "$tlim" in '' | *[!0-9]*) tlim=0 ;; esac
+  [ "$((10#$tlim))" -gt 0 ] && tlim=$((10#$tlim)) || { tlim="$lim" tvar=GATE_SWIFT_LIMIT; }
   if ! xcodebuild -version >/dev/null 2>&1 && [ -d "$F" ]; then
     flags=(-Xswiftc -F -Xswiftc "$F" -Xlinker -F -Xlinker "$F" -Xlinker -rpath -Xlinker "$F")
   fi
@@ -575,11 +582,11 @@ swift_build() {
       cores="$(sysctl -n hw.activecpu 2>/dev/null || echo 3)"
       export SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH="$((cores > 2 ? cores - 2 : 1))"
     fi
-    if declare -F live_fence_run >/dev/null; then live_fence_run swift_limited "$p" "$lim" swift test --skip-build "${flags[@]+"${flags[@]}"}" "${only[@]+"${only[@]}"}"; exit $?; fi
-    swift_limited "$p" "$lim" swift test --skip-build "${flags[@]+"${flags[@]}"}" "${only[@]+"${only[@]}"}"
+    if declare -F live_fence_run >/dev/null; then live_fence_run swift_limited "$p" "$tlim" swift test --skip-build "${flags[@]+"${flags[@]}"}" "${only[@]+"${only[@]}"}"; exit $?; fi
+    swift_limited "$p" "$tlim" swift test --skip-build "${flags[@]+"${flags[@]}"}" "${only[@]+"${only[@]}"}"
   ) 2>&1 | tee "$out" >&2
   rc=${PIPESTATUS[0]}
-  [ "$rc" != 142 ] || say "the swift tests of $p were stopped after $lim s (GATE_SWIFT_LIMIT)"
+  [ "$rc" != 142 ] || say "the swift tests of $p were stopped after $tlim s ($tvar)"
   # swift-testing's count, or XCTest's (an XCTest package also prints "Test run with 0 tests")
   if [ "$rc" = 0 ] && ! grep -qE 'Test run with [1-9]|Executed [1-9][0-9]* tests?' "$out"; then
     say "the swift tests of $p ran no test (no \"Test run with N tests\" or \"Executed N tests\" above 0 in the output)"
@@ -592,8 +599,9 @@ swift_build() {
 swift_limited() {
   local dir="$1" secs="$2"
   shift 2
-  (cd "$dir" && "${lock[@]+"${lock[@]}"}" perl -e '$t=shift; $p=fork; if(!$p){setpgrp(0,0); exec @ARGV} $SIG{ALRM}=sub{kill "TERM",-$p; sleep 5; kill "KILL",-$p; exit 142}; alarm $t; waitpid($p,0); exit($? & 127 ? 128+($? & 127) : $? >> 8)' \
-    "$secs" "$@")
+  # The standard group limiter (scripts/gate/group-run.pl): at the limit it asks the group to stop and kills it as soon as it is gone.
+  # The inline limiter this replaced slept 5 s after its TERM whatever the group did, so every stopped run took the limit + 5 s.
+  (cd "$dir" && "${lock[@]+"${lock[@]}"}" perl "$GS/gate/group-run.pl" "$secs" "$@")
 }
 
 # swift_parse: swiftc -parse on each file of SWIFT_PARSE (the Xcode app's changed files); every one is tried, any failure fails

@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from 'bun:test'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { type FrameOf, type MessageT, newId, newUlid } from '@talos-app/protocol'
+import { type FrameOf, type MessageT, newId, newUlid, sha256Hex } from '@talos-app/protocol'
 import { mkFrame } from '@talos-app/testkit'
 import { type HistoryStore, openHistory } from '../src/history-store.ts'
 import { createSearchService } from '../src/search/install.ts'
@@ -26,14 +26,14 @@ const q = (text: string) =>
     limit: 20,
   }) as unknown as FrameOf<'search.query'>
 const mediaId = (n: number) => `md_${String(n).padStart(26, '0')}`
-const att = (name: string, id: string, size: number) => ({
+const att = (name: string, id: string, text: string) => ({
   media_id: id,
   kind: 'file' as const,
   role: 'attachment' as const,
   mime: 'text/markdown',
   name,
-  size,
-  sha256: 'a'.repeat(64),
+  size: Buffer.byteLength(text),
+  sha256: sha256Hex(text),
 })
 
 test('the word between two files never shows in a snippet or matches a search for talos', async () => {
@@ -58,10 +58,7 @@ test('the word between two files never shows in a snippet or matches a search fo
     format: 'plain',
     via: 'app',
     created_at: new Date().toISOString(),
-    attachments: [
-      att('groceries.md', mediaId(1), texts[0]?.length ?? 0),
-      att('trip.md', mediaId(2), texts[1]?.length ?? 0),
-    ],
+    attachments: [att('groceries.md', mediaId(1), texts[0] ?? ''), att('trip.md', mediaId(2), texts[1] ?? '')],
   } as unknown as MessageT
   s.addMessage(m)
   while (svc.tick());

@@ -2,7 +2,7 @@
 // memory.json. Nothing here ever writes under the agent dir. Logs carry ids and counts only, never names or text.
 import { Database } from 'bun:sqlite'
 import { createHash, randomUUID } from 'node:crypto'
-import { type FSWatcher, lstatSync, rmSync, watch } from 'node:fs'
+import { type FSWatcher, lstatSync, readSync, rmSync, watch } from 'node:fs'
 import {
   buildFtsQuery,
   type FrameOf,
@@ -22,7 +22,7 @@ import { applySqliteTestSeam } from '../sqlite-test-seam.ts'
 import { type MemoryService, ReadError } from '../v2-seams.ts'
 import { loadMemoryConfig, type MemoryConfig, memoryIndexPath, memoryJsonMtime } from './config.ts'
 import { buildGraph, type GraphBody } from './graph.ts'
-import { asText, MemoryScope, readCapped } from './scope.ts'
+import { asText, MemoryScope, type Opened, readCapped } from './scope.ts'
 import { capLinks, extractLinks, resolveLinks, titleOf } from './text.ts'
 
 export const MAX_FILES = 20_000
@@ -50,6 +50,20 @@ type Body<T extends 'memory.listing' | 'memory.file' | 'memory.results'> = Await
 type Info = { size: number; mtimeMs: number; title: string }
 const jsonBytes = (v: unknown) => Buffer.byteLength(JSON.stringify(v), 'utf8')
 const sha256 = (b: Uint8Array) => createHash('sha256').update(b).digest('hex')
+
+/** Digest of the whole open file (the wire's `sha256`), read in chunks; the open already refuses files past the exposure cap. */
+function wholeFileSha(o: Opened): string {
+  const h = createHash('sha256')
+  const chunk = Buffer.alloc(64 * 1024)
+  let at = 0
+  for (;;) {
+    const n = readSync(o.fd, chunk, 0, chunk.length, at)
+    if (n <= 0) break
+    h.update(chunk.subarray(0, n))
+    at += n
+  }
+  return h.digest('hex')
+}
 const mimeOf = (p: string) =>
   /\.(md|markdown)$/i.test(p) ? 'text/markdown' : /\.html?$/i.test(p) ? 'text/html' : 'text/plain'
 const isoOf = (ms: number) => new Date(ms).toISOString()
@@ -704,7 +718,7 @@ export class MemoryBrowser implements MemoryService {
       const raw = readCapped(o, cap)
       const buf = asText(raw, o.size > cap)
       if (!buf) return null
-      this.cache = { key, buf, sha: sha256(buf), fullSize: o.size }
+      this.cache = { key, buf, sha: o.size > cap ? wholeFileSha(o) : sha256(buf), fullSize: o.size }
       return { ...this.cache, abs: o.abs, mtimeMs: o.mtimeMs }
     } catch {
       return null

@@ -79,7 +79,7 @@ public struct DeafWatch: Equatable, Sendable {
   /// Wall-clock times of refused keys (real attempts to press one), the last hour only.
   public private(set) var refusals: [Double] = []
 
-  public init(noticeAfter: Double = 60, needsYouAfter: Double = 600) {
+  public init(noticeAfter: Double = 60, needsYouAfter: Double = 300) {
     self.noticeAfter = noticeAfter
     self.needsYouAfter = needsYouAfter
   }
@@ -253,6 +253,21 @@ extension WorkerNotice {
     let list = parts.count == 1 ? parts[0] : parts.dropLast().joined(separator: ", ") + " and " + parts[parts.count - 1]
     line += " Main handled \(list) while this thread couldn't be reached."
     return line
+  }
+
+  /// The alert the owner gets, on the thread he reads, once a thread has been refused for `DeafWatch.needsYouAfter` (5 minutes): plain
+  /// words, what is wrong and what Talos does meanwhile. Not the quiet line the stuck thread itself got after a minute (#2105: three hours
+  /// of refusals, nobody saw it).
+  public static func deafAlertLine(name: String, id: String, seconds: Double) -> String {
+    "Needs you: Talos has not been able to send anything to the \(deafName(name, id: id)) thread for \(deafSpan(seconds)), because its screen shows something Talos does not recognise. Until it clears, scheduled runs go to Main and your messages to that thread are offered to Main from a card."
+  }
+
+  /// How long a run has lasted, in words that are true: under a minute is said so (a pointer refused tick after tick reaches Needs you in
+  /// about 45 seconds), then whole minutes, "1 minute" in the singular.
+  public static func deafSpan(_ seconds: Double) -> String {
+    guard seconds >= 60 else { return "under a minute" }
+    let m = Int(seconds / 60)
+    return m == 1 ? "1 minute" : "\(m) minutes"
   }
 
   /// The record kind of the "can message again" line.

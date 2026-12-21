@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// gate-reads: apps/web/src/*
 
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'

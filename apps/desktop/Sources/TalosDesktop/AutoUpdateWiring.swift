@@ -180,6 +180,9 @@ extension SupervisorController {
     hooks.restartHelperOnto = { head in sup.status.mainRuntime == .sdk ? .notNeeded : helper.restartIfRunning(for: head) }
     // #1806: a kit put in place by hand leaves the SDK helper on the code it started with; at launch it is kicked onto the kit's head
     hooks.restartStaleHelper = { head in helper.restartIfStale(head: head, record: HelperRecord.read(home: home)) }
+    hooks.kickHelperForSwitch = { head in
+      helper.restartForSwitch(head: head, record: HelperRecord.read(home: home), busy: HelperRecord.sdkBusy(home: home))
+    }
     hooks.helperBusy = { HelperRecord.sdkBusy(home: home) }
     hooks.helperRunsCommit = { head in sup.status.mainRuntime == .sdk && helper.runsCommit(head: head, record: HelperRecord.read(home: home)) }
     hooks.helperStartedAfter = { since in sup.status.mainRuntime == .sdk ? true : helper.startedAfter(Date(timeIntervalSince1970: since)) }
@@ -236,6 +239,7 @@ extension SupervisorController {
     }
     let u = AutoUpdater(options: o, hooks: hooks)
     autoUpdater = u
+    sup.setSdkSwitchPrep { [weak u] in u?.prepareSdkSwitch() ?? .ready }
     sup.setUpdateGate { [weak u] in u?.healthGateOpen() ?? false }
     // every kickstart of the SDK helper is a new start attempt: only its own give-up counts (R1-2), so the ask is stamped at the kick
     helper.beforeKick = { sup.noteSdkStartAsked(startId: SdkMainStop.anyStartId(of: FileManager.default.contents(atPath: home + "/" + SdkMainStop.statusFile))) }

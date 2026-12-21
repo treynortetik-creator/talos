@@ -4,6 +4,12 @@ import type { SocketCtx } from './socket-ctx.ts'
 
 /** A timer may fire this much before the clock says its time (rounding): still a full window. */
 const STABLE_SLACK_MS = 100
+/**
+ * An answer to a keepalive ping counts as "lately" for at least this long, whatever the ping interval: a hidden tab runs its
+ * timers about once a minute, so with the relay's 5 s ping the last pong can be a minute old on a healthy link. It is the
+ * 2.5 x 25 s the check allowed before the relay's ping went to 5 s.
+ */
+const ANSWERED_LATELY_MIN_MS = 62_500
 
 /**
  * The backoff starts over once this socket has stayed up STABLE_MS: a relay that says `ready` and then hangs up must not be
@@ -23,7 +29,8 @@ export function armStable(c: SocketCtx, sock: WebSocket) {
       // timers back for minutes, its keepalive too) and not beyond STABLE_LATE_MAX_MS: hours is a sleep, and proves nothing.
       // "Answered" is the latest keepalive ping's own pong, for a ping sent after this window opened (a pong for an older
       // ping, or any other pong, says nothing about the time since).
-      const answeredLately = c.answeredPingAt >= since && now() - c.answeredAt <= 2.5 * c.pingMs
+      const answeredLately =
+        c.answeredPingAt >= since && now() - c.answeredAt <= Math.max(2.5 * c.pingMs, ANSWERED_LATELY_MIN_MS)
       const onTime = up <= 2 * STABLE_MS || (up <= STABLE_LATE_MAX_MS && answeredLately)
       if (up >= STABLE_MS - STABLE_SLACK_MS && onTime) {
         c.attempt = 0

@@ -31,6 +31,7 @@ import { HOME_WRITE_DENIED } from '../src/guards/rules.ts'
 import { mcpEntry } from '../src/mcp-config.ts'
 import { sayLaunch } from '../src/supervisor/launch-notes.ts'
 import { foldsCase, fsProbe } from '../src/supervisor/worker-policy.ts'
+import { cleanMcpEntry } from '../src/supervisor/worker-spec.ts'
 import { workerPlanner } from '../src/supervisor/workers-wiring.ts'
 import { lockRecord } from './lock-record.ts'
 import { cleanupReleases, sealedRelease } from './supervisor/kit-release-fixture.ts'
@@ -170,7 +171,10 @@ describe('with the lock off, a command that starts another program is kept as th
       }
       const w = world({ lock: false, user: { mcpServers: user } })
       threadPlan(w, { lock: false, allow: ['wrapped', 'helper'] })
-      expect(fileOf(join(w.talosHome, 'workers', 'trip', 'mcp', 'mcp.json')).mcpServers).toEqual(user)
+      // the file always carries Talos's own talos-app server beside the listed ones: nothing else may be added
+      const { 'talos-app': talos, ...rest } = fileOf(join(w.talosHome, 'workers', 'trip', 'mcp', 'mcp.json')).mcpServers
+      expect(talos).toEqual(cleanMcpEntry(fileOf(join(w.agent, '.mcp.json')).mcpServers['talos-app']))
+      expect(rest).toEqual(user)
     },
   )
 })

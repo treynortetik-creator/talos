@@ -267,8 +267,7 @@ struct TmuxUnknownTests {
   }
 
   /// R1-2: a start whose tmux did not answer BEFORE anything was launched is decided again on ticks: nothing runs, so it launches once.
-  // skip: QUARANTINED 2026-12-18, see the .disabled reason; FOLLOWUPS Q-TUK, fixer Lemnos
-  @Test(.disabled("QUARANTINED 2026-12-18: the shim counted new-session == 1 but r.starts was still empty (line ~284) in the 0.1.38 release run on 72aaad3f3, which changes no Swift; the same code passed on cbb59abbf; FOLLOWUPS Q-TUK"))
+  @Test
   func aNotLaunchedStartThatTmuxDidNotAnswerLaunchesOnceWhenNothingRuns() throws {
     let r = try make()
     defer { r.teardown() }
@@ -282,7 +281,8 @@ struct TmuxUnknownTests {
     for _ in 0..<2 { r.sup.tickNow() }
     #expect(shim.count("new-session") == 0 && r.starts.isEmpty, "something was launched on an unknown")
     shim.heal()
-    #expect(r.wait(25) { r.sup.tickNow(); return r.sup.status.childPid != nil }, "\(r.phase()) audit: \(r.audit)")
+    #expect(r.wait(25) { r.sup.tickNow(); return r.sup.status.childPid != nil && r.starts.count == 1 }, "\(r.phase()) audit: \(r.audit)")
+    // childPid is the pane's pid, known as soon as tmux spawns it; the fake agent writes its own start line a little later (fake-claude, FAKE_LOG).
     #expect(shim.count("new-session") == 1 && r.starts.count == 1, "\(r.starts)")
     #expect(r.audit.contains("start_relaunch"), Comment(rawValue: r.audit))
   }

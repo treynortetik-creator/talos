@@ -980,7 +980,7 @@ export const FilesReadFrame = ownerFrame('files.read', {
 })
 /**
  * `kind` text: `text` from `offset`, cut on a code-point boundary, `next_offset` null at the end (or at FILES_TEXT_MAX, with
- * `truncated`). image: `media`, the file uploaded as an attachment. binary: neither (`message` says why). `kind` is an open
+ * `truncated`). image or pdf: `media`, the file uploaded as an attachment. binary: neither (`message` says why). `kind` is an open
  * string: a kind the app does not know shows as binary.
  */
 export const FilesFileFrame = frame('files.file', {

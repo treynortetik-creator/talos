@@ -1,3 +1,4 @@
+// gate-reads: *.ts *.tsx *.mts *.js *.mjs *.cjs *.sh *.yml *.yaml *.pl *.json
 // The owner's rule: nothing is run twice to make it green. A test that fails fails, whichever job runs it (check, fast, the hostile
 // nightly's loud suites, browser, desktop) and in the gate, so a flake is seen and fixed at its cause. On 2026-11-21 the hostile run's
 // Vitest step retried scripts/root-install-v1-gate.test.ts after 862 s and spent another 862 s on it, holding a CI slot for two hours.

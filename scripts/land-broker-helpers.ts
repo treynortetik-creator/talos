@@ -11,13 +11,13 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, expect, vi } from 'vitest'
 import { t as scaled } from '../packages/testkit/src/time-factor.ts'
 import { gateTestEnv } from './gate-test-env'
 import { RULES } from './personal-watch-fixture'
+import { spaceFreeTmp } from './space-free-tmp.ts'
 
 export const here = dirname(fileURLToPath(import.meta.url))
 export const BROKER = join(here, 'land-broker.sh')
@@ -64,7 +64,7 @@ export const T0 = 1_760_000_000 // commit times of the ready refs: older first
 let seed: string | undefined
 
 export function fixture(extraEnv: Record<string, string> = {}) {
-  const T = mkdtempSync(join(tmpdir(), 'lb-'))
+  const T = mkdtempSync(join(spaceFreeTmp(), 'lb-'))
   dirs.push(T)
   const p = (...a: string[]) => join(T, ...a)
   const home = p('home')

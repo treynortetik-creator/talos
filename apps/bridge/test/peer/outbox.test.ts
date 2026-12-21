@@ -5,9 +5,10 @@ import { fakeClock, sleep, t, waitFor } from '@talos-app/testkit'
 import { Bridge } from '../../src/bridge.ts'
 import { loadEnv } from '../../src/config.ts'
 import { createLogger } from '../../src/log.ts'
+import { PEER_RECORD_KEEP_MS } from '../../src/peer/ledger.ts'
 import { PeerService } from '../../src/peer/service.ts'
 import { HARNESS_START_MS } from '../helpers.ts'
-import { type Install, install, linkBoth, memorySecrets, rowsOf, text } from './helpers.ts'
+import { type Install, install, linkBoth, memorySecrets, rowsOf, startOf, text } from './helpers.ts'
 
 // two installs start (the harness's own waits) before a test's own waits begin
 setDefaultTimeout(t(30_000))
@@ -412,4 +413,42 @@ test('a relay that says retry after 0 seconds cannot make a message retry every 
   const row = svc.ledger.outbox(id)!
   expect(row.state).toBe('pending')
   expect(row.next_at - a.clock.now()).toBeGreaterThanOrEqual(60_000)
+})
+
+describe('periodic retention of the peer outbox (#1028)', () => {
+  const bodyCount = (h: Install, state: string) =>
+    (h.bridge.ctx.store.db.query('SELECT COUNT(*) AS n FROM peer_outbox WHERE state = ?').get(state) as { n: number }).n
+
+  test(
+    'the normal poll drops a sent message body once the retention window has passed',
+    async () => {
+      const clock = fakeClock(startOf())
+      a = await install({ clock, to: () => b, bridge: { clock } })
+      b = await install({ to: () => a })
+      await linkBoth(a, b)
+      const svc = a.bridge.ctx.peers!
+      const id = /msg_[0-9A-Z]{26}/.exec(text(await send(a, { text: 'a body that must not outlive the window' })))![0]
+      await waitFor(() => svc.ledger.outbox(id)?.state === 'sent', t(4000), 'delivery')
+      a.clock.set(a.clock.now() + PEER_RECORD_KEEP_MS + 3600_000)
+      await a.bridge.poll()
+      expect(svc.ledger.outbox(id)).toBeUndefined()
+    },
+    HARNESS_START_MS * 2 + t(30_000),
+  )
+
+  test(
+    'a pending message is kept however old it is',
+    async () => {
+      const { a } = await pair()
+      const svc = a.bridge.ctx.peers!
+      a.override = { status: 503 }
+      const id = /msg_[0-9A-Z]{26}/.exec(text(await send(a)))![0]
+      await waitFor(() => (svc.ledger.outbox(id)?.attempts ?? 0) === 1, t(4000), 'first try')
+      a.clock.set(a.clock.now() + PEER_RECORD_KEEP_MS + 3600_000)
+      svc.ledger.prune(a.clock.now()) // the poll itself would first give the old row up; retention must never take a live one
+      expect(svc.ledger.outbox(id)?.state).toBe('pending')
+      expect(bodyCount(a, 'pending')).toBe(1)
+    },
+    HARNESS_START_MS * 2 + t(30_000),
+  )
 })
