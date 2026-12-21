@@ -136,6 +136,7 @@ export class WorkerManager {
       home: d.home,
       post: d.post ?? (async () => 'sent'),
       threadName: (id) => this.known.find((t) => t.id === id)?.name ?? id,
+      defaultThread: d.defaultThread,
       where: (id) =>
         d.where?.(id) ?? {
           attach: `talos-app supervise attach ${id}`,
@@ -253,6 +254,7 @@ export class WorkerManager {
       checkLaunchChanges(this, pending)
       await this.updates.tick(pending) // after the sessions advanced, before workers.json is written
       this.publishIfDue()
+      this.notices.writeDeafFile(this.workers.values(), this.d.wallMs())
     })
   }
 
@@ -819,6 +821,7 @@ export class WorkerManager {
         const busy = await this.slots.isBusy(w)
         this.move(w, busy ? 'busy' : 'live')
         this.cuts.lookedAt(w, busy) // where the turn began, a new turn, the re-run guard
+        await this.notices.deaf.tick(w, () => this.ownerTyping(w.host as WorkerHost)) // the deaf-thread alarm reads the pane while a run is on
         const lookedAt = new Date(this.d.wallMs()).toISOString()
         if (status.turnLook(w, busy, lookedAt)) {
           this.dirty = true // the look that ended the turn (last_turn_at is now): told once, not on the quiet looks after it
@@ -878,8 +881,6 @@ export class WorkerManager {
     await w.host?.close()
   }
 
-  // One look at a worker's pane, for what it says to the owner: the known dialog on a screen still for dialog_settle_s (else
-  // none), or null when the screen could not be read (no screen, no decision).
   private async lookAt(w: WorkerRuntime): Promise<Screen | null> {
     const host = w.host
     if (!host) return null
@@ -954,6 +955,7 @@ export class WorkerManager {
         })
       }
     }
+    if (r.looked) this.notices.deaf.pointer(w.id, w.notes, r.delivered, r.held === 'refused' ? w.host : null) // the deaf-thread alarm
     if (r.delivered) {
       w.idle = activeNow(w.idle, nowMs, this.d.now()) // a pointer is activity
       this.d.audit('worker_pointer', { thread: w.id })

@@ -67,6 +67,8 @@ export type UndoPointRow = {
   ignored_json: string | null
   /** Why a point was not saved, when the owner should be told (snapshot.ts NAMES_DIFFER); null otherwise. */
   why: string | null
+  /** JSON list of the files the point left out for having a second name; null/absent when none. */
+  linked_json?: string | null
 }
 
 export type PruneOpts = {
@@ -81,7 +83,8 @@ export type PruneOpts = {
   gitTimeoutMs?: number
 }
 
-const COLS = 'message_id, thread_id, turn, kind, root, ref, commit_id, path, state, created_at, ignored_json, why'
+const COLS =
+  'message_id, thread_id, turn, kind, root, ref, commit_id, path, state, created_at, ignored_json, why, linked_json'
 
 export class UndoPoints {
   constructor(private readonly db: Database) {
@@ -90,6 +93,8 @@ export class UndoPoints {
     addColumnIfMissing(db, 'undo_points', 'ignored_json', 'TEXT')
     // why a point was not saved, when the card should say (rows from before it have none)
     addColumnIfMissing(db, 'undo_points', 'why', 'TEXT')
+    // the files a point left out because they have a second name (snapshot.ts withSecondName): JSON list, null when none
+    addColumnIfMissing(db, 'undo_points', 'linked_json', 'TEXT')
   }
 
   /**
@@ -109,7 +114,7 @@ export class UndoPoints {
       .join(', ')
     this.db
       .query(
-        `INSERT INTO undo_points (${COLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO undo_points (${COLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(message_id) DO UPDATE SET ${set}
          WHERE ? OR excluded.state = 'ready' OR undo_points.state != 'ready'`,
       )
@@ -128,7 +133,8 @@ export class UndoPoints {
         ready && s.kind === 'git' && s.ignored?.every((f) => s.ignoredStats && Object.hasOwn(s.ignoredStats, f))
           ? ignoredJson(s.ignoredStats ?? {}, s.ignoredIncomplete === true, s.ignoredSkipped ?? []) // the paths are its keys: each kept once
           : null,
-        s.state === 'not_saved' && s.why === NAMES_DIFFER ? NAMES_DIFFER : null, // only a reason the card names
+        s.state === 'not_saved' && (s.why === NAMES_DIFFER || s.show) ? s.why : null, // only a reason the card names
+        ready && s.linked?.length ? JSON.stringify(s.linked) : null,
         opts.replace ? 1 : 0,
       )
   }
@@ -328,6 +334,27 @@ export async function releasePoint(row: PointLocation, o: ReleaseOpts): Promise<
 const FRESH_DIR = /^[A-Za-z0-9_-]{1,100}\.r-[0-9a-f]{8}$/
 const FRESH_TURN = /^[A-Za-z0-9_-]{1,100}(\.part-[0-9a-f]{8})?$/
 const SWEEP_LIMIT = 1000
+const PLAIN_THREAD = /^[A-Za-z0-9_-]{1,100}$/
+const PART_NAME = /^[A-Za-z0-9_-]{1,100}\.part-[0-9a-f]{8}$/
+
+/**
+ * Removes the half-made copies (<turn>.part-<hex>) a crash left in one thread's folder: a copy is written under that name
+ * and renamed into place when whole, so a name like it is never a point. Only folders of that exact shape in a real folder
+ * directly under the store; run under the same lock as the rest of the sweep.
+ */
+async function sweepParts(dir: string): Promise<number> {
+  if (!(await lstat(dir).catch(() => undefined))?.isDirectory() || (await realpath(dir).catch(() => '')) !== dir)
+    return 0
+  let removed = 0
+  for (const entry of (await readdir(dir).catch(() => [] as string[])).slice(0, SWEEP_LIMIT)) {
+    if (!PART_NAME.test(entry)) continue
+    const part = join(dir, entry)
+    if (!(await lstat(part).catch(() => undefined))?.isDirectory()) continue
+    await discardPartialCopy(part).catch(() => undefined)
+    if (!existsSync(part)) removed++
+  }
+  return removed
+}
 
 /**
  * Removes the fresh copies no row names: <store>/<thread>.r-<hex>/<turn> left by a crash between the copy and its row.
@@ -345,6 +372,10 @@ export async function sweepFreshCopies(points: UndoPoints, undoDir: string): Pro
   const names = await readdir(store).catch(() => [] as string[])
   let removed = 0
   for (const name of names.slice(0, SWEEP_LIMIT)) {
+    if (PLAIN_THREAD.test(name)) {
+      removed += await sweepParts(join(store, name))
+      continue
+    }
     if (!FRESH_DIR.test(name)) continue
     const dir = join(store, name)
     if (!(await lstat(dir).catch(() => undefined))?.isDirectory()) continue

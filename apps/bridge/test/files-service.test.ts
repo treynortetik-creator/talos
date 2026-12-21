@@ -815,6 +815,28 @@ describe('a character straddling the preview cap', () => {
     }
   }
 
+  test('a cap inside the very first character gives an empty preview, not a broken byte', async () => {
+    put('t.txt', 'ééé')
+    svc = make({ textChunk: 8, textMax: 1 })
+    const r = await svc.read({ thread_id: T, path: 't.txt', offset: 0 })
+    expect(r.text ?? '').toBe('')
+    expect(r.text ?? '').not.toContain('\uFFFD')
+    expect(r.truncated).toBe(true)
+  })
+
+  test('a run of continuation bytes is not UTF-8: the cap stays, the back-off is at most 3 bytes', async () => {
+    // 0x41 then five 0x80: the cap at byte 4 sits in a run longer than any character
+    put('t.txt', Buffer.from([0x41, 0x80, 0x80, 0x80, 0x80, 0x80]))
+    svc = make({ textChunk: 8, textMax: 4 })
+    const r = await svc.read({ thread_id: T, path: 't.txt', offset: 3 })
+    // the cap kept at 4: the one byte from 3 to 4 is read (a broken byte shows as U+FFFD), nothing past it
+    expect(r.text).toBe('\uFFFD')
+    expect(r.next_offset ?? null).toBeNull()
+    expect(r.truncated).toBe(true)
+    const head = await svc.read({ thread_id: T, path: 't.txt', offset: 0 })
+    expect(Buffer.byteLength((head.text ?? '').replaceAll('\uFFFD', '\x80'), 'latin1')).toBeLessThanOrEqual(4)
+  })
+
   test('an ASCII file of exactly the cap is shown whole and is not truncated', async () => {
     put('t.txt', 'a'.repeat(20))
     svc = make({ textChunk: 8, textMax: 20 })

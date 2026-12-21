@@ -257,9 +257,12 @@ struct TmuxUnknownTests {
     r.tmuxBin = shim.path
     r.makeSupervisor()
     try coldStartConfirmed(r)
+    // A read of the cold start that stalls past the deadline on a busy Mac writes the same "start_pane_unreadable ... launched=no"
+    // line before any crash (Q-TUK2, 2026-12-21): only a line written after the crash is the respawn's.
+    let before = r.audit.count
     FileManager.default.createFile(atPath: r.stateDir + "/crash-now", contents: Data())
-    #expect(r.wait(40) { r.audit.contains("start_pane_unreadable") }, "\(r.phase()) audit: \(r.audit)")
-    #expect(r.audit.contains("launched=yes"), Comment(rawValue: r.audit))
+    #expect(r.wait(40) { r.audit.dropFirst(before).contains("start_pane_unreadable") }, "\(r.phase()) audit: \(r.audit)")
+    #expect(r.audit.dropFirst(before).contains("launched=yes"), Comment(rawValue: r.audit))
     #expect(!r.audit.contains("restart_failed") && !r.audit.contains("start_failed"), Comment(rawValue: r.audit))
     let pane = realPanePid(r)
     #expect(r.wait(30) { r.sup.tickNow(); return r.sup.status.childPid == pane && pane != nil }, "\(r.phase()) audit: \(r.audit)")

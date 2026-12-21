@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { CHILD_GRACE_MS, stillRunning, waitChild } from './child-wait.ts'
+import { bytesToName, nameBytes } from './undo/names.ts'
 
 export type RunResult = { code: number; out: string }
 /** What a caller may ask of one run: a time limit, and a whole environment for the command (none: it inherits this process's). */
@@ -29,12 +30,20 @@ export type AsyncRunResult = { code: number; stdout: string; stderr: string; sto
 export type AsyncRunOpts = {
   env?: Record<string, string | undefined>
   signal?: AbortSignal
-  /** Written to the command's stdin, which is then closed (none: stdin is empty). */
+  /** Written to the command's stdin, which is then closed (none: stdin is empty). A name holding escaped bytes (undo/names.ts) is written as those bytes. */
   input?: string
+  /** stdout is read as bytes: each byte that is not valid UTF-8 comes back as an escape (undo/names.ts), never a replacement character. */
+  bytes?: true
   /** Stop the command once stdout holds more than `nuls` NUL bytes or more than `bytes` characters (a long -z list). */
   stopAt?: { nuls: number; bytes: number }
 }
 export type RunAsync = (cmd: string[], cwd: string, opts?: AsyncRunOpts) => Promise<AsyncRunResult>
+
+/** The same runner with stdout read as bytes (`bytes`): for a command that lists file names. */
+export const withBytes =
+  (run: RunAsync): RunAsync =>
+  (cmd, cwd, opts) =>
+    run(cmd, cwd, { ...opts, bytes: true })
 
 /**
  * runCommand without blocking the event loop, with its own environment and an abort signal that kills the command.
@@ -52,13 +61,15 @@ export function runCommandAsync(cmd: string[], cwd: string, opts: AsyncRunOpts =
       })
       if (opts.input !== undefined) {
         child.stdin?.on('error', () => {}) // a command that exits without reading: its exit code says what happened
-        child.stdin?.end(opts.input)
+        child.stdin?.end(nameBytes(opts.input))
       }
     } catch (e) {
       resolve({ code: 127, stdout: '', stderr: (e as Error).message })
       return
     }
     let stdout = ''
+    const raw: Buffer[] = [] // bytes mode: decoded once at the end, so a name is never cut between two reads
+    let rawSize = 0
     let stderr = ''
     let done = false
     let nuls = 0
@@ -69,14 +80,24 @@ export function runCommandAsync(cmd: string[], cwd: string, opts: AsyncRunOpts =
       clearTimeout(hard)
       child.stdout?.destroy()
       child.stderr?.destroy()
+      if (opts.bytes) stdout = bytesToName(Buffer.concat(raw))
       resolve({ code, stdout: stdout.replace(/\n$/, ''), stderr: stderr.trim(), ...(stopped ? { stopped: true } : {}) })
     }
-    child.stdout?.setEncoding('utf8').on('data', (d: string) => {
-      stdout += d
+    if (!opts.bytes) child.stdout?.setEncoding('utf8')
+    child.stdout?.on('data', (c: string | Buffer) => {
+      let d = ''
+      if (opts.bytes) {
+        raw.push(c as Buffer)
+        rawSize += (c as Buffer).length
+        for (let i = (c as Buffer).indexOf(0); i !== -1; i = (c as Buffer).indexOf(0, i + 1)) nuls++
+      } else {
+        d = c as string
+        stdout += d
+      }
       const cap = opts.stopAt
       if (!cap) return
-      for (let i = d.indexOf('\0'); i !== -1; i = d.indexOf('\0', i + 1)) nuls++
-      if (nuls > cap.nuls || stdout.length > cap.bytes) {
+      if (!opts.bytes) for (let i = d.indexOf('\0'); i !== -1; i = d.indexOf('\0', i + 1)) nuls++
+      if (nuls > cap.nuls || (opts.bytes ? rawSize : stdout.length) > cap.bytes) {
         if (stillRunning(child)) child.kill()
         finish(0, true)
       }

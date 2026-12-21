@@ -72,8 +72,8 @@ public enum OsSandboxMcpHarden {
       last = m.range.location + m.range.length
     }
     out += ns.substring(from: last)
-    if let nested { return .why("its default for \(nested) holds a \"$\"") }
-    if let missing { return .why("it names \(missing), which is not set") }
+    if let nested { return .why("its default for \(safeName(nested, "a variable")) holds a \"$\"") }
+    if let missing { return .why("it names \(safeName(missing, "a variable")), which is not set") }
     if out.contains("$") { return .why("it holds a \"$\" that Talos cannot fill in") }
     return .value(out)
   }
@@ -183,8 +183,6 @@ public enum OsSandboxMcpHarden {
   private static let envDropped: Set<String> = ["DEVELOPER_DIR", "SDKROOT"]
   private static let envFamilies = try? NSRegularExpression(
     pattern: #"^(?:NODE_|PYTHON|LD_|DYLD_|BASH_ENV\z|ENV\z|PATH\z|HOME\z|XDG_|npm_config_|UV_|PIP_|BUN_|DENO_|GIT_|PERL5LIB\z|RUBY|JAVA_TOOL_OPTIONS\z)"#, options: [.caseInsensitive])
-  /// What a launcher path may not hold: a character the shell Claude Code runs a headersHelper line with would read (whitespace is checked besides).
-  private static let launcherShellChars = CharacterSet(charactersIn: ";&|<>$`\\\"'*?(){}[]!#~")
   private static let pythonName = try? NSRegularExpression(pattern: #"^python[0-9.]*\z"#)
   private static let shellDashC = try? NSRegularExpression(pattern: #"^-[A-Za-z]*c"#)
   private static let awkName = try? NSRegularExpression(pattern: #"^(?:awk|gawk|mawk|nawk)\z"#)
@@ -372,9 +370,10 @@ public enum OsSandboxMcpHarden {
       env = e
     }
     for k in env.keys.sorted(by: { Array($0.utf16).lexicographicallyPrecedes(Array($1.utf16)) }) where !envDropped.contains(k) {
-      guard env[k] is String else { return .why("its env \(k) is not text") }
-      if test(envFamilies, k) { return .why("its env sets \(k), which changes what runs") }
-      if !test(envShape, k) { return .why("its env sets \(k), which is not a name Talos lets through") }
+      let label = safeName(k, "an env name")
+      guard env[k] is String else { return .why(label == k ? "its env \(k) is not text" : "an env value is not text") }
+      if test(envFamilies, k) { return .why("its env sets \(label), which changes what runs") }
+      if !test(envShape, k) { return .why("its env sets \(label), which is not a name Talos lets through") }
     }
     guard case .env(let caches) = ctx.caches else {
       if case .why(let w) = ctx.caches { return .why(w) }
@@ -388,6 +387,15 @@ public enum OsSandboxMcpHarden {
     for (k, v) in caches { merged[k] = v }
     out["env"] = merged
     return .ok(out)
+  }
+
+  /// A name from the owner's own file (an env key, a `${VAR}`) as it may appear in a line the owner is told: only a plain identifier (`^[A-Za-z_][A-Za-z0-9_]{0,63}$`),
+  /// else `fallback`. The text is the owner's, so it may be a token, a path or a line break.
+  static func safeName(_ s: String, _ fallback: String) -> String {
+    let u = Array(s.utf8)
+    func letter(_ c: UInt8) -> Bool { (c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A) || c == 0x5F }
+    guard let f = u.first, u.count <= 64, letter(f), u.allSatisfy({ letter($0) || ($0 >= 0x30 && $0 <= 0x39) }) else { return fallback }
+    return s
   }
 
   private static func under(_ p: String, _ d: String) -> Bool { d == "/" || OsSandboxFolder.under(p, d) }
@@ -416,12 +424,12 @@ public enum OsSandboxMcpHarden {
       if let bad = argProblem(a, python: false, ctx) ?? pieceProblem(a, ctx) { return .why(bad) }
     }
     // run through Talos's launcher, so the helper gets the same TMPDIR and no DEVELOPER_DIR or SDKROOT (Claude Code gives a helper its own environment);
-    // Claude Code reads the line with a shell, so a launcher path it would split or read cannot be used
-    if ctx.launcher.unicodeScalars.contains(where: { launcherShellChars.contains($0) }) || ctx.launcher.contains(where: \.isWhitespace) {
-      return .why("its headersHelper cannot run through Talos’s launcher (its path has a character a shell reads)")
-    }
+    // Claude Code reads the line with a shell, so each word is written as ShellLine does (a plain space in a path: one single-quoted word); a shell mark is a reason
+    if ShellLine.quote(ctx.launcher) == nil || ShellLine.quote(ctx.mcpCwd) == nil { return .why("the Talos folder’s path has a character Talos can’t run safely") }
+    let quoted = ([ctx.launcher, ctx.mcpCwd, "--", real] + rest).compactMap(ShellLine.quote)
+    if quoted.count != rest.count + 4 { return .why("its headersHelper uses a shell character Talos can’t run safely") }
     var out = def
-    out["headersHelper"] = ([ctx.launcher, ctx.mcpCwd, "--", real] + rest).joined(separator: " ")
+    out["headersHelper"] = quoted.joined(separator: " ")
     return .ok(out)
   }
 

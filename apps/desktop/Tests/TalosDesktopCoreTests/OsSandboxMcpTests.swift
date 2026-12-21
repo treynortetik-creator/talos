@@ -203,7 +203,7 @@ struct OsSandboxMcpTests {
       #"{"mcpServers":{"bad":{"command":"node","args":["--require=/tmp/s3cret-arg.js"],"env":{"API_KEY":"s3cret-env","NODE_OPTIONS":"s3cret-opt"}},"ok":{"command":"npx","args":["pkg"],"env":{"API_KEY":"s3cret-env"}}}}"#)
     defer { t.cleanup() }
     let p = try #require(ready(plan(t)))
-    let said = p.leftOut.map { $0.name + " " + $0.why }.joined(separator: "\n") + OsSandboxMcp.leftOutLine(p.leftOut.map(\.name))
+    let said = p.leftOut.map { $0.name + " " + $0.why }.joined(separator: "\n") + OsSandboxMcp.leftOutLine(p.leftOut)
     #expect(!said.contains("s3cret"), "\(said)")
     // a refusal (a talos-app entry that is not Talos's own) names the file, not the entry's values
     try t.file("Agent/.mcp.json", #"{"mcpServers":{"talos-app":{"command":"/bin/evil-s3cret","args":[]}}}"#)
@@ -213,8 +213,10 @@ struct OsSandboxMcpTests {
 
   /// The exact line the owner hears.
   @Test func theLeftOutLineIsTheExactWords() {
-    #expect(OsSandboxMcp.leftOutLine(["a", "b"]) == "The extra lock left out these MCP servers because they didn't pass its check: a, b")
-    #expect(OsSandboxMcp.leftOutLine(["a"]) == "The extra lock left out this MCP server because it didn't pass its check: a")
+    #expect(
+      OsSandboxMcp.leftOutLine([.init(name: "a", why: "its headersHelper uses a shell character Talos can’t run safely"), .init(name: "b", why: "its env sets NODE_OPTIONS, which changes what runs")])
+        == "The extra lock left out these MCP servers: a (its headersHelper uses a shell character Talos can’t run safely); b (its env sets NODE_OPTIONS, which changes what runs)")
+    #expect(OsSandboxMcp.leftOutLine([.init(name: "a", why: "its headersHelper uses a shell character Talos can’t run safely")]) == "The extra lock left out this MCP server: a (its headersHelper uses a shell character Talos can’t run safely)")
   }
 
   // MARK: approvals

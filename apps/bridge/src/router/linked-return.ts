@@ -45,7 +45,6 @@ export async function tellSender(d: LinkedReturnDeps, sender: string, target: st
     if (!lead || r?.to !== 'worker') return await postSystemNotice(ctx, text, { thread: from, toAgent: true, handoff })
     const id = newId('m')
     const ts = new Date(ctx.clock.now()).toISOString()
-    await postSystemNotice(ctx, text, { thread: from, id, handoff })
     const now = ctx.clock.now()
     const cold = r.cold
     const row: RouteRow = {
@@ -56,8 +55,11 @@ export async function tellSender(d: LinkedReturnDeps, sender: string, target: st
       deadline_at: now + (cold ? CLAIM_DEADLINE_COLD_MS : CLAIM_DEADLINE_MS),
       cold,
     }
+    // The route (and so the deadline) goes in BEFORE the note is stored and sent: a crash or a slow send can never leave a note
+    // with no deadline, and the lead can read it the moment the row shows (read_inbound needs the route).
     const fresh = d.store.addRoute(row)
     if (fresh) d.arm(row) // a lead that never takes it falls back to main at the deadline, as for any routed message
+    await postSystemNotice(ctx, text, { thread: from, id, handoff })
     d.wake(lead)
     if (cold && fresh) startRow(ctx, lead, now)
   } catch (e) {

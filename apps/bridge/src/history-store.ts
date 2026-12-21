@@ -34,7 +34,7 @@ CREATE INDEX IF NOT EXISTS messages_seq ON messages(thread_id, seq);
 CREATE INDEX IF NOT EXISTS messages_noseq ON messages(thread_id, ord) WHERE seq IS NULL;
 -- previousOwnerAt: the owner's last row in a thread before a time
 CREATE INDEX IF NOT EXISTS messages_author_time ON messages(thread_id, author, created_at);
--- files.sent (files/sent.ts): every thread's messages newest first, read in index order, never sorted per page
+-- pruneOld: the retention delete is a range on created_at; files.sent no longer reads this one (it walks messages_instant)
 CREATE INDEX IF NOT EXISTS messages_time ON messages(created_at, id);
 -- files.sent: the same walk by instant (created_at may carry any UTC offset), so order and cursor never sort per page
 CREATE INDEX IF NOT EXISTS messages_instant ON messages(julianday(created_at), id);

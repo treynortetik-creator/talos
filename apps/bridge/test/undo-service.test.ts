@@ -21,7 +21,6 @@ import { join } from 'node:path'
 import { fakeClock } from '@talos-app/testkit'
 import { nullLogger } from '../src/log.ts'
 import { processStartTime } from '../src/proc-identity.ts'
-import { runCommandAsync } from '../src/run-command.ts'
 import { RestoringRoots } from '../src/undo/busy.ts'
 import { sweepFreshCopies, UndoPoints } from '../src/undo/points.ts'
 import { UNDO_HOLD_MS, UndoService } from '../src/undo/service.ts'
@@ -606,9 +605,18 @@ describe('fresh copies never leak', () => {
 
   test('a fresh copy that fails leaves no empty folder of its own', async () => {
     const undoDir = fresh('store')
-    const run = async (cmd: string[], cwd: string, opts?: Parameters<typeof runCommandAsync>[2]) =>
-      /(^|\/)cp$/.test(cmd[0] ?? '') ? { code: 1, stdout: '', stderr: 'no space' } : runCommandAsync(cmd, cwd, opts)
-    const s = await snapshotFolder({ folder: plain(), thread: 'trip', turn: 'm_1', undoDir, env, fresh: true, run })
+    const afterCopy = () => {
+      throw new Error('no space')
+    }
+    const s = await snapshotFolder({
+      folder: plain(),
+      thread: 'trip',
+      turn: 'm_1',
+      undoDir,
+      env,
+      fresh: true,
+      afterCopy,
+    })
     expect(s.state).toBe('not_saved')
     expect(freshDirs(undoDir)).toEqual([])
   })

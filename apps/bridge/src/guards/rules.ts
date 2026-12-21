@@ -243,6 +243,8 @@ export const HOME_NEVER = [
   // the secret store's folder on a computer with no keyring (secrets/store.ts): values sit in files here; a session goes through
   // `talos-app peer ...`, never the raw file
   'secrets',
+  // the undo copy store (undo/snapshot.ts): copies of folders, written and read only by the bridge; a turn never reads it
+  'undo',
   ...SIGNIN_NEVER,
   ...SUPERVISOR_NEVER,
   SDK_LOGIN_ENV,
@@ -354,6 +356,7 @@ export const HOME_WRITE_DENIED = [
   'secret-backend',
   'secrets',
   'python', // the app's own python: every hook runs it; read and run, never write (pip too: pip-guard.ts)
+  'undo', // the undo copy store: a planted copy would be restored into the owner's folder; only the bridge writes it
   // the supervisor's worker events (worker-lifecycle/event-log.ts) and their one older file: the bridge acts on each line
   'worker-events.jsonl',
   'worker-events.jsonl.1',

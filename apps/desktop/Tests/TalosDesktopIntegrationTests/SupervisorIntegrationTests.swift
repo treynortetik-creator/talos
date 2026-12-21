@@ -257,13 +257,12 @@ struct SupervisorIntegrationTests {
     #expect(r.wait(5) { r.crashPosts.count == 1 })
   }
 
-  // skip: QUARANTINED 2026-12-15, failed (tmux) in the Delphi nightly, passes 3/3 alone (#1753); FOLLOWUPS Q-SWN, fixer Lemnos
-  @Test(.disabled("quarantined 2026-12-15: load flake; FOLLOWUPS Q-SWN"), arguments: bothHosts)
+  @Test(arguments: bothHosts)
   func resumeMissingStopsAndKeepsTheIdUntilTheOwnerChooses(kind: HostKind) throws {
     let r = try Rig(kind, scenario: "resume-missing.sh", session: confirmedSession)
     defer { r.teardown() }
     r.start()
-    #expect(r.wait(10) { stopReason(r.phase()) == .resumeMissing(Rig.sessionId) }, "\(r.phase())")
+    #expect(r.wait(10) { stopReason(r.phase()) == .resumeMissing(Rig.sessionId) }, "\(r.phase()) audit: \(r.audit)")
     usleep(800_000)
     #expect(r.starts.count == 1, "never restarted")
     #expect(r.config.session.id == Rig.sessionId, "never replaced on its own")

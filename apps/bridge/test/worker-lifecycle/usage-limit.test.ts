@@ -52,6 +52,7 @@ describe('a usage limit never starts a session, and an owner’s stop at a limit
       'supervisor/main-request.ts',
       'supervisor/main.ts', // Main's own needs_you; a usage menu there only HOLDS Main's hang restart (main.ts)
       'supervisor/usage-limit.ts',
+      'worker-lifecycle/deaf-notices.ts', // only clears the field (a deaf flag has no reset moment)
       'worker-lifecycle/worker-notices.ts',
       'worker-lifecycle/worker-status.ts',
     ])

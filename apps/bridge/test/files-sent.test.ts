@@ -140,6 +140,26 @@ describe('files.sent', () => {
     }
   })
 
+  test('a cursor whose time is not an instant is refused like any other bad cursor', () => {
+    const bad = Buffer.from(JSON.stringify({ at: 'not-a-date', id: 'm_x', i: 0 })).toString('base64url')
+    expect(() => decodeCursor(bad)).toThrow(ReadError)
+    const { svc } = setup()
+    expect(() => svc.list(ask({}, { cursor: bad }))).toThrow(ReadError)
+  })
+
+  test('messages_time stays: the retention delete (pruneOld) is a range on it, and without it a full scan', () => {
+    const { store } = setup()
+    const plan = (sql: string) => {
+      const q = store.db.prepare(`EXPLAIN QUERY PLAN ${sql}`)
+      try {
+        return (q.all('x') as { detail: string }[]).map((r) => r.detail).join('\n')
+      } finally {
+        q.finalize()
+      }
+    }
+    expect(plan('DELETE FROM messages WHERE created_at < ?')).toContain('messages_time')
+  })
+
   test('a store opened on an older history without the instant index gets it', () => {
     const path = join(tempHome(), 'old.sqlite')
     const old = new HistoryStore(path)

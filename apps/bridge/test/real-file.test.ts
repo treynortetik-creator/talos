@@ -463,16 +463,26 @@ const FOLDER_ONLY: Record<string, string[]> = {
   // under the real root, so a link on the way is refused, never followed)
   // the start-up sweep's fresh-copy FOLDER (lstat says a directory first): a linked folder is skipped, never followed (#644)
   'undo/points.ts': [
+    "if (!(await lstat(dir).catch(() => undefined))?.isDirectory() || (await realpath(dir).catch(() => '')) !== dir)",
     "if ((await realpath(dir).catch(() => '')) !== dir) continue",
     "import { lstat, readdir, realpath, rm, rmdir } from 'node:fs/promises'",
   ],
   'undo/restore.ts': [
     'realpath,',
     'const realRoot = await realpath(root).catch(() => undefined)',
-    'if (!st?.isDirectory() || (await realpath(at).catch(() => undefined)) !== join(realRoot, d)) continue',
+    "const real = await realpath(fsPath(at), { encoding: 'buffer' }).catch(() => undefined)",
+  ],
+  // the snapshot root FOLDER: a descriptor's /proc path must sit under it
+  'undo/snapshot-copy.ts': [
+    "import { chmod, lstat, mkdir, open, readdir, readlink, realpath, symlink, utimes } from 'node:fs/promises'",
+    "const destReal = (await realpath(destB, { encoding: 'buffer' })) as Buffer",
+  ],
+  'undo/snapshot-stage.ts': [
+    "import { lstat, mkdir, open, readlink, realpath, rename, unlink } from 'node:fs/promises'",
+    'const realRoot = await realpath(root)',
   ],
   'undo/snapshot.ts': [
-    'realpath,',
+    "import { chmod, copyFile, lstat, mkdtemp, readdir, realpath, rename, rm, rmdir, stat, utimes } from 'node:fs/promises'",
     'const real = await realpath(folder)',
     'return await realpath(abs)',
     'root = await realpath(folder)',

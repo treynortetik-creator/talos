@@ -163,7 +163,7 @@ extension WorkerManager {
     let names = plan.leftOut.map { $0.name }
     audit("mcp_left_out thread=\(id) servers=\(names.joined(separator: ", "))")
     if OsSandboxLaunch.firstLeftOut(talosHome: options.talosHome, names: names) {
-      tell(id, slot: \.lockNote, kind: "mcp left out", OsSandboxMcp.leftOutLine(names))
+      tell(id, slot: \.lockNote, kind: "mcp left out", OsSandboxMcp.leftOutLine(plan.leftOut))
     }
   }
 

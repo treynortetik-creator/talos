@@ -26,7 +26,7 @@ public enum OsSandbox {
     "bridge.env", "mod.key", "apps/catalog.json", "auto-update", "enroll-pending", "bridge.key", "bridge.key.next", "bridge.key.prev",
     "bridge.key.replaced", "bridge.key.undone", "join-keys", "guards", "tripwire.json", "tripwire.writing", "devices.json", "screen", "config.json", "owner-folders.json", "agent-request.json", "mcp-added.json",
     "permission-mode-request.json", "main-restart-check.json", "nyx-agents.json", "nyx-agents-seen.json", "last-good", "config-history", "relay-connect.json", "relay-auto.json",
-    "relay-connect-refs", "relay-redeploy-request.json", "relay-redeploy-result.json", "join.swap", "join.lock", "run/shell.sock", "run/shell-seen.json", "run/chat.sock", "run/chat-token", "run/chat-device.json", "secret-backend", "secrets", "python",
+    "relay-connect-refs", "relay-redeploy-request.json", "relay-redeploy-result.json", "join.swap", "join.lock", "run/shell.sock", "run/shell-seen.json", "run/chat.sock", "run/chat-token", "run/chat-device.json", "secret-backend", "secrets", "python", "undo",
     "worker-events.jsonl", "worker-events.jsonl.1", "supervisor.lock", "sdk-host", "sdk-host-requests", "terminal-flips.json",
     "desktop-settings-handoff.json", "desktop-settings-handoff.json.taken", // the Mac app's settings hand-off (the bridge writes it, the app applies it) and its take-aside name
     "desktop-session-handoff.json", "desktop-session-handoff.json.taken", // the session-id hand-off (the SDK host writes it) and its take-aside name: a leftover is applied
@@ -40,6 +40,7 @@ public enum OsSandbox {
     "guards", "guards.json", "tripwire.json", "tripwire.writing",
     "agent-request.json", "mcp-added.json", "permission-mode-request.json", "main-restart-check.json", "relay-redeploy-request.json", "relay-redeploy-result.json",
     "secrets",
+    "undo", // the undo copy store: folder copies only the bridge reads and writes
     "signin.json", "signin-answer.json", "signin-app.json", "signin-answer.json.taken",
     "supervisor-control", "supervisor-stopped", "restart-proofs-used.json", "restart-proof-mark.json", "restart-actor.json", "run/main-sdk-wake", "run/main-sdk-turn", "run/main-sdk-switch", "run/main-sdk-switch-first", "run/main-sdk-switch-told", "run/main-app-pane", "run/main-sdk-live", "run/talos-helper-record.json", "run/talos-main-agents.json", "run/talos-main-sdk-fellback", "run/main-command", "run/main-command-answer", "run/mcp-signin-needs", "run/mcp-signin-thread-needs", "run/mcp-signin-raised",
     "sdk-host/login-env.json", "workers",
@@ -60,7 +61,7 @@ public enum OsSandbox {
   static var preflightNames: [String] {
     // the shell socket is a socket whenever the app is open, and the app alone makes it; the app's own python copy is a folder the app
     // makes on first run, so it is not walked either (guards/os-sandbox.ts PREFLIGHT_NAMES)
-    denyWriteNames.filter { $0 != dirName && $0 != "workers" && $0 != "run/shell.sock" && $0 != "run/chat.sock" && $0 != "python" } + ["workers/_hook"]
+    denyWriteNames.filter { $0 != dirName && $0 != "workers" && $0 != "run/shell.sock" && $0 != "run/chat.sock" && $0 != "python" && $0 != "undo" } + ["workers/_hook"]
   }
 
   /// The launch is refused: a path cannot be resolved, so nothing is emitted for it.

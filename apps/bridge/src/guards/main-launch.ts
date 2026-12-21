@@ -171,8 +171,8 @@ export type MainLaunch = {
   unlocked?: true
   /** config.json could not be read: why, and which way the lock was kept (audited either way; only a lock kept on has a `note`). */
   unreadable?: { why: string; keptOn: boolean }
-  /** With the lock on: what Talos's own MCP file for Main holds. `leftOut`: names of servers that did not pass the check (never a command or a value). */
-  mcp?: { leftOut: string[]; notes: string[] }
+  /** With the lock on: what Talos's own MCP file for Main holds. `leftOut`: names of servers that did not pass the check (never a command or a value); `left`: the same servers with the plain reason each was left out. */
+  mcp?: { leftOut: string[]; left: Array<{ name: string; why: string }>; notes: string[] }
   /** The lock is on, but that could not be written down as the last good reading: a later damaged config.json would read as off (audit it). */
   notRecorded?: true
 }
@@ -275,7 +275,14 @@ export function mainLaunchArgs(args: string[], talosHome: string, given: LaunchI
   let pieces: OsSandboxPieces | undefined
   let lockDeny: string[] = []
   let mcp:
-    | { flags: string[]; args: string[]; leftOut: string[]; notes: string[]; recheck: () => string | null }
+    | {
+        flags: string[]
+        args: string[]
+        leftOut: string[]
+        left: Array<{ name: string; why: string }>
+        notes: string[]
+        recheck: () => string | null
+      }
     | undefined
   if (sandboxOn) {
     // the lock's own files (its MCP file, its launcher) are protected from Main's file tools by the guards' deny rules: with none, Main does not start
@@ -348,6 +355,7 @@ export function mainLaunchArgs(args: string[], talosHome: string, given: LaunchI
       flags: ['--strict-mcp-config', `--mcp-config=${planned.plan.configPath}`],
       args: fold.args,
       leftOut: planned.plan.leftOut.map((l) => l.name),
+      left: planned.plan.leftOut,
       notes: fold.warnings,
       recheck: mcpRecheck(planned.plan.configPath, planned.plan.configJSON, mcpLauncherPath(talosHome)),
     }
@@ -361,7 +369,7 @@ export function mainLaunchArgs(args: string[], talosHome: string, given: LaunchI
           recheck: () => osSandboxRecheck(talosHome, io.cwd ?? process.cwd())() ?? mcp?.recheck() ?? null,
         }
       : {}),
-    ...(mcp ? { mcp: { leftOut: mcp.leftOut, notes: mcp.notes } } : {}),
+    ...(mcp ? { mcp: { leftOut: mcp.leftOut, left: mcp.left, notes: mcp.notes } } : {}),
     ...(note ? { note } : {}),
     ...(pathRulesOff ? { once: [PATH_EDIT_OFF_LINE] } : {}),
     ...(unreadable ? { unreadable } : {}),

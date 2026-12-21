@@ -888,7 +888,9 @@ describe('review: servers left out of a list-less thread are audited and told on
     const first = threadPlan(w, { lock: true, audit: (e, f) => said.push(`${e} ${JSON.stringify(f)}`) })
     expect(said.join('\n')).toContain('mcp_left_out')
     expect(said.join('\n')).toContain('onceonlybad')
-    expect(first.lockNote).toBe("The extra lock left out this MCP server because it didn't pass its check: onceonlybad")
+    expect(first.lockNote).toBe(
+      'The extra lock left out this MCP server: onceonlybad (its command starts another program from its arguments)',
+    )
     expect(first.mcpLeftOut).toBeUndefined()
     expect(threadPlan(w, { lock: true }).lockNote).toBeUndefined()
   })

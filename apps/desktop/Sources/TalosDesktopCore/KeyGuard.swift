@@ -201,11 +201,11 @@ public enum KeyGuard {
       return dialogLive(rows, kind) ? nil : Refusal("not_\(kind.rawValue)")
     case .interrupt:
       if let r = boxRefusal(escaped: all, rows: rows, holds: .empty) { return r }
-      if selectUp(rows) { return Refusal("prompt_on_pane") }
+      if selectUp(rows) || dialogUpAboveBox(rows) { return Refusal("prompt_on_pane") }
       return MainStall.hasWorkingLine(rows: rows) ? nil : Refusal("not_working")
     case .interruptBlank:
       if let r = boxRefusal(escaped: all, rows: rows, holds: .empty) { return r }
-      if selectUp(rows) { return Refusal("prompt_on_pane") }
+      if selectUp(rows) || dialogUpAboveBox(rows) { return Refusal("prompt_on_pane") }
       return MainStall.hasWorkingLine(rows: rows) ? Refusal("working_line") : nil
     case .pane(let b):
       // the live screen read whole, and the same one the offer was made for
@@ -279,6 +279,13 @@ public enum KeyGuard {
     try! NSRegularExpression(pattern: #"^\s*❯\s*\d+[.)]\s"#),
     try! NSRegularExpression(pattern: #"^\s*(?:Esc to cancel|Enter to (?:select|confirm)|↑/↓ to navigate)"#, options: [.caseInsensitive]),
   ]
+
+  /// A dialog or select drawn above Claude's box, whatever the status row under it says (#2105 R2-1 review, R1-1): an Escape (`.interrupt`,
+  /// `.interruptBlank`) would deny a permission still waiting above the box, so it is refused on any such frame, Main's plain row included.
+  static func dialogUpAboveBox(_ rows: [String]) -> Bool {
+    guard let box = PointerTyper.inputBox(rows: rows) else { return false }
+    return dialogAbove(rows, top: box.lowerBound - 1)
+  }
 
   /// A dialog or select drawn in the same frame as the box, above its top rule (`top`): `DialogMatcher.liveDialog` takes a dialog followed
   /// by a box as one quoted in the conversation, so this reads the marks a live one has and the reply's text does not: a selector row with

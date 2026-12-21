@@ -27,6 +27,7 @@ import { constants } from 'node:fs'
 import { link, lstat, open, readFile, readlink, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { ensureDir } from '../fsutil.ts'
+import { fsPath } from './names.ts'
 
 /** One ignored file as a record keeps it: its size, with its digest, or (over a bound) its inode and ctime, or nothing more. */
 export type IgnoredStat = [size: number] | [size: number, digest: string] | [size: number, ino: string, ctimeNs: string]
@@ -111,7 +112,7 @@ export async function digestOf(
   budget: DigestBudget,
 ): Promise<string | undefined | typeof OVER_BOUND> {
   if (st.isSymbolicLink()) {
-    const to = await readlink(abs, { encoding: 'buffer' }).catch(() => undefined)
+    const to = await readlink(fsPath(abs), { encoding: 'buffer' }).catch(() => undefined)
     return to && mac(key, 'link', to)
   }
   // a FIFO, socket, device: nothing in it to have been copied elsewhere, only its kind to compare
@@ -119,7 +120,9 @@ export async function digestOf(
   if (st.size === 0) return mac(key, 'file') // nothing to read, so nothing to open
   if (st.size > DIGEST_MAX_FILE || st.size > budget.left) return OVER_BOUND
   budget.left -= st.size // reserved before any await, so files read side by side stay within the total
-  const fh = await open(abs, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => undefined)
+  const fh = await open(fsPath(abs), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(
+    () => undefined,
+  )
   if (!fh) return undefined
   try {
     const fst = await fh.stat()
@@ -142,7 +145,7 @@ export async function digestOf(
 
 /** The inode and ctime (ns, as text: they do not fit a double) of the file at `abs` now, when its size is still `size`. */
 async function inodeAndCtime(abs: string, size: number): Promise<{ ino: string; ctimeNs: string } | undefined> {
-  const st = await lstat(abs, { bigint: true }).catch(() => undefined)
+  const st = await lstat(fsPath(abs), { bigint: true }).catch(() => undefined)
   return st && st.size === BigInt(size) ? { ino: String(st.ino), ctimeNs: String(st.ctimeNs) } : undefined
 }
 
@@ -176,7 +179,7 @@ export async function compareToRecord(
   was: IgnoredStat,
   budget: DigestBudget,
 ): Promise<'same' | 'changed' | 'unknown'> {
-  const st = await lstat(abs).catch(() => undefined)
+  const st = await lstat(fsPath(abs)).catch(() => undefined)
   if (!st) return 'changed'
   if (st.size !== was[0]) return 'changed'
   if (was.length === 3) {

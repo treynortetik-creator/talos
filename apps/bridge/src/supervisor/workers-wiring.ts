@@ -714,11 +714,12 @@ export function workerPlanner(given: PlannerInputs) {
       if (!isAgentFolder) systemPrompt = threadSystemPrompt(i, p, folder, loaded, promptToken, sharedOk, stateFence)
       const argv = [spec.program, ...spec.args]
       // servers the lock left out of the file: audited, and told once per run per set (as Main's are), with a list or without
-      const leftNames = mcp?.locked ? (mcp.leftOut ?? []).map((l) => l.name) : []
+      const left = mcp?.locked ? (mcp.leftOut ?? []) : []
+      const leftNames = left.map((l) => l.name)
       let leftNote: string | undefined
       if (leftNames.length > 0 && !p.dry) {
         audit?.('mcp_left_out', { thread: p.thread.id, servers: leftNames.join(', ') })
-        if (claimLeftOut(leftNames)) leftNote = mcpLeftOutLine(leftNames)
+        if (claimLeftOut(leftNames)) leftNote = mcpLeftOutLine(left)
       }
       // stored path edit rules left out while the lock is on: told once per run, as the left-out servers are
       const pathOff =

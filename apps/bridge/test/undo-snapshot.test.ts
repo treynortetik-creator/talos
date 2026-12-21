@@ -19,14 +19,13 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
-import { type AsyncRunOpts, type RunAsync, runCommandAsync } from '../src/run-command.ts'
+import { type AsyncRunOpts, runCommandAsync } from '../src/run-command.ts'
 import {
   IGNORED_RELIST_MS,
   type IgnoredCache,
   NAMES_DIFFER,
   newProbeName,
   PROBE_PREFIX,
-  relinkCopy,
   snapshotFolder,
 } from '../src/undo/snapshot.ts'
 
@@ -548,13 +547,13 @@ describe('snapshotFolder: a folder that is not git', () => {
     writeFileSync(join(d, 'A.txt'), 'upper\n')
     writeFileSync(join(d, 'a.txt.lower'), 'lower\n')
     const store = fresh('store')
-    const collapsing: RunAsync = async (cmd, cwd, opts) => {
-      const r = await runCommandAsync(cmd, cwd, opts)
-      const part = cmd.at(-1) as string
-      if (r.code === 0 && part.includes('.part-')) rmSync(join(part, 'a.txt.lower'))
-      return r
-    }
-    const s = await snap({ folder: d, thread: 'main', turn: 'm_11', undoDir: store, run: collapsing })
+    const s = await snap({
+      folder: d,
+      thread: 'main',
+      turn: 'm_11',
+      undoDir: store,
+      afterCopy: (part) => rmSync(join(part, 'a.txt.lower')),
+    })
     expect(s).toMatchObject({ state: 'not_saved', kind: 'copy', why: NAMES_DIFFER })
     expect(readdirSync(join(store, 'main'))).toEqual([]) // neither the copy nor its .part is left
   })
@@ -562,13 +561,14 @@ describe('snapshotFolder: a folder that is not git', () => {
   test('names that cannot be compared (a folder unreadable after the copy): not saved, and no copy is left', async () => {
     const d = plain()
     const store = fresh('store')
-    const locking: RunAsync = async (cmd, cwd, opts) => {
-      const r = await runCommandAsync(cmd, cwd, opts)
-      if (r.code === 0 && (cmd.at(-1) as string).includes('.part-')) chmodSync(join(d, 'sub'), 0o000)
-      return r
-    }
     try {
-      const s = await snap({ folder: d, thread: 'main', turn: 'm_13', undoDir: store, run: locking })
+      const s = await snap({
+        folder: d,
+        thread: 'main',
+        turn: 'm_13',
+        undoDir: store,
+        afterCopy: () => chmodSync(join(d, 'sub'), 0o000),
+      })
       expect(s).toMatchObject({ state: 'not_saved', kind: 'copy' })
       expect(s.state === 'not_saved' && s.why).not.toBe(NAMES_DIFFER)
       expect(readdirSync(join(store, 'main'))).toEqual([])
@@ -577,25 +577,25 @@ describe('snapshotFolder: a folder that is not git', () => {
     }
   })
 
-  // skip: root can remove a file from a read-only directory, so it cannot reproduce the cleanup failure.
-  test.skipIf(process.getuid?.() === 0)('a restore temp in a read-only folder leaves no partial copy', async () => {
+  test('a restore temp in a read-only folder is not copied, the folder keeps its mode, and the temp is left alone', async () => {
     const d = fresh('plain')
     const store = fresh('store')
-    const copies = join(store, 'main')
     const folder = join(d, 'sub')
     const temp = join(folder, '.talos-restore-0123456789ab')
     mkdirSync(folder)
     writeFileSync(temp, 'half a restore')
+    writeFileSync(join(folder, 'kept'), 'kept')
     chmodSync(folder, 0o555)
     try {
       const s = await snap({ folder: d, thread: 'main', turn: 'm_1', undoDir: store })
-      expect(s).toMatchObject({ state: 'not_saved', kind: 'copy' })
-      expect(readdirSync(copies)).toEqual([])
+      if (s.state !== 'ready' || s.kind !== 'copy') throw new Error(JSON.stringify(s))
+      expect(readdirSync(join(s.path, 'sub'))).toEqual(['kept'])
+      expect(statSync(join(s.path, 'sub')).mode & 0o777).toBe(0o555)
       expect(readFileSync(temp, 'utf8')).toBe('half a restore')
       expect(statSync(folder).mode & 0o777).toBe(0o555)
     } finally {
       chmodSync(folder, 0o755)
-      for (const entry of readdirSync(copies)) chmodSync(join(copies, entry, 'sub'), 0o755)
+      chmodSync(join(store, 'main', 'm_1', 'sub'), 0o755)
     }
   })
 
@@ -618,7 +618,7 @@ describe('snapshotFolder: a folder that is not git', () => {
     expect(readFileSync(join(s.path, 'a.txt'), 'utf8')).toBe('a\n') // a clone, not a link
   })
 
-  test('hard-linked names are still one file in the saved copy (BSD cp alone writes each name as its own file)', async () => {
+  test('hard-linked names are left out of the saved copy (#2111: a second name may be a file the turn could not read)', async () => {
     const d = plain()
     writeFileSync(join(d, 'current'), 'before')
     linkSync(join(d, 'current'), join(d, 'alias'))
@@ -627,58 +627,9 @@ describe('snapshotFolder: a folder that is not git', () => {
     writeFileSync(join(d, 'solo'), 'alone')
     const s = await snap({ folder: d, thread: 'main', turn: 'm_link', undoDir: fresh('store') })
     if (s.state !== 'ready' || s.kind !== 'copy') throw new Error(`expected a copy, got ${JSON.stringify(s)}`)
-    const ino = (p: string) => statSync(join(s.path, p)).ino
-    expect({
-      one: ino('current') === ino('alias') && ino('alias') === ino('deep/third'),
-      nlink: statSync(join(s.path, 'alias')).nlink,
-      solo: statSync(join(s.path, 'solo')).nlink,
-    }).toEqual({ one: true, nlink: 3, solo: 1 })
-  })
-
-  test('relinkCopy links only names whose copy holds the same bytes, and leaves the rest', async () => {
-    const live = fresh('live')
-    const copy = fresh('copy')
-    writeFileSync(join(live, 'a'), 'same')
-    linkSync(join(live, 'a'), join(live, 'b'))
-    linkSync(join(live, 'a'), join(live, 'c'))
-    for (const [n, text] of [
-      ['a', 'same'],
-      ['b', 'same'],
-      ['c', 'written while the copy ran'],
-    ] as const)
-      writeFileSync(join(copy, n), text)
-    await relinkCopy(live, copy)
-    const ino = (n: string) => statSync(join(copy, n)).ino
-    expect({
-      ab: ino('a') === ino('b'),
-      c: ino('c') === ino('a'),
-      cText: readFileSync(join(copy, 'c'), 'utf8'),
-    }).toEqual({
-      ab: true,
-      c: false,
-      cText: 'written while the copy ran',
-    })
-    expect(readdirSync(copy).sort()).toEqual(['a', 'b', 'c']) // no temp name left
-  })
-
-  test('relinkCopy links the names in a read-only folder too, and gives the folder its mode back (Opus R1-4)', async () => {
-    const live = fresh('live-ro')
-    const copy = fresh('copy-ro')
-    for (const d of [live, copy]) mkdirSync(join(d, 'ro'))
-    writeFileSync(join(live, 'ro', 'a'), 'same')
-    linkSync(join(live, 'ro', 'a'), join(live, 'ro', 'b'))
-    for (const n of ['a', 'b']) writeFileSync(join(copy, 'ro', n), 'same')
-    chmodSync(join(copy, 'ro'), 0o555)
-    try {
-      await relinkCopy(live, copy)
-      const ino = (n: string) => statSync(join(copy, 'ro', n)).ino
-      expect({ linked: ino('a') === ino('b'), mode: statSync(join(copy, 'ro')).mode & 0o777 }).toEqual({
-        linked: true,
-        mode: 0o555,
-      })
-    } finally {
-      chmodSync(join(copy, 'ro'), 0o755)
-    }
+    expect(['current', 'alias', 'deep/third'].map((p) => existsSync(join(s.path, p)))).toEqual([false, false, false])
+    expect(statSync(join(s.path, 'solo')).nlink).toBe(1)
+    expect([...(s.linked ?? [])].sort()).toEqual(['alias', 'current', 'deep/third'])
   })
 
   test('git missing from PATH: the folder is treated as not git', async () => {

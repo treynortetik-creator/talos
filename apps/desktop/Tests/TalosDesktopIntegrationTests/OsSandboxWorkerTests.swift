@@ -203,7 +203,7 @@ struct OsSandboxWorkerTests {
     r.mgr.startTicking()
     try r.wake("trip")
     #expect(r.wait(10) { r.state("trip") == "live" }, "\(r.why("trip"))")
-    let line = "The extra lock left out this MCP server because it didn't pass its check: badone"
+    let line = "The extra lock left out this MCP server: badone (its command is not an absolute path or a program on a safe PATH)"
     #expect(r.wait(10) { log.all.contains { $0.text == line } }, "\(log.all)")
     #expect(r.lines(audit).filter { $0.hasSuffix("mcp_left_out thread=trip servers=badone") }.count == 1, "\(r.lines(audit))")
     // a fresh start of the same thread: audited again, not told again

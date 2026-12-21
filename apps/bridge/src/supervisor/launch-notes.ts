@@ -17,9 +17,9 @@ export function claimLeftOut(names: readonly string[]): boolean {
   return true
 }
 
-/** The one plain line for servers the extra lock left out (names only, never a command or a value). */
-export const mcpLeftOutLine = (names: readonly string[]): string =>
-  `The extra lock left out ${names.length === 1 ? 'this MCP server' : 'these MCP servers'} because ${names.length === 1 ? 'it' : 'they'} didn't pass its check: ${names.join(', ')}`
+/** The one plain line for servers the extra lock left out: each by name with its reason (one of Talos's own fixed sentences: at most a flag or a variable name in it, never a path, a command or a value). */
+export const mcpLeftOutLine = (left: ReadonlyArray<{ name: string; why: string }>): string =>
+  `The extra lock left out ${left.length === 1 ? 'this MCP server' : 'these MCP servers'}: ${left.map((l) => `${l.name} (${l.why})`).join('; ')}`
 
 /** Whether the extra lock is applied to Main's current launch: false while it runs with the owner's own `--settings` (sayLaunch sets it). */
 export const mainLock = { applied: true }
@@ -68,7 +68,7 @@ export function sayLaunch(
   const out = r.mcp?.leftOut ?? []
   if (out.length > 0) {
     d.audit('mcp_left_out', { servers: out.join(', ') })
-    if (claimLeftOut(out)) d.tell?.({ kind: 'lock_note', text: mcpLeftOutLine(out) })
+    if (claimLeftOut(out)) d.tell?.({ kind: 'lock_note', text: mcpLeftOutLine(r.mcp?.left ?? []) })
   }
   for (const n of r.mcp?.notes ?? []) d.audit('mcp_flags_folded', { why: n })
 }

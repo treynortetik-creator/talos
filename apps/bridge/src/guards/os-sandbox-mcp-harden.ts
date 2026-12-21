@@ -12,6 +12,7 @@ import { accessSync, constants, statSync } from 'node:fs'
 import { basename, delimiter, isAbsolute, join } from 'node:path'
 import { CACHE_ENV } from '../lead/settings.ts'
 import { realFileSync } from '../real-file.ts'
+import { quoteWord } from './command-line.ts'
 import { foldName, inWritable, realOf, under } from './os-sandbox-folder.ts'
 import { downloadProblem } from './os-sandbox-mcp-download.ts'
 import {
@@ -87,6 +88,10 @@ export const launcherText = (): string =>
 
 // ---- ${VAR} -------------------------------------------------------------------------------------------------------------------
 
+/** A name from the owner's own file (an env key, a `${VAR}`) as it may appear in a line the owner is told: only a plain identifier, else `fallback`. The text is the owner's, so it may be a token, a path or a line break. */
+export const safeName = (s: string, fallback: string): string =>
+  /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(s) ? s : fallback
+
 const VAR = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g
 
 /**
@@ -110,8 +115,8 @@ export function expandVars(
     missing ??= name
     return ''
   })
-  if (nested !== null) return { why: `its default for ${nested} holds a "$"` }
-  if (missing !== null) return { why: `it names ${missing}, which is not set` }
+  if (nested !== null) return { why: `its default for ${safeName(nested, 'a variable')} holds a "$"` }
+  if (missing !== null) return { why: `it names ${safeName(missing, 'a variable')}, which is not set` }
   if (value.includes('$')) return { why: 'it holds a "$" that Talos cannot fill in' }
   return { value }
 }
@@ -403,9 +408,10 @@ function stdio(def: Json, ctx: HardenCtx): { def: Json } | { why: string } {
   if (!env) return { why: 'its env is not a table' }
   for (const [k, v] of Object.entries(env)) {
     if (ENV_DROPPED.has(k)) continue
-    if (typeof v !== 'string') return { why: `its env ${k} is not text` }
-    if (ENV_FAMILIES.test(k)) return { why: `its env sets ${k}, which changes what runs` }
-    if (!ENV_SHAPE.test(k)) return { why: `its env sets ${k}, which is not a name Talos lets through` }
+    const label = safeName(k, 'an env name')
+    if (typeof v !== 'string') return { why: label === k ? `its env ${k} is not text` : 'an env value is not text' }
+    if (ENV_FAMILIES.test(k)) return { why: `its env sets ${label}, which changes what runs` }
+    if (!ENV_SHAPE.test(k)) return { why: `its env sets ${label}, which is not a name Talos lets through` }
   }
   if (!('env' in ctx.caches)) return { why: ctx.caches.why }
   return {
@@ -450,10 +456,13 @@ function remote(def: Json, ctx: HardenCtx): { def: Json } | { why: string } {
     if (bad) return { why: bad }
   }
   // run through Talos's launcher, so the helper gets the same TMPDIR and no DEVELOPER_DIR or SDKROOT (Claude Code gives a helper its own environment);
-  // Claude Code reads the line with a shell, so a launcher path it would split or read cannot be used
-  if (/[\s;&|<>$`\\"'*?(){}[\]!#~]/.test(ctx.launcher))
-    return { why: 'its headersHelper cannot run through Talos’s launcher (its path has a character a shell reads)' }
-  return { def: { ...def, headersHelper: [ctx.launcher, ctx.mcpCwd, '--', real, ...rest].join(' ') } }
+  // Claude Code reads the line with a shell, so each word is written as ShellLine does (a plain space in a path: one single-quoted word); a shell mark is a reason
+  if (quoteWord(ctx.launcher) === undefined || quoteWord(ctx.mcpCwd) === undefined)
+    return { why: 'the Talos folder’s path has a character Talos can’t run safely' }
+  const words = [ctx.launcher, ctx.mcpCwd, '--', real, ...rest].map(quoteWord)
+  if (words.some((w) => w === undefined))
+    return { why: 'its headersHelper uses a shell character Talos can’t run safely' }
+  return { def: { ...def, headersHelper: words.join(' ') } }
 }
 
 const fill = (v: unknown, env: HardenCtx['env']): { value: unknown } | { why: string } => {

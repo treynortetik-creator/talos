@@ -194,6 +194,21 @@ describe('the undo card', () => {
     expect(UndoCardPayload.parse(card.payload)).toMatchObject({ message_id: id, kind: 'git', root: r })
   })
 
+  // skip: APFS refuses a name that is not valid UTF-8 (EILSEQ), so this cannot be set up on macOS
+  test.skipIf(process.platform === 'darwin')(
+    'a new file whose name is not valid UTF-8 is never put in the Delete box: it is kept, and counted as kept',
+    async () => {
+      const { hh, r, id } = await setup()
+      writeFileSync(Buffer.from(`${r}/n\xefw.txt`, 'latin1'), 'made by the turn\n') // a Latin-1 name: its text in the box could not name its bytes
+      const card = await propose(hh, id)
+      const del = card.fields.find((f) => f.key === 'delete')
+      expect(del?.value.split('\n').sort()).toEqual(['made.txt', 'mine.txt'])
+      expect(card.body).toContain('New since then (3)')
+      expect(card.body).toContain('1 more did not fit in the box and are kept')
+      expect(UndoCardPayload.parse(card.payload)).toMatchObject({ message_id: id })
+    },
+  )
+
   test('approved: the files come back, only the listed new files go, and the card is done', async () => {
     const { hh, r, id } = await setup()
     const card = await propose(hh, id)

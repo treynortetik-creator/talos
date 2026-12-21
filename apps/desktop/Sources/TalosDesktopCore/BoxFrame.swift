@@ -116,6 +116,45 @@ public enum BoxFrame {
   static let oldRecorderRow = try! NSRegularExpression(
     pattern: #"^(?:Opus|Sonnet|Haiku|Fable|Claude)(?: [A-Za-z0-9 .()+\-]{0,32})? \| 7d: (?:100|[1-9]?[0-9])%\z"#)
 
+  /// Main's own status line (the kit's statusline.py main(), the lines that print `" | ".join(out)`: the model's display name, the ten-cell bar
+  /// of the context used (`"█" * filled + "░" * (10 - filled)`, then ` N%`, N clamped to 0..100), `7d: N%` when the plan reports one, and
+  /// `handoff: <age>` (`%dm`, `%dh` or `%dd`, after memory/HANDOFF.md; dropped when that file is missing, so the handoff part is optional)): `Sonnet 5.5 | ██████████ 100% | handoff: 2d`, real in
+  /// real-2.1.346-suggestion and real-2.1.346-login. The model is any display name (a letter first, then at most 31 of [A-Za-z0-9 .()+-]). It is
+  /// the first part of its row, read like Talos's own row (`readRowDetailed`: the context parts and the tip slot may follow it, nothing else)
+  /// and counts as the one recorder row under the box (`strangeRowDetail`). Cut at the pane's edge it ends in "…" (`mainRowCut`) and is then the
+  /// whole row. The bar is required (a model alone is no Main row) with all ten cells, and a handoff part needs its number and unit: a row without them (`handoff: soon`, nine cells) is no
+  /// Main row (#2105 R2-1: every Main frame was refused as `row_under_box`). ASCII digits and `\z`, as `talosStatusLine`. box-frame.ts, the same.
+  static let mainStatusRow = try! NSRegularExpression(
+    pattern: #"^[A-Za-z][A-Za-z0-9 .()+\-]{0,31} \| (?=█*░* )[█░]{10} (?:100|[1-9]?[0-9])%(?: \| 7d: (?:100|[1-9]?[0-9])%)?(?: \| handoff: [0-9]{1,4}[smhd])?\z"#)
+  static let mainHeadCut = try! NSRegularExpression(
+    pattern: #"^[A-Za-z][A-Za-z0-9 .()+\-]{0,31} \| (?=█*░* )[█░]{10} (?:100|[1-9]?[0-9])%([^\n]*)\z"#)
+  static let mainSevenDay = try! NSRegularExpression(pattern: #"^(?:100|[1-9]?[0-9])%"#)
+  static let mainHandoffAge = try! NSRegularExpression(pattern: #"^[0-9]{1,4}[smhd]?\z"#)
+  static let mainDigits3 = try! NSRegularExpression(pattern: #"^[0-9]{0,3}\z"#)
+
+  /// What may follow the percentage in a Main row cut at the edge: the start of ` | 7d: N%` and ` | handoff: N<unit>`, as the generator prints them.
+  static func mainTailStart(_ t: String) -> Bool {
+    let h = " | handoff: ", sv = " | 7d: "
+    func handoff(_ r: String) -> Bool {
+      h.hasPrefix(r) || (r.hasPrefix(h) && matches(mainHandoffAge, String(r.dropFirst(h.count))))
+    }
+    if t.isEmpty || handoff(t) || sv.hasPrefix(t) { return true }
+    guard t.hasPrefix(sv) else { return false }
+    let rest = String(t.dropFirst(sv.count))
+    if let m = mainSevenDay.firstMatch(in: rest, range: NSRange(location: 0, length: (rest as NSString).length)) {
+      return handoff((rest as NSString).substring(from: m.range.length))
+    }
+    return matches(mainDigits3, rest)
+  }
+
+  static func mainRowCut(_ p: String) -> Bool {
+    guard p.hasSuffix("…") else { return false }
+    let head = String(p.dropLast())
+    let n = (head as NSString).length
+    guard let m = mainHeadCut.firstMatch(in: head, range: NSRange(location: 0, length: n)), m.numberOfRanges > 1 else { return false }
+    return mainTailStart((head as NSString).substring(with: m.range(at: 1)))
+  }
+
   /// The whole of `s` matches `r`: a match that stops short of the end (ICU's `$` before a final line break) is no match.
   static func matches(_ r: NSRegularExpression, _ s: String) -> Bool {
     let n = (s as NSString).length
@@ -332,11 +371,13 @@ public enum BoxFrame {
     if claudeParts(ps) { return .row(RowReading(kind: .claude, unknown: [], notice: notice)) }
     let first = jsTrim(ps[0])
     let current = matches(talosStatusLine, first)
-    let ours = current || matches(oldRecorderRow, first)
+    // Main's own status line (`mainStatusRow`): read like the old row, which opens no unknown part, and with the current row's tip slot
+    let main = !current && (matches(mainStatusRow, first) || (ps.count == 1 && mainRowCut(first)))
+    let ours = current || main || matches(oldRecorderRow, first)
     let rest = Array(ps.dropFirst())
     if ours && claudeParts(rest) { return .row(RowReading(kind: .recorder, unknown: [], notice: notice)) }
     // Claude Code's rotating tip at the right end of Talos's own row (the voice tip of 2.1.353, real-2.1.353-voice-tip): `tipSlot`
-    if tip && current && tipSlot(raw, first: first, rest: rest) { return .row(RowReading(kind: .recorder, unknown: [], notice: notice)) }
+    if tip && (current || main) && tipSlot(raw, first: first, rest: rest) { return .row(RowReading(kind: .recorder, unknown: [], notice: notice)) }
     // only a mode head seen in the captures, or Talos's current row, opens unknown parts. A mode head of the general mode-part shape
     // that is not one of them: the row reads exactly (refused), and the head's shape is audited
     let head = matches(modeHead, first)
@@ -369,7 +410,7 @@ public enum BoxFrame {
   static let tipPartsMax = 2
   static let tipShape = try! NSRegularExpression(pattern: #"^[A-Za-z0-9 /+.:,\-%()&'…]+\z"#)
   static let tipWords = try! NSRegularExpression(
-    pattern: #"(?<![A-Za-z0-9])(?:yes|no|ok|y|n|enter|press|return|allow|deny|always|approve|reject|accept|trust|cancel|esc|continue|submit|select|proceed|talos)(?![A-Za-z0-9])"#, options: [.caseInsensitive])
+    pattern: #"(?<![A-Za-z0-9])(?:yes|no|ok|y|n|enter|press|return|allow|deny|always|approve|reject|accept|trust|cancel|esc|continue|submit|select|proceed|talos|confirm|keep|discard|overwrite|abort|run|retry|skip)(?![A-Za-z0-9])"#, options: [.caseInsensitive])
 
   static func tipPart(_ p: String) -> Bool {
     let t = jsTrim(p)

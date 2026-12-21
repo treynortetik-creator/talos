@@ -168,7 +168,8 @@ export type FakeWorkerPortOptions = {
   updates?: {
     on?: () => boolean | null
     governor?: () => string | null
-    defaultThread?: string
+    /** null: config.json cannot be read (the supervisor's defaultThread() returns null) */
+    defaultThread?: string | null
     release?: () => string | null
   }
   /** Where a session's transcript is (none: not found). */
@@ -267,7 +268,7 @@ export function fakeWorkerPort(base: FakeClock, o: FakeWorkerPortOptions) {
         ? {
             restartOnUpdate: o.updates.on ?? (() => true),
             updateGovernor: o.updates.governor ?? (() => 'ok'),
-            defaultThread: () => o.updates?.defaultThread ?? 'general',
+            defaultThread: () => (o.updates?.defaultThread === undefined ? 'general' : o.updates.defaultThread),
             releaseId: o.updates.release ?? (() => 'r1'),
           }
         : {}),

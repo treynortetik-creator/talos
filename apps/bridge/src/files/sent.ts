@@ -45,6 +45,7 @@ export function decodeCursor(c: string): Pos {
       v &&
       typeof v.at === 'string' &&
       v.at.length <= 40 &&
+      !Number.isNaN(Date.parse(v.at)) &&
       typeof v.id === 'string' &&
       v.id.length <= 64 &&
       Number.isInteger(v.i) &&
@@ -80,7 +81,8 @@ export class FilesSentService {
     if (filters.from === 'agent') where.push(`m.author != 'owner'`)
     // as times, not text: a filter may carry an offset or no milliseconds
     if (filters.after) {
-      // a text bound a day wider than the exact one lets the index stop the walk; the exact test is on the time
+      // two tests: the text bound (a day wider than the exact one, as an offset can shift the text by up to 14 hours) only
+      // narrows the rows; the walk on messages_instant is stopped by the exact test on the instant
       where.push('m.created_at >= ?', 'julianday(m.created_at) >= julianday(?)')
       args.push(new Date(Date.parse(filters.after) - DAY_MS).toISOString(), filters.after)
     }

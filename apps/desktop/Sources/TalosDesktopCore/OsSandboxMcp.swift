@@ -313,9 +313,10 @@ public enum OsSandboxMcp {
 
   // MARK: Main
 
-  /// The words for servers the lock left out: the one plain line the owner and the audit log get (names only, never a command or a value).
-  public static func leftOutLine(_ names: [String]) -> String {
-    "The extra lock left out \(names.count == 1 ? "this MCP server" : "these MCP servers") because \(names.count == 1 ? "it" : "they") didn't pass its check: \(names.joined(separator: ", "))"
+  /// The words for servers the lock left out: the one plain line the owner gets, each server by name with the reason it was left out. A reason is one of
+  /// Talos's own fixed sentences (at most a flag or a variable name in it, never a path, a command or a value).
+  public static func leftOutLine(_ left: [LeftOut]) -> String {
+    "The extra lock left out \(left.count == 1 ? "this MCP server" : "these MCP servers"): \(left.map { "\($0.name) (\($0.why))" }.joined(separator: "; "))"
   }
 
   /// The owner line for an --mcp-config file in a folder a session can write: it is not read, whatever it holds.

@@ -52,7 +52,7 @@ export type SetupOptions = {
   updates?: {
     on?: () => boolean | null
     governor?: () => string | null
-    defaultThread?: string
+    defaultThread?: string | null
     release?: () => string | null
   }
   procTable?: () => WorkerProc[] | null
@@ -148,6 +148,7 @@ export function setup(o: SetupOptions = {}) {
   }
   return {
     m,
+    clock,
     lifecycle,
     setPlan: fake.setPlan,
     setEnv: (on: boolean) => {

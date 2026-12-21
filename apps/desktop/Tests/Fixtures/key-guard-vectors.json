@@ -147,10 +147,10 @@
     "real-2.1.325-status/todo-busy-60.txt": ["box-empty"],
     "real-2.1.346-main/main-devchannel-pane.txt": ["dev_channels"],
     "real-2.1.346-main/main-fullscreen-notice-pane.txt": [],
-    "real-2.1.346-login/renewed-line-scrolled-out.txt": [],
-    "real-2.1.346-login/renewed-stale-line-recovered.txt": [],
+    "real-2.1.346-login/renewed-line-scrolled-out.txt": ["box-empty"],
+    "real-2.1.346-login/renewed-stale-line-recovered.txt": ["box-empty"],
     "real-2.1.346-login/cold-resume-18s.txt": [],
-    "real-2.1.346-login/cold-resume-scrollback-tail.txt": [],
+    "real-2.1.346-login/cold-resume-scrollback-tail.txt": ["box-empty"],
     "real-dev-channels/dev-channels-capture.txt": ["dev_channels"],
     "real-first-start-2.1.322/api-key.txt": [],
     "real-first-start-2.1.322/login-method.txt": [],
@@ -178,8 +178,8 @@
     "real-2.1.332-ask-tabs/tab2.txt": [],
     "real-2.1.332-ask-tabs/tab3-after-typed.txt": [],
     "real-2.1.332-ask-tabs/tab3.txt": [],
-    "real-2.1.329/after-esc-working.txt": [],
-    "real-2.1.329/after-question-answered.txt": [],
+    "real-2.1.329/after-esc-working.txt": ["box-empty"],
+    "real-2.1.329/after-question-answered.txt": ["box-empty"],
     "real-2.1.329/askuser-field-focused.txt": [],
     "real-2.1.329/askuser-select.txt": [],
     "real-2.1.329/bash-permission.txt": [],
@@ -1838,6 +1838,475 @@
           "  ⏸ manual mode on"
         ],
         "box_empty": true
+      },
+      {
+        "name": "issue 2105 R2-1: Main's own status row (real, 2.1.346 suggestion)",
+        "rows": ["  Sonnet 5.5 | ██████████ 100% | handoff: 2d", "  ⏸ manual mode on"],
+        "box_empty": true
+      },
+      {
+        "name": "issue 2105 R2-1: Main's row alone",
+        "rows": ["  Sonnet 5.5 | ██████████ 100% | handoff: 2d"],
+        "box_empty": true
+      },
+      {
+        "name": "issue 2105 R2-1: Main's row with the 7d reading (real, 2.1.346 login)",
+        "rows": ["  Haiku 5.5 | ███░░░░░░░ 36% | 7d: 0% | handoff: 17h"],
+        "box_empty": true
+      },
+      {
+        "name": "issue 2105 R2-1: Main's row with a 1-digit countdown",
+        "rows": [
+          "  Sonnet 5.5 | ██████████ 100% | handoff: 2d                                        5% until auto-compact",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": true
+      },
+      {
+        "name": "issue 2105 R2-1: Main's row with a 2-digit countdown",
+        "rows": [
+          "  Sonnet 5.5 | ██████████ 100% | handoff: 2d                                        12% until auto-compact"
+        ],
+        "box_empty": true
+      },
+      {
+        "name": "issue 2105 R2-1: Main's row with auto-compact next",
+        "rows": [
+          "  Sonnet 5.5 | ██████████ 100% | handoff: 2d                                        auto-compact next"
+        ],
+        "box_empty": true
+      },
+      {
+        "name": "issue 2105 R2-1: Main's row with the voice tip",
+        "rows": [
+          "  Sonnet 5.5 | ██████████ 100% | handoff: 2d                                        talk with Claude out loud · /voice call"
+        ],
+        "box_empty": true
+      },
+      {
+        "name": "issue 2105 R2-1: Main's row with the sign-in reminder",
+        "rows": ["  Haiku 5.5 | ███░░░░░░░ 36% | 7d: 0% | handoff: 17h           Not logged in · Run /login"],
+        "box_empty": true
+      },
+      {
+        "name": "issue 2105 R2-1: Main's row cut at the pane edge, in the handoff part",
+        "rows": ["  Sonnet 5.5 | ██████████ 100% | hand…"],
+        "box_empty": true
+      },
+      {
+        "name": "issue 2105 R2-1: Main's row cut at the pane edge, after the number",
+        "rows": ["  Sonnet 5.5 | ██████████ 100% | handoff: 2…"],
+        "box_empty": true
+      },
+      {
+        "name": "issue 2105 R2-1: Main's row cut at the pane edge, in the 7d part",
+        "rows": ["  Haiku 5.5 | ███░░░░░░░ 36% | 7d: …"],
+        "box_empty": true
+      },
+      {
+        "name": "issue 2105 R2-1: a Main row cut where no part of it could be",
+        "rows": ["  Sonnet 5.5 | ██████████ 100% | Buy…"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R2-1: Main's plain row with a permission dialog above the box, read whole as Talos's plain row is (2.1.318 Bash permission)",
+        "above": [
+          "",
+          " ▐▛███▛█   Claude Code v2.1.318",
+          "▝▜██████▀  Haiku 5.5 · Claude Enterprise",
+          " ▝▝   ▝▝   /private/tmp/tcap/proj",
+          "",
+          "",
+          "❯ Run the shell command: echo hi",
+          "",
+          "  Ran 1 shell command",
+          "",
+          "⏺ I ran echo hi and it printed hi.",
+          "",
+          "✻ Crunched for 3s · done 2:47 PM",
+          "",
+          "❯ Run the shell command: touch hello.txt",
+          "",
+          "  Creating hello.txt and confirm it exists",
+          "  ⎿  $ touch hello.txt && ls -l hello.txt",
+          "",
+          "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+          " Bash command",
+          " Tip: auto mode handles these prompts for you — choose \"switch to auto mode\" below",
+          " Create hello.txt and confirm it exists",
+          "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+          " touch hello.txt && ls -l hello.txt",
+          "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+          " Do you want to proceed?",
+          " ❯ 1. Yes",
+          "   2. Yes, and always allow access to /private/tmp/tcap/proj from this project",
+          "   3. Yes, and switch to auto mode · auto mode handles these prompts for you",
+          "   4. No",
+          "",
+          " Esc to cancel · Tab to amend"
+        ],
+        "rows": ["  Sonnet 5.5 | ██████████ 100% | handoff: 2d", "  ⏸ manual mode on"],
+        "box_empty": true
+      },
+      {
+        "name": "issue 2105 R2-1: Main's row with a countdown and a permission dialog above the box (2.1.318 Bash permission)",
+        "above": [
+          "",
+          " ▐▛███▛█   Claude Code v2.1.318",
+          "▝▜██████▀  Haiku 5.5 · Claude Enterprise",
+          " ▝▝   ▝▝   /private/tmp/tcap/proj",
+          "",
+          "",
+          "❯ Run the shell command: echo hi",
+          "",
+          "  Ran 1 shell command",
+          "",
+          "⏺ I ran echo hi and it printed hi.",
+          "",
+          "✻ Crunched for 3s · done 2:47 PM",
+          "",
+          "❯ Run the shell command: touch hello.txt",
+          "",
+          "  Creating hello.txt and confirm it exists",
+          "  ⎿  $ touch hello.txt && ls -l hello.txt",
+          "",
+          "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+          " Bash command",
+          " Tip: auto mode handles these prompts for you — choose \"switch to auto mode\" below",
+          " Create hello.txt and confirm it exists",
+          "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+          " touch hello.txt && ls -l hello.txt",
+          "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+          " Do you want to proceed?",
+          " ❯ 1. Yes",
+          "   2. Yes, and always allow access to /private/tmp/tcap/proj from this project",
+          "   3. Yes, and switch to auto mode · auto mode handles these prompts for you",
+          "   4. No",
+          "",
+          " Esc to cancel · Tab to amend"
+        ],
+        "rows": [
+          "  Sonnet 5.5 | ██████████ 100% | handoff: 2d                                        5% until auto-compact"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R2-1: Main's plain row with a permission dialog above the box, read whole as Talos's plain row is (2.1.322 subagent permission)",
+        "above": [
+          "",
+          " ▐▛███▛█   Claude Code v2.1.322",
+          "▝▜██████▀  Opus 5.5 · API Usage Billing",
+          " ▝▝   ▝▝   /private/tmp/tsw322/thread",
+          "",
+          "",
+          "❯ do it",
+          "",
+          "⏺ talos-builder(Mac hook path fix)",
+          "  ⎿  Backgrounded agent (↓ to manage · ctrl+o to expand)",
+          "",
+          "⏺ ok",
+          "",
+          "✻ Waiting for 1 background agent to finish",
+          "",
+          "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+          " Bash command · from the talos-builder agent",
+          " scripted test call",
+          "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+          " (value cannot be shown in full — approval withheld; one-time options only)",
+          "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+          " This shell -c script runs rm and could not be checked",
+          "",
+          " Do you want to proceed?",
+          " ❯ 1. Yes",
+          "   2. No",
+          "",
+          " Esc to cancel · Tab to amend · ctrl+x ctrl+k twice to stop background agents"
+        ],
+        "rows": ["  Sonnet 5.5 | ██████████ 100% | handoff: 2d", "  ⏸ manual mode on"],
+        "box_empty": true
+      },
+      {
+        "name": "issue 2105 R2-1: Main's row with a countdown and a permission dialog above the box (2.1.322 subagent permission)",
+        "above": [
+          "",
+          " ▐▛███▛█   Claude Code v2.1.322",
+          "▝▜██████▀  Opus 5.5 · API Usage Billing",
+          " ▝▝   ▝▝   /private/tmp/tsw322/thread",
+          "",
+          "",
+          "❯ do it",
+          "",
+          "⏺ talos-builder(Mac hook path fix)",
+          "  ⎿  Backgrounded agent (↓ to manage · ctrl+o to expand)",
+          "",
+          "⏺ ok",
+          "",
+          "✻ Waiting for 1 background agent to finish",
+          "",
+          "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+          " Bash command · from the talos-builder agent",
+          " scripted test call",
+          "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+          " (value cannot be shown in full — approval withheld; one-time options only)",
+          "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+          " This shell -c script runs rm and could not be checked",
+          "",
+          " Do you want to proceed?",
+          " ❯ 1. Yes",
+          "   2. No",
+          "",
+          " Esc to cancel · Tab to amend · ctrl+x ctrl+k twice to stop background agents"
+        ],
+        "rows": [
+          "  Sonnet 5.5 | ██████████ 100% | handoff: 2d                                        5% until auto-compact"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R2-1: Main's plain row with a permission dialog above the box, read whole as Talos's plain row is (2.1.318 bash-permission capture)",
+        "above": [
+          "",
+          " ▐▛███▛█   Claude Code v2.1.318",
+          "▝▜██████▀  Haiku 5.5 · Claude Enterprise",
+          " ▝▝   ▝▝   /private/tmp/tcap/proj",
+          "",
+          "",
+          "❯ Run the shell command: echo hi",
+          "",
+          "  Ran 1 shell command",
+          "",
+          "⏺ I ran echo hi and it printed hi.",
+          "",
+          "✻ Crunched for 3s · done 2:47 PM",
+          "",
+          "❯ Run the shell command: touch hello.txt",
+          "",
+          "  Creating hello.txt and confirm it exists",
+          "  ⎿  $ touch hello.txt && ls -l hello.txt",
+          "",
+          "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+          " Bash command",
+          " Tip: auto mode handles these prompts for you — choose \"switch to auto mode\" below",
+          " Create hello.txt and confirm it exists",
+          "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+          " touch hello.txt && ls -l hello.txt",
+          "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+          " Do you want to proceed?",
+          " ❯ 1. Yes",
+          "   2. Yes, and always allow access to /private/tmp/tcap/proj from this project",
+          "   3. Yes, and switch to auto mode · auto mode handles these prompts for you",
+          "   4. No",
+          "",
+          " Esc to cancel · Tab to amend"
+        ],
+        "rows": ["  Sonnet 5.5 | ██████████ 100% | handoff: 2d", "  ⏸ manual mode on"],
+        "box_empty": true
+      },
+      {
+        "name": "issue 2105 R2-1: Main's row with a countdown and a permission dialog above the box (2.1.318 bash-permission capture)",
+        "above": [
+          "",
+          " ▐▛███▛█   Claude Code v2.1.318",
+          "▝▜██████▀  Haiku 5.5 · Claude Enterprise",
+          " ▝▝   ▝▝   /private/tmp/tcap/proj",
+          "",
+          "",
+          "❯ Run the shell command: echo hi",
+          "",
+          "  Ran 1 shell command",
+          "",
+          "⏺ I ran echo hi and it printed hi.",
+          "",
+          "✻ Crunched for 3s · done 2:47 PM",
+          "",
+          "❯ Run the shell command: touch hello.txt",
+          "",
+          "  Creating hello.txt and confirm it exists",
+          "  ⎿  $ touch hello.txt && ls -l hello.txt",
+          "",
+          "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+          " Bash command",
+          " Tip: auto mode handles these prompts for you — choose \"switch to auto mode\" below",
+          " Create hello.txt and confirm it exists",
+          "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+          " touch hello.txt && ls -l hello.txt",
+          "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+          " Do you want to proceed?",
+          " ❯ 1. Yes",
+          "   2. Yes, and always allow access to /private/tmp/tcap/proj from this project",
+          "   3. Yes, and switch to auto mode · auto mode handles these prompts for you",
+          "   4. No",
+          "",
+          " Esc to cancel · Tab to amend"
+        ],
+        "rows": [
+          "  Sonnet 5.5 | ██████████ 100% | handoff: 2d                                        5% until auto-compact"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R2-1: Main's row with Allow once · Always allow in the tip slot",
+        "rows": [
+          "  Sonnet 5.5 | ██████████ 100% | handoff: 2d                                        Allow once · Always allow",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R2-1: Main's row with Keep · Discard in the tip slot",
+        "rows": [
+          "  Sonnet 5.5 | ██████████ 100% | handoff: 2d                                        Keep · Discard",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R2-1: a tip slot holding \"Confirm\" is refused (R2-3)",
+        "rows": ["  Sonnet 5.5 | ██████████ 100% | handoff: 2d                                        Confirm"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R2-1: a tip slot holding \"Overwrite file\" is refused (R2-3)",
+        "rows": ["  Sonnet 5.5 | ██████████ 100% | handoff: 2d                                        Overwrite file"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R2-1: a tip slot holding \"Abort\" is refused (R2-3)",
+        "rows": ["  Sonnet 5.5 | ██████████ 100% | handoff: 2d                                        Abort"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R2-1: a tip slot holding \"Run it\" is refused (R2-3)",
+        "rows": ["  Sonnet 5.5 | ██████████ 100% | handoff: 2d                                        Run it"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R2-1: a tip slot holding \"Retry\" is refused (R2-3)",
+        "rows": ["  Sonnet 5.5 | ██████████ 100% | handoff: 2d                                        Retry"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R2-1: a tip slot holding \"Skip\" is refused (R2-3)",
+        "rows": ["  Sonnet 5.5 | ██████████ 100% | handoff: 2d                                        Skip"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R2-1: Talos's row with Keep · Discard in the tip slot",
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 1%                                                            Keep · Discard",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R2-1: a Main row with nine cells",
+        "rows": ["  Sonnet 5.5 | █████████ 100% | handoff: 2d"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R2-1: a Main row with eleven cells",
+        "rows": ["  Sonnet 5.5 | ███████████ 100% | handoff: 2d"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R2-1: a Main row with a bar out of order",
+        "rows": ["  Sonnet 5.5 | █░█░░░░░░░ 20% | handoff: 2d"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R2-1: a Main row with handoff: soon",
+        "rows": ["  Sonnet 5.5 | ██████████ 100% | handoff: soon"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R2-1: a Main row with handoff and no unit",
+        "rows": ["  Sonnet 5.5 | ██████████ 100% | handoff: 2"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R2-1: a Main row with a percentage over 100",
+        "rows": ["  Sonnet 5.5 | ██████████ 101% | handoff: 2d"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R2-1: a Main row with an Arabic-Indic digit",
+        "rows": ["  Sonnet 5.5 | ██████████ 100% | handoff: ٢d"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R2-1: a Main row with a prompt text for a model",
+        "rows": ["  Approve (y) or deny (n) ❯ | ██████████ 100% | handoff: 2d"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R2-1: two Main rows",
+        "rows": ["  Sonnet 5.5 | ██████████ 100% | handoff: 2d", "  Sonnet 5.5 | ██████████ 100% | handoff: 2d"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R2-1: a Main row and the old recorder row",
+        "rows": ["  Sonnet 5.5 | ██████████ 100% | handoff: 2d", "  Sonnet 5.5 | 7d: 38%"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R2-1: a Main row and Talos's row",
+        "rows": ["  Sonnet 5.5 | ██████████ 100% | handoff: 2d", "  Talos: Opus 5 | 7d: 12%"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R2-1: Main's row with an unfamiliar plain tip in the slot",
+        "rows": ["  Sonnet 5.5 | ██████████ 100% | handoff: 2d                                        something new"],
+        "box_empty": true
+      },
+      {
+        "name": "issue 2105 R2-1 review: Main's row with no handoff part (HANDOFF.md missing)",
+        "rows": ["  Sonnet 5.5 | ███░░░░░░░ 30%"],
+        "box_empty": true
+      },
+      {
+        "name": "issue 2105 R2-1 review: Main's row with the 7d reading and no handoff part",
+        "rows": ["  Sonnet 5.5 | ███░░░░░░░ 30% | 7d: 4%"],
+        "box_empty": true
+      },
+      {
+        "name": "issue 2105 R2-1 review: Main's row with no handoff part and a countdown",
+        "rows": ["  Sonnet 5.5 | ███░░░░░░░ 30%                                        5% until auto-compact"],
+        "box_empty": true
+      },
+      {
+        "name": "issue 2105 R2-1 review: Main's row with no handoff part, cut at the pane edge",
+        "rows": ["  Sonnet 5.5 | ███░░░░░░░ 30% | 7d…"],
+        "box_empty": true
+      },
+      {
+        "name": "issue 2105 R2-1 review: a model alone is no Main row",
+        "rows": ["  Sonnet 5.5"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R2-1 review: a model and a percentage without the bar is no Main row",
+        "rows": ["  Sonnet 5.5 | 30%"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R2-1 review: a model and handoff without the bar is no Main row",
+        "rows": ["  Sonnet 5.5 | handoff: 2d"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R2-1 review: a bar with nine cells and no handoff part is no Main row",
+        "rows": ["  Sonnet 5.5 | ██░░░░░░░ 30%"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R2-1 review: Main's row with the handoff part before the 7d reading is refused",
+        "rows": ["  Sonnet 5.5 | ███░░░░░░░ 30% | handoff: 2d | 7d: 4%"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2105 R2-1 review: Main's row with a stray part after the percentage is refused",
+        "rows": ["  Sonnet 5.5 | ███░░░░░░░ 30% | Buy"],
+        "box_empty": false
       }
     ]
   },

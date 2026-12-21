@@ -323,6 +323,23 @@ describe('the key guard: an allowlist, by what the sender means to press (key-gu
     expect(seen.sort()).toEqual(Object.keys(TABLE).sort())
     for (const rel of seen) expect(allowed(capture(rel)), rel).toBe(TABLE[rel] as string)
   })
+  it("Main's own status row under a real select or permission dialog opens no key (#2105 R2-1)", () => {
+    const main = '  Sonnet 5.5 | ██████████ 100% | handoff: 2d'
+    let checked = 0
+    for (const rel of Object.keys(TABLE)) {
+      const r = capture(rel)
+      if (inputBox([...r]) !== null) continue
+      // a row drawn under a dialog is no part of it, so a dialog key may go (the dialog is no longer the last thing on the pane), never
+      // the other way: whatever the row's presence allows, the dialog alone allowed
+      const before = allowed(r).split(',')
+      for (const n of allowed([...r, main])
+        .split(',')
+        .filter((x) => x !== '-'))
+        expect(before, `${rel}: ${n}`).toContain(n)
+      checked++
+    }
+    expect(checked).toBeGreaterThanOrEqual(30)
+  })
   it('no real capture with a select or dialog live has a live input box (if a future Claude draws one under a box, this fails)', () => {
     let selects = 0
     for (const rel of Object.keys(TABLE)) {

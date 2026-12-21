@@ -983,8 +983,7 @@ describe('a database no ledger has migrated yet (no from_main column)', () => {
 })
 
 describe('a linked TASK nobody picks up', () => {
-  // skip: QUARANTINED 2026-12-20, failed in release CI on c34e704 under load; FOLLOWUPS Q-HLT, fixer Lemnos
-  test.skip(
+  test(
     'is reported back to the sending thread, not to main',
     async () => {
       const hub = await desk('live', {}, { trip: 'garden' })
@@ -1011,7 +1010,7 @@ describe('a linked TASK nobody picks up', () => {
     HARNESS_START_MS + t(30_000),
   )
 
-  // skip: QUARANTINED 2026-12-20, failed in release CI on c34e704 under load; FOLLOWUPS Q-HLT, fixer Lemnos
+  // skip: QUARANTINED 2026-12-21, timed out in the 0.1.42 release run on da9392d; FOLLOWUPS Q-HLT2, issue #2117, fixer Lemnos
   test.skip(
     'the target going back to shared: the sending thread is told, not main',
     async () => {
@@ -1036,8 +1035,7 @@ describe('a linked TASK nobody picks up', () => {
     HARNESS_START_MS + t(30_000),
   )
 
-  // skip: QUARANTINED 2026-12-20, failed in release CI on c34e704 under load; FOLLOWUPS Q-HLT, fixer Lemnos
-  test.skip(
+  test(
     'the note to a sending thread whose lead does not answer has a deadline, so main hears it in the end',
     async () => {
       const hub = await desk('live', {}, { trip: 'garden' })
@@ -1052,7 +1050,7 @@ describe('a linked TASK nobody picks up', () => {
       tick(hub)
       await waitFor(() => handoffRows(hub, 'garden').length === 1)
       hub.bridge.ctx.store.db.query('UPDATE worker_routes SET woke_at = woke_at - ?').run(16 * MIN)
-      // hold the note's send: its row is in the thread, but the route is only added after the send returns
+      // hold the note's send: the route is added before the send, so it is there while the send is held
       const transport = hub.bridge.ctx.transport
       const send = transport.sendDurable.bind(transport)
       let release: () => void = () => {}
@@ -1079,15 +1077,92 @@ describe('a linked TASK nobody picks up', () => {
       try {
         tick(hub)
         await waitFor(() => rows(hub, 'trip').some((x) => /didn't pick up your task/.test(x)))
-        expect(routes().length).toBe(0)
+        expect(routes().length).toBe(1)
       } finally {
         release()
         transport.sendDurable = send
       }
-      await waitFor(() => routes().length === 1)
       const noteRoute = routes()
       const timers = (hub.bridge as unknown as { router: { timers: Map<string, unknown> } }).router.timers
       expect(timers.has(noteRoute[0] as string)).toBe(true)
+    },
+    HARNESS_START_MS + t(30_000),
+  )
+
+  /** Sets up a linked TASK whose target lead is down and holds the "didn't pick up" note's send until `release`. */
+  async function holdNoteSend(mode: 'hold' | 'throw') {
+    const hub = await desk('live', {}, { trip: 'garden' })
+    writeWorkers(hub.home, 'live', pgidOf(process.pid) as number, ['trip'])
+    const r = await say(worker as Bridge, {
+      thread_id: 'trip',
+      to_thread_id: 'garden',
+      type: 'TASK',
+      text: 'Water the tomatoes.',
+    })
+    expect(r.isError, text(r)).toBeFalsy()
+    tick(hub)
+    await waitFor(() => handoffRows(hub, 'garden').length === 1)
+    hub.bridge.ctx.store.db.query('UPDATE worker_routes SET woke_at = woke_at - ?').run(16 * MIN)
+    const transport = hub.bridge.ctx.transport
+    const send = transport.sendDurable.bind(transport)
+    let release: () => void = () => {}
+    const held = new Promise<void>((res) => {
+      release = res
+    })
+    transport.sendDurable = async (...args) => {
+      const frame = args[0]
+      if (
+        frame.type === 'reply' &&
+        frame.message.thread_id === 'trip' &&
+        /didn't pick up/.test(frame.message.text ?? '')
+      ) {
+        if (mode === 'throw') throw new Error('bridge died here')
+        await held
+      }
+      return send(...args)
+    }
+    const routes = () =>
+      (
+        hub.bridge.ctx.store.db.query("SELECT message_id FROM worker_routes WHERE thread_id = 'trip'").all() as {
+          message_id: string
+        }[]
+      ).map((x) => x.message_id)
+    const done = () => {
+      release()
+      transport.sendDurable = send
+    }
+    return { hub, routes, done }
+  }
+
+  test(
+    'while the note to the sending thread is still being sent, it is already routed and readable (no gap)',
+    async () => {
+      const { hub, routes, done } = await holdNoteSend('hold')
+      try {
+        tick(hub)
+        await waitFor(() => rows(hub, 'trip').some((x) => /didn't pick up your task/.test(x)))
+        expect(routes().length).toBe(1)
+        const inbox = JSON.parse(text(await (worker as Bridge).callTool('read_inbound', {})))
+        expect(JSON.stringify(inbox.messages)).toContain("didn't pick up your task")
+      } finally {
+        done()
+      }
+    },
+    HARNESS_START_MS + t(30_000),
+  )
+
+  test(
+    'a send that fails (the bridge dies there) still leaves the note routed, with its deadline timer',
+    async () => {
+      const { hub, routes, done } = await holdNoteSend('throw')
+      try {
+        tick(hub)
+        await waitFor(() => routes().length === 1)
+        const timers = (hub.bridge as unknown as { router: { timers: Map<string, unknown> } }).router.timers
+        expect(timers.has(routes()[0] as string)).toBe(true)
+      } finally {
+        done()
+      }
     },
     HARNESS_START_MS + t(30_000),
   )

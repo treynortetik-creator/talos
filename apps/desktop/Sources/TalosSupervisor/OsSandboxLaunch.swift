@@ -148,7 +148,7 @@ extension Supervisor {
     let given = args
     // with the lock off, the locked file an earlier start left (it holds the owner's server credentials) is not kept
     if !on { unlink(OsSandboxMcp.mainPath(talosHome: talosAppHome)) }
-    var told: (names: [String], notes: [String])?
+    var told: (left: [OsSandboxMcp.LeftOut], notes: [String])?
     var written: (file: String, bytes: Data)?
     let guarded = GuardsSettings.applyingToMain(
       to: args, talosHome: talosAppHome, cwd: cwd,
@@ -182,7 +182,7 @@ extension Supervisor {
       talosHome: talosAppHome, unlocked: on && given.prefix(while: { $0 != "--" }).contains { $0 == "--settings" || $0.hasPrefix("--settings=") })
     args = guarded.args
     mcpPlanned = written
-    if let told { tellMcp(told.names, notes: told.notes) }
+    if let told { tellMcp(told.left, notes: told.notes) }
     // the owner hears of a kept-on lock only when this start really carries it (no refusal, no "not active" warning), and once per run; a lock
     // never switched on is not announced
     if keptOnNotice, !guarded.warnings.contains(where: { $0.hasSuffix(GuardsSettings.sandboxNotOn) }), OsSandboxLaunch.firstUnreadable(talosHome: talosAppHome) {
@@ -198,7 +198,7 @@ extension Supervisor {
 
   private enum MainMcp {
     case refused(String)
-    case ready(flags: [String], args: [String], file: String, bytes: Data, names: [String], notes: [String], deny: [String])
+    case ready(flags: [String], args: [String], file: String, bytes: Data, left: [OsSandboxMcp.LeftOut], notes: [String], deny: [String])
   }
 
   /// Main's locked MCP file: planned from the owner's own files (his `--mcp-config` folded in), written 0600 into the Talos home's `guards` folder, and
@@ -220,7 +220,7 @@ extension Supervisor {
       OsSandboxLaunch.runAfterMcpWrite(home: talosAppHome)
       return .ready(
         flags: ["--strict-mcp-config", "--mcp-config=" + p.configPath], args: folded.args, file: p.configPath, bytes: p.configJSON,
-        names: p.leftOut.map { $0.name }, notes: folded.warnings,
+        left: p.leftOut, notes: folded.warnings,
         deny: OsSandboxMcp.lockedMainDenyRules(
           userHome: options.home, claudeDir: claudeDir, configHome: (env["CLAUDE_CONFIG_DIR"] ?? "").isEmpty ? options.home : claudeDir,
           mcpFiles: OsSandboxMcp.mcpConfigFiles(given, cwd: cwd)))
@@ -228,10 +228,11 @@ extension Supervisor {
   }
 
   /// What the owner and the audit log hear of Main's MCP file: the servers left out (names only, once per run for one set of names) and the folded flags.
-  private func tellMcp(_ names: [String], notes: [String]) {
+  private func tellMcp(_ left: [OsSandboxMcp.LeftOut], notes: [String]) {
+    let names = left.map { $0.name }
     if !names.isEmpty {
       audit("mcp_left_out", ["servers": names.joined(separator: ", ")])
-      if OsSandboxLaunch.firstLeftOut(talosHome: talosAppHome, names: names) { _ = postToPhone { _ in OsSandboxMcp.leftOutLine(names) } }
+      if OsSandboxLaunch.firstLeftOut(talosHome: talosAppHome, names: names) { _ = postToPhone { _ in OsSandboxMcp.leftOutLine(left) } }
     }
     for n in notes { audit("mcp_flags_folded", ["why": n]) }
   }

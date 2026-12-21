@@ -4,6 +4,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { splitLine } from '../src/guards/command-line.ts'
 import { makeLockedFolder } from '../src/guards/os-sandbox-mcp.ts'
 import {
   canonicalJson,
@@ -14,6 +15,7 @@ import {
   OWNER_CACHE_KEYS,
   ownerCacheEnv,
 } from '../src/guards/os-sandbox-mcp-harden.ts'
+import { mcpLeftOutLine } from '../src/supervisor/launch-notes.ts'
 
 const dirs: string[] = []
 afterEach(() => {
@@ -676,15 +678,28 @@ describe('lock 4 round 2, 5: the launcher pins TMPDIR and unsets DEVELOPER_DIR a
     )
   })
 
-  test('a launcher path the shell would split or read is a reason, not a broken helper', () => {
+  test('a launcher path with a shell character is a reason, a plain space is quoted', () => {
     const t = tree()
     const web = { type: 'http', url: 'https://x.example/mcp', headersHelper: `${t.bin}/serverbin` }
-    for (const bad of [`${t.root}/with space/mcp-launch.sh`, `${t.root}/a'b/mcp-launch.sh`])
-      expect(why(hardenMcpEntry(web, { ...ctxOf(t), launcher: bad }))).toContain('launcher')
-    // a server entry is not affected: Claude Code starts it without a shell
+    for (const bad of [`${t.root}/a'b/mcp-launch.sh`, `${t.root}/a;b/mcp-launch.sh`, `${t.root}/a$b/mcp-launch.sh`])
+      expect(why(hardenMcpEntry(web, { ...ctxOf(t), launcher: bad }))).toBe(
+        'the Talos folder’s path has a character Talos can’t run safely',
+      )
+    for (const bad of [`${t.root}/a\tb/mcp-launch.sh`, `${t.root}/a\u00a0b/mcp-launch.sh`])
+      expect(why(hardenMcpEntry(web, { ...ctxOf(t), launcher: bad }))).toBe(
+        'the Talos folder’s path has a character Talos can’t run safely',
+      )
+    // a shell character in the owner's own word is still said as the headersHelper's
     expect(
-      hardenMcpEntry(stdio('npx', ['-y', 'pkg']), { ...ctxOf(t), launcher: `${t.root}/with space/mcp-launch.sh` }),
-    ).toHaveProperty('def')
+      why(hardenMcpEntry({ ...web, headersHelper: `${t.bin}/serverbin` }, { ...ctxOf(t), mcpCwd: `${t.root}/a'b` })),
+    ).toBe('the Talos folder’s path has a character Talos can’t run safely')
+    const spaced = `${t.root}/with space/mcp-launch.sh`
+    const r = hardenMcpEntry(web, { ...ctxOf(t), launcher: spaced })
+    const line = 'def' in r ? (r.def as { headersHelper: string }).headersHelper : ''
+    expect(line).toBe(`'${spaced}' ${t.mcpCwd} -- ${t.bin}/serverbin`)
+    expect(splitLine(line)).toEqual([spaced, t.mcpCwd, '--', `${t.bin}/serverbin`])
+    // a server entry is not affected: Claude Code starts it without a shell
+    expect(hardenMcpEntry(stdio('npx', ['-y', 'pkg']), { ...ctxOf(t), launcher: spaced })).toHaveProperty('def')
   })
 })
 
@@ -759,5 +774,44 @@ describe('lock 4 round 2, 6: the rules the review found no test for', () => {
     rmSync(join(top, 'guards'), { recursive: true })
     symlinkSync(t.shared, join(top, 'guards'))
     expect(() => makeLockedFolder(dir, top)).toThrow('a link is in the way')
+  })
+})
+
+describe('the line the owner hears for servers the lock left out', () => {
+  test('names each server with its reason, one sentence, the same words as the Mac', () => {
+    const shell = 'its headersHelper uses a shell character Talos can’t run safely'
+    expect(mcpLeftOutLine([{ name: 'a', why: shell }])).toBe(`The extra lock left out this MCP server: a (${shell})`)
+    expect(
+      mcpLeftOutLine([
+        { name: 'a', why: shell },
+        { name: 'b', why: 'its env sets NODE_OPTIONS, which changes what runs' },
+      ]),
+    ).toBe(
+      `The extra lock left out these MCP servers: a (${shell}); b (its env sets NODE_OPTIONS, which changes what runs)`,
+    )
+  })
+})
+
+describe('a reason never echoes owner text that is not a plain name', () => {
+  test('an env key that is a token, a path or has a line break is "an env name"; a plain one is said as it is', () => {
+    const t = tree()
+    const bad = [
+      `ghp_${'a1B2'.repeat(9)}=x`,
+      'NODE_OPTIONS=--require /home/alex/priv.js',
+      'A\nB: forged line',
+      '/home/alex/priv.js',
+      'K'.repeat(65),
+    ]
+    for (const key of bad) {
+      const w = why(hardenMcpEntry(stdio('npx', ['-y', 'pkg'], { [key]: 'v' }), ctxOf(t)))
+      expect(w).toMatch(/^its env sets an env name, which (?:changes what runs|is not a name Talos lets through)$/)
+      const said = mcpLeftOutLine([{ name: 's', why: w }])
+      expect(said).toStartWith('The extra lock left out this MCP server: s (its env sets an env name, which ')
+      for (const leak of ['ghp_', 'priv.js', 'forged', '\n', 'KKKK']) expect(said).not.toContain(leak)
+    }
+    expect(why(hardenMcpEntry(stdio('npx', ['-y', 'pkg'], { NODE_OPTIONS: 'v' }), ctxOf(t)))).toBe(
+      'its env sets NODE_OPTIONS, which changes what runs',
+    )
+    expect(expandVars(`\${${'V'.repeat(70)}}`, {})).toEqual({ why: 'it names a variable, which is not set' })
   })
 })

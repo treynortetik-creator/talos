@@ -336,7 +336,7 @@ export function withGuardsSettings(
       : `WARNING: ${w}.`,
   )
   // the extra lock's MCP file: servers that did not pass its check (names only) and folded launch flags
-  if (r.mcp?.leftOut.length) lines.push(`WARNING: ${mcpLeftOutLine(r.mcp.leftOut)}.`)
+  if (r.mcp?.leftOut.length) lines.push(`WARNING: ${mcpLeftOutLine(r.mcp.left)}.`)
   for (const n of r.mcp?.notes ?? []) lines.push(`WARNING: ${n}.`)
   const recheck = r.recheck ? { recheck: r.recheck } : {}
   return lines.length ? { flags: r.args, warning: lines.join('\n'), ...recheck } : { flags: r.args, ...recheck }

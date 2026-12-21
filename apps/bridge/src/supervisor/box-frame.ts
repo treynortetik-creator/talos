@@ -72,6 +72,36 @@ const RECORDER_ROW = /^Talos(?:: [A-Za-z0-9][A-Za-z0-9 .()+-]{0,7}(?: \| 7d: (?:
  */
 const OLD_RECORDER_ROW = /^(?:Opus|Sonnet|Haiku|Fable|Claude)(?: [A-Za-z0-9 .()+-]{0,32})? \| 7d: (?:100|[1-9]?[0-9])%$/
 /**
+ * Main's own status line (kit/hooks/statusline.py main(), the lines that print `" | ".join(out)`: the model's display name, the ten-cell bar
+ * of the context used (`"█" * filled + "░" * (10 - filled)`, then ` N%`, N clamped to 0..100), `7d: N%` when the plan reports one, and
+ * `handoff: <age>` (`%dm`, `%dh` or `%dd`, after memory/HANDOFF.md; dropped when that file is missing, so the handoff part is optional)): `Sonnet 5.5 | ██████████ 100% | handoff: 2d`, real in
+ * real-2.1.346-suggestion and real-2.1.346-login. The model is any display name (a letter first, then at most 31 of [A-Za-z0-9 .()+-]). It is
+ * the first part of its row, read like Talos's own row (`rowKind`: the context parts and the tip slot may follow it, nothing else) and counts
+ * as the one recorder row under the box (`strangeRowUnder`). Cut at the pane's edge it ends in "…" (`mainRowCut`) and is then the whole row.
+ * The bar is required (a model alone is no Main row) with all ten cells, and a handoff part needs its number and unit: a row without them (`handoff: soon`, nine cells) is no Main row
+ * (#2105 R2-1: every Main frame was refused as `row_under_box`). BoxFrame.swift `mainStatusRow`, the same.
+ */
+const MAIN_STATUS_ROW =
+  /^[A-Za-z][A-Za-z0-9 .()+-]{0,31} \| (?=█*░* )[█░]{10} (?:100|[1-9]?[0-9])%(?: \| 7d: (?:100|[1-9]?[0-9])%)?(?: \| handoff: [0-9]{1,4}[smhd])?$/
+const MAIN_HEAD_CUT = /^[A-Za-z][A-Za-z0-9 .()+-]{0,31} \| (?=█*░* )[█░]{10} (?:100|[1-9]?[0-9])%(.*)$/
+/** What may follow the percentage in a Main row cut at the edge: the start of ` | 7d: N%` and ` | handoff: N<unit>`, as the generator prints them. */
+function mainTailStart(t: string): boolean {
+  const H = ' | handoff: '
+  const S = ' | 7d: '
+  const handoff = (r: string): boolean =>
+    H.startsWith(r) || (r.startsWith(H) && /^[0-9]{1,4}[smhd]?$/.test(r.slice(H.length)))
+  if (t === '' || handoff(t) || S.startsWith(t)) return true
+  if (!t.startsWith(S)) return false
+  const m = /^(?:100|[1-9]?[0-9])%/.exec(t.slice(S.length))
+  if (m) return handoff(t.slice(S.length + m[0].length))
+  return /^[0-9]{0,3}$/.test(t.slice(S.length))
+}
+const mainRowCut = (p: string): boolean => {
+  if (!p.endsWith('…')) return false
+  const m = MAIN_HEAD_CUT.exec(p.slice(0, -1))
+  return m !== null && mainTailStart(m[1] as string)
+}
+/**
  * The agents panel Claude Code draws under the footer (real-2.1.322/idle-agents-panel, real-2.1.325-status, real-2.1.329), read by its
  * BLOCK, never by a row's tail (the tail is the agent's task text and takes any form): an exact unfocused `⏺ main` straight under the
  * box or under a status row, then contiguous agent rows (at most PANEL_AGENTS_MAX), then at most one `↓ N more`, last, and only after
@@ -253,13 +283,15 @@ function rowKind(row: string, tip = true): RowKind {
   const known = (p: string, i: number) =>
     STATUS_PARTS.some((r) => r.test(p.replace(/\d+/g, 'N'))) || (i === parts.length - 1 && cutPart(p))
   const recorder = RECORDER_ROW.test(head)
-  const old = !recorder && OLD_RECORDER_ROW.test(head)
+  // Main's own status line (MAIN_STATUS_ROW): read like the old row, which opens no unknown part, and with the current row's tip slot
+  const main = !recorder && (MAIN_STATUS_ROW.test(head) || (parts.length === 1 && mainRowCut(head)))
+  const old = !recorder && (main || OLD_RECORDER_ROW.test(head))
   if (!recorder && !old && !known(head, 0))
     // a permission mode nobody has captured is read exactly (refused), and its shape said: capture it and add it
     return /^(?:⏸|⏵⏵) /.test(head) ? { kind: null, refused: `mode ${refusedShape(head)}` } : { kind: null }
   // only a row that is positively a status row may hold parts nobody has captured yet: a known mode, or Talos's own row
   const open = recorder || (!old && known(head, 0) && /^(?:⏸|⏵⏵) /.test(head))
-  if (tip && recorder && tipSlot(raw, head, parts.slice(1))) return { kind: 'recorder', unknown: [], notice }
+  if (tip && (recorder || main) && tipSlot(raw, head, parts.slice(1))) return { kind: 'recorder', unknown: [], notice }
   const unknown: string[] = []
   let sawMode = open && !recorder
   let sawArtifact = false
@@ -293,7 +325,7 @@ const TIP_PARTS_MAX = 2
 const TIP_SHAPE = /^[A-Za-z0-9 /+.:,\-%()&'…]+$/
 // answer, confirm, menu and dialog words (R1-1): a tip never holds one, whole word, any case; and no part starts with "--" (a vim mode line)
 const TIP_WORDS =
-  /(?<![A-Za-z0-9])(?:yes|no|ok|y|n|enter|press|return|allow|deny|always|approve|reject|accept|trust|cancel|esc|continue|submit|select|proceed|talos)(?![A-Za-z0-9])/i
+  /(?<![A-Za-z0-9])(?:yes|no|ok|y|n|enter|press|return|allow|deny|always|approve|reject|accept|trust|cancel|esc|continue|submit|select|proceed|talos|confirm|keep|discard|overwrite|abort|run|retry|skip)(?![A-Za-z0-9])/i
 const tipPart = (p: string): boolean => {
   const t = p.trim()
   const n = [...t].length

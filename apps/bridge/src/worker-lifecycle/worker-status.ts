@@ -18,6 +18,8 @@ import { type OwnFields, ownFields } from './workers-file.ts'
 
 /** The states with a pane a dialog can be on (the Mac's offerStates): a parked session has none. */
 const PANE_STATES: readonly WorkerStateT[] = ['starting', 'live', 'busy', 'stopping']
+/** Whether a session in this state has a pane. */
+export const hasPane = (s: WorkerStateT): boolean => PANE_STATES.includes(s)
 
 /**
  * `stopped_why` for an end asked for with `why` (this supervisor's own reasons), or for the restart it is the first half of.

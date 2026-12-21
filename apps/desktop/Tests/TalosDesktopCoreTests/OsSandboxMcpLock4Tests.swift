@@ -313,11 +313,45 @@ struct OsSandboxMcpLock4Tests {
     guard case .ok(let d) = outcome(t, web(t.root + "/Bin/serverbin --url=https://h.example/t")) else { Issue.record("refused"); return }
     #expect(d["headersHelper"] as? String == "\(launcher(t)) / -- \(t.root)/Bin/serverbin --url=https://h.example/t")
     let helper = web(t.root + "/Bin/serverbin")
-    for bad in [t.root + "/with space/mcp-launch.sh", t.root + "/a'b/mcp-launch.sh", t.root + "/a;b/mcp-launch.sh", t.root + "/a$b/mcp-launch.sh"] {
+    for bad in [t.root + "/a'b/mcp-launch.sh", t.root + "/a;b/mcp-launch.sh", t.root + "/a$b/mcp-launch.sh"] {
       guard case .why(let w) = OsSandboxMcpHarden.harden(helper, ctx(t, writable: [t.agent], launcher: bad)) else { Issue.record("a launcher path the shell reads was used: \(bad)"); continue }
-      #expect(w == "its headersHelper cannot run through Talos’s launcher (its path has a character a shell reads)", "\(w)")
+      #expect(w == "the Talos folder’s path has a character Talos can’t run safely", "\(w)")
     }
+    // a spaced Talos home (a folder named "Jo Smith") is kept: the launcher is written as one single-quoted word, and the line reads back as the same words
+    let spaced = t.root + "/with space/mcp-launch.sh"
+    guard case .ok(let k) = OsSandboxMcpHarden.harden(web(t.root + "/Bin/serverbin --url=https://h.example/t"), ctx(t, writable: [t.agent], launcher: spaced)) else { Issue.record("a spaced launcher was refused"); return }
+    let line = k["headersHelper"] as? String
+    #expect(line == "'\(spaced)' / -- \(t.root)/Bin/serverbin --url=https://h.example/t")
+    #expect(ShellLine.split(line ?? "") == [spaced, "/", "--", t.root + "/Bin/serverbin", "--url=https://h.example/t"])
     #expect(OsSandboxMcpHarden.harden(stdio("npx", ["-y", "pkg"]), ctx(t, writable: [t.agent], launcher: t.root + "/with space/mcp-launch.sh")).isOk)
+  }
+
+  /// The owner's own text (an env key, a `${VAR}`) reaches the owner's line only as a plain identifier; any other key is "an env name".
+  @Test func aReasonNeverEchoesAnEnvKeyThatIsNotAPlainName() throws {
+    let t = try tree()
+    defer { t.cleanup() }
+    for key in ["ghp_" + String(repeating: "a1B2", count: 9) + "=x", "NODE_OPTIONS=--require /home/alex/priv.js", "A\nB: forged line", "/home/alex/priv.js", String(repeating: "K", count: 65)] {
+      let w = try #require(why(t, stdio("npx", ["-y", "pkg"], env: [key: "v"])), "kept: \(key)")
+      #expect(w == "its env sets an env name, which changes what runs" || w == "its env sets an env name, which is not a name Talos lets through", "\(w)")
+      let said = OsSandboxMcp.leftOutLine([.init(name: "s", why: w)])
+      #expect(said.hasPrefix("The extra lock left out this MCP server: s (its env sets an env name, which "), "\(said)")
+      for leak in ["ghp_", "priv.js", "forged", "\n", "KKKK"] { #expect(!said.contains(leak), "\(said)") }
+    }
+    // a plain name is still said as it is
+    #expect(why(t, stdio("npx", ["-y", "pkg"], env: ["NODE_OPTIONS": "v"])) == "its env sets NODE_OPTIONS, which changes what runs")
+    // a ${VAR} too long to be a plain name is not echoed
+    let long = String(repeating: "V", count: 70)
+    #expect(why(t, stdio("npx", ["-y", "${\(long)}"])) == "it names a variable, which is not set")
+  }
+
+  /// A refused character in Talos's own launcher path is said as the Talos folder's, not as the owner's headersHelper.
+  @Test func aLauncherPathWithAShellCharacterIsSaidAsTheTalosFolders() throws {
+    let t = try tree()
+    defer { t.cleanup() }
+    for bad in [t.root + "/a\tb/mcp-launch.sh", t.root + "/a\u{00A0}b/mcp-launch.sh", t.root + "/a'b/mcp-launch.sh", t.root + "/a$b/mcp-launch.sh"] {
+      guard case .why(let w) = OsSandboxMcpHarden.harden(web(t.root + "/Bin/serverbin"), ctx(t, writable: [t.agent], launcher: bad)) else { Issue.record("used: \(bad)"); continue }
+      #expect(w == "the Talos folder’s path has a character Talos can’t run safely", "\(w)")
+    }
   }
 
   // MARK: R1-2: a plugin's every folder

@@ -475,12 +475,27 @@ struct KeyGuardTests {
     #expect(BoxFrame.refusedShapes(base + ["  ⏸ manual mode on"], bottomRule: 3).isEmpty)
   }
 
+  /// Main's own status row under a real select or permission dialog (#2105 R2-1): every intent, the dialog keys above all, is allowed
+  /// is never allowed by the row: whatever the row's presence allows, the capture alone allowed (a row drawn under a dialog is no part of it, so
+  /// a dialog key may go; no key may come). Main's row opens no key under a dialog.
+  @Test func mainsStatusRowOpensNoKeyUnderADialog() throws {
+    let main = "  Sonnet 5.5 | ██████████ 100% | handoff: 2d"
+    var checked = 0
+    for rel in try Self.vectors().captures.keys.sorted() {
+      let rows = try Self.capture(rel)
+      guard PointerTyper.inputBox(rows: rows.map(InputBoxAttributes.stripEscapes)) == nil else { continue }
+      #expect(Set(Self.allowed(rows + [main])).isSubset(of: Self.allowed(rows)), "\(rel)")
+      checked += 1
+    }
+    #expect(checked >= 30, "control: the scan reaches the dialog captures (\(checked))")
+  }
+
   /// Status parts Talos does not know, from the shared table (`status_row_vectors`): after Claude's mode part (or Talos's row), at most two
   /// short unknown parts with no dialog marks, option numbers, footer or choice words, `$` or `?`, on one row only; a row with a control
   /// or format character refused whole. Every vector both ways, and each refused one also refused for the Enter (`box-ours`).
   @Test func unknownStatusPartsAreAllowedOnlyAsTheSharedTableSays() throws {
     let v = try Self.vectors().status_row_vectors.vectors
-    #expect(v.count == 236)
+    #expect(v.count == 285)
     for t in v {
       let above = t.above ?? ["⏺ Done."]
       let rows = above + [Self.rule, "❯ ", Self.rule] + t.rows
@@ -762,6 +777,32 @@ struct KeyGuardTests {
     #expect(KeyGuard.refusal(permission, intent: .interrupt) != nil, "a permission dialog is answered by Escape: never sent")
     #expect(KeyGuard.refusal(nil, intent: .interrupt)?.why == "unreadable")
     #expect(KeyGuard.refusal(Self.working, intent: nil)?.why == "no_intent")
+  }
+
+  /// Main's status row under an empty box drawn after a real permission dialog (#2105 R2-1 review, R1-1): Main's row is now a known row, so the
+  /// box reads as the live frame, but the dialog above it is still waiting for an answer and an Escape denies it. Both Escapes are refused,
+  /// with and without a working line between the dialog and the box. (The shared `intents` list does not carry these two: the capture table
+  /// names the intents a capture allows, and the Escapes are checked here.)
+  @Test func noEscapeGoesToAnEmptyBoxDrawnUnderARealPermissionDialogWithMainsRow() throws {
+    let main = "  Sonnet 5.5 | ██████████ 100% | handoff: 2d"
+    var checked = 0
+    for rel in ["real-2.1.318/bash-permission.txt", "real-2.1.318/write-permission.txt", "real-2.1.322/perm-subagent-rm-120x40.txt",
+                "real-2.1.318/perm-dangerous-rm-t0.txt"] {
+      var dialog = try Self.capture(rel)
+      while let l = dialog.last, l.trimmingCharacters(in: .whitespaces).isEmpty { dialog.removeLast() }
+      let plain = dialog + ["", Self.rule, "❯ ", Self.rule, main]
+      let busy = dialog + ["", "✻ Pondering… (19s · ↓ 77 tokens)", "", Self.rule, "❯ ", Self.rule, main]
+      for (label, rows) in [("without a working line", plain), ("with a working line", busy)] {
+        #expect(KeyGuard.refusal(rows, intent: .interrupt) != nil, "\(rel) \(label): interrupt")
+        #expect(KeyGuard.refusal(rows, intent: .interruptBlank) != nil, "\(rel) \(label): interrupt-blank")
+      }
+      checked += 1
+    }
+    #expect(checked == 4)
+    // the control: the same frame with no dialog above it still takes its Escape
+    let quiet = ["✻ Pondering… (19s · ↓ 77 tokens)", "", Self.rule, "❯ ", Self.rule, main]
+    #expect(KeyGuard.refusal(quiet, intent: .interrupt) == nil)
+    #expect(KeyGuard.refusal(["⏺ Read(file)", "", Self.rule, "❯ ", Self.rule, main], intent: .interruptBlank) == nil)
   }
 
   // MARK: Escape for a frozen request with no working line (`.interruptBlank`)

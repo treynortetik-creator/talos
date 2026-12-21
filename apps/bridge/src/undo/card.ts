@@ -27,6 +27,7 @@ import { assertFrameFits } from '../transport.ts'
 import { firstWords } from '../worker/handoff.ts'
 import { overlaps, refreshSchedules, sessionActivity, sessionsInFolder } from './busy.ts'
 import { otherWriters, sharedFolderLine } from './isolation.ts'
+import { hasBadBytes, showName } from './names.ts'
 import { type UndoPointRow, UndoPoints } from './points.ts'
 import { planRestore, type RestoreSeams } from './restore.ts'
 import { NAMES_DIFFER } from './snapshot.ts'
@@ -89,7 +90,9 @@ export class UndoCards {
         why:
           row.why === NAMES_DIFFER
             ? "No undo point was saved for this message: its copy could not keep the folder's file names apart (for example names that differ only in case, like A.txt and a.txt), so it could not be trusted."
-            : (NOT_READY[row.state] ?? 'This message has no undo point.'),
+            : row.why
+              ? `No undo point was saved for this message: ${row.why}.`
+              : (NOT_READY[row.state] ?? 'This message has no undo point.'),
       }
     // a second tap (a new request, a new control id) while a restore runs must not queue another behind it. This check and
     // the mark below have no await between them, so two requests can never both pass; the mark covers the whole request,
@@ -146,15 +149,17 @@ export class UndoCards {
     }
     const now = ctx.clock.now()
     const words = firstWords(ctx.store.getMessage(messageId)?.text ?? '', 8) || 'this message'
-    // a name with a line break in it cannot be one line of the box: it is kept, never offered
+    // a name with a line break in it cannot be one line of the box: it is kept, never offered. Nor is a name that is not
+    // valid UTF-8: its text in the box could not be matched back to its bytes
     const deletable = fitLines(
-      plan.extra.filter((p) => !/[\r\n]/.test(p)),
+      plan.extra.filter((p) => !/[\r\n]/.test(p) && !hasBadBytes(p)),
       FIELD_MAX,
     )
     const list = (title: string, paths: string[], shown = LIST_SHOWN) =>
       paths.length
         ? `${title} (${paths.length}):\n${paths
             .slice(0, shown)
+            .map((s) => showName(s))
             .map((p) => `  ${p.length > NAME_SHOWN ? `${clipUnits(p, NAME_SHOWN)}…` : p}`)
             .join('\n')}${paths.length > shown ? `\n  and ${paths.length - shown} more` : ''}`
         : ''
@@ -189,6 +194,7 @@ export class UndoCards {
               : ''
           }`
         : '',
+      notSavedBlock(plan.notSaved ?? [], list),
       list('Comes back as it was', plan.rewrite),
       list('Comes back (deleted since)', plan.recreate),
       list("Can't come back: something new is in the way", plan.blocked),
@@ -333,8 +339,8 @@ export class UndoCards {
       const room = 480 - done.why.length - ' These may have changed: '.length
       const shown: string[] = []
       for (const p of may) {
-        if (shown.join(', ').length + p.length + 2 > room - 20) break
-        shown.push(p)
+        if (shown.join(', ').length + showName(p).length + 2 > room - 20) break
+        shown.push(showName(p))
       }
       const more = may.length > shown.length ? ` and ${may.length - shown.length} more` : ''
       const listed = !may.length
@@ -349,7 +355,7 @@ export class UndoCards {
     // a file that could not be copied back is untouched, and a new file that could not be deleted stays: say which of
     // the two, so the card never reads as if either had been done
     const names = (paths: string[]) =>
-      `${clipUnits(paths.slice(0, 5).join(', '), 200)}${paths.length > 5 ? ` and ${paths.length - 5} more` : ''}`
+      `${clipUnits(paths.slice(0, 5).map(showName).join(', '), 200)}${paths.length > 5 ? ` and ${paths.length - 5} more` : ''}`
     const notBack = `${done.unreadable.length ? ` Folder Talos can't read, left as it is: ${names(done.unreadable)}.` : ''}${done.failed.length ? ` Not put back: ${names(done.failed)}.` : ''}${done.notDeleted.length ? ` Not deleted: ${names(done.notDeleted)}.` : ''}`
     return this.end(
       cardId,
@@ -409,6 +415,28 @@ function mismatch(point: UndoPointRow | undefined, p: UndoCardPayloadT, cardThre
 }
 
 /** Why the Delete box is empty, in the owner's words: nothing is offered for deletion unless it is provably new. */
+/**
+ * The files a point left out (a second name for a file elsewhere, or one that did not pass the read checks). Packages an
+ * installer put under a node_modules folder are often hard links into a shared store and can be thousands, so they are one
+ * line after the owner's own names; leaving them out stays the rule for every folder, node_modules included.
+ */
+export function notSavedBlock(
+  paths: string[],
+  list: (title: string, paths: string[], shown?: number) => string,
+): string {
+  const title =
+    'Not saved (a second name for a file elsewhere, or a file Talos could not check; it does not read these), so left as it is'
+  const isPkg = (p: string) => /(^|\/)node_modules\//.test(p)
+  const own = paths.filter((p) => !isPkg(p))
+  const pkgs = paths.length - own.length
+  const line = pkgs
+    ? `${pkgs} ${pkgs === 1 ? 'file' : 'files'} under node_modules (installed packages, put back by an install)`
+    : ''
+  if (!pkgs) return list(title, own, LEFT_SHOWN)
+  if (!own.length) return `${title} (${paths.length}):\n  ${line}`
+  return `${list(title, own, LEFT_SHOWN).replace(` (${own.length}):`, ` (${paths.length}):`)}\n  ${line}`
+}
+
 function noDeletesLine(n: { why: string; example?: string; fs?: string } | undefined): string {
   if (!n) return ''
   if (n.why === 'ignored_gone')

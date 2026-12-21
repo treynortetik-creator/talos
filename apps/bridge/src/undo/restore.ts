@@ -37,10 +37,11 @@ import {
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, normalize, relative, sep } from 'node:path'
 import { IN_PROGRESS } from '../git-in-progress.ts'
-import { type AsyncRunResult, type RunAsync, runCommandAsync } from '../run-command.ts'
+import { type AsyncRunResult, type RunAsync, runCommandAsync, withBytes } from '../run-command.ts'
 import { hasRealGit } from '../talos-python.ts'
 import { fsTypeOf, PROVEN_FS } from './fs-type.ts'
 import { compareToRecord, digestKey, type IgnoredStat, newBudget } from './ignored-digest.ts'
+import { bytesToName, fsPath } from './names.ts'
 import { readIgnored, type UndoPointRow } from './points.ts'
 import {
   cleanEnv,
@@ -91,6 +92,8 @@ export type RestorePlan =
       unreadable: string[]
       /** Not tracked and not ignored now, but there before (git ignored them then) or not provably new: never deleted. */
       leftInPlace: string[]
+      /** Files the point never saved because they have a second name: never rewritten, recreated or offered for deletion. */
+      notSaved?: string[]
       /**
        * Why nothing is offered for deletion, when nothing is: no record of what was ignored then; an ignored file from
        * then is gone now (its content may be in a new file); or this folder keeps no birth times Talos can trust.
@@ -134,7 +137,7 @@ const GIT_TIMEOUT_MS = 60_000
 type Point = Pick<
   UndoPointRow,
   'kind' | 'root' | 'ref' | 'commit_id' | 'path' | 'state' | 'thread_id' | 'turn' | 'ignored_json' | 'created_at'
->
+> & { linked_json?: string | null }
 type Plan = Extract<RestorePlan, { ok: true }>
 
 export async function planRestore(row: Point, o: RestoreOpts): Promise<RestorePlan> {
@@ -142,7 +145,7 @@ export async function planRestore(row: Point, o: RestoreOpts): Promise<RestorePl
     if (row.state !== 'ready') return { ok: false, why: 'This message has no undo point.' }
     if (!existsSync(row.root)) return { ok: false, why: 'The folder is not there any more.' }
     return row.kind === 'git'
-      ? await withGit(row, o, (g) => gitPlan(g, ignoredThen(row), row.created_at, o))
+      ? await withGit(row, o, (g) => gitPlan(g, ignoredThen(row), row.created_at, o, linkedOf(row)))
       : await copyPlan(row, o)
   } catch (e) {
     return { ok: false, why: (e as Error).message }
@@ -157,7 +160,7 @@ export async function applyRestore(row: Point, o: RestoreOpts & { deletes: reado
       return await withGit(row, o, async (g): Promise<RestoreDone> => {
         const busy = await inProgress(g)
         if (busy) return { ok: false, why: `The folder is in the middle of ${busy}. Finish or abort it first.` }
-        const plan = await gitPlan(g, ignoredThen(row), row.created_at, o)
+        const plan = await gitPlan(g, ignoredThen(row), row.created_at, o, linkedOf(row))
         if (!plan.ok) return plan
         const paths = [...plan.rewrite, ...plan.recreate]
         if (paths.length) {
@@ -248,11 +251,11 @@ async function writable(root: string, rel: string): Promise<boolean> {
   let at = root
   for (const part of parts.slice(0, -1)) {
     at = join(at, part)
-    const st = await lstat(at).catch(() => undefined)
+    const st = await lstat(fsPath(at)).catch(() => undefined)
     if (!st) return true // the rest is missing: mkdir makes real folders
     if (!st.isDirectory()) return false
   }
-  const st = await lstat(join(root, rel)).catch(() => undefined)
+  const st = await lstat(fsPath(join(root, rel))).catch(() => undefined)
   return !st?.isDirectory()
 }
 
@@ -280,7 +283,7 @@ async function withGit<T extends { ok: boolean }>(
 ): Promise<T | { ok: false; why: string }> {
   if (!row.commit_id) return { ok: false, why: 'This undo point has no commit.' }
   const commit = row.commit_id
-  const run = o.run ?? runCommandAsync
+  const run = withBytes(o.run ?? runCommandAsync) // names as bytes (names.ts)
   if (!hasRealGit(o.env ?? process.env))
     return { ok: false, why: 'git is not available here, so this undo point cannot be restored.' }
   const tmp = await mkdtemp(join(tmpdir(), 'talos-restore-'))
@@ -334,7 +337,23 @@ function ignoredThen(row: Point): Then | null {
 
 type Then = { paths: Set<string>; stats: Record<string, IgnoredStat>; incomplete?: true; skipped?: string[] }
 
-async function gitPlan(g: Git, then: Then | null, takenAt: number, o: RestoreOpts): Promise<RestorePlan> {
+/** The files the point left out for having a second name (snapshot.ts): a restore leaves each as it is and says so. */
+function linkedOf(row: Point): Set<string> {
+  try {
+    const v = JSON.parse(row.linked_json ?? 'null')
+    return new Set(Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
+  } catch {
+    return new Set()
+  }
+}
+
+async function gitPlan(
+  g: Git,
+  then: Then | null,
+  takenAt: number,
+  o: RestoreOpts,
+  linked: Set<string> = new Set(),
+): Promise<RestorePlan> {
   // stat info for the temporary index, so unchanged files read as unchanged (only that index is written). It exits 1
   // when files differ, which is the point; only a timeout is a failure.
   const refresh = await g.git(['update-index', '-q', '--refresh'])
@@ -352,7 +371,7 @@ async function gitPlan(g: Git, then: Then | null, takenAt: number, o: RestoreOpt
     const meta = parts[i] as string
     const path = parts[i + 1] as string
     const [srcMode, , , , status] = meta.replace(/^:/, '').split(' ')
-    if (srcMode === '160000' || sparse.has(path)) continue // a repo inside the repo: only its commit was kept
+    if (srcMode === '160000' || sparse.has(path) || linked.has(path)) continue // a repo inside the repo: only its commit was kept
     if (status === 'D') recreate.push(path)
     else rewrite.push(path)
   }
@@ -371,7 +390,10 @@ async function gitPlan(g: Git, then: Then | null, takenAt: number, o: RestoreOpt
       // a folder ending in / is a repo of its own inside this one: never offered for deletion
       extra.stdout
         .split('\0')
-        .filter((p) => p && !p.endsWith('/') && !leftOutOfPoint(basename(p)) && !isRestoreTmpName(basename(p))),
+        .filter(
+          (p) =>
+            p && !p.endsWith('/') && !linked.has(p) && !leftOutOfPoint(basename(p)) && !isRestoreTmpName(basename(p)),
+        ),
       // a repo inside the repo was kept as its commit only: its own untracked and ignored files are in no record
       (await holdsNestedRepo(g)) ? null : then,
       takenAt,
@@ -380,6 +402,7 @@ async function gitPlan(g: Git, then: Then | null, takenAt: number, o: RestoreOpt
     )),
     blocked: [...rw.blocked, ...rc.blocked],
     unreadable: [],
+    ...(linked.size ? { notSaved: [...linked] } : {}),
   }
 }
 
@@ -427,7 +450,7 @@ async function newSince(
   if (unchecked) return none({ why: 'no_record' })
   // birth times are trusted only on the folder's own device, only on a file system proven to keep them (PROVEN_FS),
   // and only when the probe agrees there
-  const devOf = o.devOf ?? (async (p: string) => (await lstat(p)).dev)
+  const devOf = o.devOf ?? (async (p: string) => (await lstat(fsPath(p))).dev)
   const trust = now.length ? await trustedDevice(root, gitDir, o) : undefined
   if (trust && 'why' in trust) return none(trust)
   const dev = trust?.dev
@@ -435,7 +458,7 @@ async function newSince(
   const birthOf =
     o.birthOf ??
     (async (p: string) => {
-      const st = await lstat(p).catch(() => undefined)
+      const st = await lstat(fsPath(p)).catch(() => undefined)
       return st?.birthtimeMs
     })
   const extra: string[] = []
@@ -478,7 +501,7 @@ async function trustedDevice(
   gitDir: string,
   o: RestoreSeams,
 ): Promise<{ dev: number } | { why: 'fs_unproven'; fs: string } | undefined> {
-  const devOf = o.devOf ?? (async (p: string) => (await lstat(p)).dev)
+  const devOf = o.devOf ?? (async (p: string) => (await lstat(fsPath(p))).dev)
   const dev = await devOf(root).catch(() => undefined)
   if (dev === undefined) return undefined
   // the file system first: one not proven to keep birth times is never asked, whatever a probe would say there
@@ -579,12 +602,14 @@ async function listTree(dir: string, tolerate = false): Promise<Tree> {
     const found = new Map<string, Entry>()
     const subs: string[] = []
     try {
-      for (const e of await readdir(join(dir, rel), { withFileTypes: true })) {
-        const p = rel ? `${rel}/${e.name}` : e.name
-        if (e.isDirectory()) subs.push(p)
-        else if (e.isSymbolicLink()) found.set(p, { kind: 'link', size: 0, mode: 0 })
-        else if (e.isFile()) {
-          const st = await lstat(join(dir, p))
+      // names as bytes, each looked at for its kind: a name that is not valid UTF-8 must reach lstat exactly (names.ts)
+      for (const raw of await readdir(fsPath(join(dir, rel)), { encoding: 'buffer' })) {
+        const p = rel ? `${rel}/${bytesToName(Buffer.from(raw))}` : bytesToName(Buffer.from(raw))
+        const st = await lstat(fsPath(join(dir, p))).catch(() => undefined)
+        if (!st) continue // gone since the folder was read
+        if (st.isDirectory()) subs.push(p)
+        else if (st.isSymbolicLink()) found.set(p, { kind: 'link', size: 0, mode: 0 })
+        else if (st.isFile()) {
           found.set(p, {
             kind: 'file',
             size: st.size,
@@ -600,7 +625,7 @@ async function listTree(dir: string, tolerate = false): Promise<Tree> {
     }
     for (const [p, e] of found) entries.set(p, e)
     for (const p of subs) {
-      dirs.set(p, (await lstat(join(dir, p)).catch(() => undefined))?.mode ?? 0)
+      dirs.set(p, (await lstat(fsPath(join(dir, p))).catch(() => undefined))?.mode ?? 0)
       await walk(p)
     }
   }
@@ -610,9 +635,12 @@ async function listTree(dir: string, tolerate = false): Promise<Tree> {
 
 async function same(a: string, b: string, ea: Entry, eb: Entry): Promise<boolean> {
   if (ea.kind !== eb.kind) return false
-  if (ea.kind === 'link') return (await readlink(a)) === (await readlink(b))
+  if (ea.kind === 'link')
+    return Buffer.from(await readlink(fsPath(a), { encoding: 'buffer' })).equals(
+      Buffer.from(await readlink(fsPath(b), { encoding: 'buffer' })),
+    )
   if (ea.size !== eb.size || ea.mode !== eb.mode) return false
-  return (await readFile(a)).equals(await readFile(b))
+  return (await readFile(fsPath(a))).equals(await readFile(fsPath(b)))
 }
 
 async function copyPlan(row: Point, o: RestoreOpts): Promise<RestorePlan> {
@@ -639,8 +667,9 @@ async function copyPlan(row: Point, o: RestoreOpts): Promise<RestorePlan> {
       if (!unreadableNow(p)) recreate.push(p)
     } else if (!(await same(join(real, p), join(root, p), e, cur))) rewrite.push(p)
   }
+  const linkedNow = linkedOf(row) // never in the copy on purpose: not new, so never offered for deletion
   const added = [...now.keys()].filter(
-    (p) => !saved.has(p) && !isRestoreTmpName(basename(p)) && !leftOutOfPoint(basename(p)),
+    (p) => !saved.has(p) && !linkedNow.has(p) && !isRestoreTmpName(basename(p)) && !leftOutOfPoint(basename(p)),
   )
   const rw = await splitBlocked(root, rewrite)
   const rc = await splitBlocked(root, recreate)
@@ -657,6 +686,7 @@ async function copyPlan(row: Point, o: RestoreOpts): Promise<RestorePlan> {
     blocked: [...rw.blocked, ...rc.blocked],
     unreadable: nowTree.unreadable,
     leftInPlace: noDeletes ? added : [],
+    ...(linkedNow.size ? { notSaved: [...linkedNow] } : {}),
     ...(noDeletes ? { noDeletes } : {}),
   }
 }
@@ -672,7 +702,7 @@ async function copyNoDeletes(
 ): Promise<NonNullable<Plan['noDeletes']> | undefined> {
   const unproven = await unprovenFs(root, o)
   if (unproven) return unproven
-  const devOf = o.devOf ?? (async (p: string) => (await lstat(p)).dev)
+  const devOf = o.devOf ?? (async (p: string) => (await lstat(fsPath(p))).dev)
   const dev = await devOf(root).catch(() => undefined)
   if (dev === undefined) return { why: 'unprovable' }
   for (const p of added) if ((await devOf(join(root, p)).catch(() => undefined)) !== dev) return { why: 'unprovable' }
@@ -683,7 +713,7 @@ async function copyNoDeletes(
 async function goneDirs(copy: string, root: string): Promise<Array<[string, number]>> {
   const out: Array<[string, number]> = []
   for (const [d, mode] of (await listTree(copy)).dirs)
-    if (!(await lstat(join(root, d)).catch(() => undefined))) out.push([d, mode & 0o7777])
+    if (!(await lstat(fsPath(join(root, d))).catch(() => undefined))) out.push([d, mode & 0o7777])
   return out
 }
 
@@ -699,9 +729,10 @@ export async function restoreDirModes(root: string, dirs: Array<[string, number]
   for (const [d, mode] of dirs.sort((a, b) => b[0].split('/').length - a[0].split('/').length)) {
     // a real folder, with no link anywhere on the way: its real path is exactly where it should be under the real root
     const at = join(root, d)
-    const st = await lstat(at).catch(() => undefined)
-    if (!st?.isDirectory() || (await realpath(at).catch(() => undefined)) !== join(realRoot, d)) continue
-    await chmod(at, mode).catch(() => undefined)
+    const st = await lstat(fsPath(at)).catch(() => undefined)
+    const real = await realpath(fsPath(at), { encoding: 'buffer' }).catch(() => undefined)
+    if (!st?.isDirectory() || real === undefined || bytesToName(Buffer.from(real)) !== join(realRoot, d)) continue
+    await chmod(fsPath(at), mode).catch(() => undefined)
   }
 }
 
@@ -724,15 +755,15 @@ export async function linkBack(root: string, anchor: string, rel: string): Promi
   const to = join(root, rel)
   const tmp = join(dirname(to), `${RESTORE_TMP_PREFIX}${randomBytes(RESTORE_TMP_BYTES).toString('hex')}`)
   try {
-    if (!(await lstat(from)).isFile()) return false
-    await mkdir(dirname(to), { recursive: true })
-    await link(from, tmp)
-    await rename(tmp, to)
+    if (!(await lstat(fsPath(from))).isFile()) return false
+    await mkdir(fsPath(dirname(to)), { recursive: true })
+    await link(fsPath(from), fsPath(tmp))
+    await rename(fsPath(tmp), fsPath(to))
     return true
   } catch {
     return false
   } finally {
-    await rm(tmp, { force: true }).catch(() => undefined) // gone after a rename; left if both names were already one file
+    await rm(fsPath(tmp), { force: true }).catch(() => undefined) // gone after a rename; left if both names were already one file
   }
 }
 
@@ -740,19 +771,19 @@ export async function linkBack(root: string, anchor: string, rel: string): Promi
 async function copyBack(from: string, root: string, rel: string): Promise<void> {
   if (!(await writable(root, rel))) throw new Error(`something is in the way of ${rel}`)
   const to = join(root, rel)
-  await mkdir(dirname(to), { recursive: true })
-  const st = await lstat(from)
+  await mkdir(fsPath(dirname(to)), { recursive: true })
+  const st = await lstat(fsPath(from))
   // written next to the target, then renamed over it: a copy that fails leaves the file as it is, never lost or half written
   const tmp = join(dirname(to), `${RESTORE_TMP_PREFIX}${randomBytes(RESTORE_TMP_BYTES).toString('hex')}`)
   try {
-    if (st.isSymbolicLink()) await symlink(await readlink(from), tmp)
+    if (st.isSymbolicLink()) await symlink(await readlink(fsPath(from), { encoding: 'buffer' }), fsPath(tmp))
     else {
-      await copyFile(from, tmp, fsConstants.COPYFILE_EXCL) // never over a file that is already there
-      await chmod(tmp, st.mode & 0o777)
+      await copyFile(fsPath(from), fsPath(tmp), fsConstants.COPYFILE_EXCL) // never over a file that is already there
+      await chmod(fsPath(tmp), st.mode & 0o777)
     }
-    await rename(tmp, to)
+    await rename(fsPath(tmp), fsPath(to))
   } catch (e) {
-    await rm(tmp, { force: true }).catch(() => undefined)
+    await rm(fsPath(tmp), { force: true }).catch(() => undefined)
     throw e
   }
 }
@@ -808,7 +839,7 @@ async function removeApproved(
   const saved = folds ? new Set([...savedDirs].map(dirKey)) : savedDirs
   const keep = new Set<string>()
   for (const p of restored) {
-    const st = await lstat(join(plan.root, p)).catch(() => undefined)
+    const st = await lstat(fsPath(join(plan.root, p))).catch(() => undefined)
     if (st) keep.add(`${st.dev}:${st.ino}`)
   }
   const deleted: string[] = []
@@ -817,10 +848,10 @@ async function removeApproved(
     if (!extra.has(p) || isAbsolute(p) || normalize(p) !== p || p.split('/').includes('..')) continue
     const abs = join(plan.root, p)
     if (!abs.startsWith(plan.root + sep) || !(await writable(plan.root, p))) continue
-    const st = await lstat(abs).catch(() => undefined)
+    const st = await lstat(fsPath(abs)).catch(() => undefined)
     if (!st || st.isDirectory() || keep.has(`${st.dev}:${st.ino}`)) continue
     try {
-      await unlink(abs)
+      await unlink(fsPath(abs))
     } catch {
       notDeleted.push(p) // the restore already ran: say which new file stayed, never "nothing was changed"
       continue
@@ -829,7 +860,7 @@ async function removeApproved(
     for (let d = dirname(abs); d !== plan.root && d.startsWith(plan.root + sep); d = dirname(d)) {
       if (saved.has(dirKey(relative(plan.root, d).split(sep).join('/')))) break // it existed before the turn
       try {
-        await rmdir(d) // only when empty
+        await rmdir(fsPath(d)) // only when empty
       } catch {
         break
       }

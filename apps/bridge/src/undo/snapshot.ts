@@ -3,7 +3,7 @@
 // A git folder gets a commit under refs/talos/undo/<thread>/<turn> (a fresh point: <turn>-r<hex>), built from a temporary index (GIT_INDEX_FILE): every
 // file git would see, untracked ones included and ignored ones left out. Nothing the owner works with moves: HEAD, the
 // branch, the real index, the stash and the reflog stay byte for byte as they were. A repo inside the repo (a submodule or
-// an embedded clone) is kept as its commit id only, and an LFS file as its pointer, as `git add` would store them.
+// an embedded clone) is kept as its commit id only, and an LFS file as its bytes (no filter of the repository ever runs).
 //
 // The refs are ordinary refs: `git push --mirror` (or a fetch of refs/*) carries them, and `git log --all` lists their
 // commits. Both are accepted: the refs are what keep the saved files alive, so they cannot be hidden.
@@ -11,31 +11,19 @@
 // A folder git ignores (it, or a folder above it, matches .gitignore, .git/info/exclude or core.excludesFile) would make
 // a commit holding none of its files, so it is copied instead, like a folder outside git.
 //
-// Any other folder, or any folder when git is not on PATH, is copied under the undo store in the Talos home, with an APFS
-// clone on macOS and a reflink where Linux has one (a plain copy otherwise). A folder over the cap is not copied.
+// Any other folder, or any folder when git is not on PATH, is copied under the undo store in the Talos home by snapshot-copy.ts
+// (plain reads and writes from checked descriptors: a file with a second name is left out). A folder over the cap is not copied.
 import { randomBytes } from 'node:crypto'
-import { existsSync } from 'node:fs'
-import {
-  chmod,
-  copyFile,
-  link,
-  lstat,
-  mkdtemp,
-  open,
-  readdir,
-  realpath,
-  rename,
-  rm,
-  rmdir,
-  stat,
-  utimes,
-} from 'node:fs/promises'
+import { chmod, copyFile, lstat, mkdtemp, readdir, realpath, rename, rm, rmdir, stat, utimes } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { ensureDir } from '../fsutil.ts'
-import { type AsyncRunResult, type RunAsync, runCommandAsync } from '../run-command.ts'
+import { type AsyncRunResult, type RunAsync, runCommandAsync, withBytes } from '../run-command.ts'
 import { gitDirAbove, hasRealGit } from '../talos-python.ts'
 import { digestKey, type IgnoredStat, type Key, newBudget, statOf } from './ignored-digest.ts'
+import { bytesToName, fsPath } from './names.ts'
+import { type CopyResult, CopyStop, copyFolder, unlockTree } from './snapshot-copy.ts'
+import { stageFolder } from './snapshot-stage.ts'
 
 export type UndoState = 'ready' | 'not_saved' | 'too_large'
 export type Snapshot =
@@ -56,10 +44,12 @@ export type Snapshot =
       ignoredIncomplete?: true
       /** Whole ignored folders the record left out to fit (no stats for their files): a restore warns, and never offers their files. */
       ignoredSkipped?: string[]
+      /** Files left out because they have a second name or failed the read checks, by path from `root`. */
+      linked?: string[]
     }
-  | { state: 'ready'; kind: 'copy'; root: string; path: string }
+  | { state: 'ready'; kind: 'copy'; root: string; path: string; linked?: string[] }
   | { state: 'too_large'; kind: 'git' | 'copy'; root: string }
-  | { state: 'not_saved'; kind: 'git' | 'copy'; root: string; why: string }
+  | { state: 'not_saved'; kind: 'git' | 'copy'; root: string; why: string; show?: true }
 
 /**
  * The ignored record a point keeps is at most this large in history.sqlite (about 2,000 files at this repo's ~130 bytes
@@ -102,6 +92,27 @@ export type SnapshotOpts = {
   signal?: AbortSignal
   limits?: Partial<typeof COPY_LIMITS>
   run?: RunAsync
+  /** Tests only: runs after a file was looked at and before it is read (see snapshot-stage.ts). */
+  beforeRead?: (path: string) => void | Promise<void>
+  /** Tests only: where a descriptor points (default: the kernel's answer, see snapshot-stage.ts). */
+  fdPath?: (fd: number) => string | undefined
+  /** Tests only: the platform and open the file reads go through (see snapshot-stage.ts). */
+  openSeams?: import('./snapshot-stage.ts').OpenSeams
+  /** Tests only: the platform and descriptor lookup the copy's open checks use (snapshot-copy.ts). */
+  platform?: NodeJS.Platform
+  copyFdPath?: (fd: number) => Buffer | undefined
+  /** Tests only: the clone call of a copy point (snapshot-copy.ts). */
+  clone?: (fd: number, dest: Buffer) => void
+  /** Tests only: the CPU a copy point decides clones by (snapshot-copy.ts arch). */
+  arch?: string
+  /** Tests only: loads the macOS clone call (snapshot-copy.ts cloneLoader). */
+  cloneLoader?: () => ((fd: number, dest: Buffer) => void) | null
+  /** Tests only: makes a copy with clones removable (snapshot-copy.ts unlock). */
+  unlock?: (dir: Buffer) => Promise<void>
+  /** Tests only: runs after the copy is written and before its names are compared (a point of kind copy). */
+  afterCopy?: (part: string) => void | Promise<void>
+  /** Tests only: runs after a file was looked at and before the copy opens it. */
+  beforeOpen?: (path: Buffer) => void | Promise<void>
   /** Tests: their own memory of roots past the ignored cap, and clock (default the bridge's, and Date.now). */
   ignoredCache?: IgnoredCache
   /** Where trouble with the digest key is said (the bridge's log); default nowhere. */
@@ -122,8 +133,8 @@ export async function snapshotFolder(o: SnapshotOpts): Promise<Snapshot> {
     const env = cleanEnv(o.env ?? process.env)
     const top = await snapshotGitRoot(root, env, o.signal, run)
     if (o.signal?.aborted) return { state: 'not_saved', kind: 'copy', root, why: 'stopped' }
-    if (top) return await gitSnapshot({ ...o, run, env, top })
-    return await copySnapshot(o, root, env)
+    if (top) return await gitSnapshot({ ...o, run: withBytes(run), env, top }) // names as bytes (names.ts)
+    return await copySnapshot(o, root)
   } catch (e) {
     return { state: 'not_saved', kind: 'copy', root, why: (e as Error).message }
   }
@@ -174,9 +185,11 @@ export function cleanEnv(base: Record<string, string | undefined>): Record<strin
 /**
  * Settings that would otherwise write outside the temporary index or run the owner's code: a split index makes
  * shared-index files in .git, a file system monitor starts a daemon, auto gc repacks, logAllRefUpdates=always gives our
- * ref a reflog, and hooks (post-index-change, reference-transaction) are the owner's scripts. Clean filters still run, as
- * they must for `git add` to store what a commit would: an LFS file becomes its pointer, and git-lfs keeps the content in
- * .git/lfs/objects, as it does for any `git add`.
+ * ref a reflog, and hooks (post-index-change, reference-transaction) are the owner's scripts. No filter runs either: a
+ * turn can write .git/config and .gitattributes, so nothing they name may become a command of the bridge. A point is made
+ * by stageFolder (snapshot-stage.ts), which reads and hashes the folder itself and has git only store the bytes
+ * (`hash-object --no-filters`), so a Git LFS file is stored as its bytes, not its pointer, and .git/lfs/objects is not
+ * filled; a restore writes the bytes back as they were. No remote is ever used (protocol.allow=never, GIT_NO_LAZY_FETCH).
  */
 export const QUIET = [
   '-c',
@@ -206,11 +219,13 @@ async function gitSnapshot(
   try {
     tmp = await mkdtemp(join(tmpdir(), 'talos-undo-'))
     const indexFile = join(tmp, 'index')
+    const builtIndex = join(tmp, 'built') // what the point is built in: it starts empty, see stageFolder
     const env = {
       ...o.env,
       GIT_INDEX_FILE: indexFile,
       GIT_OPTIONAL_LOCKS: '0',
       GIT_TERMINAL_PROMPT: '0',
+      GIT_NO_LAZY_FETCH: '1',
       GIT_AUTHOR_NAME: 'Talos',
       GIT_AUTHOR_EMAIL: 'talos@localhost',
       GIT_COMMITTER_NAME: 'Talos',
@@ -239,27 +254,49 @@ async function gitSnapshot(
     // the ignored listing runs beside the steps below: it reads the temp index, which they only replace whole (git
     // writes an index to a lock file and renames it), and add stores no ignored file, so each version lists the same
     ignoredP = listIgnored(o, root, env, listing.signal).catch(() => undefined) // undefined: no record
-    // The same cap as a copy, on what add would newly store: untracked files that are not ignored, and tracked files that
-    // changed (the refresh, on the temp index only, keeps an untouched file from counting; a deleted one adds no content, so it
-    // is left out: --diff-filter=d). It is measured before add
-    // runs, so a point that is too large writes no object and no ref, and its temp index is removed. Two edges: a file
-    // whose mode alone changed counts with its whole size (so the cap errs toward too_large), and in an LFS repo the
-    // refresh runs git-lfs's clean filter on a touched file, which can store its content in .git/lfs/objects.
+    // The same cap as a copy, on what would newly be stored: untracked files that are not ignored, and tracked files whose
+    // content or mode changed (a touched file with the same bytes counts for nothing, a deleted one adds no content). It is
+    // measured before anything is written, so a point that is too large writes no object and no ref, and its temp index is
+    // removed. Nothing here lets the repository pick a command (stageFolder): git only lists names and stores bytes.
     const untracked = await git('ls-files', '-z', '--others', '--exclude-standard', '--no-directory')
     if (untracked.code !== 0) return notSaved(untracked.stderr || 'git ls-files failed')
-    await git('update-index', '-q', '--refresh')
-    const changed = await git('diff-files', '--name-only', '-z', '--diff-filter=d')
-    if (changed.code !== 0) return notSaved(changed.stderr || 'git diff-files failed')
-    const names = [...untracked.stdout.split('\0'), ...changed.stdout.split('\0')].filter(Boolean)
-    if (await overCap(root, names, { ...COPY_LIMITS, ...o.limits }, o.signal))
-      return { state: 'too_large', kind: 'git', root }
-    // --sparse: in a sparse checkout, untracked files outside it are saved too, and the files it leaves out keep their
-    // place in the index (git 2.34+; an older git has no sparse checkout to need it)
-    let add = await git('add', '-A', '--sparse', '--', '.', ...NO_PROBES, NO_RESTORE_TMPS)
-    if (add.code !== 0 && /unknown option|usage: git add/.test(add.stderr))
-      add = await git('add', '-A', '--', '.', ...NO_PROBES, NO_RESTORE_TMPS)
-    if (add.code !== 0) return notSaved(add.stderr || 'git add failed')
-    const tree = await git('write-tree')
+    const limits = { ...COPY_LIMITS, ...o.limits }
+    const staged = await stageFolder({
+      git: async (args, input) => {
+        if (o.signal?.aborted) return { code: 130, stdout: '', stderr: 'stopped' }
+        return o.run(['git', ...QUIET, ...args], root, {
+          env,
+          ...(input === undefined ? {} : { input }),
+          ...sig(o.signal),
+        })
+      },
+      build: async (args, input) => {
+        if (o.signal?.aborted) return { code: 130, stdout: '', stderr: 'stopped' }
+        return o.run(['git', ...QUIET, ...args], root, {
+          env: { ...env, GIT_INDEX_FILE: builtIndex },
+          ...(input === undefined ? {} : { input }),
+          ...sig(o.signal),
+        })
+      },
+      gitIn: (folder, ...args) =>
+        o.run(['git', ...QUIET, ...args], folder, { env: { ...env, GIT_INDEX_FILE: undefined }, ...sig(o.signal) }),
+      root,
+      indexFile,
+      untracked: untracked.stdout.split('\0').filter(Boolean),
+      leftOut: (name) => leftOutOfPoint(name) || isRestoreTmpName(name),
+      overCap: (names) => overCap(root, names, limits, o.signal),
+      ...(o.signal ? { signal: o.signal } : {}),
+      ...(o.beforeRead ? { beforeRead: o.beforeRead } : {}),
+      ...(o.fdPath ? { fdPath: o.fdPath } : {}),
+      ...(o.openSeams ? { openSeams: o.openSeams } : {}),
+    })
+    if (staged.tooLarge) return { state: 'too_large', kind: 'git', root }
+    if (staged.why)
+      return { state: 'not_saved', kind: 'git', root, why: staged.why, ...(staged.show ? { show: true as const } : {}) }
+    const tree = await o.run(['git', ...QUIET, 'write-tree'], root, {
+      env: { ...env, GIT_INDEX_FILE: builtIndex },
+      ...sig(o.signal),
+    })
     if (tree.code !== 0) return notSaved(tree.stderr || 'git write-tree failed')
     const head = await git('rev-parse', '-q', '--verify', 'HEAD^{commit}')
     const parent = head.code === 0 && head.stdout ? ['-p', head.stdout] : [] // no commit yet: a commit with no parent
@@ -275,6 +312,7 @@ async function gitSnapshot(
       root,
       ref,
       commit: commit.stdout,
+      ...(staged.linked?.length ? { linked: staged.linked } : {}),
       ...(keepIgnored
         ? {
             ignored: keepIgnored.paths,
@@ -323,7 +361,7 @@ async function statAll(root: string, paths: string[], signal: AbortSignal, key: 
   for (let i = 0; i < paths.length && !gone; i += 256)
     await Promise.all(
       paths.slice(i, i + 256).map(async (p) => {
-        const st = await lstat(join(root, p)).catch(() => undefined)
+        const st = await lstat(fsPath(join(root, p))).catch(() => undefined)
         if (st) stats[p] = await statOf(key, join(root, p), st, budget)
         else gone = true
       }),
@@ -459,7 +497,7 @@ async function topTimes(root: string, listed: string[]): Promise<Record<string, 
   const tops = new Set(['', ...listed.filter((p) => p.includes('/')).map((p) => p.slice(0, p.indexOf('/')))])
   const out: Record<string, number> = {}
   for (const d of tops) {
-    const st = await lstat(join(root, d)).catch(() => undefined)
+    const st = await lstat(fsPath(join(root, d))).catch(() => undefined)
     if (st) out[d] = st.mtimeMs
   }
   return out
@@ -467,7 +505,7 @@ async function topTimes(root: string, listed: string[]): Promise<Record<string, 
 
 async function sameTimes(root: string, dirs: Record<string, number>): Promise<boolean> {
   for (const [d, t] of Object.entries(dirs)) {
-    const st = await lstat(join(root, d)).catch(() => undefined)
+    const st = await lstat(fsPath(join(root, d))).catch(() => undefined)
     if (st?.mtimeMs !== t) return false
   }
   return true
@@ -481,7 +519,7 @@ async function overCap(root: string, names: string[], limits: typeof COPY_LIMITS
     if (signal?.aborted) throw new Error('stopped')
     const sizes = await Promise.all(
       names.slice(i, i + 256).map((n) =>
-        lstat(join(root, n)).then(
+        lstat(fsPath(join(root, n))).then(
           (st) => (st.isFile() ? st.size : 0),
           () => 0,
         ),
@@ -546,20 +584,6 @@ const OLD_PROBE_NAME = new RegExp(`^${PROBE_PREFIX.replaceAll('.', '\\.')}[0-9]{
 export const isOldProbeName = (name: string): boolean => OLD_PROBE_NAME.test(name)
 /** What a point leaves out at the top of a folder or among the ignored files: a current probe, or a leftover of the old shape. */
 export const leftOutOfPoint = (name: string): boolean => isProbeName(name) || isOldProbeName(name)
-// git globs have no repeat, so the old shape is spelled out for each length of process id (a pid is at most 10 digits)
-const OLD_PROBE_SPECS = Array.from({ length: 10 }, (_, i) => {
-  const base = `:(exclude,glob)**/${PROBE_PREFIX}${'[0-9]'.repeat(i + 1)}-${'[0-9a-f]'.repeat(12)}`
-  return [base, `${base}-moved`]
-}).flat()
-/** The pathspecs that keep probe files (current and old shape) out of a git point, at any depth. */
-const NO_PROBES = [
-  `:(exclude,glob)**/${PROBE_PREFIX}${PROBE_HEX}`,
-  `:(exclude,glob)**/${PROBE_PREFIX}${PROBE_HEX}-moved`,
-  ...OLD_PROBE_SPECS,
-]
-/** The same for a restore's temp files. */
-const NO_RESTORE_TMPS = `:(exclude,glob)**/${RESTORE_TMP_PREFIX}${RESTORE_TMP_HEX}`
-
 /** True when `p` is `dir` or anywhere under it. */
 export const inside = (p: string, dir: string) => p === dir || p.startsWith(dir.endsWith(sep) ? dir : dir + sep)
 
@@ -567,18 +591,20 @@ export const inside = (p: string, dir: string) => p === dir || p.startsWith(dir.
 async function overLimits(folder: string, limits: typeof COPY_LIMITS, signal?: AbortSignal): Promise<boolean> {
   let files = 0
   let bytes = 0
-  const stack = [folder]
+  const stack = [Buffer.from(folder)]
   while (stack.length) {
     if (signal?.aborted) throw new Error('stopped')
-    const dir = stack.pop() as string
-    for (const e of await readdir(dir, { withFileTypes: true })) {
-      const p = join(dir, e.name)
-      if (e.isDirectory()) {
+    const dir = stack.pop() as Buffer
+    // names as bytes: a name that is not valid text must be looked at as the file system spelled it
+    for (const raw of await readdir(dir, { encoding: 'buffer' })) {
+      const p = Buffer.concat([dir, Buffer.from('/'), Buffer.from(raw)])
+      const st = await lstat(p).catch(() => undefined)
+      if (st?.isDirectory()) {
         stack.push(p)
         continue
       }
       files++
-      if (e.isFile()) bytes += (await lstat(p)).size
+      if (st?.isFile()) bytes += st.size
       if (files > limits.files || bytes > limits.bytes) return true
     }
   }
@@ -614,17 +640,9 @@ async function namesOf(dir: string): Promise<Set<string>> {
   return out
 }
 
-/** Removes a crash-left restore temp file from the copy, at any depth: real folders only, never a link followed. */
-async function dropRestoreTmps(dir: string): Promise<void> {
-  for (const e of await readdir(dir, { withFileTypes: true })) {
-    const p = join(dir, e.name)
-    if (isRestoreTmpName(e.name)) await rm(p, { recursive: !e.isSymbolicLink(), force: true })
-    else if (e.isDirectory()) await dropRestoreTmps(p)
-  }
-}
-
-async function sameNames(a: string, b: string): Promise<boolean> {
+async function sameNames(a: string, b: string, omit: Set<string> = new Set()): Promise<boolean> {
   const [x, y] = await Promise.all([namesOf(a), namesOf(b)])
+  for (const h of omit) x.delete(h) // the names left out of the copy on purpose (a second name elsewhere)
   return x.size === y.size && [...x].every((n) => y.has(n))
 }
 
@@ -636,6 +654,8 @@ export async function discardPartialCopy(part: string): Promise<void> {
     const code = (e as NodeJS.ErrnoException).code
     // Bun reports a read-only folder it could not empty as ENOTEMPTY, Node as EACCES or EPERM
     if (code !== 'EACCES' && code !== 'EPERM' && code !== 'ENOTEMPTY') throw e
+    // a clone can keep a locked flag or a deny-delete ACL from its file (macOS)
+    if (process.platform === 'darwin') await unlockTree(part).catch(() => undefined)
     const makeRemovable = async (path: string): Promise<void> => {
       const info = await lstat(path)
       if (!info.isDirectory()) return
@@ -649,112 +669,16 @@ export async function discardPartialCopy(part: string): Promise<void> {
   }
 }
 
-/**
- * The saved copy keeps hard links, because restore reads them from it (a name linked in the copy is linked again after a
- * restore). GNU cp -a does that; BSD cp (macOS, -pR and -c) writes every name as its own file. So after such a copy the
- * folder is walked once: the names of each group (a regular file with more than one name) are linked to the first one's
- * copy. A name is linked only when its copy holds the same bytes as that first one, so a name written while the copy ran
- * stays its own file; any failure leaves the plain copy, as before. Real folders only, never a link followed.
- */
-export async function relinkCopy(root: string, copy: string, o: { signal?: AbortSignal } = {}): Promise<void> {
-  const groups = new Map<string, string[]>()
-  const walk = async (rel: string) => {
-    for (const e of await readdir(join(root, rel), { withFileTypes: true })) {
-      if (o.signal?.aborted) return
-      const p = rel ? `${rel}/${e.name}` : e.name
-      if (!rel && leftOutOfPoint(e.name)) continue
-      if (e.isDirectory()) await walk(p)
-      else if (e.isFile()) {
-        const st = await lstat(join(root, p)).catch(() => undefined)
-        if (!st?.isFile() || st.nlink < 2) continue
-        const id = `${st.dev}:${st.ino}`
-        groups.set(id, [...(groups.get(id) ?? []), p])
-      }
-    }
-  }
-  await walk('')
-  for (const names of groups.values()) {
-    if (o.signal?.aborted) return
-    const [first, ...rest] = names
-    // a file whose other names are all outside the folder has nothing to link here: it is not read (Opus R1-3)
-    if (first === undefined || rest.length === 0) continue
-    const anchor = join(copy, first)
-    const anchorStat = await lstat(anchor).catch(() => undefined)
-    if (!anchorStat?.isFile()) continue
-    for (const p of rest) {
-      const to = join(copy, p)
-      try {
-        const st = await lstat(to)
-        if (!st.isFile() || st.ino === anchorStat.ino || st.size !== anchorStat.size) continue
-        if (!(await sameBytes(anchor, to, o))) continue
-        await linkInPlace(anchor, to)
-      } catch {
-        // the plain copy stays
-      }
-    }
-  }
-}
-
-/** Whether two files hold the same bytes, read a chunk at a time (a large linked file is never held whole). */
-async function sameBytes(a: string, b: string, o: { signal?: AbortSignal }): Promise<boolean> {
-  const [fa, fb] = [await open(a, 'r'), await open(b, 'r').catch(() => undefined)]
-  try {
-    if (!fb) return false
-    const size = 1 << 20
-    const [ba, bb] = [Buffer.alloc(size), Buffer.alloc(size)]
-    for (let at = 0; ; at += size) {
-      if (o.signal?.aborted) return false
-      const [ra, rb] = [await fa.read(ba, 0, size, at), await fb.read(bb, 0, size, at)]
-      if (ra.bytesRead !== rb.bytesRead || !ba.subarray(0, ra.bytesRead).equals(bb.subarray(0, rb.bytesRead)))
-        return false
-      if (ra.bytesRead === 0) return true
-    }
-  } finally {
-    await fa.close()
-    await fb?.close()
-  }
-}
-
-/**
- * `to` becomes a second name of `anchor`, through a temp name and a rename. A read-only folder (cp -p keeps its 0555) is made
- * writable for the link and given its mode back after it, so its names are not left split (Opus R1-4).
- */
-async function linkInPlace(anchor: string, to: string): Promise<void> {
-  const dir = dirname(to)
-  const tmp = `${to}.relink-${randomBytes(4).toString('hex')}`
-  const mode = (await stat(dir)).mode & 0o7777
-  const opened = (mode & 0o200) === 0
-  if (opened) await chmod(dir, mode | 0o200)
-  try {
-    await link(anchor, tmp)
-    await rename(tmp, to)
-  } catch (e) {
-    await rm(tmp, { force: true }).catch(() => undefined)
-    throw e
-  } finally {
-    if (opened) await chmod(dir, mode).catch(() => undefined)
-  }
-}
-
-async function copySnapshot(
-  o: SnapshotOpts,
-  folder: string,
-  env: Record<string, string | undefined>,
-): Promise<Snapshot> {
+async function copySnapshot(o: SnapshotOpts, folder: string): Promise<Snapshot> {
   // a fresh copy lives in <thread>.r-<hex>/<turn>: still two levels under the store, and the dot keeps it apart from thread ids
   const threadDir = o.fresh ? `${o.thread}.r-${randomBytes(4).toString('hex')}` : o.thread
-  const s = await copyInto(o, folder, env, threadDir)
+  const s = await copyInto(o, folder, threadDir)
   // a fresh copy that did not come out leaves no folder of its own behind (rmdir refuses one that holds anything)
   if (o.fresh && s.state !== 'ready') await rmdir(join(o.undoDir, threadDir)).catch(() => undefined)
   return s
 }
 
-async function copyInto(
-  o: SnapshotOpts,
-  folder: string,
-  env: Record<string, string | undefined>,
-  threadDir: string,
-): Promise<Snapshot> {
+async function copyInto(o: SnapshotOpts, folder: string, threadDir: string): Promise<Snapshot> {
   let root = folder
   let part: string | undefined
   const notSaved = (why: string): Snapshot => ({ state: 'not_saved', kind: 'copy', root, why })
@@ -768,44 +692,46 @@ async function copyInto(
     ensureDir(join(o.undoDir, threadDir))
     const dest = join(o.undoDir, threadDir, o.turn)
     part = `${dest}.part-${randomBytes(4).toString('hex')}`
-    // cp by full path: the PATH given may not have it. A clone first; a plain copy where the disk or cp cannot clone.
-    const cp = ['/bin/cp', '/usr/bin/cp'].find((c) => existsSync(c))
-    if (!cp) return notSaved('no cp')
-    const tries =
-      process.platform === 'darwin'
-        ? [
-            [cp, '-c', '-pR', root, part],
-            [cp, '-pR', root, part],
-          ]
-        : [
-            [cp, '-a', '--reflink=auto', root, part],
-            [cp, '-a', root, part],
-          ]
-    let last = ''
-    for (const cmd of tries) {
-      const r = await (o.run ?? runCommandAsync)(cmd, dirname(dest), { env, ...sig(o.signal) })
-      if (r.code === 0 && !o.signal?.aborted) {
-        // a probe file caught by the copy is dropped from it. The probe only writes at a git toplevel or in its git dir,
-        // so only the copy's top level is looked at: no walk, so no link to a folder is ever followed
-        for (const n of await readdir(part)) if (leftOutOfPoint(n)) await rm(join(part, n), { force: true })
-        await dropRestoreTmps(part)
-        if (process.platform === 'darwin') await relinkCopy(root, part, { signal: o.signal }).catch(() => undefined)
-        // the copy must hold exactly the folder's names, byte for byte: a case-insensitive undo store keeps one of A.txt
-        // and a.txt, and a restore would then take the other for a new file. Not trusted, so not saved
-        const same = await sameNames(root, part).catch(() => undefined)
-        if (same !== true) {
-          await discardPartialCopy(part)
-          return notSaved(same === false ? NAMES_DIFFER : 'the names could not be compared')
-        }
-        await rm(dest, { recursive: true, force: true })
-        await rename(part, dest)
-        return { state: 'ready', kind: 'copy', root, path: dest }
-      }
-      last = r.stderr || `cp exited ${r.code}`
+    let made: CopyResult
+    try {
+      made = await copyFolder(root, part, {
+        ...(o.signal ? { signal: o.signal } : {}),
+        limits: { ...COPY_LIMITS, ...o.limits },
+        leftOutTop: leftOutOfPoint,
+        isTmp: isRestoreTmpName,
+        ...(o.beforeOpen ? { beforeOpen: o.beforeOpen } : {}),
+        ...(o.platform ? { platform: o.platform } : {}),
+        ...(o.copyFdPath ? { fdPath: o.copyFdPath } : {}),
+        ...(o.clone ? { clone: o.clone } : {}),
+        ...(o.unlock ? { unlock: o.unlock } : {}),
+        ...(o.cloneLoader ? { cloneLoader: o.cloneLoader } : {}),
+        ...(o.arch ? { arch: o.arch } : {}),
+        env: o.env ?? process.env,
+      })
+    } catch (e) {
       await discardPartialCopy(part)
       if (o.signal?.aborted) return notSaved('stopped')
+      if (e instanceof CopyStop)
+        return e.kind === 'too_large' ? { state: 'too_large', kind: 'copy', root } : notSaved(NAMES_DIFFER)
+      throw e
     }
-    return notSaved(last)
+    await o.afterCopy?.(part)
+    // the copy must hold exactly the folder's names (less the ones left out on purpose), byte for byte: a case-insensitive
+    // undo store keeps one of A.txt and a.txt, and a name made after the walk is not in the copy. Not trusted, so not saved
+    const same = await sameNames(root, part, new Set(made.omitted.map((p) => p.toString('hex')))).catch(() => undefined)
+    if (same !== true) {
+      await discardPartialCopy(part)
+      return notSaved(same === false ? NAMES_DIFFER : 'the names could not be compared')
+    }
+    await rm(dest, { recursive: true, force: true })
+    await rename(part, dest)
+    return {
+      state: 'ready',
+      kind: 'copy',
+      root,
+      path: dest,
+      ...(made.left.length ? { linked: made.left.map((p) => bytesToName(p)).sort() } : {}),
+    }
   } catch (e) {
     const why = (e as Error).message
     if (part) {

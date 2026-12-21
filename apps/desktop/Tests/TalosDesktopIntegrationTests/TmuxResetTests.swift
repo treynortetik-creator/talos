@@ -436,7 +436,9 @@ struct TmuxResetTests {
     #expect(s2.status.phase != .running && r.starts.count == 1, "a tick acted during the reset: \(s2.status.phase) \(r.starts)")
     release.signal()
     #expect(r.wait(40) { s2.tickNow(); return r.starts.count == 2 && s2.status.phase == .running }, "\(s2.status.phase) audit: \(r.audit)")
-    #expect(kill(old, 0) != 0, "the old agent went with the old server")
+    // resetServer waits for the old SERVER to leave the process table, not for the agent it ran: the server hangs the pane up on its way
+    // out and the agent dies a moment later, which a loaded Mac stretches past the new agent's start. So wait for the state, not the instant.
+    #expect(r.wait(10) { kill(old, 0) != 0 }, "the old agent went with the old server")
     #expect(holds.all == ["on", "off"], "and let go when it ends: \(holds.all)")
   }
 
@@ -469,8 +471,7 @@ struct TmuxResetTests {
   }
 
   /// The whole flow: the supervisor gives up on a silent tmux, and "Reset and start" ends the old server and starts again.
-  // skip: QUARANTINED 2026-12-15, failed in the Delphi nightly, passes 3/3 alone (#1753); FOLLOWUPS Q-SWN, fixer Lemnos
-  @Test(.disabled("quarantined 2026-12-15: load flake; FOLLOWUPS Q-SWN")) func resetAndStartEndsTheOldServerAndStartsAgain() throws {
+  @Test func resetAndStartEndsTheOldServerAndStartsAgain() throws {
     var t = Rig.defaultTimings()
     t.promptSettle = 0.6
     let r = try Rig(.tmux, scenario: "main-usage-limit.sh", env: [:], timings: t)
@@ -499,7 +500,9 @@ struct TmuxResetTests {
     shim.heal()
     s2.resetAndStart()
     #expect(r.wait(40) { s2.tickNow(); return r.starts.count == 2 && s2.status.phase == .running }, "\(s2.status.phase) audit: \(r.audit)")
-    #expect(kill(old, 0) != 0, "the old agent went with the old server")
+    // resetServer waits for the old SERVER to leave the process table, not for the agent it ran: the server hangs the pane up on its way
+    // out and the agent dies a moment later, which a loaded Mac stretches past the new agent's start. So wait for the state, not the instant.
+    #expect(r.wait(10) { kill(old, 0) != 0 }, "the old agent went with the old server")
     #expect(r.audit.contains("tmux_reset_done"), Comment(rawValue: r.audit))
   }
 }
