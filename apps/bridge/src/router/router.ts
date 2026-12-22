@@ -775,7 +775,7 @@ export class ThreadRouter {
       this.wake(lead, 'message')
       return
     }
-    if (!this.offers.park(row, 'switched_off')) this.store.setOfferReason(row.message_id, 'switched_off')
+    if (!this.offers.park(row, 'switched_off')) this.store.setOfferReason(row.message_id, 'switched_off', true)
   }
 
   /** A thread switched off with messages still waiting: an owner message is parked and offered (or moved to its new lead); the rest go to Main at once. */

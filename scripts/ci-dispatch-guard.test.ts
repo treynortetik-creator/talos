@@ -245,7 +245,7 @@ describe('ci-runner.yml: the dispatch guard is wired in', () => {
     expect(yml).toMatch(/ {6}run_anyway:\n {8}description: [^\n]+\n {8}type: boolean\n {8}default: false/)
     expect(yml).toContain('INPUT_RUN_ANYWAY: ${{ inputs.run_anyway }}')
   })
-  itYml('a step before the run waits, and a superseded dispatch runs neither ci-local nor the fallback', () => {
+  itYml('a step before the run waits, and a superseded dispatch runs no ci-local', () => {
     const job = yml.slice(yml.indexOf('\n  ci:\n'), yml.indexOf('\n  delphi:\n'))
     const wait = job.indexOf('run: bash scripts/ci-runner.sh dispatch-wait')
     expect(wait).toBeGreaterThan(0)
@@ -253,6 +253,5 @@ describe('ci-runner.yml: the dispatch guard is wired in', () => {
     expect(job).toMatch(/- id: dispatch\n/)
     const runStep = job.slice(job.indexOf('- id: run-ci'), job.indexOf('run: exec bash scripts/ci-runner.sh run'))
     expect(runStep).toContain("if: ${{ success() && steps.dispatch.outputs.superseded != 'true' }}")
-    expect(job).toContain("needs.plan.outputs.fallback != '' && steps.dispatch.outputs.superseded != 'true'")
   })
 })

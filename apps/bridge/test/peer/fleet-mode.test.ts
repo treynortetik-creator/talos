@@ -77,6 +77,22 @@ describe('landingMode: the job runs at min(own, caller) and never wider', () => 
     }
   })
 
+  test('plan (read-only) and dontAsk (runs allowlisted edits and commands) cannot be ranked: either against the other is refused', () => {
+    expect(landingMode('plan', 'dontAsk', 'bypassPermissions').ok).toBe(false)
+    expect(landingMode('dontAsk', 'plan', 'bypassPermissions').ok).toBe(false)
+    expect(landingMode('plan', 'dontAsk').ok).toBe(false)
+    expect(landingMode('dontAsk', 'dontAsk')).toEqual({ ok: true, mode: 'dontAsk' })
+    expect(landingMode('plan', 'plan')).toEqual({ ok: true, mode: 'plan' })
+    // a local limit of one mode does not admit a lead running the other
+    expect(landingMode('bypassPermissions', 'dontAsk', 'plan').ok).toBe(false)
+    expect(landingMode('bypassPermissions', 'plan', 'dontAsk').ok).toBe(false)
+  })
+
+  test('a sender whose active mode and policy are plan and dontAsk stamps plan, never dontAsk', () => {
+    expect(narrower('plan', 'dontAsk')).toBe('plan')
+    expect(narrower('dontAsk', 'plan')).toBe('plan')
+  })
+
   test('a missing, unknown, mis-cased, aliased or non-string limit is refused (fail closed)', () => {
     expect(landingMode(undefined, 'default')).toMatchObject({
       ok: false,

@@ -90,8 +90,8 @@ export const SDK_STOP_LINE = {
   reason: (agent: string, text: string) => `${agent} stopped early. ${text}`,
   overloaded: (agent: string) =>
     `${agent} stopped: Claude's servers are overloaded. That is usually temporary. Send a message to carry on.`,
-  usage: (agent: string, hit: UsageLimitHit | undefined, nowMs: number) =>
-    `${agent} stopped: ${usageLimitWords(hit, nowMs)}`,
+  usage: (agent: string, hit: UsageLimitHit | undefined, nowMs: number, zone?: string) =>
+    `${agent} stopped: ${usageLimitWords(hit, nowMs, zone)}`,
   rate: (agent: string) => `${agent} stopped: Claude wants a short pause. Send a message in a minute to try again.`,
   maxTurns: (agent: string) =>
     `${agent} stopped: it reached the limit of steps for one turn. Send "go on" to have it carry on.`,
@@ -105,24 +105,25 @@ export function sdkStopLine(
   message: SdkMessage,
   agent: string,
   failureHint?: string,
-  limit?: { hit?: UsageLimitHit; nowMs: number },
+  limit?: { hit?: UsageLimitHit; nowMs: number; zone?: string },
 ): string | null {
   if (message.type !== 'result') return null
   const result = message as unknown as SDKResultMessage
   if (terminalStatusFromResult(result, failureHint) !== 'failed') return null
   if (result.stop_reason === 'refusal') return title(agent, 'refusal')
+  const is429 = 'api_error_status' in result && result.api_error_status === 429
+  // A usage limit is told as one whatever the terminal reason: the CLI ends it as `api_error`, which is no "gave up after repeated API errors".
+  if (is429 && isUsageLimit(result, limit?.hit))
+    return SDK_STOP_LINE.usage(agent, limit?.hit, limit?.nowMs ?? 0, limit?.zone)
   // An explicit 429 is rate-limit evidence: a blocking_limit carrying it is a pause to wait out, not a full context window.
-  if (result.terminal_reason === 'blocking_limit' && 'api_error_status' in result && result.api_error_status === 429)
-    return isUsageLimit(result, limit?.hit)
-      ? SDK_STOP_LINE.usage(agent, limit?.hit, limit?.nowMs ?? 0)
-      : SDK_STOP_LINE.rate(agent)
+  if (is429 && result.terminal_reason === 'blocking_limit') return SDK_STOP_LINE.rate(agent)
   const text = terminalResultError(result.terminal_reason, failureHint)
   if (text !== undefined) return SDK_STOP_LINE.reason(agent, text)
   if (isOverloadedResult(result)) return SDK_STOP_LINE.overloaded(agent)
   if (result.subtype === 'success') {
     if (result.api_error_status !== 429) return SDK_STOP_LINE.other(agent)
     return isUsageLimit(result, limit?.hit)
-      ? SDK_STOP_LINE.usage(agent, limit?.hit, limit?.nowMs ?? 0)
+      ? SDK_STOP_LINE.usage(agent, limit?.hit, limit?.nowMs ?? 0, limit?.zone)
       : SDK_STOP_LINE.rate(agent)
   }
   switch (result.subtype) {

@@ -163,7 +163,7 @@ ci_alert_nightly() {
 # failed once, in the run the section names) and each suite its red jobs left out (NOT RUN). A red run also writes ONE alert of its
 # own kind ("hostile"): a finding for a test fix, never "main is RED". It never reads or writes main-streak.
 ci_alert_hostile() {
-  local repo="$1" sha="$2" cache="$3" short="${2:0:7}" rows line cls jobs tests nt rep now url sum reps notrun nr nrs="" ld
+  local repo="$1" sha="$2" cache="$3" short="${2:0:7}" rows line cls jobs tests nt rep now url sum notrun nr nrs="" ld
   now=$(date +%s) rep="$cache/hostile/$(date -u +%F).md" url="${GITHUB_SERVER_URL:-https://github.com}/$repo/actions/runs/${GITHUB_RUN_ID:-}"
   mkdir -p "$cache" 2>/dev/null # the error file's folder: a missing one would fail the read itself
   if ! rows="$(gh api --paginate "repos/$repo/commits/$sha/status?per_page=100" --jq '.statuses[] | [.context, .state, .description] | @tsv' </dev/null 2>"$cache/.alert-gh.err")"; then
@@ -180,8 +180,6 @@ ci_alert_hostile() {
   notrun="$(ci_alert_notrun "$ld" "$short" $jobs)" nr="$(ci_alert_notrun_n "$ld" "$short" $jobs)"
   [ "$nr" -eq 0 ] || nrs=", $nr suite(s) NOT RUN"
   sum="$nt finding(s) (each failed once; nothing is retried)$nrs${jobs:+; red: ${jobs% }}"
-  # one line each: "<context>: <state> (<description>)", the description cut to one line of printable text
-  reps="$(printf '%s\n' "$rows" | awk -F'\t' '$1 ~ /^hostile-ci\/report-/ { d = $3; gsub(/[^[:print:]]/, " ", d); if (length(d) > 160) d = substr(d, 1, 160) "..."; if (!s[$1]++) print $1 ": " $2 (d != "" ? " (" d ")" : "") }')"
   mkdir -p "$cache/hostile" || return 0
   {
     printf '\n## %s, %s UTC: %s\n\nrun: %s\n\n' "$short" "$(date -u +%H:%M)" "$cls" "$url"
@@ -199,12 +197,6 @@ ci_alert_hostile() {
     if [ "$nt" -gt 0 ]; then printf '%s\n' "$tests" | sed 's/^/- /'; else echo "- none${jobs:+ named in the logs of the red job(s): ${jobs% } ($ld/$short-<job>.log)}"; fi
     printf '\nNOT RUN, left out (%s):\n' "$nr"
     if [ "$nr" -gt 0 ]; then printf '%s\n' "$notrun" | sed 's/^/- /'; else echo "- none recorded${jobs:+ in the logs of the red job(s): ${jobs% }}"; fi
-    # report-only contexts (Titan's check with CI_TITAN_HOSTILE=shadow): as they stand when this step runs, never
-    # in the result above. Their findings are in that machine's own logs and its job's per-test artifact, not counted here.
-    if [ -n "$reps" ]; then
-      printf '\nReport-only, not in the result above (Titan: CI_TITAN_HOSTILE=shadow; its tests are in its job'"'"'s logs):\n'
-      printf '%s\n' "$reps" | sed 's/^/- /'
-    fi
   } >> "$rep"
   echo "ci-runner: alert: hostile run of $short is $cls: $sum; report: $rep"
   [ "$cls" = red ] || return 0
@@ -212,53 +204,4 @@ ci_alert_hostile() {
   printf 'HOSTILE nightly at %s: %s. Test fixes, not a red main (local-ci/* unchanged).\nreport: %s\nrun: %s\n' "$short" "$sum" "$rep" "$url" \
     > "$cache/alerts/.$now-$short-hostile.part" && mv -f "$cache/alerts/.$now-$short-hostile.part" "$cache/alerts/$now-$short-hostile.txt"
   echo "ci-runner: alert: written for the lead: $(head -1 "$cache/alerts/$now-$short-hostile.txt")"
-}
-
-# ---------- report: main's Linux report went red, or is green again ----------
-# Titan's gating parts (image on, check on) report a red of their own to report-ci/<part> too, and the Mac's run decides the
-# verdict: that red is Linux-only, and this is its one alert line. report-ci/image is read like the rest.
-# Linux-only reds that main's verdict (local-ci/*) does not see: Hestia's report-ci/linux, and check-titan's report-ci/check
-# while CI_TITAN_CHECK is shadow (on: its ci-part/check is folded into the verdict, so a red there is main's red; a commit with
-# one ends the look back). For each, the newest result in main's newest 20 commits (a failure is red, "passed on ..." green;
-# pending, error, "not tested" and skips are no result), never older than the one last seen: ONE message when it turns red, one
-# when it is green again, once per commit, context and state (alerts/said/). The nightly posts nightly-ci/report-* instead (its
-# own alert). State: ~/.cache/talos-ci/main-report-<job> ("<state> <sha> <first red sha>").
-# Run by the alert step and, for a report that ends after Lemnos's run, every 10 minutes by scripts/ci-alerts.sh watch.
-ci_report_alert() {
-  local repo="${GITHUB_REPOSITORY:-${CI_REPO:-treynortetik-creator/talos-app}}" cache="${TALOS_CI_CACHE:-$HOME/.cache/talos-ci}" ctx f list
-  local sha rows st desc prev last first out now todo="report-ci/linux report-ci/check report-ci/image" left err
-  err="$cache/.report-gh.err"
-  mkdir -p "$cache" || return 1
-  # GitHub unreadable is an error and an alert (ci_gh_problem, scripts/ci-runner/gh-account.sh), never a quiet "nothing to say"
-  list="$(gh api "repos/$repo/commits?sha=main&per_page=20" --jq '.[] | [.sha, .commit.committer.date] | @tsv' </dev/null 2>"$err")" || { ci_gh_problem "$cache" report-read "ci-runner: report: main's commits could not be read from $repo, so a red Linux report would go unseen ($(tail -1 "$err" 2>/dev/null))" "$(ci_gh_read_after)"; return 1; }
-  now=$(date +%s)
-  for sha in $(printf '%s\n' "$list" | cut -f1); do
-    [ -n "$todo" ] || break
-    rows="$(gh api --paginate "repos/$repo/commits/$sha/status?per_page=100" --jq '.statuses[] | [.context, .state, .description] | @tsv' </dev/null 2>"$err")" || { ci_gh_problem "$cache" report-read "ci-runner: report: the statuses of ${sha:0:7} could not be read from $repo, so a red Linux report would go unseen ($(tail -1 "$err" 2>/dev/null))" "$(ci_gh_read_after)"; return 1; }
-    left=""
-    for ctx in $todo; do
-      f="$cache/main-report-${ctx#report-ci/}" prev="" last="" first="" out=""
-      [ ! -f "$f" ] || read -r prev last first < "$f"
-      IFS=$'\t' read -r st desc <<< "$(printf '%s\n' "$rows" | awk -F'\t' -v c="$ctx" '$1 == c { print $2 "\t" $3; exit }')"
-      case "$st:$desc" in failure:*) st=red ;; "success:passed on "*) st=green ;; *) st="" ;; esac
-      # check-titan on (the plan's CI_TITAN_CHECK is not seen here): it posts ci-part/check, part of the verdict; older is stale.
-      # Its own report-ci/check beside it (a gating part says its red, or its green, there too) is the result and stands.
-      if [ -z "$st" ] && [ "$ctx" = report-ci/check ] && printf '%s\n' "$rows" | grep -q '^ci-part/check'$'\t'; then st=on
-      elif [ -z "$st" ]; then [ "$sha" = "$last" ] || left="$left $ctx"; continue; fi # no result: the commit before, not past the last seen
-      if [ "$st" = red ] && [ "$prev" != red ]; then
-        first="$sha" out="main's LINUX REPORT is RED at ${sha:0:7}: $ctx (${desc:-no description}); report-only, not in main's verdict (local-ci/*)"
-      elif [ "$st" = green ] && [ "$prev" = red ]; then
-        out="main's LINUX REPORT is green again at ${sha:0:7}: $ctx (red since ${first:0:7})"
-      fi
-      mkdir -p "$cache/alerts/said" && printf '%s %s %s\n' "$st" "$sha" "$first" > "$f.$$" && mv -f "$f.$$" "$f" || return 0
-      # once per commit, context and state, even for two runs that read the state before either wrote it (O_EXCL)
-      [ -n "$out" ] && (set -C && : > "$cache/alerts/said/${sha:0:7}-${ctx#report-ci/}-$st") 2>/dev/null || continue
-      printf '%s\n' "$out" > "$cache/alerts/.$now-$$-report.part" &&
-        mv -f "$cache/alerts/.$now-$$-report.part" "$cache/alerts/$now-${sha:0:7}-report-${ctx#report-ci/}-$st.txt"
-      echo "ci-runner: report: written for the lead: $out"
-    done
-    todo="${left# }"
-  done
-  ci_gh_problem_clear "$cache" report-read
-  return 0
 }

@@ -1,15 +1,24 @@
 // undoTo (undo-to.ts): restore a message's undo point and say so in its thread with one line that the session hears
 // too, so the conversation keeps its context and knows its files moved back. A refusal posts nothing.
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type RunAsync, runCommandAsync } from '../src/run-command.ts'
 import { UndoPoints } from '../src/undo/points.ts'
+import { UNDO_DELETES } from '../src/undo/restore.ts'
 import { snapshotFolder } from '../src/undo/snapshot.ts'
 import { undoTo } from '../src/undo/undo-to.ts'
 import { type Harness, startHarness } from './helpers.ts'
+
+// deleting in an undo is off (undo-no-delete.test.ts); these tests cover how it judges a file for when it is back (#2186)
+beforeAll(() => {
+  UNDO_DELETES.on = true
+})
+afterAll(() => {
+  UNDO_DELETES.on = false
+})
 
 let h: Harness | undefined
 afterEach(async () => {

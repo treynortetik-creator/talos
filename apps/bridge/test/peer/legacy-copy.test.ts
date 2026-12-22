@@ -295,7 +295,7 @@ describe('peer list on a custom home after a copy', () => {
         now: () => Date.now(),
       },
       { TALOS_APP_HOME: h.home, TALOS_APP_RELAY_URL: h.relay.httpUrl },
-      { peer: { secrets: kc }, wsl: { isWsl: false } as never },
+      { peer: { secrets: kc } },
     )
     expect(code, err.join('\n')).toBe(0)
     const text = out.join('\n')

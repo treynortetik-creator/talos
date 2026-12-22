@@ -36,7 +36,7 @@ export type RealRelay = {
   auth: ReturnType<typeof authState>
   /** A signed-in owner session on a freshly enrolled device (pinned unless `pinned: false`). */
   owner(opts?: { pinned?: boolean; credentialId?: string }): Promise<Owner>
-  app(o: Owner, opts?: { visible?: boolean }): FakeApp
+  app(o: Owner, opts?: { visible?: boolean; features?: readonly string[] }): FakeApp
   bridge(): FakeBridge
   /** POST JSON with the cookie, Origin and CSRF header every browser call carries. */
   post(path: string, body: unknown, o: Owner | null, extra?: Record<string, string>): Promise<Response>

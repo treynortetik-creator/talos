@@ -95,7 +95,6 @@ test/doctor-guards.test.ts	0.3
 test/doctor-memory.test.ts	0.0
 test/doctor-mods.test.ts	40.9
 test/doctor-sandbox-socket.test.ts	0.0
-test/doctor-wsl.test.ts	0.1
 test/emoji-cuts.test.ts	0.0
 test/enroll-first.test.ts	1.1
 test/enroll-fp.test.ts	0.2
@@ -280,7 +279,6 @@ test/question-card.test.ts	24.7
 test/quiet-watch.test.ts	5.6
 test/readiness.test.ts	8.0
 test/real-file.test.ts	7.1
-test/reboot-test.test.ts	0.1
 test/redact-names.test.ts	0.0
 test/relay-challenge-host.test.ts	0.0
 test/relay-client-features.test.ts	6.9
@@ -437,7 +435,6 @@ test/sub-threads-routing.test.ts	3.2
 test/superseded-rejoin.test.ts	7.1
 test/supervisor/bg-work.test.ts	0.0
 test/supervisor/case-folding-host.test.ts	0.4
-test/supervisor/cli-launch-approved.test.ts	0.3
 test/supervisor/cli.test.ts	40.1
 test/supervisor/control.test.ts	0.0
 test/supervisor/desktop-session-handoff.test.ts	0.1
@@ -447,7 +444,6 @@ test/supervisor/enter-check.test.ts	0.0
 test/supervisor/first-start.test.ts	0.0
 test/supervisor/folder-trust.test.ts	0.7
 test/supervisor/instruction-files.test.ts	0.2
-test/supervisor/launch-approval.test.ts	0.0
 test/supervisor/launch-env.test.ts	0.0
 test/supervisor/launch-spec.test.ts	0.0
 test/supervisor/launchd-app-home.test.ts	0.4

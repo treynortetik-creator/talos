@@ -1,7 +1,7 @@
 // "Always allow undos", end to end through undo.request (owner 2026-11-21): under the grant an undo that deletes nothing, on a
 // session known to be idle, is applied without a card; one that would delete files, or one on a session Talos can't read, still
 // gets its card. A passed undo sends the app no card at all: no card.create, no card.update, no card id in the result.
-import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
+import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -10,8 +10,17 @@ import { type CardT, newUlid, UNDO_FEATURE } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { UndoPoints } from '../src/undo/points.ts'
 import { onUndoRequest } from '../src/undo/request.ts'
+import { UNDO_DELETES } from '../src/undo/restore.ts'
 import { snapshotFolder } from '../src/undo/snapshot.ts'
 import { type Harness, startHarness, waitFor } from './helpers.ts'
+
+// deleting in an undo is off (undo-no-delete.test.ts); these tests cover how it judges a file for when it is back (#2186)
+beforeAll(() => {
+  UNDO_DELETES.on = true
+})
+afterAll(() => {
+  UNDO_DELETES.on = false
+})
 
 setDefaultTimeout(t(60_000))
 

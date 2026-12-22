@@ -469,9 +469,9 @@ export const COMMANDS: readonly CommandInfo[] = [
   {
     name: 'supervise',
     who: 'internal',
-    args: '[status | unit | start | stop | launchd]',
+    args: '[status | start | stop | launchd]',
     summary:
-      'Run the supervisor that keeps your agent running (what the systemd user unit, or on a Mac the background-helper LaunchAgent, runs); `unit` prints the Linux unit, `launchd install [--app] [--replace] | status | off` manages the Mac LaunchAgent',
+      'Run the supervisor that keeps your agent running (what the background-helper LaunchAgent runs); `launchd install [--app] [--replace] | status | off` manages the Mac LaunchAgent',
   },
   // the owner's Stop and Start of Main: never from a session, which runs with no terminal (a session that ran `start --anyway`
   // would undo the owner's Stop and start Main past every restart check; Fable R1-1 on the guard entries)
@@ -488,24 +488,7 @@ export const COMMANDS: readonly CommandInfo[] = [
     name: 'relay-local',
     who: 'internal',
     args: 'unit [--name <machine>.<tailnet>.ts.net] | install [--restart] | off | status [--port N]',
-    summary:
-      "Run this machine's own relay as a service (systemd on Linux/WSL, a launchd agent on a Mac), published with tailscale serve",
-  },
-  {
-    name: 'reboot-test',
-    who: 'internal',
-    args: 'before | after [--wait S] [--if-armed] [--report-dir D] | unit',
-    summary:
-      'Linux/WSL: arm a restart check, then after the restart check the supervisor, the relay, Main and an answered TASK (needs TALOS_MACHINE)',
-  },
-  {
-    name: 'update-check',
-    args: '[--dry]',
-    summary:
-      'Linux: say, without changing anything, which running thread sessions an update would restart (thread ids and states only)',
-    // the owner's look: a session has no use for it, and it must never be a way for one to probe the Talos home
-    effects: ['read'],
-    risk: 'low',
+    summary: "Run this machine's own relay as a launchd agent (macOS only), published with tailscale serve",
   },
   {
     name: 'install-subagent-tee',

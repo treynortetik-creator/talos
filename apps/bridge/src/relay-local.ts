@@ -1,7 +1,6 @@
-// `talos-app relay-local unit|install|status|off`: this machine's own relay as a service (systemd --user on Linux and WSL,
-// a launchd agent on a Mac), published to the owner's tailnet with `tailscale serve` (HTTPS on the machine's MagicDNS name).
-// This file is the command and what both platforms share; the service files are in relay-local-systemd.ts and
-// relay-local-launchd.ts, the env file and its keys in relay-local-core.ts.
+// `talos-app relay-local unit|install|status|off`: this machine's own relay as a launchd agent (macOS only), published to the
+// owner's tailnet with `tailscale serve` (HTTPS on the machine's MagicDNS name). This file is the command; the agent's plist is
+// in relay-local-launchd.ts, the env file and its keys in relay-local-core.ts.
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -30,36 +29,14 @@ import {
   parseFlags,
   type RelayLocalDeps,
   type RelayUnitInput,
-  readOr,
   START_WAIT_MS,
-  type SystemctlRunner,
   waitHealthy,
 } from './relay-local-core.ts'
 import { launchdBackend } from './relay-local-launchd.ts'
-import {
-  relayUnit,
-  runSystemctl,
-  type SystemctlResult,
-  systemdBackend,
-  UNIT_NAME,
-  wslSystemdProblem,
-} from './relay-local-systemd.ts'
 
-export {
-  DEFAULT_PORT,
-  ensureEnvFile,
-  newVapidKeys,
-  parseEnvFile,
-  type RelayLocalDeps,
-  type RelayUnitInput,
-  relayUnit,
-  type SystemctlResult,
-  type SystemctlRunner,
-  UNIT_NAME,
-  wslSystemdProblem,
-}
+export { DEFAULT_PORT, ensureEnvFile, newVapidKeys, parseEnvFile, type RelayLocalDeps, type RelayUnitInput }
 
-/** The node program: TALOS_NODE, else a Homebrew Node 24 on a Mac (the relay needs it, and the PATH may name another), else PATH. */
+/** The node program: TALOS_NODE, else a Homebrew Node 24 (the relay needs it, and the PATH may name another), else PATH. */
 function pickNode(): string {
   const fixed = [process.env.TALOS_NODE, '/opt/homebrew/opt/node@24/bin/node', '/usr/local/opt/node@24/bin/node']
   for (const c of fixed) if (c !== undefined && c !== '' && process.platform === 'darwin' && existsSync(c)) return c
@@ -74,25 +51,19 @@ function nodeMajor(node: string): number | undefined {
 
 export function defaultRelayLocalDeps(): RelayLocalDeps {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
-  const mac = process.platform === 'darwin'
   return {
     tailscale: runTailscale,
-    systemctl: runSystemctl,
     health: defaultHealth,
     isLive: defaultIsLive,
-    node: mac ? pickNode() : (Bun.which('node') ?? '/usr/bin/node'),
+    node: pickNode(),
     relayDir: join(root, 'apps/relay'),
     webDir: join(root, 'apps/web/dist'),
-    unitDir: mac
-      ? join(homedir(), 'Library/LaunchAgents')
-      : join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'systemd/user'),
+    unitDir: join(homedir(), 'Library/LaunchAgents'),
     logDir: join(homedir(), 'Library/Logs/Talos'),
     userHome: homedir(),
     platform: process.platform,
     uid: process.getuid?.() ?? 501,
     nodeMajor,
-    procVersion: () => readOr('/proc/version'),
-    pid1: () => readOr('/proc/1/comm'),
   }
 }
 
@@ -150,8 +121,10 @@ export async function cmdRelayLocal(
     io.err(`talos-app: ${why}`)
     return 1
   }
-  const mac = deps.platform === 'darwin'
-  const be: Backend = mac ? launchdBackend(deps) : systemdBackend(deps)
+  // an unknown subcommand still gets the usage line (exit 2); a real one is refused off a Mac
+  if (deps.platform !== 'darwin' && (sub === 'unit' || sub === 'install' || sub === 'off' || sub === 'status'))
+    return fail('relay-local runs on macOS only (it installs a launchd agent), so it is not available on this machine.')
+  const be: Backend = launchdBackend(deps)
   const dir = join(env.home, 'relay-local')
   const envFile = join(dir, 'relay.env')
   const dataDir = join(dir, 'data')
@@ -230,7 +203,7 @@ export async function cmdRelayLocal(
       io.out(un.removed ? `${un.line} ${be.offTail ?? ''}`.trim() : un.line)
       return 0
     }
-    // on a Mac `off` also stops the service; a handler that could not be removed does not keep it running, but it is exit 1
+    // `off` also stops the service; a handler that could not be removed does not keep it running, but it is exit 1
     io.out(un.fail !== undefined ? `Not unpublished: ${un.fail}` : un.line)
     const s = await be.stop(dataDir, envFile)
     for (const l of s.lines) io.out(l)
@@ -253,7 +226,7 @@ export async function cmdRelayLocal(
   }
 
   io.err(
-    'usage: talos-app relay-local unit|install|off|status [--port N] [--restart (Mac)] [--name <machine>.<tailnet>.ts.net (unit only)]',
+    'usage: talos-app relay-local unit|install|off|status [--port N] [--restart] [--name <machine>.<tailnet>.ts.net (unit only)]',
   )
   return 2
 }

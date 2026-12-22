@@ -60,7 +60,15 @@ function entry(name: string, e: unknown, project: string | undefined): Found | '
     if (url === undefined) return undefined
     // a streaming-events (sse) server is a kind Talos does not add
     if (e.type === 'sse') return 'left_out'
-    raw = { name, type: 'http', url, headers: variables(e.headers, toEnter) }
+    // A pre-registered OAuth client (`claude mcp add --client-id`) comes along: the id is not a secret. A client secret is never read from the file.
+    const clientId = isRecord(e.oauth) ? stringOf(e.oauth.clientId) : undefined
+    raw = {
+      name,
+      type: 'http',
+      url,
+      headers: variables(e.headers, toEnter),
+      ...(clientId ? { oauth: { client_id: clientId } } : {}),
+    }
   }
   const ok = McpAddedServer.safeParse(raw)
   if (!ok.success) return 'left_out'

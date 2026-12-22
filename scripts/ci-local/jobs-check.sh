@@ -1,7 +1,7 @@
 # scripts/ci-local/jobs-check.sh: the check job: its suites, the quiet and loud groups, check's parts on other machines, the part jobs, report-ci/fast. Part of scripts/ci-local.sh, which sources it before any wait (functions and
 # fixed values only, unchanged from when they were in ci-local.sh). Not run on its own.
 # KIT_SKIP (plan_skips): nothing the install and kit tests run changed since the last green commit, so they are left out.
-# Arguments, if any, go to Vitest last (the macOS-only subset's files: step_macos_subset).
+# Arguments, if any, go to Vitest last (a few files named by the caller).
 step_vitest() {
   # Files the scripts project leaves out go in TALOS_VITEST_SKIP (comma-separated globs, read by vitest.config.ts): Vitest ignores a
   # command-line --exclude for projects. The globs are relative to the scripts folder.
@@ -377,13 +377,13 @@ loud_suites() {
 }
 
 # The parts of check that run on another machine (docs/CI-MACHINES.md, "check in three places"), posted as ci-part/<job> and
-# folded into local-ci/check by the machine that runs check; and the report-only Linux job (report-ci/linux, Hestia). Each is a
+# folded into local-ci/check by the machine that runs check. Each is a
 # piece of today's check, run the same way: bridge-shard-K is half of the "rest" bridge files (test-parallel.ts --shard K/2, the
 # commit's own runner; the main shell drops a shard part for a commit whose runner has no --shard), vitest is the root suite as
 # step_vitest runs it. CI_PART_JOBS and CI_PART_WORKERS are the machine's own process and worker counts (its runner's .env).
 # The plan's tools for each shard's machine (CI_SHARD_TOOLS), handed to the commit's runner when it knows --pile-tools: the same
 # on every machine, so every machine deals the same piles.
-# A plan whose piles have `macos` (a Linux machine takes a pile too) also hands the runner the bridge's macOS-only files
+# A plan whose piles have `macos` also hands the runner the bridge's macOS-only files
 # (macos-only.sh, bun's lines, from the bridge folder), so no machine without macos is dealt one. Written once per run.
 macos_list() {
   local f="${RESULTS:-.}/macos-only.bun"
@@ -437,59 +437,6 @@ job_vitest() {
   job_tmp vitest &&
   CI_VITEST_WORKERS="" CI_WORKERS="${CI_PART_WORKERS:-$CI_WORKERS}" run "$log" step_vitest # a part machine keeps its own count
 }
-# Real Linux (Hestia): report-only, on its 2 pinned cores. What skips on every Mac runs here: the supervisor's tests, the
-# permission hook's fence and clean-shell cases (permission-hook.test.ts, about 70 s here) and the Linux secret store, plus
-# history-corrupt.test.ts, and the WSL distro's own tests (windows-distro.test.ts, Vitest: its systemd and root fakes and
-# launch.py run as root work on Linux only).
-job_linux() {
-  local log="$1"
-  setup_ok "$log" &&
-  job_tmp linux &&
-  run "$log" bun run "$BUN_RUNNER" --jobs 2 --only test/supervisor/ &&
-  run "$log" bun run "$BUN_RUNNER" --jobs 2 --only test/permission-hook.test.ts &&
-  run "$log" bun run "$BUN_RUNNER" --jobs 2 --only test/secrets-store.test.ts &&
-  run "$log" bun run "$BUN_RUNNER" --jobs 2 --only test/history-corrupt.test.ts &&
-  run "$log" env TALOS_LINUX_LANE=1 pnpm exec vitest run --project scripts scripts/windows-distro.test.ts --retry=0 &&
-  run "$log" step_linux_only_scripts
-}
-# The script tests that only run on Linux (they skip on every Mac, so CI on Lemnos never runs them): picked by their own skip
-# condition, named in the log, and none may skip whole here (scripts/ci-no-silent-skip.ts). A change broke the shared heavy lock's
-# timeout with every status green because nothing ran these (2026-11-14).
-LINUX_ONLY_SCRIPTS_RE="runIf\(process\.platform === 'linux'|skipIf\(linuxOnly|skipIf\(!hasFlock|command -v flock|skipIf\(!existsSync\('/proc/"
-linux_only_scripts() { grep -lE "$LINUX_ONLY_SCRIPTS_RE" scripts/*.test.ts 2>/dev/null | grep -vx 'scripts/windows-distro.test.ts' | sort; }
-step_linux_only_scripts() {
-  local files out rc
-  files="$(linux_only_scripts | tr '\n' ' ')"
-  echo "the script tests that skip on macOS, run here: ${files:-none}"
-  [ -n "$files" ] || return 0
-  out="$(mktemp)"
-  # shellcheck disable=SC2086 # file names, one word each
-  pnpm exec vitest run --project scripts $files --retry=0 --reporter=default --reporter="$ROOT/scripts/ci-no-silent-skip.ts" > "$out" 2>&1
-  rc=$?
-  cat "$out"
-  # These files skip nothing on Linux (their skips are all "not on a Mac" or "no flock"): one test skipped here is a condition
-  # gone wrong or a tool missing on this box, and a file with no count line never ran. Either fails the step.
-  local f line bad=""
-  for f in $files; do
-    line="$(grep -m1 "^no-silent-skip: $f: " "$out")"
-    case "$line" in
-      '') bad="$bad $f (no count: it never ran)" ;;
-      *": "*" of "*" ran")
-        local ran all
-        ran="$(printf '%s' "$line" | sed -E 's/.*: ([0-9]+) of ([0-9]+) ran$/\1/')"
-        all="$(printf '%s' "$line" | sed -E 's/.*: ([0-9]+) of ([0-9]+) ran$/\2/')"
-        [ "$ran" = "$all" ] && [ "$all" -gt 0 ] || bad="$bad $f ($ran of $all ran)"
-        ;;
-    esac
-  done
-  if [ -n "$bad" ]; then
-    echo "skipped on this Linux box:$bad"
-    rc=1
-  fi
-  rm -f "$out"
-  return $rc
-}
-
 # report-ci/fast: typecheck, lint and the unit tests (every Vitest project but scripts/, the CI and install suites) that the change
 # since check's last pass can reach (vitest --changed, by imports; a change to package.json or the Vitest config reruns all of
 # them), so a push gets an answer in about 3 minutes while the five jobs run. With no such pass (a rerun, --full, none in reach)
@@ -536,26 +483,13 @@ job_quick() {
   [ -z "$JOB_RED" ]
 }
 
-# check as a part (CI_STATUS_PREFIX ci-part or report-ci: Titan's check-titan job, docs/CI-MACHINES.md, "check on Titan"): what
-# kept it from testing is "not tested" (an error, which Lemnos takes back and runs itself), never a red: a failed setup, or the
-# suites mutex not had in time. A red test, typecheck or lint is a red as ever.
-check_part() { [ "${CI_STATUS_PREFIX:-local-ci}" != local-ci ]; }
 job_check() {
   local log="$1"
-  # CI_CHECK_PART_REFUSE=1 (a manual dispatch only): the part says "not tested" at once, so Lemnos's take-back can be proved
-  # on demand. Ignored for local-ci/check: Lemnos's own check never refuses.
-  if check_part && [ "${CI_CHECK_PART_REFUSE:-0}" = 1 ]; then
-    echo "not tested: forced (CI_CHECK_PART_REFUSE=1, a manual dispatch)" | tee -a "$log" > "$RESULTS/check.refused"
-    return 1
-  fi
-  if ! setup_ok "$log" $CHECK_PRE $QUIET_STEPS $LOUD_STEPS audit; then
-    ! check_part || echo "not tested: setup failed on $WHERE" | tee -a "$log" > "$RESULTS/check.refused"
-    return 1
-  fi
+  setup_ok "$log" $CHECK_PRE $QUIET_STEPS $LOUD_STEPS audit || return 1
   job_tmp check || return 1
-  if [ -n "${CI_CHECK_PART:-}" ]; then check_with_part "$log"; else check_today "$log"; fi
+  check_today "$log"
 }
-# Today's check, step for step: also what a take-back runs (check_with_part).
+# Today's check, step for step.
 check_today() {
   local log="$1" rc=0 bad="" s
   for s in $CHECK_PRE; do
@@ -567,11 +501,6 @@ check_today() {
   if [ "$rc" != 0 ]; then suites_not_run "$log" "pnpm $bad failed"; fi
   if [ "$rc" = 0 ]; then
     suites_then_audit "$log" || rc=1
-    # the quiet hold never had, or the quiet group passed and the loud hold never had (a heavy run took the lock in between)
-    if [ "$rc" != 0 ] && check_part && { [ ! -f "$RESULTS/suites-quiet" ] ||
-      { [ -f "$RESULTS/quiet-ok" ] && [ ! -f "$RESULTS/suites-loud" ]; }; }; then
-      echo "not tested: the suites lock was not had in time on $WHERE" | tee -a "$log" > "$RESULTS/check.refused"
-    fi
   fi
   # The nightly's second look, after the suites and the audit so that a red one never hides them: the typecheck is tsgo by default
   # (scripts/typecheck.mjs), and one tsc pass a day shows a checker difference within a day. It turns the nightly red.
@@ -837,98 +766,4 @@ suites_then_audit() {
   fi
   warn_step check "$log" "a high or critical advisory, or the registry did not answer" pnpm audit --prod --audit-level high
   return "$rc"
-}
-
-# ---------- check on Titan (CI_CHECK_PART; docs/CI-MACHINES.md, "check on Titan") ----------
-# CI_TITAN_CHECK=on: Titan's Linux runner runs the whole check as ci-part/check (its job named CI_CHECK_PART). Here check runs
-# only the tests that mean something on macOS alone (scripts/ci-local/macos-only.sh: Titan's Linux skips them), under the
-# suites mutex, then folds the part in, the way browser folds its e2e part: its green or red is check's. It takes the whole of
-# today's check back (check_today, exactly) when the part refused or said "not tested" (an error under its own link), its job
-# ended without an answer, or it has none CI_CHECK_WAIT seconds after this run's other jobs end; the status then says so. The
-# main shell polls the part into $RESULTS/check-part-state (this job has no token). The subset is this run's quiet group: it
-# runs alone beside the Swift jobs' and browser's heavy steps, never at the same time. They wait for quiet-done (wait_for_job
-# check quiet-done), written when the subset has ended, pass or fail: its tests give a real bridge a 20 s limit, and beside a
-# Swift build and Playwright (load 40-60 on 18 cores) they timed out across unrelated files (docs/CI-LOCAL.md, "The macOS-only
-# subset and the machine's load"). Its cost: the Swift jobs start when it ends (about 6 min) and are shorter by about as much.
-step_macos_subset() { # each file through check's own runner (scripts/ci-local/macos-only.sh), with check's env and reporters,
-  # so its per-test file has them. The bun files: one test-parallel call per file (its --only takes one prefix), the schedules
-  # files first, one at a time and alone (as the quiet group runs them), then the rest CI_WORKERS at a time. Then the Vitest
-  # files in one run (step_vitest), and the contract files (step_contract, run in apps/bridge: its paths from there, or its
-  # filter matches nothing and --passWithNoTests passes it); --passWithNoTests: KIT_SKIP may leave out them all.
-  local list bun vitest contract rc=0 f
-  JOB_HELD=1 # started: the suites lock around it (check_with_part) was had
-  list="$(bash "$CI_LOCAL_LIB/macos-only.sh" .)" || { echo "the macOS-only tests could not be listed"; return 1; }
-  macos_pick() { printf '%s\n' "$list" | awk -v r="$1" '$1 == r { print $2 }'; }
-  bun="$(macos_pick bun | sed 's#^apps/bridge/##')" vitest="$(macos_pick vitest)" contract="$(macos_pick contract | sed 's#^apps/bridge/##')"
-  echo "the macOS-only tests, here: $(printf '%s' "$list" | awk '{ print $2 }' | tr '\n' ' ')"
-  subset_load start
-  if [ -n "$bun" ] && [ -f "$BUN_RUNNER" ]; then
-    for f in $(printf '%s\n' "$bun" | grep "^$SLOW_PREFIX"); do TALOS_RACE_DENSE="$(race_dense)" bun run "$BUN_RUNNER" --jobs 1 --only "$f" || rc=1; done
-    printf '%s\n' "$bun" | { grep -v "^$SLOW_PREFIX" || true; } | TALOS_RACE_DENSE="$(race_dense)" xargs -P "$CI_WORKERS" -I{} bun run "$BUN_RUNNER" --jobs 1 --only {} || rc=1
-  fi
-  subset_load "after the bun files"
-  # shellcheck disable=SC2086 # file names, one word each
-  [ -z "$vitest" ] || step_vitest --passWithNoTests $vitest || rc=1
-  # shellcheck disable=SC2086
-  [ -z "$contract" ] || step_contract --passWithNoTests $contract || rc=1
-  step_corepack_install || rc=1 # here, on a Mac: the pnpm a user's Mac has
-  subset_load end
-  return $rc
-}
-subset_load() { # subset_load <when>: the machine's load averages (1, 5, 15 minutes) in the log, to read the subset's own load later
-  echo "subset load $1: $(LC_ALL=C uptime | sed 's/.*load averages*: //')" # scripts/ci-subset-report.ts reads these lines
-}
-others_done() { # every other job of this run has ended (its result is there, or its group is gone)
-  local j g
-  for j in "${WANT[@]}"; do
-    [ "$j" != check ] && [ ! -f "$RESULTS/$j" ] || continue
-    g="$(cat "$RESULTS/$j.group" 2>/dev/null)"
-    [ -n "$g" ] && ! kill -0 "$g" 2>/dev/null || return 1 # not started yet, or still going
-  done
-}
-check_with_part() {
-  local log="$1" m="$CI_CHECK_PART" deadline=0 first st why lost="did not answer" now prev poll="${CI_PART_POLL:-30}"
-  local subset_rc=0
-  JOB_HELD=""
-  # the heavy lane (release, --full and nightly runs) around the subset only, outside the suites lock (the lane is the outermost lock a job
-  # takes): another run's desktop never overlaps it (LANE-SUBSET). Let go of before the wait for the part below, never held while waiting on Titan.
-  run "$log" lane_wrap check "$log" ci_mutex_all "$LOCKS" suites step_macos_subset || subset_rc=1
-  [ "$subset_rc" = 0 ] || [ -n "$JOB_HELD" ] || [ -e "$RESULTS/check.lanefail" ] || not_run "$log" "the suites lock was not had in time" step_macos_subset
-  : > "$RESULTS/quiet-done" # the Swift jobs go now, whatever the subset said
-  if [ "$subset_rc" != 0 ]; then
-    echo "the macOS-only tests failed here (or their lock was not had in time); see the log" > "$RESULTS/check.why"
-    not_run "$log" "its result was not read here" "check on $m"
-    check_tests_file "$log" "check:$m"
-    return 1
-  fi
-  # the wait counts from when the other jobs end, and from the main shell's first reading of the part (up to 60 s, or two of
-  # its polls), so a short wait still sees an answer that is already there
-  poll="${poll%.*}"
-  first=$(($(date +%s) + (2 * ${poll:-0} > 60 ? 2 * ${poll:-0} : 60)))
-  ci_fold_wait "$RESULTS" check # from here until the part answers or is taken back, no heavy step of this job is going (turn.sh)
-  prev=$(date +%s)
-  while :; do
-    st="$(cat "$RESULTS/check-part-state" 2>/dev/null)"
-    now=$(date +%s)
-    case "$st" in queued*) [ "$deadline" = 0 ] || deadline=$((deadline + now - prev)) ;; esac # queued for a lock on its machine: not counted
-    prev=$now
-    if [ "$deadline" = 0 ] && { [ -n "$st" ] || [ "$(date +%s)" -ge "$first" ]; } && others_done; then
-      deadline=$(($(date +%s) + 10#$CI_CHECK_WAIT))
-    fi
-    case "$st" in
-      pass) ci_fold_end "$RESULTS" check; echo "check on $m, macOS-only tests here" > "$RESULTS/check.where"; echo "check passed on $m (ci-part/check)" >> "$log"; check_tests_file "$log" "check:$m"; return 0 ;;
-      fail) ci_fold_end "$RESULTS" check; echo "check failed on $m; see its run" | tee -a "$log" > "$RESULTS/check.why"; check_tests_file "$log" "check:$m"; return 1 ;;
-      gone) why="its job ended without an answer, or it refused"; break ;;
-      stuck*) why="$(part_stuck_why "$st" "$m")"; lost="waited too long for a lock"; break ;;
-    esac
-    [ "$deadline" = 0 ] || [ "$now" -lt "$deadline" ] || { why="no answer within ${CI_CHECK_WAIT}s of this run's other jobs${st:+ ($st)}"; break; }
-    sleep 1
-  done
-  # Taken back: today's check, and its result is check's. A red the part posts before check is posted still fails it (report).
-  ci_fold_resume "$RESULTS" check "$LOCKS" # heavy work again: the turn first (waits while a gate holds the machine)
-  echo "ci-local: taking check back from $m: $why" >> "$log"
-  echo "check here: $m $lost" > "$RESULTS/check.where"
-  # the subset's results go: today's check runs those files again, and its per-test file is the whole of check's
-  [ -z "${CI_TEST_RESULTS_DIR:-}" ] || { rm -rf "${CI_TEST_RESULTS_DIR:?}" && mkdir -p "$CI_TEST_RESULTS_DIR"; }
-  lane_wrap check "$log" check_today "$log" # in a release run: only now does check need the lane (it held none while it waited for the part)
 }

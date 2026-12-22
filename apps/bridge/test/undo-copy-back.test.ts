@@ -1,7 +1,7 @@
 // A copy restore puts each file back by writing a temp file next to it and renaming it over the target, so a copy that
 // fails leaves the file the owner has now exactly as it is, and the result says that file was not put back.
 import { Database } from 'bun:sqlite'
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import {
   chmodSync,
@@ -17,8 +17,16 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { UndoPoints } from '../src/undo/points.ts'
-import { applyRestore, planRestore, type TrustCache } from '../src/undo/restore.ts'
+import { applyRestore, planRestore, type TrustCache, UNDO_DELETES } from '../src/undo/restore.ts'
 import { snapshotFolder } from '../src/undo/snapshot.ts'
+
+// deleting in an undo is off (undo-no-delete.test.ts); these tests cover how it judges a file for when it is back (#2186)
+beforeAll(() => {
+  UNDO_DELETES.on = true
+})
+afterAll(() => {
+  UNDO_DELETES.on = false
+})
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'talos-undo-copyback-')))
 afterAll(() => rmSync(root, { recursive: true, force: true }))

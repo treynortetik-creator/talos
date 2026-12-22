@@ -13,7 +13,7 @@ import {
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
 import { isFooterRow } from '../supervisor/box-frame.ts'
 import { keyRefusal } from '../supervisor/key-guard.ts'
-import { inputBox, stripEscapes } from '../supervisor/screen.ts'
+import { draftPresent, inputBox, stripEscapes } from '../supervisor/screen.ts'
 import { sessionOfTarget } from '../term/wiring.ts'
 import { configSdkIds, readControl, readWake, writeControl } from '../worker/files.ts'
 import { askMainCommand } from './sdk-main-command.ts'
@@ -242,8 +242,13 @@ export async function typeCommand(
           },
         }
       }
-      // an interactive command prints nothing to read; any other starts reading now, and the pane stays taken until it is done
-      if (interactive) return { line, read: null }
+      // an interactive command prints nothing to read, but its menu is not drawn at the Enter: the pane stays taken until the
+      // menu has drawn (bounded), so the next command never types into the menu as it opens
+      if (interactive) {
+        hold(awaitRedraw(ctx, io, plan))
+        return { line, read: null }
+      }
+      // any other starts reading now, and the pane stays taken until it is done
       const read = settle(ctx, io, plan, before, line).then(
         (rows): ReadOutcome => ({ rows }),
         (e): ReadOutcome => ({ error: e as Error }),
@@ -336,6 +341,26 @@ async function sendToSdkMain(
         ctx.log.warn('typed command row not posted', { error: (e as Error).message })
       }
     },
+  }
+}
+
+/**
+ * Polls the coloured screen until something other than Claude Code's empty input box is up (the menu has drawn), at most
+ * REDRAW_POLLS reads. Not the menu: the echoed command row with an idle box under it, the typed line still in the box, a blank
+ * screen. Never rejects.
+ */
+export const REDRAW_POLLS = 12
+async function awaitRedraw(ctx: BridgeContext, io: PaneIO, p: Plan): Promise<void> {
+  try {
+    for (let i = 0; i < REDRAW_POLLS; i++) {
+      await new Promise<void>((r) => ctx.clock.setTimeout(r, SETTLE_POLL_MS))
+      const escaped = await io.captureEscaped(p.session, p.paneId)
+      // no read, a blank frame between two screens, or our own line still in the box (the Enter not handled yet): not the menu
+      if (!escaped || escaped.every((r) => stripEscapes(r).trim() === '') || draftPresent(escaped) === true) continue
+      if (keyRefusal(escaped, { type: 'box', holds: 'empty' }) !== null) return
+    }
+  } catch {
+    // an unreadable pane ends the wait: the next command's own input check refuses what it cannot read
   }
 }
 

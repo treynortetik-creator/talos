@@ -2,6 +2,7 @@
 // a turn and an end keep. Kept apart so the runner stays within its size budget.
 
 import { WORKER_TIMING, type WorkerEntryT, type WorkerThread } from '@talos-app/protocol'
+import type { UsageLimitHit } from '../router/stop-reason-words.ts'
 import { type LaunchDebounce, NO_CHANGE_PENDING, type WorkerAsked } from '../worker-lifecycle/index.ts'
 import { createToolAsks, type ToolAskSink, type ToolAsks } from './can-use-tool.ts'
 import type { SdkInput } from './input.ts'
@@ -63,6 +64,8 @@ export type Rec = {
   /** The tools the turn that runs has called so far, and whether it is the one a pointer started (unclaimed.ts). */
   seen: TurnSeen
   pointerTurn: boolean
+  /** The plan limit a rejected event named, kept past the turn (the CLI sends it once; later results still need its reset): unclaimed.ts. */
+  lastLimit?: UsageLimitHit
   /** The turn the owner stopped (its `turn_started_at`): its result is not judged as a lost message (owner-stop.ts). */
   stoppedTurn?: string
   lastTurnStart: number

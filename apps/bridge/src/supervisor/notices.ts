@@ -1,9 +1,7 @@
-// Telling the owner (the contract's section 6) on Linux: a desktop notification for each supervisor event through notify-send
-// (org.freedesktop.Notifications), one live notification per tag, and a line to the phone for what needs the owner when
-// nobody may be at this computer. Quiet means no sound only: the banner always shows. A notification is a nudge: nothing is
-// ever answered from one (no actions are offered).
-// The banner text is ours: fixed phrases, the agent's cleaned name and the command that opens Main's screen. Text the agent
-// or a log can shape (an MCP error) is never put in it (as on the Mac): `talos-app supervise status` shows that.
+// Telling the owner (the contract's section 6): the notice text for each supervisor event, and a line to the phone for what
+// needs the owner when nobody may be at this computer (the Mac app shows the banner itself).
+// The text is ours: fixed phrases, the agent's cleaned name and the command that opens Main's screen. Text the agent
+// or a log can shape (an MCP error) is never put in it: `talos-app supervise status` shows that.
 
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -11,7 +9,6 @@ import {
   MAIN_START,
   type MainNeedsYou,
   type MainStopReason,
-  SUPERVISOR_NOTICES,
   type SupervisorNoticeT,
   ThreadId,
 } from '@talos-app/protocol'
@@ -20,7 +17,6 @@ import { postSystemFrame, systemRowFrame } from '../system-post.ts'
 import { processEnv } from './launch-env.ts'
 import { SUPERVISOR_FILES } from './lock.ts'
 import { noticeOutbox } from './notice-outbox.ts'
-import { runTool } from './proc.ts'
 import { type Blocker, blockerText } from './takeover.ts'
 import { type LimitKind, usageLimitWords } from './usage-limit.ts'
 
@@ -53,9 +49,6 @@ export function cleanAgentName(name: string | null): string {
   const n = (name ?? '').replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').trim()
   return n === '' ? 'Your agent' : n.length > 40 ? `${n.slice(0, 39)}…` : n
 }
-
-/** Notification bodies may be markup (body-markup): `&`, `<` and `>` are escaped so they read as text. */
-export const escapeMarkup = (s: string) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 
 const DIALOG_NAMES: Record<string, string> = {
   trust: 'the folder-trust question',
@@ -212,68 +205,6 @@ export function noticeFor(e: MainEvent, agent: string | null, clock: string, vie
   return null
 }
 
-/**
- * notify-send's argv for a notice. `--print-id` and `--replace-id` replace the tag's last notification (the spec's
- * replaces_id, which every daemon honours; omarchy's shell reads only that); the two hints do it on dunst and mako as well.
- * Quiet = low urgency and no sound. The body is escaped markup; `--` keeps either text from being read as an option.
- */
-export function notifySendArgv(n: Notice, replaceId: string | null): string[] {
-  const { tag, quiet } = SUPERVISOR_NOTICES[n.notice]
-  return [
-    'notify-send',
-    '--app-name=Talos',
-    '--print-id',
-    ...(replaceId ? [`--replace-id=${replaceId}`] : []),
-    `--urgency=${quiet ? 'low' : 'normal'}`,
-    `--hint=string:x-canonical-private-synchronous:${tag}`,
-    `--hint=string:x-dunst-stack-tag:${tag}`,
-    ...(quiet ? ['--hint=boolean:suppress-sound:true'] : []),
-    '--',
-    // the summary is plain text in the spec; only the body may be markup
-    n.title,
-    escapeMarkup(n.body),
-  ]
-}
-
-/** At most one notification per tag with the same text in this long (the Mac's per-tag rate limit). */
-export const NOTICE_MIN_GAP_MS = 60_000
-
-/**
- * The per-tag rate limit, and each tag's last notification id (for the next replace). A notice counts as shown only once
- * notify-send said so (`shown`): one that failed (no notification service yet, at boot) is tried again next time.
- */
-export class NoticeGate {
-  private last = new Map<string, { at: number; text: string }>()
-  private ids = new Map<string, string>()
-  private pending = new Set<string>()
-  /**
-   * Due when the tag has none in flight and either its last one is a minute old or the text changed (a needs-you of another
-   * kind replaces the old card at once: it is raised once and never again). Marks the tag in flight; `shown` or `failed`
-   * clears it.
-   */
-  due(n: Notice, nowMs: number): boolean {
-    const tag = SUPERVISOR_NOTICES[n.notice].tag
-    if (this.pending.has(tag)) return false
-    const last = this.last.get(tag)
-    const changed = last !== undefined && last.text !== `${n.title}\n${n.body}`
-    if (last !== undefined && !changed && nowMs - last.at < NOTICE_MIN_GAP_MS) return false
-    this.pending.add(tag)
-    return true
-  }
-  shown(n: Notice, nowMs: number, id: string | null): void {
-    const tag = SUPERVISOR_NOTICES[n.notice].tag
-    this.pending.delete(tag)
-    this.last.set(tag, { at: nowMs, text: `${n.title}\n${n.body}` })
-    if (id && /^[0-9]+$/.test(id)) this.ids.set(tag, id)
-  }
-  failed(n: Notice): void {
-    this.pending.delete(SUPERVISOR_NOTICES[n.notice].tag)
-  }
-  replaceId(n: Notice): string | null {
-    return this.ids.get(SUPERVISOR_NOTICES[n.notice].tag) ?? null
-  }
-}
-
 /** config.json's agent name and default thread (where the phone line goes). */
 export function readAppConfig(raw: unknown): { agentName: string | null; defaultThread: string | null } {
   const o = (raw ?? {}) as { agent?: { name?: unknown }; default_thread?: unknown }
@@ -315,15 +246,13 @@ function statusSaysRunning(home: string): boolean {
 }
 
 /**
- * The supervisor's way to tell the owner about Main (cli.ts runSupervisor): a desktop notice when this session has a
- * notification service (`notifySend`, null when none), and a line to the phone. The phone line is built once and tried again
+ * The supervisor's way to tell the owner about Main (cli.ts runSupervisor): a line to the phone, built once and tried again
  * until it goes out (notice-outbox.ts). Never waits.
  */
 export function ownerTeller(o: {
   home: string
   /** The command that shows Main's pane, for the notice. */
   view: string
-  notifySend: string | null
   audit: (e: string, f?: Record<string, string>) => void
   /** Time (default the real clock): the HH:MM in a line, the notice rate limit and the retries. */
   clock?: Clock
@@ -332,7 +261,6 @@ export function ownerTeller(o: {
   /** Whether Main runs now (default: the supervisor status file says phase running). */
   mainRunning?: () => boolean
 }): (e: MainEvent) => void {
-  const gate = new NoticeGate()
   const clock = o.clock ?? realClock
   const outbox = noticeOutbox<ReturnType<typeof systemRowFrame>>({
     clock,
@@ -353,16 +281,6 @@ export function ownerTeller(o: {
     const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
     const n = noticeFor(e, app.agentName, hhmm, o.view)
     if (!n) return
-    const notifySend = o.notifySend
-    if (notifySend && gate.due(n, nowMs)) {
-      const argv = notifySendArgv(n, gate.replaceId(n))
-      void runTool([notifySend, ...argv.slice(1)], processEnv(), 10_000).then((r) => {
-        // shown only when notify-send says so: a notice lost at boot (no notification service yet) is tried again
-        if (r.ok) gate.shown(n, nowMs, r.out.trim())
-        else gate.failed(n)
-        o.audit('notice', { notice: n.notice, ok: r.ok ? '1' : '0' })
-      })
-    }
     if (n.phone) {
       const thread = phoneThread(app)
       try {

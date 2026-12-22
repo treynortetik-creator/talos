@@ -1,4 +1,5 @@
-// `talos-app relay-local` and the tailscale serve helpers, with a FAKE tailscale and a FAKE systemctl (never the real ones).
+// `talos-app relay-local` and the tailscale serve helpers, with a FAKE tailscale and a FAKE launchctl (never the real ones).
+// The plist and the launchd install/status/off cases are in relay-local-launchd.test.ts.
 import { afterEach, describe, expect, it } from 'bun:test'
 import {
   chmodSync,
@@ -14,7 +15,6 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { loadEnv as loadRelayEnv } from '../../relay/src/env.ts'
 import type { BridgeEnv } from '../src/config.ts'
 import * as TS from '../src/peer/tailscale-serve.ts'
 import {
@@ -28,16 +28,8 @@ import {
   type TailscaleRunner,
   type TsResult,
 } from '../src/peer/tailscale-serve.ts'
-import {
-  cmdRelayLocal,
-  ensureEnvFile,
-  newVapidKeys,
-  parseEnvFile,
-  type RelayLocalDeps,
-  relayUnit,
-  UNIT_NAME,
-  wslSystemdProblem,
-} from '../src/relay-local.ts'
+import { cmdRelayLocal, ensureEnvFile, newVapidKeys, parseEnvFile, type RelayLocalDeps } from '../src/relay-local.ts'
+import { LABEL, PLIST_NAME } from '../src/relay-local-launchd.ts'
 
 const NAME = 'machine.example-tailnet.ts.net'
 const status = (o: { state?: string; https?: boolean; dns?: string } = {}) =>
@@ -71,12 +63,18 @@ function fakeTailscale(calls: Call[], o: TsOpts = {}): TailscaleRunner {
     return r
   }
 }
-const fakeSystemctl = (calls: Call[], fail?: string) => async (args: readonly string[]) => {
-  calls.push({ cmd: 'systemctl', args })
-  return {
-    code: args[0] === fail ? 1 : 0,
-    stdout: args[0] === 'is-active' ? 'active\n' : '',
-    stderr: 'tskey-auth-SECRET',
+/** A launchctl that remembers whether the agent is loaded: bootstrap loads it, bootout unloads it. */
+function fakeLaunchctl(calls: Call[], live: { on: boolean }, fail?: string) {
+  return async (args: readonly string[]) => {
+    calls.push({ cmd: 'launchctl', args })
+    if (args[0] === fail) return { code: 5, stdout: '', stderr: 'tskey-auth-SECRET Input/output error' }
+    if (args[0] === 'print')
+      return live.on
+        ? { code: 0, stdout: `${LABEL} = {\n\tstate = running\n\tpid = 4242\n}\n`, stderr: '' }
+        : { code: 113, stdout: '', stderr: 'Could not find service' }
+    if (args[0] === 'bootstrap') live.on = true
+    if (args[0] === 'bootout') live.on = false
+    return { code: 0, stdout: '', stderr: '' }
   }
 }
 
@@ -85,19 +83,14 @@ afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
 })
 function setup(
-  o: {
-    ts?: TsOpts
-    failCtl?: string
-    proc?: string
-    pid1?: string
-    healthy?: boolean
-    live?: boolean
-    noDist?: boolean
-  } = {},
+  o: { ts?: TsOpts; failCtl?: string; platform?: string; healthy?: boolean; live?: boolean; noDist?: boolean } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), 'relay-local-'))
   dirs.push(root)
   const calls: Call[] = []
+  const live = { on: false }
+  const userHome = join(root, 'fakehome')
+  mkdirSync(userHome, { recursive: true })
   const node = join(root, 'node')
   const relayDir = join(root, 'repo', 'apps', 'relay')
   const webDir = join(root, 'repo', 'apps', 'web', 'dist')
@@ -108,16 +101,20 @@ function setup(
     mkdirSync(webDir, { recursive: true })
   }
   const deps: RelayLocalDeps = {
+    platform: o.platform ?? 'darwin',
     tailscale: fakeTailscale(calls, o.ts),
-    systemctl: fakeSystemctl(calls, o.failCtl),
+    launchctl: fakeLaunchctl(calls, live, o.failCtl),
+    uid: 501,
     health: async () => o.healthy ?? true,
-    isLive: async () => o.live ?? true,
+    // the relay's own port follows the agent; another app's port (3000) is live or dead as the case says
+    isLive: async (port) => (port === 3000 ? (o.live ?? true) : live.on),
     node,
+    nodeMajor: () => 24,
     relayDir,
     webDir,
-    unitDir: join(root, 'units'),
-    procVersion: () => o.proc ?? 'Linux version 6.1 (gcc)',
-    pid1: () => o.pid1 ?? 'systemd\n',
+    unitDir: join(userHome, 'Library', 'LaunchAgents'),
+    logDir: join(userHome, 'Library', 'Logs', 'Talos'),
+    userHome,
   }
   const out: string[] = []
   const err: string[] = []
@@ -131,7 +128,7 @@ function setup(
     },
     now: () => clock,
   }
-  const env = { home: join(root, 'home') } as BridgeEnv
+  const env = { home: join(userHome, 'talos-home') } as BridgeEnv
   return { root, calls, deps, out, err, clock: () => clock, run: (a: string[]) => cmdRelayLocal(env, a, io, deps), env }
 }
 
@@ -195,82 +192,6 @@ describe('refusals, in one sentence each', () => {
     const s = setup({ ts: { serve: { code: 1, stdout: '', stderr } } })
     expect(await s.run(['install'])).toBe(1)
     expect(JSON.stringify([s.out, s.err])).not.toContain('tskey')
-  })
-})
-
-describe('the unit text', () => {
-  const input = {
-    node: '/usr/bin/node',
-    relayDir: '/opt/talos app/100%/apps/relay',
-    webDir: '/w',
-    dataDir: '/home/alex/.talos/relay-local/data',
-    envFile: '/home/alex/.talos/relay-local/relay.env',
-    port: 8787,
-    name: NAME,
-  }
-  const unit = relayUnit(input)
-  it('R1-1: paths are not quoted where systemd does not unquote them; % doubled; Environment uses the quoted VAR=value form', () => {
-    expect(unit).toContain('WorkingDirectory=/opt/talos app/100%%/apps/relay\n')
-    expect(unit).toContain('EnvironmentFile=/home/alex/.talos/relay-local/relay.env\n')
-    expect(unit).toContain('Environment="DATA_DIR=/home/alex/.talos/relay-local/data"')
-    expect(unit).toContain(`Environment="PUBLIC_ORIGIN=https://${NAME}"`)
-    expect(unit).toContain(`Environment="RP_ID=${NAME}"`)
-    expect(unit).toContain('Environment="PORT=8787"')
-    // $ means nothing in Environment= (not doubled there); in ExecStart it is doubled
-    const dollar = relayUnit({ ...input, webDir: '/w/$HOME', relayDir: '/x/$HOME' })
-    expect(dollar).toContain('Environment="TALOS_WEB_DIR=/w/$HOME"')
-    expect(dollar).toContain('"/x/$$HOME/dist/index.js"')
-    expect(dollar).toContain('WorkingDirectory=/x/$HOME\n')
-  })
-  it('restarts always, binds loopback, ignores X-Real-IP, sets the push subject, keeps keys out of the unit', () => {
-    expect(unit).toContain('Restart=always')
-    expect(unit).toContain('Environment="RELAY_BIND_HOST=127.0.0.1"')
-    expect(unit).toContain('Environment="IGNORE_X_REAL_IP=1"')
-    expect(unit).toContain(`Environment="VAPID_SUBJECT=https://${NAME}"`)
-    expect(unit).toContain('WantedBy=default.target')
-    expect(unit).not.toMatch(/^(DATA_KEY|VAPID_(PUBLIC|PRIVATE))/m)
-  })
-  it('R1-1: refuses a newline (or other control character) in any value, and a name that is not a tailnet name', () => {
-    for (const k of ['node', 'relayDir', 'webDir', 'dataDir', 'envFile'] as const)
-      expect(() => relayUnit({ ...input, [k]: '/a\nExecStartPre=/bin/evil' }), k).toThrow()
-    expect(() => relayUnit({ ...input, name: 'relay.example.com' })).toThrow()
-    expect(() => relayUnit({ ...input, name: `${NAME}\nX=1` })).toThrow()
-  })
-  it('R1-1: systemd-analyze verify accepts the unit (when systemd-analyze is on PATH)', () => {
-    const exe = Bun.which('systemd-analyze')
-    if (exe === null) return
-    const d = mkdtempSync(join(tmpdir(), 'relay-verify-'))
-    dirs.push(d)
-    const relayDir = join(d, 'a dir', 'relay')
-    mkdirSync(join(relayDir, 'dist'), { recursive: true })
-    writeFileSync(join(relayDir, 'dist', 'index.js'), '')
-    const envFile = join(d, 'relay.env')
-    writeFileSync(envFile, 'DATA_KEY=x\n', { mode: 0o600 })
-    const path = join(d, 'talos-relay-local.service')
-    writeFileSync(
-      path,
-      relayUnit({ ...input, node: process.execPath, relayDir, envFile, dataDir: join(d, 'data'), webDir: d }),
-    )
-    const r = Bun.spawnSync([exe, '--user', 'verify', path], { stdout: 'pipe', stderr: 'pipe' })
-    expect(r.stderr.toString() + r.stdout.toString()).not.toMatch(/not absolute|Failed to|Invalid|error/i)
-    expect(r.exitCode).toBe(0)
-  })
-  it('R1-2: the env file and the unit together load in the relay (production needs VAPID_SUBJECT)', () => {
-    const d = mkdtempSync(join(tmpdir(), 'relay-envload-'))
-    dirs.push(d)
-    const envFile = join(d, 'relay.env')
-    ensureEnvFile(envFile)
-    const vars: Record<string, string> = {}
-    for (const m of unit.matchAll(/^Environment="([A-Z_]+)=(.*)"$/gm)) vars[m[1] as string] = m[2] as string
-    for (const l of readFileSync(envFile, 'utf8').split('\n')) {
-      const k = /^([A-Z_]+)=(.*)$/.exec(l)
-      if (k) vars[k[1] as string] = k[2] as string
-    }
-    expect(vars.NODE_ENV).toBe('production')
-    const loaded = loadRelayEnv(vars)
-    expect(loaded.PUBLIC_ORIGIN).toBe(`https://${NAME}`)
-    expect(loaded.VAPID_SUBJECT).toBe(`https://${NAME}`)
-    expect(loaded.IGNORE_X_REAL_IP).toBe(true)
   })
 })
 
@@ -357,7 +278,7 @@ describe('install', () => {
     const s = setup({ ts: { served: config(443, true) } })
     expect(await s.run(['install'])).toBe(1)
     expect(s.err.join(' ')).toContain('Funnel')
-    expect(s.calls.some((c) => c.cmd === 'systemctl' || c.args.includes('--bg'))).toBe(false)
+    expect(s.calls.some((c) => c.cmd === 'launchctl' || c.args.includes('--bg'))).toBe(false)
     for (const served of [config(8443, true), config(443, false)]) {
       expect(await setup({ ts: { served } }).run(['install'])).toBe(0)
     }
@@ -368,7 +289,7 @@ describe('install', () => {
       AllowFunnel: { [`${NAME}:443`]: true },
     })
     const s = setup({ ts: { served } })
-    expect(await s.run(['status'])).toBe(0)
+    expect(await s.run(['status'])).toBe(1) // the agent is not loaded yet; the publication lines are still printed
     expect(s.out).toContain('published by tailscale serve: yes')
     expect(s.out.join(' ')).toContain('PUBLIC via Funnel on :443')
     expect(await s.run(['install'])).toBe(1)
@@ -395,46 +316,6 @@ describe('install', () => {
   it('publishes on a fresh machine with null Serve status', async () => {
     const s = setup({ ts: { served: 'null' } })
     expect(await s.run(['install'])).toBe(0)
-  })
-  it('writes the unit, then daemon-reload, enable, then serve; prints the name', async () => {
-    const s = setup()
-    expect(await s.run(['install'])).toBe(0)
-    const order = s.calls.map((c) => `${c.cmd} ${c.args.slice(0, 2).join(' ')}`)
-    const i = (p: string) => order.findIndex((x) => x.startsWith(p))
-    expect(i('systemctl daemon-reload')).toBeGreaterThanOrEqual(0)
-    expect(i('systemctl daemon-reload')).toBeLessThan(i('systemctl enable --now'))
-    expect(i('systemctl enable --now')).toBeLessThan(i('tailscale serve --bg'))
-    expect(existsSync(join(s.deps.unitDir, UNIT_NAME))).toBe(true)
-    expect(s.out.join('\n')).toContain(`https://${NAME}`)
-    expect(statSync(join(s.env.home, 'relay-local', 'relay.env')).mode & 0o777).toBe(0o600)
-  })
-  it('is safe to run again: same keys, and R1-7 it always restarts the service (an update changes the code, not the unit)', async () => {
-    const s = setup()
-    await s.run(['install'])
-    const keys = readFileSync(join(s.env.home, 'relay-local', 'relay.env'), 'utf8')
-    s.calls.length = 0
-    expect(await s.run(['install'])).toBe(0)
-    expect(readFileSync(join(s.env.home, 'relay-local', 'relay.env'), 'utf8')).toBe(keys)
-    expect(s.calls.some((c) => c.cmd === 'systemctl' && c.args[0] === 'restart')).toBe(true)
-  })
-  it('R1-3: refuses, before writing anything, when node, the built relay or the built web app is missing', async () => {
-    for (const miss of ['node', 'dist', 'web'] as const) {
-      const s = setup()
-      if (miss === 'node') rmSync(s.deps.node)
-      if (miss === 'dist') rmSync(join(s.deps.relayDir, 'dist'), { recursive: true })
-      if (miss === 'web') rmSync(s.deps.webDir, { recursive: true })
-      expect(await s.run(['install']), miss).toBe(1)
-      expect(existsSync(join(s.deps.unitDir, UNIT_NAME)), miss).toBe(false)
-      expect(s.calls.length, miss).toBe(0)
-    }
-  })
-  it('R1-3: waits (up to about 90 s) for /healthz, and runs serve only when the relay answers', async () => {
-    const s = setup({ healthy: false })
-    expect(await s.run(['install'])).toBe(1)
-    expect(s.clock()).toBeGreaterThanOrEqual(89_000)
-    expect(s.clock()).toBeLessThanOrEqual(95_000)
-    expect(s.calls.some((c) => c.cmd === 'tailscale' && c.args[0] === 'serve' && c.args[1] === '--bg')).toBe(false)
-    expect(s.err.join('\n')).toMatch(/did not answer on 127\.0\.0\.1:8787 within 90 seconds/)
   })
   it('R1-3: a relay that needs 35 s (a loaded Mac) is waited for, and the wait ends when it answers', async () => {
     const s = setup()
@@ -472,30 +353,13 @@ describe('install', () => {
     const r = await checkServeReady(fakeTailscale([], { status: ok(noCap) }))
     expect(r.ok).toBe(false)
   })
-  it('R1-8: a relay.env that overrides the bind host stops the install before anything starts', async () => {
-    const s = setup()
-    mkdirSync(join(s.env.home, 'relay-local'), { recursive: true })
-    writeFileSync(join(s.env.home, 'relay-local', 'relay.env'), 'DATA_KEY=mine\nRELAY_BIND_HOST=0.0.0.0\n', {
-      mode: 0o600,
-    })
-    expect(await s.run(['install'])).toBe(1)
-    expect(s.calls.some((c) => c.cmd === 'systemctl')).toBe(false)
-  })
-  it('R1-5: install refuses (and starts nothing) when relay.sqlite exists but the key file is gone', async () => {
-    const s = setup()
-    mkdirSync(join(s.env.home, 'relay-local', 'data'), { recursive: true })
-    writeFileSync(join(s.env.home, 'relay-local', 'data', 'relay.sqlite'), 'x')
-    expect(await s.run(['install'])).toBe(1)
-    expect(s.err.join('\n')).toContain('DATA_KEY')
-    expect(s.calls.some((c) => c.cmd === 'systemctl')).toBe(false)
-  })
   it('install does not accept --name (the name comes from Tailscale)', async () => {
     const s = setup()
     expect(await s.run(['install', '--name', NAME])).toBe(2)
     expect(s.calls).toEqual([])
   })
-  it('does not call serve when the unit fails to start', async () => {
-    const s = setup({ failCtl: 'enable' })
+  it('names a launchd failure without echoing launchctl stderr, and does not publish', async () => {
+    const s = setup({ failCtl: 'bootstrap' })
     expect(await s.run(['install'])).toBe(1)
     expect(s.calls.some((c) => c.cmd === 'tailscale' && c.args[1] === '--bg')).toBe(false)
     expect(s.err.join('\n')).not.toContain('tskey')
@@ -503,35 +367,28 @@ describe('install', () => {
   it('writes nothing when Tailscale refuses first', async () => {
     const s = setup({ ts: { status: ok(status({ state: 'NeedsLogin' })) } })
     expect(await s.run(['install'])).toBe(1)
-    expect(s.calls.some((c) => c.cmd === 'systemctl')).toBe(false)
-    expect(existsSync(join(s.deps.unitDir, UNIT_NAME))).toBe(false)
-  })
-  it('on WSL without systemd says so, with the wsl.conf line', async () => {
-    const s = setup({ proc: 'Linux version 5.15-microsoft-standard-WSL2', pid1: 'init\n' })
-    expect(await s.run(['install'])).toBe(1)
-    expect(s.err.join('\n')).toContain('systemd=true')
-    expect(s.err.join('\n')).toContain('/etc/wsl.conf')
-    expect(s.calls).toEqual([])
-    expect(wslSystemdProblem('Linux version 5.15-microsoft', 'systemd\n')).toBeUndefined()
-    expect(wslSystemdProblem('Linux version 6.1', 'init')).toBeUndefined()
+    expect(s.calls.some((c) => c.cmd === 'launchctl')).toBe(false)
+    expect(existsSync(join(s.deps.unitDir, PLIST_NAME))).toBe(false)
   })
 })
 
-describe('unit and status commands', () => {
-  it('unit prints the unit for this machine name without touching systemctl', async () => {
-    const s = setup()
-    expect(await s.run(['unit'])).toBe(0)
-    expect(s.out.join('\n')).toContain(`Environment="PUBLIC_ORIGIN=https://${NAME}"`)
-    expect(s.calls.some((c) => c.cmd === 'systemctl')).toBe(false)
+describe('off a Mac', () => {
+  it('every subcommand refuses with a macOS-only sentence and touches nothing', async () => {
+    for (const sub of ['unit', 'install', 'off', 'status']) {
+      const s = setup({ platform: 'linux' })
+      expect(await s.run([sub]), sub).toBe(1)
+      expect(s.err.join('\n'), sub).toContain('macOS only')
+      expect(s.calls, sub).toEqual([])
+      expect(existsSync(s.deps.unitDir), sub).toBe(false)
+    }
+    // an unknown subcommand is still a usage error, not a platform refusal
+    expect(await setup({ platform: 'linux' }).run(['bogus'])).toBe(2)
   })
-  it('status reports service, healthz, publication and the name', async () => {
+  it('refuses the same way when the platform is not named at all', async () => {
     const s = setup()
-    expect(await s.run(['status'])).toBe(0)
-    const t = s.out.join('\n')
-    expect(t).toContain('service: active')
-    expect(t).toContain('healthz on 127.0.0.1:8787: ok')
-    expect(t).toContain('published by tailscale serve: no')
-    expect(t).toContain(`name: https://${NAME}`)
+    s.deps.platform = undefined
+    expect(await s.run(['install'])).toBe(1)
+    expect(s.err.join('\n')).toContain('macOS only')
   })
 })
 
@@ -547,12 +404,14 @@ describe('relay-local off', () => {
   })
   it("leaves another app's handler alone", async () => {
     const s = setup({ ts: { served: webConfig('http://127.0.0.1:3000') }, live: true })
-    expect(await s.run(['off'])).toBe(1)
+    expect(await s.run(['off'])).toBe(0) // on a Mac off still stops the agent, so a refused unpublish is not an exit 1
+    expect(s.out.join('\n')).toContain('left alone')
     expect(s.calls.some((c) => c.args.at(-1) === 'off')).toBe(false)
   })
   it("R2-1: a stopped other app's route (a dead holder) is left alone, not removed", async () => {
     const s = setup({ ts: { served: webConfig('http://127.0.0.1:3000') }, live: false })
-    expect(await s.run(['off'])).toBe(1)
+    expect(await s.run(['off'])).toBe(0)
+    expect(s.out.join('\n')).toContain('left alone')
     expect(s.calls.some((c) => c.args.at(-1) === 'off')).toBe(false)
   })
   it('R2-1: a relay installed with --port 9000 is removed by a plain off (the port comes from the unit)', async () => {

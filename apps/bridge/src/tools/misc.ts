@@ -4,6 +4,7 @@ import { COPY_RENDER_MAX_CHARS, findDigestCopy, renderDigestCopy } from '../dige
 import { inboxUpdateFrame, statusFrame } from '../frames-out.ts'
 import { RelayHttpError } from '../relay-http.ts'
 import { sessionSpoke } from '../worker/busy-line.ts'
+import { HubRefusedError } from '../worker/transport.ts'
 import { forgetWorking } from '../worker/working-row.ts'
 import { fail, needStr, ok, str, ToolError, threadArg, threadProps } from './common.ts'
 import { NOT_FOR_WORKERS, OWN_THREAD, type ToolRecord } from './define.ts'
@@ -37,9 +38,15 @@ export const setStatus: ToolRecord = {
       if (!ctx.transport.live) return ok('status ignored: there is no live session in headless mode')
       // sendEphemeral is false when the socket is not ready, and an ephemeral frame is never replayed
       const frame = statusFrame(ctx.clock.now(), id, state, label)
-      const sent = ctx.transport.sendEphemeralChecked
-        ? await ctx.transport.sendEphemeralChecked(frame)
-        : ctx.transport.sendEphemeral(frame)
+      let sent: boolean
+      try {
+        sent = ctx.transport.sendEphemeralChecked
+          ? await ctx.transport.sendEphemeralChecked(frame)
+          : ctx.transport.sendEphemeral(frame)
+      } catch (e) {
+        if (!(e instanceof HubRefusedError)) throw e
+        return fail(`status ${state} not sent: ${e.message}. Nothing was changed; do not set it again.`)
+      }
       if (!sent) return ok(`status ${state} not sent: the app connection is down. Set it again once it is back.`)
       // Main's own word replaces ours: the idle sweep (working-row.ts) must not wipe what Main just said
       if (!ctx.worker) {

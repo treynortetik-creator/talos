@@ -171,7 +171,7 @@ export type WorkerStartRefusal = {
 
 /**
  * Everything the thread-session lifecycle needs from the machine it runs on, in five groups. A platform supplies each; the
- * lifecycle above them is shared (worker-lifecycle/, one module for Linux, WSL and later the Mac). The fake port in
+ * lifecycle above them is shared (one module, worker-lifecycle/). The fake port in
  * packages/testkit builds one from a fake clock. Its members are called detached from the group (plain functions, not methods that use `this`).
  */
 export interface WorkerPort {

@@ -2,10 +2,7 @@
 # fixed values only, unchanged from when they were in ci-local.sh). Not run on its own.
 docker_up() {
   docker info >/dev/null 2>&1 && return 0
-  if [ "$(uname -s)" = Linux ]; then
-    # Linux (Titan, phase B): rootless Docker, the runner user's own service
-    command -v systemctl >/dev/null 2>&1 && systemctl --user start docker >/dev/null 2>&1
-  elif command -v colima >/dev/null 2>&1; then
+  if command -v colima >/dev/null 2>&1; then
     # Docker talks to the VM of its current context: `colima-<p>` is colima's profile <p>, so that is the one to start (a plain
     # `colima start` starts the default profile, a different VM). Any other context (colima, default, none) is the default profile.
     local ctx prof=""

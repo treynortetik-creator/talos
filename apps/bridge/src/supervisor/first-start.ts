@@ -7,8 +7,8 @@
 //                       meant for a person is never hidden, only not waited on.
 //   folder trust        "Yes, I trust this folder" only for the configured agent folder, when it holds `.talos-version`
 //   MCP consent         "Use this MCP server" only when the one new server is exactly `talos-app`
-//   dev-channels        Enter only under the auto-confirm guard (screen.ts decideAutoConfirm), with the root-approved launch
-// Trust, MCP consent and the warning are also answered only when root approved this launch (launch-approval.ts). Sign-in, the
+//   dev-channels        Enter only under the auto-confirm guard (screen.ts decideAutoConfirm), with a root-approved launch
+// Trust, MCP consent and the warning are also answered only when root approved this launch (never, on a Mac). Sign-in, the
 // API-key question, the bypass warning and anything unknown are never answered: they are reported (main-state.ts). Nothing is
 // answered while anyone is attached to the pane, or when the attached clients cannot be read. Each kind gets at most one Enter
 // per start, and at most FIRST_START.maxMoves arrow keys; the caller reads the screen again before every key, so an arrow is
@@ -153,7 +153,7 @@ export interface FirstStartContext {
   agentDir: string
   /** The folder holds `.talos-version` (the install made it). */
   talosFolder: boolean
-  /** Root approved this exact launch (launch-approval.ts), and the owner's auto_confirm_restart is on. */
+  /** Root approved this exact launch (never, on a Mac), and the owner's auto_confirm_restart is on. */
   approved: boolean
   /** The channels this launch passed (channelsInArgv). */
   launchChannels: string[]

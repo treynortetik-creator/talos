@@ -16,7 +16,7 @@ import {
 import { noteInit } from '../nyx-agents/entry.ts'
 import { accountReport } from '../readiness-account.ts'
 import { MainDebtGate } from '../reply-debt-turn.ts'
-import { limitFromEvent, type UsageLimitHit } from '../router/stop-reason-words.ts'
+import { limitFromEvent, rememberLimit, type UsageLimitHit } from '../router/stop-reason-words.ts'
 import { withoutCanUseToolShadowedWarning } from '../sdk-thread/ask-wire.ts'
 import { type AccountProblemCode, accountProblem, accountSentence } from '../sdk-thread/checks.ts'
 import { DEFAULT_BOUNDS, stopGroup } from '../sdk-thread/group.ts'
@@ -35,7 +35,6 @@ import { mainTraceStore } from '../sdk-thread/trace-service.ts'
 import { takeMainCommand } from '../session/sdk-main-command.ts'
 import { takeMainControl } from '../session/sdk-main-control.ts'
 import { type commandsOfMessage, writeMainInventory } from '../session/sdk-main-inventory.ts'
-import { isSessionId } from './launch-approval.ts'
 import { buildMainEnv } from './launch-env.ts'
 import { AddedMcpSync } from './main-added-mcp.ts'
 import { MainAgentsHost } from './main-agents-host.ts'
@@ -50,7 +49,7 @@ import { MainReach } from './main-reach.ts'
 import { mainSpawn } from './main-sdk-child.ts'
 import { answerMainCommand, shareMainCommands } from './main-sdk-command.ts'
 import { launchConfigDir } from './main-sdk-config-dir.ts'
-import { applyMainPermission, mainResultLine } from './main-sdk-control.ts'
+import { applyMainPermission, mainResultLine, resultLimit } from './main-sdk-control.ts'
 import { ownerRequestPending, readProcessRecord, readyMainHome } from './main-sdk-fs.ts'
 import { type EndReason, MAIN_INIT_MS, MARKER_REFRESH_MS } from './main-sdk-limits.ts'
 import { tellAuthExpired, tellStopLine } from './main-sdk-lines.ts'
@@ -62,6 +61,7 @@ import { startRefusalLine } from './main-sdk-refusal.ts'
 import { type MainModel, mainSettings } from './main-sdk-settings.ts'
 import { API_UNREACHABLE_LINE, MainStreamWatch } from './main-stream-watch.ts'
 import { backoffDelay, CrashLoop, nextAttempt } from './restart-rules.ts'
+import { isSessionId } from './session-id.ts'
 import { blockerText } from './takeover.ts'
 import { lastFlagValue } from './worker-policy.ts'
 
@@ -148,6 +148,8 @@ export class MainSdkHost {
   private seen = false
   /** The plan's usage limit the running turn ran into (a rejected rate_limit_event): read at its result. */
   private limitHit: UsageLimitHit | undefined
+  /** The limit kept past the turn (the CLI says it once): resultLimit. */
+  private lastLimit: UsageLimitHit | undefined
   private clean = false
   private cancelInit?: () => void
   private pendingStops = 0
@@ -624,6 +626,7 @@ export class MainSdkHost {
         this.mcp.onMessage(child, msg)
         if (this.agents?.message(msg, child)) this.writeLive() // the live file says whether a background task runs
         this.limitHit = limitFromEvent(msg) ?? this.limitHit
+        this.lastLimit = rememberLimit(this.lastLimit, msg, this.d.wallMs())
         if (msg.type === 'system' && (msg.subtype === 'init' || msg.subtype === 'commands_changed'))
           void this.shareCommands(child, msg) // the `/` list of the app's picker (session/sdk-main-inventory.ts)
         if (msg.type === 'system' && (msg.subtype === 'init' || msg.subtype === 'status'))
@@ -651,7 +654,7 @@ export class MainSdkHost {
           if (!background) this.agents?.turnEnded() // and a foreground subagent cannot outlive it
           const line = mainResultLine(
             msg,
-            { hit: this.limitHit, nowMs: this.d.wallMs() },
+            resultLimit(msg, this.limitHit, this.lastLimit, this.d.wallMs(), this.env?.TALOS_APP_HOME ?? this.home),
             !background && this.authTold, // a background result neither uses nor clears the foreground turn's mark
           )
           this.limitHit = undefined

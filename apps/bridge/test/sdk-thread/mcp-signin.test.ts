@@ -1,11 +1,12 @@
 // Signing in to an MCP server (src/sdk-thread/mcp-signin.ts through slash.ts): on a fake query that reports needs-auth. No model, no process.
 import { describe, expect, it } from 'bun:test'
-import { MCP_SIGN_IN_ANSWER_MS } from '@talos-app/protocol'
+import { MCP_PASTED_WIRE_MAX, MCP_SIGN_IN_ANSWER_MS } from '@talos-app/protocol'
 import {
   MCP_SIGN_IN,
   MCP_SIGN_IN_CALL_MS,
   MCP_SIGN_IN_CALLS,
   MCP_SIGN_IN_FLOW_MS,
+  MCP_SIGN_IN_WORDS,
   type McpSignInFlow,
   pastedCallback,
 } from '../../src/sdk-thread/mcp-signin.ts'
@@ -123,7 +124,7 @@ describe('mcp sign-in', () => {
     ['a login in the address', `http://user:pw@localhost:3118/callback?code=${CODE}`],
     ['no code in it', `http://localhost:3118/callback?state=${STATE}`],
     ['a non-http scheme', `javascript://localhost/%0Aalert(1)?code=${CODE}`],
-    ['too long an address', `http://localhost:3118/callback?code=${'a'.repeat(500)}`],
+    ['too long an address', `http://localhost:3118/callback?code=${'a'.repeat(2100)}`],
   ]
   it.each(refused)('refuses %s and never calls the SDK', async (_why, pasted) => {
     const r = rig()
@@ -171,6 +172,19 @@ describe('mcp sign-in', () => {
     const seen = JSON.stringify(out.map((a) => a.text)) + r.audits.join('\n')
     expect(r.audits.length).toBeGreaterThan(0)
     for (const secret of [CODE, STATE, 'authorize?', 'callback?']) expect(seen).not.toContain(secret)
+  })
+
+  it('pastedCallback: a Microsoft-length callback (843 characters) is taken, up to the wire limit; one past it is not', () => {
+    const state = 's'.repeat(43)
+    const flow = { origin: 'http://localhost:54321', path: '/callback', state, at: Date.now() }
+    const mk = (n: number) => `http://localhost:54321/callback?code=${'x'.repeat(n)}&state=${state}`
+    const long = mk(750)
+    expect(long.length).toBeGreaterThan(800)
+    expect(pastedCallback(long, flow)).toEqual({ ok: true, url: long })
+    const edge = mk(MCP_PASTED_WIRE_MAX - mk(0).length)
+    expect(edge.length).toBe(MCP_PASTED_WIRE_MAX)
+    expect(pastedCallback(edge, flow).ok).toBe(true)
+    expect(pastedCallback(`${edge}x`, flow)).toEqual({ ok: false, why: MCP_SIGN_IN_WORDS.tooLong })
   })
 
   it('pastedCallback: a bar that hides its http:// still passes, on localhost, 127.0.0.1 or [::1] only', () => {

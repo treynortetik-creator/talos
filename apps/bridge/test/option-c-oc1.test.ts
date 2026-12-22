@@ -994,4 +994,26 @@ describe('OC1: card ownership', () => {
     expect(hh.bridge.router?.store.setCardRaiser(created.card.id, 'garden', Date.now())).toBe(false)
     expect(hh.bridge.router?.store.cardRaiser(created.card.id)).toBe('trip')
   })
+
+  test('set_status reports a refusal when the connected thread switches to shared', async () => {
+    const hh = await hub()
+    writeWorkers(hh.home, Date.now(), { trip: { state: 'live', pane_pid: myPgid() } })
+    writeNonce(hh.home, 'trip')
+    const w = await startWorker(hh.home, hh.relay.httpUrl)
+    const server = hh.bridge.hub!
+    const onOut = server.onOut.bind(server)
+    let refusal: unknown
+    server.onOut = async (thread, frame) => {
+      hh.bridge.ctx.config.update((c) => ({ ...c, dedicated: DedicatedConfig.parse({ enabled: false }) }))
+      const result = await onOut(thread, frame)
+      refusal = result
+      return result
+    }
+    const r = await w.callTool('set_status', { thread_id: 'trip', state: 'working' })
+    expect(refusal).toMatchObject({ ok: false, code: 'worker_unavailable' })
+    expect(hh.relay.frames.filter((f) => f.raw.type === 'status' && f.raw.thread_id === 'trip')).toHaveLength(0)
+    expect(r.content[0]?.text).not.toBe('status working')
+    expect(r.content[0]?.text).toContain('not sent')
+    expect(r.isError).toBe(true)
+  })
 })

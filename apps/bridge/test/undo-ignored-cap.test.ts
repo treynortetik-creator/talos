@@ -1,7 +1,7 @@
 // More ignored files than a point's record keeps is a warning, not a refusal: the undo still offers the new files it
 // can prove are new (by birth time), and the plan says its record of ignored files was incomplete.
 import { Database } from 'bun:sqlite'
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -9,8 +9,16 @@ import { join } from 'node:path'
 import { t } from '@talos-app/testkit'
 import { type RunAsync, runCommandAsync } from '../src/run-command.ts'
 import { UndoPoints } from '../src/undo/points.ts'
-import { planRestore, type TrustCache } from '../src/undo/restore.ts'
+import { planRestore, type TrustCache, UNDO_DELETES } from '../src/undo/restore.ts'
 import { IGNORED_MAX_PATHS, snapshotFolder } from '../src/undo/snapshot.ts'
+
+// deleting in an undo is off (undo-no-delete.test.ts); these tests cover how it judges a file for when it is back (#2186)
+beforeAll(() => {
+  UNDO_DELETES.on = true
+})
+afterAll(() => {
+  UNDO_DELETES.on = false
+})
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'talos-undo-cap-')))
 afterAll(() => rmSync(root, { recursive: true, force: true }))

@@ -10,8 +10,17 @@ import { join } from 'node:path'
 import { bindingFrom, type CardT, jcs, UNDO_FEATURE } from '@talos-app/protocol'
 import fc from 'fast-check'
 import { UndoPoints } from '../src/undo/points.ts'
+import { UNDO_DELETES } from '../src/undo/restore.ts'
 import { snapshotFolder } from '../src/undo/snapshot.ts'
 import { type Harness, startHarness, waitFor } from './helpers.ts'
+
+// deleting in an undo is off (undo-no-delete.test.ts); these tests cover how it judges a file for when it is back (#2186)
+beforeAll(() => {
+  UNDO_DELETES.on = true
+})
+afterAll(() => {
+  UNDO_DELETES.on = false
+})
 
 setDefaultTimeout(60_000)
 

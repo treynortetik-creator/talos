@@ -286,9 +286,12 @@ export class WorkerStore {
   }
 
   /** A parked message's reason changed (the thread was switched off meanwhile): a card for it must be made again. */
-  setOfferReason(messageId: string, reason: string): void {
+  setOfferReason(messageId: string, reason: string, forgetKept = false): void {
+    // forgetKept: waiting can never work now, so an earlier Keep waiting no longer applies and the message is offered again
     this.db
-      .query('UPDATE route_offers SET reason = ? WHERE message_id = ? AND reason != ?')
+      .query(
+        `UPDATE route_offers SET reason = ?${forgetKept ? ', kept_at = NULL' : ''} WHERE message_id = ? AND reason != ?`,
+      )
       .run(reason, messageId, reason)
   }
 

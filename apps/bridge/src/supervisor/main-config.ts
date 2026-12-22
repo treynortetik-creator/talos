@@ -14,7 +14,7 @@ import { fleetLeadThread } from '../peer/fleet.ts'
 import { readSdkDefault } from '../sdk-thread/default-runtime.ts'
 import { withFlagValue } from './flag-value.ts'
 import { superviseHost } from './host-platform.ts'
-import { isSessionId } from './launch-approval.ts'
+import { isSessionId } from './session-id.ts'
 import { lastFlagValue, modeOf } from './worker-policy.ts'
 
 /** The arguments with the phone's saved model and effort put on them (`default` and `auto` leave the flag out). */

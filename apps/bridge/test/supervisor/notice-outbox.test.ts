@@ -306,7 +306,6 @@ describe('ownerTeller keeps a stop pending while the supervisor status says Main
     const tell = ownerTeller({
       home,
       view: 'tmux attach',
-      notifySend: null,
       audit: (e, f) => audits.push([e, f]),
       clock: fake,
       postFrame: async (frame) => {

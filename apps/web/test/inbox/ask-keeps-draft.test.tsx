@@ -77,6 +77,6 @@ describe('Ask buttons add to a draft', () => {
     await mount(<ItemSheet item={item} onClose={() => {}} />, 'inbox', [item])
     const dialog = await screen.findByRole('dialog')
     await userEvent.click(within(dialog).getByRole('button', { name: /^Ask / }))
-    await waitFor(() => expect(useComposerStore.getState().prefill.inbox?.mode).toBe('append'))
+    await boxHasBoth('re: Sheet item')
   })
 })

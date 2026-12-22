@@ -91,10 +91,6 @@ function setup(o: { ctl?: Ctl; healthy?: boolean; served?: string; nodeMajor?: n
   const deps: RelayLocalDeps = {
     platform: 'darwin',
     tailscale: fakeTailscale(calls, o.served === undefined ? {} : { served: o.served }),
-    systemctl: async (args) => {
-      calls.push({ cmd: 'systemctl', args })
-      return { code: 0, stdout: '', stderr: '' }
-    },
     launchctl: fakeLaunchctl(calls, o.ctl ?? {}, live),
     uid: UID,
     health: async () => o.healthy ?? true,
@@ -106,8 +102,6 @@ function setup(o: { ctl?: Ctl; healthy?: boolean; served?: string; nodeMajor?: n
     unitDir: join(userHome, 'Library', 'LaunchAgents'),
     logDir: join(userHome, 'Library', 'Logs', 'Talos'),
     userHome,
-    procVersion: () => '',
-    pid1: () => '',
   }
   const out: string[] = []
   const err: string[] = []
@@ -209,21 +203,6 @@ describe('the LaunchAgent plist', () => {
     expect(loaded.PUBLIC_ORIGIN).toBe(`https://${NAME}`)
     expect(loaded.VAPID_SUBJECT).toBe(`https://${NAME}`)
     expect(loaded.IGNORE_X_REAL_IP).toBe(true)
-  })
-})
-
-describe('platform choice', () => {
-  it('darwin uses launchctl only, anything else systemctl only', async () => {
-    const mac = setup()
-    expect(await mac.run(['install'])).toBe(0)
-    expect(mac.calls.some((c) => c.cmd === 'systemctl')).toBe(false)
-    expect(mac.calls.some((c) => c.cmd === 'launchctl')).toBe(true)
-    const lin = setup()
-    lin.deps.platform = 'linux'
-    lin.deps.unitDir = join(lin.root, 'units')
-    expect(await lin.run(['install'])).toBe(0)
-    expect(lin.calls.some((c) => c.cmd === 'launchctl')).toBe(false)
-    expect(lin.calls.some((c) => c.cmd === 'systemctl')).toBe(true)
   })
 })
 

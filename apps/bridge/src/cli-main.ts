@@ -651,8 +651,6 @@ export type CliDeps = {
   modClaudePath?: string
   readReadiness?: typeof import('./readiness.ts').readReadiness
   processes?: () => string[]
-  /** `doctor` on WSL: what the WSL rows read (default: this machine); tests that print the whole doctor turn them off. */
-  wsl?: import('./doctor-wsl.ts').WslProbe
   codexTimeoutMs?: number
   /** status and doctor: how long to wait for the bridge's answer to the relay check (default 20 s); tests shorten it. */
   bridgeAnswerMs?: number
@@ -709,18 +707,9 @@ async function cmdDoctor(env: BridgeEnv, args: string[], io: CliIO, deps: CliDep
       'key-details': { type: 'boolean' },
       'no-kit': { type: 'boolean' },
       'fix-mcp': { type: 'boolean' },
-      'fix-claude-path': { type: 'string' },
     },
     strict: true,
   })
-  if (values['fix-claude-path'] !== undefined) {
-    if (Object.keys(values).length > 1)
-      throw new CliError('--fix-claude-path runs alone; run doctor again without it for the rest')
-    const r = await (await import('./doctor-claude-path.ts')).fixClaudePath(env, values['fix-claude-path'], raw)
-    if (!r.ok) throw new CliError(r.error)
-    for (const line of r.lines) io.out(line)
-    return
-  }
   const { runDoctorChecks } = await import('./doctor-checks.ts')
   const { checks, key } = await runDoctorChecks(
     env,
@@ -1650,10 +1639,6 @@ export async function runCli(
         return await (await import('./supervisor/cli.ts')).cmdSupervise(env, rest, io)
       case 'relay-local':
         return await (await import('./relay-local.ts')).cmdRelayLocal(env, rest, io)
-      case 'reboot-test':
-        return await (await import('./reboot-test.ts')).cmdRebootTest(env, rest, io)
-      case 'update-check':
-        return (await import('./supervisor/update-check.ts')).cmdUpdateCheck(env, rest, io)
       case 'install-guards':
         return (await import('./guards/install.ts')).cmdInstallGuards(env, rest, io)
       case 'guard-hook':

@@ -1,7 +1,7 @@
 # ci-runner.sh's online check (sourced by `plan`; its own file so ci-runner.sh stays under 1,000 lines).
 # shellcheck shell=bash
 # A part is never handed to a machine that is not online right now. GitHub never moves a queued job: one handed to an offline
-# runner sits "working" until Lemnos's wait (CI_CHECK_WAIT) runs out and takes it back, about an hour with every
+# runner sits "working" until a timeout, with every
 # gate queued behind it, and a report-only job for an absent runner holds the run open until `close` cancels it. So plan asks the
 # repository's runners (GET repos/<repo>/actions/runners: each runner's status and labels) and turns a switch OFF, with a line saying
 # why, when no runner with the label the job asks for is online. Offline, unknown (no such runner), or an answer that could not be had
@@ -58,15 +58,10 @@ EOF2
   return 1
 }
 ci_plan_online() { # each switch that hands a part to another machine: off, with a line, when no runner of that machine is online
-  local lbl=talos-ci-linux spec var label val pre
-  # the hostile nightly's report-only copies run on Titan's second runner (plan's linux_label)
-  # (the hostile run hands nothing else anywhere, and with CI_TITAN_HOSTILE off not even those: nothing to ask then)
-  local specs="CI_DELPHI:talos-ci-delphi CI_CYCLOPS:talos-ci-cyclops CI_HESTIA:talos-ci-report CI_TITAN_IMAGE:talos-ci-linux CI_TITAN_CHECK:$lbl CI_TITAN_SHARD:talos-ci-linux-b"
-  if [ "${CI_HOSTILE:-}" = 1 ]; then
-    [ "${CI_TITAN_HOSTILE:-}" = shadow ] || return 0
-    lbl=talos-ci-linux-b
-    specs="CI_TITAN_CHECK:$lbl CI_TITAN_SHARD:talos-ci-linux-b"
-  fi
+  local spec var label val pre
+  # the hostile run hands nothing anywhere: nothing to ask then
+  [ "${CI_HOSTILE:-}" != 1 ] || return 0
+  local specs="CI_DELPHI:talos-ci-delphi CI_CYCLOPS:talos-ci-cyclops"
   for spec in $specs; do
     var="${spec%%:*}" label="${spec#*:}" val="${!var:-}"
     case "$val" in on | shadow) ;; *) continue ;; esac # off, unset, or a value plan itself refuses

@@ -985,7 +985,7 @@ describe('gate.sh picks the suites from the changed paths', () => {
     const guards = [
       'scripts/test-parallel.test.ts', // the ci-requires headers, and bun's own list of the bridge's test files
       'apps/bridge/test/install-sandbox.test.ts', // no bridge test runs install.sh outside a temp folder
-      'scripts/ci-local-check-titan.test.ts', // the macOS-only list against every test file check runs
+      'scripts/ci-local-macos-only.test.ts', // the macOS-only list against every test file check runs
       'scripts/ci-affected.test.ts', // ci-affected.sh lists what the install and kit tests import
     ]
     for (const g of guards) r.put(g, readFileSync(join(here, '..', g), 'utf8'))
@@ -993,7 +993,7 @@ describe('gate.sh picks the suites from the changed paths', () => {
     r.put('apps/bridge/test-contract/a.contract.vitest.ts')
     r.put('packages/protocol/test/p.test.ts')
     r.commit({ 'scripts/root-install.test.ts': 'x\n' })
-    const titan = '\tscripts/ci-local-check-titan.test.ts'
+    const titan = '\tscripts/ci-local-macos-only.test.ts'
     const planAfter = (files: Record<string, string>) => {
       const base = r.git('rev-parse', 'HEAD')
       r.commit(files)

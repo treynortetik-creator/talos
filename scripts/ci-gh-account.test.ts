@@ -121,19 +121,18 @@ describe('ci-runner.sh untested (the watcher, every 10 minutes): the owner accou
     const r = s.run(['scripts/ci-runner.sh', 'untested'], now)
     expect(r.code).toBe(1)
     expect(r.out).toContain('::error::')
-    // one for untested, one for the Linux report: both read main, both are blind
+    // one for untested (the Linux report, which had its own, is gone)
     expect(
       s.alertText().some((t) => t.includes("untested: main's commits could not be read from owner/talos-app")),
     ).toBe(true)
-    expect(s.alertText().some((t) => t.includes("report: main's commits could not be read"))).toBe(true)
-    expect(s.alerts()).toHaveLength(2)
+    expect(s.alerts()).toHaveLength(1)
     s.run(['scripts/ci-runner.sh', 'untested'], now)
-    expect(s.alerts()).toHaveLength(2) // the same, kept quiet
+    expect(s.alerts()).toHaveLength(1) // the same, kept quiet
     s.flag('fail-reads', false)
     expect(s.run(['scripts/ci-runner.sh', 'untested'], now).code).toBe(0)
     s.flag('fail-reads')
     s.run(['scripts/ci-runner.sh', 'untested'], now)
-    expect(s.alerts()).toHaveLength(4) // cleared by the good run, so said again
+    expect(s.alerts()).toHaveLength(2) // cleared by the good run, so said again
   })
 
   it('one failed read (a Mac waking before its Wi-Fi) is no alert; a read failing for 20 minutes is, once, whatever its error text', () => {
@@ -143,20 +142,22 @@ describe('ci-runner.sh untested (the watcher, every 10 minutes): the owner accou
     expect(s.run(['scripts/ci-runner.sh', 'untested']).code).toBe(1) // still an error in the log
     expect(s.alerts()).toEqual([])
     // 21 minutes later, still failing
-    for (const k of ['untested-read', 'report-read'])
-      writeFileSync(join(s.cache, 'alerts/said', `gh-${k}.since`), `${Math.floor(Date.now() / 1000) - 21 * 60}\n`)
+    writeFileSync(
+      join(s.cache, 'alerts/said', 'gh-untested-read.since'),
+      `${Math.floor(Date.now() / 1000) - 21 * 60}\n`,
+    )
     s.run(['scripts/ci-runner.sh', 'untested'])
-    expect(s.alerts()).toHaveLength(2)
+    expect(s.alerts()).toHaveLength(1)
     // the error text changes (a 502, then a 503): the same problem, not a new alert
     writeFileSync(join(s.T, 'bin', 'gh-err'), '')
     s.run(['scripts/ci-runner.sh', 'untested'])
-    expect(s.alerts()).toHaveLength(2)
+    expect(s.alerts()).toHaveLength(1)
     // a good run forgets the wait too: the next failure waits again
     s.flag('fail-reads', false)
     s.run(['scripts/ci-runner.sh', 'untested'])
     s.flag('fail-reads')
     s.run(['scripts/ci-runner.sh', 'untested'])
-    expect(s.alerts()).toHaveLength(2)
+    expect(s.alerts()).toHaveLength(1)
   })
 
   it('the red alert and the hostile report (once a push, once a night): unreadable statuses are an alert at once and exit 1', () => {
@@ -220,8 +221,10 @@ describe('ci-runner.sh untested (the watcher, every 10 minutes): the owner accou
     s.login('owner', 'tok-owner')
     s.flag('fail-reads')
     s.run(['scripts/ci-runner.sh', 'untested'])
-    for (const k of ['untested-read', 'report-read'])
-      writeFileSync(join(s.cache, 'alerts/said', `gh-${k}.since`), `${Math.floor(Date.now() / 1000) - 5 * 3600}\n`)
+    writeFileSync(
+      join(s.cache, 'alerts/said', 'gh-untested-read.since'),
+      `${Math.floor(Date.now() / 1000) - 5 * 3600}\n`,
+    )
     s.run(['scripts/ci-runner.sh', 'untested'])
     expect(s.alerts()).toEqual([])
   })

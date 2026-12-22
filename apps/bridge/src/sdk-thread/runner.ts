@@ -13,6 +13,8 @@ import {
 } from '@talos-app/protocol'
 import { setMcpOff } from '../mcp-off.ts'
 import { SdkDebtGate } from '../reply-debt-turn.ts'
+import { ownerZone } from '../router/owner-zone.ts'
+import { hitForResult } from '../router/stop-reason-words.ts'
 import { crashLooping, type Handoff, type WorkerAsked, type WorkerEvent } from '../worker-lifecycle/index.ts'
 import type { ToolAsks } from './ask-wire.ts'
 import { armIdleTimer, noteBackgroundTasks } from './background-tasks.ts'
@@ -688,7 +690,7 @@ export class SdkThreadRunner {
       }
       return
     }
-    noteRoot(rec, m)
+    noteRoot(rec, m, this.p.clock.now())
     if (recordToolUse(rec, m)) this.save(rec)
     if (m.type !== 'result') {
       // a turn Claude starts by itself while idle (a background task ended): it is a turn, so no idle park or switch cuts it
@@ -706,7 +708,12 @@ export class SdkThreadRunner {
     const steer = steerResult(rec, m, this.p.clock, this.late, ownersEnd)
     const told = this.p.signInTold?.(rec.id) === true // its sign-in line is the owner's one line for the turn
     const unclaimed = ownersEnd || told ? null : judgeTurn(rec.seen, m, rec.pointerTurn)
-    const limit = { hit: rec.seen.limit, nowMs: this.p.clock.now() }
+    const nowMs = this.p.clock.now()
+    const limit = {
+      hit: hitForResult(m as { result?: unknown; errors?: unknown }, rec.seen.limit, rec.lastLimit, nowMs),
+      nowMs,
+      zone: ownerZone(this.p.homePaths.home),
+    }
     rec.seen = { tools: [] }
     rec.pointerTurn = false
     rec.turn = null

@@ -781,7 +781,7 @@ describe('ci-runner.sh alert for the hostile nightly: a report, and one "hostile
     const r = s.alert(c1, { GITHUB_EVENT_NAME: 'schedule', CI_HOSTILE: '1' })
     expect(r.status, r.stderr).toBe(0)
     const files = s.alerts()
-    expect(files).toHaveLength(1) // nothing else from this step: no untested or Linux report lines
+    expect(files).toHaveLength(1) // nothing else from this step: no untested lines
     expect(files[0]).toMatch(/-hostile\.txt$/)
     const msg = s.read(files[0] as string)
     expect(msg.split('\n')[0]).toMatch(
@@ -883,33 +883,6 @@ describe('ci-runner.sh alert for the hostile nightly: a report, and one "hostile
     expect(rep.match(/^## [0-9a-f]{7}, .*: green$/gm)).toHaveLength(2)
     expect(rep).toContain('(0; nothing is retried):\n- none\n')
     expect(rep).toContain('- none recorded (the run did not get as far as its slot)')
-  })
-
-  it("Titan's report-only parts (CI_TITAN_HOSTILE=shadow) are listed, never in the result: a red one alone is no alert", () => {
-    const s = setup()
-    const c1 = s.commit('base')
-    writeFileSync(
-      join(s.T, 'status', c1),
-      `${ROWS('hostile-ci/', () => 'success')}hostile-ci/report-check\tfailure\tfailed on titan; 2 failed\t2026-11-15T12:10:00Z\n` +
-        'hostile-ci/report-check\tpending\trunning on titan\t2026-11-15T11:50:00Z\n',
-    )
-    const r = s.alert(c1, { CI_HOSTILE: '1', GITHUB_EVENT_NAME: 'schedule' })
-    expect(r.status, r.stderr).toBe(0)
-    expect(s.alerts()).toEqual([])
-    const rep = report(s.cache)
-    expect(rep).toMatch(/^## [0-9a-f]{7}, .*: green$/m)
-    expect(rep).toContain(
-      "\nReport-only, not in the result above (Titan: CI_TITAN_HOSTILE=shadow; its tests are in its job's logs):\n" +
-        '- hostile-ci/report-check: failure (failed on titan; 2 failed)\n',
-    )
-    // none: no such section
-    const c2 = s.commit('next')
-    writeFileSync(
-      join(s.T, 'status', c2),
-      ROWS('hostile-ci/', () => 'success'),
-    )
-    expect(s.alert(c2, { CI_HOSTILE: '1', GITHUB_EVENT_NAME: 'schedule' }).status).toBe(0)
-    expect(report(s.cache).split(`## ${c2.slice(0, 7)}`)[1]).not.toContain('Report-only')
   })
 
   it('a NOT RUN line in a job log is not a suite left out: only the .notrun file beside it is read, so a test that prints one is not counted', () => {
@@ -1181,164 +1154,6 @@ describe('ci-runner.sh untested: one message when main has had no finished verdi
     s.status(c2, Object.fromEntries(FIVE.map((j) => [j, j === 'check' ? 'failure' : 'success'])), hoursAgo(5))
     s.untested()
     expect(s.alerts()).toEqual([]) // the tip itself has a verdict, however old
-  })
-})
-
-// Linux reds that main's verdict does not see (report-only): Hestia's report-ci/linux, and check-titan's report-ci/check while
-// CI_TITAN_CHECK is shadow. One alert when one goes red on main (its newest result), one when it is green again; never the
-// nightly's nightly-ci/report-*, never ci-part/* (folded into the verdict), and "not tested", pending or error is no result.
-describe("ci-runner.sh: main's Linux report (report-ci/linux, report-ci/check) red, or green again", () => {
-  const now = () => new Date().toISOString().replace(/\.\d+Z$/, 'Z')
-  const rows = (extra: Record<string, [string, string]>) =>
-    FIVE.map((j) => `local-ci/${j}\tsuccess\tpassed on ci-runner in 9s\t${now()}\n`).join('') +
-    Object.entries(extra)
-      .map(([ctx, [st, desc]]) => `${ctx}\t${st}\t${desc}\t${now()}\n`)
-      .join('')
-  const linux = (s: ReturnType<typeof setup>) => s.alerts().filter((f) => f.includes('-report-'))
-
-  it('a red report-ci/linux on a green main: one alert, said once however often it runs; green again once', () => {
-    const s = setup()
-    const set = (sha: string, extra: Record<string, [string, string]>) =>
-      writeFileSync(join(s.T, 'status', sha), rows(extra))
-    const c1 = s.commit('one')
-    set(c1, { 'report-ci/linux': ['failure', 'failed on hestia: linux'] })
-    s.main([[c1, now()]])
-    expect(s.alert(c1).status).toBe(0) // the push run's alert step
-    expect(s.untested().status).toBe(0) // and the watcher's every-10-minutes check
-    let files = linux(s)
-    expect(files).toHaveLength(1)
-    expect(files[0]).toMatch(new RegExp(`-${c1.slice(0, 7)}-report-linux-red\\.txt$`))
-    expect(s.read(files[0] as string)).toMatch(
-      new RegExp(`^main's LINUX REPORT is RED at ${c1.slice(0, 7)}: report-ci/linux \\(failed on hestia: linux\\)`),
-    )
-    expect(s.watch('watch', '--once').stdout).toContain("main's LINUX REPORT is RED")
-    // still red at the next commit, and not tested at the tip after it: nothing new
-    const c2 = s.commit('two')
-    const c3 = s.commit('three')
-    set(c2, { 'report-ci/linux': ['failure', 'failed on hestia: linux'] })
-    set(c3, { 'report-ci/linux': ['error', 'not tested: cancelled'] })
-    s.main([
-      [c1, now()],
-      [c2, now()],
-      [c3, now()],
-    ])
-    s.untested()
-    expect(linux(s)).toHaveLength(1)
-    // green at the tip: one green-again, however often it runs
-    set(c3, { 'report-ci/linux': ['success', 'passed on hestia in 90s'] })
-    s.untested()
-    s.untested()
-    files = linux(s)
-    expect(files).toHaveLength(2)
-    const green = files.find((f) => f.endsWith('-green.txt')) as string
-    expect(s.read(green)).toMatch(
-      new RegExp(
-        `^main's LINUX REPORT is green again at ${c3.slice(0, 7)}: report-ci/linux \\(red since ${c1.slice(0, 7)}\\)`,
-      ),
-    )
-  })
-
-  it('no alert for the nightly, a part, a skip, "not tested" or pending; report-ci/check alerts unless check-titan is on', () => {
-    const s = setup()
-    const c1 = s.commit('one')
-    s.main([[c1, now()]])
-    writeFileSync(
-      join(s.T, 'status', c1),
-      rows({
-        'nightly-ci/report-linux': ['failure', 'failed on hestia'],
-        'ci-part/check': ['failure', 'failed on titan'],
-        'report-ci/linux': ['success', 'not tested: superseded by abc1234'],
-      }),
-    )
-    s.untested()
-    expect(linux(s)).toEqual([])
-    writeFileSync(join(s.T, 'status', c1), rows({ 'report-ci/linux': ['pending', 'running on hestia'] }))
-    s.untested()
-    expect(linux(s)).toEqual([])
-    // check-titan in shadow: its red is a Linux red main's verdict does not see
-    writeFileSync(join(s.T, 'status', c1), rows({ 'report-ci/check': ['failure', 'failed on titan: check'] }))
-    s.alert(c1)
-    expect(linux(s)).toHaveLength(1)
-    expect(s.read(linux(s)[0] as string)).toMatch(
-      /^main's LINUX REPORT is RED at [0-9a-f]{7}: report-ci\/check \(failed on titan: check\)/,
-    )
-  })
-
-  it('check-titan turned on: an older shadow red is not said; its ci-part/check is part of the verdict', () => {
-    const s = setup()
-    const c1 = s.commit('shadow')
-    const c2 = s.commit('on')
-    writeFileSync(join(s.T, 'status', c1), rows({ 'report-ci/check': ['failure', 'failed on titan: check'] }))
-    writeFileSync(join(s.T, 'status', c2), rows({ 'ci-part/check': ['success', 'passed on titan in 300s'] }))
-    s.main([
-      [c1, now()],
-      [c2, now()],
-    ])
-    s.untested() // no CI_TITAN_CHECK here: the watcher on the Mac never has the plan's variables
-    expect(linux(s)).toEqual([])
-  })
-
-  // A Titan part that gates and fails (owner, 11-25: Mac first) says "not tested" under its own context and reports the red under
-  // report-ci/<part>; the Mac's run decides main's verdict. The one alert line for that Titan-only red is this report alert.
-  it("a Titan-only red of a gating part (check on, image) is one Linux report alert, and 'green again' when it passes", () => {
-    const s = setup()
-    const c1 = s.commit('one')
-    const c2 = s.commit('two')
-    const titanRed = (part: string, ctx: string) => ({
-      [ctx]: ['error', `not tested: Titan failed ${part}, log ~/.cache/talos-ci/logs/x.log; the Mac re-runs it`] as [
-        string,
-        string,
-      ],
-      [`report-ci/${part === 'check-titan' ? 'check' : part}`]: [
-        'failure',
-        `Titan failed ${part}, log ~/x.log; the Mac re-runs it (report-only)`,
-      ] as [string, string],
-    })
-    writeFileSync(
-      join(s.T, 'status', c1),
-      rows({
-        ...titanRed('check-titan', 'ci-part/check'),
-        ...titanRed('image', 'local-ci/image'),
-      }),
-    )
-    writeFileSync(
-      join(s.T, 'status', c2),
-      rows({
-        'ci-part/check': ['success', 'passed on titan in 300s'],
-        'report-ci/check': ['success', 'passed on titan in 300s'],
-        'report-ci/image': ['success', 'passed on titan in 60s'],
-      }),
-    )
-    s.main([[c1, now()]])
-    s.alert(c1)
-    s.untested()
-    const red = linux(s).filter((f) => f.endsWith('-red.txt'))
-    expect(red.map((f) => f.replace(/^.*-report-/, '')).sort()).toEqual(['check-red.txt', 'image-red.txt'])
-    expect(s.read(red.find((f) => f.includes('report-image')) as string)).toMatch(
-      /^main's LINUX REPORT is RED at [0-9a-f]{7}: report-ci\/image \(Titan failed image, log /,
-    )
-    s.untested()
-    expect(linux(s).filter((f) => f.endsWith('-red.txt'))).toHaveLength(2) // said once
-    // the next commit passes on Titan: one "green again" for each
-    s.main([
-      [c1, now()],
-      [c2, now()],
-    ])
-    s.untested()
-    expect(linux(s).filter((f) => f.endsWith('-green.txt'))).toHaveLength(2)
-  })
-
-  it('one alert per commit and context going red, even when two runs read the state before either wrote it', () => {
-    const s = setup()
-    const c1 = s.commit('one')
-    writeFileSync(join(s.T, 'status', c1), rows({ 'report-ci/linux': ['failure', 'failed on hestia'] }))
-    s.main([[c1, now()]])
-    s.untested()
-    expect(linux(s)).toHaveLength(1)
-    expect(s.watch('ack', (linux(s)[0] as string).replace(/\.txt$/, '')).status).toBe(0) // passed on, moved to sent/
-    rmSync(join(s.cache, 'main-report-linux')) // the second run read no state: as if it ran alongside the first
-    s.untested()
-    expect(linux(s)).toEqual([])
   })
 })
 

@@ -72,7 +72,6 @@ describe('security-guidance rules', () => {
       'apps/bridge/src/permission/ask-rules.ts',
       'apps/bridge/src/always-allow.ts',
       'apps/bridge/src/apps/approval.ts',
-      'apps/bridge/src/supervisor/launch-approval.ts',
       'apps/web/src/features/cards/pushApprove.ts',
       'apps/web/src/features/settings/AlwaysAllowedSection.tsx',
       'apps/web/src/lib/approvalOpen.ts',

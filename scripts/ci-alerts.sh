@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The messages ci-runner.sh leaves for the lead (main went red, is green again, has gone untested, or its Linux report did), in
+# The messages ci-runner.sh leaves for the lead (main went red, is green again, or has gone untested), in
 # ~/.cache/talos-ci/alerts/ (or TALOS_CI_CACHE). The runner can't send a message and must never open the live Talos home, so a
 # session on this Mac passes them on: it runs `watch` as a Monitor, and each line it prints is one message to pass on.
 #

@@ -154,10 +154,10 @@ const MAC_ONLY_TEXT = [
   'macOS or Linux (or a WSL distro you set up yourself): bun upgrade', // bun-floor.ts: names each platform, one line each
   'the Mac may be busy', // a scheduler that does not answer is Chronos
   'Your Mac is already making audio', // BUSY_MESSAGE, the Mac's branch
-  '[--restart (Mac)]', // relay-local's usage: names the one flag that only means something on a Mac
+  'relay-local runs on macOS only', // relay-local's refusal off a Mac
   "is no longer the Mac app's Talos home", // a helper installed by the app detects that its home moved
-  'on a Mac the background-helper LaunchAgent', // supervise help names the service for each platform
-  '(systemd on Linux/WSL, a launchd agent on a Mac)', // relay-local's summary: names each platform's service
+  'what the background-helper LaunchAgent runs', // supervise help names the service the Mac runs
+  'a launchd agent (macOS only)', // relay-local's summary: names the one platform it runs on
   'Your Mac has no voice set up yet', // NO_TTS_MESSAGE, the Mac's branch
   'It needs macOS 12+ with an iCloud sign-in', // iOS Shortcuts are signed on a Mac
   'This machine is not macOS, so it was not signed here', // and say so off one

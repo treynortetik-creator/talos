@@ -27,7 +27,6 @@ const base = {
   readCfg: () => cfg,
   main: { status: () => ({ sessionId: null }), launchEnv: () => null } as never,
   host: { clientActivities: async () => [] },
-  configPath: '/nonexistent/supervisor.json',
   resolveClaude,
   env: () => BARE,
 }
@@ -69,7 +68,6 @@ describe('through restartActorWiring: Main’s own launch environment first, the
       main: { status: () => ({ sessionId: null }), launchEnv: () => o.launch } as never,
       host: { clientActivities: async () => [] },
       stoppedFlag: join(home, 'supervisor-stopped'),
-      configPath: join(home, 'supervisor.json'),
       readConfig: () => cfg,
       resolveClaude,
       loginEnv: { current: () => o.cache },
@@ -111,7 +109,6 @@ describe('who takes agent-request.json (#1415)', () => {
       } as never,
       host: { clientActivities: async () => [] },
       stoppedFlag: join(home, 'supervisor-stopped'),
-      configPath: join(home, 'supervisor.json'),
       readConfig: () => cfg,
       resolveClaude,
       loginEnv: { current: () => null },

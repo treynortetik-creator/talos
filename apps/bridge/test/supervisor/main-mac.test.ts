@@ -347,9 +347,7 @@ it('#1555: an owner stop that holds an SDK Main off reads as stopped by the owne
 
 it('#1655: an SDK Main the owner stopped says so again before run/main-state goes stale; the closed-bridge stand-in writes none', async () => {
   const w = world('sdk')
-  const wiring = firstStartWiring(w.home, w.userHome, () => {}, {
-    readConfig: readSupervisorConfig,
-    configPath: join(w.home, 'config.json'),
+  const wiring = firstStartWiring(w.home, () => {}, {
     statusPath: join(w.home, 'status-of-main.json'),
     writePrivate: (p, t) => writeFileSync(p, t),
   })
@@ -377,9 +375,7 @@ it('#1655: an SDK Main the owner stopped says so again before run/main-state goe
   for (let i = 0; i < 3; i++) await held.advance(standIn, 6)
   expect(standIn.status().phase).toBe('stopped')
   expect(existsSync(join(held.home, 'run', 'main-state'))).toBe(false)
-  const wiring2 = firstStartWiring(held.home, held.userHome, () => {}, {
-    readConfig: readSupervisorConfig,
-    configPath: join(held.home, 'config.json'),
+  const wiring2 = firstStartWiring(held.home, () => {}, {
     statusPath: join(held.home, 'status-of-main.json'),
     writePrivate: (p, t) => writeFileSync(p, t),
   })
@@ -1100,9 +1096,7 @@ it('a Mac has no workers switch: supervisor.json workers:false changes nothing t
 
 it('no run/main-state is written while Main’s pane is the app’s, and one is for an SDK Main', async () => {
   const w = world('cli')
-  const wiring = firstStartWiring(w.home, w.userHome, () => {}, {
-    readConfig: readSupervisorConfig,
-    configPath: join(w.home, 'config.json'),
+  const wiring = firstStartWiring(w.home, () => {}, {
     statusPath: join(w.home, 'status-of-main.json'),
     writePrivate: (p, t) => writeFileSync(p, t),
   })
@@ -1135,7 +1129,6 @@ it('a Mac with no tmux gets a pane host that refuses with one line, and the call
       launchEnv: () => null,
     },
     host,
-    configPath: '/nonexistent',
     resolveClaude: () => null,
     env: () => ({}),
   })
@@ -1374,9 +1367,7 @@ it('a fresh token restarts signed-out SDK Main with no pane host', async () => {
   const main = new MainRuntime(w.home, w.deps, signedOut.queryFn, undefined, { paneGone: async () => true })
   await main.attachOrStart(true)
   expect(main.signedOut()).toBe(true)
-  const wiring = firstStartWiring(w.home, w.userHome, () => {}, {
-    readConfig: readSupervisorConfig,
-    configPath: join(w.home, 'config.json'),
+  const wiring = firstStartWiring(w.home, () => {}, {
     statusPath: join(w.home, 'status-of-main.json'),
     writePrivate: (p, t) => writeFileSync(p, t),
   })

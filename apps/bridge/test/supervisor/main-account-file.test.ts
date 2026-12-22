@@ -8,9 +8,7 @@ import { firstStartWiring } from '../../src/supervisor/first-start-wiring.ts'
 it('publishing the account facts writes run/main-account (private); publishing none leaves it alone', () => {
   const home = mkdtempSync(join(tmpdir(), 'main-account-'))
   try {
-    const w = firstStartWiring(home, home, () => {}, {
-      readConfig: () => ({ error: 'none' }),
-      configPath: join(home, 'c'),
+    const w = firstStartWiring(home, () => {}, {
       statusPath: join(home, 'status.json'),
       writePrivate: () => {},
     })
@@ -29,9 +27,7 @@ it('publishing the account facts writes run/main-account (private); publishing n
 it('run/main-state: written while this supervisor runs the pane, and gone once the app does (a stale "stopped" never outlives the hand-over)', () => {
   const home = mkdtempSync(join(tmpdir(), 'main-state-'))
   try {
-    const w = firstStartWiring(home, home, () => {}, {
-      readConfig: () => ({ error: 'none' }),
-      configPath: join(home, 'c'),
+    const w = firstStartWiring(home, () => {}, {
       statusPath: join(home, 'status.json'),
       writePrivate: () => {},
     })

@@ -44,7 +44,7 @@ async function cli(argv: string[], secrets: SecretStore) {
       now: () => Date.now(),
     },
     { TALOS_APP_HOME: (h as Harness).home, TALOS_APP_RELAY_URL: (h as Harness).relay.httpUrl },
-    { peer: { secrets }, wsl: { isWsl: false } as never },
+    { peer: { secrets } },
   )
   return { code, out: out.join('\n'), err: err.join('\n') }
 }

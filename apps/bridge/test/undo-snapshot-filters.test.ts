@@ -1,6 +1,6 @@
 // An undo point never runs a command the repository's config or attributes name (#2107): a sandboxed turn can write
 // .git/config, .gitattributes and .git/info/attributes, and the bridge (not sandboxed) takes the next point.
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import {
   appendFileSync,
@@ -25,8 +25,17 @@ import { open as fsOpen } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runCommandAsync } from '../src/run-command.ts'
+import { UNDO_DELETES } from '../src/undo/restore.ts'
 import { snapshotFolder } from '../src/undo/snapshot.ts'
 import { fdPathOf, O_NOFOLLOW_ANY, openNoLinks } from '../src/undo/snapshot-stage.ts'
+
+// deleting in an undo is off (undo-no-delete.test.ts); these tests cover how it judges a file for when it is back (#2186)
+beforeAll(() => {
+  UNDO_DELETES.on = true
+})
+afterAll(() => {
+  UNDO_DELETES.on = false
+})
 
 const root = mkdtempSync(join(tmpdir(), 'talos-undo-filters-'))
 afterAll(() => rmSync(root, { recursive: true, force: true }))

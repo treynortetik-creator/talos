@@ -1,4 +1,4 @@
-# ci-runner.sh's main-queue part (sourced by it for `run`, `fallback`, `settled`, `superseded` and `dispatch-wait`; moved out so ci-runner.sh
+# ci-runner.sh's main-queue part (sourced by it for `run`, `settled`, `superseded` and `dispatch-wait`; moved out so ci-runner.sh
 # stays under 1,000 lines): what a main push run and a dispatch do about the other runs of main's one concurrency group.
 # shellcheck shell=bash
 # ---------- settle: does this push run wait for a quiet head, and did it stand aside? ----------
@@ -123,135 +123,10 @@ ROWS
 
 # (moved here from ci-runner.sh 2026-12-05 to keep that file under the size limit: both are used only by the subcommands below,
 # which source this file)
-# ---------- fallback ----------
-# After Lemnos's own ci-local.sh (green or red): each gating job handed to another machine (CI_FALLBACK, "<machine>:<job,...>"
-# per machine, from plan) that has no final answer in this attempt is run here: at once when its machine never picked its job up
-# or ended without answering, after CI_REMOTE_DEADLINE (900 s from the run's start) when it is still working. All of them in one
-# ci-local.sh call. GitHub never moves a queued job to another runner, so this is the only way a machine that is off still gets
-# a verdict (docs/CI-MACHINES.md, "How Lemnos decides"). A job in CI_DECLINE_JOBS (this machine's own setting, a comma list) is
-# never taken: when its machine has no answer, an `error` is posted on it instead (after the deadline, or at once when its machine
-# is not working on it), so the context never stays pending.
-ci_fallback() {
-  local spec m list j st final take="" declined="" waiting started deadline now cache local_ci="${CI_LOCAL_SCRIPT:-$HERE/ci-local.sh}" jobs sha
-  local notes="" why
-  if [ "${GITHUB_EVENT_NAME:-}" = schedule ] && . "$HERE/ci-runner/schedule.sh" && CI_SCHEDULE_NO_YIELD=1 ci_schedule_skip; then return 0; fi # skipped (scripts/ci-runner/schedule.sh); only the yield step waits
-  [ -n "${CI_FALLBACK:-}" ] || { echo "ci-runner: fallback: nothing was handed to another machine"; return 0; }
-  [ "$(ci_settled)" != superseded=true ] || { echo "ci-runner: fallback: this run stood aside for a newer push (settle); nothing is taken over"; return 0; }
-  for spec in $CI_FALLBACK; do
-    case "$spec" in
-      *[!a-z0-9:,-]* | :* | *: | *, | *,,* | *:*:*) echo "ci-runner: fallback: '$spec' is not <machine>:<job,...>" >&2; return 1 ;;
-      *:*) ;; *) echo "ci-runner: fallback: '$spec' is not <machine>:<job,...>" >&2; return 1 ;;
-    esac
-    for j in $(printf '%s' "${spec#*:}" | tr ',' ' '); do
-      case "$j" in check | mod | image | desktop | mobile) ;; *) echo "ci-runner: fallback: '$j' is not a job" >&2; return 1 ;; esac
-    done
-  done
-  case "${CI_DECLINE_JOBS:-}" in
-    *[!a-z,]* | ,* | *, | *,,*) echo "ci-runner: fallback: CI_DECLINE_JOBS '$CI_DECLINE_JOBS' is not <job,...>" >&2; return 1 ;;
-  esac
-  for j in $(printf '%s' "${CI_DECLINE_JOBS:-}" | tr ',' ' '); do
-    case "$j" in check | mod | image | desktop | mobile) ;; *) echo "ci-runner: fallback: CI_DECLINE_JOBS '$j' is not a job" >&2; return 1 ;; esac
-  done
-  ci_guard || return 1
-  ci_split_checks fallback || return 1
-  [ -n "${CI_ATTEMPT_URL:-}" ] || { echo "ci-runner: fallback needs CI_ATTEMPT_URL" >&2; return 1; }
-  sha="$CI_PLAN_SHA"
-  started="${CI_RUN_STARTED:-$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/${GITHUB_RUN_ID:-0}" --jq .run_started_at 2>/dev/null)}"
-  started="$(date -u -d "$started" +%s 2>/dev/null || date -j -u -f '%Y-%m-%dT%H:%M:%SZ' "$started" +%s 2>/dev/null || date +%s)"
-  deadline=$((started + 10#${CI_REMOTE_DEADLINE:-900}))
-  while :; do
-    take="" declined="" waiting=0 now=$(date +%s)
-    jobs="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/${GITHUB_RUN_ID:-0}/jobs?per_page=100" --jq '.jobs[] | [.name, .status] | @tsv' 2>/dev/null)"
-    for spec in $CI_FALLBACK; do
-      m="${spec%%:*}" list="${spec#*:}"
-      st="$(printf '%s\n' "$jobs" | awk -F'\t' -v m="$m" '$1 == m { print $2; exit }')"
-      for j in $(printf '%s' "$list" | tr ',' ' '); do
-        final="$(ci_attempt_final "$GITHUB_REPOSITORY" "$sha" "$(ci_ns "local-ci/$j")" "$CI_ATTEMPT_URL")" || final=""
-        [ -z "$final" ] || continue # answered in this attempt, by anyone
-        if [ "$st" = in_progress ] && [ "$now" -lt "$deadline" ]; then waiting=1; continue; fi
-        case ",${CI_DECLINE_JOBS:-}," in *",$j,"*) declined="${declined:+$declined }$j:$m"; continue ;; esac # never taken here
-        take="${take:+$take,}$j" # queued (never picked up), completed without an answer, unreadable, or past the deadline
-      done
-    done
-    [ "$waiting" = 1 ] || break
-    sleep "${CI_FALLBACK_POLL:-30}"
-  done
-  [ -n "$take" ] || [ -n "$declined" ] || { echo "ci-runner: fallback: every job handed elsewhere is answered in this attempt"; return 0; }
-  # A PR that moved on or was closed: the run step and the other machine tested nothing for it, and neither does this.
-  if [ "${GITHUB_EVENT_NAME:-}" = pull_request ] && ci_pr_gone; then return 0; fi
-  local declfail=0
-  for spec in $declined; do
-    j="${spec%%:*}" m="${spec#*:}"
-    echo "ci-runner: fallback: $j is declined here (CI_DECLINE_JOBS) and $m did not answer; posting error, not running it"
-    gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$sha" -f state=error -f context="$(ci_ns "local-ci/$j")" \
-      -f description="not run: this machine declines $j (CI_DECLINE_JOBS) and $m did not answer" \
-      -f target_url="${CI_STATUS_URL:-$CI_ATTEMPT_URL}" >/dev/null 2>&1 || {
-        # a gating context left unreported is no quiet skip: with nothing to take back this step fails (when a job is taken, the exec
-        # below makes this process ci-local.sh, so the ::error:: line is what remains)
-        echo "::error::ci-runner: fallback: could not post the error for local-ci/$j; it stays unreported" >&2
-        declfail=1
-      }
-  done
-  [ -n "$take" ] || return "$declfail"
-  echo "ci-runner: fallback: taking $take here"
-  # why each one is answered here, for the end of its status (ci-local.sh): "titan errored" (it closed its pending as an error:
-  # stopped or cancelled), "titan did not answer in time" (still working at the deadline), else "titan did not answer"
-  for spec in $CI_FALLBACK; do
-    m="${spec%%:*}"
-    st="$(printf '%s\n' "$jobs" | awk -F'\t' -v m="$m" '$1 == m { print $2; exit }')"
-    for j in $(printf '%s' "${spec#*:}" | tr ',' ' '); do
-      case ",$take," in *",$j,"*) ;; *) continue ;; esac
-      if ci_attempt_errored "$GITHUB_REPOSITORY" "$sha" "$(ci_ns "local-ci/$j")" "$CI_ATTEMPT_URL$m"; then why="$m errored"
-      elif [ "$st" = in_progress ]; then why="$m did not answer in time"
-      else why="$m did not answer"; fi
-      notes="${notes:+$notes;}$j=$why"
-    done
-  done
-  export CI_FALLBACK_NOTES="$notes"
-  # what Lemnos's run left out for another machine is not left out again
-  unset CI_REMOTE_JOBS CI_PUSH_BEFORE CI_CHECK_PART CI_CHECK_WAIT CI_TITAN_PART
-  cache="$(ci_cache_dir)" || return 1
-  mkdir -p "$cache/wt" || return 1
-  # the nightly and a dispatch are full runs (and the nightly's fuzz is the long one), as Lemnos's own run was
-  case "${GITHUB_EVENT_NAME:-}" in
-    schedule) export TALOS_FUZZ_MS=60000; ci_exec_local "$cache" "$local_ci" --ref "$sha" --sha "$sha" --full --jobs "$take" ;;
-    # a plain dispatch is not --full; a release dispatch (CI_RELEASE=1) is, as ci-runner.sh run has it
-    workflow_dispatch) ci_exec_local "$cache" "$local_ci" --ref "$sha" --sha "$sha" $([ "${CI_RELEASE:-}" != 1 ] || echo --full) --jobs "$take" ;;
-    # a PR's head is fetched from the PR (ci-local --pr) and pinned to the planned commit, as the run step did
-    pull_request) ci_exec_local "$cache" "$local_ci" --pr "$PR_NUMBER" --sha "$sha" --jobs "$take" ;;
-    *) ci_exec_local "$cache" "$local_ci" --ref "$sha" --sha "$sha" --jobs "$take" ;;
-  esac
-}
-
-# ---------- lane-offline ----------
-# The nightly's lanes (CI_NIGHTLY_LANES=on, docs/CI-MACHINES.md, "Nightly lanes (2026-12-07)"): the Linux lane runs on Titan's second
-# runner (job linux-titan). When plan found no online runner with its label (offline, or paused: the distro is stopped), that job is
-# not started (GitHub never moves a queued job), and this step, on Lemnos, posts the lane's two contexts as an error that says
-# "not tested: RUNNER: ...": no verdict reads it as green or red, it is never a retry, and the 07:00 nightly-check names it. The
-# words that say a lane's runner did not answer. CI_LANE_OFF_WHY is plan's reason (linux_titan_off).
-ci_lane_offline() {
-  local sha="${CI_PLAN_SHA:-}" repo="${GITHUB_REPOSITORY:-}" why="${CI_LANE_OFF_WHY:-its runner is not online}" cache c ctx
-  ci_guard || return 1
-  [ "${CI_NIGHTLY:-}" = 1 ] && [ "${CI_HOSTILE:-}" != 1 ] || { echo "ci-runner: lane-offline: only the nightly has lanes; nothing to post"; return 0; }
-  [ -n "$sha" ] && [ -n "$repo" ] || { echo "ci-runner: lane-offline needs CI_PLAN_SHA and GITHUB_REPOSITORY" >&2; return 1; }
-  if [ "${GITHUB_EVENT_NAME:-}" = schedule ] && . "$HERE/ci-runner/schedule.sh" && CI_SCHEDULE_NO_YIELD=1 ci_schedule_skip; then return 0; fi # the run skipped itself: no lane ran
-  cache="$(ci_cache_dir)" || return 1
-  mkdir -p "$(ci_logs_dir "$cache")" 2>/dev/null &&
-    printf '%s lane=linux-titan not-tested (%s) sha=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$why" "${sha:0:7}" >> "$(ci_logs_dir "$cache")/lanes.log"
-  for c in report-ci/check report-ci/linux; do
-    ctx="$(ci_ns "$c")"
-    echo "ci-runner: lane-offline: $why; posting $ctx as not tested"
-    gh api -X POST "repos/$repo/statuses/$sha" -f state=error -f context="$ctx" \
-      -f description="$(printf 'not tested: RUNNER: titan-b offline (%s): the Linux lane did not run' "$why" | cut -c1-140)" \
-      -f target_url="${CI_STATUS_URL:-${GITHUB_SERVER_URL:-https://github.com}/$repo/actions/runs/${GITHUB_RUN_ID:-0}}" > /dev/null 2>&1 ||
-      { echo "::error::ci-runner: lane-offline: could not post the error for $ctx; it stays unreported" >&2; return 1; }
-  done
-}
-
 # ---------- nightly-verdict ----------
-# The nightly's last word (CI_NIGHTLY_LANES=on, docs/CI-MACHINES.md, "Nightly lanes (2026-12-07)"; issue 437): the lane jobs are
-# report-only or continue-on-error, so a night whose Linux lane did not run, still ended
-# as a green run. This step, in a job that needs every lane job, reads the newest status of this run for each lane context and
+# The nightly's last word (CI_NIGHTLY_LANES=on, docs/CI-MACHINES.md, "Nightly lanes (2026-12-07)"; issue 437): the lanes (check,
+# mobile and desktop on Lemnos) post their own statuses, so a night whose lane never reported must not end as a green run. This
+# step, in a job that needs the ci job, reads the newest status of this run for each lane context and
 # fails when any is not a pass: an error ("not tested: ..." or other), a failure, a pending one nobody finished, or none at all (its
 # job never started or was cancelled). It names each lane and why, in the log and the job summary. The 07:00 nightly-check
 # (schedule.sh) reads the same contexts; this is the run's own verdict, there for whoever opens the run. It reads only.
@@ -263,9 +138,8 @@ ci_nightly_verdict() {
   if [ "${GITHUB_EVENT_NAME:-}" = schedule ] && . "$HERE/ci-runner/schedule.sh" && CI_SCHEDULE_NO_YIELD=1 ci_schedule_skip; then return 0; fi # the run skipped itself: no lane ran
   rows="$(gh api --paginate "repos/$repo/commits/$sha/statuses?per_page=100" --jq '.[] | [.context, .state, (.target_url // ""), (.description // "")] | @tsv' 2>/dev/null)" ||
     { echo "::error::ci-runner: nightly-verdict: the statuses of ${sha:0:7} could not be read; the night's lanes are unjudged, so it is not green" >&2; return 1; }
-  for lane in check mobile desktop report-check report-linux; do
+  for lane in check mobile desktop; do
     ctx="$(ci_ns "local-ci/$lane")"
-    case "$lane" in report-*) ctx="$(ci_ns "report-ci/${lane#report-}")" ;; esac
     # the newest status (GitHub lists newest first) linked to this run, its id matched whole (9 is not 99)
     res="$(printf '%s\n' "$rows" | awk -F'\t' -v c="$ctx" -v r="/actions/runs/$id" '
       $1 == c { i = index($3, r); if (!i) next; ch = substr($3, i + length(r), 1); if (ch != "" && ch != "/" && ch != "#") next

@@ -407,8 +407,6 @@ const FOLDER_ONLY: Record<string, string[]> = {
   ],
   'supervisor/cli.ts': ['realpathSync,', 'real = realpathSync(agentDir)'],
   'supervisor/worker-config.ts': ["import { readFileSync, realpathSync } from 'node:fs'", 'return realpathSync(p)'],
-  // the agent folder and a session's launch folder (update-check.ts realOrSelf): folders only
-  'supervisor/update-check.ts': ["import { readFileSync, realpathSync } from 'node:fs'", 'return realpathSync(p)'],
   // the threads folder and the agent folder, compared (a link anywhere is refused): folders only
   'supervisor/thread-state-seed.ts': [
     'realpathSync,',

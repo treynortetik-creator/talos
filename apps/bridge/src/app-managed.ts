@@ -6,7 +6,7 @@
 // nothing. `--even-with-app` (or TALOS_EVEN_WITH_APP=1 for start-talos.sh) starts anyway. On Linux there is no app and no such file.
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
-import { isSessionId } from './supervisor/launch-approval.ts'
+import { isSessionId } from './supervisor/session-id.ts'
 
 const real = (p: string): string => {
   try {

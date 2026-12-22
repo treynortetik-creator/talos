@@ -2,7 +2,7 @@
 // model, no real folder: the plan is a small fake of the CLI's, and the store is in memory (store.test.ts has the file).
 
 import { afterEach, describe, expect, it, spyOn } from 'bun:test'
-import { mkdtempSync as debtTmp, mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync as debtTmp, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir as debtTmpRoot, tmpdir } from 'node:os'
 import { join as debtJoin, join } from 'node:path'
 import {
@@ -48,7 +48,6 @@ import { fileSdkStore } from '../../src/sdk-thread/store.ts'
 import { makeSdkLink, restartAfterSignIn } from '../../src/supervisor/sdk-wiring.ts'
 import type { LoginPty } from '../../src/supervisor/signin.ts'
 import { signInDriverFor } from '../../src/supervisor/signin-wiring.ts'
-import { updateCheckRows } from '../../src/supervisor/update-check.ts'
 import type { WorkerEvent } from '../../src/worker-lifecycle/index.ts'
 import { hostPart } from './host-part.ts'
 
@@ -1089,6 +1088,53 @@ describe('a crash', () => {
     await flush()
     expect(r.runner.stateOf('trip')).toBe('idle')
     expect(r.sdk.children.length).toBe(2)
+  })
+
+  it('does not replay a crashed pointer turn after a server-side web search', async () => {
+    const r = mk()
+    await r.runner.notify('trip')
+    await flush()
+    r.sdk.last().say({
+      type: 'assistant',
+      message: {
+        role: 'assistant',
+        content: [
+          {
+            type: 'server_tool_use',
+            id: 'srvtoolu_1',
+            name: 'web_search',
+            caller: { type: 'direct' },
+            input: { query: 'weather' },
+          },
+        ],
+      },
+    })
+    await flush()
+    r.sdk.last().exit(137)
+    await flush()
+    r.clock.advance(10 * 60_000)
+    await flush()
+    expect(words(r).flat()).toEqual([WORKER_POINTER_TEXT])
+  })
+
+  it('does not replay a crashed pointer turn after a streamed server-side web search starts', async () => {
+    const r = mk()
+    await r.runner.notify('trip')
+    await flush()
+    r.sdk.last().say({
+      type: 'stream_event',
+      event: {
+        type: 'content_block_start',
+        index: 0,
+        content_block: { type: 'server_tool_use', id: 'srvtoolu_2', name: 'web_search', input: {} },
+      },
+    })
+    await flush()
+    r.sdk.last().exit(137)
+    await flush()
+    r.clock.advance(10 * 60_000)
+    await flush()
+    expect(words(r).flat()).toEqual([WORKER_POINTER_TEXT])
   })
 
   it('parks a waiting session that dies, with no restart of its own', async () => {
@@ -2764,29 +2810,11 @@ it('tells the owner when a completed envelope carries a refusal', async () => {
 })
 
 describe('no stale busy: what the update check reads of an SDK session (issue 1484)', () => {
-  const SPEC_OLD = `sha256:${'a'.repeat(64)}`
-  const SPEC_NEW = `sha256:${'b'.repeat(64)}`
-  /** What `talos-app update-check --dry` says of the stored entry, when an update would change its launch. */
+  /** What an update would say of the stored entry: undefined unless a session is running; busy while a turn is marked. */
   const verdict = (r: Rig): string | undefined => {
     const e = stored(r)?.entry
-    if (!e) return undefined
-    const entry = {
-      ...e,
-      launched: { cwd: '/home/alex/trip', model: 'inherit', mcp_allow: [], spec_hash: SPEC_OLD },
-    } as WorkerEntryT
-    const plan = (() => ({
-      launch: { session: 't-trip', argv: ['claude'], cwd: '/x', env: {} },
-      settingsJSON: '{}',
-      cwd: '/x',
-      specHash: SPEC_NEW,
-    })) as never
-    return updateCheckRows({
-      entries: { trip: entry },
-      threads: [{ ...FAKE_THREAD, id: 'trip' }],
-      agentDir: null,
-      baseEnv: {},
-      plan,
-    })[0]?.state
+    if (!e || (e.state !== 'live' && e.state !== 'busy') || !e.session_id) return undefined
+    return e.state === 'busy' || (e.turn_started_at ?? null) !== null ? 'busy (would wait)' : 'spec changed'
   }
 
   it('a session in a turn is busy (the control: the check can say busy)', async () => {
@@ -3189,5 +3217,96 @@ describe('HUNT: an SDK thread at its plan usage limit', () => {
     expect(said[0]).not.toContain('in a minute')
     expect(said[0]).toContain('5-hour')
     expect(said[0]).toContain('4 hours')
+  })
+})
+
+describe('HUNT: an SDK thread at its plan usage limit, as the CLI really sends it (#2065)', () => {
+  const limitEvent = (resetsAt: number) => ({
+    type: 'rate_limit_event',
+    session_id: SID(1),
+    rate_limit_info: { status: 'rejected', resetsAt, rateLimitType: 'seven_day', overageStatus: 'rejected' },
+  })
+  const apiErrorLimit = {
+    type: 'result',
+    subtype: 'success',
+    is_error: true,
+    api_error_status: 429,
+    terminal_reason: 'api_error',
+    result: "You've hit your weekly limit · resets 5am (UTC)",
+    session_id: SID(1),
+    errors: [],
+  }
+  const stoppedLines = (r: ReturnType<typeof mk>) => r.posts.map(([, t]) => t).filter((t) => t.includes('stopped'))
+
+  it('names the reset in a result whose terminal_reason is api_error, not "gave up after repeated API errors"', async () => {
+    const r = mk()
+    await r.runner.notify('trip')
+    await flush()
+    const c = r.sdk.last()
+    c.say(limitEvent(Math.floor(r.clock.now() / 1000) + 4 * 3600))
+    c.say(apiErrorLimit)
+    await flush()
+    const said = stoppedLines(r)
+    expect(said).toHaveLength(1)
+    expect(said[0]).toContain('weekly')
+    expect(said[0]).toMatch(/resets .*in about 4 hours/)
+    expect(said[0]).not.toContain('gave up')
+    expect(said[0]).not.toContain('in a minute')
+  })
+
+  it('a second message in the same limit, with no new event, still names the reset', async () => {
+    const r = mk()
+    await r.runner.notify('trip')
+    await flush()
+    const c = r.sdk.last()
+    c.say(limitEvent(Math.floor(r.clock.now() / 1000) + 4 * 3600))
+    c.say(apiErrorLimit)
+    c.say(apiErrorLimit)
+    await flush()
+    const said = stoppedLines(r)
+    expect(said).toHaveLength(2)
+    for (const line of said) expect(line).toMatch(/weekly limit is reached\. It resets .*in about 4 hours/)
+  })
+
+  it('a remembered limit is not put on a plain 429, nor once its reset has passed', async () => {
+    const r = mk()
+    await r.runner.notify('trip')
+    await flush()
+    const c = r.sdk.last()
+    c.say(limitEvent(Math.floor(r.clock.now() / 1000) + 120))
+    c.say(apiErrorLimit)
+    c.say({ ...apiErrorLimit, terminal_reason: 'completed', result: 'Overloaded' })
+    await flush()
+    expect(stoppedLines(r)[1]).toContain('in a minute')
+    r.clock.advance(180_000)
+    c.say(apiErrorLimit)
+    await flush()
+    expect(stoppedLines(r)[2]).toContain('It resets later.')
+  })
+
+  it("tells the reset in the zone of the owner's config.json, not the process zone", async () => {
+    const home = mkdtempSync(join(tmpdir(), 'talos-zone-'))
+    try {
+      writeFileSync(join(home, 'config.json'), JSON.stringify({ timezone: 'Pacific/Kiritimati' }))
+      const r = mk({ home })
+      await r.runner.notify('trip')
+      await flush()
+      const c = r.sdk.last()
+      const resetsAt = Math.floor(r.clock.now() / 1000) + 4 * 3600
+      c.say(limitEvent(resetsAt))
+      c.say(apiErrorLimit)
+      await flush()
+      const clock = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'Pacific/Kiritimati',
+        hour: 'numeric',
+        minute: '2-digit',
+      })
+        .format(resetsAt * 1000)
+        .replace(':00', '')
+        .replace(/\s?([AP])M/, (_, x: string) => ` ${x.toLowerCase()}m`)
+      expect(stoppedLines(r)[0]).toContain(`at ${clock}`)
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
   })
 })

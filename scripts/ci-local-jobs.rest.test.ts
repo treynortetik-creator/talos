@@ -224,62 +224,6 @@ describe('the parts of check that run on another machine, and the Linux report j
       for (const l of calls) expect(l, lane).toMatch(/DENSE=1$/)
     }
   })
-
-  it('linux runs the supervisor files, the permission hook, the secret store and history-corrupt.test.ts on 2 processes, then the WSL distro’s Vitest file, under report-ci/', async () => {
-    const r = repo()
-    const run = r.start([...noStatus, '--jobs', 'linux'], { CI_STATUS_PREFIX: 'report-ci' })
-    expect(await run.done, run.out()).toBe(0)
-    const bun = r.calledLines().filter((l) => l.startsWith('bun run apps/bridge/scripts/test-parallel.ts'))
-    expect(bun).toEqual([
-      expect.stringMatching(/--jobs 2 .*--only test\/supervisor\/ /),
-      expect.stringMatching(/--jobs 2 .*--only test\/permission-hook\.test\.ts /),
-      expect.stringMatching(/--jobs 2 .*--only test\/secrets-store\.test\.ts /),
-      expect.stringMatching(/--jobs 2 .*--only test\/history-corrupt\.test\.ts /),
-    ])
-    expect(r.calledLines().filter((l) => l.includes('vitest run'))).toEqual([
-      expect.stringMatching(/vitest run --project scripts scripts\/windows-distro\.test\.ts/),
-    ])
-  })
-
-  it('linux also runs the script tests that skip on macOS, picked by their own condition and named in its log; one that skipped whole fails it', async () => {
-    // a pnpm that prints what the no-silent-skip reporter would, for the Linux-only file
-    const pnpm = `echo "pnpm $*" >> "$CALLS"
-case "$*" in *ci-no-silent-skip*)
-  case "\${RAN:-all}" in
-    all) echo "no-silent-skip: scripts/a-linux.test.ts: 2 of 2 ran" ;;
-    one) echo "no-silent-skip: scripts/a-linux.test.ts: 1 of 2 ran" ;;
-    none) ;; # the file never ran: no count line at all
-  esac ;;
-esac
-exit 0`
-    // all ran: green; one test skipped on Linux, or the file never ran: red, with the file named
-    for (const [ran, why] of [
-      ['all', ''],
-      ['one', 'scripts/a-linux.test.ts (1 of 2 ran)'],
-      ['none', 'scripts/a-linux.test.ts (no count: it never ran)'],
-    ] as const) {
-      const allSkipped = ran !== 'all'
-      const r = repo('', { pnpm })
-      // built in two pieces: the Linux job's own grep must not pick this file for the line itself
-      const linuxOnly = 'it.runIf(process.platform === ' + "'linux')('x', () => {})\n"
-      writeFileSync(join(r.clone, 'scripts/a-linux.test.ts'), linuxOnly)
-      writeFileSync(join(r.clone, 'scripts/b-mac.test.ts'), "it.skipIf(process.platform !== 'darwin')('y', () => {})\n")
-      r.git(r.clone, 'add', 'scripts/a-linux.test.ts', 'scripts/b-mac.test.ts')
-      r.git(r.clone, 'commit', '-qm', 'two script tests')
-      const run = r.start([...noStatus, '--jobs', 'linux'], {
-        CI_STATUS_PREFIX: 'report-ci',
-        RAN: ran,
-      })
-      expect(await run.done, run.out()).toBe(allSkipped ? 1 : 0)
-      const vitest = r.calledLines().filter((l) => l.includes('vitest run'))
-      expect(vitest[1]).toMatch(
-        /vitest run --project scripts scripts\/a-linux\.test\.ts +--retry=0 --reporter=default --reporter=.+ci-no-silent-skip\.ts/,
-      )
-      expect(vitest.join('\n')).not.toContain('b-mac')
-      expect(r.log('linux')).toContain('the script tests that skip on macOS, run here: scripts/a-linux.test.ts')
-      if (allSkipped) expect(r.log('linux')).toContain(`skipped on this Linux box: ${why}`)
-    }
-  })
 })
 
 // part_lockwait reads the clock through `date`, which this script replaces by a fixed time per look; each look is [time, row]
@@ -450,7 +394,7 @@ describe("ci-local.sh --quick: the push's quick check, local-ci/quick, none of t
       [['--jobs', 'check', '--quick'], {}],
       [['--quick', '--full'], {}],
       [['--full', '--quick'], {}],
-      [['--quick'], { CI_STATUS_PREFIX: 'report-ci' }],
+      [['--quick'], { CI_STATUS_PREFIX: 'ci-part' }],
     ] as Array<[string[], Record<string, string>]>) {
       const r = repo()
       const run = r.start(['--ref', 'HEAD', ...args], extra)
@@ -461,27 +405,13 @@ describe("ci-local.sh --quick: the push's quick check, local-ci/quick, none of t
 })
 
 describe("the nightly's lanes in ci-local.sh (CI_NIGHTLY_LANES=on)", () => {
-  it("the Linux lane's two jobs post nightly-ci/report-linux and nightly-ci/report-check (report-only copies)", async () => {
-    const r = repo('job_linux() { :; }\njob_check() { :; }')
-    const run = r.start(['--ref', 'HEAD', '--full', '--jobs', 'linux'], {
-      CI_STATUS_PREFIX: 'report-ci',
-      CI_NIGHTLY: '1',
-      CI_NIGHTLY_LANES: 'on',
-    })
+  it('a Mac lane job of the nightly posts nightly-ci/<job>, never local-ci/', async () => {
+    const r = repo('job_mobile() { :; }')
+    const run = r.start(['--ref', 'HEAD', '--full', '--jobs', 'mobile'], { CI_NIGHTLY: '1', CI_NIGHTLY_LANES: 'on' })
     expect(await run.done, run.out()).toBe(0)
     const c = readFileSync(r.env.GH_LOG as string, 'utf8')
-    expect(c).toContain('context=nightly-ci/report-linux ')
+    expect(c).toContain('context=nightly-ci/mobile ')
     expect(c).not.toContain('context=local-ci/')
-    const r2 = repo('job_linux() { :; }\njob_check() { :; }')
-    const run2 = r2.start(['--ref', 'HEAD', '--full', '--jobs', 'check'], {
-      CI_STATUS_PREFIX: 'report-ci',
-      CI_NIGHTLY: '1',
-      CI_NIGHTLY_LANES: 'on',
-    })
-    expect(await run2.done, run2.out()).toBe(0)
-    const c2 = readFileSync(r2.env.GH_LOG as string, 'utf8')
-    expect(c2).toContain('context=nightly-ci/report-check ')
-    expect(c2).not.toContain('context=nightly-ci/check ')
   })
 
   it('the release dry-run switch reaches a job (the desktop job runs apps/desktop/scripts/ci.sh in that environment)', async () => {

@@ -964,7 +964,20 @@ def open_run(cfg, jid, ds, trigger="clock", event_hash="", at=None, pid=None):
         claimed = at
         if prev and prev.get("run_id") == rid and prev.get("claimed_at"):
             claimed = _aware_to_local(prev["claimed_at"])
-        extra = _pid_record(pid) if pid else None
+        extra = _pid_record(pid) if pid else {}
+        # the schedule this run started under, kept from the claim's owner file (api start) or read now (a tick's claim): the run's end
+        # switches off only that one-shot, never a date the owner moved it to meanwhile
+        if prev and "once" in prev:
+            extra["once"] = prev["once"]
+        else:
+            try:
+                j = next((x for x in C.load_jobs(cfg) if isinstance(x, dict) and x.get("id") == jid), None)
+            except (ValueError, OSError):
+                j = None
+            if j is not None:
+                # another day's date means the owner moved it between the claim and here: this run is not that one-shot's, so it ends none
+                once = j.get("once")
+                extra["once"] = once if isinstance(once, str) and once[:10] == ds[:10] else None
         write_owner(cfg, jid, ds, rid, "headless", claimed, manual=trigger == "run_now", trigger=trigger, extra=extra)
     elif event_hash and pid and C.ID_RE.match(jid or "") and C.SLOT_RE.match(ds or "") and C.EVENT_HASH_RE.match(event_hash):
         # a trigger (event) run: its claim is claim-<id>-<date>-<hash>, and its owner file next to it carries the run script's pid, so a live run

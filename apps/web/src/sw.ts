@@ -146,7 +146,11 @@ self.addEventListener('notificationclick', (event) => {
   event.waitUntil(
     (async () => {
       const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
-      const existing = all.find((c) => new URL(c.url).origin === self.location.origin)
+      // an app window only: a relay page (an org page, a media tab, a download) cannot route the message
+      const existing = all.find((c) => {
+        const u = new URL(c.url)
+        return u.origin === self.location.origin && !goesToRelay(u.pathname)
+      })
       if (existing) {
         // the thread first: focusing makes a hidden page visible, which may reload it (an update is ready), and the reload
         // must load the thread the notification was for

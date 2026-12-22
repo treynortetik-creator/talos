@@ -1,5 +1,11 @@
 # Local CI (`scripts/ci-local.sh`)
 
+> **2026-12-21: CI is Mac-only.** The Titan, Titan shard, Linux Titan, check-on-Titan and Hestia lanes are removed, with
+> `CI_TITAN_*`, `CI_HESTIA`, `CI_CHECK_WAIT`, `CI_CHECK_PART`, `CI_REMOTE_JOBS`, the macOS check subset and `ci-runner.sh fallback`.
+> Everything below about those, `linux`, `report-ci/linux`, `report-ci/check`, `report-ci/image` and `ci-part/check` describes removed
+> machinery; read it as history (see `docs/CI-MACHINES.md`). `report-ci/fast` and `report-ci/superseded` are still posted.
+> The archive tag `archive/linux-windows-2026-12-21` marks a main from just before the removal, with all of it.
+
 Pull requests and pushes to `main` are checked on your own Macs, not in GitHub Actions (`.github/workflows/ci.yml` is manual-only). `ci-local.sh` runs
 the same jobs and posts each result as a commit status, `local-ci/<job>`. A second machine can run the same
 script from a workflow:
@@ -229,10 +235,7 @@ shorter than desktop, so it ends before desktop does. The cross-run case is not 
 machine-wide) can still run beside this run's
 subset; another run's browser tests no longer can (they take the `suites` mutex since 2026-12-05, and the subset holds every slot of it). The new load lines will show whether the subset ever needs to wait on the desktop mutex.
 
-To compare before and after from real runs, read-only: `node scripts/ci-subset-report.ts --since 2026-11-20 --until 2026-11-21`
-(one row per run: the subset step's seconds, 20 s timeouts, the slowest tests, Vitest's seconds, check/desktop/browser/mobile wall
-times and the verdict). Runs from this change on also have `subset load start|after the bun files|end:` lines in check's log (the
-load averages from `uptime`), shown as the load column.
+(`scripts/ci-subset-report.ts`, which read these runs, was removed on 2026-12-21 with the macOS subset.)
 
 ### A job can't outlive its run
 

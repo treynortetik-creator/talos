@@ -2,7 +2,7 @@
 // was refused one of the talos-app channel tools, or it never called the inbox read at all. Without this the only sign is the router's
 // own deadline, minutes later, when Main answers instead. Only tool NAMES are looked at, kept and audited: never an input, a result or
 // the message text.
-import { limitFromEvent, type UsageLimitHit } from '../router/stop-reason-words.ts'
+import { limitFromEvent, rememberLimit, type UsageLimitHit } from '../router/stop-reason-words.ts'
 import { CHANNEL_TOOLS } from '../supervisor/worker-allow.ts'
 import type { SdkMessage } from './port.ts'
 import { initCommandNames } from './slash.ts'
@@ -42,9 +42,14 @@ export function noteToolOutcomes(seen: TurnSeen, m: SdkMessage): void {
  * What a root message adds to the record: the tools an assistant message calls, and the command names of a `commands_changed` push
  * (it replaces the list, so a lookup that fails later still knows the newest names, slash.ts).
  */
-export function noteRoot(rec: { seen: TurnSeen; initCommands: string[] }, m: SdkMessage): void {
+export function noteRoot(
+  rec: { seen: TurnSeen; initCommands: string[]; lastLimit?: UsageLimitHit },
+  m: SdkMessage,
+  nowMs = Date.now(),
+): void {
   rec.seen.tools.push(...toolsCalled(m))
   rec.seen.limit = limitFromEvent(m) ?? rec.seen.limit
+  rec.lastLimit = rememberLimit(rec.lastLimit, m, nowMs) // the CLI says a limit once; the next message's result still needs it
   noteToolOutcomes(rec.seen, m)
   if (m.type === 'system' && m.subtype === 'commands_changed' && Array.isArray(m.commands))
     rec.initCommands = initCommandNames(m.commands.map((c: { name?: unknown } | null) => c?.name))

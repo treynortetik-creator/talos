@@ -384,26 +384,12 @@ describe("CI_OWNER_MACHINE=1: on the owner's own Mac the run refuses unless the 
   })
 })
 
-describe('docker_up on Linux: rootless Docker is started with systemctl --user, not colima', () => {
-  it('Docker down on Linux: systemctl --user start docker, then the wait; colima is never touched', async () => {
-    const r = repo('job_x() { docker_up && echo up >> "$CALLS"; }', {
-      uname: 'case "$1" in -s) echo Linux ;; *) /usr/bin/uname "$@" ;; esac',
-      docker: 'echo "docker $*" >> "$CALLS"; [ -f "$HOME/up" ]',
-      systemctl: 'echo "systemctl $*" >> "$CALLS"; touch "$HOME/up"; exit 0',
-      colima: 'echo "colima $*" >> "$CALLS"; exit 0',
-    })
-    const run = r.start(['--no-status', '--ref', 'HEAD', '--jobs', 'x'])
-    expect(await run.done, run.out()).toBe(0)
-    const calls = readFileSync(r.env.CALLS as string, 'utf8')
-    expect(calls).toContain('systemctl --user start docker')
-    expect(calls).toContain('up')
-    expect(calls).not.toContain('colima')
-  })
-
+describe('docker_up: colima only (the Linux rootless branch left with the Titan image lane)', () => {
   it('the failure line names no tool', () => {
     const text = ciLocalSource() // ci-local.sh and the parts it sources
     expect(text).toContain('docker is not running (could not start it)')
     expect(text).not.toContain('colima start failed')
+    expect(text).not.toContain('systemctl --user start docker')
   })
 })
 
@@ -525,7 +511,7 @@ describe('--sha: the commit the plan fixed; a run whose PR or ref has moved on t
   })
 })
 
-describe("a take-back never posts over the owner's answer (ci-runner.sh fallback, CI_FALLBACK_NOTES)", () => {
+describe("a run never posts over another machine's answer in the same attempt", () => {
   const GH = `case "$1" in repo) exit 1 ;; esac
 echo "$*" >> "$GH_LOG"
 case "$*" in *"-X POST"*) exit 0 ;; *"/statuses?"*) cat "$HOME/rows" 2>/dev/null ;; *"/status?"*) cat "$HOME/combined" 2>/dev/null ;; esac
@@ -535,7 +521,6 @@ exit 0`
     ...repoArgs,
     CI_ATTEMPT_URL: ATTEMPT,
     CI_STATUS_URL: `${ATTEMPT}lemnos`,
-    CI_FALLBACK_NOTES: 'x=titan did not answer in time',
   }
   const titanPass = `local-ci/x\tsuccess\t${ATTEMPT}titan\tpassed on titan in 39s`
   const ownPending = `local-ci/x\tpending\t${ATTEMPT}lemnos\trunning on ci-runner`
@@ -548,32 +533,6 @@ exit 0`
   const lateOwner = (body: string) =>
     `job_x() { printf '${titanPass}\\n${ownPending}\\n' > "$HOME/rows"; cp "$HOME/rows" "$HOME/combined"; ${body}; }`
 
-  it('the owner passes after the take-back started and before it posts: its red is logged, not posted', async () => {
-    const r = repo(lateOwner('return 1'), { gh: GH })
-    const run = r.start([...withStatus, '--jobs', 'x'], env)
-    expect(await run.done, run.out()).toBe(0) // the held failure does not end the run red: a warning names it
-    expect(finals(r), r.posted()).toEqual([])
-    expect(run.out()).toContain('x: answered first elsewhere in this attempt')
-    expect(run.out()).toContain('::warning::ci-local: failed here, not posted')
-    expect(run.out()).toContain('✗ x') // the failure is still logged
-  })
-
-  it("the owner's pass lands between the start check and this run's pending (its pending is on top): the pass is posted again, no red", async () => {
-    const r = repo(
-      `job_x() { printf '${ownPending}\\n${titanPass}\\n' > "$HOME/rows"; cp "$HOME/rows" "$HOME/combined"; return 1; }`,
-      { gh: GH },
-    )
-    const run = r.start([...withStatus, '--jobs', 'x'], env)
-    expect(await run.done, run.out()).toBe(0)
-    const f = finals(r)
-    expect(f.join('\n')).not.toMatch(/state=failure/)
-    expect(f).toHaveLength(1)
-    expect(f[0]).toMatch(
-      /state=success .*description=passed on titan in 39s .*target_url=https:\/\/example\.test\/runs\/9\/attempts\/1#titan/,
-    )
-    expect(run.out()).toContain('✗ x')
-  })
-
   it("the owner's pass before the take-back starts: x is not run and nothing is posted", async () => {
     const r = repo('job_x() { touch "$HOME/ran"; return 1; }', { gh: GH })
     writeFileSync(join(r.home, 'rows'), `${titanPass}\n`)
@@ -581,20 +540,5 @@ exit 0`
     expect(await run.done, run.out()).toBe(0)
     expect(existsSync(join(r.home, 'ran'))).toBe(false)
     expect(finals(r)).toEqual([])
-  })
-
-  it('no owner answer: the take-back runs and posts its red, with the fallback note', async () => {
-    const r = repo('job_x() { return 1; }', { gh: GH })
-    writeFileSync(join(r.home, 'rows'), `${ownPending}\n`)
-    const run = r.start([...withStatus, '--jobs', 'x'], env)
-    await run.done
-    expect(finals(r).join('\n')).toMatch(/state=failure .*\(fallback: titan did not answer in time\)/)
-  })
-
-  it('a run with no take-back note for this job still posts its red', async () => {
-    const r = repo(lateOwner('return 1'), { gh: GH })
-    const run = r.start([...withStatus, '--jobs', 'x'], { ...env, CI_FALLBACK_NOTES: 'image=titan did not answer' })
-    await run.done
-    expect(finals(r).join('\n')).toMatch(/state=failure /)
   })
 })

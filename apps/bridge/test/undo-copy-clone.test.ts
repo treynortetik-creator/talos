@@ -1,6 +1,6 @@
 // The APFS clone of a copy point (#2111): a checked file is cloned from its OPEN descriptor, and a refused clone falls back to a
 // byte copy. Linux has no clone, so these go through the `clone` seam; the real fclonefileat is the @mac-only tests at the end.
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import {
   chmodSync,
   existsSync,
@@ -20,8 +20,17 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { UNDO_DELETES } from '../src/undo/restore.ts'
 import { snapshotFolder } from '../src/undo/snapshot.ts'
 import { cloneStats } from '../src/undo/snapshot-copy.ts'
+
+// deleting in an undo is off (undo-no-delete.test.ts); these tests cover how it judges a file for when it is back (#2186)
+beforeAll(() => {
+  UNDO_DELETES.on = true
+})
+afterAll(() => {
+  UNDO_DELETES.on = false
+})
 
 const root = mkdtempSync(join(tmpdir(), 'talos-undo-clone-'))
 afterAll(() => rmSync(root, { recursive: true, force: true }))

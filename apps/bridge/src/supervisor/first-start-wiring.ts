@@ -1,11 +1,10 @@
 // The supervisor's wiring for Main's first start with nobody at the pane (first-start.ts), split out of cli.ts's runSupervisor:
-// the status and one-line state it publishes, root's launch approval read at each start, the security notes kept for the
+// the status and one-line state it publishes, the first-start answers (a Mac's launch is never root-approved), the security notes kept for the
 // owner, the tray's token handed to each launch, and the restart a new token makes.
-import { existsSync, rmSync } from 'node:fs'
+import { existsSync, lstatSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import type { MainLaunchConfig, MainStatus } from '@talos-app/protocol'
+import type { MainStatus } from '@talos-app/protocol'
 import { writeFileAtomic } from '../fsutil.ts'
-import { isTalosFolder, launchIsApproved } from './launch-approval.ts'
 import type { MainRuntime } from './main-runtime.ts'
 import {
   MAIN_ACCOUNT_FILE,
@@ -26,13 +25,19 @@ import {
 
 type Audit = (event: string, fields?: Record<string, string>) => void
 
+/** The folder holds `.talos-version` as a plain file (the install wrote it), never through a link. */
+function isTalosFolder(dir: string): boolean {
+  try {
+    return lstatSync(join(dir, '.talos-version')).isFile()
+  } catch {
+    return false
+  }
+}
+
 export function firstStartWiring(
   home: string,
-  userHome: string,
   audit: Audit,
   deps: {
-    readConfig: (home: string, userHome: string) => MainLaunchConfig | { error: string }
-    configPath: string
     statusPath: string
     writePrivate: (path: string, text: string) => void
   },
@@ -62,11 +67,8 @@ export function firstStartWiring(
       if (extras?.account) writeFileAtomic(join(home, MAIN_ACCOUNT_FILE), `${JSON.stringify(extras.account)}\n`, 0o600)
     },
     firstStart: {
-      approved: (cfg: Parameters<typeof launchIsApproved>[2]) => {
-        const r = launchIsApproved(deps.configPath, () => deps.readConfig(home, userHome), cfg)
-        if (!r.ok) audit('launch_not_approved', { why: r.why })
-        return r.ok
-      },
+      // no launch is root-approved here (that was Linux's /etc/talos file), so the first start answers only the theme and the notes
+      approved: () => false,
       talosFolder: (dir: string) => isTalosFolder(dir),
     },
     notesShown: (text: string[]) => {

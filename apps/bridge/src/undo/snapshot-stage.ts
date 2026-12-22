@@ -291,13 +291,18 @@ async function readOnce(
         await w?.abort()
         throw e
       }
-      if (w && (n !== fst.size || !(await parentsAreFolders(o.root, rel)))) {
+      const torn = (await fh.stat({ bigint: true })).ctimeNs !== fst.ctimeNs // written to while it was read
+      if (w && (torn || n !== fst.size || !(await parentsAreFolders(o.root, rel)))) {
         await w.abort() // changed under the read, or its folders were swapped: look again
         continue
       }
       if (!w && !(await parentsAreFolders(o.root, rel))) continue
       // a hash-only read of a file that changed under it has no id: it is stored again
-      return { t: 'file', mode: ty.mode, id: w ? await w.finish() : h && n === fst.size ? h.digest('hex') : '' }
+      return {
+        t: 'file',
+        mode: ty.mode,
+        id: w ? await w.finish() : h && !torn && n === fst.size ? h.digest('hex') : '',
+      }
     } finally {
       await fh.close()
     }
@@ -398,13 +403,26 @@ async function stageFolderInner(o: StageOpts): Promise<StageResult> {
   const tracked = [...index.entries()].filter(([p]) => !o.leftOut(p.split('/').pop() ?? ''))
   await eachChunk(tracked, 256, signal, async ([path, list]) => {
     const was = list[0] as Entry
-    if (list.some((e) => e.skip)) return // a sparse checkout's: as the index has it
+    if (list.some((e) => e.skip)) {
+      // a sparse checkout's: as the index has it. One that is here all the same, and differs, is not saved
+      const r = await readOnce(rd, path, was)
+      if (r.t === 'linked' || (r.t !== 'gone' && r.t !== 'other' && r.id !== was.sha)) linked.add(path)
+      return
+    }
     const conflicted = list.length > 1 || was.stage !== 0
     if (was.mode === MODE_GITLINK && conflicted) return
     const st = (await underFolders(path))
       ? await lstat(fsPath(join(root, path)), { bigint: true }).catch(() => undefined)
       : undefined
-    if (!st) return void remove.add(path)
+    if (!st) {
+      // not there is a deletion; anything else (no permission) is a file the point misses
+      const why = await lstat(fsPath(join(root, path))).then(
+        () => undefined,
+        (e: NodeJS.ErrnoException) => e.code,
+      )
+      if (why && why !== 'ENOENT' && why !== 'ENOTDIR') linked.add(path)
+      return void remove.add(path)
+    }
     if (was.mode === MODE_GITLINK && st.isDirectory()) {
       // a repo inside the repo: its HEAD now, as `git add -A` records it; no repo or no commit there keeps the index entry
       if (!(await lstat(fsPath(join(root, path, '.git'))).catch(() => undefined))) return
@@ -427,7 +445,10 @@ async function stageFolderInner(o: StageOpts): Promise<StageResult> {
       return // untouched since the index was written
     if (conflicted) remove.add(path)
     const r = await readOnce(rd, path, was)
-    if (r.t === 'gone') return void remove.add(path)
+    if (r.t === 'gone') {
+      linked.add(path) // there a moment ago: moved or removed while the point was taken
+      return void remove.add(path)
+    }
     if (r.t === 'other') return
     if (r.t === 'linked') return void linked.add(path) // keeps its index entry
     if (!conflicted && r.id === was.sha && r.mode === was.mode) return // only touched
@@ -443,7 +464,9 @@ async function stageFolderInner(o: StageOpts): Promise<StageResult> {
     async (p) => {
       if (p.endsWith('/')) return void repos.push(p.slice(0, -1))
       const st = await lstat(fsPath(join(root, p)), { bigint: true }).catch(() => undefined)
-      if (st && typeOf(st)) todo.push({ path: p })
+      if (!st)
+        linked.add(p) // listed, then gone or not to be looked at
+      else if (typeOf(st)) todo.push({ path: p })
     },
   )
   stop()
@@ -478,7 +501,10 @@ async function stageFolderInner(o: StageOpts): Promise<StageResult> {
     const part = todo.slice(i, i + 500)
     const reads = await eachChunk(part, 16, signal, async (t) => ({ t, r: await readOnce(rd, t.path, t.was, objDir) }))
     for (const x of reads) {
-      if (x.r.t === 'gone' && x.t.was) remove.add(x.t.path)
+      if (x.r.t === 'gone') {
+        if (x.t.was) remove.add(x.t.path)
+        linked.add(x.t.path)
+      }
       if (x.r.t === 'linked') linked.add(x.t.path) // a tracked file keeps its index entry, an untracked one has none
       if (x.r.t === 'file' || x.r.t === 'link') stored.set(x.t.path, { mode: x.r.mode, sha: x.r.id })
     }

@@ -1,7 +1,7 @@
 // The undo_points table (points.ts): one row per owner message, saying where that message's undo point is and whether it
 // can be used. Retention keeps the newest 50 git points and 10 copies per thread; a pruned point's ref or copy goes too.
 import { Database } from 'bun:sqlite'
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -9,7 +9,16 @@ import { join } from 'node:path'
 import { HistoryStore } from '../src/history-store.ts'
 import { type RunAsync, runCommandAsync } from '../src/run-command.ts'
 import { readIgnored, UNDO_RETENTION, UndoPoints } from '../src/undo/points.ts'
+import { UNDO_DELETES } from '../src/undo/restore.ts'
 import { snapshotFolder } from '../src/undo/snapshot.ts'
+
+// deleting in an undo is off (undo-no-delete.test.ts); these tests cover how it judges a file for when it is back (#2186)
+beforeAll(() => {
+  UNDO_DELETES.on = true
+})
+afterAll(() => {
+  UNDO_DELETES.on = false
+})
 
 const root = mkdtempSync(join(tmpdir(), 'talos-undo-points-'))
 afterAll(() => rmSync(root, { recursive: true, force: true }))

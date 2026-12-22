@@ -121,9 +121,9 @@ describe('every place a job leaves steps out says NOT RUN', () => {
     }
   })
 
-  it('the quiet lock not had in time: a hostile run does not go on to a second wait, says the rest NOT RUN, and the check part stays "not tested"', async () => {
+  it('the quiet lock not had in time: a hostile run does not go on to a second wait, and says the rest NOT RUN', async () => {
     const r = repo(LOCK_OFF('quiet_suites', 'ci_mutex_all'), uname)
-    const run = r.start([...noStatus, '--jobs', 'check'], { CI_HOSTILE: '1', CI_STATUS_PREFIX: 'ci-part' })
+    const run = r.start([...noStatus, '--jobs', 'check'], { CI_HOSTILE: '1' })
     await run.done
     expect(names(r.log('check', 'hostile'))).toEqual(SUITES)
     expect(notRun(r.log('check', 'hostile')).every((l) => l.endsWith('(the suites lock was not had in time)'))).toBe(
@@ -132,7 +132,7 @@ describe('every place a job leaves steps out says NOT RUN', () => {
     // no loud suite ran: a real red there would have been hidden behind "not tested"
     expect(ran(r, 'test --maxWorkers')).toBe(false)
     expect(ran(r, '--skip test/schedules/')).toBe(false)
-    expect(r.log('check', 'hostile')).toContain('not tested: the suites lock was not had in time')
+    expect(r.log('check', 'hostile')).not.toContain('not tested') // a red check is a red: nothing here turns it into "not tested"
   })
 
   it('a hostile check part whose quiet suite is red goes on to the loud suites, and a red there stays a red, never "not tested"', async () => {

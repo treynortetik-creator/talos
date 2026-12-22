@@ -2,7 +2,7 @@
 // the file under its exact name, a restore puts it back under that name, a name a point left out stays out, and a new file
 // of that name is offered for deletion and deleted by its exact bytes (names.ts).
 import { Database } from 'bun:sqlite'
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import {
   existsSync,
@@ -20,8 +20,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { bytesToName, fsPath, hasBadBytes, nameBytes, showName } from '../src/undo/names.ts'
 import { UndoPoints } from '../src/undo/points.ts'
-import { applyRestore, planRestore, type TrustCache } from '../src/undo/restore.ts'
+import { applyRestore, planRestore, type TrustCache, UNDO_DELETES } from '../src/undo/restore.ts'
 import { snapshotFolder } from '../src/undo/snapshot.ts'
+
+// deleting in an undo is off (undo-no-delete.test.ts); these tests cover how it judges a file for when it is back (#2186)
+beforeAll(() => {
+  UNDO_DELETES.on = true
+})
+afterAll(() => {
+  UNDO_DELETES.on = false
+})
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'talos-undo-bytes-')))
 afterAll(() => rmSync(root, { recursive: true, force: true }))

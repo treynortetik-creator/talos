@@ -1,15 +1,11 @@
-// What the owner is told, and how: notify-send's argv (never run here: no notification reaches the desktop from a test).
+// What the owner is told, and how: the notice text and the phone line.
 import { describe, expect, it } from 'bun:test'
 import { mkdirSync } from 'node:fs'
 import { fakeClock } from '@talos-app/testkit'
 import {
   cleanAgentName,
-  escapeMarkup,
-  NOTICE_MIN_GAP_MS,
   type Notice,
-  NoticeGate,
   noticeFor,
-  notifySendArgv,
   ownerTeller,
   phoneThread,
   readAppConfig,
@@ -84,12 +80,6 @@ describe('the notices', () => {
     expect(cleanAgentName('A\nB\u0007C')).toBe('A B C')
     expect(cleanAgentName('x'.repeat(60))).toHaveLength(40)
     expect(cleanAgentName(null)).toBe('Your agent')
-    expect(escapeMarkup('a & <b>')).toBe('a &amp; &lt;b&gt;')
-    const argv = notifySendArgv(
-      must(noticeFor({ kind: 'restarted_after_crash', resumed: true }, 'Tom & <Jerry>', '', VIEW)),
-      null,
-    )
-    expect(argv.at(-1)).toBe('Tom &amp; &lt;Jerry&gt; restarted after a crash and resumed')
   })
   it('a restart that gave up tells the phone; a plain failed start does not', () => {
     const gave = noticeFor({ kind: 'stopped', reason: 'start_failed', gaveUp: true }, 'Ada', '14:05', VIEW)
@@ -124,45 +114,6 @@ describe('the notices', () => {
     expect(noticeFor({ kind: 'restarted_after_crash', resumed: false }, 'Ada', '', VIEW)?.body).toBe(
       'Ada restarted after a crash',
     )
-  })
-  it('notify-send replaces the tag’s last one by id, and quiet is no sound (low urgency), never no banner', () => {
-    const quiet = notifySendArgv(
-      must(noticeFor({ kind: 'restarted_after_crash', resumed: true }, 'Ada', '', VIEW)),
-      '42',
-    )
-    expect(quiet).toContain('--print-id')
-    expect(quiet).toContain('--replace-id=42')
-    expect(quiet).toContain('--hint=string:x-canonical-private-synchronous:sup:restarted')
-    expect(quiet).toContain('--hint=boolean:suppress-sound:true')
-    expect(quiet).toContain('--urgency=low')
-    expect(quiet.slice(-3, -2)).toEqual(['--'])
-    const loud = notifySendArgv(must(noticeFor({ kind: 'stopped', reason: 'crash_loop' }, 'Ada', '', VIEW)), null)
-    expect(loud).toContain('--urgency=normal')
-    expect(loud.some((a) => a.startsWith('--replace-id'))).toBe(false)
-    expect(loud).not.toContain('--hint=boolean:suppress-sound:true')
-    // nothing is offered to click: an answer never comes from a notification
-    expect(loud.some((a) => a.startsWith('--action') || a === '-A')).toBe(false)
-  })
-  it('the same text once a minute per tag; a changed one replaces at once; only a shown one counts; one in flight blocks', () => {
-    const g = new NoticeGate()
-    const a = must(noticeFor({ kind: 'needs_you', needs: { kind: 'start_stalled' } }, 'Ada', '', VIEW))
-    const b = must(noticeFor({ kind: 'needs_you', needs: { kind: 'stuck' } }, 'Ada', '', VIEW))
-    expect(g.due(a, 0)).toBe(true)
-    expect(g.due(a, 0)).toBe(false) // in flight
-    g.failed(a) // notify-send failed (no notification service yet): due again
-    expect(g.due(a, 1)).toBe(true)
-    g.shown(a, 1, '17')
-    expect(g.due(a, 1000)).toBe(false) // the same text within the minute
-    expect(g.due(b, 1000)).toBe(true) // another kind: replaces the card at once
-    expect(g.replaceId(b)).toBe('17')
-    g.shown(b, 1000, 'not-a-number')
-    expect(g.replaceId(b)).toBe('17')
-    expect(g.due(b, 1000 + NOTICE_MIN_GAP_MS)).toBe(true)
-  })
-  it('the title is plain text (never escaped), the body escaped markup', () => {
-    const argv = notifySendArgv(must(noticeFor({ kind: 'stopped', reason: 'resume_missing' }, 'A&B', '', VIEW)), null)
-    expect(argv.at(-2)).toBe("The last conversation can't be resumed")
-    expect(argv.at(-1)).toContain('A&amp;B')
   })
   it('the view command names this supervisor’s socket and quotes a path with a space', () => {
     expect(viewCommand('talos-live', '/home/alex/My Talos/tmux.conf', 'agent')).toBe(
@@ -219,7 +170,6 @@ describe('a stopped sdk line (#2090)', () => {
     const tell = ownerTeller({
       home,
       view: VIEW,
-      notifySend: null,
       audit: (e, f) => audits.push(`${e} ${JSON.stringify(f)}`),
       clock,
       mainRunning: () => false,

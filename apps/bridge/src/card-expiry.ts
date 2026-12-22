@@ -56,14 +56,39 @@ export class CardExpiry {
     await this.announce(id, reason)
   }
 
+  /**
+   * A card the relay will never show (its card.create was refused after a reconnect): retire it as the timer would, so
+   * whoever waits on it lets go, but send no card.update (the relay never stored it) and no `expired` to the agent
+   * (it was already told the card was never delivered). True when this call retired it.
+   */
+  async retire(id: string): Promise<boolean> {
+    const { ctx } = this
+    this.cancel(id)
+    if (!ctx.ledger.expire(id)) return false
+    const row = ctx.ledger.get(id)
+    this.forget(id)
+    try {
+      if (row?.binding.kind === 'dialog') await ctx.dialogs?.onCardExpired(row)
+      else if (row?.binding.kind === 'app_action') await ctx.apps?.onCardExpired(row)
+    } catch (e) {
+      ctx.log.warn('retired card not cleaned up', { id, error: (e as Error).message })
+    }
+    return true
+  }
+
+  private forget(id: string) {
+    const { ctx } = this
+    ctx.permission.onCardGone(id)
+    ctx.actionRuleAsks?.onCardGone(id)
+    ctx.schedules?.forgetCard(id) // a schedule card's proposer row has no reader left
+  }
+
   async announce(id: string, reason: string) {
     const { ctx } = this
     const row = ctx.ledger.get(id)
     if (!row) return
     const now = ctx.clock.now()
-    ctx.permission.onCardGone(id)
-    ctx.actionRuleAsks?.onCardGone(id)
-    ctx.schedules?.forgetCard(id) // a schedule card's proposer row has no reader left
+    this.forget(id)
     ctx.transport
       .sendDurable(cardUpdateFrame(now, { card_id: id, state: 'expired', reason }))
       .catch((e) => ctx.log.warn('card.update not sent', { error: (e as Error).message }))

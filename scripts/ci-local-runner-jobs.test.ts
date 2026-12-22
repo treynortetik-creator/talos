@@ -406,15 +406,8 @@ describe('CI_STATUS_PREFIX: a part of check, or a report-only job, posts outside
     expect(r.posted()).not.toContain('context=local-ci/')
   })
 
-  it('report-ci/linux for the report-only Linux job', async () => {
-    const r = repo('job_linux() { :; }')
-    const run = r.start([...withStatus, '--jobs', 'linux'], { ...repoArgs, CI_STATUS_PREFIX: 'report-ci' })
-    expect(await run.done, run.out()).toBe(0)
-    expect(r.posted()).toMatch(/state=success .*context=report-ci\/linux /)
-  })
-
   it('a part or report-only job is refused under local-ci/ (the default), so it can never post into a gating context', async () => {
-    for (const job of ['bridge-shard-1', 'bridge-shard-2', 'vitest', 'linux', 'stock-mac']) {
+    for (const job of ['bridge-shard-1', 'bridge-shard-2', 'vitest', 'stock-mac']) {
       const r = repo(`job_${job}() { :; }`)
       const run = r.start([...withStatus, '--jobs', job], repoArgs)
       expect(await run.done, job).toBe(64)

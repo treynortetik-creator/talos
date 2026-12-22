@@ -1,5 +1,5 @@
-// The platform-neutral part of `talos-app relay-local`: flags, health probes, the env file and its keys. The systemd unit
-// (Linux, WSL) is in relay-local-systemd.ts and the launchd agent (macOS) in relay-local-launchd.ts.
+// The shared part of `talos-app relay-local`: flags, health probes, the env file and its keys. The launchd agent (macOS) is in
+// relay-local-launchd.ts.
 import { generateKeyPairSync, randomBytes } from 'node:crypto'
 import {
   chmodSync,
@@ -26,14 +26,11 @@ export const DEFAULT_PORT = 8787
 export const START_WAIT_MS = 90_000
 
 export type CtlResult = { code: number | null; stdout: string; stderr: string }
-/** Runs `systemctl --user <args>`. Injected in tests; never throws. */
-export type SystemctlRunner = (args: readonly string[]) => Promise<CtlResult>
 /** Runs `launchctl <args>`. Injected in tests; never throws. */
 export type LaunchctlRunner = (args: readonly string[]) => Promise<CtlResult>
 
 export type RelayLocalDeps = {
   tailscale: TailscaleRunner
-  systemctl: SystemctlRunner
   /** True when the relay answers /healthz on this loopback port. */
   health: (port: number) => Promise<boolean>
   /** True when something listens on this loopback port (tells a dead serve handler from a live one). */
@@ -43,12 +40,9 @@ export type RelayLocalDeps = {
   /** The repository's apps/relay folder (dist/index.js is built there) and apps/web/dist. */
   relayDir: string
   webDir: string
-  /** Where the service definition lives: systemd user units, or ~/Library/LaunchAgents on a Mac. */
+  /** Where the service definition lives: ~/Library/LaunchAgents. */
   unitDir: string
-  procVersion: () => string
-  /** /proc/1/comm */
-  pid1: () => string
-  /** `darwin` picks launchd; anything else (or absent) is systemd. */
+  /** Anything but `darwin` is refused: relay-local is macOS only. */
   platform?: string
   launchctl?: LaunchctlRunner
   /** Tests only: stands in for the real launchctl, home guard and all (so the guard is proved without ever running launchctl). */
@@ -135,7 +129,7 @@ export const defaultIsLive = async (port: number): Promise<boolean> => {
   }
 }
 
-/** Runs a control program (systemctl, launchctl) with a time limit; never throws. */
+/** Runs a control program (launchctl) with a time limit; never throws. */
 export async function runCtl(cmd: readonly string[]): Promise<CtlResult> {
   try {
     const p = Bun.spawn([...cmd], { stdout: 'pipe', stderr: 'pipe', stdin: 'ignore', timeout: 30_000 })

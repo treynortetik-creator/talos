@@ -75,6 +75,13 @@ export type RestoreSeams = {
   now?: () => number
 }
 
+/**
+ * The one switch for deleting files in an undo. Off: no undo removes a file or a folder, whatever the plan, the card or the
+ * owner's list says, because a point can miss a file without knowing it and nothing keeps what is deleted (#2182). It goes
+ * back on when a deleted file is kept somewhere first (#2186). Only tests set it.
+ */
+export const UNDO_DELETES = { on: false }
+
 export type RestorePlan =
   | {
       ok: true
@@ -104,6 +111,9 @@ export type RestorePlan =
         | { why: 'ignored_gone'; example: string }
         | { why: 'unprovable' }
         | { why: 'fs_unproven'; fs: string }
+        | { why: 'not_saved_all' }
+        | { why: 'old_point' }
+        | { why: 'off' }
       /**
        * Set when the point's record of ignored files was past its cap (more files or bytes than a point keeps): the new files
        * offered are still those whose birth time proves them new, but Talos could not rule out that one is an ignored file's
@@ -137,15 +147,28 @@ const GIT_TIMEOUT_MS = 60_000
 type Point = Pick<
   UndoPointRow,
   'kind' | 'root' | 'ref' | 'commit_id' | 'path' | 'state' | 'thread_id' | 'turn' | 'ignored_json' | 'created_at'
-> & { linked_json?: string | null }
+> & { linked_json?: string | null; omits_recorded?: number | null }
 type Plan = Extract<RestorePlan, { ok: true }>
+
+const FOLDER_MOVED = 'The folder now leads to another place than when this undo point was made.'
+
+/**
+ * Is the point's folder, or a folder above it, a link now? A point names its folder by its real path, so none was then, and
+ * what is at the other end was never saved: nothing is written there. Asked of each folder on the way instead of comparing
+ * real paths as text, which a volume that folds case can spell another way.
+ */
+async function elsewhere(row: Point): Promise<boolean> {
+  for (let p = row.root; p !== dirname(p); p = dirname(p)) if ((await lstat(fsPath(p))).isSymbolicLink()) return true
+  return false
+}
 
 export async function planRestore(row: Point, o: RestoreOpts): Promise<RestorePlan> {
   try {
     if (row.state !== 'ready') return { ok: false, why: 'This message has no undo point.' }
     if (!existsSync(row.root)) return { ok: false, why: 'The folder is not there any more.' }
+    if (await elsewhere(row)) return { ok: false, why: FOLDER_MOVED }
     return row.kind === 'git'
-      ? await withGit(row, o, (g) => gitPlan(g, ignoredThen(row), row.created_at, o, linkedOf(row)))
+      ? await withGit(row, o, (g) => gitPlan(g, ignoredThen(row), row.created_at, o, linkedOf(row), keepAll(row)))
       : await copyPlan(row, o)
   } catch (e) {
     return { ok: false, why: (e as Error).message }
@@ -156,11 +179,12 @@ export async function applyRestore(row: Point, o: RestoreOpts & { deletes: reado
   try {
     if (row.state !== 'ready') return { ok: false, why: 'This message has no undo point.' }
     if (!existsSync(row.root)) return { ok: false, why: 'The folder is not there any more.' }
+    if (await elsewhere(row)) return { ok: false, why: FOLDER_MOVED }
     if (row.kind === 'git')
       return await withGit(row, o, async (g): Promise<RestoreDone> => {
         const busy = await inProgress(g)
         if (busy) return { ok: false, why: `The folder is in the middle of ${busy}. Finish or abort it first.` }
-        const plan = await gitPlan(g, ignoredThen(row), row.created_at, o, linkedOf(row))
+        const plan = await gitPlan(g, ignoredThen(row), row.created_at, o, linkedOf(row), keepAll(row))
         if (!plan.ok) return plan
         const paths = [...plan.rewrite, ...plan.recreate]
         if (paths.length) {
@@ -347,12 +371,29 @@ function linkedOf(row: Point): Set<string> {
   }
 }
 
+/**
+ * Why no new file of this point may be deleted, when none may: a file the point does not hold could have been copied into
+ * any of them. Only a row that says its omissions were recorded, and lists none, allows a deletion. A row from before that
+ * mark says nothing by naming none, and a list that cannot be read is no list.
+ */
+function keepAll(row: Point): NonNullable<Plan['noDeletes']> | undefined {
+  if (row.omits_recorded !== 1) return { why: 'old_point' }
+  if (row.linked_json == null) return undefined
+  try {
+    const v: unknown = JSON.parse(row.linked_json)
+    if (Array.isArray(v) && v.every((x) => typeof x === 'string'))
+      return v.length ? { why: 'not_saved_all' } : undefined
+  } catch {}
+  return { why: 'no_record' }
+}
+
 async function gitPlan(
   g: Git,
   then: Then | null,
   takenAt: number,
   o: RestoreOpts,
   linked: Set<string> = new Set(),
+  keep?: NonNullable<Plan['noDeletes']>,
 ): Promise<RestorePlan> {
   // stat info for the temporary index, so unchanged files read as unchanged (only that index is written). It exits 1
   // when files differ, which is the point; only a timeout is a failure.
@@ -399,6 +440,7 @@ async function gitPlan(
       takenAt,
       o,
       await gitDirOf(g),
+      keep,
     )),
     blocked: [...rw.blocked, ...rc.blocked],
     unreadable: [],
@@ -420,6 +462,7 @@ async function newSince(
   takenAt: number,
   o: RestoreOpts,
   gitDir: string,
+  keep?: NonNullable<Plan['noDeletes']>,
 ): Promise<{
   extra: string[]
   leftInPlace: string[]
@@ -427,6 +470,8 @@ async function newSince(
   warning?: NonNullable<Plan['warning']>
 }> {
   const none = (noDeletes: NonNullable<Plan['noDeletes']>) => ({ extra: [], leftInPlace: now, noDeletes })
+  if (!UNDO_DELETES.on && now.length) return none({ why: 'off' })
+  if (keep && now.length) return none(keep)
   if (!then) return none({ why: 'no_record' })
   // more ignored files than the point kept: any of the rest may be gone or copied. That is a warning, not a refusal: the
   // new files are still those the birth times prove new, and the card says the record was not whole
@@ -661,52 +706,33 @@ async function copyPlan(row: Point, o: RestoreOpts): Promise<RestorePlan> {
   // never rewritten or recreated, and nothing under that folder is offered for deletion. The folder itself is in the plan's
   // `unreadable`, so a plan whose only news is such a folder is never "nothing to undo".
   const unreadableNow = (p: string) => nowTree.unreadable.some((u) => p.startsWith(`${u}/`))
+  const linkedNow = linkedOf(row) // not saved whole: never written over, and not new
   for (const [p, e] of saved) {
+    if (linkedNow.has(p)) continue // the copy may hold a mix of two versions: the file is left as it is
     const cur = now.get(p)
     if (!cur) {
       if (!unreadableNow(p)) recreate.push(p)
     } else if (!(await same(join(real, p), join(root, p), e, cur))) rewrite.push(p)
   }
-  const linkedNow = linkedOf(row) // never in the copy on purpose: not new, so never offered for deletion
   const added = [...now.keys()].filter(
     (p) => !saved.has(p) && !linkedNow.has(p) && !isRestoreTmpName(basename(p)) && !leftOutOfPoint(basename(p)),
   )
   const rw = await splitBlocked(root, rewrite)
   const rc = await splitBlocked(root, recreate)
-  // a copy holds every file the folder had, so what it lacks is new; still, nothing is deleted on a file system not
-  // proven (the same rule as a git folder's: the copy of a case-sensitive one, say, can drop a name)
-  const noDeletes = added.length ? await copyNoDeletes(root, added, o) : undefined
+  // what the copy lacks is new only if it was born after the point, the same proof a git folder asks for. A copy holds no
+  // ignored files, so there is no record to compare
+  const fresh = await newSince(root, added, { paths: new Set(), stats: {} }, row.created_at, o, root, keepAll(row))
   return {
     ok: true,
     kind: 'copy',
     root,
     rewrite: rw.ok,
     recreate: rc.ok,
-    extra: noDeletes ? [] : added,
+    ...fresh,
     blocked: [...rw.blocked, ...rc.blocked],
     unreadable: nowTree.unreadable,
-    leftInPlace: noDeletes ? added : [],
     ...(linkedNow.size ? { notSaved: [...linkedNow] } : {}),
-    ...(noDeletes ? { noDeletes } : {}),
   }
-}
-
-/**
- * Why none of a copy's new files may be deleted: the folder's file system is not proven, or one of them is on another
- * device (a mount inside the folder, never checked). All or nothing, as for a git folder.
- */
-async function copyNoDeletes(
-  root: string,
-  added: string[],
-  o: RestoreOpts,
-): Promise<NonNullable<Plan['noDeletes']> | undefined> {
-  const unproven = await unprovenFs(root, o)
-  if (unproven) return unproven
-  const devOf = o.devOf ?? (async (p: string) => (await lstat(fsPath(p))).dev)
-  const dev = await devOf(root).catch(() => undefined)
-  if (dev === undefined) return { why: 'unprovable' }
-  for (const p of added) if ((await devOf(join(root, p)).catch(() => undefined)) !== dev) return { why: 'unprovable' }
-  return undefined
 }
 
 /** The saved copy's folders (path, mode) that do not exist under `root` right now. */
@@ -830,6 +856,7 @@ async function removeApproved(
   restored: readonly string[],
   savedDirs: ReadonlySet<string> = new Set(), // folders the saved copy had: they stay, even when emptied
 ): Promise<{ deleted: string[]; kept: string[]; notDeleted: string[] }> {
+  if (!UNDO_DELETES.on) return { deleted: [], kept: plan.extra, notDeleted: [] }
   const extra = new Set(plan.extra)
   // A volume that folds case (APFS by default, NTFS, casefold ext4) answers `incoming` to a saved `Incoming`: a turn that only renamed
   // the folder's case still has the saved folder. Probed once per restore on the root's own volume, never by platform. The fold is toLowerCase plus NFC on both

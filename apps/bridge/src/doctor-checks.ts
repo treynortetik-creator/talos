@@ -19,7 +19,6 @@ import { memorySearchCheck, noteIndexCheck } from './doctor-memory.ts'
 import { modDoctorChecks } from './doctor-mods.ts'
 import { readinessChecks } from './doctor-readiness.ts'
 import { osSandboxCheck, osSandboxSocketCheck } from './doctor-sandbox.ts'
-import { wslDoctorChecks } from './doctor-wsl.ts'
 import { fileMode, readJsonFile } from './fsutil.ts'
 import { readOsSandboxSwitch } from './guards/os-sandbox.ts'
 import { readKeyPublic } from './keys.ts'
@@ -140,13 +139,6 @@ export async function runDoctorChecks(
     : resolveClaudeLaunch(env, raw)
   const readiness = deps.readReadiness ? await deps.readReadiness(env, raw) : await readLaunchReadiness(env, launch)
   checks.push(...readinessChecks(readiness))
-  // a claude_path that leads nowhere (#2090): the lookup is the launch's, so a sandboxed test never scans the real PATH
-  const claudePath = await (await import('./doctor-claude-path.ts')).claudePathCheck(env, launch.lookup, {
-    launchEnv: launch.launchEnv,
-    ...(deps.platform ? { platform: deps.platform } : {}),
-    ...(deps.wsl?.wsl !== undefined ? { wsl: deps.wsl.wsl } : {}),
-  })
-  if (claudePath) checks.push(claudePath)
   const agentDir = opts.agentDir ? resolve(opts.agentDir) : process.cwd()
   // start refuses such a folder unless --no-kit, so the doctor fails it unless told the same: the bridge alone, with none of
   // Talos around it
@@ -232,14 +224,6 @@ export async function runDoctorChecks(
       add('FAIL', 'devices.json', 'cannot be read; nobody is trusted until it is fixed')
   }
   modeCheck('bridge.env', p.envFile, 0o600)
-  wslDoctorChecks(
-    add,
-    [
-      { name: 'Talos home', path: p.home },
-      { name: 'agent folder', path: agentDir },
-    ],
-    deps.wsl,
-  )
   let key: ReturnType<typeof readKeyPublic>
   try {
     key = readKeyPublic(p.bridgeKey)

@@ -151,8 +151,13 @@ describe('Slack bot connection (relay)', () => {
     await deliver(bot.id, { user_id: OTHER_BOT, is_bot: true }, { user: 'U0PERSON1' }, 'Ev0WRONG')
     await deliver(bot.id, { user_id: OTHER_BOT, is_bot: true }, { user: 'U0PERSON1' }, 'Ev0WRONG') // Slack's retry
     const r = reasons(bot.id)
-    expect([r[0], r.at(-2), r.at(-1)]).toEqual(['not_bot', 'other_bot', 'other_bot'])
-    expect(r.filter((x) => x === 'other_bot' || x === 'not_bot')).toHaveLength(3)
+    // The refused event and its retry share one other_bot row (counted, not one row each).
+    expect([r[0], r.at(-1)]).toEqual(['not_bot', 'other_bot'])
+    expect(r.filter((x) => x === 'other_bot' || x === 'not_bot')).toHaveLength(2)
+    const counted = s.f.db
+      .prepare("select received from hooks_deliveries where conn_id = ? and reason = 'other_bot'")
+      .get(bot.id) as { received: number }
+    expect(counted.received).toBe(2)
     expect(await kinds()).toEqual(['slack.bot_dm'])
   })
 

@@ -38,8 +38,16 @@ export const parseFleetMode = (v: unknown): FleetModeT | undefined => {
   return r.success ? r.data : undefined
 }
 
-/** The narrower of two modes, never wider than either (level modes: the first one named). */
-export const narrower = (a: FleetModeT, b: FleetModeT): FleetModeT => (RANK[b] < RANK[a] ? b : a)
+/**
+ * plan (read-only) and dontAsk (runs every allowlisted tool, edits and commands included) are not comparable: neither is narrower
+ * than the other. Every other pair is ordered.
+ */
+export const incomparable = (a: FleetModeT, b: FleetModeT): boolean =>
+  (a === 'plan' && b === 'dontAsk') || (a === 'dontAsk' && b === 'plan')
+
+/** The narrower of two modes, never wider than either (equal ranks: the first one named; plan against dontAsk: plan, the narrowest). */
+export const narrower = (a: FleetModeT, b: FleetModeT): FleetModeT =>
+  incomparable(a, b) ? NARROWEST_FLEET_MODE : RANK[b] < RANK[a] ? b : a
 
 /** True when `a` is strictly narrower than `b`. */
 export const isNarrower = (a: FleetModeT, b: FleetModeT): boolean => RANK[a] < RANK[b]
@@ -143,11 +151,23 @@ export function landingMode(sent: unknown, own: FleetModeT | undefined, ceiling?
       why: "this machine's own mode cannot be read, so no limit can be matched to it",
       reply: 'the mode this machine runs in could not be read',
     }
+  if (ceiling && incomparable(ceiling, own))
+    return {
+      ok: false,
+      why: `the lead runs in ${own} mode, which cannot be compared with the local limit of ${ceiling}`,
+      reply: 'the receiving lead is running in a mode that does not match its local permission limit',
+    }
   if (ceiling && isNarrower(ceiling, own))
     return {
       ok: false,
       why: `the lead runs in ${own} mode, above the local limit of ${ceiling}`,
       reply: 'the receiving lead is running above its local permission limit',
+    }
+  if (incomparable(limit, own))
+    return {
+      ok: false,
+      why: `the sender's limit (${limit}) and the mode this machine's fleet lead runs in (${own}) cannot be ranked against each other: plan is read-only, dontAsk runs allowlisted edits and commands`,
+      reply: `this machine runs in ${own} mode; your session is in ${limit} mode, and neither is narrower than the other`,
     }
   const mode = narrower(own, limit)
   if (isNarrower(mode, own))

@@ -3,6 +3,7 @@
 
 import { HttpsUrl, type InboxItemT } from '@talos-app/protocol'
 import { Suspense, useEffect, useRef } from 'react'
+import { useNavigate } from 'react-router'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { getPlatform } from '../../lib/platform.ts'
 import { Button, Sheet, SheetContent, SheetDescription, SheetTitle } from '../../ui/index.ts'
@@ -16,6 +17,7 @@ export function ItemSheet({ item: opened, onClose }: { item: InboxItemT | null; 
   // The caller's row is a snapshot; the store's row is current. Actions use the current row, and an item that is
   // finished elsewhere while the sheet is open closes it (calling onClose so the caller forgets it too). A row that was
   // already done when tapped still opens: the timeline shows every item.
+  const navigate = useNavigate()
   const live = useTalos((s) => (opened ? s.inbox.find((i) => i.id === opened.id) : undefined))
   const item = live ?? opened
   const seen = useRef<{ id: string; state: string } | null>(null)
@@ -90,7 +92,9 @@ export function ItemSheet({ item: opened, onClose }: { item: InboxItemT | null; 
               <Button
                 variant="outline"
                 onClick={() => {
-                  prefillComposer('inbox', `re: ${item.title}`, 'append')
+                  const target = item.thread || config?.default_thread || 'general'
+                  prefillComposer(target, `re: ${item.title}`, 'append')
+                  navigate(`/t/${target}`)
                   onClose()
                 }}
               >

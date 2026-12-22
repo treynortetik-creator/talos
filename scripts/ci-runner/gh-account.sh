@@ -1,5 +1,5 @@
 # The GitHub account a CI script reads and writes the repository as, for every script that can run on a person's Mac: the relays
-# check, untested and the Linux report (scripts/ci-alerts.sh watch), the lead inbox, gate-push's red check and the nightly dispatch
+# check and untested (scripts/ci-alerts.sh watch), the lead inbox, gate-push's red check and the nightly dispatch
 # (scripts/ci-nightly.sh). On such a Mac gh's ACTIVE account can be another login (the owner switches it to a work account), and a
 # call made as that account fails ("HTTP 404: workflow ci-runner.yml not found", 2026-11-19) or reads nothing. So the account is
 # chosen by name for each command, never by what is active:

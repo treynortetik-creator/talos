@@ -26,7 +26,6 @@ import { mcpEntry } from '../../src/mcp-config.ts'
 import { onceTold } from '../../src/supervisor/launch-notes.ts'
 import { osSandboxForStart } from '../../src/supervisor/plan-wiring.ts'
 import { KIT_MARKETPLACE, MANAGED_SETTINGS, ROOTED_KIT } from '../../src/supervisor/rooted-kit.ts'
-import { classifyUpdate } from '../../src/supervisor/update-check.ts'
 import { autoContinueAtLimitOn } from '../../src/supervisor/worker-config.ts'
 import {
   installReleaseCommand,
@@ -681,14 +680,7 @@ describe('a start’s plan', () => {
       // the digest is the spec's own entry for the instructions file, with its random token replaced
       const text = readFileSync(join(talosHome, 'workers', 'trip', 'system-prompt.md'), 'utf8')
       expect(text).toContain('the thread folder’s own instructions')
-      const launched = {
-        cwd: trip,
-        model: 'inherit',
-        spec_hash: started.specHash,
-        instructions_hash: started.instructionsHash,
-      }
       const unchanged = plan({ dry: true })
-      expect(classifyUpdate(unchanged, launched, false, false)).toBe('unchanged')
       expect(unchanged.specWith?.(started.instructionsHash as string)).toBe(started.specHash)
       // the instructions alone edited: a new spec, and with the recorded digest put back it is the spec recorded
       writeFileSync(join(trip, 'CLAUDE.md'), 'edited instructions\n')
@@ -696,14 +688,9 @@ describe('a start’s plan', () => {
       expect(edited.specHash).not.toBe(started.specHash)
       expect(edited.instructionsHash).not.toBe(started.instructionsHash)
       expect(edited.specWith?.(started.instructionsHash as string)).toBe(started.specHash)
-      expect(classifyUpdate(edited, launched, false, false)).toBe('instructions changed')
-      expect(classifyUpdate(edited, launched, true, false)).toBe('busy (would wait)')
-      // the record says the agent folder: never "instructions changed" (that folder's files are not hashed)
-      expect(classifyUpdate(edited, launched, false, true)).toBe('spec changed')
-      // the instructions and something else: "spec changed", the wider one
+      // the instructions and something else: the digest no longer restores the recorded spec
       const both = plan({ dry: true, model: 'sonnet' })
       expect(both.specWith?.(started.instructionsHash as string)).not.toBe(started.specHash)
-      expect(classifyUpdate(both, launched, false, false)).toBe('spec changed')
       // a value that is not a digest gives nothing
       expect(edited.specWith?.('sha256:XYZ')).toBeUndefined()
       // in the agent folder: no instructions file written, so no digest

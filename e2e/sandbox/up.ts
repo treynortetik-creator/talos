@@ -425,8 +425,7 @@ export async function up(opts: UpOptions, note: (line: string) => void = () => {
   } else {
     claudePath = need('claude', env)
   }
-  // the launch approval (supervisor/launch-approval.ts) refuses a claude_path that is not its own real path, and `claude` on PATH
-  // is usually a link: the resolved one is what supervisor.json says
+  // `claude` on PATH is usually a link: the resolved one is what supervisor.json says
   claudePath = safeRealpath(claudePath)
   const rec: SandboxRecord = {
     v: 1,

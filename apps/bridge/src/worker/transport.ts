@@ -23,6 +23,16 @@ import type { WorkerStore } from './store.ts'
  */
 export const STATUS_ACK_WAIT_MS = 2_000
 
+/** The hub answered a status frame with a refusal other than "not sent". */
+export class HubRefusedError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message)
+  }
+}
+
 export class WorkerTransport implements Transport {
   constructor(
     private readonly threadId: string,
@@ -77,6 +87,10 @@ export class WorkerTransport implements Transport {
     // no answer while the same connection stayed up: the hub is an older one
     if (a.code === 'timeout' && this.hub.connected && this.hub.welcomeCount === link) this.deafHubOn = link
     // only the hub's own "not sent" counts: a lost or missing answer (an older hub gives none for a frame it took) is not a refusal
-    return !(a.state === 'refused' && a.code === 'not_sent')
+    if (a.state === 'refused' && a.code === 'not_sent') return false
+    // any other word from the hub is a refusal of the frame itself (e.g. the thread is no longer its own session): say so
+    if (a.state === 'refused' && a.code && a.code !== 'timeout' && a.code !== 'hub_down' && a.code !== 'hub_closed')
+      throw new HubRefusedError(a.code, a.message ?? 'the hub refused it')
+    return true
   }
 }

@@ -83,6 +83,7 @@ export function onInboxUpdate(ctx: FrameContext, frame: FrameOf<'inbox.update'>)
     ),
   }))
   bumpSeq(frame)
-  if (frame.state && !store.getState().inbox.some((i) => i.id === frame.event_id)) void refreshUnlisted(frame.state)
+  if ((frame.state || frame.priority) && !store.getState().inbox.some((i) => i.id === frame.event_id))
+    void refreshUnlisted(frame.state)
   return
 }

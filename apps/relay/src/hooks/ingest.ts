@@ -10,6 +10,7 @@ import { effectiveToggles, keepEvent, withToggleState } from './filters.ts'
 import { handlePeerDelivery, isPeerInbox, PEER_BODY_MAX_BYTES } from './peer.ts'
 import { deliverPending, notifyNewItems, type RouteInput, storeEvents } from './route.ts'
 import {
+  addCountedDelivery,
   addDelivery,
   credsFor,
   dedupFirstSeen,
@@ -152,8 +153,9 @@ export type HookRequest = {
   readBody(): Promise<BodyRead>
   declaredLength?: number
   /**
-   * Charges the rate buckets (spec 5.4: 120/min per connection, 600/min total). Called once per VERIFIED delivery, so a
-   * flood of junk or unsigned requests can never spend a real sender's budget. Absent = never limited.
+   * Charges the rate buckets (spec 5.4: 120/min per connection, 600/min total). Called at most once per VERIFIED delivery; `kind`
+   * says which bucket. The delivery budget is charged only after the module's pre-filter, so a flood of junk or unsigned requests can
+   * never spend a real sender's budget. Absent = never limited.
    * `kind` picks the bucket: none = the delivery budget (a real event that goes on to be stored); 'old_secret' = a verified
    * event only the previous signing secret signs, and 'drop' = one the module's pre-filter discards. Both have their own
    * per-connection bucket, so neither can spend what the owner's real messages need.
@@ -266,7 +268,7 @@ export async function handleHookRequest(rt: HooksRuntime, req: HookRequest): Pro
   if (learned && 'refuse' in learned) {
     const over = refused()
     if (over) return over
-    addDelivery(rt, conn.id, 200, learned.refuse, { received: 1, kept: 0 })
+    addCountedDelivery(rt, conn.id, 200, learned.refuse)
     return ack(rt, conn, mod)
   }
   let hold: string | null = null
@@ -275,7 +277,7 @@ export async function handleHookRequest(rt: HooksRuntime, req: HookRequest): Pro
     if (heldCount(rt, conn.id) >= HELD_MAX_PER_CONN) {
       const over = refused()
       if (over) return over
-      addDelivery(rt, conn.id, 200, `${learned.hold}_full`, { received: 1, kept: 0 })
+      addCountedDelivery(rt, conn.id, 200, `${learned.hold}_full`)
       return ack(rt, conn, mod)
     }
     hold = learned.hold
@@ -286,9 +288,9 @@ export async function handleHookRequest(rt: HooksRuntime, req: HookRequest): Pro
   }
   if (mod.prefilter && !mod.prefilter(raw, nconn)) {
     // Dropped events do not spend the delivery budget, but a flood of them still has a cap of its own: past it they are
-    // answered like any over-limit delivery (one row a minute) instead of writing a row each.
+    // answered like any over-limit delivery (its own one row a minute). Under the cap they share one counted row a minute.
     if (req.admit?.(conn.id, 'drop') === 'conn') return shed(rt, conn, mod)
-    addDelivery(rt, conn.id, 200, 'prefiltered', { received: 1, kept: 0 })
+    addCountedDelivery(rt, conn.id, 200, 'prefiltered')
     return ack(rt, conn, mod)
   }
 

@@ -83,7 +83,7 @@ describe('talos commands', () => {
 
   test('R1-8: the supervise entry lists launchd and is not "Linux:" only', () => {
     const row = COMMANDS.find((c) => c.name === 'supervise')
-    expect(row?.args).toBe('[status | unit | start | stop | launchd]')
+    expect(row?.args).toBe('[status | start | stop | launchd]')
     expect(row?.summary.startsWith('Linux:')).toBe(false)
     expect(row?.summary).toContain('launchd install')
     expect(row?.summary).toContain('Mac')
@@ -228,9 +228,7 @@ describe('talos commands', () => {
       says: /usage: talos-app claude install/,
       code: 2,
     },
-    'update-check': { argv: ['update-check', '--dry'], says: /the saved sessions cannot be read/, code: 1 },
     'relay-local': { argv: ['relay-local', '--no-such-flag'], says: /usage: talos-app relay-local/, code: 2 },
-    'reboot-test': { argv: ['reboot-test', '--no-such-flag'], says: /reboot-test: before, after/, code: 2 },
   }
   // Answered by talos itself, or too tied to stdin to run in this process; the next tests drive these two for real.
   const NOT_PROBED = new Set(['commands', 'subagent-tee'])

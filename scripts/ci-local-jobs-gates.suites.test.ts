@@ -3,7 +3,6 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, write
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { noStatus, repo } from './ci-local-jobs-gates-helpers'
-import { report, timingsFor } from './ci-subset-report.ts'
 
 // The sandbox workers test (scripts/sandbox-workers.test.ts): thread sessions end to end against the real relay, supervisor and
 // bridge, only Claude Code faked. It runs on Linux, in the quiet hold after Chronos's suite, with TALOS_SANDBOX_E2E=1 on that one
@@ -214,23 +213,6 @@ describe("check: the logs of a hostile or nightly run are not the push run's", (
       expect(readFileSync(join(logs, 'timings.tsv'), 'utf8')).toBe(pushRows)
     },
   )
-
-  it("ci-subset-report reads the push run's walls, never a hostile run's of the same commit (it showed hostile walls for 43db7b2)", async () => {
-    // a slow hostile run: its check job takes 6 s longer than the push run's
-    const r = repo('step_contract() { [ -z "${SLOWMO:-}" ] || sleep 6; }')
-    const logs = join(r.home, '.cache/talos-ci/logs')
-    const sha = r.git(r.clone, 'rev-parse', '--short=7', 'HEAD')
-    expect(await r.start([...noStatus, '--jobs', 'check']).done).toBe(0)
-    appendFileSync(join(logs, `${sha}-check.log`), 'the macOS-only tests, here: x\n') // what a check with Titan on logs
-    const wallOf = (dir: string) => timingsFor(readFileSync(join(logs, dir, 'timings.tsv'), 'utf8'), sha)?.check
-    const pushWall = wallOf('')
-    expect(await r.start([...noStatus, '--jobs', 'check'], { CI_HOSTILE: '1', SLOWMO: '1' }).done).toBe(0)
-    // no wall-time limit: the push run's row is the same after the hostile run, the hostile run's is in its own folder, and the
-    // report shows the push run's
-    expect(wallOf('')).toBe(pushWall)
-    expect(wallOf('hostile')).not.toBe(pushWall)
-    expect(report(logs, { shas: [sha] })).toContain(`| ${pushWall}/-/-/- |`)
-  })
 
   it('a failed job says in its status where its log is: the folder of its own kind of run', async () => {
     for (const [extra, dir] of [

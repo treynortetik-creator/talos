@@ -137,10 +137,7 @@ describe('Docker cache cleanup', () => {
         '#!/bin/sh\nprintf "%s\\n" "$*" >> "$DOCKER_LOG"\nif [ "$1" = builder ]; then exit "$BUILDER_EXIT"; fi\n',
       )
       const log = join(temp, 'docker.log')
-      for (const [file, job] of [
-        ['ci.yml', 'image'],
-        ['ci-runner.yml', 'titan'],
-      ] as const) {
+      for (const [file, job] of [['ci.yml', 'image']] as const) {
         const name = `${file} ${job}`
         const step = stepsFor(file, job).find((step) => step.name === 'Prune Docker build cache')
         expect(step?.if, name).toContain('always()')
@@ -165,6 +162,6 @@ describe('Docker cache cleanup', () => {
           expect(isHosted(rest), `${files[fileIndex]} ${job} is hosted`).toBe(false)
           pruners.push(`${files[fileIndex]} ${job}`)
         }
-    expect(pruners.sort()).toEqual(['ci-runner.yml titan', 'ci.yml image'])
+    expect(pruners.sort()).toEqual(['ci.yml image'])
   })
 })

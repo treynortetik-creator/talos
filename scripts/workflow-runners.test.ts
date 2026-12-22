@@ -133,11 +133,10 @@ const DIRECT_PR_GUARDS = new Map([
   ['green', `!cancelled() && ${MAIN_PUSH} && needs.ci.outputs.superseded != 'true'`],
   ['relays', `!cancelled() && ${MAIN_PUSH}`],
 ])
-const PLAN_JOBS = ['delphi', 'cyclops', 'titan-shard', 'hestia', 'titan', 'check-titan', 'linux-titan']
+const PLAN_JOBS = ['delphi', 'cyclops']
 const planOutputGuard = (name: string) => `needs.plan.outputs.${name.replaceAll('-', '_')} != ''`
 const CLOSE_PR_GUARD = `!cancelled() && needs.plan.result == 'success' && (${PLAN_JOBS.map(planOutputGuard).join(' || ')})`
-const NIGHTLY_VERDICT_GUARD =
-  "!cancelled() && needs.plan.result == 'success' && (needs.plan.outputs.linux_titan != '' || needs.plan.outputs.linux_titan_off != '')"
+const NIGHTLY_VERDICT_GUARD = "!cancelled() && needs.plan.result == 'success' && needs.plan.outputs.lanes != ''"
 const SAME_REPO_PR =
   'github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft'
 
@@ -151,10 +150,6 @@ function skipsPullRequests(name: string, job: Job): boolean {
   // These conditions depend on plan, which this same guard checks for a PR skip.
   if (![job.needs].flat().includes('plan')) return false
   if (name === 'close') return condition === CLOSE_PR_GUARD
-  // linux-titan's condition carries a status function (issue 437): it never runs after a cancel. Plan's output stays its first
-  // term (a PR skips plan: no output).
-  if (name === 'linux-titan')
-    return condition === `${planOutputGuard(name)} && !cancelled() && (${NON_PR} || (${SAME_REPO_PR}))`
   if (name === 'nightly-verdict') return condition === NIGHTLY_VERDICT_GUARD
   return PLAN_JOBS.includes(name) && condition === `${planOutputGuard(name)} && (${NON_PR} || (${SAME_REPO_PR}))`
 }
@@ -167,7 +162,7 @@ describe('no job of this repository runs on a GitHub-hosted runner', () => {
         n++
         expect(runnerWhy(job), `${f} ${name}: ${JSON.stringify(job['runs-on'])}`).toBeNull()
       }
-    expect(n).toBeGreaterThanOrEqual(25)
+    expect(n).toBeGreaterThanOrEqual(21) // 26 before the Linux lanes (5 jobs) were removed, 2026-12-21
   })
   it('the only hosted job of this repository is the pull-request one, and no job that runs for a pull request is self-hosted', () => {
     const hosted = files.flatMap((f) =>
@@ -185,7 +180,7 @@ describe('no job of this repository runs on a GitHub-hosted runner', () => {
   })
   it.each([
     ['plan', "inputs.x || github.event_name != 'pull_request'"],
-    ['titan', "always() || needs.plan.outputs.titan != ''"],
+    ['delphi', "always() || needs.plan.outputs.delphi != ''"],
     ['close', "needs.plan.result == 'success' || inputs.x"],
     ['inbox', 'always()'],
     ['green', 'always()'],
@@ -196,8 +191,8 @@ describe('no job of this repository runs on a GitHub-hosted runner', () => {
   })
   it('checks that an output-dependent job really needs plan', () => {
     const jobs = (workflows['ci-runner.yml'] as Workflow).jobs
-    const { if: condition } = jobs.titan as Job
-    expect(skipsPullRequests('titan', { if: condition })).toBe(false)
+    const { if: condition } = jobs.delphi as Job
+    expect(skipsPullRequests('delphi', { if: condition })).toBe(false)
   })
   it('pr-hosted: the fork refusal comes before the checkout, nothing writes statuses or reads a secret, no heavy lock or runner cache', () => {
     const j = (workflows['ci-runner.yml'] as Workflow).jobs['pr-hosted'] as Job & {
@@ -556,21 +551,11 @@ describe('ci-runner.yml: no browser job, and the nightly verdict reads the lanes
   it('green needs plan and ci alone: nothing else stands before the move of green', () => {
     expect((wf.jobs.green as Job & { needs?: string[] }).needs).toEqual(['plan', 'ci'])
   })
-  it('issue 437: linux-titan needs plan alone and still carries !cancelled(): never always(), which would run it after a cancel', () => {
-    const lt = wf.jobs['linux-titan'] as Job
-    expect([lt.needs].flat()).toEqual(['plan'])
-    expect(lt.if).toMatch(/^needs\.plan\.outputs\.linux_titan != '' && !cancelled\(\) && /)
-    expect(lt.if).not.toContain('always()')
-  })
-  it('issue 437: close waits for a linux-titan that is still starting, and never cancels it as "queued"', () => {
-    const close = (wf.jobs.close?.steps ?? []).map((s) => s.run ?? '').join('\n')
-    expect(close).toContain('$1 == "linux-titan" && $2 != "completed"')
-    expect(close).not.toContain('browser')
-  })
-  it('issue 437: a nightly verdict job reads the run’s lane statuses after every lane job, and only a nightly (plan’s lane outputs) reaches it', () => {
+  it('issue 437: a nightly verdict job reads the run’s Mac lane statuses after the ci job, and only a nightly (plan’s lanes output) reaches it, now that the Linux lane job is gone', () => {
     const v = wf.jobs['nightly-verdict'] as Job & { permissions?: Record<string, string> }
     expect(v).toBeDefined()
-    expect([v.needs].flat().sort()).toEqual(['ci', 'linux-titan', 'plan'])
+    expect([v.needs].flat().sort()).toEqual(['ci', 'plan'])
+    expect(wf.jobs['linux-titan']).toBeUndefined() // deleting that job must not silence the Mac night's verdict
     expect(
       String(v.if)
         .replace(/^\$\{\{/, '')
@@ -578,7 +563,7 @@ describe('ci-runner.yml: no browser job, and the nightly verdict reads the lanes
         .trim(),
     ).toBe(NIGHTLY_VERDICT_GUARD)
     expect(skipsPullRequests('nightly-verdict', v)).toBe(true)
-    expect(v['runs-on']).toEqual(['self-hosted', 'macOS', 'ARM64', 'talos-ci']) // Lemnos: it needs no Titan slot
+    expect(v['runs-on']).toEqual(['self-hosted', 'macOS', 'ARM64', 'talos-ci']) // Lemnos
     expect((v as { 'continue-on-error'?: boolean })['continue-on-error']).toBeUndefined() // a red verdict must fail the run
     expect(v.permissions).toEqual({ statuses: 'read', contents: 'read' })
     expect((v.steps ?? []).some((s) => s.run === 'bash scripts/ci-runner.sh nightly-verdict')).toBe(true)
@@ -588,66 +573,24 @@ describe('ci-runner.yml: no browser job, and the nightly verdict reads the lanes
   })
 })
 
-// The nightly's Linux lane (CI_NIGHTLY_LANES=on, docs/CI-MACHINES.md, "Nightly lanes (2026-12-07)") and the two switches
+// The nightly's Mac lanes (CI_NIGHTLY_LANES=on, docs/CI-MACHINES.md, "Nightly lanes (2026-12-07)") and the two switches
 describe('ci-runner.yml: the nightly lanes and the quick pushes', () => {
   const wf = workflows['ci-runner.yml'] as Workflow
-  const lt = wf.jobs['linux-titan'] as Job & { permissions?: Record<string, string>; 'continue-on-error'?: boolean }
   const raw = text('ci-runner.yml')
 
-  it("linux-titan runs on Titan's second runner, never on a Mac or the first Titan runner (a push landing meanwhile must not queue behind it)", () => {
-    expect(lt).toBeDefined()
-    expect(lt['runs-on']).toEqual(['self-hosted', 'Linux', 'talos-ci-linux-b'])
-  })
-  it('it has a time limit that outlasts its two held steps plus setup, and each step has its own', () => {
-    const steps = (lt.steps ?? []).filter((s) => (s.run ?? '').includes('ci-runner.sh run'))
-    expect(steps.map((s) => s['timeout-minutes'])).toEqual([90, 30])
-    expect(lt['timeout-minutes']).toBeGreaterThan(90 + 30)
-    expect(lt['timeout-minutes']).toBeLessThanOrEqual(150)
-  })
-  it("no pull request reaches it: it starts from plan's linux_titan output, and plan is skipped for a PR", () => {
-    expect(skipsPullRequests('linux-titan', lt)).toBe(true)
-    expect(lt.if).toMatch(/^needs\.plan\.outputs\.linux_titan != ''/)
-  })
-  it("the heavy slot: both steps go through ci-runner.sh run (ci-local.sh takes Titan's heavy lock), report-ci, check then linux, and the second runs after a red first", () => {
-    const steps = (lt.steps ?? []).filter((s) => (s.run ?? '').includes('ci-runner.sh run'))
-    expect(steps.map((s) => s.run)).toEqual([
-      'exec bash scripts/ci-runner.sh run',
-      'exec bash scripts/ci-runner.sh run',
-    ])
-    expect(steps.map((s) => s.env?.CI_RUN_JOBS)).toEqual(['check', 'linux'])
-    for (const s of steps) expect(s.env?.CI_RUN_PREFIX).toBe('report-ci')
-    expect(steps[1]?.if).toContain('!cancelled()')
-    // never the main or the pull-request contexts: the lane is report-only, and the job never fails the run
-    expect(lt['continue-on-error']).toBe(true)
-    expect(JSON.stringify(lt.env)).not.toContain('local-ci')
-    expect(lt.env?.CI_STATUS_URL).toMatch(/#linux-titan$/)
-    // no direct heavy-lock call, no held docker/test command of its own
-    expect((lt.steps ?? []).map((s) => s.run ?? '').join('\n')).not.toMatch(/heavy-lock|pnpm test|docker build/)
-  })
   it("no macOS job is told by name to run the lane (check or linux as a report-only copy): the Mac's nightly runs through plan's lists", () => {
     for (const [name, j] of Object.entries(wf.jobs))
       if ([j['runs-on']].flat().some((l) => /macOS|ARM64/.test(String(l)))) {
         expect(j.env?.CI_RUN_JOBS, name).not.toBe('check')
-        expect(j.env?.CI_RUN_JOBS, name).not.toBe('linux')
       }
   })
   it('plan reads both variables and the ci job gets them (ci-runner.sh run reads them there); neither is read in a run script', () => {
     for (const name of ['plan', 'ci'])
       for (const v of ['CI_PUSH_MODE', 'CI_NIGHTLY_LANES'])
         expect(wf.jobs[name]?.env?.[v], `${name} ${v}`).toBe(`\${{ vars.${v} }}`)
-    expect(lt.env?.CI_NIGHTLY_LANES).toBe('${{ vars.CI_NIGHTLY_LANES }}')
     expect((wf.jobs.plan as Job & { outputs?: Record<string, string> }).outputs).toMatchObject({
-      linux_titan: '${{ steps.plan.outputs.linux_titan }}',
-      linux_titan_off: '${{ steps.plan.outputs.linux_titan_off }}',
+      lanes: '${{ steps.plan.outputs.lanes }}',
     })
-  })
-  it("an offline lane is posted as not tested by a step of the ci job, after a cancel never, and the job is in close's reach", () => {
-    const step = (wf.jobs.ci?.steps ?? []).find((s) => s.run === 'bash scripts/ci-runner.sh lane-offline')
-    expect(step?.if).toContain("needs.plan.outputs.linux_titan_off != ''")
-    expect(step?.if).toContain('!cancelled()')
-    expect(step?.env?.CI_LANE_OFF_WHY).toBe('${{ needs.plan.outputs.linux_titan_off }}')
-    const close = (wf.jobs.close?.steps ?? []).map((s) => s.run ?? '').join('\n')
-    expect(close).toContain('.name == "linux-titan"')
   })
   it('the schedule lines are untouched: the nightly at 09:17 and the hostile nightly at 11:43 UTC, nothing else', () => {
     const on = wf.on as { schedule?: Array<{ cron: string }> }

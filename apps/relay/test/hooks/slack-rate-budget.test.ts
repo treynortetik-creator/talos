@@ -112,9 +112,24 @@ describe('dropped events are bounded, and do not use the delivery budget (real r
           n: number
         }
       ).n
-    // Cheap upper limit: 600 a minute get a row each; the other 100 share one over_limit row.
-    expect(rows('prefiltered')).toBe(600)
+    // Cheap upper limit: 600 a minute are counted in ONE row; the other 100 share one over_limit row.
+    expect(rows('prefiltered')).toBe(1)
+    expect(
+      (
+        s.f.db
+          .prepare("select sum(received) n from hooks_deliveries where conn_id = ? and reason = 'prefiltered'")
+          .get(id) as { n: number }
+      ).n,
+    ).toBe(600)
     expect(rows('over_limit')).toBe(1)
+    // Recent deliveries (last 20 rows) still shows the over_limit row, also after more drops in the next minute.
+    s.f.clock.advance(61_000)
+    for (let i = 0; i < 30; i++) await s.send('slack', id, c.secret as string, { skip: true, id: `later${i}` })
+    expect(rows('prefiltered')).toBe(2)
+    const recent = s.f.db
+      .prepare('select reason from hooks_deliveries where conn_id = ? order by id desc limit 20')
+      .all(id) as Array<{ reason: string }>
+    expect(recent.map((r) => r.reason)).toContain('over_limit')
     // The delivery budget (120 a minute) was never touched, so the owner's message is stored.
     const ok = await s.send('slack', id, c.secret as string, { title: 'owner dm', id: 'real1' })
     expect(ok.status).toBe(200)

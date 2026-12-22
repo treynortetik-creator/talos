@@ -1,7 +1,7 @@
 // "Undo to here" from the phone at the bridge: a signed undo.request gets the undo card for that owner message, or why
 // not, once per control_id. A message's undo point rides on its `delivered` receipt and its history rows, only to a relay
 // that says undo/1 (an older relay never sees the field); a point recorded after the receipt is sent on a second one.
-import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
+import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { mkdtempSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -11,8 +11,17 @@ import { mkFrame } from '@talos-app/testkit'
 import { HISTORY_RESET_KEY } from '../src/history-recover.ts'
 import { UndoPoints } from '../src/undo/points.ts'
 import { NO_POINT_TEXT } from '../src/undo/request.ts'
+import { UNDO_DELETES } from '../src/undo/restore.ts'
 import { type Snapshot, type SnapshotOpts, snapshotFolder } from '../src/undo/snapshot.ts'
 import { type Harness, sleep, startHarness, waitFor } from './helpers.ts'
+
+// deleting in an undo is off (undo-no-delete.test.ts); these tests cover how it judges a file for when it is back (#2186)
+beforeAll(() => {
+  UNDO_DELETES.on = true
+})
+afterAll(() => {
+  UNDO_DELETES.on = false
+})
 
 setDefaultTimeout(30_000)
 

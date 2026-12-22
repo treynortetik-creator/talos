@@ -1,5 +1,26 @@
 # Changelog
 
+## The Mac app says version 0.1.43
+
+- "Undo to here" no longer deletes files. In 0.1.42 it could delete files for good that Talos had never saved, for example a file with a second name (a hard link) that your agent had moved or renamed. Undo now only brings back what your agent changed or removed. New files stay, including a renamed folder, so you may see both the old and the new one; remove what you don't want yourself. Deleting comes back once undo uses the Trash. Don't edit files in the folder between opening the card and approving it: undo can put such a file back to its old version, and your edit is lost (#2182).
+- In Git folders that use a clean filter (such as nbstripout) or Git LFS, undo can bring back the filtered version of a file: a notebook without its outputs, or the small LFS pointer instead of the file. For now, don't use undo in such a folder, or copy those files somewhere else first (#2242).
+- If you turned on "Always allow undos", undos that used to ask first because of new files now run without a card, since undo no longer deletes anything (#2182).
+- If you move a one-time reminder to another day while its background run is still going, the new date stays on. Before, the run switched it off when it finished, so the reminder never came (#1801).
+- A burst of hook messages that Talos ignores or refuses is now stored as one counted line a minute per reason, so it crowds out your other recent deliveries far less and the relay's database grows much more slowly. The 24-hour total still counts every delivery (#1946).
+- If you chose Keep waiting on a message and its thread is then switched off, Talos offers the Drop it card again. Before, no card came and the message stayed stuck (#1797).
+- When the relay refuses a card that was waiting to be sent, the Mac now closes it. Before, a card you never saw kept counting as waiting on you and was later recorded as run out (#1976).
+- "Use tools you already set up in Claude" now keeps the OAuth client id of a server added with `claude mcp add --client-id`. Before, the id was dropped, so sign-in failed with a provider that only accepts a client registered ahead of time. A client secret is never copied (#1840).
+- A task sent to another of your machines from a session in plan mode is now refused when that machine's fleet lead runs in `dontAsk` mode, and the other way round. Before, the two counted as equally narrow, so a read-only session could have a task run where edits and commands on the allowlist run without asking. The sender gets a note that says why. Tasks from sessions in default mode or wider still run on a `dontAsk` lead (#1983).
+- If a thread's agent crashes after it has searched the web, Talos no longer runs the whole turn again. Before, the same work could be done twice (#757).
+- A pasted sign-in address of up to 2,000 characters is now accepted. Before, anything over 400 was refused as too long, which stopped Microsoft sign-ins (#1715).
+- When your Claude usage limit is reached, Talos now says when it resets, in your own time zone, for the weekly and the 5-hour limit, in Main and in threads, except where they run in a terminal. Before, it could say Claude wanted a short pause, or give only a number of hours (#2065).
+- Ask on an event you opened in a thread now fills in that thread's message box and opens it. Before, the text went to the Inbox box and nothing seemed to happen (#1965).
+- The Inbox tab counts now update when an item this device has not listed is finished or moved between Priority and Other somewhere else (#1962).
+- When Talos turns down an agent's status because its thread no longer has its own session, the agent is now told. Before, it was told the status was set (#599).
+- Tapping a notification now opens the thread in a Talos window. Before, if a published page or a media tab was open, that tab came to the front and the thread never opened (#1853).
+- After you send a command that opens a menu, such as /config, Talos now waits up to about 3 seconds for the menu. While it is open, the next command is refused. Before, the next command could be typed into the menu as it opened (part of #1947).
+- Talos now supports only the Mac. Three terminal commands are gone: `talos-app supervise attach`, `talos-app supervise threads` and `talos-app update-check`.
+
 ## The Mac app says version 0.1.42
 
 - Saving an undo point in a Git folder no longer runs `git add`. Before, a filter set in the repository's own config (`.git/config` with `.gitattributes`) ran each time a point was saved, so an agent kept in a sandbox could get a command run outside it a turn later. Talos now reads each file itself, once, and writes Git's objects from exactly those bytes; no filter, hook or file system monitor of the repository runs (#2107).

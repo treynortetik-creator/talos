@@ -71,8 +71,8 @@ export type MainDeps = {
    * XDG_CACHE_HOME is the one Claude Code uses); null when none can be read. */
   mcpLogReason: (agentDir: string, mainEnv: Record<string, string>) => string | null
   /**
-   * Linux: Main's first start with nobody at the pane (first-start.ts). `approved`: root approved this launch as supervisor.json
-   * says it (launch-approval.ts), read at the start; `talosFolder`: the folder holds `.talos-version`. Absent: nothing answered.
+   * Linux: Main's first start with nobody at the pane (first-start.ts). `approved`: root approved this launch (the Mac's
+   * answer is always no); `talosFolder`: the folder holds `.talos-version`. Absent: nothing answered.
    */
   firstStart?: { approved: (cfg: MainLaunchConfig) => boolean; talosFolder: (agentDir: string) => boolean }
   /** The security notes Claude Code showed at a first start, once, before the supervisor's Enter (first-start.ts). */

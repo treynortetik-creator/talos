@@ -66,14 +66,7 @@ export const WORKER_AGENT_OK: readonly string[] = [
  * The terminal gate still holds where a word reads a secret at a terminal (`relay connect`), and "Lock Talos settings" still holds
  * for the AGENT_UNLESS_LOCKED words (agent-cli.ts). `supervise` itself and `supervise start`/`stop` are not on the list.
  */
-export const WORKER_FLEET_OK: readonly string[] = [
-  'relay-local',
-  'reboot-test',
-  'peer',
-  'relay',
-  'supervise unit',
-  'supervise status',
-]
+export const WORKER_FLEET_OK: readonly string[] = ['relay-local', 'peer', 'relay', 'supervise status']
 const USAGE_WORDS = ['help', '--help', '-h']
 
 /** The nearest folder at or above `cwd` that holds a `.talos-lead` marker (a lead's folder), or undefined. */

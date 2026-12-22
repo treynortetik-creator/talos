@@ -179,6 +179,20 @@ export function addDelivery(
   return Number(r.lastInsertRowid)
 }
 
+/**
+ * A verified delivery that is dropped, not stored (pre-filtered, refused, held-full): one row per reason per minute, with
+ * `received` counting every drop in it, so a flood cannot grow the table without limit, and pushes
+ * the owner's other rows out of Recent deliveries (the last 20) far more slowly.
+ */
+export function addCountedDelivery(rt: HooksRuntime, connId: string, status: number, reason: string): void {
+  const db = rt.services.db
+  const row = db
+    .prepare('select id from hooks_deliveries where conn_id = ? and reason = ? and at >= ? order by id desc limit 1')
+    .get(connId, reason, rt.now() - 60_000) as { id: number } | undefined
+  if (row) db.prepare('update hooks_deliveries set received = received + 1 where id = ?').run(row.id)
+  else addDelivery(rt, connId, status, reason, { received: 1, kept: 0 })
+}
+
 /** Newest delivery row of a connection (0 when none); pair with `keptSince` to count what one action kept. */
 export function lastDeliveryId(rt: HooksRuntime, connId: string): number {
   const r = rt.services.db

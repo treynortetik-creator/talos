@@ -23,7 +23,7 @@
   chronos claim-event <id> <hash>      atomic claim for one event run: CLAIMED | ALREADY_DONE | RUNNING_ELSEWHERE
   chronos record --raw ... --id ...    usage meter: turn a stream-json run into its log and a runs.jsonl row (used by the run script)
   chronos runlog open|stall|wait-notify ...   run bookkeeping for the run script and the tick (run id + owner file, launch stall, session-wait notice)
-  chronos disable-once <id>            switch a finished one-shot job off
+  chronos disable-once <id> [date]    switch a finished one-shot job off
   chronos notice <id> <date> <log> <report> [status]
   chronos api <verb>                   the JSON interface for other programs (version, snapshot, detail, validate, apply, pause,
                                        disable, config set, due --for session, session-beat, approved, migrate, report, run-result,
@@ -181,7 +181,12 @@ def main(argv):
         v = C.job_notify_mode(job) if args[1] == "notify" else job.get(args[1], "")
         print("" if v is None else v)
     elif cmd == "disable-once" and args:
-        if C.disable_once(cfg, args[0]):
+        kw = {}
+        if len(args) > 1:       # the run's date: its owner file names the one-shot the run started under
+            own = RL.read_owner(cfg, args[0], args[1]) or {}
+            if "once" in own:
+                kw["once"] = own["once"]
+        if C.disable_once(cfg, args[0], **kw):
             print("one-shot %s disabled in jobs.json" % args[0])
     elif cmd == "notice" and len(args) >= 4:
         C.write_notice(cfg, args[0], args[1], args[2], args[3], args[4] if len(args) > 4 else "ok")

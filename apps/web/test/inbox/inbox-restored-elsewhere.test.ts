@@ -109,3 +109,29 @@ describe('an item restored on another device', () => {
     expect(asked).toEqual([])
   })
 })
+
+describe('Other count after an unlisted item is finished or re-prioritised elsewhere', () => {
+  it('Other (n) drops when another device finishes an Other item this device never listed', async () => {
+    const low = row('low')
+    rows = [low]
+    await client.api.inbox('priority') // only Priority is loaded; Other's count comes with it
+    expect(counts().other).toBe(1)
+    rows = []
+    update(low.id, 'done')
+    await waitFor(() => client.store.getState().inboxStates?.[low.id] === 'done', 2000, 'done seen')
+    await waitFor(() => counts().other === 0, 2000, 'other count')
+  })
+
+  it('counts follow a priority change of an item this device never listed', async () => {
+    const low = row('low')
+    rows = [low]
+    await client.api.inbox('priority')
+    expect(counts()).toEqual({ priority: 0, other: 1 })
+    rows = [{ ...low, priority: 'high' }]
+    relay.sendToApps({
+      ...mkFrame('inbox.update', { event_id: low.id, priority: 'high' }),
+      relay: { seq: ++seq, received_at: new Date().toISOString() },
+    })
+    await waitFor(() => counts().priority === 1 && counts().other === 0, 2000, 'counts moved')
+  })
+})

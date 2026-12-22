@@ -202,7 +202,12 @@ export async function copyFolder(root: string, dest: string, o: CopyOpts): Promi
       if ((!rel.length && o.leftOutTop(text)) || o.isTmp(text)) continue
       const p = join(rel, name)
       const st = await lstat(join(rootB, p), { bigint: true }).catch(() => undefined)
-      if (!st) continue // gone since the folder was read
+      if (!st) {
+        // gone since the folder was read: not in the copy, so it is named as left out
+        left.push(p)
+        omitted.push(p)
+        continue
+      }
       if (++seen > o.limits.files) throw new CopyStop('too_large', 'the folder grew past the limit while it was copied')
       if (st.isDirectory()) {
         await mkdir(join(destB, p), { mode: 0o700 })
@@ -235,7 +240,7 @@ export async function copyFolder(root: string, dest: string, o: CopyOpts): Promi
       sfd = await open(src, flags)
     } catch (e) {
       const code = (e as NodeJS.ErrnoException).code
-      if (code === 'ENOENT') return // gone since the walk: not a name any more
+      if (code === 'ENOENT') return leave() // gone since the walk: still not in the copy
       return leave() // a link swapped in (ELOOP), no permission, EINVAL for the flag: refused, never retried by name
     }
     try {
@@ -292,6 +297,8 @@ export async function copyFolder(root: string, dest: string, o: CopyOpts): Promi
           let at = 0
           while (at < bytesRead) at += (await dfd.write(buf, at, bytesRead - at, null)).bytesWritten
         }
+        // written to while it was read: the copy may hold a mix, so the file counts as not saved
+        if ((await sfd.stat({ bigint: true })).ctimeNs !== fst.ctimeNs) left.push(f.rel)
         await dfd.chmod(Number(fst.mode) & 0o777)
         await dfd.utimes(new Date(Number(fst.atimeMs)), new Date(Number(fst.mtimeMs)))
       } finally {

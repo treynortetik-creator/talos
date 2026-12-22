@@ -2,7 +2,7 @@
 // back, that ignored files (like .env) aren't restored, that a git point is the whole repo, and lists every new file
 // that would be deleted. Only an approved card restores, once; a replay, an expired card or a card bound to another
 // thread's message restores nothing. A relay without undo/1 gets no card.
-import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
+import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import {
   existsSync,
@@ -19,8 +19,17 @@ import { join } from 'node:path'
 import { bindingFrom, type CardT, editedHash, payloadHash, UNDO_FEATURE, UndoCardPayload } from '@talos-app/protocol'
 import { t, waitScale } from '@talos-app/testkit'
 import { UndoPoints } from '../src/undo/points.ts'
+import { UNDO_DELETES } from '../src/undo/restore.ts'
 import { snapshotFolder } from '../src/undo/snapshot.ts'
 import { HARNESS_START_MS, type Harness, pushCardResolvePastRelay, sleep, startHarness, waitFor } from './helpers.ts'
+
+// deleting in an undo is off (undo-no-delete.test.ts); these tests cover how it judges a file for when it is back (#2186)
+beforeAll(() => {
+  UNDO_DELETES.on = true
+})
+afterAll(() => {
+  UNDO_DELETES.on = false
+})
 
 /** A test's whole budget: the harness start (23 s of waits) and 30 s more, x3 as waitFor scales its waits, then t() for the time factor. */
 const TEST_MS = t(23_000 + 30_000) * 3

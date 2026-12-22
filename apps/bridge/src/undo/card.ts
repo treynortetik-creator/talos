@@ -29,7 +29,7 @@ import { overlaps, refreshSchedules, sessionActivity, sessionsInFolder } from '.
 import { otherWriters, sharedFolderLine } from './isolation.ts'
 import { hasBadBytes, showName } from './names.ts'
 import { type UndoPointRow, UndoPoints } from './points.ts'
-import { planRestore, type RestoreSeams } from './restore.ts'
+import { planRestore, type RestoreSeams, UNDO_DELETES } from './restore.ts'
 import { NAMES_DIFFER } from './snapshot.ts'
 import { undoTo } from './undo-to.ts'
 
@@ -140,6 +140,11 @@ export class UndoCards {
       // new files that Talos may not remove here are not "nothing happened": say what the turn did, and why they stay
       if (plan.noDeletes && plan.leftInPlace.length) {
         const n = plan.leftInPlace.length
+        if (plan.noDeletes.why === 'off')
+          return {
+            ok: false,
+            why: `Nothing to put back: the files already match. ${n} new ${n === 1 ? 'file stays' : 'files stay'}: ${UNDO_KEEPS}`,
+          }
         return {
           ok: false,
           why: `Nothing to put back: the tracked files already match. ${n} untracked ${n === 1 ? 'file' : 'files'} here may be new, but Talos can't be sure (${noDeletesReason(plan.noDeletes)}), so it leaves them.`,
@@ -173,8 +178,12 @@ export class UndoCards {
       ),
       new Map(cfg.threads.map((t) => [t.id, t.name])),
     )
+    // why nothing is deleted goes above everything that can be long: the app folds a long body
+    const first =
+      plan.noDeletes?.why === 'not_saved_all' || plan.noDeletes?.why === 'old_point' || plan.noDeletes?.why === 'off'
     const body = [
       "Puts the files back the way they were before this message's turn. The chat is not rewound.",
+      first ? noDeletesLine(plan.noDeletes) : '',
       activity.state === 'unknown'
         ? "Talos can't tell whether this session is working right now. If it is, stop it before you approve."
         : '',
@@ -183,7 +192,7 @@ export class UndoCards {
         : `This undoes the folder ${plan.root}.`,
       sharedLine,
       // every explanation comes before the lists, so a long list can never push one past the body's limit
-      noDeletesLine(plan.noDeletes),
+      first ? '' : noDeletesLine(plan.noDeletes),
       plan.warning && plan.extra.length
         ? "This folder has too many ignored files for Talos to track them all, so it can't be sure every new file below is really new. Look over the Delete list before you approve."
         : '',
@@ -350,6 +359,8 @@ export class UndoCards {
           : ` ${may.length} files may have changed.`
       return this.end(cardId, false, `${done.why}${listed}`)
     }
+    // a card from before the switch had a Delete box: say that its names were not deleted
+    const asked = deletes.length && !UNDO_DELETES.on ? ` New files stay: ${UNDO_KEEPS}` : ''
     const moved = done.rewritten.length + done.recreated.length
     const left = done.blocked.length + done.unreadable.length + done.failed.length + done.notDeleted.length
     // a file that could not be copied back is untouched, and a new file that could not be deleted stays: say which of
@@ -360,7 +371,7 @@ export class UndoCards {
     return this.end(
       cardId,
       true,
-      `${moved} ${moved === 1 ? 'file' : 'files'} back, ${done.deleted.length} deleted${left ? `, ${left} left as they are` : ''}.${notBack}`,
+      `${moved} ${moved === 1 ? 'file' : 'files'} back, ${done.deleted.length} deleted${left ? `, ${left} left as they are` : ''}.${asked}${notBack}`,
     )
   }
 
@@ -437,8 +448,13 @@ export function notSavedBlock(
   return `${list(title, own, LEFT_SHOWN).replace(` (${own.length}):`, ` (${paths.length}):`)}\n  ${line}`
 }
 
+const UNDO_KEEPS = "undo doesn't delete files for now."
+
 function noDeletesLine(n: { why: string; example?: string; fs?: string } | undefined): string {
   if (!n) return ''
+  if (n.why === 'off') return "Undo doesn't delete files for now. New files stay."
+  if (n.why === 'not_saved_all') return "Talos couldn't save every file, so it won't delete any. New files stay."
+  if (n.why === 'old_point') return "This undo point was made before an update, so Talos won't delete any files."
   if (n.why === 'ignored_gone')
     return `Some ignored files from before this message are gone or changed (for example ${n.example}), so nothing will be deleted. Check the new files by hand.`
   if (n.why === 'incomplete')
@@ -454,6 +470,9 @@ function noDeletesLine(n: { why: string; example?: string; fs?: string } | undef
 
 /** The same reasons as noDeletesLine, as a clause for a sentence of its own. */
 function noDeletesReason(n: { why: string; example?: string; fs?: string }): string {
+  if (n.why === 'off') return UNDO_KEEPS.slice(0, -1)
+  if (n.why === 'not_saved_all') return "Talos couldn't save every file"
+  if (n.why === 'old_point') return 'this undo point was made before an update'
   if (n.why === 'ignored_gone')
     return `some ignored files from before this message are gone or changed, for example ${n.example}`
   if (n.why === 'incomplete') return 'this folder had too many ignored files for Talos to track'

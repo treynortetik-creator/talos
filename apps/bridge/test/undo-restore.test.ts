@@ -3,7 +3,7 @@
 // that path. Ignored files are left alone. A git folder in the middle of a rebase, merge or cherry-pick is refused, and
 // HEAD, the branch, the real index, the stash and the reflog never change.
 import { Database } from 'bun:sqlite'
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import {
   chmodSync,
@@ -33,8 +33,17 @@ import {
   rootFoldsCase,
   TRUST_TTL_MS,
   type TrustCache,
+  UNDO_DELETES,
 } from '../src/undo/restore.ts'
 import { IGNORED_MAX_BYTES, IGNORED_MAX_PATHS, newProbeName, snapshotFolder } from '../src/undo/snapshot.ts'
+
+// deleting in an undo is off (undo-no-delete.test.ts); these tests cover how it judges a file for when it is back (#2186)
+beforeAll(() => {
+  UNDO_DELETES.on = true
+})
+afterAll(() => {
+  UNDO_DELETES.on = false
+})
 
 const root = mkdtempSync(join(tmpdir(), 'talos-undo-restore-'))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
@@ -1246,7 +1255,7 @@ describe('copy undo with folders it cannot read, recreate or keep linked', () =>
     writeFileSync(join(saved, 'current'), 'before')
     linkSync(join(saved, 'current'), join(saved, 'alias'))
     writeFileSync(a, 'during')
-    const done = await applyRestore(row, { undoDir, deletes: [] })
+    const done = await applyRestore({ ...row, linked_json: null }, { undoDir, deletes: [] })
     expect(done.ok).toBe(true)
     expect([read(a), read(b)]).toEqual(['before', 'before'])
     writeFileSync(a, 'later')
@@ -1269,7 +1278,7 @@ describe('copy undo with folders it cannot read, recreate or keep linked', () =>
     writeFileSync(join(d, 'one'), 'during')
     rmSync(join(d, 'sub', 'three'))
     writeFileSync(join(d, 'solo'), 'during')
-    const done = await applyRestore(row, { undoDir, deletes: [] })
+    const done = await applyRestore({ ...row, linked_json: null }, { undoDir, deletes: [] })
     expect(done).toMatchObject({ ok: true, failed: [], deleted: [] })
     const ino = (p: string) => statSync(join(d, p)).ino
     expect(['one', 'two', 'sub/three', 'solo'].map((p) => read(join(d, p)))).toEqual([
@@ -1300,7 +1309,7 @@ describe('copy undo with folders it cannot read, recreate or keep linked', () =>
     writeFileSync(join(d, 'extra'), 'mine too')
     linkSync(join(d, 'extra'), join(d, 'extra-link'))
     writeFileSync(join(d, 'one'), 'during')
-    const done = await applyRestore(row, { undoDir, deletes: [] })
+    const done = await applyRestore({ ...row, linked_json: null }, { undoDir, deletes: [] })
     expect(done.ok).toBe(true)
     expect(['one', 'two', 'extra', 'extra-link'].map((p) => read(join(d, p)))).toEqual([
       'before',

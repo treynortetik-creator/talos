@@ -272,8 +272,8 @@ describe('a status that someone else answered is not overwritten by a dead run',
 })
 
 describe('colima is not the runner job', () => {
-  // colima is the Mac's way; on Linux (Titan) docker_up starts the user's rootless Docker instead. So the machine is told which
-  // it is: on a Linux box this test used to take the Linux branch, never start colima, and wait out docker info for 60 s.
+  // colima is the Mac's way (docker_up has no Linux branch since the Titan image lane was removed). The machine is told it is a Mac
+  // anyway: a test must not depend on the host's own uname.
   const docker = `echo "docker $*" >> "$CALLS"; case "$1" in info) [ -f "$HOME/up" ]; exit ;; build) cat > /dev/null; exit 1 ;; *) exit 0 ;; esac`
   const colima =
     't=unset; [ -n "$RUNNER_TRACKING_ID" ] && t=$RUNNER_TRACKING_ID; echo "colima $* tracking=$t" >> "$CALLS"; touch "$HOME/up"; exit 0'
@@ -303,19 +303,6 @@ describe('colima is not the runner job', () => {
       expect(calls).toMatch(/^colima start tracking=unset$/m)
       expect(calls).not.toContain('--profile')
     })
-  it('on Linux: the user’s own Docker service is started, never colima', async () => {
-    const r = repo('', {
-      docker,
-      colima,
-      uname: uname('Linux'),
-      systemctl: 'echo "systemctl $*" >> "$CALLS"; touch "$HOME/up"; exit 0',
-    })
-    const run = r.start(['--no-status', '--ref', 'HEAD', '--jobs', 'image'])
-    await run.done
-    const calls = readFileSync(r.env.CALLS as string, 'utf8')
-    expect(calls).toContain('systemctl --user start docker')
-    expect(calls).not.toContain('colima')
-  })
 })
 
 describe('a job that warned', () => {

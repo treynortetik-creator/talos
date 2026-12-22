@@ -26,7 +26,7 @@ const str = (v: unknown): string | undefined => (typeof v === 'string' && v ? v 
 function describe(
   ctx: BridgeContext,
   row: Dropped,
-): { thread?: string; agent?: string; owner?: string; replyId?: string } {
+): { thread?: string; agent?: string; owner?: string; replyId?: string; cardId?: string } {
   let f: Record<string, unknown>
   try {
     f = JSON.parse(row.json ?? '') as Record<string, unknown>
@@ -58,6 +58,7 @@ function describe(
     const named = `card ${id}${title ? ` ("${excerpt(title)}")` : ''}`
     return {
       ...(thread ? { thread } : {}),
+      cardId: id,
       agent:
         row.type === 'card.create'
           ? `It was ${named}. The owner never saw the card.`
@@ -93,6 +94,18 @@ export function tellAgentOfDrop(ctx: BridgeContext, row: Dropped) {
     } catch (e) {
       ctx.log.warn('dropped reply not removed from the history', { id: what.replyId, error: (e as Error).message })
     }
+  }
+  // A card the relay will never show must not stay pending here (it would count as waiting and later "expire"), nor
+  // stay in the history where read_thread shows a card the owner never saw. Same as the refusal inside the tool call,
+  // plus what the timer's expiry would clean up (permission, rule-ask, schedule, dialog and app cards).
+  const cardId = row.type === 'card.create' ? what.cardId : undefined
+  if (cardId) {
+    const retire = ctx.expiry ? ctx.expiry.retire(cardId) : Promise.resolve(ctx.ledger.expire(cardId))
+    void retire
+      .then((retired) => {
+        if (retired) ctx.store.deleteMessage(`m_${cardId.slice(2)}`) // only if it was still waiting: a decided card keeps its row
+      })
+      .catch((e) => ctx.log.warn('dropped card not retired', { id: cardId, error: (e as Error).message }))
   }
   const then = row.cardKind ? 'Update the relay, then send it again if it matters.' : 'Send it again if it matters.'
   const text = `A ${row.type} you sent never reached the relay and was dropped (${why}). ${what.agent ? `${what.agent} ` : ''}${then}`

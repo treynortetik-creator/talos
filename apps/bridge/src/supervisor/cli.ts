@@ -1,8 +1,8 @@
 // `talos-app supervise`: the Linux (and WSL) supervisor's command. Runs Main under tmux and keeps it running (main.ts), with its
 // settings in <TALOS_APP_HOME>/supervisor.json, its status in supervisor-status.json and its log in supervisor.log.
-//   talos-app supervise            run in the foreground (what the systemd user unit runs)
+//   talos-app supervise            run in the foreground (what the LaunchAgent runs)
 //   talos-app supervise status     print the last status
-//   talos-app supervise unit       print the systemd user unit
+//   talos-app supervise launchd    install, inspect or remove the Mac LaunchAgent that runs it
 //   talos-app supervise stop       ask the running supervisor to stop Main (it stays stopped, across reboots, until `start`)
 //   talos-app supervise start      ask it to start Main again (--anyway: past another session holding the channels, once)
 // One supervisor per Talos home: supervisor.lock holds the pid and start token of the one that runs.
@@ -19,8 +19,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { dirname, join } from 'node:path'
 import { MAIN_TMUX_SESSION, ThreadId, TMUX_SOCKET, type WorkerPort } from '@talos-app/protocol'
 import { mainClaudeDir } from '../claude-dir.ts'
 import { resolveOnPath } from '../claude-path.ts'
@@ -33,12 +32,12 @@ import { bridgeLiveness, readStatusFile } from '../status-file.ts'
 import { writeControl } from '../worker/files.ts'
 import { connectOnce } from './api-reach.ts'
 import { CONTROL_WORDS, queueControl, stoppedAfter } from './control-file.ts'
-import { holdsLock, lockHeldAtStart, lockHolder, lockWatch, releaseLock, SUPERVISOR_FILES, takeLock } from './lock.ts'
+import { holdsLock, lockHeldAtStart, lockHolder, lockWatch, releaseLock, SUPERVISOR_FILES } from './lock.ts'
 import { ENV_MARKER, LoginEnvCache, loginShellEnvAsync, parseLoginEnv } from './login-env.ts'
 
 export { parseLoginEnv, resolveOnPath, testSocket }
 
-import { isSessionId } from './launch-approval.ts'
+import { isSessionId } from './session-id.ts'
 
 export { isSessionId }
 
@@ -73,7 +72,6 @@ import { SignInDesk } from './signin-desk.ts'
 import { signInDriverFor } from './signin-wiring.ts'
 import { quitInOrder, startInOrder } from './supervise-order.ts'
 import { checkTakeover, listClaudeAgents, procOf, readBotPid, readBridgePid } from './takeover.ts'
-import { superviseAttach, superviseThreads } from './thread-view.ts'
 import { testSocket } from './tmux-commands.ts'
 import { TmuxPtyHost } from './tmux-host.ts'
 import { threadFolderReader, workerConfigReaders } from './worker-config.ts'
@@ -316,42 +314,6 @@ export function conversationEmpty(agentDir: string, sessionId: string, claudeDir
   }
 }
 
-/**
- * What an older supervisor exited with when another one ran. A supervisor now exits 0 then (with an audit line), so neither
- * launchd (KeepAlive SuccessfulExit false) nor systemd respawns it; the unit keeps the status for such an older copy.
- */
-export const ANOTHER_RUNS_EXIT = 3
-
-// ---- the systemd user unit ------------------------------------------------------------------------------------------------
-
-/**
- * The user unit that starts the supervisor at login (and, with linger, at boot; on WSL only with `systemd=true` in
- * /etc/wsl.conf). KillMode=process: stopping or restarting the supervisor must not take the tmux server (and Main in it) down
- * with it; the next supervisor adopts Main. Values are quoted, and `%` and `$` (systemd expands both) doubled.
- */
-export function systemdUnit(bun: string, cli: string, talosHome: string): string {
-  const q = (s: string) =>
-    `"${s.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('%', '%%').replaceAll('$', '$$$$')}"`
-  return `[Unit]
-Description=Talos supervisor (keeps your agent running)
-After=default.target
-
-[Service]
-Type=simple
-Environment=TALOS_APP_HOME=${q(talosHome)}
-ExecStart=${q(bun)} ${q(cli)} supervise
-Restart=on-failure
-RestartSec=5
-# ${ANOTHER_RUNS_EXIT}: what an older supervisor exited with when another one ran. A current one exits 0 then, which Restart=on-failure
-# does not respawn either; this line only keeps an older copy from being respawned
-RestartPreventExitStatus=${ANOTHER_RUNS_EXIT}
-KillMode=process
-
-[Install]
-WantedBy=default.target
-`
-}
-
 // ---- the command ------------------------------------------------------------------------------------------------------------
 
 /** The OS `cmdSupervise` warns on (a test swaps it), and the warning. */
@@ -361,10 +323,6 @@ export async function cmdSupervise(env: BridgeEnv, args: string[], io: CliIO): P
   const home = env.home
   const [sub] = args
   if (sub === 'launchd') return (await import('./launchd.ts')).cmdSuperviseLaunchd(env, args.slice(1), io)
-  if (sub === 'unit') {
-    io.out(systemdUnit(process.execPath, resolve(dirname(fileURLToPath(import.meta.url)), '../cli.ts'), home))
-    return 0
-  }
   if (sub === 'status') {
     let text: string
     try {
@@ -403,7 +361,7 @@ export async function cmdSupervise(env: BridgeEnv, args: string[], io: CliIO): P
     const ask = sub === 'stop' ? stopWord : args.includes('--anyway') ? (`${startWord}-anyway` as const) : startWord
     // the request is for the supervisor running NOW: one left for a later boot would act days after it was typed
     if (!lockHolder(home)) {
-      io.err(`talos-app: no supervisor is running (start it with: systemctl --user start talos-supervisor)`)
+      io.err(`talos-app: no supervisor is running (start it with: talos-app supervise launchd install)`)
       return 1
     }
     const control = join(home, SUPERVISOR_FILES.control)
@@ -438,13 +396,9 @@ export async function cmdSupervise(env: BridgeEnv, args: string[], io: CliIO): P
     io.out(`the supervisor took the request to ${sub} Main`)
     return 0
   }
-  if (sub === 'attach') return superviseAttach(home, env.userHome, args.slice(1), io)
-  if (sub === 'threads') return superviseThreads(home, env.userHome, args.slice(1), io)
   if (sub === 'restart-thread') return superviseRestartThread(home, env.userHome, args.slice(1), io)
   if (sub !== undefined) {
-    io.err(
-      `talos-app supervise: unknown ${sub} (status, unit, launchd, stop, start, attach, threads, restart-thread, or nothing to run it)`,
-    )
+    io.err(`talos-app supervise: unknown ${sub} (status, launchd, stop, start, restart-thread, or nothing to run it)`)
     return 2
   }
   // APFS folds case, so the thread fence (worker-spec.ts) refuses every thread here by design; Main runs fine: warn only
@@ -464,7 +418,7 @@ function superviseRestartThread(home: string, userHome: string, args: string[], 
     return 2
   }
   if (!lockHolder(home)) {
-    io.err('talos-app: no supervisor is running (start it with: systemctl --user start talos-supervisor)')
+    io.err('talos-app: no supervisor is running (start it with: talos-app supervise launchd install)')
     return 1
   }
   const cfg = readSupervisorConfig(home, userHome)
@@ -590,16 +544,13 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
     if (!claude) return null
     return listClaudeAgents(claude, mainEnv)
   }
-  /** A desktop notice (when this session has a notification service) and, for a stop, a line to the phone. Never waits. */
+  /** For a stop, a line to the phone. Never waits. */
   const tellOwner = ownerTeller({
     home,
     view: viewCommand(socket ?? TMUX_SOCKET, conf, MAIN_TMUX_SESSION),
-    notifySend: resolveOnPath('notify-send', processEnv()),
     audit,
   })
-  const fsw = firstStartWiring(home, userHome, audit, {
-    readConfig: readSupervisorConfig,
-    configPath: join(home, SUPERVISOR_FILES.config),
+  const fsw = firstStartWiring(home, audit, {
     statusPath: join(home, SUPERVISOR_FILES.status),
     writePrivate,
   })
@@ -680,7 +631,6 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
     main,
     host,
     stoppedFlag,
-    configPath: join(home, SUPERVISOR_FILES.config),
     readConfig: readSupervisorConfig,
     resolveClaude: resolveOnPath,
     loginEnv,

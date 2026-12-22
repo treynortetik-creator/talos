@@ -235,8 +235,8 @@ describe('commands that read across threads or the Talos home, from a thread ses
   })
 })
 
-// Owner ruling 2026-12-05: the thread fence must not block fleet setup. A thread session runs relay-local, reboot-test, peer and
-// relay with any subcommand, and the supervisor's unit text and status, but only against a dedicated fleet home: never the live one.
+// Owner ruling 2026-12-05: the thread fence must not block fleet setup. A thread session runs relay-local, peer and
+// relay with any subcommand, and the supervisor's status, but only against a dedicated fleet home: never the live one.
 describe('fleet setup from a thread session', () => {
   const fleetHome = () => {
     const d = join(plain(), 'fleet-home')
@@ -253,15 +253,12 @@ describe('fleet setup from a thread session', () => {
     ['relay-local', 'unit'],
     ['relay-local', 'status'],
     ['relay-local', 'off'],
-    ['reboot-test', 'before'],
-    ['reboot-test', 'after', '--wait', '60'],
     ['peer', 'link', 'office'],
     ['peer', 'accept', 'abcd-efgh', '--name', 'office'],
     ['peer', 'bogus'],
     ['peer'],
     ['relay', 'invite', '--host', 'office.example.com'],
     ['relay', 'status'],
-    ['supervise', 'unit'],
     ['supervise', 'status'],
   ]
   for (const argv of OPEN)
@@ -277,7 +274,7 @@ describe('fleet setup from a thread session', () => {
   })
   // the words that were refused before this change: against the live home they still are
   const NEWLY = OPEN.filter((a) => refusedForWorkers(a))
-  test('the list of words that this opens is not empty', () => expect(NEWLY.length).toBeGreaterThan(8))
+  test('the list of words that this opens is not empty', () => expect(NEWLY.length).toBeGreaterThan(6))
   test('against an unset or empty home they stay refused, with a line that names the fleet home', () => {
     for (const env of [thread(), thread(''), thread('   ')])
       for (const argv of NEWLY)

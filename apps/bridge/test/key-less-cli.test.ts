@@ -49,7 +49,7 @@ describe('reading only the public half of bridge.key', () => {
   test('doctor shows the key id without building the private key', async () => {
     const { home, k } = await homeWithUnimportableKey()
     const { out, io } = cliIO()
-    await runCli(['doctor', '--key-details'], io, { TALOS_APP_HOME: home }, { wsl: { isWsl: false } as never })
+    await runCli(['doctor', '--key-details'], io, { TALOS_APP_HOME: home })
     const text = out.join('\n')
     expect(text).toContain(`id ${k.key_id}`)
     expect(text).toContain(`BRIDGE_PUBKEY=${k.public}`)
@@ -406,7 +406,7 @@ describe('a damaged bridge.key is never quoted', () => {
       mode: 0o600,
     })
     const { out, err, io } = cliIO()
-    await runCli(['doctor'], io, { TALOS_APP_HOME: home }, { wsl: { isWsl: false } as never })
+    await runCli(['doctor'], io, { TALOS_APP_HOME: home })
     const all = `${out.join('\n')}\n${err.join('\n')}`
     expect(all).not.toContain(SECRET)
     expect(all).toMatch(/FAIL\s+bridge key: .*is not a bridge key file/)
@@ -439,7 +439,7 @@ describe('status and doctor inside a thread session', () => {
     expect(text).not.toContain('NO.')
     expect(text).not.toContain("isn't available in a thread session")
     const d = cliIO()
-    await runCli(['doctor', '--agent-dir', h.home], d.io, env, { wsl: { isWsl: false } as never })
+    await runCli(['doctor', '--agent-dir', h.home], d.io, env)
     const dt = d.out.join(' ')
     expect(dt).toMatch(/relay accepts this (Mac|computer)\s*:? ?.*not made from a thread session|thread session/)
     expect(dt).not.toContain("isn't available in a thread session")

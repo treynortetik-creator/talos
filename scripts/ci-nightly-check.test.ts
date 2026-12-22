@@ -194,9 +194,9 @@ describe('ci-runner.sh nightly-check', () => {
     s.log(`${stamp(s.at7(4, 43))} hostile: exit 0: ${URL(22)}`)
     s.runRow(22, HEAD, 'completed', 'success') // Lemnos skipped it; Titan's parts still posted
     s.statuses(HEAD, [
-      ['hostile-ci/report-check', 'error', `${URL(22)}/attempts/1#check-titan`],
+      ['hostile-ci/report-check', 'error', `${URL(22)}/attempts/1#delphi`],
       ['hostile-ci/image', 'success', `${URL(22)}/attempts/1#titan`],
-      ['hostile-ci/report-linux', 'success', `${URL(22)}/attempts/1#hestia`],
+      ['hostile-ci/report-linux', 'success', `${URL(22)}/attempts/1#cyclops`],
     ])
     s.check()
     expect(s.alerts()).toHaveLength(1)
@@ -496,11 +496,11 @@ describe('ci-runner.sh nightly-check: a lane that was not tested is named (CI_NI
     const d = join(s.cache, 'alerts')
     return existsSync(d) ? readdirSync(d).filter((f) => f.endsWith('-nottested.txt')) : []
   }
-  const NT = 'not tested: RUNNER: titan-b offline (its runner is offline): the Linux lane did not run'
+  const NT = 'not tested: RUNNER: no slot within 45 min'
   const link = `${URL(11)}/attempts/1#lemnos`
   const ON = { CI_NIGHTLY_LANES: 'on' }
   // every lane context a night with the lanes on is expected to post (newest first as GitHub lists them), each passed
-  const LANES = ['check', 'mobile', 'desktop', 'report-check', 'report-linux'] // no browser lane: ad-hoc live runs
+  const LANES = ['check', 'mobile', 'desktop'] // the three Mac lanes
   const full = (over: Record<string, string[]> = {}, id = 11) =>
     LANES.map(
       (c) => over[c] ?? [`nightly-ci/${c}`, 'success', `${URL(id)}/attempts/1#lemnos`, 'passed on ci-runner in 300s'],
@@ -511,23 +511,23 @@ describe('ci-runner.sh nightly-check: a lane that was not tested is named (CI_NI
     return readFileSync(join(s.cache, 'alerts', files[0] as string), 'utf8')
   }
 
-  it('a reported run with an offline lane: ONE message naming both contexts and why; the run itself is not "unreported"', () => {
+  it('a reported run with two lanes not tested: ONE message naming both contexts and why; the run itself is not "unreported"', () => {
     const s = setup()
     s.log(`${stamp(s.at7(2, 17))} nightly: exit 0: ${URL(11)}`)
     s.runRow(11, HEAD, 'completed')
     s.statuses(
       HEAD,
       full({
-        'report-linux': ['nightly-ci/report-linux', 'error', link, NT],
-        'report-check': ['nightly-ci/report-check', 'error', link, NT],
+        mobile: ['nightly-ci/mobile', 'error', link, NT],
+        desktop: ['nightly-ci/desktop', 'error', link, NT],
       }),
     )
     expect(s.check(undefined, ON).code).toBe(0)
     expect(s.alerts()).toEqual([]) // it reported
     const text = textOf(s)
     expect(text).toContain('a lane was not tested')
-    expect(text).toContain('nightly-ci/report-linux (not tested: RUNNER: titan-b offline')
-    expect(text).toContain('nightly-ci/report-check (not tested: RUNNER: titan-b offline')
+    expect(text).toContain('nightly-ci/mobile (not tested: RUNNER: no slot')
+    expect(text).toContain('nightly-ci/desktop (not tested: RUNNER: no slot')
     expect(text).not.toContain('nightly-ci/check')
     expect(text.trim().split('\n')).toHaveLength(1) // one line: the watcher prints the first
     s.check(s.at7(9, 0), ON) // once per morning
@@ -539,7 +539,7 @@ describe('ci-runner.sh nightly-check: a lane that was not tested is named (CI_NI
       const s = setup()
       s.log(`${stamp(s.at7(2, 17))} nightly: exit 0: ${URL(11)}`)
       s.runRow(11, HEAD, 'completed')
-      s.statuses(HEAD, full({ 'report-linux': ['nightly-ci/report-linux', 'error', link, NT] }))
+      s.statuses(HEAD, full({ mobile: ['nightly-ci/mobile', 'error', link, NT] }))
       const r = s.check(undefined, extra)
       expect(r.code).toBe(0)
       expect(notTested(s), JSON.stringify(extra)).toEqual([])
@@ -553,7 +553,7 @@ describe('ci-runner.sh nightly-check: a lane that was not tested is named (CI_NI
       const s = setup()
       s.log(`${stamp(s.at7(2, 17))} nightly: exit 0: ${URL(11)}`)
       s.runRow(11, HEAD, 'completed')
-      s.statuses(HEAD, full({ 'report-linux': ['nightly-ci/report-linux', 'error', link, NT] }))
+      s.statuses(HEAD, full({ mobile: ['nightly-ci/mobile', 'error', link, NT] }))
       return s
     }
     const varReads = (s: ReturnType<typeof setup>) =>
@@ -565,7 +565,7 @@ describe('ci-runner.sh nightly-check: a lane that was not tested is named (CI_NI
       const s = night()
       s.variable('on')
       s.check()
-      expect(textOf(s)).toContain('nightly-ci/report-linux')
+      expect(textOf(s)).toContain('nightly-ci/mobile')
       expect(varReads(s)).toEqual(['variable get CI_NIGHTLY_LANES --repo owner/talos-app'])
     })
     it('the variable unset (404), off or empty: silent, and no complaint about it', () => {
@@ -616,7 +616,7 @@ describe('ci-runner.sh nightly-check: a lane that was not tested is named (CI_NI
     s.runRow(22, HEAD, 'completed')
     s.statuses(HEAD, [
       ['hostile-ci/check', 'success', `${URL(22)}/attempts/1#lemnos`, 'passed on ci-runner'],
-      ['hostile-ci/report-linux', 'error', `${URL(22)}/attempts/1#lemnos`, NT],
+      ['hostile-ci/mobile', 'error', `${URL(22)}/attempts/1#lemnos`, NT],
     ])
     s.check(undefined, ON)
     expect(notTested(s)).toEqual([])
@@ -628,7 +628,7 @@ describe('ci-runner.sh nightly-check: a lane that was not tested is named (CI_NI
     s.runRow(123, HEAD, 'completed')
     const own = `${URL(123)}/attempts/1#lemnos`
     s.statuses(HEAD, [
-      ['nightly-ci/report-linux', 'error', `${URL(1234)}/attempts/1#lemnos`, NT], // newest, but another run's
+      ['nightly-ci/mobile', 'error', `${URL(1234)}/attempts/1#lemnos`, NT], // newest, but another run's
       ...full({}, 123),
     ])
     s.check(undefined, ON)
@@ -637,9 +637,9 @@ describe('ci-runner.sh nightly-check: a lane that was not tested is named (CI_NI
     const t = setup()
     t.log(`${stamp(t.at7(2, 17))} nightly: exit 0: ${URL(123)}`)
     t.runRow(123, HEAD, 'completed')
-    t.statuses(HEAD, full({ 'report-linux': ['nightly-ci/report-linux', 'error', own, NT] }, 123))
+    t.statuses(HEAD, full({ mobile: ['nightly-ci/mobile', 'error', own, NT] }, 123))
     t.check(undefined, ON)
-    expect(textOf(t)).toContain('nightly-ci/report-linux')
+    expect(textOf(t)).toContain('nightly-ci/mobile')
   })
 
   it('a lane that was tested later (a newer green under the same context) is not named; a plain run names nothing', () => {
@@ -648,9 +648,9 @@ describe('ci-runner.sh nightly-check: a lane that was not tested is named (CI_NI
     s.runRow(11, HEAD, 'completed')
     // newest first, as GitHub lists them: the lane's own pass came after the error
     s.statuses(HEAD, [
-      ['nightly-ci/report-linux', 'success', `${URL(11)}/attempts/1#linux-titan`, 'passed on titan in 300s'],
-      ['nightly-ci/report-linux', 'error', link, NT],
-      ...full().filter((r) => r[0] !== 'nightly-ci/report-linux'),
+      ['nightly-ci/mobile', 'success', `${URL(11)}/attempts/1#lemnos`, 'passed on ci-runner in 300s'],
+      ['nightly-ci/mobile', 'error', link, NT],
+      ...full().filter((r) => r[0] !== 'nightly-ci/mobile'),
     ])
     s.check(undefined, ON)
     expect(notTested(s)).toEqual([])
@@ -660,7 +660,7 @@ describe('ci-runner.sh nightly-check: a lane that was not tested is named (CI_NI
     const s = setup()
     s.log(`${stamp(s.at7(2, 17))} nightly: exit 0: ${URL(11)}`)
     s.runRow(11, HEAD, 'completed')
-    s.statuses(HEAD, full({ 'report-linux': ['nightly-ci/report-linux', 'failure', link, 'failed on titan'] }))
+    s.statuses(HEAD, full({ mobile: ['nightly-ci/mobile', 'failure', link, 'failed on ci-runner'] }))
     s.check(undefined, ON)
     expect(notTested(s)).toEqual([])
   })
@@ -669,7 +669,7 @@ describe('ci-runner.sh nightly-check: a lane that was not tested is named (CI_NI
     const s = setup()
     s.log(`${stamp(s.at7(2, 17))} nightly: exit 0: ${URL(11)}`)
     s.runRow(11, HEAD, 'completed')
-    s.statuses(HEAD, [['nightly-ci/report-linux', 'error', `${URL(5)}/attempts/1#lemnos`, NT], ...full()])
+    s.statuses(HEAD, [['nightly-ci/mobile', 'error', `${URL(5)}/attempts/1#lemnos`, NT], ...full()])
     s.check(undefined, ON)
     expect(notTested(s)).toEqual([])
   })
@@ -680,13 +680,13 @@ describe('ci-runner.sh nightly-check: a lane that was not tested is named (CI_NI
     s.runRow(11, HEAD, 'completed')
     s.statuses(
       HEAD,
-      full().filter((r) => !String(r[0]).startsWith('nightly-ci/report-')),
+      full().filter((r) => !['nightly-ci/mobile', 'nightly-ci/check'].includes(String(r[0]))),
     )
     s.check(undefined, ON)
     const text = textOf(s)
-    expect(text).toContain('nightly-ci/report-check (not tested: no status of this run')
-    expect(text).toContain('nightly-ci/report-linux (not tested: no status of this run')
-    expect(text).not.toContain('nightly-ci/mobile')
+    expect(text).toContain('nightly-ci/check (not tested: no status of this run')
+    expect(text).toContain('nightly-ci/mobile (not tested: no status of this run')
+    expect(text).not.toContain('nightly-ci/desktop')
   })
 
   it('issue 437: desktop is an expected lane too: no status of it (its job never ran) or one still pending is named, so the night is not quiet', () => {
@@ -719,7 +719,7 @@ describe('ci-runner.sh nightly-check: a lane that was not tested is named (CI_NI
     s.runRow(11, HEAD, 'in_progress', 'none')
     s.statuses(
       HEAD,
-      full().filter((r) => r[0] !== 'nightly-ci/report-linux'),
+      full().filter((r) => r[0] !== 'nightly-ci/mobile'),
     )
     const first = s.check(s.at7(7, 5), ON)
     expect(first.code).toBe(0)
@@ -728,7 +728,7 @@ describe('ci-runner.sh nightly-check: a lane that was not tested is named (CI_NI
     expect(marks.filter((f) => f.startsWith('nightly-'))).toEqual([]) // and the nightly's morning is not marked done (a hostile night with no run may be)
     s.runRow(11, HEAD, 'completed')
     s.check(s.at7(8, 30), ON)
-    expect(textOf(s)).toContain('nightly-ci/report-linux (not tested: no status of this run')
+    expect(textOf(s)).toContain('nightly-ci/mobile (not tested: no status of this run')
     s.check(s.at7(9, 0), ON) // once per morning, as before
     expect(notTested(s)).toHaveLength(1)
   })
@@ -751,16 +751,14 @@ describe('ci-runner.sh nightly-check: a lane that was not tested is named (CI_NI
     s.runRow(11, HEAD, 'in_progress', 'none')
     s.statuses(
       HEAD,
-      full({ desktop: ['nightly-ci/desktop', 'pending', link, 'running'] }).filter(
-        (r) => r[0] !== 'nightly-ci/report-linux',
-      ),
+      full({ desktop: ['nightly-ci/desktop', 'pending', link, 'running'] }).filter((r) => r[0] !== 'nightly-ci/mobile'),
     )
     const env = { ...ON, CI_NIGHTLY_GRACE_S: '3600' }
     s.check(s.at7(7, 5), env)
     expect(notTested(s)).toEqual([])
     s.check(s.at7(8, 30), env)
     const text = textOf(s)
-    expect(text).toContain('nightly-ci/report-linux (not tested: no status of this run')
+    expect(text).toContain('nightly-ci/mobile (not tested: no status of this run')
     expect(text).toContain('nightly-ci/desktop (not tested: still pending after the run ended)')
     expect(existsSync(join(s.cache, 'nightly-check'))).toBe(true)
   })

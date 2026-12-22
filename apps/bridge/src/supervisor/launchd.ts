@@ -274,7 +274,7 @@ export async function cmdSuperviseLaunchd(
   const replace = flags.includes('--replace')
   const app = flags.includes('--app')
   if ((deps.platform ?? process.platform) !== 'darwin') {
-    io.err('talos-app supervise launchd: LaunchAgents are a Mac thing (on Linux use: talos-app supervise unit)')
+    io.err('talos-app supervise launchd: LaunchAgents are a Mac thing')
     return 1
   }
   const userHome = deps.userHome ?? env.userHome ?? homedir()

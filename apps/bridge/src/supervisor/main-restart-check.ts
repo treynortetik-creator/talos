@@ -73,7 +73,7 @@ export type CheckInputs = {
   agentDirExists: boolean
   /** The launch passes `--dangerously-load-development-channels` (so a start shows the warning the guard answers). */
   devChannels: boolean
-  /** Root's launch approval holds for the launch as configured now (launch-approval.ts). */
+  /** Root's launch approval holds for the launch as configured now (never, on a Mac). */
   approved: boolean
   /** The channels the launch passes. */
   launchChannels: readonly string[]

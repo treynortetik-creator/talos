@@ -69,6 +69,8 @@ export type UndoPointRow = {
   why: string | null
   /** JSON list of the files the point left out for having a second name; null/absent when none. */
   linked_json?: string | null
+  /** 1 when the point was taken by a Talos that records every file it could not save in linked_json. */
+  omits_recorded?: number | null
 }
 
 export type PruneOpts = {
@@ -84,7 +86,7 @@ export type PruneOpts = {
 }
 
 const COLS =
-  'message_id, thread_id, turn, kind, root, ref, commit_id, path, state, created_at, ignored_json, why, linked_json'
+  'message_id, thread_id, turn, kind, root, ref, commit_id, path, state, created_at, ignored_json, why, linked_json, omits_recorded'
 
 export class UndoPoints {
   constructor(private readonly db: Database) {
@@ -95,6 +97,8 @@ export class UndoPoints {
     addColumnIfMissing(db, 'undo_points', 'why', 'TEXT')
     // the files a point left out because they have a second name (snapshot.ts withSecondName): JSON list, null when none
     addColumnIfMissing(db, 'undo_points', 'linked_json', 'TEXT')
+    // set on every ready point from now on: without it, a null linked_json does not say that nothing was left out
+    addColumnIfMissing(db, 'undo_points', 'omits_recorded', 'INTEGER')
   }
 
   /**
@@ -114,7 +118,7 @@ export class UndoPoints {
       .join(', ')
     this.db
       .query(
-        `INSERT INTO undo_points (${COLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO undo_points (${COLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(message_id) DO UPDATE SET ${set}
          WHERE ? OR excluded.state = 'ready' OR undo_points.state != 'ready'`,
       )
@@ -135,6 +139,7 @@ export class UndoPoints {
           : null,
         s.state === 'not_saved' && (s.why === NAMES_DIFFER || s.show) ? s.why : null, // only a reason the card names
         ready && s.linked?.length ? JSON.stringify(s.linked) : null,
+        ready ? 1 : null,
         opts.replace ? 1 : 0,
       )
   }

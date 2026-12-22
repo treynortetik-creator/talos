@@ -2,7 +2,7 @@
 // recorded, or after the 5 s hold; a point that came too late is thrown away and the row says not_saved; a failure never
 // blocks. Points for one thread are taken, recorded and pruned one at a time, so a prune never removes a fresh copy.
 import { Database } from 'bun:sqlite'
-import { afterAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import {
   existsSync,
@@ -23,9 +23,18 @@ import { nullLogger } from '../src/log.ts'
 import { processStartTime } from '../src/proc-identity.ts'
 import { RestoringRoots } from '../src/undo/busy.ts'
 import { sweepFreshCopies, UndoPoints } from '../src/undo/points.ts'
+import { UNDO_DELETES } from '../src/undo/restore.ts'
 import { UNDO_HOLD_MS, UndoService } from '../src/undo/service.ts'
 import { type Snapshot, type SnapshotOpts, snapshotFolder } from '../src/undo/snapshot.ts'
 import { StoreLock } from '../src/undo/store-lock.ts'
+
+// deleting in an undo is off (undo-no-delete.test.ts); these tests cover how it judges a file for when it is back (#2186)
+beforeAll(() => {
+  UNDO_DELETES.on = true
+})
+afterAll(() => {
+  UNDO_DELETES.on = false
+})
 
 const root = mkdtempSync(join(tmpdir(), 'talos-undo-service-'))
 afterAll(() => rmSync(root, { recursive: true, force: true }))

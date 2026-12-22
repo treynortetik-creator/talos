@@ -3,7 +3,8 @@ import { unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { AGENT_REQUEST_MIN_GAP_MS, AgentConfig } from '@talos-app/protocol'
 import { readJsonFile } from '../fsutil.ts'
-import { isUsageLimit, MAIN_ERROR_LINE, type UsageLimitHit } from '../router/stop-reason-words.ts'
+import { ownerZone } from '../router/owner-zone.ts'
+import { hitForResult, isUsageLimit, MAIN_ERROR_LINE, type UsageLimitHit } from '../router/stop-reason-words.ts'
 import type { MainAsks } from '../sdk-thread/main-asks.ts'
 import type { SdkMessage, SdkQuery } from '../sdk-thread/port.ts'
 import { readSmallFile } from '../small-file.ts'
@@ -82,10 +83,23 @@ type Result = SdkMessage & {
   errors?: unknown
   stop_reason?: unknown
 }
+/** What a result's usage-limit line needs: the hit it may name (stop-reason-words.ts hitForResult), the time, and the owner's zone from config.json. */
+export function resultLimit(
+  msg: SdkMessage,
+  turnHit: UsageLimitHit | undefined,
+  remembered: UsageLimitHit | undefined,
+  nowMs: number,
+  home: string,
+): { hit?: UsageLimitHit; nowMs: number; zone?: string } {
+  const hit = hitForResult(msg as { result?: unknown; errors?: unknown }, turnHit, remembered, nowMs)
+  const zone = ownerZone(home)
+  return { ...(hit ? { hit } : {}), nowMs, ...(zone ? { zone } : {}) }
+}
+
 /** An explicit abort wins even in a success envelope. Only fixed owner-facing words leave the trace. */
 export function mainResultLine(
   r: Result,
-  limit?: { hit?: UsageLimitHit; nowMs: number },
+  limit?: { hit?: UsageLimitHit; nowMs: number; zone?: string },
   signInTold = false,
 ): string | undefined {
   if (signInTold) return // the sign-in line is the owner's one line for this turn
@@ -101,7 +115,7 @@ export function mainResultLine(
   if (r.stop_reason === 'refusal') return MAIN_ERROR_LINE.refusal
   if (r.api_error_status === 429 || /rate.limit|usage limit/.test(errors))
     return isUsageLimit(r as { result?: unknown; errors?: unknown }, limit?.hit) || /usage limit/.test(errors)
-      ? MAIN_ERROR_LINE.usage(limit?.hit, limit?.nowMs ?? 0)
+      ? MAIN_ERROR_LINE.usage(limit?.hit, limit?.nowMs ?? 0, limit?.zone)
       : MAIN_ERROR_LINE.rate
   if (r.api_error_status === 529 || /overload/.test(errors)) return MAIN_ERROR_LINE.servers
   if (reason === 'blocking_limit' || reason === 'prompt_too_long' || /prompt too long|context window/.test(errors))

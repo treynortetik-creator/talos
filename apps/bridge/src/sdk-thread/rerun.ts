@@ -55,16 +55,19 @@ export function readTurn(raw: unknown): TurnRecord | null {
     : null
 }
 
-/** Does this stream message show a tool call: a finished assistant message with a tool_use block, or one that has begun to stream? */
+/** A tool call block: a client `tool_use` or a server-side one (`server_tool_use`, e.g. web search) already ran or is running. */
+const isToolBlock = (t: unknown): boolean => t === 'tool_use' || t === 'server_tool_use'
+
+/** Does this stream message show a tool call: a finished assistant message with a tool_use or server_tool_use block, or one that has begun to stream? */
 export function showsToolUse(m: SdkMessage): boolean {
   if (m.parent_tool_use_id != null) return false
   if (m.type === 'assistant') {
     const c = (m.message as { content?: unknown } | undefined)?.content
-    return Array.isArray(c) && c.some((b) => (b as { type?: unknown } | null)?.type === 'tool_use')
+    return Array.isArray(c) && c.some((b) => isToolBlock((b as { type?: unknown } | null)?.type))
   }
   if (m.type === 'stream_event') {
     const b = (m.event as { type?: unknown; content_block?: { type?: unknown } } | undefined)?.content_block
-    return (m.event as { type?: unknown } | undefined)?.type === 'content_block_start' && b?.type === 'tool_use'
+    return (m.event as { type?: unknown } | undefined)?.type === 'content_block_start' && isToolBlock(b?.type)
   }
   return false
 }

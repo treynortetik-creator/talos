@@ -240,7 +240,7 @@ export type SocketCtx = {
   applyInboxPatch: (eventId: string, patch: InboxPatch) => void
   saveInboxQueue: () => Promise<void>
   /** An `inbox.update` for an item not listed here: asks the relay for the lists when it may belong in one. */
-  refreshUnlisted: (state: InboxItemT['state']) => Promise<void>
+  refreshUnlisted: (state: InboxItemT['state'] | undefined) => Promise<void>
   flushInbox: () => void
   inboxSettled: (frameId: string, outcome?: InboxOutcome) => boolean
   inboxSocketGone: (sock: WebSocket | null) => void

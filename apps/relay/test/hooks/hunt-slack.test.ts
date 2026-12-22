@@ -242,7 +242,7 @@ describe('hunt: Slack bot connection moved to another bot app', () => {
       expect(res.status).toBe(200)
     }
     const r = reasons(bot.id)
-    expect(r.filter((x) => x === 'other_bot')).toHaveLength(600) // the drop cap
+    expect(r.filter((x) => x === 'other_bot')).toHaveLength(1) // 600 refusals (the drop cap), counted in one row
     expect(r.filter((x) => x === 'over_limit')).toHaveLength(1) // then one row a minute
     expect(drain(limiter, 'hook_conn', bot.id)).toBe(119) // only the learning delivery was charged
   })

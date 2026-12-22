@@ -4,7 +4,6 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { JwkP256T, MainLaunchConfig, PtyHost } from '@talos-app/protocol'
 import { postSystemRow } from '../system-post.ts'
-import { launchIsApproved } from './launch-approval.ts'
 import { buildLaunchEnv, processEnv } from './launch-env.ts'
 import type { LoginEnvCache } from './login-env.ts'
 import type { MainSupervisor } from './main.ts'
@@ -45,14 +44,13 @@ type RestartInputsDeps = {
   readCfg: () => MainLaunchConfig | { error: string }
   main: Pick<MainSupervisor, 'status' | 'launchEnv'>
   host: Pick<PtyHost, 'clientActivities'>
-  configPath: string
   resolveClaude: (claudePath: string, env: Record<string, string>) => string | null
   env: () => Record<string, string>
   /** The environment Main's own start looks for claude in (the login shell's PATH), or null while none is known. */
   claudeEnv?: (c: MainLaunchConfig) => Record<string, string> | null
 }
 
-/** The reasons' inputs this supervisor reads itself (config, approval, claude, the pane's clients). */
+/** The reasons' inputs this supervisor reads itself (config, claude, the pane's clients). */
 export async function restartInputs(o: RestartInputsDeps): ReturnType<RestartActorDeps['inputs']> {
   const c = o.readCfg()
   const started = o.main.launchEnv()
@@ -76,7 +74,7 @@ export async function restartInputs(o: RestartInputsDeps): ReturnType<RestartAct
     configOk: true,
     agentDirExists: existsSync(c.agentDir),
     devChannels: c.runtime !== 'sdk' && c.args.includes(DEV_FLAG),
-    approved: launchIsApproved(o.configPath, o.readCfg, c).ok,
+    approved: false, // no launch is root-approved here
     launchChannels: launchChannels(c.args),
     // the PATH Main starts with, not the service's own (systemd's is bare: a claude under ~/.local/bin reads as gone)
     claudeFound: o.resolveClaude(c.claudePath, o.claudeEnv?.(c) ?? o.env()) !== null,
@@ -93,7 +91,6 @@ export function restartActorWiring(o: {
   main: Pick<MainSupervisor, 'status' | 'launchEnv' | 'start' | 'stop'>
   host: Pick<PtyHost, 'clientActivities'>
   stoppedFlag: string
-  configPath: string
   readConfig: (home: string, userHome: string) => MainLaunchConfig | { error: string }
   resolveClaude: (claudePath: string, env: Record<string, string>) => string | null
   loginEnv: Pick<LoginEnvCache, 'current'> // the login shell's environment, as Main's start reads it (null until read)
@@ -115,7 +112,6 @@ export function restartActorWiring(o: {
         readCfg,
         main: o.main,
         host: o.host,
-        configPath: o.configPath,
         resolveClaude: o.resolveClaude,
         env: processEnv,
         // claude is looked for on the PATH Main starts with (the login shell's), not this service's bare one

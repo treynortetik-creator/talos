@@ -79,7 +79,7 @@ export class QuietWatch {
       if (n?.meta.trust !== 'owner') continue
       if (!dedicated(c.thread_id)) continue
       const e = file.threads[c.thread_id]
-      // a turn in progress is not "quiet": the repo's rule is state busy OR a turn start recorded (cut-turn-wiring.ts, update-check.ts), because
+      // a turn in progress is not "quiet": the repo's rule is state busy OR a turn start recorded (cut-turn-wiring.ts), because
       // a pane whose screen has not changed for a while still reads `live` in the middle of a long step
       if (!e || e.state !== 'live' || e.turn_started_at || e.needs_you || e.dialog || e.limit_wait) continue
       const active = e.last_active_at ? Date.parse(e.last_active_at) : Number.NaN

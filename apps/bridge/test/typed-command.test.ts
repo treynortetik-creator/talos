@@ -277,6 +277,57 @@ describe('type_command: the bridge types a built-in into the live pane', () => {
     expect(reply.message.actions).toEqual([{ kind: 'open_terminal', thread: 'general' }])
   })
 
+  /** Two commands, the first interactive: `screenAt(n)` is the coloured screen n reads after the first Enter. */
+  async function interactiveThenCompact(screenAt: (n: number) => string[]) {
+    const pane = fakePane({ rows: ['idle'] }, () => ['idle'])
+    let reads = 0
+    let enterAt = -1
+    let readsAtSecond = -1
+    const t = setup({
+      ...pane.io,
+      write: async (s, id, bytes) => {
+        const ok = await pane.io.write(s, id, bytes)
+        if (bytes[0] === 0x0d && enterAt < 0) enterAt = reads
+        if (new TextDecoder().decode(bytes) === '/compact') readsAtSecond = reads
+        return ok
+      },
+      captureEscaped: async () => {
+        reads++
+        return enterAt >= 0 ? screenAt(reads - enterAt) : [...IDLE]
+      },
+    })
+    t.run({ command: 'config' })
+    t.run({ command: 'compact' })
+    await waitFor(() => pane.writes.length >= 3, 4000, 'the second command typed')
+    return { pane, readsAfterEnter: readsAtSecond - enterAt }
+  }
+
+  test('an interactive built-in keeps the pane until its menu has drawn: the next command does not type into it (#1947)', async () => {
+    // the TUI draws its menu on the third read after the Enter: until then the screen is still the empty idle box
+    const { pane, readsAfterEnter } = await interactiveThenCompact((n) => (n === 3 ? [...MENU] : [...IDLE]))
+    // the menu is on screen for the third read only (the owner dismisses it): the second line goes in after that read
+    expect(readsAfterEnter).toBeGreaterThanOrEqual(4)
+    expect(pane.writes.slice(0, 2)).toEqual(['/config', '\r'])
+    expect(pane.writes[2]).toBe('/compact')
+  })
+
+  test('the echoed command is not the menu: the pane stays taken until the menu itself has drawn (#1947)', async () => {
+    // the echo row shows at once with an empty idle box; the menu is up on the fifth read only
+    const echoed = ['> /config', ...IDLE]
+    const { readsAfterEnter } = await interactiveThenCompact((n) => (n < 5 ? echoed : n === 5 ? [...MENU] : [...IDLE]))
+    expect(readsAfterEnter).toBeGreaterThanOrEqual(6)
+  })
+
+  test.each([
+    ['our own line still in the box', DRAFT],
+    ['a blank screen', IDLE.map(() => '')],
+  ])('%s is not the menu: the pane stays taken until the menu itself has drawn (#1947)', async (_name, first) => {
+    const { readsAfterEnter } = await interactiveThenCompact((n) =>
+      n === 1 ? [...first] : n === 5 ? [...MENU] : [...IDLE],
+    )
+    expect(readsAfterEnter).toBeGreaterThanOrEqual(6)
+  })
+
   test('no live pane (or no tmux at all): the plain words, nothing typed', async () => {
     const pane = fakePane({ rows: [], live: [] }, () => [])
     for (const io of [pane.io, undefined]) {

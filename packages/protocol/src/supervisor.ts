@@ -1,7 +1,7 @@
 // The supervisor contract: what a supervisor (the program that keeps Main and the thread sessions running, answers the
-// development-channel warning and publishes workers.json) must do, written once for every platform. The Mac app's Swift
-// supervisor is the reference implementation today; the TypeScript supervisor for Linux (and Windows, through WSL2) implements
-// this, and the Mac can move onto the same interfaces later.
+// development-channel warning and publishes workers.json) must do. The Mac app's Swift
+// supervisor is the reference implementation today; the bridge's TypeScript supervisor (apps/bridge/src/supervisor) uses this
+// contract too.
 //
 // Types and constants only, no runtime: this package also runs in the browser. The on-disk and socket formats this contract
 // relies on are defined where they already live and are only referenced here:
@@ -137,8 +137,7 @@ export interface PtyHost {
 }
 
 /**
- * The command an owner types to watch a session: `tmux -L talos -f <conf> -u attach-session -t =<session>`. On WSL a Windows
- * terminal runs it through `wslViewerArgv`.
+ * The command an owner types to watch a session: `tmux -L talos -f <conf> -u attach-session -t =<session>`.
  */
 export const viewerArgv = (conf: string, session: string) => [
   'tmux',
@@ -150,15 +149,6 @@ export const viewerArgv = (conf: string, session: string) => [
   'attach-session',
   '-t',
   `=${session}`,
-]
-
-/** The same viewer started from Windows: `wsl.exe -d <distro> -- tmux ...`. */
-export const wslViewerArgv = (distro: string, conf: string, session: string) => [
-  'wsl.exe',
-  '-d',
-  distro,
-  '--',
-  ...viewerArgv(conf, session),
 ]
 
 // ---- 2. Main ----------------------------------------------------------------------------------------------------------------
@@ -342,8 +332,8 @@ export interface MainLaunchConfig {
   /** The owner's switch for thread sessions (`workers` in supervisor.json): false sends every thread to Main, and this
    * supervisor says it hosts none (workers_supported: false). Absent: on. */
   workers?: boolean
-  /** `conversationSeen` (`session.conversation_seen` in the owner's settings file, desktop.json on the Mac and supervisor.json
-   * on Linux): this id has had a conversation (its transcript was seen). It is then always resumed: a missing transcript means resume, never a new start. */
+  /** `conversationSeen` (`session.conversation_seen` in the owner's settings file, desktop.json or supervisor.json): this id has had a conversation
+   * (its transcript was seen). It is then always resumed: a missing transcript means resume, never a new start. */
   session: { id: string | null; previousIds: string[]; conversationSeen?: boolean }
 }
 
@@ -500,7 +490,7 @@ export interface AutoConfirmInputs {
   screen: DevChannelScreen | null
   launchChannels: string[]
   sealVerified: boolean
-  /** ms on a clock that does not count sleep: macOS CLOCK_UPTIME_RAW, Linux CLOCK_MONOTONIC. */
+  /** ms on a clock that does not count sleep: macOS CLOCK_UPTIME_RAW. */
   sinceSpawnMs: number
   sinceClientKeyMs: number | null
   startKind: 'cold' | 'crash_restart'
@@ -515,10 +505,9 @@ export const AUTO_CONFIRM = {
 } as const
 
 /**
- * The kinds a supervisor raises as a card or a popup (DialogKind). On the Mac, dev_channels is the one Main kind it may
- * auto-answer. On Linux and WSL (no terminal at all), Main's first start may also answer trust and mcp_consent, and the theme
- * picker, only for the root-approved launch, the install's folder and exactly talos-app (apps/bridge/src/supervisor/first-start.ts).
- * REVIEW (Mac): the Mac shows those to the owner; nothing changes there unless a no-terminal Mac install is wanted.
+ * The kinds a supervisor raises as a card or a popup (DialogKind). The Mac app's supervisor may auto-answer one Main kind,
+ * dev_channels, and shows the rest to the owner. The TypeScript supervisor's first start, with nobody at the pane, has its own
+ * narrow rules for a few more screens (apps/bridge/src/supervisor/first-start.ts).
  */
 export const SUPERVISOR_DIALOG_KINDS: readonly DialogKindT[] = [
   'trust',
@@ -540,12 +529,10 @@ export const LAUNCH_SEAL_SECRET = { service: 'com.talos.app.launch-seal', accoun
 // ---- 5. Secrets ---------------------------------------------------------------------------------------------------------------
 
 /**
- * Where the supervisor and the bridge keep secrets (the launch-seal key; the bridge's MCP OAuth tokens). One interface, three
- * backends: the macOS login Keychain (SecItem in the app; the bridge drives `/usr/bin/security`), the freedesktop Secret Service (`secret-tool`, libsecret: GNOME
- * Keyring, KWallet), and a 0600 file under the Talos config folder when neither exists (a headless WSL box). The file backend is
- * weaker (anything running as the owner can read it) and says so: `strength` is shown by doctor. On WSL the file is the only
- * backend that works headless (no Secret Service there), and only on the Linux disk: a file under /mnt/<drive> has no real
- * mode bits, so the store refuses one (`PlatformFacts.pathIssue`).
+ * Where the supervisor and the bridge keep secrets (the launch-seal key; the bridge's MCP OAuth tokens). One interface; on the
+ * Mac it is the login Keychain (SecItem in the app; the bridge drives `/usr/bin/security`), always. Off macOS, until that code is
+ * removed, the bridge uses the Secret Service, or a 0600 file under the Talos config folder, which is weaker (anything running as
+ * the owner can read it): `strength` tells them apart.
  */
 export type SecretBackend = 'macos_keychain' | 'secret_service' | 'file_0600'
 
@@ -571,8 +558,7 @@ export interface SecretStore {
 /** The events a supervisor tells the owner about on the machine itself (the phone hears through `talos-app post`). */
 /**
  * Each notice's tag (one live notification per tag: a new one replaces it) and whether it is quiet. Quiet means NO SOUND only:
- * the banner always shows (a restart after a crash, a setup put back, must never pass unseen). notify-send: low urgency, no
- * sound hint; never skip the notification.
+ * the banner always shows (a restart after a crash, a setup put back, must never pass unseen). Never skip the notification.
  */
 export const SUPERVISOR_NOTICES = {
   needs_you: { tag: 'sup:needs_you', quiet: false },
@@ -589,8 +575,7 @@ export const SUPERVISOR_NOTICES = {
 export type SupervisorNoticeT = keyof typeof SUPERVISOR_NOTICES
 
 /**
- * Desktop notifications: UNUserNotificationCenter on the Mac, notify-send / org.freedesktop.Notifications on Linux, and on WSL
- * a Windows toast through `powershell.exe` (PlatformFacts.windowsInterop), or nothing when interop is off. Rate-limited and silent in the owner's quiet window. A notification
+ * Desktop notifications (UNUserNotificationCenter on the Mac). Rate-limited and silent in the owner's quiet window. A notification
  * is a nudge only: an answer to a dialog never comes from a notification action, only from a verified card or popup click.
  */
 export interface Notifier {
@@ -599,13 +584,8 @@ export interface Notifier {
 
 // ---- 7. The rest of the platform ---------------------------------------------------------------------------------------------
 
-/**
- * Starts the supervisor at login. One part on the Mac (SMAppService) and on Linux (a systemd user unit,
- * `systemctl --user enable`, plus `loginctl enable-linger` so it runs without a desktop session). Two on WSL: that same user
- * unit with linger inside the distro, AND a Windows logon task running `wsl.exe -d <distro> --exec <keepalive>`, without which
- * the VM neither boots at logon nor stays up once idle. `enabled` is true only when every part is.
- */
-export type LoginStartPart = 'smappservice' | 'systemd_user' | 'linger' | 'windows_logon_task'
+/** Starts the supervisor at login: one part on the Mac (SMAppService). `enabled` is true only when every part is. */
+export type LoginStartPart = 'smappservice'
 export interface LoginStart {
   readonly parts: readonly LoginStartPart[]
   enabled(): Promise<boolean>
@@ -614,11 +594,8 @@ export interface LoginStart {
   setEnabled(on: boolean): Promise<void>
 }
 
-/**
- * Keeps the machine awake while on AC power when the owner asked: an IOPMAssertion on the Mac, `systemd-inhibit` on Linux, and
- * on WSL a Windows-side hold (SetThreadExecutionState through `powershell.exe`): nothing inside the VM can stop Windows sleeping.
- */
-export type KeepAwakeBackend = 'iopm' | 'systemd_inhibit' | 'windows_execution_state'
+/** Keeps the machine awake while on AC power when the owner asked: an IOPMAssertion. */
+export type KeepAwakeBackend = 'iopm'
 export interface KeepAwake {
   readonly backend: KeepAwakeBackend
   hold(reason: string): Promise<void>

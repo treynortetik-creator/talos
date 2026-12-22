@@ -2,7 +2,7 @@
 // hard-link it into its folder, and the bridge (not sandboxed) would then store the bytes where the turn can read them back.
 // Known gap, not tested here: a link made after the check and before add/cp runs (FOLLOWUPS SNAPSHOT-HARDLINK-RACE).
 import { Database } from 'bun:sqlite'
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import {
   existsSync,
@@ -18,8 +18,16 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { UndoPoints } from '../src/undo/points.ts'
-import { applyRestore, planRestore, type TrustCache } from '../src/undo/restore.ts'
+import { applyRestore, planRestore, type TrustCache, UNDO_DELETES } from '../src/undo/restore.ts'
 import { snapshotFolder } from '../src/undo/snapshot.ts'
+
+// deleting in an undo is off (undo-no-delete.test.ts); these tests cover how it judges a file for when it is back (#2186)
+beforeAll(() => {
+  UNDO_DELETES.on = true
+})
+afterAll(() => {
+  UNDO_DELETES.on = false
+})
 
 const root = mkdtempSync(join(tmpdir(), 'talos-undo-hl-'))
 afterAll(() => rmSync(root, { recursive: true, force: true }))

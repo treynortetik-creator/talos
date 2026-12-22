@@ -997,6 +997,25 @@ describe('an attachment that could not be given to the session', () => {
 // ---- review of part A: the re-wake, the retry copy, an expiry the owner never made ----------------------------------------------------
 
 describe('Keep waiting on a message parked while the session was busy', () => {
+  test('Keep waiting, then the thread is switched off: the message gets a new card with Drop it', async () => {
+    await hub()
+    const c = await parked()
+    await tap(c, 'kill') // Keep waiting
+    await pump(() => expect(ended(c.id)?.result?.text).toBe('Waiting for Trip.'), 4_000)
+    ctx().config.update((cf) => ({
+      ...cf,
+      threads: cf.threads.map((x) => (x.id === 'trip' ? { ...x, session: 'shared' as const } : x)),
+    }))
+    ;(h as Harness).bridge.optionCTick()
+    await idle()
+    clock.jump(24 * HOUR + 1_000)
+    workers()
+    ;(h as Harness).bridge.optionCTick()
+    await pump(() => expect(cards().length).toBeGreaterThan(1), 6_000).catch(() => {})
+    expect(cards()).toHaveLength(2)
+    expect((cards()[1] as CardT).kill_label).toBe('Drop it')
+  })
+
   test('the one fresh wake of the recovery is not spent while the session is busy: it comes once, when the session is free', async () => {
     await hub({ quiet: true })
     workers('busy', {})

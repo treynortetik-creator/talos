@@ -376,7 +376,7 @@ if [ "$KIND" = command ] && [ -f "$RAN" ]; then tail -n 40 "$LOG" > "$REPORT" 2>
 if [ -f "$RAN" ]; then
   echo "$(date '+%F %T') OK $id rc=$rc"
   chx notice "$id" "$D" "$LOG" "$REPORT" ok 2>&1 || true
-  chx disable-once "$id" 2>&1 || true     # one-shot jobs switch themselves off
+  chx disable-once "$id" "$D" 2>&1 || true     # one-shot jobs switch themselves off
   if [ "$MODE" = "always" ]; then
     body=""; [ -f "$REPORT" ] && body="$(head -c 700 "$REPORT")"
     notify job_ok "Chronos: $id finished.${body:+ }$body"

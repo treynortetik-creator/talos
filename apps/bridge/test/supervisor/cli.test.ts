@@ -41,7 +41,6 @@ import {
   stopMarkerKind,
   stopMarkerText,
   superviseHost,
-  systemdUnit,
   TMUX_CONF,
   takeLock,
 } from '../../src/supervisor/cli.ts'
@@ -199,20 +198,6 @@ describe('the rest', () => {
       }
     },
   )
-  it('the systemd unit keeps Main alive across supervisor restarts (KillMode=process) and quotes its paths', () => {
-    const u = systemdUnit(
-      '/home/alex/.bun/bin/bun',
-      '/home/alex/talos app/apps/bridge/src/cli.ts',
-      '/home/alex/.config/talos/app',
-    )
-    expect(u).toContain('KillMode=process')
-    expect(u).toContain('RestartPreventExitStatus=3') // a refused second supervisor is not respawned
-    expect(u).toContain('ExecStart="/home/alex/.bun/bin/bun" "/home/alex/talos app/apps/bridge/src/cli.ts" supervise')
-    expect(u).toContain('Environment=TALOS_APP_HOME="/home/alex/.config/talos/app"')
-    expect(u).toContain('WantedBy=default.target')
-    // systemd expands % and $ in these values: doubled
-    expect(systemdUnit('/b', '/x/100%/$HOME/cli.ts', '/h')).toContain('"/x/100%%/$$HOME/cli.ts"')
-  })
   it('finds a program on PATH, and takes an absolute path only when it is an executable file', () => {
     const d = tmp()
     mkdirSync(join(d, 'bin'))
@@ -367,8 +352,8 @@ describe('a conversation was seen (session.conversation_seen, the Mac’s name)'
 })
 
 // P3d3: the commands the thread-session notices name. restart-thread goes through the running supervisor's own path (a control
-// wake); attach is the tmux command onto the thread's session.
-describe('supervise restart-thread and attach', () => {
+// wake).
+describe('supervise restart-thread', () => {
   const io = (sleep = (ms: number) => Bun.sleep(ms)) => {
     const out: string[] = []
     const err: string[] = []
@@ -794,84 +779,6 @@ describe('supervise restart-thread and attach', () => {
     expect(existsSync(join(w.home, 'workers', 'general', 'control'))).toBe(false)
     releaseLock(w.home)
   })
-  it('attach --print is the tmux command onto the thread’s own session, on this supervisor’s config', async () => {
-    const w = world()
-    const c = io()
-    expect(await cmdSupervise(w.env, ['attach', 'trip', '--print'], c.io)).toBe(0)
-    expect(c.out[0]).toContain('attach-session -t =t-trip')
-    expect(c.out[0]).toContain(join(w.home, SUPERVISOR_FILES.tmuxConf))
-    expect(await cmdSupervise(w.env, ['attach', 'Not A Thread'], io().io)).toBe(2)
-  })
-  // the Windows tray's "Open a thread's session" (apps/windows/tray.ps1): the list it shows, and the window it opens
-  it('threads --json: only threads with a session of their own, by their cleaned name, none running without a session', async () => {
-    const w = world()
-    const cfg = JSON.parse(readFileSync(join(w.home, 'config.json'), 'utf8'))
-    cfg.threads[2].name = 'Trip\u0007 to\u001b[31m Rome' // control characters never reach the tray's menu
-    cfg.threads.push({ id: 'plain', kind: 'user', session: 'dedicated' }) // no name: its id
-    writeFileSync(join(w.home, 'config.json'), JSON.stringify(cfg))
-    const c = io()
-    const before = process.env.TALOS_SUPERVISOR_TMUX_SOCKET
-    process.env.TALOS_SUPERVISOR_TMUX_SOCKET = testTmuxSocket(`none-${process.pid}`) // a socket with no server: nothing is running
-    try {
-      expect(await cmdSupervise(w.env, ['threads', '--json'], c.io)).toBe(0)
-    } finally {
-      if (before === undefined) delete process.env.TALOS_SUPERVISOR_TMUX_SOCKET
-      else process.env.TALOS_SUPERVISOR_TMUX_SOCKET = before
-    }
-    expect(JSON.parse(c.out[0] as string)).toEqual({
-      threads: [
-        { id: 'trip', name: 'Trip to[31m Rome', running: false },
-        { id: 'plain', name: 'plain', running: false },
-      ],
-    })
-    expect(await cmdSupervise(w.env, ['threads'], io().io)).toBe(2) // --json is its only form
-    writeFileSync(join(w.home, 'config.json'), '{not json')
-    const bad = io()
-    expect(await cmdSupervise(w.env, ['threads', '--json'], bad.io)).toBe(1)
-    expect(bad.err.join('\n')).toContain('the thread list cannot be read')
-  })
-  it.skipIf(!Bun.which('tmux'))('threads --json says running for a thread whose tmux session is there', async () => {
-    const w = world()
-    const socket = testTmuxSocket(`thr-${process.pid}`)
-    const tmux = Bun.which('tmux') as string
-    const before = process.env.TALOS_SUPERVISOR_TMUX_SOCKET
-    process.env.TALOS_SUPERVISOR_TMUX_SOCKET = socket
-    Bun.spawnSync([tmux, '-L', socket, '-f', '/dev/null', 'new-session', '-d', '-s', 't-trip', 'sleep 30'])
-    try {
-      const c = io()
-      expect(await cmdSupervise(w.env, ['threads', '--json'], c.io)).toBe(0)
-      expect(JSON.parse(c.out[0] as string).threads).toEqual([{ id: 'trip', name: 'trip', running: true }])
-    } finally {
-      Bun.spawnSync([tmux, '-L', socket, 'kill-server'])
-      if (before === undefined) delete process.env.TALOS_SUPERVISOR_TMUX_SOCKET
-      else process.env.TALOS_SUPERVISOR_TMUX_SOCKET = before
-    }
-  })
-  // the "not running" line needs tmux there to ask; a Mac without tmux says so instead (the case above skips the same way)
-  it.skipIf(!Bun.which('tmux'))(
-    'attach --window: the name and how to leave first, and a thread with no session, or none running, says so',
-    async () => {
-      const w = world()
-      const before = process.env.TALOS_SUPERVISOR_TMUX_SOCKET
-      process.env.TALOS_SUPERVISOR_TMUX_SOCKET = testTmuxSocket(`none-${process.pid}`)
-      try {
-        let c = io()
-        expect(await cmdSupervise(w.env, ['attach', 'trip', '--window'], c.io)).toBe(1)
-        expect(c.out).toEqual([
-          'Talos — trip. To leave, close this window: the thread keeps running.',
-          "This thread's session is not running now.",
-        ])
-        c = io()
-        expect(await cmdSupervise(w.env, ['attach', 'general', '--window'], c.io)).toBe(1) // shared: no session of its own
-        expect(c.out).toEqual(['This thread has no session of its own, so there is nothing to open.'])
-        expect(await cmdSupervise(w.env, ['attach', 'trip', '--window', '--print'], io().io)).toBe(2)
-        expect(await cmdSupervise(w.env, ['attach', '../x', '--window'], io().io)).toBe(2)
-      } finally {
-        if (before === undefined) delete process.env.TALOS_SUPERVISOR_TMUX_SOCKET
-        else process.env.TALOS_SUPERVISOR_TMUX_SOCKET = before
-      }
-    },
-  )
 })
 
 // P3d3: the owner's switch for thread sessions, in supervisor.json

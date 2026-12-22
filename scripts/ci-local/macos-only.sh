@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # scripts/ci-local/macos-only.sh [repo]: every test file check runs that means something only (or partly) on macOS, one per line
-# as "<runner> <path>", the path repo-relative, sorted. With CI_TITAN_CHECK=on (docs/CI-MACHINES.md, "check on Titan") Titan's
-# Linux check skips them, so Lemnos runs them in its own check (job_check's subset), each through check's own runner:
+# as "<runner> <path>", the path repo-relative, sorted. check's bridge pile dealer (jobs-check.sh, macos_list) reads the bun lines, so
+# that a pile whose machine lacks the tool `macos` is dealt none of them; each line names the runner that takes the file:
 #   bun       the bridge's files (apps/bridge, bun's own names: apps/bridge/scripts/test-parallel.ts findTestFiles)
 #   vitest    the root Vitest projects' files (vitest.config.ts: each project's test folder, and all of scripts/)
 #   contract  the bridge's contract suite (apps/bridge/vitest.contract.config.ts: test-contract/**/*.vitest.ts)
-# Not a hand-kept list: every such file that names a macOS-only thing, by one grep. scripts/ci-local-check-titan.test.ts checks
+# Not a hand-kept list: every such file that names a macOS-only thing, by one grep. scripts/ci-local-macos-only.test.ts checks
 # this list against that grep over every file check runs (as Vitest and the bun runner list them), and fails on a file with a
 # darwin gate outside it.
 set -uo pipefail

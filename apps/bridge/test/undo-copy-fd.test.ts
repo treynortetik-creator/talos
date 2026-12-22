@@ -1,7 +1,7 @@
 // The fd-based copy of an undo point (#2111): what it keeps, what it leaves out, and that no bytes of a file with a second
 // name are read. The swap race itself is undo-copy-race.test.ts.
 import { Database } from 'bun:sqlite'
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import {
   chmodSync,
@@ -23,7 +23,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { notSavedBlock } from '../src/undo/card.ts'
 import { sweepFreshCopies, UndoPoints } from '../src/undo/points.ts'
+import { UNDO_DELETES } from '../src/undo/restore.ts'
 import { snapshotFolder } from '../src/undo/snapshot.ts'
+
+// deleting in an undo is off (undo-no-delete.test.ts); these tests cover how it judges a file for when it is back (#2186)
+beforeAll(() => {
+  UNDO_DELETES.on = true
+})
+afterAll(() => {
+  UNDO_DELETES.on = false
+})
 
 const root = mkdtempSync(join(tmpdir(), 'talos-undo-fd-'))
 afterAll(() => rmSync(root, { recursive: true, force: true }))

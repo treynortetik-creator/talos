@@ -28,7 +28,7 @@
 set -uo pipefail
 # Every file a job makes is changed only by its owner, whatever the runner's default: talos-ci's systemd user manager gave
 # its runner 0002, so the jobs' temp folders were group-writable and every rooted-kit check (rightly) refused them: 36 tests
-# red on Titan that pass everywhere else (the first check-titan shadow run, 58caeb6).
+# red on a runner whose default differs (found on the first Linux shadow run, 58caeb6).
 umask 022
 
 # The parts of this script live in scripts/ci-local/ beside it and are sourced below (the jobs' before any wait). All of them are checked here,
@@ -148,18 +148,6 @@ case "${CI_NIGHTLY:-}" in '' | 1) ;; *) echo "ci-local: CI_NIGHTLY is 1 or empty
 [ "${CI_RELEASE:-}" != 1 ] || FULL=1
 # CI_HOSTILE=1 (the hostile nightly): under hostile-ci/ instead, with the conditions of scripts/ci-local/hostile.sh
 case "${CI_HOSTILE:-}" in '' | 1) ;; *) echo "ci-local: CI_HOSTILE is 1 or empty, not '$CI_HOSTILE'" >&2; exit 64 ;; esac
-# CI_REMOTE_JOBS: the jobs another machine of the run posts (phase B: image on Titan, docs/CI-MACHINES.md). They are left out
-# here: not run, nothing posted, so this run never answers a context the other machine owns. The rest is a default run: its
-# skips are planned as before (a --jobs list would turn them off). If that machine does not answer, ci-runner.sh fallback takes
-# the job over in a run of its own.
-for _j in $(printf '%s' "${CI_REMOTE_JOBS:-}" | tr ',' ' '); do
-  case "$_j" in check | mod | image | desktop | mobile) ;; *) echo "ci-local: CI_REMOTE_JOBS holds the five jobs only (nyx has no remote dispatch yet), not '$_j'" >&2; exit 64 ;; esac
-done
-# CI_FALLBACK_NOTES: why this run answers a job for another machine (ci-runner.sh fallback), "job=note;job=note" with notes like
-# "titan did not answer"; each one ends that job's final status as " (fallback: <note>)".
-if [ -n "${CI_FALLBACK_NOTES:-}" ] && ! printf '%s' "$CI_FALLBACK_NOTES" | grep -Eqx '[a-z0-9-]+=[a-z0-9 -]+(;[a-z0-9-]+=[a-z0-9 -]+)*'; then
-  echo "ci-local: CI_FALLBACK_NOTES is job=note pairs joined by ;, not '$CI_FALLBACK_NOTES'" >&2; exit 64
-fi
 # CI_SHARD_TOOLS: the tools of the machine that runs each bridge shard, from the plan ("tmux|": shard 1's machine has tmux), so
 # every machine deals the same piles (test-parallel.ts --pile-tools; docs/CI-MACHINES.md, "Tools a test file needs").
 case "${CI_SHARD_TOOLS:-}" in *[!a-z,\|]*) echo "ci-local: CI_SHARD_TOOLS is tool lists joined by |, not '$CI_SHARD_TOOLS'" >&2; exit 64 ;; esac
@@ -204,7 +192,7 @@ fi
 if [ "$PRINT_JOBS" = 1 ]; then
   [ "$FULL" = 1 ] && [ -n "$PRINT_SHA" ] && [ "$QUICK$JOBS_ARG" = 00 ] || { echo "ci-local: usage: ci-local.sh --print-jobs --full <sha>" >&2; exit 64; }
   cd "$ROOT" && SHA="$(git rev-parse --verify -q "$PRINT_SHA^{commit}")" || { echo "ci-local: $PRINT_SHA is not a commit here" >&2; exit 1; }
-  unset CI_REMOTE_JOBS NYX_PLANNED
+  unset NYX_PLANNED
   IFS=',' read -r -a WANT <<< "$JOBS"
   nyx_default
   printf '%s\n' "${WANT[@]}"
@@ -233,7 +221,7 @@ for _p in ${CI_REMOTE_PARTS:-}; do
 done
 if [ "${CI_STATUS_PREFIX:-local-ci}" = local-ci ]; then
   for _j in $(printf '%s' "$JOBS" | tr ',' ' '); do
-    case "$_j" in bridge-shard-1 | bridge-shard-2 | vitest | linux | stock-mac)
+    case "$_j" in bridge-shard-1 | bridge-shard-2 | vitest | stock-mac)
       echo "ci-local: $_j cannot post under local-ci/: run it with CI_STATUS_PREFIX=ci-part (a part of check) or report-ci" >&2
       exit 64 ;;
     esac
@@ -272,21 +260,8 @@ WHERE="$(ci_where)" # what a status says it ran on: the machine's own name (CI_S
 # These are for this script only. Left exported they reach every job: the test suites run ci-local.sh copies of their own (a fake
 # repo, a fake gh) and would post to the real repository's commit, write the real CI_SHA_FILE and say "ci-runner". Like TALOS_CI_CACHE
 # above they stay readable here and in the subshells, and no child process gets them.
-export -n CI_REPO CI_STATUS_WHERE CI_STATUS_URL CI_SHA_FILE CI_WT_BASE CI_SLEEP_GUARD TALOS_CI_FORCE_DESKTOP CI_ATTEMPT_URL CI_STATUS_PREFIX CI_REMOTE_JOBS CI_SHARD_TOOLS CI_FALLBACK_NOTES CI_CHECK_PART CI_CHECK_WAIT CI_NIGHTLY CI_RELEASE CI_HOSTILE CI_SETTLE CI_PUSHED_AT CI_MOD_REAL CI_TITAN_PART CI_BROWSER_LINUX CI_NIGHTLY_LANES
+export -n CI_REPO CI_STATUS_WHERE CI_STATUS_URL CI_SHA_FILE CI_WT_BASE CI_SLEEP_GUARD TALOS_CI_FORCE_DESKTOP CI_ATTEMPT_URL CI_STATUS_PREFIX CI_SHARD_TOOLS CI_NIGHTLY CI_RELEASE CI_HOSTILE CI_SETTLE CI_PUSHED_AT CI_MOD_REAL CI_BROWSER_LINUX CI_NIGHTLY_LANES
 case "${CI_RUN_ID:-}" in *[!0-9]*) echo "ci-local: CI_RUN_ID is a run number, not '$CI_RUN_ID'" >&2; exit 64 ;; esac
-# CI_CHECK_PART=<machine> (CI_TITAN_CHECK=on, docs/CI-MACHINES.md, "check on Titan"): that machine runs check as ci-part/check;
-# this run's check runs the macOS-only tests and folds the part, taking check back (today's) when it gives no answer
-# CI_CHECK_WAIT seconds after the other jobs end (job_check). No wait, or no way to read
-# it, and check runs here as today.
-case "${CI_CHECK_PART:-}" in *[!a-z0-9-]*) echo "ci-local: CI_CHECK_PART is a machine (its workflow job name), not '$CI_CHECK_PART'" >&2; exit 64 ;; esac
-case "${CI_CHECK_WAIT:-}" in *[!0-9]*) echo "ci-local: CI_CHECK_WAIT is whole seconds" >&2; exit 64 ;; esac
-if [ -n "${CI_CHECK_PART:-}" ] && { [ "$STATUS" != 1 ] || [ -z "${CI_RUN_ID:-}" ] || [ -z "${CI_CHECK_WAIT:-}" ] ||
-  [ "${CI_STATUS_PREFIX:-local-ci}" != local-ci ] ||
-  ! printf '%s' "${CI_ATTEMPT_URL:-}" | grep -Eqx "https?://[^[:space:]]+/runs/${CI_RUN_ID}/attempts/[0-9]+#"; }; then
-  echo "ci-local: CI_CHECK_PART given, but no CI_CHECK_WAIT or no way to read the part; check runs here"
-  CI_CHECK_PART=""
-fi
-
 # The settle step (scripts/ci-local/settle.sh): a push run of main (ci-runner.sh sets CI_SETTLE=1 for that run alone) waits here, before
 # a slot, a record or a job, for main's head to stay the same; a head that is no longer this run's sha is a newer push's to test.
 # Never the nightly or the hostile nightly, whatever sets it.
@@ -372,7 +347,7 @@ SHORT="${SHA:0:7}"
 # A run that finds no one ahead always tests fresh.
 ci_flag() { case "$(printf '%s' "${1:-0}" | tr '[:upper:]' '[:lower:]')" in 1 | true | yes | on) echo 1 ;; *) echo 0 ;; esac; }
 # --full too: a check without it leaves out the kit suites inside a rendered agent folder (step_vitest), so it does not answer one.
-SETTINGS="$(ci_owner_key "$LATEST $STATUS $FULL $(ci_flag "${TALOS_CI_FORCE_DESKTOP:-0}") $(ci_flag "${TALOS_GUI_TESTS:-0}") ${CI_STATUS_PREFIX:-local-ci}${CI_NIGHTLY:+ nightly}${CI_RELEASE:+ release}${CI_HOSTILE:+ hostile}${CI_CHECK_PART:+ check-part $CI_ATTEMPT_URL}")"
+SETTINGS="$(ci_owner_key "$LATEST $STATUS $FULL $(ci_flag "${TALOS_CI_FORCE_DESKTOP:-0}") $(ci_flag "${TALOS_GUI_TESTS:-0}") ${CI_STATUS_PREFIX:-local-ci}${CI_NIGHTLY:+ nightly}${CI_RELEASE:+ release}${CI_HOSTILE:+ hostile}")"
 SHALOCK="$LOCKS/sha-$SHA" RESDIR="$CACHE/results/$SHA-$SETTINGS"
 mkdir -p "$CACHE/results" && find "$CACHE/results" -mindepth 1 -maxdepth 1 -mtime +1 -exec rm -rf {} + 2>/dev/null
 WAITED=0 SHADEADLINE=$(($(date +%s) + CI_LOCK_TIMEOUT))
@@ -384,14 +359,6 @@ until ci_lock_try "$SHALOCK" "slot $CI_SLOT"; do
 done
 wait_cut_unless "$SHALOCK" "the run testing $SHORT" # the same, with the commit's lock not had
 IFS=',' read -r -a WANT <<< "$JOBS"
-if [ -n "${CI_REMOTE_JOBS:-}" ]; then
-  _keep=()
-  for j in "${WANT[@]}"; do
-    case ",$CI_REMOTE_JOBS," in *",$j,"*) echo "ci-local: $j runs on another machine of this run (CI_REMOTE_JOBS); not run or posted here" ;; *) _keep+=("$j") ;; esac
-  done
-  [ ${#_keep[@]} -gt 0 ] || { echo "ci-local: every job of this run runs on another machine; nothing to do here"; exit 0; }
-  WANT=("${_keep[@]}")
-fi
 BAD_BEFORE=""
 if [ "$WAITED" = 1 ]; then
   LEFT=()
@@ -464,7 +431,7 @@ plan_skips() { local out affected j b keep=() skip=() whys=() f attempt
       *) if [ -n "$b" ]; then skip+=("$j"); whys+=("no $j inputs changed since ${b:0:7}"); else keep+=("$j"); fi ;;
     esac
   done
-  case " $affected " in *" nyx "*) case ",${CI_REMOTE_JOBS:-}," in *,nyx,*) ;; *) ! nyx_here || keep+=(nyx) ;; esac ;; esac # nyx: outside the default list; the plan adds it for an apps/nyx change, only where nyx_here
+  case " $affected " in *" nyx "*) ! nyx_here || keep+=(nyx) ;; esac # nyx: outside the default list; the plan adds it for an apps/nyx change, only where nyx_here
   [ ${#keep[@]} -gt 0 ] || return 0 # nothing left to run (the first run of this commit did it): leave the list alone
   WANT=("${keep[@]}")
   SKIP_JOBS=(${skip[@]+"${skip[@]}"})
@@ -473,7 +440,7 @@ plan_skips() { local out affected j b keep=() skip=() whys=() f attempt
 plan_skips; nyx_default; reuse_prepare # (jobs-check.sh: reuse_gate_step answers a step from the gate only for the first run of a commit here)
 
 # The fast lane (job_fast): a run that tests check and posts its answers also posts report-ci/fast, about 3 minutes in. Not check
-# as a part (ci-part/, report-ci/: Titan's check-titan): the run that owns check posts the fast lane, once.
+# as a part (ci-part/, report-ci/): the run that owns check posts the fast lane, once.
 if [ "$STATUS" = 1 ] && [ "${CI_STATUS_PREFIX:-local-ci}" = local-ci ]; then for j in "${WANT[@]}"; do [ "$j" != check ] || { WANT+=(fast); break; }; done; fi # (wants is defined later)
 
 T_SLOT=$(date +%s)
@@ -614,9 +581,9 @@ SETUP_LOG="$LOGS/$SHORT-setup.log" SETUP_FAILED=""
 setup_run() {
   keep_prev_log "$SETUP_LOG"
   : > "$SETUP_LOG"; for _j in "${WANT[@]}"; do rm -f "$LOGS/$SHORT-$_j.notrun"; done # a job of this run that ends before run_job shows no earlier lines
-  wants check quick mobile bridge-shard-1 bridge-shard-2 vitest linux desktop || return 0
+  wants check quick mobile bridge-shard-1 bridge-shard-2 vitest desktop || return 0
   # the commit's own install (desktop needs only it: its bridge CLI runs from src) and build scripts: code under test, so never the token this shell posts statuses with
-  run "$SETUP_LOG" env -u GH_TOKEN -u GITHUB_TOKEN pnpm install --frozen-lockfile || { SETUP_FAILED="pnpm install"; return 1; }; wants check quick mobile bridge-shard-1 bridge-shard-2 vitest linux || return 0
+  run "$SETUP_LOG" env -u GH_TOKEN -u GITHUB_TOKEN pnpm install --frozen-lockfile || { SETUP_FAILED="pnpm install"; return 1; }; wants check quick mobile bridge-shard-1 bridge-shard-2 vitest || return 0
   run "$SETUP_LOG" env -u GH_TOKEN -u GITHUB_TOKEN pnpm build || SETUP_FAILED="pnpm build"
 }
 setup_ok() { # a job's first step: a failed install or build fails every job that needed it, with the reason in its log
@@ -694,10 +661,6 @@ if [ -n "${CI_REMOTE_PARTS:-}" ] && wants check; then
     echo "ci-local: CI_REMOTE_PARTS given, but this run cannot read their statuses; check runs every part here"
   fi
 fi
-# The check part (CI_CHECK_PART): its state in $RESULTS/check-part-state, read from the start (job_check folds it). pass or fail: its
-# answer. working: its job is queued or running. gone: its job ended (or is not in the run) without an answer, or its machine refused
-# it (an error under its own link). unread: GitHub could not be read.
-check_part_poll() { fold_poll "$(ci_ns ci-part/check)" "$CI_CHECK_PART" check-part-state CHECK_GONE; }
 fold_poll() { # fold_poll <part context> <machine> <state file> <its "gone" counter>
   local c="$1" m="$2" all rows jobs st n="${!4}"
   if ! all="$(ci_statuses "$SLUG" "$SHA")"; then st=unread
@@ -725,12 +688,7 @@ fold_poll() { # fold_poll <part context> <machine> <state file> <its "gone" coun
   printf -v "$4" '%s' "$n"
   printf '%s\n' "$st" > "$RESULTS/$3.new" && mv -f "$RESULTS/$3.new" "$RESULTS/$3"
 }
-CHECK_POLLED=0 CHECK_GONE=0
-noted() { # noted <job> <text>: the status text cut to 140 characters, ending with why this run answers it (CI_FALLBACK_NOTES)
-  local n
-  n="$(printf '%s' "${CI_FALLBACK_NOTES:-}" | tr ';' '\n' | awk -F= -v j="$1" '$1 == j { print " (fallback: " $2 ")"; exit }')"
-  printf '%s%s' "$(printf '%s' "$2" | cut -c1-$((140 - ${#n})))" "$n"
-}
+noted() { printf '%s' "$2" | cut -c1-140; } # noted <job> <text>: the status text cut to 140 characters
 run_job() { # run_job <job>: one job start to finish; leaves "<exit code> <seconds> <why it skipped>" in $RESULTS/<job>
   local j="$1" log="$LOGS/$SHORT-$j.log" start rc=1 why=""
   keep_prev_log "$log"
@@ -753,10 +711,7 @@ run_job() { # run_job <job>: one job start to finish; leaves "<exit code> <secon
   fi
   start=$(date +%s) JOB_WAITED=0; ci_lane_log start "$j" # the nightly's lanes log a start and an end line (machine.sh)
   if declare -F "job_$j" >/dev/null; then
-    # check with its part on a remote machine (CI_CHECK_PART) takes the lane only if it is taken back (check_with_part): while it just waits
-    # for the part it must not hold it, or desktop (which the part's wait counts on, others_done) waits for a check that waits for desktop
-    if [ "$j" = check ] && [ -n "${CI_CHECK_PART:-}" ]; then "job_$j" "$log"; rc=$?
-    else case "$j" in check | desktop) lane_wrap "$j" "$log" "job_$j" "$log"; rc=$? ;; *) "job_$j" "$log"; rc=$? ;; esac; fi
+    case "$j" in check | desktop) lane_wrap "$j" "$log" "job_$j" "$log"; rc=$? ;; *) "job_$j" "$log"; rc=$? ;; esac
   fi
   [[ " ${SKIPPED[*]:-} " == *" $j "* ]] && why="$SKIP_WHY"; ci_lane_log end "$j" "$rc" "$(($(date +%s) - start))"
   echo "$JOB_WAITED" > "$RESULTS/$j.waited" # before the result: report reads both once the result is there
@@ -790,7 +745,7 @@ start_jobs() { # start_jobs <job...>: these jobs, one after another, as one back
   for j in "$@"; do echo "$!" > "$RESULTS/$j.group"; done
 }
 report() { # report <job> <exit code> <seconds> <why it skipped>
-  local j="$1" rc="$2" secs="$3" why="${4:-}" log="$LOGS/$SHORT-$1.log" slept=0 woke warned="" retried="" n=0 t f rows red answered=0 fb=0 _ci_held="" _all _ok _top parts="" _p _m
+  local j="$1" rc="$2" secs="$3" why="${4:-}" log="$LOGS/$SHORT-$1.log" slept=0 woke warned="" retried="" n=0 t f rows red answered=0 _ci_held="" _all _ok _top parts="" _p _m
   # Its own steps against its wall time: a job that waited for another (browser for check) says so, and timings.tsv keeps both.
   local waited steps took
   waited="$(cat "$RESULTS/$j.waited" 2>/dev/null)"
@@ -808,7 +763,6 @@ report() { # report <job> <exit code> <seconds> <why it skipped>
       *) echo "warning: $woke" | tee -a "$log" >> "$RESULTS/$j.warn" ;;
     esac
   fi
-  case ";${CI_FALLBACK_NOTES:-};" in *";$j="*) fb=1 ;; esac # this run took the job back from another machine (ci-runner.sh fallback)
   # Right before the final post, the attempt's other answers (two answers for one context): another machine's red of this attempt
   # makes this one red with the first red's words; a pass after another pass of it posts nothing more (the first green stands).
   if [ "$STATUS" = 1 ] && [ -n "${CI_ATTEMPT_URL:-}" ] && [ -z "$why" ]; then
@@ -820,15 +774,6 @@ report() { # report <job> <exit code> <seconds> <why it skipped>
     red="$(printf '%s\n' "$rows" | ci_attempt_red)"
     if [ -n "$red" ]; then
       rc=1 && printf '%s\n' "$red" > "$RESULTS/$j.why" && echo "  ! $j: this attempt already has a red for it: $red"
-    elif [ "$fb" = 1 ] && _all="$(ci_statuses "$SLUG" "$SHA")" &&
-      _ok="$(printf '%s\n' "$_all" | awk -F'\t' -v c="$(ci_context "$j")" -v a="$CI_ATTEMPT_URL" -v own="${CI_STATUS_URL:-}" \
-        '$1 == c && $2 == "success" && index($3, a) == 1 && $3 != own { print $3 "\t" $4; exit }')" && [ -n "$_ok" ]; then
-      # A take-back never posts over the owner's pass, whichever of the two statuses is newer (the owner can answer between the
-      # start check and this run's own pending, or later): this run's result, a failure included, is logged below, not posted.
-      answered=1 _ci_held=1
-      _top="$(printf '%s\n' "$_all" | awk -F'\t' -v c="$(ci_context "$j")" '$1 == c { print $2 "\t" $3; exit }')"
-      # this run's pending is on top of the owner's pass: the pass goes on top again, in the owner's own words and link
-      [ "$_top" != "pending"$'\t'"${CI_STATUS_URL:-}" ] || ci_post_status "$SLUG" "$SHA" "$j" success "${_ok#*$'\t'}" "${_ok%%$'\t'*}" || true
     elif [ "$rc" = 0 ] && [ -n "$(printf '%s\n' "$rows" | ci_attempt_final)" ] &&
       ! ci_still_ours "$SLUG" "$SHA" "$(ci_context "$j")" "${CI_STATUS_URL:-}"; then
       answered=1 # another machine's final is the newest status: it stands. (If this run's pending is newer, this run answers.)
@@ -850,17 +795,6 @@ report() { # report <job> <exit code> <seconds> <why it skipped>
   fi
   # "not tested: ..." (nottested): posted as `error`, which no verdict reads as red or green
   local nottested=""
-  # check with its part on Titan (CI_CHECK_PART)
-  if [ "$j" = check ] && [ -n "${CI_CHECK_PART:-}" ] && [ -z "$why" ]; then
-    [ ! -s "$RESULTS/check.where" ] || parts=" ($(head -1 "$RESULTS/check.where"))"
-    if _all="$(ci_statuses "$SLUG" "$SHA")"; then
-      red="$(printf '%s\n' "$_all" | ci_attempt_filter "$(ci_ns ci-part/check)" "$CI_ATTEMPT_URL" | ci_attempt_red)"
-      [ -z "$red" ] || [ "$rc" != 0 ] || { rc=1; echo "check failed on $CI_CHECK_PART; see its run" > "$RESULTS/check.why"; }
-    elif [ "$rc" = 0 ]; then
-      rc=1; nottested="not tested: check part status unreadable on GitHub; re-run"
-    fi
-  fi
-  titan_red_convert "$j" "$took" # a Titan part's red (machine.sh)
   # For a run of this commit waiting behind this one. A skip is stored as "skip", not 0: it is a pass for a run that may skip, and
   # no answer at all for a --full run, which skips nothing (see the wait above).
   # a lane wait that ran out (lane.sh) is "not tested" too: nothing else tests the job, so the run must not look green
@@ -906,7 +840,7 @@ report() { # report <job> <exit code> <seconds> <why it skipped>
   else
     if [ -s "$RESULTS/$j.warn" ]; then warned=", with warnings (see its log)"; sed 's/^/  ! /' "$RESULTS/$j.warn"; fi; reuse_report "$j" # a step the gate answered is said, never a plain pass
     if [ "$answered" = 1 ]; then echo "  ✓ $j ($took): answered first elsewhere in this attempt; nothing posted"
-    else echo "  ✓ $j ($took)"; post "$j" success "$(noted "$j" "$(titan_pass_say "$j" "$fb" "$log")passed on $WHERE$([ "$j${CI_RELEASE:-}" = check1 ] && echo " (release)") in ${secs}s$REUSE_SAYS$parts$retried$warned")"; titan_report_green "$j" "$secs"; fi
+    else echo "  ✓ $j ($took)"; post "$j" success "$(noted "$j" "passed on $WHERE$([ "$j${CI_RELEASE:-}" = check1 ] && echo " (release)") in ${secs}s$REUSE_SAYS$parts$retried$warned")"; fi
   fi
   if [ "$n" -gt 0 ]; then
     while IFS=$'\t' read -r t f; do
@@ -961,10 +895,6 @@ while [ -n "${WAITING// /}" ]; do
   _poll="${CI_PART_POLL:-30}" _poll="${_poll%.*}" # every CI_PART_POLL seconds (30), whole seconds: this loop ticks once a second
   if [ -f "$RESULTS/parts-wanted" ] && [ ! -f "$RESULTS/check" ] && [ $(($(date +%s) - PART_POLLED)) -ge "${_poll:-0}" ]; then
     parts_poll; PART_POLLED=$(date +%s)
-  fi
-  if [ -n "${CI_CHECK_PART:-}" ] && [ ! -f "$RESULTS/check" ] && [[ " $WAITING " == *" check "* ]] &&
-    [ $(($(date +%s) - CHECK_POLLED)) -ge "${_poll:-0}" ]; then
-    check_part_poll; CHECK_POLLED=$(date +%s)
   fi
   part_beat_post # a part queued for a lock says so (jobs-check.sh)
   [ -z "${WAITING// /}" ] || sleep 1

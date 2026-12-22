@@ -9,6 +9,7 @@
 // for the owner's signed frame) and a typed `/mcp` line (slash.ts, which refuses any other origin). The agent's own tools never reach it.
 // Neither the pasted address nor the sign-in page address is ever written to a log, an audit line or an error text: both carry a code or a
 // state.
+import { MCP_PASTED_WIRE_MAX } from '@talos-app/protocol'
 import type { SdkMcpInfo } from './slash.ts'
 
 /** The one place the two operations are named. `/mcp <verb> ...` and the wire names the Tools tab uses both read these. */
@@ -19,8 +20,12 @@ export const MCP_SIGN_IN = {
   completeWire: 'mcp_sign_in_complete',
 } as const
 
-/** The longest pasted address taken (a typed line carries at most 500 characters of arguments, and the server's name rides in them too). */
-export const MCP_PASTE_MAX = 400
+/**
+ * The longest pasted address taken: the wire's own limit. The address reaches the host in the request file (session/sdk-main-command.ts,
+ * up to 16 KB), not in a typed line, so the typed line's length cap does not bind it (a typed `/mcp signin-done` is refused anyway,
+ * typed-command.ts). Microsoft Entra codes alone run to ~1,000 characters.
+ */
+export const MCP_PASTE_MAX = MCP_PASTED_WIRE_MAX
 /** The longest sign-in page address taken. */
 export const MCP_AUTH_URL_MAX = 2000
 const NAME_LOG_MAX = 80

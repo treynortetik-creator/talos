@@ -922,7 +922,6 @@ it('accepts restart_main through the supervisor actor while using the SDK', asyn
     main: w.host,
     host: { clientActivities: async () => null },
     stoppedFlag: join(w.home, 'supervisor-stopped'),
-    configPath: join(w.home, 'supervisor.json'),
     readConfig: readSupervisorConfig,
     resolveClaude: () => process.execPath,
     loginEnv: { current: () => ({}) },
@@ -2239,6 +2238,75 @@ it('Main forgets a rejected event once its turn ended: the next plain 429 is a s
   await w.host.stop()
 })
 
+const weeklyApiError = {
+  type: 'result',
+  subtype: 'success',
+  is_error: true,
+  api_error_status: 429,
+  terminal_reason: 'api_error',
+  result: "You've hit your weekly limit · resets 5am (UTC)",
+  errors: [],
+}
+const weeklyRejected = (resetsAtS: number) => ({
+  type: 'rate_limit_event',
+  rate_limit_info: { status: 'rejected', resetsAt: resetsAtS, rateLimitType: 'seven_day', overageStatus: 'rejected' },
+})
+
+it('Main: the second message in the same limit, which brings no new event, still names the reset (#2065)', async () => {
+  const w = world()
+  const events: unknown[] = []
+  w.deps.tell = (e) => events.push(e)
+  await w.host.start()
+  w.sdk.last().say(weeklyRejected(Math.floor(w.deps.wallMs() / 1000) + 3 * 86_400 + 3600))
+  w.sdk.last().say(weeklyApiError)
+  w.sdk.last().say(weeklyApiError)
+  await flush()
+  const lines = sdkLines(events)
+  expect(lines).toHaveLength(2)
+  for (const line of lines) {
+    expect(line).toMatch(/weekly limit is reached\. It resets on \w{3} at .*, in about 3 days\./)
+    expect(line).not.toContain('in a minute')
+  }
+  await w.host.stop()
+})
+
+it('Main: a plain 429 after a remembered limit is still a short pause, and an allowed event ends the memory (#2065)', async () => {
+  const w = world()
+  const events: unknown[] = []
+  w.deps.tell = (e) => events.push(e)
+  await w.host.start()
+  w.sdk.last().say(weeklyRejected(Math.floor(w.deps.wallMs() / 1000) + 4 * 3600))
+  w.sdk.last().say(weeklyApiError)
+  w.sdk.last().say(rate429)
+  w.sdk.last().say({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', rateLimitType: 'seven_day' } })
+  w.sdk.last().say(weeklyApiError)
+  await flush()
+  const lines = sdkLines(events)
+  expect(lines).toHaveLength(3)
+  expect(lines[0]).toContain('weekly')
+  expect(lines[1]).toContain('in a minute')
+  expect(lines[2]).toContain('It resets later.')
+  await w.host.stop()
+})
+
+it("Main tells the reset in the zone of the owner's config.json (#2065)", async () => {
+  const w = world()
+  writeFileSync(join(w.home, 'config.json'), JSON.stringify({ timezone: 'Pacific/Kiritimati' }))
+  const events: unknown[] = []
+  w.deps.tell = (e) => events.push(e)
+  await w.host.start()
+  const resetsAt = Math.floor(w.deps.wallMs() / 1000) + 4 * 3600
+  w.sdk.last().say(weeklyRejected(resetsAt))
+  w.sdk.last().say(weeklyApiError)
+  await flush()
+  const clock = new Intl.DateTimeFormat('en-US', { timeZone: 'Pacific/Kiritimati', hour: 'numeric', minute: '2-digit' })
+    .format(resetsAt * 1000)
+    .replace(':00', '')
+    .replace(/\s?([AP])M/, (_, x: string) => ` ${x.toLowerCase()}m`)
+  expect(sdkLines(events)[0]).toContain(`at ${clock}`)
+  await w.host.stop()
+})
+
 it('Main forgets a rejected event of a child that died before its result (#1958)', async () => {
   const w = world()
   const events: unknown[] = []
@@ -2896,11 +2964,9 @@ it('a claude_path that no longer exists stops Main with one stopped line (what t
 
 it('retries signed-out SDK Main once with a new tray token when there is no pane', async () => {
   const w = world(false)
-  const wiring = firstStartWiring(w.home, w.home, w.deps.audit, {
-    configPath: join(w.home, 'supervisor.json'),
+  const wiring = firstStartWiring(w.home, w.deps.audit, {
     statusPath: join(w.home, 'status'),
     writePrivate: () => {},
-    readConfig: w.deps.config,
   })
   w.deps.loginEnv = () => wiring.withToken({ HOME: w.home, TALOS_APP_HOME: w.home })
   w.deps.host.clientActivities = async () => null
@@ -3153,9 +3219,7 @@ it('the health beat retains sign-in while SDK Main is signed out', async () => {
   const { utimesSync } = await import('node:fs')
   const { HealthMonitor, MAIN_STATE_FRESH_MS } = await import('../../src/health/monitor.ts')
   const w = world(false)
-  w.deps.publish = firstStartWiring(w.home, w.home, () => {}, {
-    readConfig: readSupervisorConfig,
-    configPath: join(w.home, 'supervisor.json'),
+  w.deps.publish = firstStartWiring(w.home, () => {}, {
     statusPath: join(w.home, 'supervisor-status.json'),
     writePrivate: writeFileSync,
   }).publish

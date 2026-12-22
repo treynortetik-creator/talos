@@ -1,7 +1,7 @@
 // With the ignored-file cap hit, a file that holds content from before the turn is never offered for deletion: the
 // record keeps stats for every ignored file outside the folders it dropped, so the gone/changed check still runs.
 import { Database } from 'bun:sqlite'
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
@@ -24,8 +24,16 @@ import { join } from 'node:path'
 import { t } from '@talos-app/testkit'
 import { DIGEST_KEY_FILE, DIGEST_MAX_FILE, DIGEST_MAX_TOTAL } from '../src/undo/ignored-digest.ts'
 import { UndoPoints } from '../src/undo/points.ts'
-import { planRestore, type TrustCache } from '../src/undo/restore.ts'
+import { planRestore, type TrustCache, UNDO_DELETES } from '../src/undo/restore.ts'
 import { IGNORED_MAX_PATHS, snapshotFolder } from '../src/undo/snapshot.ts'
+
+// deleting in an undo is off (undo-no-delete.test.ts); these tests cover how it judges a file for when it is back (#2186)
+beforeAll(() => {
+  UNDO_DELETES.on = true
+})
+afterAll(() => {
+  UNDO_DELETES.on = false
+})
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'talos-undo-capsecret-')))
 afterAll(() => rmSync(root, { recursive: true, force: true }), t(60_000)) // about 40,000 small files by the end

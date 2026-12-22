@@ -167,6 +167,16 @@ describe('mcp_sign_in_start / mcp_sign_in_complete', () => {
     expect(r.rows).toHaveLength(0)
   })
 
+  test('complete with an 843-character callback (Microsoft-length code) reaches the host whole', async () => {
+    const r = rig(hostOk)
+    await r.start()
+    const long = `http://localhost:3118/callback?code=1.AXEA${'x'.repeat(750)}&state=s`
+    const c = (await r.complete('docs', long)) as unknown as { ok: boolean; why?: string }
+    expect(c.why).toBeUndefined()
+    expect(c.ok).toBe(true)
+    expect(r.asked[1]).toBe(`/mcp signin-done docs ${long}`)
+  })
+
   test('the request and the answer sit in files under run/, which no session may read (R1-1)', async () => {
     const r = rig(hostOk)
     await r.start()

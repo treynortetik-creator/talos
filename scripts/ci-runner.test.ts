@@ -577,7 +577,7 @@ describe('ci-runner.sh run: the call into ci-local.sh', () => {
     expect(readFileSync(s.calls, 'utf8')).toContain(`args: --ref ${s.real} --full\n`)
     // the long security fuzz: 60 s nightly instead of 8 s
     expect(readFileSync(s.calls, 'utf8')).toContain('TALOS_FUZZ_MS=60000\n')
-    // and it posts under nightly-ci/ only: ci-local.sh (and its fallback) get CI_NIGHTLY=1
+    // and it posts under nightly-ci/ only: ci-local.sh gets CI_NIGHTLY=1
     expect(readFileSync(s.calls, 'utf8')).toContain('CI_NIGHTLY=1\n')
   })
 
@@ -696,7 +696,7 @@ esac`
     // was dispatched, then goes; a push run still queued then, or one that came later, is not waited for; a cap ends the wait.
     describe('a push run never makes it skip: it yields, for a bounded time, to the ones already going when it was dispatched', () => {
       const poll = { CI_SCHEDULE_YIELD_POLL_S: '0' }
-      // the workflow's own step yields, then the run step goes on from what it decided (`run` and the fallback never yield)
+      // the workflow's own step yields, then the run step goes on from what it decided (`run` never yields)
       const viaStep = (s: ReturnType<typeof setup>, extra: Record<string, string> = {}) => {
         const e = { HOME: home(), GITHUB_RUN_ID: '9001', ...extra }
         const step = nightly(s, e, {}, 'schedule-yield')
@@ -795,7 +795,7 @@ esac`
         expect(r.out).toContain('yielded for 1 s (CI_SCHEDULE_YIELD_MAX_S) and the push run(s) 111 still go')
       })
 
-      it('only the yield step waits: a run (or fallback) step that finds no decision goes on without yielding', () => {
+      it('only the yield step waits: a run step that finds no decision goes on without yielding', () => {
         const s = setup()
         const r = nightly(s, { ...poll, GITHUB_RUN_ID: '9002', GH_INPROGRESS: '111', GH_DONE_AFTER: '5' })
         expect(r.out).not.toContain('yielding')
@@ -826,10 +826,10 @@ esac`
         expect(readFileSync(s.calls, 'utf8')).toContain('CI_HOSTILE=1')
       })
 
-      it('what a run decided is kept for its fallback step: a main that moved on while it yielded does not turn "ran" into a skip', () => {
+      it('what a run decided is kept for the run step: a main that moved on while it yielded does not turn "ran" into a skip', () => {
         const s = setup()
         const h = home()
-        // the workflow's own step before the run step decides (and yields); `run` and the fallback then take what it said
+        // the workflow's own step before the run step decides (and yields); `run` then takes what it said
         const step = nightly(
           s,
           { ...poll, HOME: h, GITHUB_RUN_ID: '4242', GH_INPROGRESS: '111', GH_DONE_AFTER: '1' },
@@ -1391,10 +1391,7 @@ esac`
             CI_HOSTILE: '1',
           },
         ],
-        [
-          'a push on the other machines',
-          push(s, { CI_RUN_JOBS: 'check', CI_RUN_PREFIX: 'report-ci', CI_PLAN_SHA: s.real }),
-        ],
+        ['a push on the other machines', push(s, { CI_RUN_JOBS: 'vitest', CI_PLAN_SHA: s.real })],
       ]
       for (const [what, e] of runs) {
         expect(run('run', { ...e, ...common }, s.b, s.copy).code, what).toBe(0)
@@ -1493,30 +1490,6 @@ esac`
       writeFileSync(`${file}.superseded`, `${'c'.repeat(40)}\n`)
       expect(out()).toBe('superseded=true\n')
       expect(run('settled', {}).out).toBe('superseded=false\n') // no file given: nothing stood aside
-    })
-
-    it("the fallback takes nothing over for a run that stood aside: its machines' answers are for a commit nobody tests", () => {
-      const s = setup()
-      const d = scratch()
-      writeFileSync(join(d, 'ci-sha.superseded'), `${'c'.repeat(40)}\n`)
-      const r = run(
-        'fallback',
-        {
-          ...prEnv,
-          PR_HEAD_SHA: s.real,
-          GH_TOKEN: 't',
-          HOME: home(),
-          CALLS: s.calls,
-          CI_LOCAL_SCRIPT: s.fakeLocal,
-          CI_FALLBACK: 'titan:image',
-          CI_SHA_FILE: join(d, 'ci-sha'),
-        },
-        s.b,
-        s.copy,
-      )
-      expect(r.code, r.err).toBe(0)
-      expect(r.out).toContain('stood aside')
-      expect(existsSync(s.calls)).toBe(false)
     })
   })
 })
@@ -1728,85 +1701,6 @@ case "$*" in *"/statuses?"*) exit 1 ;; *) printf 'local-ci/check\\tpending\\t${u
     const json = JSON.stringify({ statuses: [{ context: 'local-ci/check', state: 'pending', target_url: url, id: 1 }] })
     const out = spawnSync('jq', ['-r', expr], { input: json, encoding: 'utf8' }).stdout
     expect(out).toBe(`local-ci/check\tpending\t${url}\n`)
-  })
-})
-
-// Hestia's gate can stop its runner while a job runs (docs/CI-MACHINES.md, "Only while the builder is idle"): that job's own
-// sweep never runs, and its report-ci/linux stays pending. The next Hestia run's sweep closes those: on this commit and the last
-// 20 of main, a pending report-ci/linux whose link is another run of this workflow that has finished. Never a running one.
-describe("ci-runner.sh sweep on Hestia: an earlier, finished Hestia run's pending report-ci/linux is closed", () => {
-  const RUN = (id: number) => `https://github.com/owner/talos-app/actions/runs/${id}/attempts/1#hestia`
-  const B = 'b'.repeat(40)
-  const C = 'c'.repeat(40)
-  const D = 'd'.repeat(40)
-  const world = (statuses: Record<string, string[]>, runs: Record<number, string>) => {
-    const T = scratch()
-    for (const [sha, rows] of Object.entries(statuses)) writeFileSync(join(T, `rows-${sha}`), `${rows.join('\n')}\n`)
-    for (const [id, row] of Object.entries(runs)) writeFileSync(join(T, `run-${id}`), `${row}\n`)
-    const b = bin({
-      gh: `if [ "$1 $2" = "api -X" ]; then echo "$*" >> "${T}/posts"; exit 0; fi
-echo "$*" >> "${T}/reads"
-all="$*"
-case "$all" in
-  *"/commits?sha=main"*) printf '%s\\n' ${[SHA, B, C, D].join(' ')} ;;
-  *"/commits/"*"/status"*) s="\${all#*commits/}"; s="\${s%%/*}"; cat "${T}/rows-$s" 2>/dev/null ;;
-  *"/actions/runs/"*) i="\${all#*actions/runs/}"; i="\${i%% *}"; cat "${T}/run-$i" 2>/dev/null || exit 1 ;;
-esac`,
-    })
-    writeFileSync(join(T, 'sha'), `${SHA}\n`)
-    return {
-      b,
-      env: (extra: Record<string, string> = {}) => ({
-        GITHUB_REPOSITORY: 'owner/talos-app',
-        CI_STATUS_URL: RUN(9),
-        CI_SHA_FILE: join(T, 'sha'),
-        GITHUB_RUN_ID: '9',
-        CI_RUN_JOBS: 'linux',
-        CI_STATUS_WHERE: 'hestia',
-        ...extra,
-      }),
-      posts: () => (existsSync(join(T, 'posts')) ? readFileSync(join(T, 'posts'), 'utf8').trim().split('\n') : []),
-      reads: () => (existsSync(join(T, 'reads')) ? readFileSync(join(T, 'reads'), 'utf8') : ''),
-    }
-  }
-  const WF = '.github/workflows/ci-runner.yml'
-
-  it('closes the finished ones, under their own link; leaves a running one, another workflow, an unreadable run, and anything else', () => {
-    const w = world(
-      {
-        [SHA]: [`report-ci/linux\tpending\t${RUN(9)}`], // this run's own: closed by the usual sweep, once
-        [B]: [`report-ci/linux\tpending\t${RUN(5)}`, `local-ci/check\tpending\t${RUN(5)}`], // run 5 finished: linux closed, local-ci never
-        [C]: [`report-ci/linux\tpending\t${RUN(6)}`], // run 6 still running: left
-        [D]: [
-          `report-ci/linux\tpending\thttps://github.com/owner/talos-app/actions/runs/4/attempts/1#hestia`, // another workflow
-          'report-ci/linux\tpending\thttps://elsewhere.test/x', // not a run link
-        ],
-      },
-      { 5: `completed\t${WF}`, 6: `in_progress\t${WF}`, 4: 'completed\t.github/workflows/other.yml' },
-    )
-    const r = run('sweep', w.env(), w.b)
-    expect(r.code, r.err).toBe(0)
-    const posts = w.posts()
-    expect(posts).toHaveLength(2)
-    expect(posts.filter((p) => p.includes(`statuses/${SHA} `))).toHaveLength(1)
-    const stale = posts.find((p) => p.includes(`statuses/${B} `)) as string
-    expect(stale).toContain('context=report-ci/linux')
-    expect(stale).toContain('state=error')
-    expect(stale).toContain(`target_url=${RUN(5)}`)
-    expect(stale).toContain('earlier Hestia run 5')
-    expect(r.out).toContain('closed 1 report-ci/linux status(es) left pending by earlier Hestia runs')
-    // a run whose state cannot be read is left alone too
-    const u = world({ [SHA]: [], [B]: [`report-ci/linux\tpending\t${RUN(3)}`] }, {})
-    expect(run('sweep', u.env(), u.b).code).toBe(0)
-    expect(u.posts()).toEqual([])
-  })
-
-  it('only on Hestia: Lemnos and the part machines do not look at other commits', () => {
-    const w = world({ [B]: [`report-ci/linux\tpending\t${RUN(5)}`] }, { 5: `completed\t${WF}` })
-    const r = run('sweep', w.env({ CI_RUN_JOBS: '', CI_STATUS_WHERE: 'ci-runner' }), w.b)
-    expect(r.code).toBe(0)
-    expect(w.posts()).toEqual([])
-    expect(w.reads()).not.toContain('commits?sha=main')
   })
 })
 
@@ -2484,11 +2378,6 @@ describe('the workflows', () => {
         ci: { statuses: 'write', contents: 'read', actions: 'write' }, // actions: read for the parts of check run elsewhere
         delphi: { statuses: 'write', contents: 'read' },
         cyclops: { statuses: 'write', contents: 'read' },
-        'titan-shard': { statuses: 'write', contents: 'read' }, // pile 1 of the bridge rest on titan-b
-        hestia: { statuses: 'write', contents: 'read', actions: 'read' }, // actions: read for the earlier Hestia runs' state (sweep)
-        titan: { statuses: 'write', contents: 'read' },
-        'check-titan': { statuses: 'write', contents: 'read' }, // nor does check's part
-        'linux-titan': { statuses: 'write', contents: 'read', actions: 'read' }, // the nightly's Linux lane on titan-b (report-only); actions: read for the sweep, as Hestia's
         'nightly-verdict': { contents: 'read', statuses: 'read' }, // the nightly's verdict: reads the lanes' statuses, writes nothing (issue 437)
         close: { actions: 'write' }, // cancel the run; it checks nothing out, so no code under test meets this token
         green: { contents: 'write', statuses: 'read', actions: 'read' }, // push refs/heads/green; actions: read for the run behind each status
@@ -2517,17 +2406,15 @@ describe('the workflows', () => {
   )
 
   itRunnerYml(
-    'only the steps that talk to GitHub get the token: superseded, dispatch-wait, schedule-yield, run, fallback, alert, sweep, close, green, relays and inbox',
+    'only the steps that talk to GitHub get the token: superseded, dispatch-wait, schedule-yield, run, alert, sweep, close, green, relays and inbox',
     () => {
       const withToken = runnerYml.split('\n      - ').filter((s) => s.includes('GH_TOKEN'))
-      // run and sweep in ci and in each of the remote jobs, ci's superseded, dispatch-wait, fallback, alert,
-      // check-shadow and its pair, schedule-yield, close, green, relays, and inbox
-      // plus the nightly's Linux lane (linux-titan: its check and Linux steps, its sweep), ci's lane-offline step and nightly-verdict's read,
-      // and titan-shard's run and sweep
-      expect(withToken).toHaveLength(30)
+      // run and sweep in ci and in each of the remote jobs (delphi, cyclops), ci's superseded, dispatch-wait, alert,
+      // schedule-yield, close, green, relays, and inbox, plus nightly-verdict's read
+      expect(withToken).toHaveLength(15)
       for (const step of withToken)
         expect(step).toMatch(
-          /scripts\/ci-pair\.sh part|ci-runner\.sh check-shadow|scripts\/ci-runner\.sh run|ci-runner\.sh superseded|ci-runner\.sh dispatch-wait|ci-runner\.sh schedule-yield|ci-runner\.sh fallback|ci-runner\.sh alert|ci-runner\.sh sweep|ci-runner\.sh lane-offline|ci-runner\.sh nightly-verdict|ci-runner\.sh green|ci-runner\.sh relays|lead-inbox\.sh flush|Cancel the run/,
+          /scripts\/ci-runner\.sh run|ci-runner\.sh superseded|ci-runner\.sh dispatch-wait|ci-runner\.sh schedule-yield|ci-runner\.sh alert|ci-runner\.sh sweep|ci-runner\.sh nightly-verdict|ci-runner\.sh green|ci-runner\.sh relays|lead-inbox\.sh flush|Cancel the run/,
         )
     },
   )
@@ -2559,33 +2446,24 @@ describe('the workflows', () => {
 
   itRunnerYml('with every repository variable unset only plan, ci and close run: the remote jobs are skipped', () => {
     const j = jobs()
-    for (const m of ['delphi', 'cyclops', 'hestia']) {
+    for (const m of ['delphi', 'cyclops']) {
       expect(j[m]?.needs, m).toBe('plan')
       expect(String(j[m]?.if), m).toMatch(new RegExp(`^needs\\.plan\\.outputs\\.${m} != ''`))
     }
-    expect(j['titan-shard']?.needs).toBe('plan')
-    expect(String(j['titan-shard']?.if)).toMatch(/^needs\.plan\.outputs\.titan_shard != '' && /)
-    // Titan: image
-    expect(j.titan?.needs).toBe('plan')
-    expect(String(j.titan?.if)).toMatch(/^needs\.plan\.outputs\.titan != '' && /)
-    expect(j['browser-e2e']).toBeUndefined() // browser is cut: no Titan browser part, and no browser job at all
-    expect(j['browser-titan']).toBeUndefined()
-    expect(j['check-titan']?.needs).toBe('plan')
-    expect(String(j['check-titan']?.if)).toMatch(/^needs\.plan\.outputs\.check_titan != '' && /)
+    // the Linux and Windows lanes are gone: no job of theirs exists to be skipped or run
+    for (const gone of ['titan-shard', 'titan', 'check-titan', 'linux-titan', 'hestia', 'browser-e2e', 'browser-titan'])
+      expect(j[gone], gone).toBeUndefined()
     // and plan's outputs come only from those variables (ci-runner-machines.test.ts: all off gives empty lists)
-    expect(JSON.stringify((j.plan as { env: unknown }).env)).toMatch(
-      /vars\.CI_DELPHI.*vars\.CI_CYCLOPS.*vars\.CI_HESTIA.*vars\.CI_TITAN_IMAGE.*vars\.CI_TITAN_CHECK.*vars\.CI_CHECK_WAIT/,
-    )
+    expect(JSON.stringify((j.plan as { env: unknown }).env)).toMatch(/vars\.CI_DELPHI.*vars\.CI_CYCLOPS/)
     // Lemnos is told the planned commit and the parts to fold in. Only with a part elsewhere do its statuses link to the attempt
     // and read the attempt's answers; with every switch off its link is the run's, as before, and nothing extra is read.
     const ciEnv = (j.ci as { env: Record<string, string> }).env
     expect(ciEnv.CI_PLAN_SHA).toBe('${{ needs.plan.outputs.sha }}')
     expect(ciEnv.CI_REMOTE_PARTS).toBe('${{ needs.plan.outputs.remote_parts }}')
-    // and the jobs another machine runs (image on Titan), with what to take over if it does not answer
-    expect(ciEnv.CI_REMOTE_JOBS).toBe('${{ needs.plan.outputs.remote_jobs }}')
-    expect(ciEnv.CI_FALLBACK).toBe('${{ needs.plan.outputs.fallback }}')
-    const parts =
-      "(needs.plan.outputs.delphi != '' || needs.plan.outputs.cyclops != '' || needs.plan.outputs.titan_shard != '' || needs.plan.outputs.remote_jobs != '' || needs.plan.outputs.check_titan == 'ci-part')"
+    // no job is handed to another machine any more: no remote jobs, no fallback
+    expect(ciEnv.CI_REMOTE_JOBS).toBeUndefined()
+    expect(ciEnv.CI_FALLBACK).toBeUndefined()
+    const parts = "(needs.plan.outputs.delphi != '' || needs.plan.outputs.cyclops != '')"
     expect(ciEnv.CI_ATTEMPT_URL.startsWith(`\${{ ${parts} && format(`)).toBe(true)
     expect(
       ciEnv.CI_ATTEMPT_URL.endsWith(
@@ -2601,9 +2479,7 @@ describe('the workflows', () => {
     // close runs only when a remote job was planned, and never after a cancel
     const closeIf = String((j.close as { if: string }).if)
     expect(closeIf).toContain('!cancelled()')
-    expect(closeIf).toContain(
-      "needs.plan.outputs.delphi != '' || needs.plan.outputs.cyclops != '' || needs.plan.outputs.titan_shard != '' || needs.plan.outputs.hestia != '' || needs.plan.outputs.titan != '' || needs.plan.outputs.check_titan != ''",
-    )
+    expect(closeIf).toContain("needs.plan.outputs.delphi != '' || needs.plan.outputs.cyclops != ''")
     // a base older than plan plans nothing (and so the bootstrap PR still runs)
     const planStep = (j.plan as { steps: { id?: string; run: string }[] }).steps.find((st) => st.id === 'plan')
       ?.run as string
@@ -2621,8 +2497,7 @@ describe('the workflows', () => {
       // with no plan outputs its split inputs are empty: today's run (no --sha, the event's own commit)
       expect((j.ci as { env: Record<string, string> }).env.CI_PLAN_SHA).toBe('${{ needs.plan.outputs.sha }}')
       // the remote jobs and close keep the implicit success(): they need a plan that worked
-      for (const m of ['delphi', 'cyclops', 'hestia', 'titan', 'check-titan'])
-        expect(String((j[m] as { if: string }).if), m).not.toContain('cancelled()')
+      for (const m of ['delphi', 'cyclops']) expect(String((j[m] as { if: string }).if), m).not.toContain('cancelled()')
       expect(String((j.close as { if: string }).if)).toContain("needs.plan.result == 'success'")
     },
   )
@@ -2639,14 +2514,13 @@ describe('the workflows', () => {
       expect(pre).toBeLessThan(names.findIndex((n) => /Guard/.test(n)))
       expect(delphi.steps[pre]?.run).toBe('bash scripts/ci-runner.sh preflight')
       // every remote job refuses a fork in its first step and keeps the fork-and-draft if
-      for (const m of ['delphi', 'cyclops', 'hestia', 'titan', 'check-titan']) {
+      for (const m of ['delphi', 'cyclops']) {
         const job = j[m] as { if: string; steps: { name?: string }[] }
         expect(job.steps[0]?.name, m).toBe('Refuse a fork before fetching anything of it')
         expect(job.if, m).toContain(
           'github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft',
         )
       }
-      expect((j.hestia as Record<string, unknown>)['continue-on-error']).toBe(true)
     },
   )
 
@@ -2666,45 +2540,42 @@ describe('the workflows', () => {
   )
 
   itRunnerYml(
-    "titan (phase B): image on Titan's runner, gating or shadow as plan says; Lemnos takes it over if it does not answer",
+    'Mac only (2026-12-21): every job of the run is on a Mac runner (the one hosted job is off), and nothing waits for a Linux lane',
     () => {
-      const j = jobs()
-      const titan = j.titan as {
-        'runs-on': string[]
-        env: Record<string, string>
-        'continue-on-error': boolean
-        steps: { name?: string; run?: string }[]
+      const j = jobs() as unknown as Record<string, { 'runs-on'?: string[] | string; if?: unknown }>
+      for (const [name, job] of Object.entries(j)) {
+        if (name === 'pr-hosted') {
+          expect(job.if, name).toBe(false)
+          continue
+        }
+        expect(job['runs-on'], name).toContain('macOS')
+        expect(job['runs-on'], name).not.toContain('Linux')
       }
-      expect(titan['runs-on']).toEqual(['self-hosted', 'Linux', 'talos-ci-linux'])
-      expect(titan.env.CI_STATUS_WHERE).toBe('titan')
-      expect(titan.env.CI_RUN_JOBS).toBe('${{ needs.plan.outputs.titan }}')
-      expect(titan.env.CI_RUN_PREFIX).toBe('${{ needs.plan.outputs.titan_prefix }}')
-      expect(titan.env.CI_PLAN_SHA).toBe('${{ needs.plan.outputs.sha }}')
-      // its statuses link to this attempt and name the job: the attempt filter and the two-answers reads know them
-      expect(titan.env.CI_ATTEMPT_URL).toBe(
-        '${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}#',
+      // no Titan or Hestia variable, output, or label is left in the workflow
+      expect(runnerYml).not.toMatch(/CI_TITAN_|CI_HESTIA|titan_|check_titan|linux_titan|talos-ci-linux|talos-ci-report/)
+      expect(runnerYml).not.toMatch(/ci-pair\.sh|ci-runner\.sh (fallback|lane-offline|check-shadow)/)
+      // plan hands on exactly what the Mac lanes use
+      const planOut = (j.plan as unknown as { outputs: Record<string, string> }).outputs
+      expect(Object.keys(planOut).sort()).toEqual(['cyclops', 'delphi', 'lanes', 'remote_parts', 'sha', 'shard_tools'])
+      for (const o of Object.keys(planOut)) expect(planOut[o], o).toBe(`\${{ steps.plan.outputs.${o} }}`)
+      // the run step still comes first after the dispatch guard and yield; its limit leaves room for the sweep after it
+      const ci = j.ci as unknown as { steps: { run?: string }[] }
+      expect(ci.steps.some((st) => st.run === 'exec bash scripts/ci-runner.sh run')).toBe(true)
+    },
+  )
+
+  itRunnerYml(
+    "nightly-verdict still runs for the Mac lanes: it needs plan and ci only, and fires on plan's lanes output (not on any Linux job)",
+    () => {
+      const j = jobs() as unknown as Record<string, { needs?: string[]; if?: string; 'runs-on'?: string[] }>
+      const v = j['nightly-verdict'] as { needs?: string[]; if?: string; 'runs-on'?: string[] }
+      expect(v.needs).toEqual(['plan', 'ci'])
+      expect(v.if).toBe("${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.lanes != '' }}")
+      expect(v['runs-on']).toContain('macOS')
+      // lanes is set by plan for the nightly with CI_NIGHTLY_LANES=on (ci-runner-machines.test.ts), and the verdict judges the Mac lanes
+      expect(readFileSync(join(here, 'ci-runner/main-queue.sh'), 'utf8')).toContain(
+        'for lane in check mobile desktop; do',
       )
-      expect(titan.env.CI_STATUS_URL).toBe(`${titan.env.CI_ATTEMPT_URL}titan`)
-      expect(titan['continue-on-error']).toBe(true) // the verdict is read from statuses; Lemnos's fallback covers a dead Titan
-      expect(titan.steps.some((st) => st.run === 'exec bash scripts/ci-runner.sh run')).toBe(true)
-      expect(titan.steps.some((st) => /ci-runner\.sh sweep/.test(st.run ?? ''))).toBe(true)
-      // plan hands the outputs on
-      const planOut = (j.plan as { outputs: Record<string, string> }).outputs
-      for (const o of ['titan', 'titan_prefix', 'remote_jobs', 'fallback', 'check_titan', 'check_wait'])
-        expect(planOut[o], o).toBe(`\${{ steps.plan.outputs.${o} }}`)
-      // Lemnos's fallback: after its own run, green or red, only when plan handed something to another machine
-      const ci = j.ci as { steps: { name?: string; run?: string; if?: string }[] }
-      const runAt = ci.steps.findIndex((st) => st.run === 'exec bash scripts/ci-runner.sh run')
-      // exec: a cancel signals only the step's own process, which must become the fallback's ci-local.sh
-      const fb = ci.steps.findIndex((st) => st.run === 'exec bash scripts/ci-runner.sh fallback')
-      expect(fb).toBe(runAt + 1)
-      // (and never for a dispatch closed as superseded: ci-dispatch-guard.test.ts)
-      expect(ci.steps[fb]?.if).toBe(
-        "${{ !cancelled() && steps.runner-disk.outcome == 'success' && needs.plan.outputs.fallback != '' && steps.dispatch.outputs.superseded != 'true' }}",
-      )
-      // the ci job's limit leaves room for both steps
-      const mins = (st: unknown) => Number((st as { 'timeout-minutes': number })['timeout-minutes'])
-      expect(mins(j.ci)).toBeGreaterThan(mins(ci.steps[runAt]) + mins(ci.steps[fb]))
     },
   )
 
@@ -2749,26 +2620,6 @@ describe('the workflows', () => {
     },
   )
 
-  itRunnerYml(
-    'a run that stood aside in the settle step (a newer push has its own run) waits on no Titan part and compares nothing',
-    () => {
-      const ci = (jobs().ci as { steps: { id?: string; name?: string; run?: string; if?: string }[] }).steps
-      const at = ci.findIndex((st) => st.id === 'settled')
-      expect(at).toBeGreaterThan(ci.findIndex((st) => st.run === 'exec bash scripts/ci-runner.sh fallback'))
-      // a push only: a PR's scripts are the base's, which may not have the subcommand yet
-      expect(ci[at]?.if).toContain("github.event_name == 'push'")
-      expect(ci[at]?.run).toBe('bash scripts/ci-runner.sh settled | tee -a "$GITHUB_OUTPUT"')
-      // every step that waits for, or compares with, a Titan part of this run is skipped by it (the fallback decides itself:
-      // ci_fallback reads the same note, tested above)
-      const waiting = ci.filter((st) => /ci-pair\.sh part|check-shadow/.test(st.run ?? ''))
-      expect(waiting).toHaveLength(2)
-      for (const st of waiting) {
-        expect(ci.indexOf(st), st.name).toBeGreaterThan(at)
-        expect(st.if, st.name).toContain("steps.settled.outputs.superseded != 'true'")
-      }
-    },
-  )
-
   type Step = {
     name?: string
     run?: string
@@ -2805,86 +2656,11 @@ describe('the workflows', () => {
     },
   )
 
-  itRunnerYml(
-    "check on Titan: CI_CHECK_PART is check-titan's name exactly as the jobs API lists it, and its link ends in it",
-    () => {
-      const j = jobs() as unknown as Record<
-        string,
-        Job & { 'runs-on'?: string[]; 'continue-on-error'?: boolean; if?: string }
-      >
-      const parts = Object.entries(j).filter(([, job]) => job.env?.CI_RUN_JOBS === 'check')
-      expect(parts).toHaveLength(1)
-      const [partKey, part] = parts[0] as [string, Job & { 'runs-on'?: string[]; 'continue-on-error'?: boolean }]
-      const partName = apiName(partKey, part)
-      expect(partName).toBe('check-titan')
-      expect(JSON.stringify(jobs()).match(/CI_CHECK_PART\b/g)).toHaveLength(1)
-      expect((j.ci as Job).env?.CI_CHECK_PART).toBe(
-        `\${{ needs.plan.outputs.check_titan == 'ci-part' && '${partName}' || '' }}`,
-      )
-      expect((j.ci as Job).env?.CI_CHECK_WAIT).toBe('${{ needs.plan.outputs.check_wait }}')
-      expect(part.env?.CI_STATUS_URL).toBe(`${part.env?.CI_ATTEMPT_URL}${partName}`)
-      expect(part.env?.CI_ATTEMPT_URL).toBe((j.titan as Job).env?.CI_ATTEMPT_URL)
-      expect(part.env?.CI_RUN_PREFIX).toBe('${{ needs.plan.outputs.check_titan }}')
-      expect(part.env?.CI_STATUS_WHERE).toBe('titan')
-      expect(String(part.env?.CI_WORKERS)).toBe('6')
-      // Titan's runner, or titan-b for the hostile nightly's report-only copies (plan's linux_label)
-      expect(part['runs-on']).toEqual([
-        'self-hosted',
-        'Linux',
-        "${{ needs.plan.outputs.linux_label || 'talos-ci-linux' }}",
-      ])
-      expect(part['continue-on-error']).toBe(true)
-      const runs = part.steps.map((st) => st.run ?? st.uses ?? '')
-      const run = runs.indexOf('exec bash scripts/ci-runner.sh run')
-      expect(run).toBeGreaterThan(0)
-      expect(part.steps[run]?.if).toBeUndefined() // never after a failed setup step
-      // its per-test results are uploaded on every run, under the name the shadow step reads (its full logs on red only)
-      const logs = part.steps.findIndex((st) => st.run === 'bash scripts/ci-runner.sh logs')
-      expect(logs).toBeGreaterThan(run)
-      expect(part.steps[logs]?.if).toBe(
-        "always() && steps.runner-disk.outcome == 'success' && hashFiles('scripts/ci-runner.sh') != ''",
-      )
-      const upload = part.steps.findIndex((st) => String(st.uses).startsWith('actions/upload-artifact@'))
-      expect(upload).toBeGreaterThan(logs)
-      expect(part.steps[upload]?.if).toBe("always() && steps.runner-disk.outcome == 'success'")
-      expect(part.steps[upload]?.with?.name).toBe('ci-tests-check-titan-${{ github.run_attempt }}')
-      expect(readFileSync(join(here, 'ci-runner/check-shadow.sh'), 'utf8')).toContain('-n "ci-tests-check-titan-$n"')
-      expect(JSON.stringify(part)).not.toContain('ci-pair.sh')
-      expect(JSON.stringify(j.close)).toContain(`.name == \\"${partName}\\"`)
-      const mins = (x: unknown) => Number((x as { 'timeout-minutes': number })['timeout-minutes'])
-      expect(mins(part)).toBeGreaterThan(mins(part.steps[run]))
-      // Lemnos: the shadow comparison in shadow only (never fails the job, bounded); the pair in on only
-      const ci = j.ci as Job
-      const shadow = ci.steps.find((st) => st.run === 'bash scripts/ci-runner.sh check-shadow') as Step
-      expect(shadow.if).toBe(
-        "${{ !cancelled() && steps.runner-disk.outcome == 'success' && needs.plan.outputs.check_titan == 'report-ci' && env.CI_HOSTILE != '1' && steps.dispatch.outputs.superseded != 'true' && steps.settled.outputs.superseded != 'true' }}",
-      )
-      expect((shadow as { 'continue-on-error'?: boolean })['continue-on-error']).toBe(true)
-      expect(mins(shadow)).toBeGreaterThan(0)
-      expect(mins(shadow)).toBeLessThanOrEqual(40)
-      expect(shadow.env?.CI_PART_JOB).toBe(partName)
-      expect(shadow.env?.CI_PART_RUN_STEP).toBe(part.steps[run]?.name)
-      const pairs = ci.steps.filter(
-        (st) => st.run === 'bash scripts/ci-pair.sh part' && st.env?.CI_PART_JOB === partName,
-      )
-      expect(pairs).toHaveLength(1)
-      const pair = pairs[0] as Step
-      expect(pair.if).toBe(
-        "${{ !cancelled() && steps.runner-disk.outcome == 'success' && needs.plan.outputs.check_titan == 'ci-part' && steps.dispatch.outputs.superseded != 'true' && steps.settled.outputs.superseded != 'true' }}",
-      )
-      expect((pair as { 'continue-on-error'?: boolean })['continue-on-error']).toBeUndefined()
-      expect(mins(pair)).toBeGreaterThan(mins(part))
-      expect(ci.steps.filter((st) => /check_titan/.test(String(st.if)))).toEqual([shadow, pair])
-      const all = ci.steps.reduce((n, st) => n + (mins(st) || 0), 0)
-      expect(mins(ci)).toBeGreaterThanOrEqual(all)
-    },
-  )
-
   // A part queued for a lock on its own machine (docs/CI-MACHINES.md, "A part queued for a lock") may wait CI_PART_LOCK_WAIT_MAX
   // and then still run: GitHub must not stop the part first (Lemnos would see "gone", and the stuck path would never fire), and
   // Lemnos's own run step must outlast the cap, the answer wait and a take-back of check here.
   itRunnerYml(
-    'every part’s run step and job outlast the lock-wait cap plus its own run, the pair outlasts the job, and Lemnos’s run step outlasts the cap, the wait and a take-back',
+    'every part’s run step and job outlast the lock-wait cap plus its own run, and Lemnos’s run step outlasts the cap, the wait and a take-back',
     () => {
       const cap =
         Number(/CI_PART_LOCK_WAIT_MAX:-(\d+)/.exec(readFileSync(join(here, 'ci-local/jobs-check.sh'), 'utf8'))?.[1]) /
@@ -2894,58 +2670,23 @@ describe('the workflows', () => {
       const j = jobs() as unknown as Record<string, Job>
       const runStep = (job: Job) => job.steps.find((st) => st.run === 'exec bash scripts/ci-runner.sh run') as Step
       // the run each part was allowed before the queue counted (minutes): what it needs once it has the lock
-      const own: Record<string, number> = { 'check-titan': 40, delphi: 50, cyclops: 50 }
-      // the pairs Lemnos has for a part (a step of ci that waits for the whole part job): exactly one for check-titan, none for the others
-      const pairsOf: Record<string, number> = { 'check-titan': 1, delphi: 0, cyclops: 0 }
+      const own: Record<string, number> = { delphi: 50, cyclops: 50 }
       const ci = j.ci as Job
       for (const [name, run] of Object.entries(own)) {
         const part = j[name] as Job
         expect(mins(runStep(part)), `${name} run step`).toBeGreaterThanOrEqual(cap + run)
         expect(mins(part), `${name} job`).toBeGreaterThan(mins(runStep(part)))
-        const pairs = ci.steps.filter((st) => st.run === 'bash scripts/ci-pair.sh part' && st.env?.CI_PART_JOB === name)
-        expect(pairs.length, `${name} pairs`).toBe(pairsOf[name])
-        for (const pair of pairs) expect(mins(pair), `${name} pair`).toBeGreaterThan(mins(part))
+        expect(
+          ci.steps.filter((st) => /ci-pair\.sh/.test(st.run ?? '')),
+          `${name} pairs`,
+        ).toEqual([])
       }
       // Lemnos: its own time before the fold (setup, its slot, its other jobs: 20 min), then the part queued for the whole cap, the
-      // wait after it (CI_CHECK_WAIT, 30 min: the repository variable is 1800 s), then check taken back here (25 min)
+      // wait after it (30 min), then the part taken back here (25 min)
       const PRE_FOLD = 20
       const SLACK = 10 // for the poll, the post and a slow take-back
       expect(mins(runStep(ci))).toBeGreaterThanOrEqual(PRE_FOLD + cap + 30 + 25 + SLACK)
       expect(mins(ci)).toBeGreaterThanOrEqual(ci.steps.reduce((n, st) => n + (mins(st) || 0), 0))
-    },
-  )
-
-  itRunnerYml(
-    'check on Titan, dispatch-only test hooks: a forced refusal for check-titan alone, and a wait for that dispatch alone',
-    () => {
-      const wf = JSON.parse(
-        execFileSync(
-          'bun',
-          ['-e', 'console.log(JSON.stringify(Bun.YAML.parse(await Bun.file(process.argv[1]).text())))', runnerYmlPath],
-          { encoding: 'utf8' },
-        ),
-      ) as {
-        on: { workflow_dispatch: { inputs: Record<string, { type?: string; default?: unknown }> } }
-      }
-      const inputs = wf.on.workflow_dispatch.inputs
-      expect(inputs.check_part_refuse?.type).toBe('boolean')
-      expect(inputs.check_part_refuse?.default).toBe(false)
-      expect(inputs.check_wait_s?.default).toBe('')
-      const j = jobs() as unknown as Record<string, Job>
-      // the refusal: only on check-titan, only for a dispatch that asked; never from a push, a PR or a variable
-      expect((j['check-titan'] as Job).env?.CI_CHECK_PART_REFUSE).toBe(
-        "${{ github.event_name == 'workflow_dispatch' && inputs.check_part_refuse && '1' || '' }}",
-      )
-      expect(JSON.stringify(jobs()).match(/CI_CHECK_PART_REFUSE/g)).toHaveLength(1)
-      expect(runnerYml.match(/inputs\.check_part_refuse/g)).toHaveLength(1)
-      expect(runnerYml).not.toMatch(/vars\.CI_CHECK_PART_REFUSE/)
-      // the wait: plan's CI_CHECK_WAIT is the dispatch's input only for a dispatch that gave one, else the variable
-      expect((j.plan as Job).env?.CI_CHECK_WAIT).toBe(
-        "${{ github.event_name == 'workflow_dispatch' && inputs.check_wait_s != '' && inputs.check_wait_s || vars.CI_CHECK_WAIT }}",
-      )
-      expect(runnerYml.match(/inputs\.check_wait_s/g)).toHaveLength(2)
-      // Lemnos reads the wait from plan (which checks it), never from the input itself
-      expect((j.ci as Job).env?.CI_CHECK_WAIT).toBe('${{ needs.plan.outputs.check_wait }}')
     },
   )
 
@@ -2987,7 +2728,9 @@ jq -r "$q" "$f"`,
         ['local-ci on ci-runner', 'in_progress'],
         ['close', 'in_progress'],
       ]
-      expect(close({ 'jobs.json': runs([...lemnos, ['delphi', 'completed'], ['hestia', 'completed']]) }).posts).toBe('')
+      expect(close({ 'jobs.json': runs([...lemnos, ['delphi', 'completed'], ['cyclops', 'completed']]) }).posts).toBe(
+        '',
+      )
       for (const st of ['queued', 'waiting', 'pending', 'requested']) {
         const q = close({ 'jobs.json': runs([...lemnos, ['delphi', st], ['cyclops', 'completed']]) })
         expect(q.code, st).toBe(0)
@@ -2995,13 +2738,14 @@ jq -r "$q" "$f"`,
       }
       // one working: wait, then decide on what it became
       expect(
-        close({ 'jobs.0.json': runs([['hestia', 'in_progress']]), 'jobs.json': runs([['hestia', 'completed']]) }).posts,
+        close({ 'jobs.0.json': runs([['cyclops', 'in_progress']]), 'jobs.json': runs([['cyclops', 'completed']]) })
+          .posts,
       ).toBe('')
       // the jobs cannot be read, or the cancel fails: close does not fail
       // Lemnos stood aside for a newer push (settle): the whole run is cancelled at once, a remote job still working included, and the
       // jobs are not even read: waiting for them held main's concurrency group up to 40 minutes and the cap never came
       const gone = close(
-        { 'jobs.json': runs([...lemnos, ['titan', 'in_progress'], ['check-titan', 'in_progress']]) },
+        { 'jobs.json': runs([...lemnos, ['delphi', 'in_progress'], ['cyclops', 'in_progress']]) },
         [],
         {
           SUPERSEDED: 'true',
@@ -3010,11 +2754,11 @@ jq -r "$q" "$f"`,
       expect(gone.code).toBe(0)
       expect(gone.posts).toContain('repos/owner/talos-app/actions/runs/9/cancel')
       expect(existsSync(join(T, 'n'))).toBe(false)
-      expect(close({ 'jobs.json': runs([['titan', 'in_progress']]) }, ['postfail'], { SUPERSEDED: 'true' }).code).toBe(
+      expect(close({ 'jobs.json': runs([['delphi', 'in_progress']]) }, ['postfail'], { SUPERSEDED: 'true' }).code).toBe(
         0,
       )
       expect(close({ 'jobs.json': runs([]) }, ['fail']).code).toBe(0)
-      expect(close({ 'jobs.json': runs([['titan', 'queued']]) }, ['postfail']).code).toBe(0)
+      expect(close({ 'jobs.json': runs([['cyclops', 'queued']]) }, ['postfail']).code).toBe(0)
     },
   )
 
@@ -3071,7 +2815,7 @@ jq -r "$q" "$f"`,
         expect(/bun-version: (\S+)/.exec(step)?.[1], `${f}: ${step}`).toBe(pin)
       }
     }
-    expect(steps).toBeGreaterThanOrEqual(hasRunnerYml ? 10 : 3) // ci-runner.yml 7, ci.yml 2, web-bundle.yml 1
+    expect(steps).toBeGreaterThanOrEqual(hasRunnerYml ? 6 : 2) // ci-runner.yml 4, ci.yml 1, silent-ci.yml 1
   })
 
   itRunnerYml('every setup step is conditional on the runner lacking the pinned version', () => {
@@ -3365,7 +3109,7 @@ describe('artifact uploads: small, kept a day, never a red job', () => {
         expect(s['continue-on-error'], `${f} ${job}`).toBe(true)
         expect((s.with as Record<string, unknown>)['retention-days'], `${f} ${job}`).toBe(1)
       }
-    expect(n).toBeGreaterThanOrEqual(hasRunnerYml ? 11 : 0) // web-bundle.yml no longer uploads an artifact
+    expect(n).toBeGreaterThanOrEqual(hasRunnerYml ? 6 : 0) // ci-runner.yml: ci 2, delphi 2, cyclops 2
   })
 
   itRunnerYml('ci-runner.yml: full logs only when the logs step says full; the per-test results on every run', () => {
@@ -3381,15 +3125,11 @@ describe('artifact uploads: small, kept a day, never a red job', () => {
         expect(s.if, job).toBe("always() && steps.runner-disk.outcome == 'success'")
       }
     }
-    for (const job of ['ci', 'delphi', 'cyclops', 'check-titan'])
+    for (const job of ['ci', 'delphi', 'cyclops'])
       expect(
         uploads({ [job]: jobs[job] as never }).map((u) => String((u.s.with as Record<string, unknown>).name)),
         job,
       ).toEqual([expect.stringMatching(/^ci-tests/), expect.stringMatching(/^ci-logs/)])
-    // check-shadow reads Titan's per-test file from the artifact check-titan uploads on every run
-    const ct = uploads({ c: jobs['check-titan'] as never })[0]?.s.with as Record<string, unknown>
-    expect(ct.name).toBe('ci-tests-check-titan-${{ github.run_attempt }}')
-    expect(readFileSync(join(here, 'ci-runner/check-shadow.sh'), 'utf8')).toContain('-n "ci-tests-check-titan-$n"')
   })
 
   it('web-bundle.yml: only build saves the cache, for a successful production deploy; publish restores it and deletes the entry once released', () => {
@@ -3492,14 +3232,14 @@ describe('ci-runner.sh main-queue part: what a main push run and a dispatch do a
       expect(part, f).toMatch(new RegExp(`^${f}\\(\\) \\{`, 'm'))
       expect(runner, f).not.toMatch(new RegExp(`^${f}\\(\\) \\{`, 'm'))
     }
-    for (const sub of ['run', 'fallback', 'settled', 'superseded', 'dispatch-wait'])
+    for (const sub of ['run', 'settled', 'superseded', 'dispatch-wait'])
       expect(runner, sub).toMatch(new RegExp(`^  ${sub}\\) \\. "\\$HERE/ci-runner/main-queue\\.sh" && `, 'm'))
     expect(runner.split('\n').length).toBeLessThan(1000)
   })
 })
 
 // The mod job runs the real claude and npm only with CI_MOD_REAL=1 (scripts/ci-local/jobs-mod.sh, claude_at). The runner is
-// where a CI run starts ci-local.sh (ci_exec_local: run and fallback alike), so it is the one place that sets it; a test's own copy
+// where a CI run starts ci-local.sh (ci_exec_local), so it is the one place that sets it; a test's own copy
 // of the environment never has it (scripts/ci-test-env.ts).
 describe('ci-runner.sh starts ci-local.sh with CI_MOD_REAL=1, and nothing else does', () => {
   it('ci_exec_local gives the script it becomes CI_MOD_REAL=1', () => {
@@ -3582,86 +3322,5 @@ describe('ci_classify and the quick check', () => {
     // red_verdict: any failed local-ci/* context, quick included (no allow-list of the five there)
     expect(gp).toContain(`'$1 ~ /^local-ci\\// && ($2 == "failure" || $2 == "error")`)
     expect(readFileSync(join(here, 'lead-check.sh'), 'utf8')).toContain('$1 == "quick"')
-  })
-})
-
-describe('ci-runner.sh plan: CI_TITAN_SHARD hands pile 1 of the bridge rest to titan-b', () => {
-  const push = {
-    GITHUB_EVENT_NAME: 'push',
-    GITHUB_REPOSITORY: 'owner/talos-app',
-    GITHUB_REF: 'refs/heads/main',
-    GITHUB_SHA: SHA,
-  }
-  // a gh that lists the runners as the test says (the plan hands a part only to a machine whose runner is online)
-  const plan = (vars: Record<string, string>, runners = 'online\ttalos-ci-linux-b,Linux') => {
-    const b = bin({ gh: `[ "$1" = api ] && printf '%b\\n' '${runners}'; exit 0` })
-    const r = run('plan', { ...push, CI_RUNNERS_TOKEN: 'x', ...vars }, b)
-    expect(r.code, r.err).toBe(0)
-    return {
-      out: Object.fromEntries(
-        r.out
-          .trim()
-          .split('\n')
-          .map((l) => [l.split('=')[0], l.slice(l.indexOf('=') + 1)]),
-      ),
-      err: r.err,
-    }
-  }
-  it("on: the part is Titan-shard's, Titan has its tools and Lemnos has tmux and macos", () => {
-    const { out } = plan({ CI_TITAN_SHARD: 'on', CI_TOOLS_TITAN: 'tmux' })
-    expect(out.remote_parts).toBe('bridge-shard-1:titan-shard')
-    expect(out.titan_shard).toBe('bridge-shard-1')
-    expect(out.shard_tools).toBe('tmux|tmux,macos')
-  })
-  it('on: a tool Titan does not have is not in its list, and macos can never be claimed from the variable', () => {
-    const { out } = plan({ CI_TITAN_SHARD: 'on', CI_TOOLS_TITAN: 'macos,nonsense' })
-    expect(out.shard_tools).toBe('|tmux,macos')
-  })
-  it('shadow: the job runs but no part is handed over, so Lemnos runs both piles', () => {
-    const { out } = plan({ CI_TITAN_SHARD: 'shadow' })
-    expect(out.remote_parts).toBe('')
-    expect(out.titan_shard).toBe('bridge-shard-1')
-  })
-  it('off, unset and a value nobody knows: nothing planned (the last one says so)', () => {
-    for (const v of [{}, { CI_TITAN_SHARD: 'off' }, { CI_TITAN_SHARD: 'maybe' }]) {
-      const { out, err } = plan(v)
-      expect([out.remote_parts, out.titan_shard, out.shard_tools]).toEqual(['', '', ''])
-      if ('CI_TITAN_SHARD' in v && v.CI_TITAN_SHARD === 'maybe')
-        expect(err).toContain("CI_TITAN_SHARD 'maybe' is not off, shadow or on")
-    }
-  })
-  it('on, but titan-b is offline: off, said in the log, nothing handed over', () => {
-    const { out, err } = plan({ CI_TITAN_SHARD: 'on' }, 'offline\ttalos-ci-linux-b,Linux')
-    expect([out.remote_parts, out.titan_shard]).toEqual(['', ''])
-    expect(err).toContain('CI_TITAN_SHARD=on, but no runner labelled talos-ci-linux-b is online')
-  })
-  it("with Cyclops also on, the piles are Cyclops's: this switch is taken as off", () => {
-    const { out, err } = plan(
-      { CI_TITAN_SHARD: 'on', CI_CYCLOPS: 'on' },
-      'online\ttalos-ci-linux-b,Linux\\nonline\ttalos-ci-cyclops,macOS',
-    )
-    expect(out.remote_parts).toBe('bridge-shard-2:cyclops')
-    expect(out.titan_shard).toBe('')
-    expect(err).toContain('CI_TITAN_SHARD=on, but CI_DELPHI or CI_CYCLOPS also takes a bridge pile')
-  })
-  it('with check on Titan (CI_TITAN_CHECK=on), the shard part is cleared: Lemnos no longer runs the check it belongs to', () => {
-    const { out, err } = plan(
-      { CI_TITAN_SHARD: 'on', CI_TOOLS_TITAN: 'tmux', CI_TITAN_CHECK: 'on', CI_CHECK_WAIT: '3000' },
-      'online\ttalos-ci-linux-b,Linux\\nonline\ttalos-ci-linux,Linux',
-    )
-    expect([out.remote_parts, out.titan_shard, out.shard_tools]).toEqual(['', '', ''])
-    expect(out.check_titan).toBe('ci-part') // (the switch itself took: this is not the unset case)
-    expect(err).toContain("check's parts on Delphi, Cyclops and Titan's shard do not run")
-  })
-  it('the workflow has the titan-shard job on titan-b, and close and the status links know it', () => {
-    const wf = readFileSync(join(root, '.github/workflows/ci-runner.yml'), 'utf8')
-    const job = wf.slice(wf.indexOf('\n  titan-shard:\n'), wf.indexOf('\n  hestia:\n'))
-    expect(job).toContain('runs-on: [self-hosted, Linux, talos-ci-linux-b]')
-    // biome-ignore lint/suspicious/noTemplateCurlyInString: the workflow's own expression, as written there
-    expect(job).toContain('CI_RUN_JOBS: ${{ needs.plan.outputs.titan_shard }}')
-    expect(job).toContain('CI_STATUS_WHERE: titan')
-    expect(job).not.toContain('cyclops')
-    expect(wf).toContain('.name == "titan-shard"')
-    expect(wf).toContain("needs.plan.outputs.titan_shard != '' || needs.plan.outputs.hestia")
   })
 })

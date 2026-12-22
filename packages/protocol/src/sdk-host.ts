@@ -346,7 +346,7 @@ export const SdkHomePaths = z.object({
 export type SdkHomePathsT = z.infer<typeof SdkHomePaths>
 
 /**
- * What a host (the Mac bridge, a Linux or WSL bridge, a test) gives the runner, as plain values and functions. The runner's own port
+ * What a host (the Mac bridge, a test) gives the runner, as plain values and functions. The runner's own port
  * (apps/bridge/src/sdk-thread/port.ts, `SdkThreadPort`) extends this interface: the same members under the same names, never a second copy.
  */
 export interface SdkHostPort {

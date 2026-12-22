@@ -258,7 +258,13 @@ async function gitSnapshot(
     // content or mode changed (a touched file with the same bytes counts for nothing, a deleted one adds no content). It is
     // measured before anything is written, so a point that is too large writes no object and no ref, and its temp index is
     // removed. Nothing here lets the repository pick a command (stageFolder): git only lists names and stores bytes.
-    const untracked = await git('ls-files', '-z', '--others', '--exclude-standard', '--no-directory')
+    // in English, so a folder git could not open is read from its warning (it exits 0 and lists nothing under it)
+    const listOthers = () =>
+      o.run(['git', ...QUIET, 'ls-files', '-z', '--others', '--exclude-standard', '--no-directory'], root, {
+        env: { ...env, LC_ALL: 'C' },
+        ...sig(o.signal),
+      })
+    const untracked = await listOthers()
     if (untracked.code !== 0) return notSaved(untracked.stderr || 'git ls-files failed')
     const limits = { ...COPY_LIMITS, ...o.limits }
     const staged = await stageFolder({
@@ -293,6 +299,17 @@ async function gitSnapshot(
     if (staged.tooLarge) return { state: 'too_large', kind: 'git', root }
     if (staged.why)
       return { state: 'not_saved', kind: 'git', root, why: staged.why, ...(staged.show ? { show: true as const } : {}) }
+    // what appeared, or was renamed, while the point was taken is not in it; nor is anything in a folder git cannot open
+    const again = await listOthers()
+    if (again.code !== 0) return notSaved(again.stderr || 'git ls-files failed')
+    const first = new Set(untracked.stdout.split('\0'))
+    const left = [
+      ...new Set([
+        ...(staged.linked ?? []),
+        ...again.stdout.split('\0').filter((p) => ownNames(p) && !first.has(p)),
+        ...[...`${untracked.stderr}\n${again.stderr}`.matchAll(UNOPENED)].map((m) => m[1] as string),
+      ]),
+    ].sort()
     const tree = await o.run(['git', ...QUIET, 'write-tree'], root, {
       env: { ...env, GIT_INDEX_FILE: builtIndex },
       ...sig(o.signal),
@@ -312,7 +329,7 @@ async function gitSnapshot(
       root,
       ref,
       commit: commit.stdout,
-      ...(staged.linked?.length ? { linked: staged.linked } : {}),
+      ...(left.length ? { linked: left } : {}),
       ...(keepIgnored
         ? {
             ignored: keepIgnored.paths,
@@ -332,6 +349,9 @@ async function gitSnapshot(
     if (tmp) await rm(tmp, { recursive: true, force: true }).catch(() => undefined)
   }
 }
+
+/** git's warning for a folder it could not list (ls-files still exits 0). */
+const UNOPENED = /could not open directory '(.*)'/g
 
 /** Roots whose last listing ran past either cap, with when and their top ignored folders' mtimes then. */
 export type IgnoredCache = Map<string, { at: number; dirs: Record<string, number> }>
@@ -401,12 +421,13 @@ async function listIgnored(
     ['git', ...QUIET, 'ls-files', '-z', '--others', '-i', '--exclude-standard', '--no-directory'],
     root,
     {
-      env,
+      env: { ...env, LC_ALL: 'C' },
       signal,
       stopAt: { nuls: IGNORED_MAX_PATHS, bytes: IGNORED_MAX_BYTES },
     },
   )
-  if (ign.code !== 0 || signal.aborted) return undefined
+  // an ignored folder git cannot open holds files no record names: no record
+  if (ign.code !== 0 || signal.aborted || ign.stderr.match(UNOPENED)) return undefined
   const listed = ign.stdout.split('\0').filter(ownNames)
   if (ign.stopped || listed.length > IGNORED_MAX_PATHS || ign.stdout.length > IGNORED_MAX_BYTES)
     return await pastCap(o, root, env, signal, remember, listed)

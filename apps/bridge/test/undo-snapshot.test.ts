@@ -1,7 +1,7 @@
 // Undo points (snapshot.ts): what a folder looked like before a turn ran. A git folder gets a commit under refs/talos/undo
 // built from a temporary index, and the owner's HEAD, branch, index, stash and reflog stay byte for byte as they were.
 // Any other folder (or git missing) gets a copy under the Talos home, capped in size.
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import {
   chmodSync,
@@ -20,6 +20,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { type AsyncRunOpts, runCommandAsync } from '../src/run-command.ts'
+import { UNDO_DELETES } from '../src/undo/restore.ts'
 import {
   IGNORED_RELIST_MS,
   type IgnoredCache,
@@ -28,6 +29,14 @@ import {
   PROBE_PREFIX,
   snapshotFolder,
 } from '../src/undo/snapshot.ts'
+
+// deleting in an undo is off (undo-no-delete.test.ts); these tests cover how it judges a file for when it is back (#2186)
+beforeAll(() => {
+  UNDO_DELETES.on = true
+})
+afterAll(() => {
+  UNDO_DELETES.on = false
+})
 
 const root = mkdtempSync(join(tmpdir(), 'talos-undo-snap-'))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
